@@ -925,7 +925,7 @@
 
 /* split (2-page) explanation mode — question left, explanation right */
 .uworld-experience .uw-expl {
-  width: 450px;
+  position: relative;
   flex: none;
   overflow-y: auto;
   background: #f7f8fc;
@@ -954,8 +954,113 @@
 
 @media (max-width: 1023px) {
   .uworld-experience .uw-expl {
-    width: 100%;
+    width: 100% !important;
     border-left: 0;
     border-top: 1px solid #999;
   }
+}
+
+/* dark variant — a UWorld-styled dark palette, independent of Osler's themes */
+.uworld-experience.dark {
+  background: #0f1115;
+  color: #e8eaed;
+}
+
+.uworld-experience.dark .rt-top,
+.uworld-experience.dark .rt-bot {
+  background: #1f2540;
+}
+
+.uworld-experience.dark .rt-body {
+  background: linear-gradient(180deg, #171a21 0%, #10131a 100%);
+  color: #e8eaed;
+}
+
+.uworld-experience.dark .rt-list,
+.uworld-experience.dark .li {
+  background: #14171d;
+  color: #e8eaed;
+}
+
+.uworld-experience.dark .li.alt {
+  background: #1c2028;
+}
+
+.uworld-experience.dark .li.cur {
+  background: #3a50a4;
+  color: #fff;
+}
+
+.uworld-experience.dark .choices {
+  background: #1b2130;
+  border-color: #6aa0e0;
+}
+
+.uworld-experience.dark .ch:hover {
+  background: #242c3e;
+}
+
+.uworld-experience.dark .radio {
+  background: #0f1115;
+  border-color: #777;
+}
+
+.uworld-experience.dark .ch-t b {
+  color: #cdd6f4;
+}
+
+.uworld-experience.dark .res,
+.uworld-experience.dark .obj {
+  background: #1b1f28;
+  box-shadow: 0 2px 6px #0008;
+}
+
+.uworld-experience.dark .res small,
+.uworld-experience.dark .res-s,
+.uworld-experience.dark .meta {
+  color: #aab0bb;
+}
+
+.uworld-experience.dark .res-s b {
+  color: #dfe3ea;
+}
+
+.uworld-experience.dark .tab {
+  background: #232935;
+  color: #dfe3ea;
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .expl {
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .uw-expl {
+  background: #12151b;
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .uw-iface {
+  background: #1b2130;
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .uw-iface b,
+.uworld-experience.dark .uw-settings-sep {
+  color: #a9bfff;
+}
+
+.uworld-experience.dark .uw-iface small {
+  color: #aab0bb;
+}
+
+.uworld-experience.dark .uw-iface-btn:not(.on) {
+  background: linear-gradient(#2a303c, #1d222b);
+  color: #e8eaed;
+  border-color: #666;
+}
+
+.uworld-experience.dark .hint,
+.uworld-experience.dark .stem {
+  color: #e8eaed;
 }

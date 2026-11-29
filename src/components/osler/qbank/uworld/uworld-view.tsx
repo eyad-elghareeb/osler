@@ -16,7 +16,9 @@ import { MarkdownContent } from "../markdown-content";
 import { questionAssetBase } from "../shared";
 import { questionIsAnswered, questionIsCorrect } from "../results-analytics";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
+import { useResizableSidebar, SidebarResizeHandle } from "@/hooks/use-resizable-sidebar";
 import { haptic } from "@/lib/osler/native";
 import type { HighlightItem } from "@/lib/osler/storage";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
@@ -63,22 +65,28 @@ export function UWorldQuizView(props: Props) {
     onExitRequest,
     onHighlightAdd,
     onHighlightClearAll,
+    articleTree,
     preview = false,
   } = props;
 
   const { t } = useI18n();
   const { settings: quizPrefs, update: updateQuizPrefs } = useQuizSettings();
+  const explResize = useResizableSidebar({
+    storageKey: "osler-uworld-explanation-width",
+    defaultWidth: 450,
+    minWidth: 280,
+    maxWidth: 760,
+  });
 
   const [listOpen, setListOpen] = React.useState(true);
   const [rev, setRev] = React.useState(false);
+  const [dark, setDark] = React.useState(false);
   const [zoom, setZoom] = React.useState(1);
-  const [modal, setModal] = React.useState<"end1" | "end2" | "tutorial" | "settings" | "suspend" | "timeup" | null>(null);
+  const [modal, setModal] = React.useState<"end1" | "end2" | "settings" | "suspend" | "timeup" | null>(null);
   const [hlOn, setHlOn] = React.useState(true);
   const [lab, setLab] = React.useState(false);
   const [calc, setCalc] = React.useState(false);
-  const [notes, setNotes] = React.useState(false);
-  const [noteDraft, setNoteDraft] = React.useState("");
-  const [localNotes, setLocalNotes] = React.useState<Record<number, string>>({});
+  const [reportOpen, setReportOpen] = React.useState(false);
   const [now, setNow] = React.useState(() => Date.now());
 
   const activeItem = React.useMemo(
@@ -106,6 +114,24 @@ export function UWorldQuizView(props: Props) {
   const strikethroughs = session.strikethroughs[idx] ?? [];
   const qHighlights = (session.highlights?.[idx] ?? []).filter((h) => !h.deletedAt);
   const choiceBase = q ? questionAssetBase(q, activeItem) : { category: "", path: "" };
+  const reportContext = React.useMemo(() => {
+    if (!q) return undefined;
+    return {
+      packUid: q.sourceUid ?? session.itemId,
+      packTitle: q.sourceTitle ?? session.itemTitle,
+      qid: q.id,
+      questionExcerpt: (q.stem || "").replace(/[#*`_[\]()!>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140),
+      selectedAnswer: selected !== undefined ? q.choices[selected] : undefined,
+      question: {
+        stem: q.stem || "",
+        choices: q.choices?.length ? q.choices : undefined,
+        correct: q.correct,
+        explanation: q.explanation || undefined,
+        selected,
+        lang: session.packLang,
+      },
+    };
+  }, [q, session.itemId, session.itemTitle, session.packLang, selected]);
 
   // Live clock for the UWorld-style timer strings. Exam deadlines are absolute
   // and pause-adjusted in SessionData, so this stays correct across refreshes.
@@ -154,11 +180,6 @@ export function UWorldQuizView(props: Props) {
       : null;
   const splitExplanation = revealed && quizPrefs.explanationMode === "split";
 
-  // Per-question notes mirror the clone's local-note surface.
-  React.useEffect(() => {
-    setNoteDraft(localNotes[idx] ?? "");
-  }, [idx, localNotes]);
-
   const choose = (c: number) => {
     if (session.isReview || revealed || !q) return;
     haptic("selection");
@@ -201,14 +222,43 @@ export function UWorldQuizView(props: Props) {
   };
 
   const addHighlight = () => {
+    if (!hlOn) return;
     const sel = window.getSelection();
-    const text = sel?.toString().trim();
-    if (!hlOn || !text || !sel || sel.isCollapsed) return;
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+    const raw = sel.toString();
+    const text = raw.trim();
+    if (!text) return;
+
+    // Find the stem region and measure absolute text offsets against the
+    // rendered Markdown container, exactly like the standard Osler view.
+    // Without ranges the highlight painter cannot verify the selection and
+    // falls back to the first matching word.
+    let regionEl: HTMLElement | null = sel.anchorNode instanceof Element ? (sel.anchorNode as HTMLElement) : sel.anchorNode?.parentElement ?? null;
+    while (regionEl && !regionEl.hasAttribute("data-hl-region")) regionEl = regionEl.parentElement;
+    if (!regionEl) return;
+    const textEl = (regionEl.querySelector(".osler-prose") as HTMLElement | null) ?? regionEl;
+
+    const range = sel.getRangeAt(0);
+    const trailingWs = raw.length - raw.trimEnd().length;
+    const head = document.createRange();
+    head.selectNodeContents(textEl);
+    const endRange = range.cloneRange();
+    endRange.collapse(false);
+    try {
+      head.setEnd(endRange.startContainer, endRange.startOffset);
+    } catch {
+      return;
+    }
+    const absEnd = head.toString().length - trailingWs;
+    const absStart = absEnd - text.length;
+    if (absStart < 0) return;
+
     const item: HighlightItem = {
-      id: `uw-${Date.now()}`,
+      id: `uw-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       color: "#fff176",
       text,
       target: "stem",
+      ranges: [{ start: absStart, end: absEnd }],
       createdAt: new Date().toISOString(),
     };
     onHighlightAdd(idx, item);
@@ -249,20 +299,23 @@ export function UWorldQuizView(props: Props) {
 
   if (!q) return null;
 
-  const revealBlock = revealed ? (
-    <>
-      <div className={cn("res", correct && "good")}>
-        <div className="res-c">
-          <div className="big">
-            {correct ? t("uworld.correct") : selected === undefined ? t("uworld.omitted") : t("uworld.incorrect")}
-          </div>
-          <small>{t("uworld.correctAnswer")}</small>
-          <div>{isMCQ ? LETTERS[q.correct] : "—"}</div>
+  const resultBlock = revealed ? (
+    <div className={cn("res", correct && "good")}>
+      <div className="res-c">
+        <div className="big">
+          {correct ? t("uworld.correct") : selected === undefined ? t("uworld.omitted") : t("uworld.incorrect")}
         </div>
-        <div className="res-s"><i>▮▮▮</i><div><b>{peerCorrectPct !== null ? `${peerCorrectPct}%` : questionIsCorrect(session, q, idx) ? "100%" : "0%"}</b><small>{t("uworld.answeredCorrectly")}</small></div></div>
-        <div className="res-s"><i>◔</i><div><b>{questionSec} secs</b><small>{t("uworld.timeSpent")}</small></div></div>
-        <div className="res-s"><i>▦</i><div><b>{new Date(session.startedAt).toLocaleDateString()}</b><small>{t("uworld.lastUpdated")}</small></div></div>
+        <small>{t("uworld.correctAnswer")}</small>
+        <div>{isMCQ ? LETTERS[q.correct] : "—"}</div>
       </div>
+      <div className="res-s"><i>▮▮▮</i><div><b>{peerCorrectPct !== null ? `${peerCorrectPct}%` : questionIsCorrect(session, q, idx) ? "100%" : "0%"}</b><small>{t("uworld.answeredCorrectly")}</small></div></div>
+      <div className="res-s"><i>◔</i><div><b>{questionSec} secs</b><small>{t("uworld.timeSpent")}</small></div></div>
+      <div className="res-s"><i>▦</i><div><b>{new Date(session.startedAt).toLocaleDateString()}</b><small>{t("uworld.lastUpdated")}</small></div></div>
+    </div>
+  ) : null;
+
+  const explanationBlock = revealed ? (
+    <>
       <div className="tab">{t("uworld.explanation")}</div>
       <div className="expl">
         {q.explanation ? (
@@ -287,7 +340,7 @@ export function UWorldQuizView(props: Props) {
   ) : null;
 
   return (
-    <div className={cn("uworld-experience", rev && "rev", `z${zoom}`)} data-suppress-ctx-longpress>
+    <div className={cn("uworld-experience", rev && "rev", dark && "dark", `z${zoom}`)} data-suppress-ctx-longpress>
       {listOpen && <div className="rt-list">{session.questions.map(listItem)}</div>}
       <div className="rt-main">
         <div className="rt-top">
@@ -317,9 +370,18 @@ export function UWorldQuizView(props: Props) {
           >
             <UwIco n="full" /><span>{t("uworld.fullScreen")}</span>
           </button>
-          <button className="tb" onClick={() => setModal("tutorial")}><UwIco n="help" /><span>{t("uworld.tutorial")}</span></button>
+          <button
+            className="tb"
+            onClick={() => {
+              const first = articleTree.find((n) => n.items.length > 0);
+              if (first) props.onOpenArticle(first.uid);
+            }}
+          >
+            <UwIco n="book" /><span>{t("uworld.library")}</span>
+          </button>
+          <button className="tb" onClick={() => props.onToggleAiAssistant()}><UwIco n="chat" /><span>{t("uworld.assistant")}</span></button>
           <button className={cn("tb", lab && "on")} onClick={() => setLab((v) => !v)}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
-          <button className={cn("tb", notes && "on")} onClick={() => setNotes((v) => !v)}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>
+          <button className="tb" onClick={() => { haptic("selection"); props.onToggleNotes(); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>
           <button className={cn("tb", calc && "on")} onClick={() => setCalc((v) => !v)}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
           <button className="tb" onClick={() => setRev((v) => !v)}><UwIco n="contrast" /><span>{t("uworld.reverseColor")}</span></button>
           <button className="tb zoom" onClick={() => setZoom(zoom % 3 + 1)}>
@@ -388,18 +450,30 @@ export function UWorldQuizView(props: Props) {
               <button className="link" onClick={() => { onHighlightClearAll(); haptic("selection"); }}>{t("uworld.clearHighlights")}</button>
             )}
 
-            {!splitExplanation && revealBlock}
+            {/* The result banner always sits directly below the question —
+                only the explanation itself moves to the split panel. */}
+            {resultBlock}
+            {!splitExplanation && explanationBlock}
           </div>
-          {splitExplanation && <div className="uw-expl">{revealBlock}</div>}
+          {splitExplanation && (
+            <div className="uw-expl" style={{ width: explResize.width ?? 450 }}>
+              <SidebarResizeHandle
+                onPointerDown={explResize.onHandlePointerDown}
+                active={explResize.isResizing}
+                ariaLabel={t("uworld.resizeExplanation")}
+              />
+              {explanationBlock}
+            </div>
+          )}
           {lab && <UwLabPanel onClose={() => setLab(false)} />}
         </div>
 
         <div className="rt-bot">
           <div className="timer"><b>{timerText}</b><small>{timerSub}</small></div>
           <div className="bsp" />
-          <button className="tb sm" onClick={() => props.onToggleAiAssistant()}><UwIco n="book" s={24} /></button>
+          <button className="tb sm" onClick={() => { const first = articleTree.find((n) => n.items.length > 0); if (first) props.onOpenArticle(first.uid); }}><UwIco n="book" s={24} /></button>
           <button className="tb sm bolt" onClick={() => props.onToggleQuizSettings()}><UwIco n="bolt" s={24} /><em>0</em></button>
-          <button className="tb sm" onClick={onExitRequest}><UwIco n="chat" s={24} /><span>{t("uworld.feedback")}</span></button>
+          <button className="tb sm" onClick={() => { haptic("light"); setReportOpen(true); }}><UwIco n="chat" s={24} /><span>{t("uworld.report")}</span></button>
           <button className="tb sm" onClick={() => setModal("suspend")}><span className="susp">❚❚</span><span>{t("uworld.suspend")}</span></button>
           <button
             className="tb sm"
@@ -412,23 +486,7 @@ export function UWorldQuizView(props: Props) {
       </div>
 
       {calc && <UwCalculator onClose={() => setCalc(false)} />}
-      {notes && (
-        <div className="notes">
-          <div className="notes-h">
-            {t("uworld.editItemNotes")}
-            <button className="x" onClick={() => setNotes(false)}>✕</button>
-          </div>
-          <textarea value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} />
-          <div className="notes-f">
-            <button onClick={() => { setLocalNotes((n) => ({ ...n, [idx]: noteDraft })); setNotes(false); }}>
-              {t("uworld.saveAndClose")}
-            </button>
-            <button onClick={() => { setNoteDraft(""); setLocalNotes((n) => ({ ...n, [idx]: "" })); }}>
-              {t("uworld.deleteNotes")}
-            </button>
-          </div>
-        </div>
-      )}
+      <ReportTicketDialog open={reportOpen} onOpenChange={setReportOpen} source="qbank" context={reportContext} />
 
       {modal === "end1" && (
         <UwModal
@@ -468,21 +526,6 @@ export function UWorldQuizView(props: Props) {
           <p><b>{t("uworld.suspendHint")}</b></p>
         </UwModal>
       )}
-      {modal === "tutorial" && (
-        <UwModal
-          title={t("uworld.tutorialTitle")}
-          color="#3a50a4"
-          actions={<button className="yes" onClick={() => setModal(null)}>{t("uworld.close")}</button>}
-        >
-          <ul className="tut">
-            <li>{t("uworld.tutorial1")}</li>
-            <li>{t("uworld.tutorial2")}</li>
-            <li>{t("uworld.tutorial3")}</li>
-            <li>{t("uworld.tutorial4")}</li>
-            <li>{t("uworld.tutorial5")}</li>
-          </ul>
-        </UwModal>
-      )}
       {modal === "settings" && (
         <UwModal
           title={t("uworld.settingsTitle")}
@@ -516,6 +559,7 @@ export function UWorldQuizView(props: Props) {
           </div>
 
           <div className="uw-settings-sep">{t("uworld.runnerOptions")}</div>
+          <label className="st"><input type="checkbox" checked={dark} onChange={(e) => { haptic("selection"); setDark(e.target.checked); }} /> {t("uworld.darkMode")}</label>
           <label className="st"><input type="checkbox" checked={rev} onChange={(e) => setRev(e.target.checked)} /> {t("uworld.reverseColorOpt")}</label>
           <label className="st"><input type="checkbox" checked={hlOn} onChange={(e) => setHlOn(e.target.checked)} /> {t("uworld.highlightOpt")}</label>
           <label className="st"><input type="checkbox" checked={listOpen} onChange={(e) => setListOpen(e.target.checked)} /> {t("uworld.showListOpt")}</label>
@@ -527,6 +571,22 @@ export function UWorldQuizView(props: Props) {
               <option value={3}>{t("uworld.large")}</option>
             </select>
           </label>
+
+          <div className="uw-settings-sep">{t("uworld.explanationMode")}</div>
+          <div className="uw-iface-row">
+            <button
+              className={cn("uw-iface-btn", quizPrefs.explanationMode === "continuous" && "on")}
+              onClick={() => { haptic("selection"); updateQuizPrefs({ explanationMode: "continuous" }); }}
+            >
+              {t("uworld.explanationMode.continuous")}
+            </button>
+            <button
+              className={cn("uw-iface-btn", quizPrefs.explanationMode === "split" && "on")}
+              onClick={() => { haptic("selection"); updateQuizPrefs({ explanationMode: "split" }); }}
+            >
+              {t("uworld.explanationMode.split")}
+            </button>
+          </div>
 
           <div className="uw-settings-sep">{t("uworld.sessionOptions")}</div>
           <label className="st">

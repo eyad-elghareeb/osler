@@ -1227,7 +1227,11 @@ export function QBankStudio({
     haptic("selection");
     const isExamAttempt = !!sessionRef.current?.examAttempt;
     const s = quizSettingsStore.getSync();
-    if (isExamAttempt || (s.confirmFinish ?? true)) {
+    // The UWorld runner owns its own two-step End Test confirmation. Showing
+    // Osler's dialog on top would stack two modals, so finish directly there.
+    if (s.interfaceMode === "uworld") {
+      endSession();
+    } else if (isExamAttempt || (s.confirmFinish ?? true)) {
       setFinishConfirmOpen(true);
     } else {
       endSession();
