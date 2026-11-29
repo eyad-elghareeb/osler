@@ -226,7 +226,7 @@ export function UWorldQuizView(props: Props) {
    *  choice percentages use — never from this learner's own outcome. */
   const peerCorrectPct =
     stat && isMCQ && stat.t > 0
-      ? Math.round(((stat.c[q.correct] ?? 0) / stat.t) * 100)
+      ? Math.round((((q.multiple && q.correctOptions) || (q.correct >= 0 ? [q.correct] : [])).reduce((n, i) => n + (stat.c[i] ?? 0), 0) / stat.t) * 100)
       : null;
   const splitExplanation = revealed && quizPrefs.explanationMode === "split";
 
@@ -373,7 +373,13 @@ export function UWorldQuizView(props: Props) {
           {!isMCQ ? t("uworld.submitted") : correct ? t("uworld.correct") : selected.length === 0 ? t("uworld.omitted") : t("uworld.incorrect")}
         </div>
         <small>{t("uworld.correctAnswer")}</small>
-        <div>{isMCQ && q.correct >= 0 ? choiceLetter(q.correct, activeItem.lang ?? "en") : "—"}</div>
+        <div>
+          {isMCQ
+            ? ((q.multiple && q.correctOptions) || (q.correct >= 0 ? [q.correct] : []))
+                .map((i) => choiceLetter(i, activeItem.lang ?? "en"))
+                .join(", ") || "—"
+            : "—"}
+        </div>
       </div>
       {isMCQ && <div className="res-s"><i>▮▮▮</i><div><b>{peerCorrectPct !== null ? `${peerCorrectPct}%` : questionIsCorrect(session, q, idx) ? "100%" : "0%"}</b><small>{t("uworld.answeredCorrectly")}</small></div></div>}
       <div className="res-s"><i>◔</i><div><b>{fmtSpent(questionSec)}</b><small>{t("uworld.timeSpent")}</small></div></div>

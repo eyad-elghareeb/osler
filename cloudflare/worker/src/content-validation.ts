@@ -61,8 +61,8 @@ function validateRubricRows(rubric: any[], path: string, errors: string[]): void
       errors.push(`${p}: criterion text required`);
     }
     const points = row.points ?? row.maxPoints;
-    if (typeof points !== "number" || !Number.isFinite(points) || points < 0) {
-      errors.push(`${p}: points must be a non-negative number`);
+    if (typeof points !== "number" || !Number.isFinite(points) || points <= 0) {
+      errors.push(`${p}: points must be a positive number`);
     }
   });
 }
@@ -166,7 +166,14 @@ export function validateContent(contentType: string, parsed: any): string[] {
       if (!vid(p.id)) errors.push(`${prefix}: id required`);
       if (typeof p.prompt !== "string" || !p.prompt.trim()) errors.push(`${prefix}: prompt required`);
       if (!Array.isArray(p.rubric)) errors.push(`${prefix}: rubric array required`);
-      else validateRubricRows(p.rubric, `${prefix}.rubric`, errors);
+      else {
+        validateRubricRows(p.rubric, `${prefix}.rubric`, errors);
+        if (typeof p.maxScore === "number" && Number.isFinite(p.maxScore)) {
+          const sum = p.rubric.reduce((n: number, r: any) =>
+            n + (typeof r === "string" ? 1 : Number(r?.points ?? r?.maxPoints ?? 1)), 0);
+          if (p.maxScore > sum) errors.push(`${prefix}: maxScore exceeds the sum of rubric points`);
+        }
+      }
       if (p.maxScore !== undefined && (typeof p.maxScore !== "number" || !Number.isFinite(p.maxScore) || p.maxScore <= 0)) {
         errors.push(`${prefix}: maxScore must be a positive number when present`);
       }
