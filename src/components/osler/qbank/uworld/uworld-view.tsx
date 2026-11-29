@@ -29,6 +29,24 @@ import "./uworld.css";
 type Props = React.ComponentProps<typeof QuizView>;
 
 const LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
+const UW_PREFS_KEY = "osler-uworld-prefs";
+
+interface UwPrefs {
+  dark?: boolean;
+  rev?: boolean;
+  zoom?: number;
+  listOpen?: boolean;
+  hlOn?: boolean;
+}
+
+function loadUwPrefs(): UwPrefs {
+  try {
+    const raw = window.localStorage.getItem(UW_PREFS_KEY);
+    return raw ? (JSON.parse(raw) as UwPrefs) : {};
+  } catch {
+    return {};
+  }
+}
 
 function fmt(sec: number) {
   const s = Math.max(0, Math.floor(sec));
@@ -78,12 +96,13 @@ export function UWorldQuizView(props: Props) {
     maxWidth: 760,
   });
 
-  const [listOpen, setListOpen] = React.useState(true);
-  const [rev, setRev] = React.useState(false);
-  const [dark, setDark] = React.useState(false);
-  const [zoom, setZoom] = React.useState(1);
+  const [prefs] = React.useState(loadUwPrefs);
+  const [listOpen, setListOpen] = React.useState(prefs.listOpen ?? true);
+  const [rev, setRev] = React.useState(prefs.rev ?? false);
+  const [dark, setDark] = React.useState(prefs.dark ?? false);
+  const [zoom, setZoom] = React.useState(prefs.zoom ?? 1);
   const [modal, setModal] = React.useState<"end1" | "end2" | "settings" | "suspend" | "timeup" | null>(null);
-  const [hlOn, setHlOn] = React.useState(true);
+  const [hlOn, setHlOn] = React.useState(prefs.hlOn ?? true);
   const [lab, setLab] = React.useState(false);
   const [calc, setCalc] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
@@ -132,6 +151,16 @@ export function UWorldQuizView(props: Props) {
       },
     };
   }, [q, session.itemId, session.itemTitle, session.packLang, selected]);
+
+  // Runner-local preferences persist across sessions (admin previews don't write).
+  React.useEffect(() => {
+    if (preview) return;
+    try {
+      window.localStorage.setItem(UW_PREFS_KEY, JSON.stringify({ dark, rev, zoom, listOpen, hlOn }));
+    } catch {
+      /* private mode / quota — preferences stay session-only */
+    }
+  }, [dark, rev, zoom, listOpen, hlOn, preview]);
 
   // Live clock for the UWorld-style timer strings. Exam deadlines are absolute
   // and pause-adjusted in SessionData, so this stays correct across refreshes.
@@ -370,15 +399,6 @@ export function UWorldQuizView(props: Props) {
           >
             <UwIco n="full" /><span>{t("uworld.fullScreen")}</span>
           </button>
-          <button
-            className="tb"
-            onClick={() => {
-              const first = articleTree.find((n) => n.items.length > 0);
-              if (first) props.onOpenArticle(first.uid);
-            }}
-          >
-            <UwIco n="book" /><span>{t("uworld.library")}</span>
-          </button>
           <button className="tb" onClick={() => props.onToggleAiAssistant()}><UwIco n="chat" /><span>{t("uworld.assistant")}</span></button>
           <button className={cn("tb", lab && "on")} onClick={() => setLab((v) => !v)}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
           <button className="tb" onClick={() => { haptic("selection"); props.onToggleNotes(); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>
@@ -471,8 +491,13 @@ export function UWorldQuizView(props: Props) {
         <div className="rt-bot">
           <div className="timer"><b>{timerText}</b><small>{timerSub}</small></div>
           <div className="bsp" />
-          <button className="tb sm" onClick={() => { const first = articleTree.find((n) => n.items.length > 0); if (first) props.onOpenArticle(first.uid); }}><UwIco n="book" s={24} /></button>
-          <button className="tb sm bolt" onClick={() => props.onToggleQuizSettings()}><UwIco n="bolt" s={24} /><em>0</em></button>
+          <button
+            className="tb sm"
+            aria-label={t("uworld.library")}
+            onClick={() => { const first = articleTree.find((n) => n.items.length > 0); if (first) props.onOpenArticle(first.uid); }}
+          >
+            <UwIco n="book" s={24} />
+          </button>
           <button className="tb sm" onClick={() => { haptic("light"); setReportOpen(true); }}><UwIco n="chat" s={24} /><span>{t("uworld.report")}</span></button>
           <button className="tb sm" onClick={() => setModal("suspend")}><span className="susp">❚❚</span><span>{t("uworld.suspend")}</span></button>
           <button

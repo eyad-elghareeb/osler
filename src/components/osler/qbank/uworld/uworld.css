@@ -20,7 +20,9 @@
   font-size: 15.5px;
   color: #000;
   background: #fff;
-  z-index: 60;
+  /* Match QuizView's z-50 so the studio's later-mounted dialogs (AI assistant,
+     article, notes, settings) render above this full-screen skin. */
+  z-index: 50;
 }
 
 .uworld-experience button {
@@ -1063,4 +1065,84 @@
 .uworld-experience.dark .hint,
 .uworld-experience.dark .stem {
   color: #e8eaed;
+}
+
+/* settings / confirmation modals follow the dark variant too */
+.uworld-experience.dark .mo-box {
+  background: #1b1f28;
+  color: #e8eaed;
+}
+
+.uworld-experience.dark .mo-h {
+  color: #fff;
+}
+
+.uworld-experience.dark .mo-b,
+.uworld-experience.dark .st {
+  color: #e8eaed;
+}
+
+.uworld-experience.dark .mo-f {
+  border-top-color: #444b5a;
+}
+
+.uworld-experience.dark .mo-f .no {
+  background: #4a5160;
+}
+
+.uworld-experience.dark .uw-settings-sep {
+  border-top-color: #444b5a;
+}
+
+.uworld-experience.dark input[type="checkbox"] {
+  accent-color: #5b93d3;
+}
+
+.uworld-experience.dark select {
+  background: #232935;
+  color: #e8eaed;
+  border: 1px solid #666;
+  padding: 2px 4px;
+}
+
+.uworld-experience.dark .notes,
+.uworld-experience.dark .notes textarea {
+  background: #1b1f28;
+  color: #e8eaed;
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .calc {
+  background: #232935;
+  border-color: #6aa0e0;
+}
+
+.uworld-experience.dark .calc-d .m,
+.uworld-experience.dark .calc-d .v {
+  background: #12151b;
+  color: #e8eaed;
+  border-color: #666;
+}
+
+.uworld-experience.dark .lab,
+.uworld-experience.dark .lab-body {
+  background: #171b23;
+  color: #e8eaed;
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .lab-tabs button {
+  background: #232935;
+  color: #e8eaed;
+  border-color: #666;
+}
+
+.uworld-experience.dark .lab-tabs button.on {
+  background: #171b23;
+  border-color: #6aa0e0;
+}
+
+.uworld-experience.dark .lab-body th,
+.uworld-experience.dark .lab-body td {
+  border-color: #444b5a;
 }
