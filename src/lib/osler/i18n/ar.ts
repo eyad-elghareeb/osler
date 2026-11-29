@@ -754,6 +754,7 @@ export const ar = {
     "qbank.written.aiUnavailable": "التقييم بالذكاء الاصطناعي غير متاح؛ استخدم معايير التقييم الذاتي أدناه:",
     "qbank.written.selfGradingRubric": "معايير التقييم الذاتي",
     "qbank.written.selfScore": "النتيجة الذاتية",
+    "qbank.written.points": "{n} نقطة",
     "qbank.written.rateCard": "قيّم هذه البطاقة",
     "qbank.written.noApiKey": "تقييم الذكاء الاصطناعي غير متاح؛ أدخل مفتاح Gemini API في الإعدادات لتفعيله.",
     "qbank.written.photo": "صورة",

@@ -3,7 +3,8 @@
 import * as React from "react";
 import { ClipboardCheck, Check, Sparkles, BookOpen, PenTool, Activity, Layers, Video as VideoIcon, FileBadge } from "lucide-react";
 import { contentToQuestions as poolContentToQuestions, countQuestions as poolCountQuestions, type OnlyMode, type PoolQuestion } from "@/lib/osler/qbank-pool";
-import type { AnyContent, ContentImage, EngineType, ContentTreeNode } from "@/lib/osler/types";
+import type { AnyContent, ContentImage, EngineType, ContentTreeNode, RubricItem } from "@/lib/osler/types";
+import { rubricEarnedPoints, rubricTotalPoints } from "@/lib/osler/types";
 import { sessions, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
 import { resolveContentAsset } from "@/lib/osler/richtext";
 import { HIGHLIGHT_COLOR_KEYS } from "@/lib/osler/highlight-palette";
@@ -323,7 +324,9 @@ export interface SessionQuestion {
   modelAnswer?: string;
   tags?: string[];
   difficulty?: string;
-  rubric?: string[];
+  rubric?: RubricItem[];
+  /** Declared full credit; defaults to the summed rubric points. */
+  maxScore?: number;
   redFlags?: string[];
   differential?: string[];
   children?: SessionQuestionChild[];
@@ -372,13 +375,20 @@ export function questionIsAnswered(session: SessionData, q: SessionQuestion, idx
   return true; // written/OSCE: a revealed response counts as answered
 }
 
+/** Fraction of a written item's self-marking credit earned. */
+export function rubricScoreRatio(session: SessionData, q: SessionQuestion): number {
+  const total = q.maxScore ?? rubricTotalPoints(q.rubric);
+  if (total <= 0) return 0;
+  return rubricEarnedPoints(q.rubric, session.rubricState[q.id]) / total;
+}
+
 /** Unified per-question outcome — MCQ, written/OSCE rubric, or flashcard rating. */
 export function questionIsCorrect(session: SessionData, q: SessionQuestion, idx: number): boolean {
   if (!session.revealed[idx]) return false;
   if (q.correct >= 0) return session.answers[idx] === q.correct;
   if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] === "easy";
   if (q.rubric && q.rubric.length > 0) {
-    return (session.rubricState[q.id] ?? []).filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100;
+    return rubricScoreRatio(session, q) >= WRITTEN_PASSING_PERCENT / 100;
   }
   return false;
 }

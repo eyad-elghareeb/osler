@@ -753,6 +753,7 @@ export const en = {
     "qbank.written.aiUnavailable": "AI grading was unavailable; use this rubric to self-grade each criterion:",
     "qbank.written.selfGradingRubric": "Self-Grading Rubric",
     "qbank.written.selfScore": "Self score",
+    "qbank.written.points": "{n} pts",
     "qbank.written.rateCard": "Rate this card",
     "qbank.written.noApiKey": "AI grading unavailable: set your Gemini API key in Settings to enable it.",
     "qbank.written.photo": "Photo",

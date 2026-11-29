@@ -9,6 +9,7 @@ import { toast } from "@/hooks/use-toast";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { type HighlightItem, type WrittenDraft } from "@/lib/osler/storage";
 import { HIGHLIGHT_COLOR_KEYS, ERASER_TOOL } from "@/lib/osler/highlight-palette";
+import { rubricText } from "@/lib/osler/qbank-pool";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -534,7 +535,7 @@ export function QuizView({
         const evaluation = await gradeWithAI({
           question: q.stem,
           modelAnswer: q.modelAnswer,
-          rubric: q.rubric,
+          rubric: rubricText(q.rubric),
           userAnswer: draft.text,
           signal: abort.signal,
         });

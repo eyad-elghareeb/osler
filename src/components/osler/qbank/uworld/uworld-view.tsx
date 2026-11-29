@@ -14,6 +14,7 @@ import * as React from "react";
 import type { QuizView } from "../quiz-view";
 import { MarkdownContent } from "../markdown-content";
 import { questionAssetBase, questionTimeKey, choiceLetter, imageListOf, ContentImageFigure } from "../shared";
+import { rubricLabel } from "@/lib/osler/qbank-pool";
 import { questionIsAnswered, questionIsCorrect } from "../results-analytics";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
@@ -562,7 +563,7 @@ export function UWorldQuizView(props: Props) {
                           disabled={revealed || session.isReview}
                           onChange={() => { haptic("selection"); onRubricToggle(q.id, r); }}
                         />
-                        {item}
+                        {rubricLabel(item)}
                       </label>
                     ))}
                   </div>

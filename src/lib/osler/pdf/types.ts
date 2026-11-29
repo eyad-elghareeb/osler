@@ -93,7 +93,7 @@ export interface FullQuestion {
   isWritten?: boolean;
   difficulty?: string;
   tags?: string[];
-  rubric?: string[];
+  rubric?: import("@/lib/osler/types").RubricItem[];
   /** Images shown above the stem (a clinical figure, an ECG trace). */
   images?: PdfImage[];
 }

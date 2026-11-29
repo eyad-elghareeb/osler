@@ -45,6 +45,28 @@ export function validateEmqSets(emqs: any, path: string, errors: string[], vid: 
   });
 }
 
+/** Written rubric rows: legacy strings score 1 point; structured rows carry points. */
+function validateRubricRows(rubric: any[], path: string, errors: string[]): void {
+  rubric.forEach((row, i) => {
+    const p = `${path}[${i}]`;
+    if (typeof row === "string") {
+      if (!row.trim()) errors.push(`${p}: criterion text required`);
+      return;
+    }
+    if (!row || typeof row !== "object") {
+      errors.push(`${p}: criterion must be a string or { criterion, points } object`);
+      return;
+    }
+    if (typeof row.criterion !== "string" || !row.criterion.trim()) {
+      errors.push(`${p}: criterion text required`);
+    }
+    const points = row.points ?? row.maxPoints;
+    if (typeof points !== "number" || !Number.isFinite(points) || points < 0) {
+      errors.push(`${p}: points must be a non-negative number`);
+    }
+  });
+}
+
 /** Validate one flat MCQ list (quiz `questions`, bank flat `questions`). */
 export function validateMcqList(qs: any, path: string, errors: string[], vid: (v: any) => boolean): void {
   qs.forEach((q: any, i: number) => {
@@ -119,6 +141,10 @@ export function validateContent(contentType: string, parsed: any): string[] {
       if (!vid(p.id)) errors.push(`${prefix}: id required`);
       if (typeof p.prompt !== "string" || !p.prompt.trim()) errors.push(`${prefix}: prompt required`);
       if (!Array.isArray(p.rubric)) errors.push(`${prefix}: rubric array required`);
+      else validateRubricRows(p.rubric, `${prefix}.rubric`, errors);
+      if (p.maxScore !== undefined && (typeof p.maxScore !== "number" || !Number.isFinite(p.maxScore) || p.maxScore <= 0)) {
+        errors.push(`${prefix}: maxScore must be a positive number when present`);
+      }
     });
   } else if (contentType === "mixed") {
     const qs = Array.isArray(parsed.questions) ? parsed.questions : [];
@@ -141,6 +167,13 @@ export function validateContent(contentType: string, parsed: any): string[] {
       const prefix = `prompts[${i}]`;
       if (!vid(p.id)) errors.push(`${prefix}: id required`);
       if (typeof p.prompt !== "string" || !p.prompt.trim()) errors.push(`${prefix}: prompt required`);
+      if (p.rubric !== undefined) {
+        if (!Array.isArray(p.rubric)) errors.push(`${prefix}: rubric must be an array when present`);
+        else validateRubricRows(p.rubric, `${prefix}.rubric`, errors);
+      }
+      if (p.maxScore !== undefined && (typeof p.maxScore !== "number" || !Number.isFinite(p.maxScore) || p.maxScore <= 0)) {
+        errors.push(`${prefix}: maxScore must be a positive number when present`);
+      }
     });
     if (parsed.chapters !== undefined && !Array.isArray(parsed.chapters)) {
       errors.push("mixed: `chapters` must be an array when present");

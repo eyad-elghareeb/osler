@@ -38,6 +38,7 @@ import type {
   QuizQuestion,
   WrittenContent,
   WrittenPrompt,
+  RubricItem,
   ContentTreeNode,
   ProgressResolution,
 } from "./types";
@@ -90,7 +91,9 @@ export interface PoolQuestion {
   modelAnswer?: string;
   tags?: string[];
   difficulty?: string;
-  rubric?: string[];
+  rubric?: RubricItem[];
+  /** Declared full credit for a written item; defaults to summed rubric points. */
+  maxScore?: number;
   redFlags?: string[];
   differential?: string[];
   children?: PoolQuestionChild[];
@@ -172,6 +175,24 @@ export function rubricLabel(item: unknown): string {
     return String(o.criterion ?? o.label ?? o.text ?? "");
   }
   return String(item ?? "");
+}
+
+/** Preserve structured rubric rows (criterion + points) through the pool. */
+export function rubricItems(raw: unknown): RubricItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items = raw
+    .map((r): RubricItem | "" => {
+      if (typeof r === "string") return r;
+      if (r && typeof r === "object") {
+        const o = r as { criterion?: unknown; label?: unknown; text?: unknown; points?: unknown; maxPoints?: unknown };
+        const criterion = String(o.criterion ?? o.label ?? o.text ?? "");
+        const points = Number(o.points ?? o.maxPoints);
+        return criterion ? { criterion, points: Number.isFinite(points) && points > 0 ? points : 1 } : "";
+      }
+      return "";
+    })
+    .filter((r): r is RubricItem => r !== "" && r !== undefined);
+  return items.length > 0 ? items : undefined;
 }
 
 export function progressFiltersForMode(mode: OnlyMode): ProgressFilter[] {
@@ -432,7 +453,8 @@ export function contentToQuestions(
     }));
     const rawImages = p.images ?? p.image;
     const rawExplImages = p.explanationImages ?? p.explanationImage;
-    const rubric = rubricText(p.rubric);
+    const rubric = rubricItems(p.rubric);
+    const rubricStrings = rubricText(p.rubric);
 
     out.push({
       id: p.id,
@@ -443,11 +465,12 @@ export function contentToQuestions(
       modelAnswer: p.modelAnswer,
       explanation:
         p.explanation ??
-        (rubric && rubric.length > 0
-          ? `Self-grading rubric:\n${rubric.map((r: string, i: number) => `${i + 1}. ${r}`).join("\n")}`
+        (rubricStrings && rubricStrings.length > 0
+          ? `Self-grading rubric:\n${rubricStrings.map((r, i) => `${i + 1}. ${r}`).join("\n")}`
           : ""),
       explanationImages: normalizeContentImages(rawExplImages),
       rubric,
+      maxScore: typeof p.maxScore === "number" ? p.maxScore : undefined,
       tags: p.tags,
       difficulty: p.difficulty ? `${p.difficulty}/5` : undefined,
       children,

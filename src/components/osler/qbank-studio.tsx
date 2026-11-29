@@ -41,7 +41,7 @@ import { saveExamProgress, submitExamAttempt } from "@/lib/osler/cloud";
 import { HomeView } from "./qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
 import { UWorldQuizRouter } from "@/components/osler/qbank/uworld/uworld-router";
-import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs } from "./qbank/shared";
+import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio } from "./qbank/shared";
 
 
 interface QBankStudioProps {
@@ -1714,11 +1714,9 @@ export function QBankStudio({
               recordAnswer(session.current, q);
             } else if (q) {
               // Non-MCQ: record based on rubric/written
-              const rubricState = session.rubricState[q.id] ?? [];
-              const rubricScore = rubricState.filter(Boolean).length;
               const correct =
                 q.rubric && q.rubric.length > 0
-                  ? rubricScore / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100
+                  ? rubricScoreRatio(session, q) >= WRITTEN_PASSING_PERCENT / 100
                   : true;
               const uid = q.sourceUid ?? activeItem?.uid ?? session.itemId;
               const shouldDismiss = !!session.dismissAfterCorrect && correct;

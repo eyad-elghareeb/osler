@@ -263,7 +263,8 @@ export interface MixedQuestion {
   explanation?: string;
   explanationImages?: ContentImage | ContentImage[] | string | string[];
   modelAnswer?: string;
-  rubric?: string[];
+  rubric?: RubricItem[];
+  maxScore?: number;
   wordLimit?: number;
   tags?: string[];
   difficulty?: number;
@@ -346,6 +347,27 @@ export interface FlashcardContent {
 }
 
 /* ── Written ─────────────────────────────────────────────────────────── */
+/** One self-marking criterion. Plain strings are the legacy shape and score 1 point each. */
+export type RubricItem = string | { criterion: string; points: number };
+
+/** Total points available in a rubric — plain-string rows score one each. */
+export function rubricTotalPoints(rubric: RubricItem[] | undefined): number {
+  if (!rubric?.length) return 0;
+  return rubric.reduce((sum, item) => sum + (typeof item === "string" ? 1 : Math.max(0, item.points || 0)), 0);
+}
+
+/** Points earned by the checked rows of a self-marking rubric. */
+export function rubricEarnedPoints(
+  rubric: RubricItem[] | undefined,
+  checked: boolean[] | undefined,
+): number {
+  if (!rubric?.length || !checked?.length) return 0;
+  return rubric.reduce(
+    (sum, item, i) => sum + (checked[i] ? (typeof item === "string" ? 1 : Math.max(0, item.points || 0)) : 0),
+    0,
+  );
+}
+
 export interface WrittenPromptChild {
   id: string;
   label?: string;
@@ -359,7 +381,10 @@ export interface WrittenPrompt {
   id: string;
   prompt: string;
   modelAnswer?: string;
-  rubric: string[];
+  /** Legacy plain strings (1 point each) or structured { criterion, points } rows. */
+  rubric: RubricItem[];
+  /** Declared full credit; falls back to the sum of rubric points. */
+  maxScore?: number;
   wordLimit?: number;
   explanation?: string;
   tags?: string[];
