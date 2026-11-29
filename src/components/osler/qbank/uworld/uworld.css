@@ -221,24 +221,30 @@
 
 .uworld-experience .choices {
   margin-top: 12px;
-  width: 300px;
+  width: auto;
+  min-width: 300px;
   max-width: 100%;
   border: 1px solid #5b93d3;
   border-bottom: 0;
   background: #eef0f7;
   position: relative;
   display: inline-block;
-  min-width: 300px;
 }
 
 .uworld-experience .ch {
   display: flex;
   align-items: center;
-  height: 34.5px;
+  min-height: 34.5px;
+  height: auto;
   position: relative;
   cursor: pointer;
-  white-space: nowrap;
-  padding-right: 40px;
+  white-space: normal;
+  padding: 6px 40px 6px 0;
+}
+
+.uworld-experience .ch-t {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .uworld-experience .ch:hover {
