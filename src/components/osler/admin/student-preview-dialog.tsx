@@ -369,7 +369,19 @@ export function StudentPreviewDialog({
               onNewNote={() => {}}
               onNavMobileChange={setNavOpenMobile}
               onOpenArticle={() => {}}
-              onSelect={(idx) => updateSession((s) => ({ ...s, answers: { ...s.answers, [s.current]: idx } }))}
+              onSelect={(idx) => updateSession((s) => {
+                const q = s.questions[s.current];
+                if (q?.multiple) {
+                  const picked = s.multiAnswers?.[s.current] ?? [];
+                  const next = picked.includes(idx)
+                    ? picked.filter((i) => i !== idx)
+                    : picked.length >= (q.maxSelect ?? q.choices.length)
+                      ? picked
+                      : [...picked, idx].sort((a, b) => a - b);
+                  return { ...s, multiAnswers: { ...s.multiAnswers, [s.current]: next } };
+                }
+                return { ...s, answers: { ...s.answers, [s.current]: idx } };
+              })}
               onToggleStrikethrough={(idx) => updateSession((s) => {
                 const current = s.strikethroughs[s.current] ?? [];
                 return {

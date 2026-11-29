@@ -242,7 +242,7 @@ export function QuizView({
    *  distinct from a plain timed quiz, which behaves like a normal session. */
   const isExamAttempt = !!session.examAttempt && !readonly;
   const submitted = readonly || (!isExamMode && session.revealed[session.current]) || false;
-  const selected = session.answers[session.current];
+  const selected = multiSelectAnswer(session, session.current);
   const isMCQ = q ? q.correct >= 0 : false;
   const qIsWritten = q ? (q.correct == null || q.correct < 0) && (!!q.rubric?.length || !!q.modelAnswer || !!q.examWritten) : false;
   const isPausedOrLocked = session.examPaused;
@@ -339,13 +339,13 @@ export function QuizView({
       packTitle: q.sourceTitle ?? session.itemTitle,
       qid: q.id,
       questionExcerpt: (q.stem || "").replace(/[#*`_[\]()!>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140),
-      selectedAnswer: selected !== undefined ? q.choices[selected] : undefined,
+      selectedAnswer: selected.length ? selected.map((n) => q.choices[n]).join(", ") : undefined,
       question: {
         stem: q.stem || "",
         choices: q.choices?.length ? q.choices : undefined,
-        correct: q.correct,
+        correct: Array.isArray(q.correct) ? q.correct[0] : q.correct,
         explanation: q.explanation || undefined,
-        selected,
+        selected: selected[0],
         lang: session.packLang,
       },
     };
@@ -1609,7 +1609,7 @@ export function QuizView({
         // A focused toolbar button (Flag, Notes, Prev/Next…) must keep its
         // native Enter activation — don't also submit the question.
         if ((e.target as HTMLElement)?.closest?.("button, a, [role='button'], [role='tab']")) return;
-        if (isMCQ ? selected !== undefined : true) {
+        if (isMCQ ? selected.length > 0 : true) {
           e.preventDefault();
           submitWithHaptic();
         }
@@ -1621,7 +1621,7 @@ export function QuizView({
         case "qbank.pause": e.preventDefault(); togglePause(); break;
         case "qbank.flag": e.preventDefault(); flagWithHaptic(); break;
         case "qbank.submit":
-          if (!isExamMode && !submitted && (isMCQ ? selected !== undefined : true)) {
+          if (!isExamMode && !submitted && (isMCQ ? selected.length > 0 : true)) {
             e.preventDefault();
             submitWithHaptic();
           }
@@ -2490,7 +2490,7 @@ export function QuizView({
                 <div className="h-5 w-px bg-border mx-1 hidden sm:block" aria-hidden="true" />
 
                 {!isExamMode && !submitted && isMCQ && !(quizSettingsState.autoSubmit && session.mode === "tutor") && (
-                  <Button size="sm" onClick={submitWithHaptic} disabled={selected === undefined} className="h-9 rounded-lg">
+                  <Button size="sm" onClick={submitWithHaptic} disabled={selected.length === 0} className="h-9 rounded-lg">
                     {t("qbank.session.submitAnswer")}
                   </Button>
                 )}
@@ -2683,7 +2683,7 @@ export function QuizView({
               </Button>
             ) : !isExamMode && !submitted && isMCQ && !(quizSettingsState.autoSubmit && session.mode === "tutor") ? (
               <Button
-                size="sm" onClick={submitWithHaptic} disabled={selected === undefined}
+                size="sm" onClick={submitWithHaptic} disabled={selected.length === 0}
                 data-walkthrough="qbank-next"
                 className="flex-1 h-10 rounded-lg osler-touch-target"
               >

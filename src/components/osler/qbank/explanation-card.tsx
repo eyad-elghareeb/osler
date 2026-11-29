@@ -173,7 +173,12 @@ export function ExplanationCard({
   const correctSet = q.correctOptions ?? (q.multiple && q.correct >= 0 ? [q.correct] : [q.correct]);
   const pickedSet = Array.isArray(selected) ? selected : selected !== undefined ? [selected] : [];
   const isCorrect = q.multiple
-    ? pickedSet.length === correctSet.length && pickedSet.every((i) => correctSet.includes(i))
+    ? (() => {
+        const hits = pickedSet.filter((i) => correctSet.includes(i)).length;
+        const exact = hits === correctSet.length && pickedSet.length === correctSet.length;
+        if (q.scoring !== "partial") return exact;
+        return Math.max(0, Math.min(1, (hits - (pickedSet.length - hits)) / correctSet.length)) >= 0.5;
+      })()
     : selected === q.correct;
   const selectedLetter = pickedSet.length > 0
     ? pickedSet.map((i) => choiceLetter(i, lang)).join(", ")

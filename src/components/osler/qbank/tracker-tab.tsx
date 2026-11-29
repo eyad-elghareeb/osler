@@ -152,6 +152,7 @@ export function TrackerTab({
       savedDrafts?: Record<string, WrittenDraft>;
       savedRubricState?: Record<string, boolean[]>;
       savedAnswers?: Record<number, number>;
+      savedMultiAnswers?: Record<number, number[]>;
       savedRevealed?: Record<number, boolean>;
       savedFlagged?: Record<number, boolean>;
       savedRatings?: Record<string, "easy" | "hard" | "unknown">;
@@ -807,6 +808,7 @@ export function TrackerTab({
           savedDrafts: s.writtenDrafts,
           savedRubricState: s.rubricState,
           savedAnswers: remapped.answers,
+          savedMultiAnswers: remapped.multiAnswers,
           savedRevealed: remapped.revealed,
           savedFlagged: remapped.flagged,
           savedRatings: s.ratings,

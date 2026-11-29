@@ -72,7 +72,8 @@ export function validateMcqList(qs: any, path: string, errors: string[], vid: (v
   qs.forEach((q: any, i: number) => {
     const p = `${path}[${i}]`;
     if (!vid(q.id)) errors.push(`${p}: id required`);
-    if (typeof q.question !== "string" || !q.question.trim()) errors.push(`${p}: question text required`);
+    const stem = q.question ?? q.stem ?? q.prompt;
+    if (typeof stem !== "string" || !stem.trim()) errors.push(`${p}: question text required`);
     if (!Array.isArray(q.options) || q.options.length < 2) errors.push(`${p}: at least 2 options required`);
     const opts = Array.isArray(q.options) ? q.options.length : 0;
     const isMulti = q.multiple === true || Array.isArray(q.correct);
@@ -88,7 +89,7 @@ export function validateMcqList(qs: any, path: string, errors: string[], vid: (v
         if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v < opts) seen.add(v);
       });
       if (q.correct.length < 2) errors.push(`${p}: multi-select needs at least two correct indices`);
-    } else if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= opts) {
+    } else if (q.correct !== -1 && (typeof q.correct !== "number" || q.correct < 0 || q.correct >= opts)) {
       errors.push(`${p}: correct index out of bounds`);
     }
     if (isMulti) {

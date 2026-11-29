@@ -542,6 +542,7 @@ export async function archiveDisplacedActive() {
       Object.keys(active?.answers ?? {}).some(
         (k) => active?.answers[+k] !== undefined
       ) ||
+      Object.values(active?.multiAnswers ?? {}).some((v) => v?.length > 0) ||
       hasDraftProgress ||
       (active?.current ?? 0) > 0 ||
       Object.values(active?.flagged ?? {}).some(Boolean);
