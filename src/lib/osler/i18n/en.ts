@@ -904,8 +904,6 @@ export const en = {
     "uworld.explanationMode.split": "2 pages (side by side)",
     "uworld.explanationMode.continuous": "1 page (below question)",
     "uworld.report": "Report",
-    "uworld.crossOut": "Cross out",
-    "uworld.crossOutHint": "Toggle cross-out mode, or right-click any answer choice to cross it out.",
     "uworld.yourAnswer": "Your answer",
     "uworld.answerPlaceholder": "Type your answer here…",
     "uworld.rubric": "Checklist",
