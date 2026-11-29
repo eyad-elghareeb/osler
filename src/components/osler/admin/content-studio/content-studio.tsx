@@ -1565,7 +1565,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
             <SheetTitle>{t("admin.studio.allCategories")}</SheetTitle>
           </SheetHeader>
           <div className="flex h-full flex-col">
-            <div className="h-14 shrink-0 border-b border-border flex items-center px-4">
+            <div className="h-[calc(3.5rem+var(--osler-top-inset,0px))] shrink-0 border-b border-border flex items-center px-4 osler-titlebar-pt">
               <h2 className="text-sm font-semibold">{t("admin.studio.allCategories")}</h2>
             </div>
             <div className="flex-1 overflow-y-auto safe-pb">
@@ -1605,7 +1605,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
             <SheetTitle>{t("admin.studio.noSelection")}</SheetTitle>
           </SheetHeader>
           <div className="flex h-full flex-col">
-            <div className="h-14 shrink-0 border-b border-border flex items-center px-4">
+            <div className="h-[calc(3.5rem+var(--osler-top-inset,0px))] shrink-0 border-b border-border flex items-center px-4 osler-titlebar-pt">
               <h2 className="text-sm font-semibold">{t("admin.studio.quickActions")}</h2>
             </div>
             <div className="flex-1 overflow-y-auto safe-pb">

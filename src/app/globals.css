@@ -1424,15 +1424,17 @@ html[data-wco="on"] .osler-wco-bar :is(
   width: 100%;
   height: 12px;
   background: var(--background);
-  z-index: 99;
+  /* Stay above toasts (100), photo/mermaid overlays and the walkthrough
+     (9999): WebKit needs this solid top-edge paint to remain the visible
+     topmost surface for the blur to be suppressed. */
+  z-index: 10000;
   pointer-events: none;
 }
 
 /* The strip is only mounted in installed iOS PWAs. Shifting the single
  * top-inset variable moves every surface that already honours it (app and
  * admin headers, bare routes, in-session top bars) below the strip. */
-html[data-ios-pwa-blur-fix="on"] .uworld-experience .rt-top {
-  height: calc(52px + var(--osler-top-inset, 0px));
+html[data-ios-pwa-blur-fix="on"] .uworld-experience {
   padding-top: var(--osler-top-inset, 0px);
 }
 

@@ -550,7 +550,7 @@ function AdminShellInner({ children }: AdminShellProps) {
               <SheetTitle>{t("admin.shell.brandAdmin")}</SheetTitle>
             </SheetHeader>
             <div className="flex h-full flex-col">
-              <div className="h-14 shrink-0 border-b border-border flex items-center px-4">
+              <div className="h-[calc(3.5rem+var(--osler-top-inset,0px))] shrink-0 border-b border-border flex items-center px-4 osler-titlebar-pt">
                 <div className="flex items-center gap-2.5">
                   <OslerMark variant="line" className="size-5 text-primary shrink-0" />
                   <div className="leading-tight">

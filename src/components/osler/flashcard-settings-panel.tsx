@@ -150,7 +150,7 @@ export function FlashcardSettingsPanel({
               : cn(
                   "absolute z-30",
                   isPhone
-                    ? "inset-0 safe-pb"
+                    ? "inset-0 safe-pb safe-pt"
                     : cn(
                         // Below the grown study header (3rem + top inset) so the
                         // two never overlap on an inset display.

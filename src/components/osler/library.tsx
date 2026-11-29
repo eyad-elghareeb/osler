@@ -772,7 +772,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
               exit={{ x: rtl ? 300 : -300 }}
               transition={MOTION_SPRING.soft}
               className={cn(
-                "absolute top-0 bottom-0 bg-sidebar flex flex-col",
+                "absolute top-0 bottom-0 bg-sidebar flex flex-col safe-pt",
                 rtl ? "right-0" : "left-0",
                 activeFile ? "w-80 max-w-[85vw]" : "w-full"
               )}

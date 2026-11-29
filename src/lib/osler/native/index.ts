@@ -16,3 +16,4 @@ export * from "./wake-lock";
 export * from "./permissions";
 export * from "./blur-effects";
 export * from "./window-controls";
+export * from "./ios-pwa-blur";
