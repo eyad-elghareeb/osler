@@ -16,6 +16,7 @@
  */
 
 import * as React from "react";
+import { isIosStandalonePwa } from "@/lib/osler/native";
 
 const INTERACTIVE =
   'button, a[href], [role="button"], [role="tab"], input:not([type="hidden"]), select, textarea, label, summary, [tabindex]:not([tabindex="-1"])';
@@ -35,6 +36,9 @@ interface PendingTap {
 
 export function PenTapProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
+    // iPad-only: reuse the same Apple-device, Home-Screen-PWA detection the
+    // iOS blur fix uses. No listeners are installed anywhere else.
+    if (!isIosStandalonePwa()) return;
     let pending: PendingTap | null = null;
     const timers = new Set<number>();
 
