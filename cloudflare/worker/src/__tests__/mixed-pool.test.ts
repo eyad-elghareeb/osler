@@ -11,7 +11,8 @@ import {
  * house schema) once reached renderers typed as string[] and crashed the
  * written evaluation panel (`toLocaleLowerCase` on an object) and painted
  * `[object Object]` rows in the admin preview. Everything that touches a
- * rubric now normalizes through `rubricText` / `rubricLabel`.
+ * rubric now normalizes through `rubricText` / `rubricItems` / `rubricLabel`,
+ * preserving points so self-marking can weight each criterion.
  */
 
 const mixedPack = {
@@ -66,16 +67,17 @@ describe("rubricLabel", () => {
 });
 
 describe("contentToQuestions — mixed packs", () => {
-  it("normalizes object rubrics to strings for written prompts", () => {
+  it("preserves rubric points while keeping every row renderable", () => {
     const pool = contentToQuestions(mixedPack, "uid-x", "Mixed test");
     const written = pool.filter((q) => q.rubric?.length);
     expect(written).toHaveLength(1);
     expect(written[0].rubric).toEqual([
-      "Two IV boluses of 0.9% saline",
+      { criterion: "Two IV boluses of 0.9% saline", points: 2 },
       "Potassium replacement before insulin",
     ]);
-    // No item survives as an object — the crash culprit.
-    for (const item of written[0].rubric ?? []) expect(typeof item).toBe("string");
+    for (const item of written[0].rubric ?? []) {
+      expect(typeof item === "string" || typeof item?.criterion === "string").toBe(true);
+    }
   });
 
   it("keeps MCQ items untouched alongside written ones", () => {

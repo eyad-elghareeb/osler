@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
 import { OslerThemeProvider, THEME_INIT_SCRIPT } from "@/components/osler/theme-provider";
+import { PenTapProvider } from "@/components/osler/pen-tap";
 import { OslerI18nProvider } from "@/components/osler/i18n-provider";
 import { AnimationsProvider } from "@/components/osler/animations-provider";
 import { SerwistProvider } from "@/components/osler/serwist-provider";
@@ -343,14 +344,16 @@ export default function RootLayout({
                 <RouteGuard>
                   <AnalyticsProvider>
                     <AnimationsProvider>
-                      {children}
+                      <PenTapProvider>
+                        {children}
                       {/* Account-switch / guest-upgrade conflict prompt. Mounted at
                           the root layout (not inside AppShell) so it can also fire
                           on /login after a register — the user picks a resolution
                           before the RouteGuard redirects them to the app. Inside
                           AnimationsProvider so its lazy `m` components get a
                           LazyMotion renderer. */}
-                      <AccountConflictDialog />
+                        <AccountConflictDialog />
+                      </PenTapProvider>
                     </AnimationsProvider>
                   </AnalyticsProvider>
                 </RouteGuard>
