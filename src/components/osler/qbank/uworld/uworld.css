@@ -267,6 +267,35 @@
   overflow-wrap: anywhere;
 }
 
+/* MarkdownContent renders a block-level div. Keep the letter, choice text
+   and peer percentage on one row like the reference runner's plain text. */
+.uworld-experience .ch-t {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.uworld-experience .ch-x {
+  display: inline;
+}
+
+.uworld-experience .ch-x > div {
+  display: inline;
+}
+
+.uworld-experience .ch-x p,
+.uworld-experience .ch-x ul,
+.uworld-experience .ch-x ol {
+  display: inline;
+  margin: 0;
+  padding: 0;
+}
+
+.uworld-experience .ch-x li {
+  display: inline;
+  list-style: none;
+}
+
 .uworld-experience .ch:hover {
   background: #e2e6f3;
 }
