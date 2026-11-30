@@ -40,13 +40,16 @@ export function PenTapProvider({ children }: { children: React.ReactNode }) {
     // iOS blur fix uses. No listeners are installed anywhere else.
     if (!isIosStandalonePwa()) return;
     let pending: PendingTap | null = null;
+    // Keep every tap in the window reachable: the native `click` arrives
+    // AFTER pointerup, so mutating only `pending` would miss it.
+    const activeTaps = new Set<PendingTap>();
     const timers = new Set<number>();
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType !== "pen" || e.button !== 0 || e.defaultPrevented) return;
       const el = e.target instanceof Element ? e.target.closest<HTMLElement>(INTERACTIVE) : null;
       if (!el || el.closest(IGNORE)) return;
-      pending = {
+      const tap: PendingTap = {
         pointerId: e.pointerId,
         x: e.clientX,
         y: e.clientY,
@@ -54,21 +57,30 @@ export function PenTapProvider({ children }: { children: React.ReactNode }) {
         target: el,
         sawClick: false,
       };
+      pending = tap;
+      activeTaps.add(tap);
     };
 
     const onClickCapture = () => {
-      if (pending) pending.sawClick = true;
+      for (const tap of activeTaps) tap.sawClick = true;
     };
 
     const onPointerUp = (e: PointerEvent) => {
       const tap = pending;
       pending = null;
       if (!tap || e.pointerId !== tap.pointerId) return;
-      if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > MAX_MOVE_PX) return;
-      if (Date.now() - tap.startedAt > MAX_TAP_MS) return;
+      if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > MAX_MOVE_PX) {
+        activeTaps.delete(tap);
+        return;
+      }
+      if (Date.now() - tap.startedAt > MAX_TAP_MS) {
+        activeTaps.delete(tap);
+        return;
+      }
 
       const timer = window.setTimeout(() => {
         timers.delete(timer);
+        activeTaps.delete(tap);
         if (tap.sawClick || !tap.target.isConnected) return;
         tap.target.click();
       }, NATIVE_CLICK_WAIT_MS);
@@ -77,6 +89,7 @@ export function PenTapProvider({ children }: { children: React.ReactNode }) {
 
     const onPointerCancel = () => {
       pending = null;
+      activeTaps.clear();
     };
 
     document.addEventListener("pointerdown", onPointerDown, true);

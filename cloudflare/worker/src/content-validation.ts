@@ -68,7 +68,13 @@ function validateRubricRows(rubric: any[], path: string, errors: string[]): void
 }
 
 /** Validate one flat MCQ list (quiz `questions`, bank flat `questions`). */
-export function validateMcqList(qs: any, path: string, errors: string[], vid: (v: any) => boolean): void {
+export function validateMcqList(
+  qs: any,
+  path: string,
+  errors: string[],
+  vid: (v: any) => boolean,
+  options: { allowNonMcq?: boolean } = {},
+): void {
   qs.forEach((q: any, i: number) => {
     const p = `${path}[${i}]`;
     if (!vid(q.id)) errors.push(`${p}: id required`);
@@ -89,7 +95,7 @@ export function validateMcqList(qs: any, path: string, errors: string[], vid: (v
         if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v < opts) seen.add(v);
       });
       if (q.correct.length < 2) errors.push(`${p}: multi-select needs at least two correct indices`);
-    } else if (q.correct !== -1 && (typeof q.correct !== "number" || q.correct < 0 || q.correct >= opts)) {
+    } else if ((!options.allowNonMcq || q.correct !== -1) && (typeof q.correct !== "number" || q.correct < 0 || q.correct >= opts)) {
       errors.push(`${p}: correct index out of bounds`);
     }
     if (isMulti) {
@@ -171,7 +177,7 @@ export function validateContent(contentType: string, parsed: any): string[] {
         if (typeof p.maxScore === "number" && Number.isFinite(p.maxScore)) {
           const sum = p.rubric.reduce((n: number, r: any) =>
             n + (typeof r === "string" ? 1 : Number(r?.points ?? r?.maxPoints ?? 1)), 0);
-          if (p.maxScore > sum) errors.push(`${prefix}: maxScore exceeds the sum of rubric points`);
+          if (p.maxScore !== sum) errors.push(`${prefix}: maxScore must equal the sum of rubric points`);
         }
       }
       if (p.maxScore !== undefined && (typeof p.maxScore !== "number" || !Number.isFinite(p.maxScore) || p.maxScore <= 0)) {
@@ -190,9 +196,15 @@ export function validateContent(contentType: string, parsed: any): string[] {
     if (!hasMcq || ws.length === 0) {
       errors.push("mixed: needs both MCQ content (`questions`, `passages`, and/or `emqs`) and written `prompts`");
     }
-    // Legacy mixed drafts may omit `correct` entirely; validate the key only
-    // when a pack actually declares one, so old content stays loadable.
-    validateMcqList(qs.filter((q: any) => q.correct !== undefined), "questions", errors, vid);
+    // Legacy mixed drafts may omit `correct`; validate only declared keys
+    // while keeping original indices in diagnostics.
+    const declared = qs.map((q: any, i: number) => ({ q, i })).filter(({ q }: any) => q.correct !== undefined);
+    const before = errors.length;
+    validateMcqList(declared.map(({ q }: any) => q), "questions", errors, vid, { allowNonMcq: true });
+    // Rebase paths from the compacted list back to the original indices.
+    for (let e = before; e < errors.length; e++) {
+      errors[e] = errors[e].replace(/^questions\[(\d+)\]/, (m: string, n: string) => `questions[${declared[+n].i}]`);
+    }
     if (parsed.emqs !== undefined) validateEmqSets(parsed.emqs, "emqs", errors, vid);
     ws.forEach((p: any, i: number) => {
       const prefix = `prompts[${i}]`;

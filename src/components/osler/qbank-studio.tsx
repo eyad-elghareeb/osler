@@ -1565,7 +1565,8 @@ export function QBankStudio({
     // and finally session.itemId (legacy compat).
     const uid = q.sourceUid ?? activeItem?.uid ?? session.itemId;
     if (!uid) return;
-    const selected = session.answers[idx];
+    const picked = q.multiple ? multiSelectAnswer(session, idx) : [session.answers[idx]].filter((v) => v !== undefined);
+    const selected = picked[0];
     const correct = q.multiple
       ? multiSelectScore(session, q, idx) >= 0.5
       : selected === q.correct;
@@ -1587,8 +1588,8 @@ export function QBankStudio({
     });
     // Peer stats: report every answered MCQ — the worker dedupes per
     // contributor, so repeats never inflate the aggregates.
-    if (selected !== undefined && q.correct >= 0) {
-      queueChoiceStat(uid, q.id, selected, q.choices.length);
+    if (q.correct >= 0) {
+      picked.forEach((choice) => queueChoiceStat(uid, q.id, choice, q.choices.length));
     }
     force();
   };

@@ -235,9 +235,10 @@ export function UWorldQuizView(props: Props) {
     haptic("selection");
     onSelect(c);
   };
+  const canSubmit = isMCQ ? selected.length >= (q?.multiple ? q.minSelect ?? 1 : 1) : (session.writtenDrafts[q?.id ?? ""]?.text ?? "").trim().length > 0;
+
   const submit = () => {
-    if (session.isReview || revealed || !isTutor || !q) return;
-    if (isMCQ && selected.length === 0) return;
+    if (session.isReview || revealed || !isTutor || !q || !canSubmit) return;
     if (!isMCQ && !(session.writtenDrafts[q.id]?.text ?? "").trim()) return;
     haptic("success");
     onSubmit();
@@ -584,7 +585,7 @@ export function UWorldQuizView(props: Props) {
             )}
 
             {!revealed && isTutor && !session.isReview && isMCQ && (
-              <button className="submit" disabled={selected.length === 0} onClick={submit}>{t("uworld.submit")}</button>
+              <button className="submit" disabled={!canSubmit} onClick={submit}>{t("uworld.submit")}</button>
             )}
             {!isTutor && !session.isReview && <div className="hint">{t("uworld.hint")}</div>}
             {qHighlights.length > 0 && !revealed && (

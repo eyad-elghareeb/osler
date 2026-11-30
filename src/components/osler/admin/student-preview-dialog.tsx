@@ -274,6 +274,7 @@ export function StudentPreviewDialog({
             mode: "tutor",
             questions,
             answers: {},
+            multiAnswers: {},
             revealed: {},
             flagged: {},
             current: 0,

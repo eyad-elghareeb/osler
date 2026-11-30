@@ -663,7 +663,6 @@ export function ResultsView({
               ) : (
                 <div className="space-y-1.5">
                   {visibleQuestions.map(({ q, i }) => {
-                    const ans = session.answers[i];
                     const picked = multiSelectAnswer(session, i);
                     const correctIdx = q.correctOptions ?? (q.multiple && q.correct >= 0 ? [q.correct] : [q.correct]);
                     const letters = (idxs: number[]) => idxs.filter((n) => n >= 0).map((n) => choiceLetter(n, item.lang)).join(", ");
