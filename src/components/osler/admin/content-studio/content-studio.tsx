@@ -535,7 +535,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   // ── Build the unified tree ────────────────────────────────────────────
   const unifiedTree = React.useMemo(() => {
     const typeToCat: Record<string, string> = {
-      quiz: "qbank", bank: "qbank", written: "qbank",
+      quiz: "qbank", bank: "qbank", written: "qbank", mixed: "qbank",
       flashcard: "flashcard", osce: "osce",
       library: "library", video: "videos",
       // Exam packs never publish (students get them through /v1/exams with

@@ -9,6 +9,7 @@ import { toast } from "@/hooks/use-toast";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { type HighlightItem, type WrittenDraft } from "@/lib/osler/storage";
 import { HIGHLIGHT_COLOR_KEYS, ERASER_TOOL } from "@/lib/osler/highlight-palette";
+import { rubricText } from "@/lib/osler/qbank-pool";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -29,7 +30,7 @@ import { useTitlebarTheme } from "@/hooks/use-native";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
 import { MarkdownContent } from "./markdown-content";
-import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs } from "./shared";
+import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs, multiSelectAnswer } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
 import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
 import { QBankTimer } from "./qbank-timer";
@@ -241,8 +242,9 @@ export function QuizView({
    *  distinct from a plain timed quiz, which behaves like a normal session. */
   const isExamAttempt = !!session.examAttempt && !readonly;
   const submitted = readonly || (!isExamMode && session.revealed[session.current]) || false;
-  const selected = session.answers[session.current];
+  const selected = multiSelectAnswer(session, session.current);
   const isMCQ = q ? q.correct >= 0 : false;
+  const canSubmit = isMCQ ? selected.length >= (q?.multiple ? q.minSelect ?? 1 : 1) : true;
   const qIsWritten = q ? (q.correct == null || q.correct < 0) && (!!q.rubric?.length || !!q.modelAnswer || !!q.examWritten) : false;
   const isPausedOrLocked = session.examPaused;
   const { t, rtl } = useI18n();
@@ -338,13 +340,13 @@ export function QuizView({
       packTitle: q.sourceTitle ?? session.itemTitle,
       qid: q.id,
       questionExcerpt: (q.stem || "").replace(/[#*`_[\]()!>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140),
-      selectedAnswer: selected !== undefined ? q.choices[selected] : undefined,
+      selectedAnswer: selected.length ? selected.map((n) => q.choices[n]).join(", ") : undefined,
       question: {
         stem: q.stem || "",
         choices: q.choices?.length ? q.choices : undefined,
-        correct: q.correct,
+        correct: Array.isArray(q.correct) ? q.correct[0] : q.correct,
         explanation: q.explanation || undefined,
-        selected,
+        selected: selected[0],
         lang: session.packLang,
       },
     };
@@ -534,7 +536,7 @@ export function QuizView({
         const evaluation = await gradeWithAI({
           question: q.stem,
           modelAnswer: q.modelAnswer,
-          rubric: q.rubric,
+          rubric: rubricText(q.rubric),
           userAnswer: draft.text,
           signal: abort.signal,
         });
@@ -863,7 +865,7 @@ export function QuizView({
     const eq = session.questions[idx];
     if (!eq) return null;
     const eqSubmitted = readonly || (!isExamMode && session.revealed[idx]) || false;
-    const eqSelected = session.answers[idx];
+    const eqSelected = multiSelectAnswer(session, idx);
     const eqIsMCQ = eq.correct >= 0;
     const eqIsWritten = !eqIsMCQ && (!!eq.rubric?.length || !!eq.modelAnswer || !!eq.examWritten);
     const eqHighlights = session.highlights?.[idx] ?? [];
@@ -895,7 +897,7 @@ export function QuizView({
             <ExplanationCard q={eq} selected={eqSelected} nonMcq={!eqIsMCQ} highlights={eqHighlights} packUid={activeItem.uid} questionIdx={idx} lang={activeItem.lang ?? "en"} item={activeItem} instant />
           ) : (
             <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
-              {t("qbank.session.selectOne")}
+              {eq.multiple ? t("qbank.session.selectMany") : t("qbank.session.selectOne")}
             </div>
           )}
       </div>
@@ -918,7 +920,7 @@ export function QuizView({
     const question = session.questions[qIdx];
     if (!question) return null;
     const qSubmitted = readonly || (!isExamMode && session.revealed[qIdx]) || false;
-    const qSelected = session.answers[qIdx];
+    const qSelected = multiSelectAnswer(session, qIdx);
     // Exam payloads are sanitized: `correct` is always -1 (the key never
     // reaches the client), so MCQ-ness falls back to "has choices" — written
     // exam items carry an empty choices array.
@@ -1006,12 +1008,16 @@ export function QuizView({
         {qIsMCQ ? (
           <div className="mt-6 space-y-3" data-walkthrough="qbank-options">
             <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-              {qSubmitted ? t("qbank.session.readOnly") : t("qbank.session.selectOne")}
+              {qSubmitted
+                ? t("qbank.session.readOnly")
+                : question.multiple
+                  ? t("qbank.session.selectMany")
+                  : t("qbank.session.selectOne")}
             </div>
             {qSubmitted && (
               <div className="mb-3 flex items-center gap-4 text-xs text-muted-foreground bg-muted/30 rounded-lg px-3 py-2 border border-border">
                 <div className="flex items-center gap-1.5">
-                  {qSelected === question.correct ? (
+                  {questionIsCorrect(session, question, qIdx) ? (
                     <><Check className="size-3.5 text-success" /><span className="text-success font-semibold">{t("qbank.session.correct")}</span></>
                   ) : (
                     <><X className="size-3.5 text-destructive" /><span className="text-destructive font-semibold">{t("qbank.session.incorrect")}</span></>
@@ -1036,8 +1042,9 @@ export function QuizView({
                   className={qTwoCol ? "grid grid-cols-2 gap-3" : "space-y-3"}
                 >
                   {question.choices.map((choice, idx) => {
-              const isSelected = qSelected === idx;
-              const isCorrect = idx === question.correct;
+              const isSelected = qSelected.includes(idx);
+              const correctSet = question.correctOptions ?? (question.multiple && question.correct >= 0 ? [question.correct] : [question.correct]);
+              const isCorrect = correctSet.includes(idx);
               const showResult = qSubmitted;
               const hasStrikethrough = qStrikethroughs.includes(idx);
               let stateClass = "border-border bg-card hover:border-primary/50 hover:bg-primary/5";
@@ -1105,7 +1112,7 @@ export function QuizView({
                     qSubmitted ? "cursor-default" : "cursor-pointer"
                   } ${hasStrikethrough ? "opacity-60" : ""} osler-touch-target`}
                 >
-                  <div className={`size-7 rounded-full border-2 flex items-center justify-center text-sm font-semibold shrink-0 ${letterBg}`}>
+                  <div className={`size-7 ${question.multiple ? "rounded-md" : "rounded-full"} border-2 flex items-center justify-center text-sm font-semibold shrink-0 ${letterBg}`}>
                     {letterContent}
                   </div>
                   <div
@@ -1603,7 +1610,7 @@ export function QuizView({
         // A focused toolbar button (Flag, Notes, Prev/Next…) must keep its
         // native Enter activation — don't also submit the question.
         if ((e.target as HTMLElement)?.closest?.("button, a, [role='button'], [role='tab']")) return;
-        if (isMCQ ? selected !== undefined : true) {
+        if (canSubmit) {
           e.preventDefault();
           submitWithHaptic();
         }
@@ -1615,7 +1622,7 @@ export function QuizView({
         case "qbank.pause": e.preventDefault(); togglePause(); break;
         case "qbank.flag": e.preventDefault(); flagWithHaptic(); break;
         case "qbank.submit":
-          if (!isExamMode && !submitted && (isMCQ ? selected !== undefined : true)) {
+          if (!isExamMode && !submitted && canSubmit) {
             e.preventDefault();
             submitWithHaptic();
           }
@@ -2484,7 +2491,7 @@ export function QuizView({
                 <div className="h-5 w-px bg-border mx-1 hidden sm:block" aria-hidden="true" />
 
                 {!isExamMode && !submitted && isMCQ && !(quizSettingsState.autoSubmit && session.mode === "tutor") && (
-                  <Button size="sm" onClick={submitWithHaptic} disabled={selected === undefined} className="h-9 rounded-lg">
+                  <Button size="sm" onClick={submitWithHaptic} disabled={!canSubmit} className="h-9 rounded-lg">
                     {t("qbank.session.submitAnswer")}
                   </Button>
                 )}
@@ -2677,7 +2684,7 @@ export function QuizView({
               </Button>
             ) : !isExamMode && !submitted && isMCQ && !(quizSettingsState.autoSubmit && session.mode === "tutor") ? (
               <Button
-                size="sm" onClick={submitWithHaptic} disabled={selected === undefined}
+                size="sm" onClick={submitWithHaptic} disabled={!canSubmit}
                 data-walkthrough="qbank-next"
                 className="flex-1 h-10 rounded-lg osler-touch-target"
               >

@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { transcribePhoto } from "@/lib/osler/grading";
 import type { ContentTreeNode } from "@/lib/osler/types";
+import { rubricEarnedPoints, rubricTotalPoints } from "@/lib/osler/types";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { questionAssetBase, SessionQuestion } from "./shared";
 import { MarkdownContent } from "./markdown-content";
@@ -1051,6 +1052,7 @@ export function WrittenEvaluationPanel({
 }) {
   const { t } = useI18n();
   const children = question.children ?? [];
+  const rubricTotal = question.maxScore ?? rubricTotalPoints(question.rubric);
   const isManualGrade = draft.evaluation?.source === "Manual grade";
   const explanation = question.explanation ?? "";
   const explanationBase = questionAssetBase(question, item);
@@ -1120,14 +1122,14 @@ export function WrittenEvaluationPanel({
             </h4>
             <span className="text-xs text-muted-foreground tabular-nums">
               {t("qbank.written.selfProgress", {
-                done: rubricState.filter(Boolean).length,
-                total: question.rubric.length,
+                done: rubricEarnedPoints(question.rubric, rubricState),
+                total: rubricTotal,
               })}
             </span>
           </div>
           <MetricBar
-            value={rubricState.filter(Boolean).length}
-            max={question.rubric.length}
+            value={rubricEarnedPoints(question.rubric, rubricState)}
+            max={rubricTotal}
             color="success"
             label={t("qbank.written.selfGradingRubric")}
           />
@@ -1164,16 +1166,23 @@ export function WrittenEvaluationPanel({
                     <Circle className="size-4 text-muted-foreground" />
                   )}
                 </Motion.span>
-                <span>{rubricLabel(item)}</span>
+                <span>
+                  {rubricLabel(item)}
+                  {typeof item === "object" && item.points > 0 && (
+                    <span className="ms-1 text-xs text-muted-foreground">
+                      ({t("qbank.written.points", { n: item.points })})
+                    </span>
+                  )}
+                </span>
               </Motion.button>
             );
           })}
           <div className="pt-2 border-t border-border text-xs text-muted-foreground">
             {t("qbank.written.selfScore")}:{" "}
             <span className="font-semibold text-foreground tabular-nums">
-              {rubricState.filter(Boolean).length}
+              {rubricEarnedPoints(question.rubric, rubricState)}
             </span>{" "}
-            / {question.rubric.length}
+            / {rubricTotal}
           </div>
         </div>
       )}

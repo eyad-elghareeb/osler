@@ -3,6 +3,7 @@
 import { ListChecks, CheckCircle2, Circle, Activity, User, AlertTriangle, Stethoscope } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SessionQuestion } from "./shared";
+import { rubricLabel } from "@/lib/osler/qbank-pool";
 
 
 
@@ -183,7 +184,7 @@ export function OsceEngineView({
                   ) : (
                     <Circle className="size-4 text-muted-foreground shrink-0 mt-0.5" />
                   )}
-                  <span>{item}</span>
+                  <span>{rubricLabel(item)}</span>
                 </button>
               );
             })}

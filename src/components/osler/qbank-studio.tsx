@@ -41,7 +41,7 @@ import { saveExamProgress, submitExamAttempt } from "@/lib/osler/cloud";
 import { HomeView } from "./qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
 import { UWorldQuizRouter } from "@/components/osler/qbank/uworld/uworld-router";
-import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs } from "./qbank/shared";
+import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer } from "./qbank/shared";
 
 
 interface QBankStudioProps {
@@ -638,7 +638,7 @@ export function QBankStudio({
   );
 
   const startCustomSession = React.useCallback(
-    async (pool: PoolQuestion[], meta: { title: string; engine: EngineType; mode?: TestMode; timerMinutes?: number; dismissAfterCorrect?: boolean; tagsFilter?: string[]; onlyMode?: OnlyMode; progressResolution?: ProgressResolution; autoBlocks?: AutoBlockRun; isReview?: boolean; savedDrafts?: Record<string, WrittenDraft>; savedRubricState?: Record<string, boolean[]>; savedAnswers?: Record<number, number>; savedRevealed?: Record<number, boolean>; savedFlagged?: Record<number, boolean>; savedRatings?: Record<string, "easy" | "hard" | "unknown">; savedQuestionTimes?: Record<string, number>; savedHighlights?: Record<number, HighlightItem[]> }) => {
+    async (pool: PoolQuestion[], meta: { title: string; engine: EngineType; mode?: TestMode; timerMinutes?: number; dismissAfterCorrect?: boolean; tagsFilter?: string[]; onlyMode?: OnlyMode; progressResolution?: ProgressResolution; autoBlocks?: AutoBlockRun; isReview?: boolean; savedDrafts?: Record<string, WrittenDraft>; savedRubricState?: Record<string, boolean[]>; savedAnswers?: Record<number, number>; savedMultiAnswers?: Record<number, number[]>; savedRevealed?: Record<number, boolean>; savedFlagged?: Record<number, boolean>; savedRatings?: Record<string, "easy" | "hard" | "unknown">; savedQuestionTimes?: Record<string, number>; savedHighlights?: Record<number, HighlightItem[]> }) => {
       if (pool.length === 0) return;
       const sessionId = `custom-${Date.now()}`;
       const totalTime = (meta.timerMinutes ?? pool.length) * 60;
@@ -650,6 +650,7 @@ export function QBankStudio({
         mode: meta.mode ?? testMode,
         questions: pool as SessionQuestion[],
         answers: meta.savedAnswers ?? {},
+        multiAnswers: meta.savedMultiAnswers ?? {},
         revealed: meta.savedRevealed ?? {},
         flagged: meta.savedFlagged ?? {},
         current: 0,
@@ -750,6 +751,7 @@ export function QBankStudio({
           };
           const remapped = remapSessionIndexMaps(s, finalPool);
           meta.savedAnswers = remapped.answers;
+          meta.savedMultiAnswers = remapped.multiAnswers;
           meta.savedRevealed = remapped.revealed;
           meta.savedFlagged = remapped.flagged;
           meta.savedRatings = s.ratings;
@@ -922,6 +924,7 @@ export function QBankStudio({
         mode: sessionMode,
         questions,
         answers: {},
+        multiAnswers: {},
         revealed: {},
         flagged: {},
         current: 0,
@@ -1120,15 +1123,15 @@ export function QBankStudio({
   const recordTimedAnswers = (s: SessionData) => {
     for (let i = 0; i < s.questions.length; i++) {
       const q = s.questions[i];
-      const selected = s.answers[i];
-      if (!q || q.correct < 0 || selected === undefined) continue;
+      const picked = q?.multiple ? multiSelectAnswer(s, i) : [s.answers[i]].filter((v) => v !== undefined);
+      if (!q || q.correct < 0 || picked.length === 0) continue;
       // P2-5 chain, same as recordAnswer: real source pack, then the
       // single-pack path, then the session item id (legacy).
       const uid = q.sourceUid ?? activeItem?.uid ?? s.itemId;
       if (!uid) continue;
-      const correct = selected === q.correct;
+      const correct = q.multiple ? multiSelectScore(s, q, i) >= 0.5 : picked[0] === q.correct;
       storage.recordAnswer(uid, q.id, "quiz", {
-        selected,
+        selected: picked[0],
         correct,
         flagged: !!s.flagged[i],
         dismissed: !!s.dismissAfterCorrect && correct,
@@ -1142,7 +1145,7 @@ export function QBankStudio({
       });
       // Peer stats, same as the reveal path — endSession flushes the buffer
       // right after this, and the worker dedupes per contributor.
-      queueChoiceStat(uid, q.id, selected, q.choices.length);
+      picked.forEach((choice) => queueChoiceStat(uid, q.id, choice, q.choices.length));
     }
     force();
   };
@@ -1562,8 +1565,11 @@ export function QBankStudio({
     // and finally session.itemId (legacy compat).
     const uid = q.sourceUid ?? activeItem?.uid ?? session.itemId;
     if (!uid) return;
-    const selected = session.answers[idx];
-    const correct = selected === q.correct;
+    const picked = q.multiple ? multiSelectAnswer(session, idx) : [session.answers[idx]].filter((v) => v !== undefined);
+    const selected = picked[0];
+    const correct = q.multiple
+      ? multiSelectScore(session, q, idx) >= 0.5
+      : selected === q.correct;
     // P5-6: dismiss-after-correct semantics — if the session was started
     // with dismissAfterCorrect=true and the answer is correct, mark the
     // record as dismissed (Tracker will hide it from the default view).
@@ -1582,8 +1588,8 @@ export function QBankStudio({
     });
     // Peer stats: report every answered MCQ — the worker dedupes per
     // contributor, so repeats never inflate the aggregates.
-    if (selected !== undefined && q.correct >= 0) {
-      queueChoiceStat(uid, q.id, selected, q.choices.length);
+    if (q.correct >= 0) {
+      picked.forEach((choice) => queueChoiceStat(uid, q.id, choice, q.choices.length));
     }
     force();
   };
@@ -1638,10 +1644,19 @@ export function QBankStudio({
             const isMCQ = !!q && q.correct >= 0;
             const settings = quizSettingsStore.getSync();
             const willAutoSubmit =
-              settings.autoSubmit && session.mode === "tutor" && isMCQ;
+              settings.autoSubmit && session.mode === "tutor" && isMCQ && !q?.multiple;
 
             setSession((s) => {
               if (!s) return s;
+              if (q?.multiple) {
+                const current = s.multiAnswers?.[s.current] ?? [];
+                const picked = current.includes(idx)
+                  ? current.filter((i) => i !== idx)
+                  : [...current, idx].sort((a, b) => a - b);
+                const max = q.maxSelect ?? q.choices.length;
+                if (!current.includes(idx) && picked.length > max) return s;
+                return { ...s, multiAnswers: { ...s.multiAnswers, [s.current]: picked } };
+              }
               const next = { ...s, answers: { ...s.answers, [s.current]: idx } };
               if (willAutoSubmit && !next.revealed[s.current]) {
                 next.revealed = { ...next.revealed, [s.current]: true };
@@ -1714,11 +1729,9 @@ export function QBankStudio({
               recordAnswer(session.current, q);
             } else if (q) {
               // Non-MCQ: record based on rubric/written
-              const rubricState = session.rubricState[q.id] ?? [];
-              const rubricScore = rubricState.filter(Boolean).length;
               const correct =
                 q.rubric && q.rubric.length > 0
-                  ? rubricScore / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100
+                  ? rubricScoreRatio(session, q) >= WRITTEN_PASSING_PERCENT / 100
                   : true;
               const uid = q.sourceUid ?? activeItem?.uid ?? session.itemId;
               const shouldDismiss = !!session.dismissAfterCorrect && correct;

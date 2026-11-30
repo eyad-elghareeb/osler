@@ -250,6 +250,7 @@ export function MyWorkButton({
 }
 
 function categoryLabel(o: ContentObject, t: (k: never) => string): string {
-  const cat = CATEGORIES.find((c) => c.contentType === o.content_type);
+  const type = o.content_type === "mixed" || o.content_type === "bank" || o.content_type === "written" || o.content_type === "exam" ? "quiz" : o.content_type;
+  const cat = CATEGORIES.find((c) => c.contentType === type);
   return cat ? t(cat.labelKey as never) : o.content_type;
 }
