@@ -182,12 +182,14 @@ export function UwModal({
   title,
   color = "#f8a858",
   dark = false,
+  wide = false,
   children,
   actions,
 }: {
   title: string;
   color?: string;
   dark?: boolean;
+  wide?: boolean;
   children: React.ReactNode;
   actions: React.ReactNode;
 }) {
@@ -196,7 +198,7 @@ export function UwModal({
   return createPortal(
     <div className={dark ? "uworld-portal dark" : "uworld-portal"}>
       <div className="mo">
-        <div className="mo-box" role="dialog" aria-modal="true" aria-label={title}>
+        <div className={wide ? "mo-box mo-wide" : "mo-box"} role="dialog" aria-modal="true" aria-label={title}>
         <div className="mo-h" style={{ background: color }}>{title}</div>
           <div className="mo-b">{children}</div>
           <div className="mo-f">{actions}</div>

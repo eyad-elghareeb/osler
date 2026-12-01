@@ -756,8 +756,11 @@ export function UWorldQuizView(props: Props) {
           dark={dark}
           title={t("uworld.settingsTitle")}
           color="#3a50a4"
+          wide
           actions={<button className="yes" onClick={() => setModal(null)}>{t("uworld.close")}</button>}
         >
+          <div className="uw-settings-grid">
+            <div className="uw-settings-col">
           {/* Interface switch — persisted, so the next session opens in the
               chosen view. */}
           <div className="uw-section-head"><LayoutTemplate className="size-4" />{t("qbank.settings.interfaceMode")}</div>
@@ -801,6 +804,8 @@ export function UWorldQuizView(props: Props) {
             </select>
           </UwSettingRow>
 
+            </div>
+            <div className="uw-settings-col">
           <div className="uw-section-head"><BookOpen className="size-4" />{t("uworld.explanationMode")}</div>
           <div className="uw-iface-row">
             <button
@@ -827,6 +832,8 @@ export function UWorldQuizView(props: Props) {
           <UwSettingRow icon={ShieldCheck} label={t("qbank.settings.confirmFinish")}>
             <Switch checked={quizPrefs.confirmFinish} onCheckedChange={(v) => { haptic("selection"); updateQuizPrefs({ confirmFinish: v }); }} />
           </UwSettingRow>
+            </div>
+          </div>
         </UwModal>
       )}
     </div>
