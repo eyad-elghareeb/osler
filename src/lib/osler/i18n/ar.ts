@@ -915,6 +915,7 @@ export const ar = {
     "uworld.reverseColorOpt": "عكس الألوان",
     "uworld.highlightOpt": "إبراز النص المحدد",
     "uworld.showListOpt": "إظهار قائمة الأسئلة",
+    "uworld.hideListOpt": "إخفاء قائمة الأسئلة",
     "uworld.showPeerStats": "إظهار إحصاءات إجابات المشاركين",
     "uworld.showTimer": "إظهار المؤقت",
     "uworld.textSize": "حجم النص",

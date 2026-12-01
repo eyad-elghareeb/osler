@@ -914,6 +914,7 @@ export const en = {
     "uworld.reverseColorOpt": "Reverse color",
     "uworld.highlightOpt": "Highlight selected text",
     "uworld.showListOpt": "Show question list",
+    "uworld.hideListOpt": "Hide question list",
     "uworld.showPeerStats": "Show peer answer statistics",
     "uworld.showTimer": "Show timer",
     "uworld.textSize": "Text size",
