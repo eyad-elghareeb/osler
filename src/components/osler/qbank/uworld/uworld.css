@@ -985,8 +985,18 @@
   padding-top: 30px;
 }
 
+.uworld-portal .mo-box.mo-wide {
+  width: 760px;
+  max-width: calc(100vw - 24px);
+}
+
+.uworld-portal .mo-wide .mo-b {
+  max-height: 72vh;
+  overflow-y: auto;
+}
+
 .uworld-portal .mo-box {
-  width: 600px;
+  width: min(600px, calc(100vw - 24px));
   height: fit-content;
   background: #fff;
   font-family: "Open Sans", sans-serif;
@@ -1130,11 +1140,29 @@
   margin-top: 8px;
 }
 
+.uworld-experience .uw-settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 20px;
+}
+
+@media (min-width: 680px) {
+  .uworld-experience .uw-settings-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.uworld-experience .uw-settings-col .uw-section-head:first-child {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+}
+
 .uworld-experience .uw-setting {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 0;
+  gap: 10px;
+  padding: 6px 0;
   border-bottom: 1px solid #eee;
 }
 
