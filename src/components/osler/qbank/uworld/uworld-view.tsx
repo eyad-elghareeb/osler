@@ -11,7 +11,7 @@
  */
 
 import * as React from "react";
-import { ArrowLeft, BarChart3, Clock3, CalendarDays, LayoutTemplate, Moon, Contrast, Highlighter, List, Timer, Type, BookOpen, Zap, Forward, ShieldCheck, GraduationCap } from "lucide-react";
+import { ArrowLeft, BarChart3, Clock3, CalendarDays, LayoutTemplate, Moon, Contrast, Highlighter, List, Timer, Type, BookOpen, Zap, Forward, GraduationCap } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import type { QuizView } from "../quiz-view";
 import { MarkdownContent } from "../markdown-content";
@@ -80,13 +80,18 @@ function UwSettingRow({
   description?: string;
   children: React.ReactNode;
 }) {
+  // Label every control with its row text — the runner's switches are
+  // otherwise announced as unnamed controls.
+  const control = React.isValidElement(children)
+    ? React.cloneElement(children as React.ReactElement<Record<string, unknown>>, { "aria-label": label })
+    : children;
   return (
-    <div className="uw-setting">
-      <div className="uw-setting-icon"><Icon className="size-4" /></div>
+    <div className="uw-setting" role="group" aria-label={label}>
+      <div className="uw-setting-icon" aria-hidden="true"><Icon className="size-4" /></div>
       <div className="uw-setting-body">
         <div className="uw-setting-label">{label}</div>
         {description && <div className="uw-setting-desc">{description}</div>}
-        {children}
+        {control}
       </div>
     </div>
   );
@@ -221,21 +226,26 @@ export function UWorldQuizView(props: Props) {
     };
   }, []);
 
+  // While paused, read the clock at the pause instant so the countdown and
+  // elapsed time freeze — matching the standard Osler timer. The studio shifts
+  // `timeEndsAt` on resume, so the frozen value stays coherent.
+  const clockNow = session.examPaused && session.pauseStartedAt ? session.pauseStartedAt : now;
   const remainingSec = React.useMemo(() => {
     if (session.isReview) return 0;
-    if (session.timeEndsAt) return Math.max(0, Math.ceil((session.timeEndsAt - now) / 1000));
-    return Math.max(0, Math.ceil((session.examTimeRemaining - (now - session.startedAt)) / 1000));
-  }, [session.isReview, session.timeEndsAt, session.examTimeRemaining, session.startedAt, now]);
+    if (session.timeEndsAt) return Math.max(0, Math.ceil((session.timeEndsAt - clockNow) / 1000));
+    return Math.max(0, Math.ceil((session.examTimeRemaining - (clockNow - session.startedAt)) / 1000));
+  }, [session.isReview, session.timeEndsAt, session.examTimeRemaining, session.startedAt, clockNow]);
   const elapsedSec = React.useMemo(
-    () => Math.max(0, Math.floor((now - session.startedAt - (session.pausedMs ?? 0)) / 1000)),
-    [now, session.startedAt, session.pausedMs],
+    () => Math.max(0, Math.floor((clockNow - session.startedAt - (session.pausedMs ?? 0)) / 1000)),
+    [clockNow, session.startedAt, session.pausedMs],
   );
 
   React.useEffect(() => {
+    if (session.examPaused) return;
     if (!session.isReview && isTimed && !preview && remainingSec <= 0 && modal !== "timeup") {
       setModal("timeup");
     }
-  }, [remainingSec, isTimed, session.isReview, preview, modal]);
+  }, [remainingSec, isTimed, session.isReview, preview, modal, session.examPaused]);
 
   const timerText = session.isReview
     ? t("uworld.reviewMode")
@@ -271,7 +281,7 @@ export function UWorldQuizView(props: Props) {
   const splitExplanation = revealed && quizPrefs.explanationMode === "split";
 
   const choose = (c: number) => {
-    if (session.isReview || revealed || !q) return;
+    if (session.examPaused || session.isReview || revealed || !q) return;
     haptic("selection");
     onSelect(c);
   };
@@ -293,7 +303,7 @@ export function UWorldQuizView(props: Props) {
   // Keyboard: A-E / 1-5 select, arrows move, Enter submits — exactly the clone.
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (modal || reportOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (modal || session.examPaused || reportOpen || e.ctrlKey || e.metaKey || e.altKey) return;
       if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement)?.tagName ?? "")) return;
       const k = e.key.toUpperCase();
       if (e.key === "ArrowRight") { e.preventDefault(); handleNext(); }
@@ -495,9 +505,20 @@ export function UWorldQuizView(props: Props) {
       )}
       <div className="rt-main">
         <div className="rt-top">
-          <button className="tb menu" onClick={() => setListOpen((v) => !v)} aria-label={t("uworld.showListOpt")}>
+          <button className="tb menu" onClick={() => { haptic("selection"); setListOpen((v) => !v); }} aria-label={listOpen ? t("uworld.hideListOpt") : t("uworld.showListOpt")}>
             <UwIco n="menu" s={24} />
           </button>
+          {!listOpen && (
+            <button
+              type="button"
+              className="tb"
+              title={t("uworld.back")}
+              aria-label={t("uworld.back")}
+              onClick={() => { haptic("selection"); onExitRequest(); }}
+            >
+              <ArrowLeft className="size-5" />
+            </button>
+          )}
           <div className="tb-info">
             <b>{t("uworld.item", { n: idx + 1, total: session.questions.length })}</b>
             <small>{t("uworld.questionId", { id: q.id })}</small>
@@ -508,25 +529,26 @@ export function UWorldQuizView(props: Props) {
             <span>{t("uworld.mark")}</span>
           </label>
           <div className="tb-sp" />
-          <button className="tb" disabled={idx === 0} onClick={onPrev}>
+          <button className="tb" aria-label={t("uworld.previous")} disabled={idx === 0} onClick={onPrev}>
             <UwIco n="prev" /><span>{t("uworld.previous")}</span>
           </button>
-          <button className="tb" onClick={handleNext}>
+          <button className="tb" aria-label={idx >= session.questions.length - 1 ? t("uworld.endBlock") : t("uworld.next")} onClick={handleNext}>
             <UwIco n="next" /><span>{idx >= session.questions.length - 1 ? t("uworld.endBlock") : t("uworld.next")}</span>
           </button>
           <div className="tb-sp2" />
           <button
             className="tb"
+            aria-label={t("uworld.fullScreen")}
             onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())}
           >
             <UwIco n="full" /><span>{t("uworld.fullScreen")}</span>
           </button>
-          <button className="tb" onClick={() => props.onToggleAiAssistant()}><UwIco n="chat" /><span>{t("uworld.assistant")}</span></button>
-          <button className={cn("tb", lab && "on")} aria-pressed={lab} onClick={() => { haptic("selection"); setLab((v) => !v); }}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
-          <button className="tb" onClick={() => { haptic("selection"); props.onToggleNotes(); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>
-          <button className={cn("tb", calc && "on")} aria-pressed={calc} onClick={() => { haptic("selection"); setCalc((v) => !v); }}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
-          <button className="tb" aria-pressed={rev} onClick={() => { haptic("selection"); setRev((v) => !v); }}><UwIco n="contrast" /><span>{t("uworld.reverseColor")}</span></button>
-          <button className="tb zoom" onClick={() => setZoom(zoom % 3 + 1)}>
+          <button className="tb" aria-label={t("uworld.assistant")} onClick={() => props.onToggleAiAssistant()}><UwIco n="chat" /><span>{t("uworld.assistant")}</span></button>
+          <button className={cn("tb", lab && "on")} aria-label={t("uworld.labValues")} aria-pressed={lab} onClick={() => { haptic("selection"); setLab((v) => !v); }}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
+          <button className="tb" aria-label={t("uworld.notes")} onClick={() => { haptic("selection"); props.onToggleNotes(); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>
+          <button className={cn("tb", calc && "on")} aria-label={t("uworld.calculator")} aria-pressed={calc} onClick={() => { haptic("selection"); setCalc((v) => !v); }}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
+          <button className="tb" aria-label={t("uworld.reverseColor")} aria-pressed={rev} onClick={() => { haptic("selection"); setRev((v) => !v); }}><UwIco n="contrast" /><span>{t("uworld.reverseColor")}</span></button>
+          <button className="tb zoom" aria-label={t("uworld.textZoom")} onClick={() => { haptic("selection"); setZoom(zoom % 3 + 1); }}>
             <span className="zz">
               <b className={zoom === 1 ? "on" : ""} style={{ fontSize: 11 }}>A</b>
               <b className={zoom === 2 ? "on" : ""} style={{ fontSize: 15 }}>A</b>
@@ -534,7 +556,7 @@ export function UWorldQuizView(props: Props) {
             </span>
             <span>{t("uworld.textZoom")}</span>
           </button>
-          <button className="tb" onClick={() => setModal("settings")}><UwIco n="gear" /><span>{t("uworld.settings")}</span></button>
+          <button className="tb" aria-label={t("uworld.settings")} onClick={() => { haptic("selection"); setModal("settings"); }}><UwIco n="gear" /><span>{t("uworld.settings")}</span></button>
         </div>
 
         <div className="rt-body">
@@ -570,7 +592,7 @@ export function UWorldQuizView(props: Props) {
                   const isSelected = selected.includes(c);
                   const correctSet = q.correctOptions ?? (q.multiple && q.correct >= 0 ? [q.correct] : [q.correct]);
                   const mark = revealed ? (correctSet.includes(c) ? "ok" : isSelected ? "no" : "") : "";
-                  const pct = revealed ? choicePercent(stat, c, q.choices.length) : null;
+                  const pct = revealed && showPeerStats ? choicePercent(stat, c, q.choices.length) : null;
                   return (
                     <div
                       key={c}
@@ -828,9 +850,6 @@ export function UWorldQuizView(props: Props) {
           </UwSettingRow>
           <UwSettingRow icon={Forward} label={t("qbank.settings.autoAdvance")}>
             <Switch checked={quizPrefs.autoAdvance} onCheckedChange={(v) => { haptic("selection"); updateQuizPrefs({ autoAdvance: v }); }} />
-          </UwSettingRow>
-          <UwSettingRow icon={ShieldCheck} label={t("qbank.settings.confirmFinish")}>
-            <Switch checked={quizPrefs.confirmFinish} onCheckedChange={(v) => { haptic("selection"); updateQuizPrefs({ confirmFinish: v }); }} />
           </UwSettingRow>
             </div>
           </div>

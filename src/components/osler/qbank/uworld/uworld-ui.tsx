@@ -193,12 +193,34 @@ export function UwModal({
   children: React.ReactNode;
   actions: React.ReactNode;
 }) {
+  const boxRef = React.useRef<HTMLDivElement>(null);
+
+  // Escape dismisses via the modal's cancel/close action (never its confirm),
+  // and focus enters the dialog and returns to the trigger on close.
+  React.useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const box = boxRef.current;
+    const cancel = box?.querySelector<HTMLElement>(".mo-f .no") ?? box?.querySelector<HTMLElement>(".mo-f button");
+    cancel?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancel?.click();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      previous?.focus();
+    };
+  }, []);
+
   // Portal to body so the runner's full-screen stacking context cannot trap
   // its own modals beneath studio dialogs mounted later at the same z-index.
   return createPortal(
     <div className={dark ? "uworld-portal dark" : "uworld-portal"}>
       <div className="mo">
-        <div className={wide ? "mo-box mo-wide" : "mo-box"} role="dialog" aria-modal="true" aria-label={title}>
+        <div ref={boxRef} className={wide ? "mo-box mo-wide" : "mo-box"} role="dialog" aria-modal="true" aria-label={title}>
         <div className="mo-h" style={{ background: color }}>{title}</div>
           <div className="mo-b">{children}</div>
           <div className="mo-f">{actions}</div>
