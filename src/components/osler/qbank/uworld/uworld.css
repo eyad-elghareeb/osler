@@ -982,7 +982,14 @@
   z-index: 80;
   display: flex;
   justify-content: center;
-  padding-top: 30px;
+  align-items: flex-start;
+  padding-top: max(30px, var(--osler-top-inset, 0px));
+  padding-bottom: 12px;
+  overflow-y: auto;
+}
+
+.uworld-portal .mo-box {
+  margin: auto;
 }
 
 .uworld-portal .mo-box.mo-wide {
@@ -1048,6 +1055,7 @@
 
 .uworld-portal .mo-f .no {
   background: #c8c8c8;
+  color: #1a1a1a;
 }
 
 .uworld-experience .tut {
@@ -1062,26 +1070,26 @@
 }
 
 /* enhanced settings modal: interface switch + grouped options */
-.uworld-experience .uw-iface {
+.uworld-portal .uw-iface {
   background: #f4f5fa;
   border: 1px solid #c8cddd;
   padding: 12px 14px;
   margin-bottom: 16px;
 }
 
-.uworld-experience .uw-iface b {
+.uworld-portal .uw-iface b {
   display: block;
   font-size: 14px;
   color: #3a50a4;
   margin-bottom: 10px;
 }
 
-.uworld-experience .uw-iface-row {
+.uworld-portal .uw-iface-row {
   display: flex;
   gap: 8px;
 }
 
-.uworld-experience .uw-iface-btn {
+.uworld-portal .uw-iface-btn {
   flex: 1;
   border: 1px solid #889;
   border-radius: 3px;
@@ -1092,26 +1100,26 @@
   background: linear-gradient(#f7f7f7, #cfcfd4);
 }
 
-.uworld-experience .uw-iface-btn.on {
+.uworld-portal .uw-iface-btn.on {
   background: #3a50a4;
   border-color: #3a50a4;
   color: #fff;
   cursor: default;
 }
 
-.uworld-experience .uw-iface-btn:not(:disabled):hover {
+.uworld-portal .uw-iface-btn:not(:disabled):hover {
   background: #1f3585;
   color: #fff;
 }
 
-.uworld-experience .uw-iface small {
+.uworld-portal .uw-iface small {
   display: block;
   color: #777;
   font-size: 12px;
   margin-top: 8px;
 }
 
-.uworld-experience .uw-settings-sep {
+.uworld-portal .uw-settings-sep {
   border-top: 1px solid #e0e0e0;
   margin: 16px 0 12px;
   padding-top: 10px;
@@ -1121,7 +1129,7 @@
 }
 
 /* Organized settings rows */
-.uworld-experience .uw-section-head {
+.uworld-portal .uw-section-head {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1133,32 +1141,32 @@
   color: #3a50a4;
 }
 
-.uworld-experience .uw-hint {
+.uworld-portal .uw-hint {
   display: block;
   color: #777;
   font-size: 12px;
   margin-top: 8px;
 }
 
-.uworld-experience .uw-settings-grid {
+.uworld-portal .uw-settings-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0 20px;
 }
 
 @media (min-width: 680px) {
-  .uworld-experience .uw-settings-grid {
+  .uworld-portal .uw-settings-grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 
-.uworld-experience .uw-settings-col .uw-section-head:first-child {
+.uworld-portal .uw-settings-col .uw-section-head:first-child {
   margin-top: 0;
   border-top: 0;
   padding-top: 0;
 }
 
-.uworld-experience .uw-setting {
+.uworld-portal .uw-setting {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1166,12 +1174,12 @@
   border-bottom: 1px solid #eee;
 }
 
-.uworld-experience .uw-setting-body > button,
-.uworld-experience .uw-setting-body > select {
+.uworld-portal .uw-setting-body > button,
+.uworld-portal .uw-setting-body > select {
   flex: none;
 }
 
-.uworld-experience .uw-setting-icon {
+.uworld-portal .uw-setting-icon {
   width: 32px;
   height: 32px;
   flex: none;
@@ -1183,7 +1191,7 @@
   color: #3a50a4;
 }
 
-.uworld-experience .uw-setting-body {
+.uworld-portal .uw-setting-body {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -1192,46 +1200,62 @@
   gap: 10px;
 }
 
-.uworld-experience .uw-setting-label {
+.uworld-portal .uw-setting-label {
   font-size: 14px;
   font-weight: 600;
   flex: 1;
   min-width: 0;
 }
 
-.uworld-experience .uw-setting-desc {
+.uworld-portal .uw-setting-desc {
   font-size: 12px;
   color: #777;
 }
 
-.uworld-experience .uw-setting select {
+/* Radix switches use Osler theme tokens; force the UWorld skin inside the
+   runner's settings so light Osler + UWorld-dark cannot produce a pale track. */
+.uworld-portal .uw-setting-body button[role="switch"] {
+  background: #9aa2b4;
+  border-color: transparent;
+}
+
+.uworld-portal .uw-setting-body button[role="switch"][data-state="checked"] {
+  background: #3a50a4;
+  border-color: transparent;
+}
+
+.uworld-portal .uw-setting-body button[role="switch"] span {
+  background: #fff;
+}
+
+.uworld-portal .uw-setting select {
   border: 1px solid #aaa;
   padding: 4px 8px;
   background: #fff;
   color: #333;
 }
 
-.uworld-experience .uw-iface-btn {
+.uworld-portal .uw-iface-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
 }
 
-.uworld-experience.dark .uw-section-head {
+.uworld-portal.dark .uw-section-head {
   border-color: #444b5a;
   color: #a9bfff;
 }
 
-.uworld-experience.dark .uw-setting,
-.uworld-experience.dark .uw-setting-icon,
-.uworld-experience.dark .uw-setting select {
+.uworld-portal.dark .uw-setting,
+.uworld-portal.dark .uw-setting-icon,
+.uworld-portal.dark .uw-setting select {
   border-color: #444b5a;
   background: transparent;
   color: #e8eaed;
 }
 
-.uworld-experience.dark .uw-setting-icon {
+.uworld-portal.dark .uw-setting-icon {
   background: #232935;
   color: #a9bfff;
 }
@@ -1371,7 +1395,7 @@
 }
 
 .uworld-experience.dark .uw-iface b,
-.uworld-experience.dark .uw-settings-sep {
+.uworld-portal.dark .uw-settings-sep {
   color: #a9bfff;
 }
 
@@ -1413,7 +1437,7 @@
   background: #4a5160;
 }
 
-.uworld-experience.dark .uw-settings-sep {
+.uworld-portal.dark .uw-settings-sep {
   border-top-color: #444b5a;
 }
 
@@ -1488,7 +1512,6 @@
 
 .uworld-experience.dark.rev .res,
 .uworld-experience.dark.rev .obj,
-.uworld-experience.dark.rev .mo-box,
 .uworld-experience.dark.rev .uw-expl {
   background: #151515;
   color: #fff;
