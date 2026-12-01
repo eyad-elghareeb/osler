@@ -851,6 +851,7 @@ export const ar = {
 
     /* UWorld-style runner chrome */
     "uworld.item": "سؤال {n} من {total}",
+    "uworld.back": "العودة إلى بنك الأسئلة",
     "uworld.questionId": "رقم السؤال: {id}",
     "uworld.mark": "تعليم",
     "uworld.previous": "السابق",
@@ -914,6 +915,8 @@ export const ar = {
     "uworld.reverseColorOpt": "عكس الألوان",
     "uworld.highlightOpt": "إبراز النص المحدد",
     "uworld.showListOpt": "إظهار قائمة الأسئلة",
+    "uworld.showPeerStats": "إظهار إحصاءات إجابات المشاركين",
+    "uworld.showTimer": "إظهار المؤقت",
     "uworld.textSize": "حجم النص",
     "uworld.small": "صغير",
     "uworld.medium": "متوسط",

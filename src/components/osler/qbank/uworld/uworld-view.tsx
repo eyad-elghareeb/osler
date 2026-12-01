@@ -11,6 +11,7 @@
  */
 
 import * as React from "react";
+import { ArrowLeft, BarChart3, Clock3, CalendarDays } from "lucide-react";
 import type { QuizView } from "../quiz-view";
 import { MarkdownContent } from "../markdown-content";
 import { questionAssetBase, questionTimeKey, choiceLetter, imageListOf, ContentImageFigure, multiSelectAnswer } from "../shared";
@@ -21,6 +22,7 @@ import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useResizableSidebar, SidebarResizeHandle } from "@/hooks/use-resizable-sidebar";
 import { haptic } from "@/lib/osler/native";
+import { storage } from "@/lib/osler/storage";
 import type { HighlightItem } from "@/lib/osler/storage";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { cn } from "@/lib/utils";
@@ -38,6 +40,8 @@ interface UwPrefs {
   zoom?: number;
   listOpen?: boolean;
   hlOn?: boolean;
+  showPeerStats?: boolean;
+  showTimer?: boolean;
 }
 
 function loadUwPrefs(): UwPrefs {
@@ -113,6 +117,8 @@ export function UWorldQuizView(props: Props) {
   const [zoom, setZoom] = React.useState(prefs.zoom ?? 1);
   const [modal, setModal] = React.useState<"end1" | "end2" | "settings" | "suspend" | "timeup" | null>(null);
   const [hlOn, setHlOn] = React.useState(prefs.hlOn ?? true);
+  const [showPeerStats, setShowPeerStats] = React.useState(prefs.showPeerStats ?? true);
+  const [showTimer, setShowTimer] = React.useState(prefs.showTimer ?? true);
   const [lab, setLab] = React.useState(false);
   const [calc, setCalc] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
@@ -168,11 +174,11 @@ export function UWorldQuizView(props: Props) {
   React.useEffect(() => {
     if (preview) return;
     try {
-      window.localStorage.setItem(UW_PREFS_KEY, JSON.stringify({ dark, rev, zoom, listOpen, hlOn }));
+      window.localStorage.setItem(UW_PREFS_KEY, JSON.stringify({ dark, rev, zoom, listOpen, hlOn, showPeerStats, showTimer }));
     } catch {
       /* private mode / quota — preferences stay session-only */
     }
-  }, [dark, rev, zoom, listOpen, hlOn, preview]);
+  }, [dark, rev, zoom, listOpen, hlOn, showPeerStats, showTimer, preview]);
 
   // Live clock for the UWorld-style timer strings. Exam deadlines are absolute
   // and pause-adjusted in SessionData, so this stays correct across refreshes.
@@ -222,6 +228,15 @@ export function UWorldQuizView(props: Props) {
   const statKey = q ? `${q.sourceUid ?? activeItem.uid}::${q.id}` : "";
   const stat: QuestionChoiceStats | undefined = statKey ? peerStats?.[statKey] : undefined;
   const questionSec = q ? Math.floor((session.questionTimes?.[questionTimeKey(q)] ?? session.questionTimes?.[q.id] ?? 0) / 1000) : 0;
+  // Real progress timestamp for this question rather than the session start.
+  const lastUpdated = React.useMemo(() => {
+    const uid = q?.sourceUid ?? activeItem.uid;
+    if (!q || !uid) return null;
+    return storage.recordsForUids([uid]).find((r) => r.qid === q.id && !r.deletedAt)?.timestamp ?? null;
+  }, [q, activeItem.uid]);
+  const lastUpdatedText = lastUpdated
+    ? new Date(lastUpdated).toLocaleDateString(activeItem.lang === "ar" ? "ar" : "en-US")
+    : "—";
   /** The "answered correctly" figure comes from the same peer aggregate the
    *  choice percentages use — never from this learner's own outcome. */
   const peerCorrectPct =
@@ -382,9 +397,20 @@ export function UWorldQuizView(props: Props) {
             : "—"}
         </div>
       </div>
-      {isMCQ && <div className="res-s"><i>▮▮▮</i><div><b>{peerCorrectPct !== null ? `${peerCorrectPct}%` : questionIsCorrect(session, q, idx) ? "100%" : "0%"}</b><small>{t("uworld.answeredCorrectly")}</small></div></div>}
-      <div className="res-s"><i>◔</i><div><b>{fmtSpent(questionSec)}</b><small>{t("uworld.timeSpent")}</small></div></div>
-      <div className="res-s"><i>▦</i><div><b>{new Date(session.startedAt).toLocaleDateString()}</b><small>{t("uworld.lastUpdated")}</small></div></div>
+      {isMCQ && showPeerStats && (
+        <div className="res-s">
+          <BarChart3 className="size-6 text-[#777]" aria-hidden="true" />
+          <div><b>{peerCorrectPct !== null ? `${peerCorrectPct}%` : questionIsCorrect(session, q, idx) ? "100%" : "0%"}</b><small>{t("uworld.answeredCorrectly")}</small></div>
+        </div>
+      )}
+      <div className="res-s">
+        <Clock3 className="size-6 text-[#777]" aria-hidden="true" />
+        <div><b>{fmtSpent(questionSec)}</b><small>{t("uworld.timeSpent")}</small></div>
+      </div>
+      <div className="res-s">
+        <CalendarDays className="size-6 text-[#777]" aria-hidden="true" />
+        <div><b>{lastUpdatedText}</b><small>{t("uworld.lastUpdated")}</small></div>
+      </div>
     </div>
   ) : null;
 
@@ -428,7 +454,21 @@ export function UWorldQuizView(props: Props) {
 
   return (
     <div className={cn("uworld-experience", rev && "rev", dark && "dark", `z${zoom}`)} data-suppress-ctx-longpress>
-      {listOpen && <div className="rt-list">{session.questions.map(listItem)}</div>}
+      {listOpen && (
+        <div className="rt-list">
+          <button
+            type="button"
+            className="uw-back"
+            title={t("uworld.back")}
+            aria-label={t("uworld.back")}
+            onClick={() => { haptic("selection"); onExitRequest(); }}
+          >
+            <ArrowLeft className="size-4" />
+            <span>{t("uworld.back")}</span>
+          </button>
+          {session.questions.map(listItem)}
+        </div>
+      )}
       <div className="rt-main">
         <div className="rt-top">
           <button className="tb menu" onClick={() => setListOpen((v) => !v)} aria-label={t("uworld.showListOpt")}>
@@ -611,7 +651,7 @@ export function UWorldQuizView(props: Props) {
         </div>
 
         <div className="rt-bot">
-          <div className="timer"><b>{timerText}</b><small>{timerSub}</small></div>
+          {showTimer && <div className="timer"><b>{timerText}</b><small>{timerSub}</small></div>}
           <div className="bsp" />
           <button
             className="tb sm"
@@ -714,6 +754,8 @@ export function UWorldQuizView(props: Props) {
           <label className="st"><input type="checkbox" checked={rev} onChange={(e) => setRev(e.target.checked)} /> {t("uworld.reverseColorOpt")}</label>
           <label className="st"><input type="checkbox" checked={hlOn} onChange={(e) => setHlOn(e.target.checked)} /> {t("uworld.highlightOpt")}</label>
           <label className="st"><input type="checkbox" checked={listOpen} onChange={(e) => setListOpen(e.target.checked)} /> {t("uworld.showListOpt")}</label>
+          <label className="st"><input type="checkbox" checked={showPeerStats} onChange={(e) => setShowPeerStats(e.target.checked)} /> {t("uworld.showPeerStats")}</label>
+          <label className="st"><input type="checkbox" checked={showTimer} onChange={(e) => setShowTimer(e.target.checked)} /> {t("uworld.showTimer")}</label>
           <label className="st">
             {t("uworld.textSize")}{" "}
             <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
