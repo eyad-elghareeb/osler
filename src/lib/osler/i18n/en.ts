@@ -850,6 +850,7 @@ export const en = {
 
     /* UWorld-style runner chrome — EN copy matches the reference verbatim */
     "uworld.item": "Item {n} of {total}",
+    "uworld.back": "Back to QBank",
     "uworld.questionId": "Question Id: {id}",
     "uworld.mark": "Mark",
     "uworld.previous": "Previous",
@@ -913,6 +914,8 @@ export const en = {
     "uworld.reverseColorOpt": "Reverse color",
     "uworld.highlightOpt": "Highlight selected text",
     "uworld.showListOpt": "Show question list",
+    "uworld.showPeerStats": "Show peer answer statistics",
+    "uworld.showTimer": "Show timer",
     "uworld.textSize": "Text size",
     "uworld.small": "Small",
     "uworld.medium": "Medium",
