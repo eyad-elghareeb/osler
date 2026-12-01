@@ -11,7 +11,8 @@
  */
 
 import * as React from "react";
-import { ArrowLeft, BarChart3, Clock3, CalendarDays } from "lucide-react";
+import { ArrowLeft, BarChart3, Clock3, CalendarDays, LayoutTemplate, Moon, Contrast, Highlighter, List, Timer, Type, BookOpen, Zap, Forward, ShieldCheck, GraduationCap } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 import type { QuizView } from "../quiz-view";
 import { MarkdownContent } from "../markdown-content";
 import { questionAssetBase, questionTimeKey, choiceLetter, imageListOf, ContentImageFigure, multiSelectAnswer } from "../shared";
@@ -68,6 +69,29 @@ function fmt(sec: number) {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
 
+function UwSettingRow({
+  icon: Icon,
+  label,
+  description,
+  children,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  description?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="uw-setting">
+      <div className="uw-setting-icon"><Icon className="size-4" /></div>
+      <div className="uw-setting-body">
+        <div className="uw-setting-label">{label}</div>
+        {description && <div className="uw-setting-desc">{description}</div>}
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function choicePercent(stat: QuestionChoiceStats | undefined, idx: number, count: number): number | null {
   if (!stat || !stat.t || stat.c.length === 0) return null;
   if (stat.oc > 0 && stat.oc !== count) return null;
@@ -87,6 +111,7 @@ export function UWorldQuizView(props: Props) {
     onToggleFlag,
     onPrev,
     onNext,
+    onTogglePause,
     onJumpTo,
     onGoHome,
     onSaveAndExit,
@@ -464,7 +489,6 @@ export function UWorldQuizView(props: Props) {
             onClick={() => { haptic("selection"); onExitRequest(); }}
           >
             <ArrowLeft className="size-4" />
-            <span>{t("uworld.back")}</span>
           </button>
           {session.questions.map(listItem)}
         </div>
@@ -651,7 +675,18 @@ export function UWorldQuizView(props: Props) {
         </div>
 
         <div className="rt-bot">
-          {showTimer && <div className="timer"><b>{timerText}</b><small>{timerSub}</small></div>}
+          {showTimer && (
+            <button
+              type="button"
+              className="timer uw-timer-btn"
+              title={session.examPaused ? t("qbank.session.resume") : t("qbank.session.pause")}
+              aria-label={session.examPaused ? t("qbank.session.resume") : t("qbank.session.pause")}
+              onClick={() => { haptic("selection"); onTogglePause(); }}
+            >
+              <b>{timerText}</b>
+              <small>{session.examPaused ? t("qbank.session.resume") : timerSub}</small>
+            </button>
+          )}
           <div className="bsp" />
           <button
             className="tb sm"
@@ -723,49 +758,50 @@ export function UWorldQuizView(props: Props) {
           color="#3a50a4"
           actions={<button className="yes" onClick={() => setModal(null)}>{t("uworld.close")}</button>}
         >
-          {/* Interface switch — leave the UWorld runner and return to the
-              standard Osler session view. The preference is persisted, so the
-              next session opens in Osler mode too. */}
-          <div className="uw-iface">
-            <b>{t("qbank.settings.interfaceMode")}</b>
-            <div className="uw-iface-row">
-              <button
-                className="uw-iface-btn on"
-                disabled
-              >
-                {t("qbank.settings.interfaceMode.uworld")}
-              </button>
-              <button
-                className="uw-iface-btn"
-                onClick={() => {
-                  haptic("selection");
-                  updateQuizPrefs({ interfaceMode: "osler" });
-                  setModal(null);
-                }}
-              >
-                {t("uworld.switchToOsler")}
-              </button>
-            </div>
-            <small>{t("uworld.switchToOslerHint")}</small>
+          {/* Interface switch — persisted, so the next session opens in the
+              chosen view. */}
+          <div className="uw-section-head"><LayoutTemplate className="size-4" />{t("qbank.settings.interfaceMode")}</div>
+          <div className="uw-iface-row">
+            <button className="uw-iface-btn on" disabled>
+              <GraduationCap className="size-4" />{t("qbank.settings.interfaceMode.uworld")}
+            </button>
+            <button
+              className="uw-iface-btn"
+              onClick={() => { haptic("selection"); updateQuizPrefs({ interfaceMode: "osler" }); setModal(null); }}
+            >
+              <BookOpen className="size-4" />{t("uworld.switchToOsler")}
+            </button>
           </div>
+          <small className="uw-hint">{t("uworld.switchToOslerHint")}</small>
 
-          <div className="uw-settings-sep">{t("uworld.runnerOptions")}</div>
-          <label className="st"><input type="checkbox" checked={dark} onChange={(e) => { haptic("selection"); setDark(e.target.checked); }} /> {t("uworld.darkMode")}</label>
-          <label className="st"><input type="checkbox" checked={rev} onChange={(e) => setRev(e.target.checked)} /> {t("uworld.reverseColorOpt")}</label>
-          <label className="st"><input type="checkbox" checked={hlOn} onChange={(e) => setHlOn(e.target.checked)} /> {t("uworld.highlightOpt")}</label>
-          <label className="st"><input type="checkbox" checked={listOpen} onChange={(e) => setListOpen(e.target.checked)} /> {t("uworld.showListOpt")}</label>
-          <label className="st"><input type="checkbox" checked={showPeerStats} onChange={(e) => setShowPeerStats(e.target.checked)} /> {t("uworld.showPeerStats")}</label>
-          <label className="st"><input type="checkbox" checked={showTimer} onChange={(e) => setShowTimer(e.target.checked)} /> {t("uworld.showTimer")}</label>
-          <label className="st">
-            {t("uworld.textSize")}{" "}
+          <div className="uw-section-head"><Contrast className="size-4" />{t("uworld.runnerOptions")}</div>
+          <UwSettingRow icon={Moon} label={t("uworld.darkMode")}>
+            <Switch checked={dark} onCheckedChange={(v) => { haptic("selection"); setDark(v); }} />
+          </UwSettingRow>
+          <UwSettingRow icon={Contrast} label={t("uworld.reverseColorOpt")}>
+            <Switch checked={rev} onCheckedChange={(v) => { haptic("selection"); setRev(v); }} />
+          </UwSettingRow>
+          <UwSettingRow icon={Highlighter} label={t("uworld.highlightOpt")}>
+            <Switch checked={hlOn} onCheckedChange={(v) => { haptic("selection"); setHlOn(v); }} />
+          </UwSettingRow>
+          <UwSettingRow icon={List} label={t("uworld.showListOpt")}>
+            <Switch checked={listOpen} onCheckedChange={(v) => { haptic("selection"); setListOpen(v); }} />
+          </UwSettingRow>
+          <UwSettingRow icon={BarChart3} label={t("uworld.showPeerStats")}>
+            <Switch checked={showPeerStats} onCheckedChange={(v) => { haptic("selection"); setShowPeerStats(v); }} />
+          </UwSettingRow>
+          <UwSettingRow icon={Timer} label={t("uworld.showTimer")}>
+            <Switch checked={showTimer} onCheckedChange={(v) => { haptic("selection"); setShowTimer(v); }} />
+          </UwSettingRow>
+          <UwSettingRow icon={Type} label={t("uworld.textSize")}>
             <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
               <option value={1}>{t("uworld.small")}</option>
               <option value={2}>{t("uworld.medium")}</option>
               <option value={3}>{t("uworld.large")}</option>
             </select>
-          </label>
+          </UwSettingRow>
 
-          <div className="uw-settings-sep">{t("uworld.explanationMode")}</div>
+          <div className="uw-section-head"><BookOpen className="size-4" />{t("uworld.explanationMode")}</div>
           <div className="uw-iface-row">
             <button
               className={cn("uw-iface-btn", quizPrefs.explanationMode === "continuous" && "on")}
@@ -781,31 +817,16 @@ export function UWorldQuizView(props: Props) {
             </button>
           </div>
 
-          <div className="uw-settings-sep">{t("uworld.sessionOptions")}</div>
-          <label className="st">
-            <input
-              type="checkbox"
-              checked={quizPrefs.autoSubmit}
-              onChange={(e) => { haptic("selection"); updateQuizPrefs({ autoSubmit: e.target.checked }); }}
-            />
-            {t("qbank.settings.autoSubmit")}
-          </label>
-          <label className="st">
-            <input
-              type="checkbox"
-              checked={quizPrefs.autoAdvance}
-              onChange={(e) => { haptic("selection"); updateQuizPrefs({ autoAdvance: e.target.checked }); }}
-            />
-            {t("qbank.settings.autoAdvance")}
-          </label>
-          <label className="st">
-            <input
-              type="checkbox"
-              checked={quizPrefs.confirmFinish}
-              onChange={(e) => { haptic("selection"); updateQuizPrefs({ confirmFinish: e.target.checked }); }}
-            />
-            {t("qbank.settings.confirmFinish")}
-          </label>
+          <div className="uw-section-head"><Zap className="size-4" />{t("uworld.sessionOptions")}</div>
+          <UwSettingRow icon={Zap} label={t("qbank.settings.autoSubmit")}>
+            <Switch checked={quizPrefs.autoSubmit} onCheckedChange={(v) => { haptic("selection"); updateQuizPrefs({ autoSubmit: v }); }} />
+          </UwSettingRow>
+          <UwSettingRow icon={Forward} label={t("qbank.settings.autoAdvance")}>
+            <Switch checked={quizPrefs.autoAdvance} onCheckedChange={(v) => { haptic("selection"); updateQuizPrefs({ autoAdvance: v }); }} />
+          </UwSettingRow>
+          <UwSettingRow icon={ShieldCheck} label={t("qbank.settings.confirmFinish")}>
+            <Switch checked={quizPrefs.confirmFinish} onCheckedChange={(v) => { haptic("selection"); updateQuizPrefs({ confirmFinish: v }); }} />
+          </UwSettingRow>
         </UwModal>
       )}
     </div>
