@@ -112,7 +112,7 @@ export function DetailPanel(props: DetailPanelProps) {
 
   if (selectedNodes.length > 1) {
     return (
-      <div className={cn("flex h-full flex-col gap-3 p-3.5", props.className)}>
+      <div className={cn("flex h-full flex-col gap-3 overflow-y-auto p-3.5 osler-scroll-y", props.className)}>
         <BatchSummary nodes={selectedNodes} {...props} />
       </div>
     );
@@ -453,7 +453,7 @@ function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMov
   const isDrafts = isDraftsFolder(node);
 
   return (
-    <div className="flex h-full flex-col gap-3 p-3.5">
+    <div className="flex h-full flex-col gap-3 overflow-y-auto p-3.5 osler-scroll-y">
       <div className="flex items-start gap-2.5">
         <div className={cn("flex size-11 items-center justify-center rounded-xl border", folderTileCls, folderIconCls)}>
           <FolderOpen className="size-5 fill-current/15" />

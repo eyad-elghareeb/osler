@@ -238,7 +238,7 @@ export function DeleteConfirmDialog({
                 </>
               ) : first?.kind === "folder" ? (
                 <div className="space-y-1.5">
-                  <p>{t("admin.content.confirmDeleteFolder", { key: folderPathOf(first) })}</p>
+                  <p className="break-all font-mono text-xs">{t("admin.content.confirmDeleteFolder", { key: folderPathOf(first) })}</p>
                   {/* The count is the point of the dialog: "delete this folder"
                       is unbounded to the reader, and the sweep is recursive
                       across both keyspaces. Renders only once known — a
