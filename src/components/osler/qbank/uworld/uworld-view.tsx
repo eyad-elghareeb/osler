@@ -24,6 +24,7 @@ import { UwAssistantSurface, UwExhibitSurface, UwNotesSurface } from "./uworld-s
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useResizableSidebar, SidebarResizeHandle } from "@/hooks/use-resizable-sidebar";
 import { haptic } from "@/lib/osler/native";
+import { usePlatform } from "@/hooks/use-platform";
 import { storage } from "@/lib/osler/storage";
 import type { HighlightItem } from "@/lib/osler/storage";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
@@ -142,7 +143,8 @@ export function UWorldQuizView(props: Props) {
   });
 
   const [prefs] = React.useState(loadUwPrefs);
-  const [listOpen, setListOpen] = React.useState(prefs.listOpen ?? true);
+  const { isPhone } = usePlatform();
+  const [listOpen, setListOpen] = React.useState(prefs.listOpen ?? !isPhone);
   const [rev, setRev] = React.useState(prefs.rev ?? false);
   const [dark, setDark] = React.useState(prefs.dark ?? false);
   const [zoom, setZoom] = React.useState(prefs.zoom ?? 1);
@@ -523,7 +525,7 @@ export function UWorldQuizView(props: Props) {
         </div>
       )}
       <div className="rt-main">
-        <div className="rt-top">
+        <div className="rt-top osler-wco-bar osler-titlebar-safe-x osler-titlebar-pt">
           <button className="tb menu" onClick={() => { haptic("selection"); setListOpen((v) => !v); }} aria-label={listOpen ? t("uworld.hideListOpt") : t("uworld.showListOpt")}>
             <UwIco n="menu" s={24} />
           </button>
