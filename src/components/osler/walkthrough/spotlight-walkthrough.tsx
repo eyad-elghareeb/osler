@@ -9,6 +9,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { MOTION_TRANSITION, MOTION_SPRING, MOTION_DURATION } from "@/lib/osler/motion";
+import { useReducedMotion } from "framer-motion";
 import {
   getTourSteps,
   TOUR_META,
@@ -159,6 +160,10 @@ export function SpotlightWalkthrough({
     }
   };
 
+  const reducedMotion = useReducedMotion();
+  const autoScrolledRef = React.useRef<string | null>(null);
+  React.useEffect(() => { autoScrolledRef.current = null; }, [currentStep?.id]);
+
   const updateTargetRect = React.useCallback(() => {
     if (!open || !currentStep) return;
     const el = currentStep.targetSelector ? pickTarget(currentStep.targetSelector) : null;
@@ -168,7 +173,10 @@ export function SpotlightWalkthrough({
       const visible =
         r.top >= 0 && r.bottom <= window.innerHeight &&
         r.left >= 0 && r.right <= window.innerWidth;
-      if (!visible) el.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (!visible && autoScrolledRef.current !== currentStep.id) {
+        autoScrolledRef.current = currentStep.id;
+        el.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "center" });
+      }
       setSpotlightRect((prev) => {
         const next = { top: Math.max(0, r.top - p), left: Math.max(0, r.left - p), width: r.width + p * 2, height: r.height + p * 2, found: true };
         return prev.found === next.found && prev.top === next.top && prev.left === next.left && prev.width === next.width && prev.height === next.height ? prev : next;
@@ -176,14 +184,18 @@ export function SpotlightWalkthrough({
     } else {
       setSpotlightRect((prev) => prev.found ? { top: 0, left: 0, width: 0, height: 0, found: false } : prev);
     }
-  }, [open, currentStep]);
+  }, [open, currentStep, reducedMotion]);
 
   React.useEffect(() => {
     if (!open) return;
     updateTargetRect();
     const t1 = setTimeout(updateTargetRect, 60);
     const t2 = setTimeout(updateTargetRect, 250);
-    const onUpdate = () => updateTargetRect();
+    let raf = 0;
+    const onUpdate = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => { raf = 0; updateTargetRect(); });
+    };
     const onViewport = () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
@@ -211,6 +223,7 @@ export function SpotlightWalkthrough({
       clearTimeout(t1);
       clearTimeout(t2);
       clearInterval(poll);
+      if (raf) cancelAnimationFrame(raf);
       window.removeEventListener("resize", onUpdate);
       window.removeEventListener("resize", onViewport);
       window.removeEventListener("scroll", onUpdate, { capture: true });

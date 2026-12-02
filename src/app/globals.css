@@ -2098,6 +2098,14 @@ html[data-vt-direction="backward"] ::view-transition-new(app-content) {
   to   { opacity: 1; transform: translateY(0); }
 }
 
+/* Register the logical slide distance so transition snapshots resolve the
+   percentage consistently instead of each pseudo-element inventing its own. */
+@property --vt-slide {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 8%;
+}
+
 /* "start" = inline-start side (left in LTR, right in RTL).
    "end"   = inline-end side   (right in LTR, left in RTL).
    We use translateX with logical direction-aware signs via CSS custom

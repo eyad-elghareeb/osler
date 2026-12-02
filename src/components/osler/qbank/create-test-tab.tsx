@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
+import { MOTION_DURATION, MOTION_SPRING } from "@/lib/osler/motion";
 import { Minus, Flag, X, Clock, RotateCcw, Plus, ListChecks, Timer as TimerIcon, Sparkles, FileText, Folder, Layers, ArrowUpDown, Tag } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
 import { buildQuestionPool, filterPoolByTags, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, getChapters, isProgressFilterActive, pickQuestions, poolFamilyForEngine, poolHasSolvedQuestions, sharedPoolFamily, canPoolTogether, toggleProgressFilter, type ChapterSummary, type PoolQuestion, type OnlyMode, type OrderMode, type ProgressResolution } from "@/lib/osler/qbank-pool";
@@ -131,8 +132,8 @@ export function CreateTestTab({
   const { t, rtl } = useI18n();
   const reduceMotion = useReducedMotion() ?? false;
   const sourceTransition = reduceMotion
-    ? { duration: 0.12 }
-    : { type: "spring" as const, bounce: 0, duration: 0.24 };
+    ? { duration: MOTION_DURATION.fast }
+    : MOTION_SPRING.snappy;
   const sourceOffset = reduceMotion ? 0 : 4;
   // Source picker state — list of selected pack uids (any folder; the
   // qbank families quiz/bank/written/mixed combine freely in one session).

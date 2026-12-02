@@ -76,7 +76,7 @@ import { useChartTooltip } from "@/hooks/use-chart-tooltip";
 import { SparkTrend } from "./analytics-spark";
 import { AnimatedFlame } from "./animated-icons";
 import { StreakRestoreBanner } from "./streak-card";
-import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { MOTION_TRANSITION, MOTION_DURATION, MOTION_EASE_CSS } from "@/lib/osler/motion";
 
 interface ProfileProps {
   username?: string;
@@ -1042,7 +1042,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
                     rx={Math.min(3, barW / 2)}
                     fill={fill}
                     opacity={isHovered ? 1 : 0.85}
-                    style={{ transition: "opacity 0.15s, height 0.3s" }}
+                    style={{ transition: `opacity ${MOTION_DURATION.fast}s ${MOTION_EASE_CSS}` }}
                   />
                   <rect
                     x={x}

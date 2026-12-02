@@ -44,9 +44,8 @@ import { FadeIn, Stagger } from "@/components/osler/motion-primitives";
 import {
   PageHeader,
   SectionHeading,
-  StatTile as SharedStatTile,
+  StatTile,
   HubSkeleton,
-  type StatTileProps,
 } from "./ui-primitives";
 
 import { useCountUp } from "@/hooks/use-count-up";
@@ -598,7 +597,7 @@ export function Dashboard({
             value={packsCount.display}
             icon={LibraryIcon}
             color="primary"
-            playOnceKey="dash-tile-packs"
+            playOnceKey="dash-packs"
             onClick={() => onViewChange("qbank")}
           />
           <StatTile
@@ -606,7 +605,7 @@ export function Dashboard({
             value={attemptedCount.display}
             icon={Activity}
             color="primary"
-            playOnceKey="dash-tile-attempted"
+            playOnceKey="dash-attempted"
             onClick={() => onViewChange("profile")}
           />
           <StatTile
@@ -614,7 +613,7 @@ export function Dashboard({
             value={correctCount.display}
             icon={CheckCircle2}
             color="success"
-            playOnceKey="dash-tile-correct"
+            playOnceKey="dash-correct"
             onClick={() => onViewChange("profile")}
           />
           <StatTile
@@ -622,7 +621,7 @@ export function Dashboard({
             value={accuracyCount.display}
             icon={Target}
             color="warning"
-            playOnceKey="dash-tile-accuracy"
+            playOnceKey="dash-accuracy"
             onClick={() => onViewChange("profile")}
           />
         </div>
@@ -881,35 +880,6 @@ function ContinueHeroCard({
         </Button>
       </div>
     </Motion.div>
-  );
-}
-
-function StatTile({
-  label,
-  value,
-  icon: Icon,
-  color = "primary",
-  onClick,
-  playOnceKey,
-}: {
-  label: string;
-  value: string | number;
-  icon: React.ComponentType<{ className?: string }>;
-  color?: StatTileProps["color"];
-  onClick?: () => void;
-  playOnceKey?: string;
-}) {
-  // Local wrapper kept for backwards-compat with the rest of this file —
-  // delegates to the shared primitive so visual style stays in sync.
-  return (
-    <SharedStatTile
-      label={label}
-      value={value}
-      icon={Icon as any}
-      color={color}
-      onClick={onClick}
-      playOnceKey={playOnceKey}
-    />
   );
 }
 
