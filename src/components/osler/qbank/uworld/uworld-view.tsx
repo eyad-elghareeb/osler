@@ -826,6 +826,7 @@ export function UWorldQuizView(props: Props) {
         }}
       />
       <UwExhibitSurface
+        open={exhibitId !== null}
         win={exhibitWin}
         items={exhibits}
         currentId={exhibitId}
