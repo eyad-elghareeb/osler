@@ -3074,11 +3074,27 @@ export async function handleExamAssetRequest(
   // one cross-database JOIN, which D1 cannot do.
   const exam = await examDb(env).prepare("SELECT id, content_id FROM exams WHERE id = ?").bind(match[1]).first<any>();
   if (!exam?.content_id) return badRequest("Not found", 404);
-  const contentObj = await env.DB.prepare("SELECT r2_key_base FROM content_objects WHERE id = ?").bind(exam.content_id).first<any>();
+  const contentObj = await env.DB.prepare(
+    "SELECT r2_key_base, origin_r2_key, published_r2_key FROM content_objects WHERE id = ?",
+  ).bind(exam.content_id).first<any>();
   if (!contentObj?.r2_key_base) return badRequest("Not found", 404);
-  const r2Key = `${contentObj.r2_key_base}/${name.startsWith("images/") || name.startsWith("media/") ? name : `images/${name}`}`;
-  const obj = await env.CONTENT.get(r2Key);
+  const rel = name.startsWith("images/") || name.startsWith("media/") ? name : `images/${name}`;
+  let obj = await env.CONTENT.get(`${contentObj.r2_key_base}/${rel}`);
+  if (!obj) {
+    // Imported packs can leave their assets beside the published/origin keys
+    // instead of under r2_key_base. Mirror the admin asset fallback so an
+    // exam never 404s on an image the student can see elsewhere.
+    const folders = [contentObj.origin_r2_key, contentObj.published_r2_key]
+      .filter((k: unknown): k is string => typeof k === "string" && k.length > 0)
+      .map((k: string) => k.replace(/[^/]*$/, ""));
+    for (const folder of folders) {
+      if (!folder) continue;
+      obj = await env.CONTENT.get(`${folder}${rel}`);
+      if (obj) break;
+    }
+  }
   if (!obj) return badRequest("Not found", 404);
+  const r2Key = rel.startsWith("images/") || rel.startsWith("media/") ? `${contentObj.r2_key_base}/${rel}` : `${contentObj.r2_key_base}/images/${rel}`;
   const ext = r2Key.split(".").pop()?.toLowerCase() ?? "";
   const headers = new Headers({
     "content-type": obj.httpMetadata?.contentType ?? MIME_BY_EXT[ext] ?? "application/octet-stream",

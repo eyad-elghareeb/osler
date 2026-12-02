@@ -89,6 +89,7 @@ export function ExplanationCard({
   item,
   onRemoveHighlight,
   instant,
+  onOpenExhibit,
 }: {
   q: SessionQuestion;
   selected: number | number[] | undefined;
@@ -103,6 +104,8 @@ export function ExplanationCard({
    *  preview cards, so fast multi-page traverses don't replay a fade per
    *  landing. The committed (interactive) card keeps the entrance. */
   instant?: boolean;
+  /** UWorld mode supplies its exhibit window opener instead of the lightbox. */
+  onOpenExhibit?: (src: string, alt: string) => void;
 }) {
   const hl = questionHighlights ?? [];
 
@@ -152,6 +155,7 @@ export function ExplanationCard({
                   category={questionAssetBase(q, item).category}
                   path={questionAssetBase(q, item).path}
                   className="rounded-xl border border-border max-h-[320px] w-auto mx-auto"
+                  onOpenExhibit={onOpenExhibit}
                 />
               ))}
             </div>
