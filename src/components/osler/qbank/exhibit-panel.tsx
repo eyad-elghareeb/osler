@@ -60,7 +60,7 @@ export function ExhibitPanel({
                 i === active ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
               )}
             >
-              <Icon className="size-3.5" />
+              {React.createElement(ICONS[item.type] ?? FileText, { className: "size-3.5" })}
               {item.title || t("qbank.exhibit.number", { n: i + 1 })}
             </button>
           ))}
@@ -77,6 +77,13 @@ export function ExhibitPanel({
           <video controls src={src} className="max-h-[420px] w-full rounded-lg" />
         ) : ex.type === "audio" && src ? (
           <audio controls src={src} className="w-full" />
+        ) : ex.type === "image" && src ? (
+          <ContentImageFigure
+            img={{ src }}
+            category={category}
+            path={path}
+            className="mx-auto max-h-[420px] w-auto rounded-lg border border-border"
+          />
         ) : (
           <>
             {ex.content && <MarkdownContent markdown={ex.content} category={category} packPath={path} highlights={[]} target="exhibit" />}

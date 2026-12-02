@@ -11,6 +11,7 @@ import { RotateCcw, User, BookOpen, Zap } from "lucide-react";
 import { UwWindow, type UwWindowState } from "./uworld-window";
 import { useI18n } from "@/components/osler/i18n-provider";
 import type { ExhibitType } from "@/lib/osler/types";
+import { resolveContentAsset } from "@/lib/osler/richtext";
 import { MarkdownContent } from "../markdown-content";
 import { haptic } from "@/lib/osler/native";
 
@@ -247,9 +248,14 @@ export function UwExhibitSurface({
           <audio controls src={current.src} />
         ) : current.type === "video" && current.src ? (
           <video controls src={current.src} />
-        ) : current.src ? (
+        ) : current.type === "image" && current.src ? (
           <UwImageViewer src={current.src} alt={current.title} view={view} setView={setView} />
+        ) : current.type === "document" && current.src ? (
+          <a href={current.src} target="_blank" rel="noreferrer" className="uw-doc-link">
+            {t("qbank.exhibit.openDocument")}
+          </a>
         ) : (
+          <>
           <MarkdownContent
             markdown={current.content ?? ""}
             category={current.category ?? "qbank"}
@@ -257,6 +263,17 @@ export function UwExhibitSurface({
             highlights={[]}
             target="exhibit"
           />
+          {(Array.isArray(current.images) ? current.images : current.images != null ? [current.images] : []).map(
+            (img: any, i: number) => (
+              <img
+                key={`${current.id}-${i}`}
+                src={typeof img === "string" ? resolveContentAsset(img, current.category ?? "qbank", current.path ?? "") : resolveContentAsset(img.src, current.category ?? "qbank", current.path ?? "")}
+                alt={typeof img === "string" ? "" : img.alt ?? ""}
+                className="mx-auto max-h-[420px] w-auto rounded border border-border"
+              />
+            ),
+          )}
+          </>
         )}
       </div>
     </UwWindow>

@@ -171,7 +171,7 @@ export function useUwWindow({
     setRect,
     maximized,
     toggleMaximize,
-    focused: (manager.z[id] ?? 0) >= 100,
+    focused: (manager.z[id] ?? 0) > 0 && (manager.z[id] ?? 0) === Math.max(0, ...Object.values(manager.z)),
     headerProps,
     handleProps: resizable ? handleProps : () => ({}) ,
     zIndex: manager.zIndexOf(id),
@@ -203,7 +203,7 @@ export function UwWindow({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !win.focused) return;
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       onClose();
     };
     window.addEventListener("keydown", onKey, true);

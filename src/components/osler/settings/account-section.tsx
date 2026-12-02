@@ -309,7 +309,7 @@ export function AccountSettingsSection() {
                   setTimeout(() => setGoalSavedMsg(false), 2000);
                 }}
                 className={cn(
-                  "p-2.5 rounded-lg border text-start transition-all flex flex-col justify-between h-16",
+                  "p-2.5 rounded-lg border text-start transition-[color,background-color,border-color,box-shadow,transform] flex flex-col justify-between h-16",
                   isSelected
                     ? "border-primary bg-primary/10 text-primary font-bold shadow-xs"
                     : "border-border bg-card hover:border-border/80 text-foreground"

@@ -202,7 +202,7 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
       <div
         className="absolute flex items-center gap-2 bg-white/10 rounded-lg px-3 py-1.5 text-white/70 text-xs pointer-events-none"
         style={{
-          top: "max(env(safe-area-inset-top, 0px), 1rem)",
+          top: "max(var(--osler-top-inset, 0px), 1rem)",
           left: "max(env(safe-area-inset-left, 0px), 1rem)",
         }}
       >
@@ -218,7 +218,7 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
       <button
         className="absolute size-11 sm:size-10 flex items-center justify-center rounded-full bg-white/10 text-white/90 hover:bg-white/20 hover:text-white transition-colors z-10 osler-touch-target"
         style={{
-          top: "max(env(safe-area-inset-top, 0px), 1rem)",
+          top: "max(var(--osler-top-inset, 0px), 1rem)",
           right: "max(env(safe-area-inset-right, 0px), 1rem)",
         }}
         onClick={(e) => { e.stopPropagation(); onClose(); }}

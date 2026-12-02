@@ -247,7 +247,7 @@ function AdminShellInner({ children }: AdminShellProps) {
   // ── Render: loading
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-background">
+      <div className="flex h-screen supports-[height:100dvh]:h-[100dvh] items-center justify-center bg-background">
         <LoadingState />
       </div>
     );
@@ -776,3 +776,4 @@ function SidebarLink({
     </Link>
   );
 }
+

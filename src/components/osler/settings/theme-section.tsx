@@ -184,7 +184,7 @@ export function ThemeSettingsSection() {
           aria-pressed={followSystem}
           aria-label={t("settings.theme.followSystem")}
           className={cn(
-            "w-full rounded-xl border p-3 flex items-center gap-3 text-start transition-all mb-5",
+            "w-full rounded-xl border p-3 flex items-center gap-3 text-start transition-[color,background-color,border-color,box-shadow,transform] mb-5",
             followSystem
               ? "border-primary ring-2 ring-primary/20 bg-card"
               : "border-border bg-card hover:border-primary/40",

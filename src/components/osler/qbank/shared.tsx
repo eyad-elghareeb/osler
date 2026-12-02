@@ -337,6 +337,8 @@ export interface SessionQuestion {
   maxSelect?: number;
   scoring?: "all-or-nothing" | "partial";
   explanation: string;
+  /** Released exam item the student left blank — verdict stays neutral. */
+  skipped?: boolean;
   explanationImages?: ContentImage | ContentImage[];
   exhibits?: Exhibit[];
   modelAnswer?: string;

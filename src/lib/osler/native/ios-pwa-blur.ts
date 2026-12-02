@@ -13,7 +13,6 @@
 const FIX_KEY = "osler-ios-pwa-blur-fix-enabled";
 const FIX_EVENT = "osler-ios-pwa-blur-fix-changed";
 const STRIP_CLASS = "osler-ios-pwa-blur-fix";
-const INSET = "12px";
 
 export function isIosStandalonePwa(): boolean {
   if (typeof window === "undefined") return false;
@@ -40,14 +39,14 @@ export function applyIosPwaBlurFix(enabled: boolean): void {
       const el = document.createElement("div");
       el.className = STRIP_CLASS;
       el.setAttribute("aria-hidden", "true");
-      (document.body ?? html).appendChild(el);
+      // Keep the same parent as the pre-paint script so toggling never
+      // reparents the node and the html:has() theme coupling stays live.
+      html.appendChild(el);
     }
     html.dataset.iosPwaBlurFix = "on";
-    html.style.setProperty("--osler-top-inset", INSET);
   } else {
     existing?.remove();
     delete html.dataset.iosPwaBlurFix;
-    html.style.removeProperty("--osler-top-inset");
   }
 }
 
@@ -65,5 +64,14 @@ export function setIosPwaBlurFixEnabled(enabled: boolean): void {
 export function subscribeIosPwaBlurFix(listener: () => void): () => void {
   if (typeof window === "undefined") return () => {};
   window.addEventListener(FIX_EVENT, listener);
-  return () => window.removeEventListener(FIX_EVENT, listener);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== FIX_KEY) return;
+    applyIosPwaBlurFix(isIosPwaBlurFixEnabled());
+    listener();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(FIX_EVENT, listener);
+    window.removeEventListener("storage", onStorage);
+  };
 }

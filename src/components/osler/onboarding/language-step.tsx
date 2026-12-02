@@ -43,7 +43,7 @@ export function LanguageStep() {
                 setLang(code);
               }}
               className={cn(
-                "text-start p-3 rounded-lg border-2 transition-all flex items-center gap-3",
+                "text-start p-3 rounded-lg border-2 transition-[color,background-color,border-color,box-shadow,transform] flex items-center gap-3",
                 active ? "border-primary bg-primary/5" : "border-border bg-card hover:border-primary/40",
               )}
             >
@@ -106,3 +106,4 @@ export function LanguageStep() {
     </div>
   );
 }
+

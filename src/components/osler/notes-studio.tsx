@@ -1169,14 +1169,14 @@ function UnfiledBucketCard({
       data-fold-target="root"
       onClick={onOpen}
       className={cn(
-        "group flex flex-col gap-3 rounded-xl border bg-card p-5 text-start cursor-pointer select-none transition-all hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+        "group flex flex-col gap-3 rounded-xl border bg-card p-5 text-start cursor-pointer select-none transition-[color,background-color,border-color,box-shadow,transform] hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         dragOver && "border-primary bg-primary/5 ring-2 ring-primary/40",
       )}
     >
       <div className="flex items-center gap-3.5 min-w-0">
         <span
           className={cn(
-            "size-12 rounded-xl bg-muted text-muted-foreground flex items-center justify-center shrink-0 transition-all",
+            "size-12 rounded-xl bg-muted text-muted-foreground flex items-center justify-center shrink-0 transition-[color,background-color,border-color,box-shadow,transform]",
             dragOver ? "text-primary scale-110" : "group-hover:text-primary group-hover:scale-105",
           )}
         >
@@ -1195,7 +1195,7 @@ function UnfiledBucketCard({
         <span className="text-xs text-muted-foreground/60 transition-colors group-hover:text-primary">
           {t("notes.page.openBucket")}
         </span>
-        <ChevronRight className="size-4 text-muted-foreground/40 transition-all group-hover:text-primary group-hover:translate-x-0.5 rtl-flip-x rtl:group-hover:-translate-x-0.5 shrink-0" />
+        <ChevronRight className="size-4 text-muted-foreground/40 transition-[color,background-color,border-color,box-shadow,transform] group-hover:text-primary group-hover:translate-x-0.5 rtl-flip-x rtl:group-hover:-translate-x-0.5 shrink-0" />
       </div>
     </button>
   );
@@ -1306,7 +1306,7 @@ function FolderCard({
       data-fold-target={draggable ? folder.id : undefined}
       style={{ animationDelay: `${Math.min(idx, 10) * 0.04}s` }}
       className={cn(
-        "osler-fade-in group flex flex-col gap-3 rounded-xl border bg-card p-5 cursor-pointer select-none transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+        "osler-fade-in group flex flex-col gap-3 rounded-xl border bg-card p-5 cursor-pointer select-none transition-[color,background-color,border-color,box-shadow,transform] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         confirmDelete ? "border-destructive/40" : "border-border",
         dragOver
           ? "border-primary bg-primary/5 ring-2 ring-primary/40"
@@ -1384,7 +1384,7 @@ function FolderCard({
           <span className="text-xs text-muted-foreground/60 transition-colors group-hover:text-primary">
             {t("notes.page.openFolder")}
           </span>
-          <ChevronRight className="size-4 text-muted-foreground/40 transition-all group-hover:text-primary group-hover:translate-x-0.5 rtl-flip-x rtl:group-hover:-translate-x-0.5 shrink-0" />
+          <ChevronRight className="size-4 text-muted-foreground/40 transition-[color,background-color,border-color,box-shadow,transform] group-hover:text-primary group-hover:translate-x-0.5 rtl-flip-x rtl:group-hover:-translate-x-0.5 shrink-0" />
         </div>
       )}
     </div>
@@ -1446,4 +1446,5 @@ function DragGhost({
     </div>
   );
 }
+
 

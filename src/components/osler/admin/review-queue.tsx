@@ -600,7 +600,7 @@ export function ReviewQueue() {
               <div className="text-xs font-medium">{t(PROGRESS_LABEL[progress.kind])}</div>
               <div className="mt-1.5 h-1.5 w-full rounded-full bg-muted overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-primary transition-all duration-200"
+                  className="h-full rounded-full bg-primary transition-[color,background-color,border-color,box-shadow,transform] duration-200"
                   style={{ width: `${(progress.done / Math.max(1, progress.total)) * 100}%` }}
                 />
               </div>
@@ -1066,3 +1066,4 @@ export function ReviewQueue() {
     </div>
   );
 }
+

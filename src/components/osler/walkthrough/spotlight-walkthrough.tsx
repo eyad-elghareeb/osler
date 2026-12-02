@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
-import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
+import { MOTION_TRANSITION, MOTION_SPRING, MOTION_DURATION } from "@/lib/osler/motion";
 import {
   getTourSteps,
   TOUR_META,
@@ -435,7 +435,7 @@ export function SpotlightWalkthrough({
             key={`beacon-${pulseKey}`}
             className="absolute -top-1.5 -right-1.5 flex size-3"
             animate={pulseKey > 0 ? { scale: [1, 1.8, 1], opacity: [1, 0.4, 1] } : {}}
-            transition={{ duration: 0.4 }}
+            transition={{ duration: MOTION_DURATION.slow }}
           >
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-70" />
             <span className="relative inline-flex rounded-full size-3 bg-primary border-2 border-background" />

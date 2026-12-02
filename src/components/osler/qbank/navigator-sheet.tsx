@@ -189,7 +189,7 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
                   aria-current={isCurrent ? "step" : undefined}
                   aria-label={t("qbank.session.question", { n: i + 1, total })}
                   className={cn(
-                    "relative aspect-square rounded-lg text-xs font-semibold tabular-nums border transition-all select-none active:scale-95",
+                    "relative aspect-square rounded-lg text-xs font-semibold tabular-nums border transition-[color,background-color,border-color,box-shadow,transform] select-none active:scale-95",
                     cellClass,
                     isCurrent && "ring-2 ring-primary ring-offset-1 ring-offset-background scale-[1.06]"
                   )}
