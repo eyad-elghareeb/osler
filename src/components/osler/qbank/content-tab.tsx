@@ -125,12 +125,12 @@ export const PackCard = React.memo(function PackCard({
       data-ctx-export={node.uid}
       {...ctxLinkAttrs(routeFor("qbank", { uid: node.uid }), node.title)}
       className={cn(
-        "osler-fade-in text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform,width] active:scale-[0.98] group flex flex-col gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+        "text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform] active:scale-[0.98] group flex flex-col gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         isAr && "osler-content-ar",
       )}
       dir={isAr ? "rtl" : undefined}
       lang={isAr ? "ar" : undefined}
-      style={{ animationDelay: `${Math.min(index, 10) * 0.03}s` }}
+      
     >
       {/* Top row: icon + title + cache button */}
       <div className="flex items-center gap-3.5">
@@ -381,8 +381,8 @@ export function ContentTab({
                   // Folders export too — the dialog collects every leaf
                   // pack under the target.
                   data-ctx-export={node.uid}
-                    className="osler-fade-in text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform,width] group flex flex-col gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 w-full"
-                    style={{ animationDelay: `${Math.min(idx, 10) * 0.04}s` }}
+                    className="text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform] group flex flex-col gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 w-full"
+                    
                 >
                   {/* Top row: folder icon + title + pack count.
                       Folders use a Folder icon (not the engine icon) so
@@ -519,8 +519,8 @@ export function ContentTab({
                     key={child.uid}
                     onClick={() => setSelectedFolders((folders) => [...folders, child])}
                     data-ctx-export={child.uid}
-                    className="osler-fade-in text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform,width] group flex flex-col gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 w-full"
-                    style={{ animationDelay: `${Math.min(idx, 10) * 0.04}s` }}
+                    className="text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform] group flex flex-col gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 w-full"
+                    
                   >
                     <div className="flex items-center gap-3.5">
                       <div

@@ -13,6 +13,7 @@ import { rubricText } from "@/lib/osler/qbank-pool";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { HighlighterToolbar } from "@/components/osler/highlighter-toolbar";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -142,6 +143,22 @@ function contentIsRtl(
     q.explanation,
   ];
   return texts.some((s) => typeof s === "string" && hasArabic(s));
+}
+
+function findArticleFolder(nodes: ContentTreeNode[], uid: string | null): ContentTreeNode | null {
+  if (!uid) return nodes[0] ?? null;
+  for (const node of nodes) {
+    if (node.uid === uid) return node;
+    const found = findArticleFolder(node.items ?? [], uid);
+    if (found) return found;
+  }
+  return nodes[0] ?? null;
+}
+
+function articleLeaves(node: ContentTreeNode | null): ContentTreeNode[] {
+  if (!node) return [];
+  if (!node.items?.length) return [node];
+  return node.items.flatMap(articleLeaves);
 }
 
 export function QuizView({
@@ -297,6 +314,10 @@ export function QuizView({
   // screen and the next/previous buttons as the only way through it.
   const scrolling = quizSettingsState.scrolling ?? true;
   const [articleSearchOpen, setArticleSearchOpen] = React.useState(false);
+  const [articlePickerOpen, setArticlePickerOpen] = React.useState(false);
+  const [articleFolderUid, setArticleFolderUid] = React.useState<string | null>(null);
+  const selectedArticleFolder = React.useMemo(() => findArticleFolder(articleTree, articleFolderUid), [articleTree, articleFolderUid]);
+  const selectedArticleLeaves = React.useMemo(() => articleLeaves(selectedArticleFolder), [selectedArticleFolder]);
   const [toolsOpen, setToolsOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
   const [walkthroughOpen, setWalkthroughOpen] = React.useState(false);
@@ -2444,29 +2465,11 @@ export function QuizView({
                     <ToolButton onClick={onToggleAiAssistant} icon={Sparkles} active={aiAssistantOpen} title={withKey(t("qbank.session.aiAssistant"), bindings["qbank.aiAssistant"])} />
                   )}
                   {!isPhone && !isExamMode && (
-                    <Popover open={articleSearchOpen} onOpenChange={setArticleSearchOpen}>
-                      <PopoverTrigger asChild>
-                        <ToolButton onClick={() => setArticleSearchOpen(true)} icon={BookOpen} title={t("qbank.session.openArticle")} />
-                      </PopoverTrigger>
-                      <PopoverContent align="end" className="w-72 p-0 max-h-72 overflow-y-auto">
-                        <div className="py-1">
-                          <div className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-primary border-b border-border">{t("qbank.session.openArticle")}</div>
-                          {articleTree.length === 0 ? (
-                            <p className="px-4 py-3 text-sm text-muted-foreground">{t("qbank.session.noArticles")}</p>
-                          ) : (
-                            <FolderTreeNav
-                              tree={articleTree}
-                              onSelect={(node) => {
-                                haptic("light");
-                                onOpenArticle(node.uid);
-                                setArticleSearchOpen(false);
-                              }}
-                              className="p-1"
-                            />
-                          )}
-                        </div>
-                      </PopoverContent>
-                    </Popover>
+                    <ToolButton
+                      onClick={() => { haptic("light"); setArticlePickerOpen(true); }}
+                      icon={BookOpen}
+                      title={t("qbank.session.openArticle")}
+                    />
                   )}
                   <ToolButton onClick={() => setShowShortcuts((s) => !s)} icon={Keyboard} active={showShortcuts} title={t("qbank.session.keyboardShortcuts")} />
                 </div>
@@ -2667,10 +2670,15 @@ export function QuizView({
                                 {t("qbank.session.noArticles")}
                               </p>
                             ) : (
-                              <FolderTreeNav
-                                tree={articleTree}
-                                onSelect={(node) => { haptic("light"); setToolsOpen(false); onOpenArticle(node.uid); }}
-                              />
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="w-full"
+                                onClick={() => { haptic("light"); setToolsOpen(false); setArticlePickerOpen(true); }}
+                              >
+                                {t("qbank.session.openArticle")}
+                              </Button>
                             )}
                           </div>
                         </div>
@@ -2678,6 +2686,51 @@ export function QuizView({
                     </div>
                   </SwipeableSheetContent>
                 </Sheet>
+
+                <Dialog open={articlePickerOpen} onOpenChange={setArticlePickerOpen}>
+                  <DialogContent className="flex h-[min(32rem,80dvh)] max-w-3xl flex-col overflow-hidden p-0">
+                    <DialogHeader className="shrink-0 border-b border-border px-4 py-3 safe-pt">
+                      <DialogTitle>{t("qbank.session.openArticle")}</DialogTitle>
+                    </DialogHeader>
+                    <div className="flex min-h-0 flex-1">
+                      <div className="w-56 shrink-0 overflow-y-auto border-e border-border bg-muted/30 osler-scroll p-1">
+                        {articleTree.length === 0 ? (
+                          <p className="px-2 py-3 text-xs text-muted-foreground">{t("qbank.session.noArticles")}</p>
+                        ) : (
+                          <FolderTreeNav
+                            tree={articleTree}
+                            selected={selectedArticleFolder?.uid}
+                            onSelect={(node) => {
+                              haptic("selection");
+                              if (node.items?.length) setArticleFolderUid(node.uid);
+                              else { setArticlePickerOpen(false); onOpenArticle(node.uid); }
+                            }}
+                            className="p-0"
+                          />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 overflow-y-auto osler-scroll p-3">
+                        {selectedArticleLeaves.length === 0 ? (
+                          <p className="text-sm text-muted-foreground">{t("qbank.session.noArticles")}</p>
+                        ) : (
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            {selectedArticleLeaves.map((node) => (
+                              <button
+                                key={node.uid}
+                                type="button"
+                                onClick={() => { haptic("light"); setArticlePickerOpen(false); onOpenArticle(node.uid); }}
+                                className="rounded-xl border border-border bg-card p-3 text-start transition-[border-color,box-shadow,transform] hover:border-primary/40 hover:shadow-e2 active:scale-[0.99]"
+                              >
+                                <span className="block truncate text-sm font-semibold">{node.title}</span>
+                                {node.description && <span className="mt-1 block line-clamp-2 text-xs text-muted-foreground">{node.description}</span>}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </DialogContent>
+                </Dialog>
               </>
             )}
 
