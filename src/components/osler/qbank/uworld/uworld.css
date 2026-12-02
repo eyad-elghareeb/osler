@@ -16,6 +16,7 @@
   position: fixed;
   inset: 0;
   display: flex;
+  padding-top: var(--osler-top-inset, 0px);
   font-family: Arial, "Liberation Sans", sans-serif;
   font-size: 15.5px;
   color: #000;
@@ -130,6 +131,8 @@
 }
 
 .uworld-experience .rt-top {
+  /* The runner already pads its root by --osler-top-inset, so the bar keeps
+   * its native 52px height instead of absorbing the inset twice. */
   height: 52px;
   flex: none;
   background: #3a50a4;
@@ -590,13 +593,13 @@
 
 /* bottom bar */
 .uworld-experience .rt-bot {
-  height: 52px;
+  min-height: 52px;
   flex: none;
   background: #3a50a4;
   color: #fff;
   display: flex;
   align-items: center;
-  padding: 0 10px 0 5px;
+  padding: 0 10px max(0px, env(safe-area-inset-bottom, 0px)) 5px;
 }
 
 .uworld-experience .timer {
@@ -1603,4 +1606,116 @@
   background: #222;
   color: #ccc;
   border-color: #444;
+}
+
+/* ── Phone layout ───────────────────────────────────────────────────────────
+ * Same UWorld surfaces, but the navigator becomes a drawer over the question
+ * instead of stealing a third of the screen, and every touch target clears
+ * 44px. Desktop layout above is untouched. */
+@media (max-width: 767px) {
+  .uworld-experience .rt-list {
+    position: absolute;
+    z-index: 45;
+    inset-block: 0;
+    inset-inline-start: 0;
+    width: min(240px, 72vw);
+    box-shadow: 4px 0 14px #0004;
+  }
+
+  .uworld-experience .uw-back,
+  .uworld-experience .tb,
+  .uworld-experience .tb.sm,
+  .uworld-experience .uw-timer-btn {
+    min-height: 44px;
+  }
+
+  .uworld-experience .rt-top,
+  .uworld-experience .rt-bot {
+    min-height: 52px;
+  }
+
+  .uworld-experience .rt-top {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .uworld-experience .tb:not(.menu) span {
+    display: none;
+  }
+
+  .uworld-experience .tb-info {
+    min-width: 0;
+    margin-inline: 2px;
+    font-size: 13px;
+  }
+
+  .uworld-experience .tb-info small {
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .uworld-experience .rt-q {
+    padding: 14px 12px 24px;
+  }
+
+  .uworld-experience .stem {
+    max-width: 100%;
+    line-height: 22px;
+    overflow-wrap: anywhere;
+  }
+
+  .uworld-experience .choices {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .uworld-experience .ch {
+    height: auto;
+    min-height: 44px;
+    padding-inline-end: 12px;
+    white-space: normal;
+    line-height: 20px;
+  }
+
+  .uworld-experience .radio {
+    margin-inline-start: 12px;
+    margin-inline-end: 8px;
+  }
+
+  .uworld-experience .submit {
+    width: 100%;
+    max-width: 220px;
+    height: 44px;
+  }
+
+  .uworld-experience .lab {
+    position: absolute;
+    z-index: 46;
+    inset-inline-end: 0;
+    inset-block: 0;
+    width: min(420px, 100vw);
+  }
+
+  .uworld-experience .calc {
+    max-width: calc(100vw - 16px);
+    inset-inline-start: 8px !important;
+  }
+
+  .uworld-experience .res {
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+
+  .uworld-experience .uw-expl {
+    position: absolute;
+    z-index: 44;
+    inset-inline-end: 0;
+    inset-block: 0;
+    width: 100% !important;
+    border-inline-start: 1px solid #ccc;
+  }
 }
