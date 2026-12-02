@@ -229,7 +229,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
                 }}
                 aria-pressed={viewMode === "tree"}
                 className={cn(
-                  "flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-s-md transition-colors",
+                  "flex items-center justify-center rounded-s-md transition-colors",
                   viewMode === "tree" ? "bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary" : "text-muted-foreground hover:bg-muted",
                 )}
               >
@@ -252,7 +252,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
                 }}
                 aria-pressed={viewMode === "grid"}
                 className={cn(
-                  "flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center transition-colors",
+                  "flex items-center justify-center transition-colors",
                   viewMode === "grid" ? "bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary" : "text-muted-foreground hover:bg-muted",
                 )}
               >
@@ -275,7 +275,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
                 }}
                 aria-pressed={viewMode === "list"}
                 className={cn(
-                  "flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-e-md transition-colors",
+                  "flex items-center justify-center rounded-e-md transition-colors",
                   viewMode === "list" ? "bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary" : "text-muted-foreground hover:bg-muted",
                 )}
               >

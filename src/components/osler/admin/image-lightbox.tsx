@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { formatBytes } from "./editors/image-upload";
 import { AdminAssetImage } from "./use-asset-url";
 import { ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
+import { MOTION_DURATION, MOTION_EASE_CSS } from "@/lib/osler/motion";
 
 export interface ImageLightboxProps {
   open: boolean;
@@ -193,7 +194,7 @@ export function ImageLightbox({ open, onOpenChange, src, alt, fileName, sizeByte
             draggable={false}
             style={{
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
-              transition: isPanning ? "none" : "transform 0.15s ease-out",
+              transition: isPanning ? "none" : `transform ${MOTION_DURATION.fast}s ${MOTION_EASE_CSS}`,
             }}
             onLoad={(e) => {
               const el = e.currentTarget;

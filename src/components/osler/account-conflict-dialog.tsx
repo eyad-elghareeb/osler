@@ -8,6 +8,7 @@ import { useOslerSession, type ConflictResolution, type PendingConflict } from "
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { FormNotice } from "@/components/osler/ui-primitives";
+import { MOTION_TRANSITION } from "@/lib/osler/motion";
 
 /**
  * AccountConflictDialog — surfaces when the session context detects that a
@@ -66,7 +67,7 @@ export function AccountConflictDialog() {
             initial={{ opacity: 0, scale: 0.96, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
-            transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
+            transition={MOTION_TRANSITION.fast}
             className="bg-card border border-border rounded-xl p-6 max-w-lg w-full shadow-e4 space-y-4 max-h-[90dvh] overflow-y-auto osler-scroll"
             role="dialog"
             aria-labelledby="account-conflict-title"

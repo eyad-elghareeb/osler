@@ -57,7 +57,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
+import { MOTION_TRANSITION, MOTION_SPRING, MOTION_DURATION, MOTION_EASE_CSS } from "@/lib/osler/motion";
 
 // ── Data model ─────────────────────────────────────────────────────────────
 
@@ -1087,7 +1087,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                   ) : preview ? (
                     <div
                       className="w-full flex items-center justify-center"
-                      style={{ transform: `scale(${zoom})`, transition: "transform 0.15s ease" }}
+                      style={{ transform: `scale(${zoom})`, transition: `transform ${MOTION_DURATION.fast}s ${MOTION_EASE_CSS}` }}
                       dangerouslySetInnerHTML={{ __html: preview }}
                     />
                   ) : (
