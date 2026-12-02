@@ -49,6 +49,7 @@ export function HomeView({
   onClearPendingCreateTestSource,
   onStartCustomSession,
   onStartExam,
+  onReviewExamResult,
   onResumeActive,
   folderUid,
   examFocus = null,
@@ -90,6 +91,8 @@ export function HomeView({
   onResumeActive?: () => boolean;
   /** Launch a restored exam attempt through the studio's quiz engine. */
   onStartExam?: (state: ActiveExamState) => void;
+  /** Open a released exam result in QuizView review mode. */
+  onReviewExamResult?: (examId: string, attemptId: string) => void;
   /** Deep-linked folder (?folder=<uid>) — passed straight to the Content tab. */
   folderUid?: string | null;
   /** ?exam=&attempt=&tab=exams handoff — passed straight to the Exams tab so
@@ -399,7 +402,7 @@ export function HomeView({
               )}
               {activeTab === "exams" && (
                 <div data-walkthrough="qbank-exams" className="flex-1 min-h-0 flex flex-col">
-                  <ExamsView onStartExam={onStartExam} examFocus={examFocus} />
+                  <ExamsView onStartExam={onStartExam} onReviewExamResult={onReviewExamResult} examFocus={examFocus} />
                 </div>
               )}
           </Motion.div>

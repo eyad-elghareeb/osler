@@ -83,6 +83,8 @@ const RESULTS_SEEN_KEY = "exam-results-seen-at";
 export interface ExamsViewProps {
   /** Hand a started/resumed attempt to the host studio's quiz engine. */
   onStartExam?: (state: ActiveExamState) => void;
+  /** Open a released result in the quiz engine's review view. */
+  onReviewExamResult?: (examId: string, attemptId: string) => void;
   /** ?exam=&attempt=&tab=exams deep link (notifications, tracker, the
    *  post-submit handoff) — the released attempt opens in result view. */
   examFocus?: { examId: string | null; attemptId: string | null } | null;
@@ -96,7 +98,7 @@ function formatWindow(from: number | null, until: number | null, locale: string,
   return `${fmt(from)} → ${fmt(until)}`;
 }
 
-export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
+export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }: ExamsViewProps) {
   const { t, lang, rtl } = useI18n();
   const { navigate } = useOslerRouter();
   const router = useRouter();
@@ -331,6 +333,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
           examId={resultTarget.examId}
           attemptId={resultTarget.attemptId}
           onBack={closeResult}
+          onReview={onReviewExamResult}
         />
       </Motion.div>
     );

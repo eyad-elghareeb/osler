@@ -155,11 +155,14 @@ export function ContentImageFigure({
   category,
   path,
   className,
+  onOpenExhibit,
 }: {
   img: ContentImage;
   category: string;
   path: string;
   className: string;
+  /** Optional UWorld-style exhibit opener; falls back to Osler's lightbox. */
+  onOpenExhibit?: (src: string, alt: string) => void;
 }) {
   const { openLightbox } = useLightbox();
   const [loadError, setLoadError] = React.useState(false);
@@ -187,7 +190,8 @@ export function ContentImageFigure({
             onError={() => setLoadError(true)}
             onClick={(e) => {
               e.stopPropagation();
-              openLightbox(src, img.alt ?? "");
+              if (onOpenExhibit) onOpenExhibit(src, img.alt ?? "");
+              else openLightbox(src, img.alt ?? "");
             }}
             className={cn(className, "cursor-zoom-in")}
           />

@@ -39,7 +39,7 @@ export const PREVIEW_MARKDOWN_STYLES = `
   .preview-md pre { background: var(--muted); color: var(--foreground); padding: 1rem; border-radius: 0.5rem; overflow-x: auto; margin: 0.75rem 0; }
   .preview-md pre code { background: transparent; padding: 0; }
   .preview-md table { border-collapse: collapse; width: 100%; margin: 0.75rem 0; }
-  .preview-md th, .preview-md td { border: 1px solid var(--border); padding: 0.4rem 0.6rem; text-align: start; font-size: 0.9em; color: var(--foreground); }
+  .preview-md th, .preview-md td { border: 1px solid var(--border); padding: 0.4rem 0.6rem; text-align: start; font-size: 0.9em; color: var(--foreground); overflow-wrap: anywhere; }
   .preview-md th { background: var(--muted); font-weight: 600; color: var(--foreground); }
   .preview-md img { max-width: 100%; border-radius: 0.5rem; margin: 0.75rem 0; }
   .preview-md hr { border: none; border-top: 1px solid var(--border); margin: 1.5rem 0; }

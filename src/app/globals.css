@@ -1651,6 +1651,12 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * until we implement it explicitly we disable it to avoid the browser's
  * native reload gesture firing during scroll-bounce.
  */
+.osler-scroll-x {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
 .osler-scroll-y {
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
