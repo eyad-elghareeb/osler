@@ -30,6 +30,7 @@ import type {
   ContentChapter,
   ContentImage,
   EmqSet,
+  Exhibit,
   EngineType,
   FlashcardContent,
   MixedContent,
@@ -94,6 +95,8 @@ export interface PoolQuestion {
   explanation: string;
   /** Optional image(s) shown below the explanation. */
   explanationImages?: ContentImage | ContentImage[];
+  /** UWorld-style supporting exhibits (HTML tables, documents, media, iframes). */
+  exhibits?: Exhibit[];
   modelAnswer?: string;
   tags?: string[];
   difficulty?: string;
@@ -432,6 +435,7 @@ export function contentToQuestions(
       scoring: q.scoring === "partial" ? "partial" : q.multiple ? "all-or-nothing" : undefined,
       explanation: q.explanation ?? "",
       explanationImages: normalizeContentImages(rawExplImages),
+      exhibits: Array.isArray(q.exhibits) ? q.exhibits : undefined,
       tags: q.tags,
       difficulty: q.difficulty ? `${q.difficulty}/5` : undefined,
       chapter,

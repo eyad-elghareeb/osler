@@ -52,6 +52,16 @@ export function examResultReviewSession(
   const resolve = (raw: unknown): ContentImage[] =>
     imagesOf(raw).map((img) => ({ ...img, src: examAssetRef(img.src, assets) }));
   const text = (value: string) => examRewriteAssetText(value, assets);
+  const exhibits = (raw: unknown) => (Array.isArray(raw) ? raw : [])
+    .filter((ex): ex is Record<string, any> => !!ex && typeof ex === "object")
+    .map((ex) => ({
+      ...ex,
+      id: String(ex.id ?? ""),
+      ...(typeof ex.title === "string" ? { title: text(ex.title) } : {}),
+      ...(typeof ex.content === "string" ? { content: text(ex.content) } : {}),
+      ...(typeof ex.src === "string" ? { src: examAssetRef(ex.src, assets) } : {}),
+      ...(ex.images != null ? { images: resolve(ex.images) } : {}),
+    }));
 
   const pool: PoolQuestion[] = [];
   const savedAnswers: Record<number, number> = {};
@@ -74,6 +84,7 @@ export function examResultReviewSession(
       choices: (q.options ?? []).map(text),
       correct,
       explanation: text(q.explanation ?? ""),
+      exhibits: exhibits(q.exhibits).length ? exhibits(q.exhibits) : undefined,
       modelAnswer: q.modelAnswer ? text(q.modelAnswer) : undefined,
       rubric: rubricItems(q.rubric),
       emqSetId: q.emq?.setId,

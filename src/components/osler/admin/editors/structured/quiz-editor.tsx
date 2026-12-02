@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { StructuredEditorProps, Field, CollapseContext, questionSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, ItemRow, OptionsPreview, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions, useRowKeys, useListMutations } from "./shared";
+import { StructuredEditorProps, Field, CollapseContext, questionSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, ItemRow, OptionsPreview, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, ExhibitsEditor, rowKey, useListActions, useRowKeys, useListMutations } from "./shared";
 import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import { PassagesEditor } from "./bank-editor";
 import { EmqsEditor } from "./emq-editor";
@@ -215,6 +215,7 @@ export const QuestionRow = React.memo(function QuestionRow({
               onChange={handleChoices}
               readOnly={readOnly}
             />
+            <ExhibitsEditor value={q.exhibits ?? []} onChange={(next) => onPatch(i, { exhibits: next })} readOnly={readOnly} />
             <Field label={t("admin.content.editor.explanation")} hint="Markdown supported">
               <MilkdownEditor
   value={explanationValue}

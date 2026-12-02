@@ -25,6 +25,7 @@ import { useUwWindow, useUwWindowManager } from "./uworld-window";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useResizableSidebar, SidebarResizeHandle } from "@/hooks/use-resizable-sidebar";
 import { haptic } from "@/lib/osler/native";
+import { resolveContentAsset } from "@/lib/osler/richtext";
 import { usePlatform } from "@/hooks/use-platform";
 import { storage } from "@/lib/osler/storage";
 import type { HighlightItem } from "@/lib/osler/storage";
@@ -159,7 +160,7 @@ export function UWorldQuizView(props: Props) {
   const [notesOpen, setNotesOpen] = React.useState(false);
   const [assistantOpen, setAssistantOpen] = React.useState(false);
   const [exhibits, setExhibits] = React.useState<UwExhibitItem[]>([]);
-  const [exhibitId, setExhibitId] = React.useState<number | null>(null);
+  const [exhibitId, setExhibitId] = React.useState<string | number | null>(null);
   const win = useUwWindowManager();
   const notesWin = useUwWindow({ id: "notes", manager: win, initial: { x: 0, y: 0, width: 600, height: 450 }, minWidth: 360, minHeight: 280 });
   const assistantWin = useUwWindow({ id: "assistant", manager: win, initial: { x: 0, y: 0, width: 620, height: 520 }, minWidth: 360, minHeight: 320 });
@@ -303,14 +304,34 @@ export function UWorldQuizView(props: Props) {
       : null;
   const splitExplanation = revealed && quizPrefs.explanationMode === "split";
 
-  const openExhibit = React.useCallback((src: string, alt: string) => {
+  const openExhibitItems = React.useCallback((items: UwExhibitItem[]) => {
+    if (!items.length) return;
     haptic("light");
-    const existing = exhibits.find((item) => item.src === src);
-    const id = existing?.id ?? Date.now();
-    if (!existing) setExhibits((prev) => [...prev, { id, src, alt, typeId: 1 }]);
-    setExhibitId(id);
+    setExhibits(items);
+    setExhibitId(items[0].id);
     win.setWindowOpen("exhibit", true);
-  }, [exhibits, win]);
+  }, [win]);
+
+  const openExhibit = React.useCallback((src: string, alt: string) => {
+    const existing = exhibits.find((item) => item.src === src);
+    const item: UwExhibitItem = existing ?? { id: Date.now(), title: alt || t("uworld.exhibit"), type: "image", src, category: choiceBase.category, path: choiceBase.path };
+    openExhibitItems(existing ? exhibits : [...exhibits, item]);
+    setExhibitId(item.id);
+  }, [exhibits, openExhibitItems, t, choiceBase]);
+
+  const openQuestionExhibits = React.useCallback(() => {
+    if (!q?.exhibits?.length) return;
+    openExhibitItems(q.exhibits.map((ex, i) => ({
+      id: ex.id || `${q.id}-ex-${i}`,
+      title: ex.title || t("uworld.exhibitTab", { n: i + 1 }),
+      type: ex.type,
+      src: ex.src ? resolveContentAsset(ex.src, choiceBase.category, choiceBase.path) : undefined,
+      content: ex.content,
+      images: ex.images,
+      category: choiceBase.category,
+      path: choiceBase.path,
+    })));
+  }, [q, openExhibitItems, t, choiceBase]);
 
   const choose = (c: number) => {
     if (session.examPaused || session.isReview || revealed || !q) return;
@@ -595,6 +616,11 @@ export function UWorldQuizView(props: Props) {
             <UwIco n="full" /><span>{t("uworld.fullScreen")}</span>
           </button>
           {!isExam && <button className="tb" aria-label={t("uworld.assistant")} onClick={() => { haptic("selection"); win.setWindowOpen("assistant", true); setAssistantOpen(true); }}><UwIco n="chat" /><span>{t("uworld.assistant")}</span></button>}
+          {q?.exhibits && q.exhibits.length > 0 && (
+            <button className="tb" aria-label={t("qbank.exhibit.title")} onClick={() => { haptic("selection"); openQuestionExhibits(); }}>
+              <UwIco n="book" /><span>{t("qbank.exhibit.title")}</span>
+            </button>
+          )}
           <button className={cn("tb", lab && "on")} aria-label={t("uworld.labValues")} aria-pressed={lab} onClick={() => { haptic("selection"); win.setWindowOpen("labvalues", !lab); setLab((v) => !v); }}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
           {!isExam && <button className="tb" aria-label={t("uworld.notes")} onClick={() => { haptic("selection"); win.setWindowOpen("notes", true); setNotesOpen(true); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>}
           <button className={cn("tb", calc && "on")} aria-label={t("uworld.calculator")} aria-pressed={calc} onClick={() => { haptic("selection"); win.setWindowOpen("calculator", !calc); setCalc((v) => !v); }}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>

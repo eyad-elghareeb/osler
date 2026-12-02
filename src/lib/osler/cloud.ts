@@ -1114,6 +1114,8 @@ export interface ExamQuestionSanitized {
   type: ExamItemType;
   question: string;
   images?: unknown;
+  /** UWorld-style exhibits (HTML tables, documents, media, iframes). */
+  exhibits?: unknown;
   /** Absent on written items. */
   options?: string[];
   /** EMQ items only. */
@@ -1185,6 +1187,7 @@ export interface ExamResultQuestion {
   answer?: number;
   explanation?: string;
   explanationImages?: unknown;
+  exhibits?: unknown;
   modelAnswer?: string;
   rubric?: string[];
   wordLimit?: number;
