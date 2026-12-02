@@ -57,9 +57,11 @@ export interface ExamResultViewProps {
   examId: string;
   attemptId: string;
   onBack: () => void;
+  /** Opens the released result in QuizView, like a saved Tracker session. */
+  onReview?: (examId: string, attemptId: string) => void;
 }
 
-export function ExamResultView({ examId, attemptId, onBack }: ExamResultViewProps) {
+export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResultViewProps) {
   const { t, rtl } = useI18n();
   const [data, setData] = React.useState<ExamAttemptResult | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -254,17 +256,15 @@ export function ExamResultView({ examId, attemptId, onBack }: ExamResultViewProp
             <StaggerItem variant="fadeUp">
               <section className="flex flex-col gap-4">
                 <SectionHeading icon={BookOpen}>{t("qbank.review.title")}</SectionHeading>
-                {(data.questions ?? []).map((q, i) => (
-                  <ResultQuestionCard
-                    key={q.id}
-                    q={q}
-                    index={i}
-                    total={(data.questions ?? []).length}
-                    contentDir={contentDir}
-                    assetBase={data.assetBase}
-                    assetTicket={data.assetTicket}
-                  />
-                ))}
+                <Button
+                  size="lg"
+                  onClick={() => { haptic("selection"); onReview?.(examId, attemptId); }}
+                  disabled={!onReview}
+                >
+                  <BookOpen className="size-4 rtl-flip-x" />
+                  {t("exam.result.reviewQuestions")}
+                </Button>
+                <p className="text-xs text-muted-foreground">{t("exam.result.reviewHint")}</p>
               </section>
             </StaggerItem>
           )}
@@ -279,225 +279,5 @@ export function ExamResultView({ examId, attemptId, onBack }: ExamResultViewProp
         </Stagger>
       </div>
     </div>
-  );
-}
-
-/* ── One review card, branched by item type ───────────────────────────── */
-
-function ResultQuestionCard({
-  q,
-  index,
-  total,
-  contentDir,
-  assetBase,
-  assetTicket,
-}: {
-  q: ExamResultQuestion;
-  index: number;
-  total: number;
-  contentDir: "ltr" | "rtl";
-  assetBase?: string;
-  assetTicket?: string;
-}) {
-  const { t } = useI18n();
-  const { openLightbox } = useLightbox();
-  const letters = LANGUAGES[(contentDir === "rtl" ? "ar" : "en") as UiLang]?.optionLetters ?? LANGUAGES.en.optionLetters;
-  const isWritten = q.type === "written";
-  const chosen = q.chosen;
-  const asset = (src: string) =>
-    assetBase && assetTicket ? examAssetUrl(src, { assetBase, assetTicket }) : src;
-
-  const verdictBadge = isWritten ? (
-    q.pending ? (
-      <span className="inline-flex items-center gap-1 font-semibold text-warning">
-        <Hourglass className="size-3.5" />
-        {t("exam.result.gradingPendingShort")}
-      </span>
-    ) : (
-      <span className="inline-flex items-center gap-1 font-semibold text-foreground">
-        <FileText className="size-3.5" />
-        {t("exam.result.writtenScore", { score: String(Math.round((q.score ?? 0) * 100)) })}
-      </span>
-    )
-  ) : q.correct ? (
-    <span className="inline-flex items-center gap-1 font-semibold text-success">
-      <CheckCircle2 className="size-3.5" />
-      {t("exam.result.correct")}
-    </span>
-  ) : chosen == null ? (
-    // A question nobody answered was never wrong — it was skipped. It gets
-    // the neutral "owed" tone, so the destructive red stays the exclusive
-    // signal for an answer that was given and marked wrong.
-    <span className="inline-flex items-center gap-1 font-semibold text-info">
-      <CircleDashed className="size-3.5" />
-      {t("exam.result.skipped")}
-    </span>
-  ) : (
-    <span className="inline-flex items-center gap-1 font-semibold text-destructive">
-      <XCircle className="size-3.5" />
-      {t("exam.result.wrong")}
-    </span>
-  );
-
-  return (
-    <Motion.article
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: Math.min(index * 0.02, 0.3) }}
-      // The card itself stays neutral — a full red/green wash per question
-      // turned the review into a wall of colour. The verdict badge, the
-      // answer rows and the model-answer block carry the outcome instead.
-      className="rounded-xl border border-border bg-card p-4"
-      dir={contentDir}
-    >
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
-        {verdictBadge}
-        <span className="inline-flex items-center gap-1 rounded-full bg-muted/60 px-2 py-0.5 text-muted-foreground">
-          {q.type === "mcq" && <CheckCircle2 className="size-3" />}
-          {q.type === "emq" && <Layers className="size-3" />}
-          {q.type === "passage" && <BookOpen className="size-3" />}
-          {q.type === "written" && <FileText className="size-3" />}
-          {t(`exam.runner.type.${q.type}`)}
-        </span>
-        <span className="text-muted-foreground">
-          {t("qbank.session.question", { n: String(index + 1), total: String(total) })}
-        </span>
-        {q.type === "emq" && q.emq?.theme && <span className="text-muted-foreground">· {q.emq.theme}</span>}
-      </div>
-
-      {q.type === "passage" && q.passage && (
-        <details className="mb-3 rounded-lg border border-border bg-muted/20">
-          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-xs font-semibold text-muted-foreground">
-            <BookOpen className="size-3.5 shrink-0" />
-            {t("exam.runner.passageLabel")}
-          </summary>
-          <div className="max-h-[40dvh] overflow-y-auto border-t border-border px-3 py-2.5">
-            <MarkdownContent
-              markdown={q.passage.content}
-              category="exam"
-              packPath=""
-              highlights={[]}
-              target={`exam-result-passage-${q.id}`}
-              dir={contentDir}
-              lang={contentDir === "rtl" ? "ar" : "en"}
-              className="text-sm leading-relaxed text-muted-foreground"
-            />
-          </div>
-        </details>
-      )}
-
-      {normalizeImages(q.images).map((img, j) => (
-        <img
-          key={`${q.id}-img-${j}`}
-          src={asset(img.src)}
-          alt={img.alt ?? ""}
-          loading="lazy"
-          onClick={(e) => {
-            e.stopPropagation();
-            openLightbox(asset(img.src), img.alt ?? "");
-          }}
-          className="mb-3 max-h-72 w-auto max-w-full cursor-zoom-in rounded-lg border border-border"
-        />
-      ))}
-
-      <MarkdownContent
-        markdown={q.question || ""}
-        category="exam"
-        packPath=""
-        highlights={[]}
-        target={`exam-result-q-${q.id}`}
-        dir={contentDir}
-        lang={contentDir === "rtl" ? "ar" : "en"}
-        className="text-sm leading-relaxed"
-      />
-
-      {isWritten ? (
-        <div className="mt-3 flex flex-col gap-3">
-          {/* The student's own answer */}
-          <div className="rounded-lg border border-border bg-muted/20 p-3">
-            <div className="mb-1 text-xs font-semibold text-muted-foreground">{t("exam.result.yourAnswer")}</div>
-            <div dir={contentDir} className="whitespace-pre-wrap text-sm leading-relaxed">
-              {typeof chosen === "string" && chosen.trim() ? chosen : t("exam.result.skipped")}
-            </div>
-          </div>
-          {/* Teacher feedback + awarded points */}
-          {q.feedback && (
-            <div className="rounded-lg border border-primary/30 bg-primary-soft p-3">
-              <div className="mb-1 text-xs font-semibold text-primary">{t("exam.result.teacherFeedback")}</div>
-              <div dir={contentDir} className="whitespace-pre-wrap text-sm leading-relaxed">{q.feedback}</div>
-            </div>
-          )}
-          {/* Model answer + rubric — the key is public after release */}
-          {q.modelAnswer && (
-            <div className="rounded-lg border border-success/30 bg-success-soft p-3">
-              <div className="mb-1 text-xs font-semibold text-success">{t("exam.result.modelAnswer")}</div>
-              <MarkdownContent
-                markdown={q.modelAnswer}
-                category="exam"
-                packPath=""
-                highlights={[]}
-                target={`exam-result-model-${q.id}`}
-                dir={contentDir}
-                lang={contentDir === "rtl" ? "ar" : "en"}
-                className="text-sm leading-relaxed"
-              />
-            </div>
-          )}
-          {q.rubric && q.rubric.length > 0 && (
-            <div className="rounded-lg border border-border bg-muted/20 p-3">
-              <div className="mb-1 text-xs font-semibold text-muted-foreground">{t("exam.result.rubric")}</div>
-              <ul className="ms-4 list-disc text-sm leading-relaxed text-muted-foreground">
-                {q.rubric.map((r, ri) => (
-                  <li key={`${q.id}-rubric-${ri}`}>{r}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      ) : (
-        <div className="mt-3 flex flex-col gap-1.5">
-          {(q.options ?? []).map((opt, oi) => {
-            const isAnswer = oi === q.answer;
-            const isChosen = chosen === oi;
-            return (
-              <div
-                key={`${q.id}-opt-${oi}`}
-                className={cn(
-                  "flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm",
-                  isAnswer
-                    ? "border-success/50 bg-success-soft"
-                    : isChosen
-                      ? "border-destructive/50 bg-destructive-soft"
-                      : "border-border bg-muted/20",
-                )}
-              >
-                <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-bold", isAnswer ? "border-success bg-success text-success-foreground" : isChosen ? "border-destructive bg-destructive text-destructive-foreground" : "border-border text-muted-foreground")}>
-                  {letters[oi] ?? String.fromCharCode(65 + oi)}
-                </span>
-                <span className="flex-1 pt-0.5">{opt}</span>
-                {isAnswer && <span className="shrink-0 pt-1 text-[11px] font-semibold text-success">{t("exam.result.answerLabel")}</span>}
-                {isChosen && !isAnswer && <span className="shrink-0 pt-1 text-[11px] font-semibold text-destructive">{t("exam.result.yourChoice")}</span>}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {q.explanation && (
-        <div className="mt-3 rounded-lg border border-border bg-muted/30 p-3">
-          <div className="mb-1 text-xs font-semibold text-muted-foreground">{t("exam.result.explanation")}</div>
-          <MarkdownContent
-            markdown={q.explanation}
-            category="exam"
-            packPath=""
-            highlights={[]}
-            target={`exam-result-exp-${q.id}`}
-            dir={contentDir}
-            lang={contentDir === "rtl" ? "ar" : "en"}
-            className="text-sm leading-relaxed text-muted-foreground"
-          />
-        </div>
-      )}
-    </Motion.article>
   );
 }

@@ -82,7 +82,7 @@ export function TreeView({ roots, selectedIds, onSelect, onOpen, query, onDropOn
   }
 
   return (
-    <div className={cn("h-full overflow-y-auto osler-scroll-y p-1.5", className)} role="tree" aria-label={t("admin.studio.view.tree")}>
+    <div className={cn("h-full overflow-y-auto overflow-x-auto osler-scroll-y osler-scroll-x p-1.5", className)} role="tree" aria-label={t("admin.studio.view.tree")}>
       {filtered.map((node) => (
         <TreeRow
           key={node.id}
@@ -173,7 +173,7 @@ function TreeRow({ node, depth, expanded, selectedIds, searching, onToggle, onSe
           selected ? "bg-primary/10 text-foreground" : "hover:bg-muted/60",
           dropActive && "bg-primary/5 ring-2 ring-inset ring-primary/40",
         )}
-        style={{ paddingInlineStart: `${6 + depth * 14}px` }}
+        style={{ paddingInlineStart: `${6 + Math.min(depth, 8) * 14}px` }}
       >
         {/* Drop target overlay */}
         {dropActive && (

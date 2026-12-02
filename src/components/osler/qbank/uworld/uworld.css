@@ -619,6 +619,34 @@
   background: #ffffff22;
 }
 
+.uworld-experience .uw-lock {
+  position: absolute;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: var(--osler-top-inset, 0px);
+  background: #0009;
+}
+
+.uworld-experience .uw-lock-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 24px 32px;
+  background: #fff;
+  color: #000;
+  border: 2px solid #3a50a4;
+}
+
+.uworld-experience.dark .uw-lock-card {
+  background: #151515;
+  color: #fff;
+  border-color: #6aa0e0;
+}
+
 .uworld-experience .timer small {
   font-size: 12px;
   margin-top: 8px;
@@ -1261,6 +1289,54 @@
 }
 
 /* split (2-page) explanation mode — question left, explanation right */
+.uworld-portal .uw-exhibit {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  overflow: auto;
+}
+
+.uworld-portal .uw-exhibit-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #3a50a4;
+}
+
+.uworld-portal .uw-exhibit-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid #889;
+  border-radius: 3px;
+  background: #eef0f7;
+  color: #3a50a4;
+}
+
+.uworld-portal.dark .uw-exhibit-tools {
+  color: #a9bfff;
+}
+
+.uworld-portal.dark .uw-exhibit-tools button {
+  background: #232935;
+  color: #a9bfff;
+  border-color: #444b5a;
+}
+
+.uworld-experience .uw-expl img {
+  max-width: 100%;
+  height: auto;
+}
+
+.uworld-experience .uw-expl .osler-prose {
+  overflow-wrap: anywhere;
+}
+
 .uworld-experience .uw-expl {
   position: relative;
   flex: none;

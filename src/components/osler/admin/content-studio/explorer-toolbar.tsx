@@ -141,7 +141,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
       {/* Breadcrumbs */}
       <nav
         aria-label={t("admin.studio.breadcrumbRoot")}
-        className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto osler-scroll-x"
+        className="flex min-w-0 flex-1 basis-full items-center gap-0.5 overflow-x-auto osler-scroll-x sm:basis-auto"
       >
         {breadcrumbs.map((crumb, i) => {
           const isLast = i === breadcrumbs.length - 1;
@@ -157,7 +157,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
                 disabled={isLast}
                 className={cn(
                   "h-7 shrink-0 rounded px-1.5 text-xs font-medium",
-                  isLast ? "text-foreground font-semibold" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  isLast ? "max-w-[12rem] truncate text-foreground font-semibold" : "max-w-[10rem] truncate text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
                 {crumb.label}

@@ -263,7 +263,7 @@ export function FileExplorer({
               total: String(uploadJob.total),
             })}
           </span>
-          <span className="font-mono text-[11px] text-muted-foreground truncate">
+          <span className="min-w-0 max-w-[45%] shrink-0 truncate font-mono text-[11px] text-muted-foreground">
             {uploadJob.dest}
           </span>
         </div>
@@ -446,7 +446,7 @@ function GridTile({
       onClick={(e) => { haptic("selection"); onClick(e); }}
       onDoubleClick={() => { haptic("light"); onDoubleClick(); }}
       className={cn(
-        "group relative flex h-36 w-full flex-col justify-between rounded-xl border p-2.5 text-start transition-all",
+        "group relative flex h-36 w-full flex-col justify-between overflow-hidden rounded-xl border p-2.5 text-start transition-all",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         selected
           ? "border-primary/50 bg-primary/10 ring-1 ring-primary/30"
@@ -506,11 +506,11 @@ function GridTile({
             {node.items ? `${node.items.length} items` : t("admin.studio.folder")}
           </span>
         ) : (
-          <span>{node.cloudObject?.content_type ?? node.ext ?? "file"}</span>
+          <span className="min-w-0 truncate">{node.cloudObject?.content_type ?? node.ext ?? "file"}</span>
         )}
 
         {!isFolder && node.size != null && node.size > 0 && (
-          <span className="tabular-nums">{formatSize(node.size)}</span>
+          <span className="shrink-0 tabular-nums">{formatSize(node.size)}</span>
         )}
       </div>
     </Button>
@@ -525,7 +525,7 @@ function ListView({ items, selectedIds, onSelectSingle, onToggle, onSelectRange,
     // Horizontal scroll on narrow screens: the 5-column grid needs ~560px and
     // used to crush with no affordance below that.
     <div className="flex-1 overflow-auto osler-scroll-y">
-      <div className="min-w-[560px]">
+      <div className="min-w-[440px]">
       {/* Header row */}
       <div className="sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_100px_70px_100px_100px] items-center gap-2 border-b border-border bg-background/95 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur">
         <span>{t("admin.studio.columnName")}</span>

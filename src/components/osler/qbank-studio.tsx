@@ -37,7 +37,8 @@ import { markSessionDismissed, isSessionDismissed, clearSessionDismissed } from 
 import { queueChoiceStat, flushQuestionStats, type QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { useQuestionStats } from "@/hooks/use-question-stats";
 import { loadActiveExam, saveActiveExam, clearActiveExam, examSessionFromState, examSessionToState, examAnswersFromSession, type ActiveExamState } from "@/lib/osler/exams";
-import { saveExamProgress, submitExamAttempt } from "@/lib/osler/cloud";
+import { fetchExamAttemptResult, saveExamProgress, submitExamAttempt } from "@/lib/osler/cloud";
+import { examResultReviewSession } from "@/components/osler/exams/exam-result-review";
 import { HomeView } from "./qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
 import { UWorldQuizRouter } from "@/components/osler/qbank/uworld/uworld-router";
@@ -638,7 +639,7 @@ export function QBankStudio({
   );
 
   const startCustomSession = React.useCallback(
-    async (pool: PoolQuestion[], meta: { title: string; engine: EngineType; mode?: TestMode; timerMinutes?: number; dismissAfterCorrect?: boolean; tagsFilter?: string[]; onlyMode?: OnlyMode; progressResolution?: ProgressResolution; autoBlocks?: AutoBlockRun; isReview?: boolean; savedDrafts?: Record<string, WrittenDraft>; savedRubricState?: Record<string, boolean[]>; savedAnswers?: Record<number, number>; savedMultiAnswers?: Record<number, number[]>; savedRevealed?: Record<number, boolean>; savedFlagged?: Record<number, boolean>; savedRatings?: Record<string, "easy" | "hard" | "unknown">; savedQuestionTimes?: Record<string, number>; savedHighlights?: Record<number, HighlightItem[]> }) => {
+    async (pool: PoolQuestion[], meta: { title: string; engine: EngineType; mode?: TestMode; timerMinutes?: number; dismissAfterCorrect?: boolean; tagsFilter?: string[]; onlyMode?: OnlyMode; progressResolution?: ProgressResolution; autoBlocks?: AutoBlockRun; isReview?: boolean; savedDrafts?: Record<string, WrittenDraft>; savedRubricState?: Record<string, boolean[]>; savedAnswers?: Record<number, number>; savedMultiAnswers?: Record<number, number[]>; savedRevealed?: Record<number, boolean>; savedFlagged?: Record<number, boolean>; savedRatings?: Record<string, "easy" | "hard" | "unknown">; savedQuestionTimes?: Record<string, number>; savedHighlights?: Record<number, HighlightItem[]>; packLang?: string }) => {
       if (pool.length === 0) return;
       const sessionId = `custom-${Date.now()}`;
       const totalTime = (meta.timerMinutes ?? pool.length) * 60;
@@ -646,6 +647,7 @@ export function QBankStudio({
       setSession({
         itemId: sessionId,
         itemTitle: meta.title,
+        packLang: meta.packLang,
         engine: meta.engine,
         mode: meta.mode ?? testMode,
         questions: pool as SessionQuestion[],
@@ -677,6 +679,21 @@ export function QBankStudio({
     },
     [testMode],
   );
+
+  // A released exam result opens through exactly the same review path a
+  // Tracker session uses: fetch the result, map it to a pool + saved state,
+  // then start a read-only session where every question is revealed.
+  const reviewExamResult = React.useCallback(async (examId: string, attemptId: string) => {
+    try {
+      const result = await fetchExamAttemptResult(examId, attemptId);
+      const review = examResultReviewSession(result, t);
+      if (!review) return;
+      void startCustomSession(review.pool, review.meta);
+    } catch (e: unknown) {
+      haptic("error");
+      toast({ title: t("exam.result.loadError", { message: e instanceof Error ? e.message : String(e) }), variant: "destructive" });
+    }
+  }, [startCustomSession, t]);
 
   // /qbank?review=SESSION_ID or /qbank?retake=SESSION_ID — rebuild a saved
   // session's pool from its questionRefs and push it through the same
@@ -1824,7 +1841,9 @@ export function QBankStudio({
             // Persist flag change to storage immediately so that
             // "flagged only" sessions can find this question later.
             const q = session.questions[session.current];
-            if (q) {
+            // Exam flags travel through the ActiveExamState payload; writing
+            // them to the shared progress store would cross the exam boundary.
+            if (q && !session.examAttempt) {
               const uid = q.sourceUid ?? activeItem?.uid ?? session.itemId;
               if (uid) {
                 const qEngine = q.correct >= 0 ? "quiz" : (q.rubric?.length ? "written" : session.engine);
@@ -1839,7 +1858,7 @@ export function QBankStudio({
               saveSession(updated);
             }
           }}
-          onTogglePause={() => setExamPaused(!session.examPaused)}
+          onTogglePause={() => { if (!session.examAttempt) setExamPaused(!session.examPaused); }}
           onTimeUp={() => endSession(true)}
           onPrev={() =>
             setSession((s) =>
@@ -2113,6 +2132,7 @@ export function QBankStudio({
         onClearPendingCreateTestSource={() => setPendingCreateTestSourceUid(null)}
         onStartCustomSession={startCustomSession}
         onStartExam={startExamSession}
+        onReviewExamResult={reviewExamResult}
         onResumeActive={resumeActiveSession}
         folderUid={folder}
         examFocus={examFocus}

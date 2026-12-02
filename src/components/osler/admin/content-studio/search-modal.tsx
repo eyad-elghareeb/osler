@@ -346,10 +346,10 @@ export function ContentSearchModal({
                       </div>
 
                       {/* Path & Filename info */}
-                      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground font-mono truncate">
-                        <span className="text-primary/80 font-medium">[{item.category}]</span>
-                        {item.folderPath && <span>{item.folderPath} /</span>}
-                        {hasDistinctFile && <span className="opacity-80">{item.fileName}</span>}
+                      <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground font-mono">
+                        <span className="shrink-0 text-primary/80 font-medium">[{item.category}]</span>
+                        {item.folderPath && <span className="min-w-0 truncate">{item.folderPath} /</span>}
+                        {hasDistinctFile && <span className="shrink-0 truncate opacity-80">{item.fileName}</span>}
                       </div>
                     </div>
                   </div>

@@ -309,8 +309,8 @@ export function ImportBundleDialog({
             {notice && (
               <p className="rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning">{notice}</p>
             )}
-            <div className="max-h-64 overflow-y-auto rounded-xl border border-border">
-              <table className="osler-table w-full text-sm">
+            <div className="max-h-64 overflow-y-auto overflow-x-auto rounded-xl border border-border osler-scroll-x">
+              <table className="osler-table w-full min-w-[28rem] table-fixed text-sm">
                 <thead>
                   <tr>
                     <th className="text-start">{t("admin.studio.importColPack")}</th>
