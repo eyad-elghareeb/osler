@@ -232,6 +232,8 @@ export interface ExamItem {
   correct?: number;
   explanation?: string;
   explanationImages?: unknown;
+  /** UWorld-style exhibits (HTML tables, documents, media, iframes). */
+  exhibits?: unknown;
   /* Written-only — the manual grading answer key. */
   modelAnswer?: string;
   rubric?: string[];
@@ -265,6 +267,24 @@ function validImages(v: unknown): unknown {
   const shaped = list
     .map((item) => (typeof item === "string" ? (item.trim() ? { src: item } : null) : item && typeof item === "object" && typeof (item as any).src === "string" ? item : null))
     .filter(Boolean);
+  return shaped.length > 0 ? shaped : undefined;
+}
+
+function validExhibits(v: unknown): unknown {
+  if (!Array.isArray(v)) return undefined;
+  const types = ["image", "html", "table", "document", "audio", "video", "iframe"];
+  const shaped = v
+    .filter((item): item is Record<string, unknown> => !!item && typeof item === "object" &&
+      typeof (item as any).id === "string" && types.includes((item as any).type))
+    .map((item) => ({
+      id: item.id,
+      ...(typeof item.title === "string" ? { title: item.title } : {}),
+      type: item.type,
+      ...(typeof item.content === "string" ? { content: item.content } : {}),
+      ...(typeof item.src === "string" ? { src: item.src } : {}),
+      ...(item.images != null ? { images: item.images } : {}),
+      ...(typeof item.mime === "string" ? { mime: item.mime } : {}),
+    }));
   return shaped.length > 0 ? shaped : undefined;
 }
 
@@ -309,6 +329,7 @@ export function parseExamPack(body: string | null): ExamItem[] | null {
       type: "mcq",
       question,
       ...(validImages(q.images) ? { images: validImages(q.images) } : {}),
+      ...(validExhibits(q.exhibits) ? { exhibits: validExhibits(q.exhibits) } : {}),
       options: q.options,
       correct: q.correct,
       ...(validString(q.explanation) ? { explanation: q.explanation } : {}),
@@ -339,6 +360,7 @@ export function parseExamPack(body: string | null): ExamItem[] | null {
         correct: s.correct,
         ...(validString(s.explanation) ? { explanation: s.explanation } : {}),
         ...(validImages(s.explanationImages) ? { explanationImages: validImages(s.explanationImages) } : {}),
+        ...(validExhibits(s.exhibits) ? { exhibits: validExhibits(s.exhibits) } : {}),
         emq: { setId: set.id, theme, ...(instruction ? { instruction } : {}), index: si, total: stems.length },
       });
     });
@@ -365,6 +387,7 @@ export function parseExamPack(body: string | null): ExamItem[] | null {
         correct: q.correct,
         ...(validString(q.explanation) ? { explanation: q.explanation } : {}),
         ...(validImages(q.explanationImages) ? { explanationImages: validImages(q.explanationImages) } : {}),
+        ...(validExhibits(q.exhibits) ? { exhibits: validExhibits(q.exhibits) } : {}),
         passage: { content, ...(passageImages ? { images: passageImages } : {}) },
       });
     }
@@ -556,6 +579,7 @@ function sanitizeItem(item: ExamItem, order: OptionOrder | null): Record<string,
     question: item.question,
   };
   if (item.images != null) out.images = item.images;
+  if (item.exhibits != null) out.exhibits = item.exhibits;
   const options = displayOptions(item, order);
   if (item.type !== "written" && options) out.options = options;
   if (item.type === "emq" && item.emq) out.emq = item.emq;
@@ -1615,6 +1639,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
             type: item.type,
             question: item.question,
             ...(item.images != null ? { images: item.images } : {}),
+            ...(item.exhibits != null ? { exhibits: item.exhibits } : {}),
             ...(item.passage ? { passage: item.passage } : {}),
             ...(item.emq ? { emq: item.emq } : {}),
             chosen: typeof chosenRaw === "number" && perm ? toDisplayIndex(perm, chosenRaw) : chosenRaw,

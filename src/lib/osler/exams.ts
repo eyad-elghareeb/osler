@@ -163,6 +163,17 @@ export function examSessionQuestions(
 ): SessionQuestion[] {
   const resolve = (raw: unknown) => examImagesOf(raw).map((img) => ({ ...img, src: examAssetRef(img.src, assets) }));
   const text = (value: string) => examRewriteAssetText(value, assets);
+  const exhibits = (raw: unknown) => (Array.isArray(raw) ? raw : [])
+    .filter((ex): ex is Record<string, any> => !!ex && typeof ex === "object")
+    .map((ex) => ({
+      ...ex,
+      id: String(ex.id ?? ""),
+      type: String(ex.type ?? "document") as never,
+      ...(typeof ex.title === "string" ? { title: text(ex.title) } : {}),
+      ...(typeof ex.content === "string" ? { content: text(ex.content) } : {}),
+      ...(typeof ex.src === "string" ? { src: examAssetRef(ex.src, assets) } : {}),
+      ...(ex.images != null ? { images: resolve(ex.images) } : {}),
+    }));
   return questions.map((q) => {
     const images = resolve(q.images);
     const base: SessionQuestion = {
@@ -172,6 +183,7 @@ export function examSessionQuestions(
       choices: (q.options ?? []).map(text),
       correct: -1,
       explanation: "",
+      exhibits: exhibits(q.exhibits).length ? exhibits(q.exhibits) : undefined,
     };
     if (q.type === "written") return { ...base, choices: [], examWritten: true };
     if (q.type === "emq" && q.emq) {

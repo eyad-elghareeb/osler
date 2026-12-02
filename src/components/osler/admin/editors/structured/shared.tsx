@@ -2,13 +2,15 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { ChevronUp, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Plus, Trash2, ImagePlus, Image as ImageIcon, GripVertical, Eye, Loader2, Copy, CopyPlus, ClipboardPaste, MoreHorizontal, X, Tags } from "lucide-react";
+import { ChevronUp, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Plus, Trash2, ImagePlus, Image as ImageIcon, GripVertical, Eye, Loader2, Copy, CopyPlus, ClipboardPaste, MoreHorizontal, X, Tags, FileText } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { choiceLetter } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
@@ -1864,3 +1866,79 @@ const PackChapterRow = React.memo(function PackChapterRow({
             </ItemRow>
   );
 });
+
+/** Compact editor for UWorld-style exhibits attached to a question. */
+export function ExhibitsEditor({
+  value,
+  onChange,
+  readOnly,
+}: {
+  value: any[];
+  onChange: (next: any[]) => void;
+  readOnly?: boolean;
+}) {
+  const { t } = useI18n();
+  const items = Array.isArray(value) ? value : [];
+  const types = ["image", "html", "table", "document", "audio", "video", "iframe"] as const;
+  const patch = (i: number, next: Record<string, unknown>) =>
+    onChange(items.map((item, idx) => (idx === i ? { ...item, ...next } : item)));
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <span className="flex items-center gap-2 text-sm font-semibold">
+          <FileText className="size-4 text-muted-foreground" />
+          {t("admin.structured.exhibits")}
+        </span>
+        {!readOnly && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => { haptic("light"); onChange([...items, { id: freshId("ex"), type: "document", title: "", content: "", src: "" }]); }}
+          >
+            <Plus className="size-3.5" /> {t("admin.structured.exhibitAdd")}
+          </Button>
+        )}
+      </div>
+      {items.map((ex, i) => (
+        <div key={ex.id ?? i} className="flex flex-col gap-2 rounded-lg border border-border p-2.5">
+          <div className="flex items-center gap-2">
+            <Input
+              value={ex.title ?? ""}
+              readOnly={readOnly}
+              placeholder={t("admin.structured.exhibitTitle")}
+              className="h-8 flex-1"
+              onChange={(e) => patch(i, { title: e.target.value })}
+            />
+            <Select value={ex.type ?? "document"} disabled={readOnly} onValueChange={(v) => patch(i, { type: v })}>
+              <SelectTrigger className="h-8 w-32"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {types.map((type) => <SelectItem key={type} value={type}>{type}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {!readOnly && (
+              <Button type="button" size="iconSm" variant="ghost" onClick={() => onChange(items.filter((_, idx) => idx !== i))}>
+                <Trash2 className="size-3.5" />
+              </Button>
+            )}
+          </div>
+          <Textarea
+            value={ex.content ?? ""}
+            readOnly={readOnly}
+            placeholder={t("admin.structured.exhibitContent")}
+            className="min-h-16 text-xs"
+            onChange={(e) => patch(i, { content: e.target.value })}
+          />
+          <Input
+            value={ex.src ?? ""}
+            readOnly={readOnly}
+            placeholder={t("admin.structured.exhibitSrc")}
+            className="h-8 font-mono text-xs"
+            onChange={(e) => patch(i, { src: e.target.value })}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}

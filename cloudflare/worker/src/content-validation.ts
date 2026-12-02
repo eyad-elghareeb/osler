@@ -67,6 +67,29 @@ function validateRubricRows(rubric: any[], path: string, errors: string[]): void
   });
 }
 
+/** UWorld-style exhibits attached to a question: id + type + one payload. */
+function validateExhibits(exhibits: any, path: string, errors: string[]): void {
+  if (exhibits === undefined) return;
+  if (!Array.isArray(exhibits)) {
+    errors.push(`${path}: exhibits must be an array`);
+    return;
+  }
+  const types = ["image", "html", "table", "document", "audio", "video", "iframe"];
+  exhibits.forEach((ex, i) => {
+    const p = `${path}[${i}]`;
+    if (!ex || typeof ex !== "object") {
+      errors.push(`${p}: exhibit must be an object`);
+      return;
+    }
+    if (typeof ex.id !== "string" || !ex.id.trim()) errors.push(`${p}: exhibit id required`);
+    if (!types.includes(ex.type)) errors.push(`${p}: exhibit type must be one of ${types.join(", ")}`);
+    const hasContent = typeof ex.content === "string" && ex.content.trim().length > 0;
+    const hasSrc = typeof ex.src === "string" && ex.src.trim().length > 0;
+    const hasImages = ex.images != null;
+    if (!hasContent && !hasSrc && !hasImages) errors.push(`${p}: exhibit needs content, src or images`);
+  });
+}
+
 /** Validate one flat MCQ list (quiz `questions`, bank flat `questions`). */
 export function validateMcqList(
   qs: any,
@@ -80,6 +103,7 @@ export function validateMcqList(
     if (!vid(q.id)) errors.push(`${p}: id required`);
     const stem = q.question ?? q.stem ?? q.prompt;
     if (typeof stem !== "string" || !stem.trim()) errors.push(`${p}: question text required`);
+    validateExhibits(q.exhibits, `${p}.exhibits`, errors);
     if (!Array.isArray(q.options) || q.options.length < 2) errors.push(`${p}: at least 2 options required`);
     const opts = Array.isArray(q.options) ? q.options.length : 0;
     const isMulti = q.multiple === true || Array.isArray(q.correct);
