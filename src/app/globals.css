@@ -1443,10 +1443,8 @@ html[data-wco="on"] .osler-wco-bar :is(
 
 /* The strip is only mounted in installed iOS PWAs. Shifting the single
  * top-inset variable moves every surface that already honours it (app and
- * admin headers, bare routes, in-session top bars) below the strip. */
-html[data-ios-pwa-blur-fix="on"] .uworld-experience {
-  padding-top: var(--osler-top-inset, 0px);
-}
+ * admin headers, bare routes, in-session top bars) below the strip; the
+ * UWorld runner reads the same variable in its own stylesheet. */
 
 /* Match the immersive headers that bleed under the status bar. */
 body:has([data-walkthrough="qbank-session-bar"]) .osler-ios-pwa-blur-fix {
