@@ -3,7 +3,7 @@
 import * as React from "react";
 import { ClipboardCheck, Check, Sparkles, BookOpen, PenTool, Activity, Layers, Video as VideoIcon, FileBadge } from "lucide-react";
 import { contentToQuestions as poolContentToQuestions, countQuestions as poolCountQuestions, type OnlyMode, type PoolQuestion } from "@/lib/osler/qbank-pool";
-import type { AnyContent, ContentImage, EngineType, ContentTreeNode, RubricItem } from "@/lib/osler/types";
+import type { AnyContent, ContentImage, EngineType, ContentTreeNode, Exhibit, RubricItem } from "@/lib/osler/types";
 import { rubricEarnedPoints, rubricTotalPoints } from "@/lib/osler/types";
 import { sessions, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
 import { resolveContentAsset } from "@/lib/osler/richtext";
@@ -338,6 +338,7 @@ export interface SessionQuestion {
   scoring?: "all-or-nothing" | "partial";
   explanation: string;
   explanationImages?: ContentImage | ContentImage[];
+  exhibits?: Exhibit[];
   modelAnswer?: string;
   tags?: string[];
   difficulty?: string;

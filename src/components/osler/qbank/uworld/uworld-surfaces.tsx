@@ -10,6 +10,8 @@ import * as React from "react";
 import { RotateCcw, User, BookOpen, Zap } from "lucide-react";
 import { UwWindow, type UwWindowState } from "./uworld-window";
 import { useI18n } from "@/components/osler/i18n-provider";
+import type { ExhibitType } from "@/lib/osler/types";
+import { MarkdownContent } from "../markdown-content";
 import { haptic } from "@/lib/osler/native";
 
 const NotesPanel = React.lazy(() =>
@@ -90,10 +92,15 @@ export function UwAssistantSurface({
 }
 
 export interface UwExhibitItem {
-  id: number;
-  src: string;
-  alt: string;
-  typeId: number;
+  id: string | number;
+  title: string;
+  type: ExhibitType;
+  src?: string;
+  content?: string;
+  images?: unknown;
+  mime?: string;
+  category?: string;
+  path?: string;
 }
 
 type ImageView = { scale: number; x: number; y: number };
@@ -178,8 +185,8 @@ export function UwExhibitSurface({
   open: boolean;
   win: UwWindowState;
   items: UwExhibitItem[];
-  currentId: number | null;
-  onSelect: (id: number) => void;
+  currentId: string | number | null;
+  onSelect: (id: string | number) => void;
   onClose: () => void;
   onAddToFlashcard?: () => void;
   onNotebook?: () => void;
@@ -228,20 +235,28 @@ export function UwExhibitSurface({
               className={`uw-win__tab ${item.id === current.id ? "is-active" : ""}`}
               onClick={() => { haptic("selection"); onSelect(item.id); }}
             >
-              {item.alt || t("uworld.exhibitTab", { n: i + 1 })}
+              {item.title || t("uworld.exhibitTab", { n: i + 1 })}
             </button>
           ))}
         </div>
       )}
       <div className="uw-world-window-body uw-exhibit">
-        {current.typeId === 401 ? (
-          <iframe src={current.src} title={current.alt} style={{ border: 0, width: "100%", height: "100%" }} />
-        ) : current.typeId === 2 ? (
+        {current.type === "iframe" && current.src ? (
+          <iframe src={current.src} title={current.title} style={{ border: 0, width: "100%", height: "100%" }} />
+        ) : current.type === "audio" && current.src ? (
           <audio controls src={current.src} />
-        ) : current.typeId === 3 ? (
+        ) : current.type === "video" && current.src ? (
           <video controls src={current.src} />
+        ) : current.src ? (
+          <UwImageViewer src={current.src} alt={current.title} view={view} setView={setView} />
         ) : (
-          <UwImageViewer src={current.src} alt={current.alt} view={view} setView={setView} />
+          <MarkdownContent
+            markdown={current.content ?? ""}
+            category={current.category ?? "qbank"}
+            packPath={current.path ?? ""}
+            highlights={[]}
+            target="exhibit"
+          />
         )}
       </div>
     </UwWindow>

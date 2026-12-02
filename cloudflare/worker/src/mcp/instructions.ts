@@ -109,6 +109,7 @@ Your API token has one of two privilege levels for content work:
 - \`correct\` is zero-based index (0 to 4).
 - Must have at least 2 options (standard: 5).
 - Image paths: \`images/filename.png\` or \`filename.png\` (relative to the pack folder). Absolute \`https://\` (or \`//\`) CDN URLs and \`data:image/…\` URIs also pass through; HTML \`<img src="…">\` is supported in rich text.
+- Exhibits (optional): a question may carry \`exhibits: [{ id, type, title?, content?, src?, images?, mime? }]\` for UWorld-style supporting material. \`type\` is one of \`image\`, \`html\`, \`table\`, \`document\`, \`audio\`, \`video\`, \`iframe\`; each exhibit needs at least one of \`content\`, \`src\` or \`images\`. Tables/documents use Markdown/GFM in \`content\`; media/iframe exhibits use \`src\`. Both quiz players render several exhibits behind a tab strip.
 - Any quiz/bank/written pack may carry an optional top-level \`chapters\` array (see §3.6 Mixed); sessions let students filter by chapter.
 - Blocks: packs with more than 20 questions MUST carry \`Block N\` chapters per the house standard (§5); 20 or fewer stay chapter-free.
 - EMQ sets (optional): a quiz pack may also carry a top-level \`emqs\` array — see §3.2b. A quiz pack needs at least one of \`questions\` or \`emqs\`.

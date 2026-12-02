@@ -140,6 +140,25 @@ export interface ContentImage {
   caption?: string;
 }
 
+/** UWorld-style supporting material attached to a question. Exhibits may be
+ *  HTML/Markdown tables, documents, audio, video or an iframe, and a question
+ *  can carry several behind a tab strip. */
+export type ExhibitType = "image" | "html" | "table" | "document" | "audio" | "video" | "iframe";
+
+export interface Exhibit {
+  id: string;
+  title?: string;
+  type: ExhibitType;
+  /** Rich text, HTML, Markdown/GFM table or document body. */
+  content?: string;
+  /** Pack-relative asset path or absolute URL for media/iframe exhibits. */
+  src?: string;
+  /** Extra images rendered alongside the exhibit content. */
+  images?: ContentImage | ContentImage[] | string | string[];
+  /** Format hint for documents (pdf, csv, txt, …). */
+  mime?: string;
+}
+
 export interface QuizQuestion {
   id: string;
   question: string;
@@ -161,6 +180,7 @@ export interface QuizQuestion {
   difficulty?: number;
   chapter?: string;
   chapterId?: string;
+  exhibits?: Exhibit[];
 }
 
 /* ── EMQ (Extended Matching Questions) ──────────────────────────────────── */
@@ -238,6 +258,7 @@ export interface BankQuestion {
   difficulty?: number;
   chapter?: string;
   chapterId?: string;
+  exhibits?: Exhibit[];
 }
 
 export interface BankPassage {
@@ -286,6 +307,7 @@ export interface MixedQuestion {
   chapter?: string;
   chapterId?: string;
   children?: WrittenPromptChild[];
+  exhibits?: Exhibit[];
 }
 
 export interface MixedContent {

@@ -35,6 +35,7 @@ import { QuestionNavigatorSheet } from "./navigator-sheet";
 import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
 import { QBankTimer } from "./qbank-timer";
 import { ExplanationCard } from "./explanation-card";
+import { ExhibitPanel } from "./exhibit-panel";
 import { dirForContent } from "@/lib/osler/i18n";
 import { hasArabic } from "@/lib/osler/arabic";
 import { PeerChoicePercent } from "./peer-choice-percent";
@@ -1003,6 +1004,15 @@ export function QuizView({
             />
           </div>
         </div>
+
+        {/* UWorld-style supporting exhibits (tables, documents, media). */}
+        {question.exhibits && question.exhibits.length > 0 && (
+          <ExhibitPanel
+            exhibits={question.exhibits}
+            category={choiceBase.category}
+            path={choiceBase.path}
+          />
+        )}
 
         {/* Choices (MCQ only) */}
         {qIsMCQ ? (
