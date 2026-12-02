@@ -567,6 +567,35 @@
   color: #555;
 }
 
+.uworld-experience .uw-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid #ccc;
+}
+
+.uworld-experience .uw-tags span {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid #5b93d3;
+  border-radius: 4px;
+  color: #3a50a4;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.uworld-experience.dark .uw-tags {
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .uw-tags span {
+  color: #a9bfff;
+  border-color: #6aa0e0;
+}
+
 .uworld-experience .expl {
   max-width: 950px;
   border-top: 1px solid #ccc;

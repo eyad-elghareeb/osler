@@ -529,6 +529,11 @@ export function UWorldQuizView(props: Props) {
             target="explanation"
           />
         ) : null}
+        {q.tags && q.tags.length > 0 && (
+          <div className="uw-tags">
+            {q.tags.map((tag) => <span key={tag}>#{tag}</span>)}
+          </div>
+        )}
       </div>
     </>
   ) : null;
