@@ -183,7 +183,7 @@ export function ExplanationCard({
         if (q.scoring !== "partial") return exact;
         return Math.max(0, Math.min(1, (hits - (pickedSet.length - hits)) / correctSet.length)) >= 0.5;
       })()
-    : selected === q.correct;
+    : pickedSet.length === 1 && pickedSet[0] === q.correct;
   const selectedLetter = pickedSet.length > 0
     ? pickedSet.map((i) => choiceLetter(i, lang)).join(", ")
     : "—";
