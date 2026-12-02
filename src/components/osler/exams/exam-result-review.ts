@@ -10,7 +10,7 @@
  */
 
 import type { ExamAttemptResult, ExamResultQuestion } from "@/lib/osler/cloud";
-import { examAssetUrl } from "@/lib/osler/exams";
+import { examAssetRef, examRewriteAssetText } from "@/lib/osler/exams";
 import { rubricItems, type PoolQuestion } from "@/lib/osler/qbank-pool";
 import type { ContentImage } from "@/lib/osler/types";
 import type { HighlightItem, WrittenDraft, WrittenEvaluation } from "@/lib/osler/storage";
@@ -50,7 +50,8 @@ export function examResultReviewSession(
   if (result.resultsPending || !result.released || !result.questions?.length) return null;
   const assets = { assetBase: result.assetBase ?? "", assetTicket: result.assetTicket ?? "" };
   const resolve = (raw: unknown): ContentImage[] =>
-    imagesOf(raw).map((img) => ({ ...img, src: examAssetUrl(img.src, assets) }));
+    imagesOf(raw).map((img) => ({ ...img, src: examAssetRef(img.src, assets) }));
+  const text = (value: string) => examRewriteAssetText(value, assets);
 
   const pool: PoolQuestion[] = [];
   const savedAnswers: Record<number, number> = {};
@@ -61,19 +62,19 @@ export function examResultReviewSession(
 
   result.questions.forEach((q: ExamResultQuestion, i: number) => {
     const isWritten = q.type === "written";
-    const passage = q.passage?.content ? `${q.passage.content}\n\n` : "";
+    const passage = q.passage?.content ? `${text(q.passage.content)}\n\n` : "";
     const correct = isWritten || q.answer == null ? -1 : q.answer;
     pool.push({
       id: q.id,
-      stem: `${passage}${q.question}`,
+      stem: `${passage}${text(q.question)}`,
       images: [...resolve(q.images), ...resolve(q.passage?.images)].length
         ? [...resolve(q.images), ...resolve(q.passage?.images)]
         : undefined,
       explanationImages: resolve(q.explanationImages).length ? resolve(q.explanationImages) : undefined,
-      choices: q.options ?? [],
+      choices: (q.options ?? []).map(text),
       correct,
-      explanation: q.explanation ?? "",
-      modelAnswer: q.modelAnswer,
+      explanation: text(q.explanation ?? ""),
+      modelAnswer: q.modelAnswer ? text(q.modelAnswer) : undefined,
       rubric: rubricItems(q.rubric),
       emqSetId: q.emq?.setId,
       emqTheme: q.emq?.theme,

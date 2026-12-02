@@ -161,14 +161,15 @@ export function examSessionQuestions(
   questions: ExamStartPayload["questions"],
   assets: Pick<ActiveExamState, "assetBase" | "assetTicket">,
 ): SessionQuestion[] {
-  const resolve = (raw: unknown) => examImagesOf(raw).map((img) => ({ ...img, src: examAssetUrl(img.src, assets) }));
+  const resolve = (raw: unknown) => examImagesOf(raw).map((img) => ({ ...img, src: examAssetRef(img.src, assets) }));
+  const text = (value: string) => examRewriteAssetText(value, assets);
   return questions.map((q) => {
     const images = resolve(q.images);
     const base: SessionQuestion = {
       id: q.id,
-      stem: q.question,
+      stem: text(q.question),
       images: images.length ? images : undefined,
-      choices: q.options ?? [],
+      choices: (q.options ?? []).map(text),
       correct: -1,
       explanation: "",
     };
@@ -177,8 +178,8 @@ export function examSessionQuestions(
       return {
         ...base,
         emqSetId: q.emq.setId,
-        emqTheme: q.emq.theme,
-        emqInstruction: q.emq.instruction,
+        emqTheme: text(q.emq.theme),
+        emqInstruction: text(q.emq.instruction ?? ""),
         emqIndex: q.emq.index,
         emqTotal: q.emq.total,
       };
@@ -186,7 +187,7 @@ export function examSessionQuestions(
     if (q.type === "passage" && q.passage) {
       return {
         ...base,
-        stem: `${q.passage.content}\n\n${q.question}`,
+        stem: `${text(q.passage.content)}\n\n${base.stem}`,
         images: resolve(q.passage.images).length ? resolve(q.passage.images) : base.images,
       };
     }
@@ -356,9 +357,51 @@ export async function hydrateExamCache(): Promise<void> {
  * exam. External URLs and data URIs pass through untouched; bare filenames
  * resolve against the worker's ticket-authed exam asset route.
  */
-export function examAssetUrl(src: string, state: Pick<ActiveExamState, "assetBase" | "assetTicket">): string {
-  if (/^(https?:)?\/\//i.test(src) || src.startsWith("data:") || src.startsWith("blob:")) return src;
+type ExamAssets = Pick<ActiveExamState, "assetBase" | "assetTicket">;
+
+/** Match the admin preview's relative-ref rule so exam assets resolve the
+ *  same way draft assets do in the studio. */
+function isRelativeExamRef(ref: string): boolean {
+  return !!ref && !/^(https?:)?\/\//i.test(ref) && !ref.startsWith("data:") && !ref.startsWith("blob:") &&
+    !ref.startsWith("/") && !/^[a-z][a-z0-9+.-]*:/i.test(ref);
+}
+
+export function examAssetUrl(src: string, state: ExamAssets): string {
+  if (!isRelativeExamRef(src)) return src;
   const base = resolvedCloudApiUrlSync();
-  if (!base) return src;
-  return `${base.replace(/\/$/, "")}${state.assetBase}${src.startsWith("images/") || src.startsWith("media/") ? src : `images/${encodeURIComponent(src)}`}?t=${encodeURIComponent(state.assetTicket)}`;
+  if (!base || !state.assetBase || !state.assetTicket) return src;
+  const clean = src.split(/[?#]/)[0].trim();
+  const rel = clean.includes("/")
+    ? clean.split("/").map(encodeURIComponent).join("/")
+    : `images/${encodeURIComponent(clean)}`;
+  return `${base.replace(/\/$/, "")}${state.assetBase}${rel}?t=${encodeURIComponent(state.assetTicket)}`;
+}
+
+/** Bare or admin-relative asset ref → ticket-authed exam URL. */
+export function examAssetRef(src: string, assets: ExamAssets): string {
+  if (!src || !isRelativeExamRef(src)) return src;
+  const clean = src.split(/[?#]/)[0].trim();
+  return examAssetUrl(clean.includes("/") ? clean : `images/${clean}`, assets);
+}
+
+const MARKDOWN_IMAGE = /!\[([^\]]*)\]\(\s*(<[^>]+>|[^\s)]+)((?:\s+["'][^"']*["'])?\s*)\)/g;
+const HTML_IMAGE_SRC = /(<img\b[^>]*\bsrc=)(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
+
+/** Rewrite markdown/HTML image references inside authored text. This mirrors
+ *  the admin student preview: by render time every image is an absolute URL
+ *  that the normal renderer passes through untouched. */
+export function examRewriteAssetText(text: string, assets: ExamAssets): string {
+  return text
+    .replace(MARKDOWN_IMAGE, (whole, alt: string, dest: string, tail: string) => {
+      const src = dest.startsWith("<") && dest.endsWith(">") ? dest.slice(1, -1) : dest;
+      const uri = examAssetRef(src, assets);
+      return uri === src ? whole : `![${alt}](${uri}${tail})`;
+    })
+    .replace(HTML_IMAGE_SRC, (whole, before: string, dq?: string, sq?: string, bare?: string) => {
+      const src = dq ?? sq ?? bare ?? "";
+      const uri = examAssetRef(src, assets);
+      if (uri === src) return whole;
+      const quoted = dq !== undefined ? `"${uri}"` : sq !== undefined ? `'${uri}'` : uri;
+      return `${before}${quoted}`;
+    });
 }
