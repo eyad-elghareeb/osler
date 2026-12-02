@@ -20,7 +20,8 @@ import { rubricLabel } from "@/lib/osler/qbank-pool";
 import { questionIsAnswered, questionIsCorrect } from "../results-analytics";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
-import { UwAssistantSurface, UwExhibitSurface, UwNotesSurface } from "./uworld-surfaces";
+import { UwAssistantSurface, UwExhibitSurface, UwNotesSurface, type UwExhibitItem } from "./uworld-surfaces";
+import { useUwWindow, useUwWindowManager } from "./uworld-window";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useResizableSidebar, SidebarResizeHandle } from "@/hooks/use-resizable-sidebar";
 import { haptic } from "@/lib/osler/native";
@@ -157,7 +158,12 @@ export function UWorldQuizView(props: Props) {
   const [reportOpen, setReportOpen] = React.useState(false);
   const [notesOpen, setNotesOpen] = React.useState(false);
   const [assistantOpen, setAssistantOpen] = React.useState(false);
-  const [exhibit, setExhibit] = React.useState<{ src: string; alt: string } | null>(null);
+  const [exhibits, setExhibits] = React.useState<UwExhibitItem[]>([]);
+  const [exhibitId, setExhibitId] = React.useState<number | null>(null);
+  const win = useUwWindowManager();
+  const notesWin = useUwWindow({ id: "notes", manager: win, initial: { x: 0, y: 0, width: 600, height: 450 }, minWidth: 360, minHeight: 280 });
+  const assistantWin = useUwWindow({ id: "assistant", manager: win, initial: { x: 0, y: 0, width: 620, height: 520 }, minWidth: 360, minHeight: 320 });
+  const exhibitWin = useUwWindow({ id: "exhibit", manager: win, initial: { x: 0, y: 0, width: 750, height: 550 }, minWidth: 400, minHeight: 320 });
   const [now, setNow] = React.useState(() => Date.now());
 
   const activeItem = React.useMemo(
@@ -297,6 +303,15 @@ export function UWorldQuizView(props: Props) {
       : null;
   const splitExplanation = revealed && quizPrefs.explanationMode === "split";
 
+  const openExhibit = React.useCallback((src: string, alt: string) => {
+    haptic("light");
+    const existing = exhibits.find((item) => item.src === src);
+    const id = existing?.id ?? Date.now();
+    if (!existing) setExhibits((prev) => [...prev, { id, src, alt, typeId: 1 }]);
+    setExhibitId(id);
+    win.setWindowOpen("exhibit", true);
+  }, [exhibits, win]);
+
   const choose = (c: number) => {
     if (session.examPaused || session.isReview || revealed || !q) return;
     haptic("selection");
@@ -320,7 +335,7 @@ export function UWorldQuizView(props: Props) {
   // Keyboard: A-E / 1-5 select, arrows move, Enter submits — exactly the clone.
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (modal || session.examPaused || reportOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (modal || session.examPaused || reportOpen || win.anyOpen || e.ctrlKey || e.metaKey || e.altKey) return;
       if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement)?.tagName ?? "")) return;
       const k = e.key.toUpperCase();
       if (e.key === "ArrowRight") { e.preventDefault(); handleNext(); }
@@ -564,10 +579,10 @@ export function UWorldQuizView(props: Props) {
           >
             <UwIco n="full" /><span>{t("uworld.fullScreen")}</span>
           </button>
-          {!isExam && <button className="tb" aria-label={t("uworld.assistant")} onClick={() => { haptic("selection"); setAssistantOpen(true); }}><UwIco n="chat" /><span>{t("uworld.assistant")}</span></button>}
-          <button className={cn("tb", lab && "on")} aria-label={t("uworld.labValues")} aria-pressed={lab} onClick={() => { haptic("selection"); setLab((v) => !v); }}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
-          {!isExam && <button className="tb" aria-label={t("uworld.notes")} onClick={() => { haptic("selection"); setNotesOpen(true); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>}
-          <button className={cn("tb", calc && "on")} aria-label={t("uworld.calculator")} aria-pressed={calc} onClick={() => { haptic("selection"); setCalc((v) => !v); }}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
+          {!isExam && <button className="tb" aria-label={t("uworld.assistant")} onClick={() => { haptic("selection"); win.setWindowOpen("assistant", true); setAssistantOpen(true); }}><UwIco n="chat" /><span>{t("uworld.assistant")}</span></button>}
+          <button className={cn("tb", lab && "on")} aria-label={t("uworld.labValues")} aria-pressed={lab} onClick={() => { haptic("selection"); win.setWindowOpen("labvalues", !lab); setLab((v) => !v); }}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
+          {!isExam && <button className="tb" aria-label={t("uworld.notes")} onClick={() => { haptic("selection"); win.setWindowOpen("notes", true); setNotesOpen(true); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>}
+          <button className={cn("tb", calc && "on")} aria-label={t("uworld.calculator")} aria-pressed={calc} onClick={() => { haptic("selection"); win.setWindowOpen("calculator", !calc); setCalc((v) => !v); }}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
           <button className="tb" aria-label={t("uworld.reverseColor")} aria-pressed={rev} onClick={() => { haptic("selection"); setRev((v) => !v); }}><UwIco n="contrast" /><span>{t("uworld.reverseColor")}</span></button>
           <button className="tb zoom" aria-label={t("uworld.textZoom")} onClick={() => { haptic("selection"); setZoom(zoom % 3 + 1); }}>
             <span className="zz">
@@ -593,7 +608,7 @@ export function UWorldQuizView(props: Props) {
                     category={choiceBase.category}
                     path={choiceBase.path}
                     className="uw-image"
-                    onOpenExhibit={(src, alt) => setExhibit({ src, alt })}
+                    onOpenExhibit={openExhibit}
                   />
                 ))}
               </div>
@@ -607,7 +622,7 @@ export function UWorldQuizView(props: Props) {
                   // Stop the delegated Osler lightbox from opening as well.
                   e.preventDefault();
                   e.stopPropagation();
-                  setExhibit({ src: img.src, alt: img.alt || t("uworld.exhibit") });
+                  openExhibit(img.src, img.alt || t("uworld.exhibit"));
                 }
               }}
               onPointerUp={(e) => {
@@ -736,7 +751,7 @@ export function UWorldQuizView(props: Props) {
           style={{ width: explResize.width ?? 450 }}
           onClick={(e) => {
             const img = (e.target as HTMLElement).closest?.("img") as HTMLImageElement | null;
-            if (img) setExhibit({ src: img.src, alt: img.alt || t("uworld.exhibit") });
+            if (img) openExhibit(img.src, img.alt || t("uworld.exhibit"));
           }}
         >
               <SidebarResizeHandle
@@ -747,7 +762,7 @@ export function UWorldQuizView(props: Props) {
               {explanationBlock}
             </div>
           )}
-          {lab && <UwLabPanel onClose={() => setLab(false)} />}
+          {lab && <UwLabPanel onClose={() => { win.setWindowOpen("labvalues", false); setLab(false); }} />}
         </div>
 
         <div className="rt-bot">
@@ -787,18 +802,20 @@ export function UWorldQuizView(props: Props) {
         </div>
       </div>
 
-      {calc && <UwCalculator onClose={() => setCalc(false)} />}
+      {calc && <UwCalculator onClose={() => { win.setWindowOpen("calculator", false); setCalc(false); }} />}
       <ReportTicketDialog open={reportOpen} onOpenChange={setReportOpen} source="qbank" context={reportContext} />
       <UwNotesSurface
         open={notesOpen}
-        onClose={() => setNotesOpen(false)}
+        onClose={() => { win.setWindowOpen("notes", false); setNotesOpen(false); }}
+        win={notesWin}
         packUid={activeItem.uid}
         packTitle={activeItem.title}
         currentQuestionIdx={idx}
       />
       <UwAssistantSurface
         open={assistantOpen}
-        onClose={() => setAssistantOpen(false)}
+        onClose={() => { win.setWindowOpen("assistant", false); setAssistantOpen(false); }}
+        win={assistantWin}
         questionContext={{
           stem: q?.stem ?? "",
           choices: q?.choices,
@@ -808,7 +825,13 @@ export function UWorldQuizView(props: Props) {
           lang: activeItem.lang ?? undefined,
         }}
       />
-      <UwExhibitSurface src={exhibit?.src ?? null} alt={exhibit?.alt ?? ""} onClose={() => setExhibit(null)} />
+      <UwExhibitSurface
+        win={exhibitWin}
+        items={exhibits}
+        currentId={exhibitId}
+        onSelect={(id) => { haptic("selection"); setExhibitId(id); }}
+        onClose={() => { win.setWindowOpen("exhibit", false); setExhibitId(null); }}
+      />
 
       {modal === "end1" && (
         <UwModal
