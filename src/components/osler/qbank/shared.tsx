@@ -190,8 +190,14 @@ export function ContentImageFigure({
             onError={() => setLoadError(true)}
             onClick={(e) => {
               e.stopPropagation();
-              if (onOpenExhibit) onOpenExhibit(src, img.alt ?? "");
-              else openLightbox(src, img.alt ?? "");
+              if (onOpenExhibit) {
+                // The global lightbox delegates on document click; without
+                // preventDefault it opens alongside the UWorld exhibit.
+                e.preventDefault();
+                onOpenExhibit(src, img.alt ?? "");
+              } else {
+                openLightbox(src, img.alt ?? "");
+              }
             }}
             className={cn(className, "cursor-zoom-in")}
           />
