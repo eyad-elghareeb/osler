@@ -603,7 +603,12 @@ export function UWorldQuizView(props: Props) {
               data-hl-region="stem"
               onClick={(e) => {
                 const img = (e.target as HTMLElement).closest?.("img") as HTMLImageElement | null;
-                if (img) setExhibit({ src: img.src, alt: img.alt || t("uworld.exhibit") });
+                if (img) {
+                  // Stop the delegated Osler lightbox from opening as well.
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setExhibit({ src: img.src, alt: img.alt || t("uworld.exhibit") });
+                }
               }}
               onPointerUp={(e) => {
                 if (e.pointerType === "mouse") return;
