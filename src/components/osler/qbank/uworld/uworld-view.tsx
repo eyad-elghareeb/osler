@@ -488,7 +488,16 @@ export function UWorldQuizView(props: Props) {
   const explanationBlock = revealed ? (
     <>
       <div className="tab">{t("uworld.explanation")}</div>
-      <div className="expl">
+      <div
+        className="expl"
+        onClick={(e) => {
+          const img = (e.target as HTMLElement).closest?.("img") as HTMLImageElement | null;
+          if (!img) return;
+          e.preventDefault();
+          e.stopPropagation();
+          openExhibit(img.src, img.alt || t("uworld.exhibit"));
+        }}
+      >
         {imageListOf(q.explanationImages).length > 0 && (
           <div className="uw-images">
             {imageListOf(q.explanationImages).map((img) => (
@@ -498,6 +507,7 @@ export function UWorldQuizView(props: Props) {
                 category={choiceBase.category}
                 path={choiceBase.path}
                 className="uw-image"
+                onOpenExhibit={openExhibit}
               />
             ))}
           </div>

@@ -38,20 +38,9 @@ import { useLightbox } from "@/components/osler/lightbox-provider";
 import { haptic } from "@/lib/osler/native";
 import { LANGUAGES, type UiLang } from "@/lib/osler/i18n/languages";
 import { fetchExamAttemptResult, type ExamAttemptResult, type ExamResultQuestion } from "@/lib/osler/cloud";
-import { examAssetUrl } from "@/lib/osler/exams";
-import { MarkdownContent } from "@/components/osler/qbank/markdown-content";
 import { LoadingState, PageHeader, SectionHeading, StatTile } from "@/components/osler/ui-primitives";
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { useCountUp } from "@/hooks/use-count-up";
-import type { ContentImage } from "@/lib/osler/types";
-
-function normalizeImages(raw: unknown): ContentImage[] {
-  if (raw == null) return [];
-  const list = Array.isArray(raw) ? raw : [raw];
-  return list
-    .map((item) => (typeof item === "string" ? { src: item } : (item as ContentImage)))
-    .filter((item) => !!item?.src);
-}
 
 export interface ExamResultViewProps {
   examId: string;
