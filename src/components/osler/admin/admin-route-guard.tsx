@@ -60,7 +60,7 @@ export function AdminRouteGuard({
 export function AdminAccessDenied({ onSignOut }: { onSignOut: () => void }) {
   const { t } = useI18n();
   return (
-    <div className="flex h-screen items-center justify-center bg-background p-6 text-center">
+    <div className="flex h-screen supports-[height:100dvh]:h-[100dvh] items-center justify-center bg-background p-6 text-center">
       <div className="flex flex-col items-center gap-3">
         <div className="osler-empty__icon">
           <ShieldOff className="size-6" />
@@ -74,3 +74,4 @@ export function AdminAccessDenied({ onSignOut }: { onSignOut: () => void }) {
     </div>
   );
 }
+

@@ -93,6 +93,8 @@ export interface PoolQuestion {
   maxSelect?: number;
   scoring?: "all-or-nothing" | "partial";
   explanation: string;
+  /** Released exam item the student left blank — verdict must stay neutral. */
+  skipped?: boolean;
   /** Optional image(s) shown below the explanation. */
   explanationImages?: ContentImage | ContentImage[];
   /** UWorld-style supporting exhibits (HTML tables, documents, media, iframes). */
@@ -196,7 +198,7 @@ export function rubricItems(raw: unknown): RubricItem[] | undefined {
         const o = r as { criterion?: unknown; label?: unknown; text?: unknown; points?: unknown; maxPoints?: unknown };
         const criterion = String(o.criterion ?? o.label ?? o.text ?? "");
         const points = Number(o.points ?? o.maxPoints);
-        return criterion ? { criterion, points: Number.isFinite(points) && points > 0 ? points : 1 } : "";
+        return criterion ? { criterion, points: Number.isFinite(points) && points >= 0 ? points : 1 } : "";
       }
       return "";
     })

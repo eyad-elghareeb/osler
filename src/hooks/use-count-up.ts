@@ -90,16 +90,14 @@ export function useCountUp(
     let rafId: number;
     let observer: IntersectionObserver | null = null;
 
-    // rAF exemption (motion audit): a numeric data-viz tween, not UI chrome —
-    // per-frame setState is the mechanism, gated by IntersectionObserver +
-    // reduced-motion above. Not subject to the ≤0.3s UI-motion budget.
+    // Numeric data-viz tween: write each frame straight to the DOM node.
+    // setDisplay once per frame would re-render every StatTile four times a
+    // frame on dashboard mount; the element is the only thing that changes.
     const tick = (now: number) => {
       if (startTime === null) startTime = now;
-      const elapsed = now - startTime;
-      const progress = Math.min(elapsed / duration, 1);
-      const eased = easeOutQuart(progress);
-      const current = value * eased;
-      setDisplay(format(current));
+      const progress = Math.min((now - startTime) / duration, 1);
+      const current = value * easeOutQuart(progress);
+      if (el) el.textContent = format(current);
       if (progress < 1) {
         rafId = requestAnimationFrame(tick);
       } else {

@@ -121,7 +121,7 @@ export function AiStep() {
         placeholder={t("settings.ai.apiKeyPlaceholder")}
         autoComplete="off"
         className={cn(
-          "mt-1.5 w-full h-10 px-3 bg-background border rounded-md text-sm outline-none transition-all focus:ring-2 focus:ring-primary/20",
+          "mt-1.5 w-full h-10 px-3 bg-background border rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow,transform] focus:ring-2 focus:ring-primary/20",
           invalid ? "border-destructive focus:border-destructive" : "border-border-strong focus:border-primary",
         )}
       />
@@ -161,3 +161,4 @@ export function AiStep() {
     </div>
   );
 }
+

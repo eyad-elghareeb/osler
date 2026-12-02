@@ -166,7 +166,7 @@ export function WrittenEvaluationCard({
               onPassFail("pass");
             }}
             className={cn(
-              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 active:scale-[0.98] transition-all",
+              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 active:scale-[0.98] transition-[color,background-color,border-color,box-shadow,transform]",
               passed
                 ? "border-success bg-success/10 text-success"
                 : "border-border hover:border-success/40 hover:bg-success/5",
@@ -182,7 +182,7 @@ export function WrittenEvaluationCard({
               onPassFail("fail");
             }}
             className={cn(
-              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 active:scale-[0.98] transition-all",
+              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 active:scale-[0.98] transition-[color,background-color,border-color,box-shadow,transform]",
               !passed
                 ? "border-destructive bg-destructive/10 text-destructive"
                 : "border-border hover:border-destructive/40 hover:bg-destructive/5",
@@ -1216,7 +1216,7 @@ export function WrittenEvaluationPanel({
               onPassFail("pass");
             }}
             className={cn(
-              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 active:scale-[0.98] transition-all",
+              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 active:scale-[0.98] transition-[color,background-color,border-color,box-shadow,transform]",
               passed
                 ? "border-success bg-success/10 text-success"
                 : "border-border hover:border-success/40 hover:bg-success/5",
@@ -1232,7 +1232,7 @@ export function WrittenEvaluationPanel({
               onPassFail("fail");
             }}
             className={cn(
-              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 active:scale-[0.98] transition-all",
+              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 active:scale-[0.98] transition-[color,background-color,border-color,box-shadow,transform]",
               !passed
                 ? "border-destructive bg-destructive/10 text-destructive"
                 : "border-border hover:border-destructive/40 hover:bg-destructive/5",

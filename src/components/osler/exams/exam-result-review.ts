@@ -83,6 +83,7 @@ export function examResultReviewSession(
       explanationImages: resolve(q.explanationImages).length ? resolve(q.explanationImages) : undefined,
       choices: (q.options ?? []).map(text),
       correct,
+      skipped: q.chosen == null && !isWritten,
       explanation: text(q.explanation ?? ""),
       exhibits: exhibits(q.exhibits).length ? exhibits(q.exhibits) : undefined,
       modelAnswer: q.modelAnswer ? text(q.modelAnswer) : undefined,

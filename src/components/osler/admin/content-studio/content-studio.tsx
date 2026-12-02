@@ -1226,6 +1226,34 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     ? buildPrefix(currentCategory.folder as ContentCategory, currentPathWithinCat === "__drafts__" ? "" : currentPathWithinCat)
     : undefined;
 
+  // One prop source for both the desktop aside and the mobile sheet — a new
+  // action is wired once rather than drifting between two copies.
+  const detailPanelProps = {
+    selectedNodes,
+    categoryContentType: currentCategory?.contentType ?? "library",
+    validationStates,
+    onOpen: handleOpen,
+    onRename: actions.openRenameDialog,
+    onDelete: actions.openDeleteDialog,
+    onMove: (nodes: ContentTreeNode | ContentTreeNode[]) => actions.openMoveDialog(nodes),
+    onMoveUp: contextActions.onMoveUp,
+    onMoveDown: contextActions.onMoveDown,
+    canMoveUp: contextActions.canMoveUp,
+    canMoveDown: contextActions.canMoveDown,
+    reordering,
+    onDuplicate: actions.duplicate,
+    onDownload: actions.download,
+    onExport: (nodes: ContentTreeNode | ContentTreeNode[]) => openExportDialog(nodes),
+    onConvert: actions.openConvertDialog,
+    onPromote: actions.promote,
+    onPublishStaged: actions.publishStaged,
+    onDiscardStaged: requestBulkConfirm("discardStaged"),
+    onPublish: actions.publish,
+    onUnpublish: requestBulkConfirm("unpublish"),
+    canManage: capabilities.manageUsers,
+    busy: actions.publishingStaged,
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* The studio is the one admin hub with no AdminPageFrame, so it has no
@@ -1527,31 +1555,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
               className="hidden md:flex min-h-0 bg-card/30"
             >
               <aside className="h-full w-full border-s border-border bg-card/30">
-                <DetailPanel
-                  selectedNodes={selectedNodes}
-                  categoryContentType={currentCategory?.contentType ?? "library"}
-                  validationStates={validationStates}
-                  onOpen={handleOpen}
-                  onRename={actions.openRenameDialog}
-                  onDelete={actions.openDeleteDialog}
-                  onMove={(nodes) => actions.openMoveDialog(nodes)}
-                  onMoveUp={contextActions.onMoveUp}
-                  onMoveDown={contextActions.onMoveDown}
-                  canMoveUp={contextActions.canMoveUp}
-                  canMoveDown={contextActions.canMoveDown}
-                  reordering={reordering}
-                  onDuplicate={actions.duplicate}
-                  onDownload={actions.download}
-                  onExport={(nodes) => openExportDialog(nodes)}
-                  onConvert={actions.openConvertDialog}
-                  onPromote={actions.promote}
-                  onPublishStaged={actions.publishStaged}
-                  onDiscardStaged={requestBulkConfirm("discardStaged")}
-                  onPublish={actions.publish}
-                  onUnpublish={requestBulkConfirm("unpublish")}
-                  canManage={capabilities.manageUsers}
-                  busy={actions.publishingStaged}
-                />
+                <DetailPanel {...detailPanelProps} />
               </aside>
             </ResizablePanel>
           </>
@@ -1609,31 +1613,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
               <h2 className="text-sm font-semibold">{t("admin.studio.quickActions")}</h2>
             </div>
             <div className="flex-1 overflow-y-auto safe-pb">
-              <DetailPanel
-                selectedNodes={selectedNodes}
-                categoryContentType={currentCategory?.contentType ?? "library"}
-                validationStates={validationStates}
-                onOpen={handleOpen}
-                onRename={actions.openRenameDialog}
-                onDelete={actions.openDeleteDialog}
-                onMove={(nodes) => actions.openMoveDialog(nodes)}
-                onMoveUp={contextActions.onMoveUp}
-                onMoveDown={contextActions.onMoveDown}
-                canMoveUp={contextActions.canMoveUp}
-                canMoveDown={contextActions.canMoveDown}
-                reordering={reordering}
-                onDuplicate={actions.duplicate}
-                onDownload={actions.download}
-                onExport={(nodes) => openExportDialog(nodes)}
-                onConvert={actions.openConvertDialog}
-                onPromote={actions.promote}
-                onPublishStaged={actions.publishStaged}
-                onDiscardStaged={requestBulkConfirm("discardStaged")}
-                onPublish={actions.publish}
-                onUnpublish={requestBulkConfirm("unpublish")}
-                canManage={capabilities.manageUsers}
-                busy={actions.publishingStaged}
-              />
+              <DetailPanel {...detailPanelProps} />
             </div>
           </div>
         </SheetContent>
