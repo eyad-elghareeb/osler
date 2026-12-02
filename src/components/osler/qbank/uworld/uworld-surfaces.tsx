@@ -110,22 +110,34 @@ function UwImageViewer({
   setView: React.Dispatch<React.SetStateAction<ImageView>>;
 }) {
   const drag = React.useRef<{ id: number; x: number; y: number; ox: number; oy: number } | null>(null);
+  const holderRef = React.useRef<HTMLDivElement>(null);
 
-  const zoomAt = (factor: number, cx: number, cy: number) =>
+  const zoomAt = React.useCallback((factor: number, cx: number, cy: number) =>
     setView((v) => {
       const scale = Math.min(8, Math.max(1, v.scale * factor));
       const ratio = scale / v.scale;
       return { scale, x: cx - (cx - v.x) * ratio, y: cy - (cy - v.y) * ratio };
-    });
+    }), [setView]);
+
+  // React's onWheel is passive in modern versions, so preventDefault there
+  // would be ignored and the page behind the window would scroll. Bind a
+  // non-passive native listener instead.
+  React.useEffect(() => {
+    const el = holderRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const box = el.getBoundingClientRect();
+      zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - box.left, e.clientY - box.top);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [zoomAt]);
 
   return (
     <div
+      ref={holderRef}
       className="uw-img-holder"
-      onWheel={(e) => {
-        e.preventDefault();
-        const box = e.currentTarget.getBoundingClientRect();
-        zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - box.left, e.clientY - box.top);
-      }}
       onDoubleClick={(e) => {
         const box = e.currentTarget.getBoundingClientRect();
         haptic("light");
@@ -154,6 +166,7 @@ function UwImageViewer({
 }
 
 export function UwExhibitSurface({
+  open,
   win,
   items,
   currentId,
@@ -162,6 +175,7 @@ export function UwExhibitSurface({
   onAddToFlashcard,
   onNotebook,
 }: {
+  open: boolean;
   win: UwWindowState;
   items: UwExhibitItem[];
   currentId: number | null;
@@ -173,8 +187,10 @@ export function UwExhibitSurface({
   const { t } = useI18n();
   const current = items.find((item) => item.id === currentId) ?? items[0];
   const [view, setView] = React.useState<ImageView>({ scale: 1, x: 0, y: 0 });
-  React.useEffect(() => setView({ scale: 1, x: 0, y: 0 }), [current?.id]);
-  if (!current) return null;
+  React.useEffect(() => setView({ scale: 1, x: 0, y: 0 }), [current?.id, open]);
+  // Closing clears the current id; without this guard the component falls
+  // back to items[0] and the window reappears on the next render.
+  if (!open || !current) return null;
   const zoomAt = (factor: number, cx: number, cy: number) =>
     setView((v) => {
       const scale = Math.min(8, Math.max(1, v.scale * factor));
