@@ -907,7 +907,7 @@ function ExamFolderCard({
       type="button"
       aria-label={folder.name}
       onClick={onOpen}
-      className="osler-fade-in flex w-full cursor-pointer flex-col gap-3 rounded-xl border border-border bg-card p-5 text-start transition-all hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group"
+      className="osler-fade-in flex w-full cursor-pointer flex-col gap-3 rounded-xl border border-border bg-card p-5 text-start transition-[border-color,box-shadow,background-color,transform,width] hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group"
       style={{ animationDelay: `${Math.min(index, 10) * 0.04}s` }}
     >
       <div className="flex items-center gap-3.5">
@@ -929,3 +929,4 @@ function ExamFolderCard({
     </button>
   );
 }
+

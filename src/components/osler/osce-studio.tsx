@@ -1286,7 +1286,7 @@ function OsceStudioInner({
           }}
           {...ctxLinkAttrs(routeFor("osce", { uid: node.uid }), node.title)}
           className={cn(
-            "w-full h-full text-start group relative overflow-hidden bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-all duration-200 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 flex flex-col",
+            "w-full h-full text-start group relative overflow-hidden bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform,width] duration-200 active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 flex flex-col",
             node.lang === "ar" && "osler-content-ar",
           )}
           dir={dirForContent(node.lang)}
@@ -1302,7 +1302,7 @@ function OsceStudioInner({
               <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
                 {stationCount} {stationCount === 1 ? "station" : "stations"}
               </span>
-              <ArrowRight className="size-3.5 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-all" />
+              <ArrowRight className="size-3.5 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-[border-color,box-shadow,background-color,transform,width]" />
             </div>
           </div>
           <h3 className="font-semibold text-sm mb-1 group-hover:text-primary transition-colors leading-snug">
@@ -1350,7 +1350,7 @@ function OsceStudioInner({
           onClick={() => {
             setSelectedFolders((folders) => [...folders, node]);
           }}
-          className="osler-fade-in h-full w-full min-w-0 justify-start text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 hover:bg-card transition-all group flex items-center gap-3.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          className="osler-fade-in h-full w-full min-w-0 justify-start text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 hover:bg-card transition-[border-color,box-shadow,background-color,transform,width] group flex items-center gap-3.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           <div className="size-11 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
             <Folder className="size-5 text-primary" />
@@ -1977,7 +1977,7 @@ function OsceStudioInner({
           <button
             onClick={() => setLabOpen((o) => !o)}
             className={cn(
-              "h-8 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold transition-all shrink-0",
+              "h-8 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold transition-[border-color,box-shadow,background-color,transform,width] shrink-0",
               labOpen
                 ? "bg-primary text-primary-foreground border-primary"
                 : "border-border bg-card hover:border-primary/40 text-muted-foreground hover:text-foreground"
@@ -1993,7 +1993,7 @@ function OsceStudioInner({
           <button
             onClick={toggleVoice}
             className={cn(
-              "h-8 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold transition-all shrink-0",
+              "h-8 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold transition-[border-color,box-shadow,background-color,transform,width] shrink-0",
               voiceOn
                 ? "bg-destructive-soft border-destructive/30 text-destructive hover:bg-destructive/20"
                 : "border-primary/30 bg-primary/10 text-primary hover:bg-primary/20"
@@ -2010,7 +2010,7 @@ function OsceStudioInner({
         <div className="h-0.5 bg-muted/40 shrink-0">
           <div
             className={cn(
-              "h-full transition-all duration-1000",
+              "h-full transition-[border-color,box-shadow,background-color,transform,width] duration-1000",
               timerState(timerRemaining) === "ok" && "bg-gradient-to-r from-success/70 to-success",
               timerState(timerRemaining) === "warn" && "bg-gradient-to-r from-warning/70 to-warning",
               timerState(timerRemaining) === "danger" && "bg-gradient-to-r from-destructive/70 to-destructive"
@@ -2135,7 +2135,7 @@ function OsceStudioInner({
                       <div
                         key={i}
                         className={cn(
-                          "flex items-center gap-2 text-[11px] px-1.5 py-1 rounded-md transition-all",
+                          "flex items-center gap-2 text-[11px] px-1.5 py-1 rounded-md transition-[border-color,box-shadow,background-color,transform,width]",
                           i < mapStep && "text-success",
                           i === mapStep && "text-foreground font-semibold bg-primary/10",
                           i > mapStep && "text-muted-foreground"
@@ -2392,7 +2392,7 @@ function OsceStudioInner({
                 <button
                   onClick={toggleVoice}
                   className={cn(
-                    "size-10 rounded-xl border flex items-center justify-center shrink-0 transition-all",
+                    "size-10 rounded-xl border flex items-center justify-center shrink-0 transition-[border-color,box-shadow,background-color,transform,width]",
                     voiceOn
                       ? "bg-destructive-soft border-destructive/30 text-destructive hover:bg-destructive/20"
                       : "border-border bg-muted/40 text-muted-foreground hover:border-primary/40 hover:text-primary hover:bg-primary/5"
@@ -2416,7 +2416,7 @@ function OsceStudioInner({
                   placeholder={isDataInterp ? "Answer the examiner's question…" : "Ask the patient a question…"}
                   rows={1}
                   enterKeyHint="send"
-                  className="flex-1 resize-none min-h-[40px] max-h-[120px] px-3 py-2 rounded-xl border border-border bg-background text-sm outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/10 transition-all placeholder:text-muted-foreground"
+                  className="flex-1 resize-none min-h-[40px] max-h-[120px] px-3 py-2 rounded-xl border border-border bg-background text-sm outline-none focus:border-primary/60 focus:ring-2 focus:ring-primary/10 transition-[border-color,box-shadow,background-color,transform,width] placeholder:text-muted-foreground"
                   style={{ height: "auto", minHeight: "40px" }}
                   onInput={(e) => {
                     const el = e.currentTarget;
@@ -2428,7 +2428,7 @@ function OsceStudioInner({
                 <button
                   onClick={handleSend}
                   disabled={sending || streamingText !== null || !inputText.trim()}
-                  className="h-10 px-4 rounded-xl bg-primary text-primary-foreground font-medium text-sm hover:bg-primary/90 transition-all disabled:opacity-30 disabled:cursor-not-allowed active:scale-95 shrink-0 flex items-center gap-1.5"
+                  className="h-10 px-4 rounded-xl bg-primary text-primary-foreground font-medium text-sm hover:bg-primary/90 transition-[border-color,box-shadow,background-color,transform,width] disabled:opacity-30 disabled:cursor-not-allowed active:scale-95 shrink-0 flex items-center gap-1.5"
                 >
                   {sending ? <Loader2 className="size-4 animate-spin" /> : <><Send className="size-3.5" />Send</>}
                 </button>
@@ -2715,7 +2715,7 @@ function OsceStudioInner({
                       <div className="h-1.5 bg-border/40 rounded-full overflow-hidden">
                         <div
                           className={cn(
-                            "h-full rounded-full transition-all",
+                            "h-full rounded-full transition-[border-color,box-shadow,background-color,transform,width]",
                             q === "good" && "bg-success",
                             q === "avg" && "bg-warning",
                             q === "low" && "bg-destructive"

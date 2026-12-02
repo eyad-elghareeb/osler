@@ -164,7 +164,7 @@ export function HighlighterToolbar({
                   type="button"
                   onClick={() => handleColorPick(key)}
                   className={cn(
-                    "size-7 rounded-lg transition-all flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95",
+                    "size-7 rounded-lg transition-[border-color,box-shadow,background-color,transform,width] flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95",
                     isSelected
                       ? "scale-105 ring-2 ring-foreground/80 ring-offset-1 ring-offset-popover"
                       : "hover:scale-110 ring-1 ring-border/60",
@@ -267,3 +267,4 @@ export function HighlighterToolbar({
     </div>
   );
 }
+

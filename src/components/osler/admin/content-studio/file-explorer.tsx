@@ -269,7 +269,7 @@ export function FileExplorer({
         </div>
         <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
           <div
-            className="h-full rounded-full bg-primary transition-all duration-200"
+            className="h-full rounded-full bg-primary transition-[border-color,box-shadow,background-color,transform,width] duration-200"
             // Blended: file-count position, plus whatever fraction of the
             // current file has landed. Without the second term a single 100 MB
             // file sits at 0% for its whole transfer and reads as a hang.
@@ -446,7 +446,7 @@ function GridTile({
       onClick={(e) => { haptic("selection"); onClick(e); }}
       onDoubleClick={() => { haptic("light"); onDoubleClick(); }}
       className={cn(
-        "group relative flex h-36 w-full flex-col justify-between overflow-hidden rounded-xl border p-2.5 text-start transition-all",
+        "group relative flex h-36 w-full flex-col justify-between overflow-hidden rounded-xl border p-2.5 text-start transition-[border-color,box-shadow,background-color,transform,width]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         selected
           ? "border-primary/50 bg-primary/10 ring-1 ring-primary/30"
@@ -671,3 +671,4 @@ function ListRow({
     </Button>
   );
 }
+
