@@ -170,7 +170,7 @@ const BOOT_GATE_SCRIPT = `(function(){var t=${BOOT_GATE_MS};var HTML='<div class
  * above) and is `position: fixed`, so it occupies no layout space. It sits in
  * the 12px status-bar band that iOS already paints with the system blur.
  */
-const IOS_PWA_BLUR_FIX_SCRIPT = `(function(){try{if(!navigator.standalone)return;try{if(localStorage.getItem("osler-ios-pwa-blur-fix-enabled")==="false")return}catch(e){}var h=document.documentElement;var d=document.createElement("div");d.className="osler-ios-pwa-blur-fix";d.setAttribute("aria-hidden","true");h.dataset.iosPwaBlurFix="on";h.style.setProperty("--osler-top-inset","12px");(document.body||h).appendChild(d)}catch(e){}})();`;
+const IOS_PWA_BLUR_FIX_SCRIPT = `(function(){try{if(!navigator.standalone)return;try{if(localStorage.getItem("osler-ios-pwa-blur-fix-enabled")==="false")return}catch(e){}var h=document.documentElement;var d=document.createElement("div");d.className="osler-ios-pwa-blur-fix";d.setAttribute("aria-hidden","true");h.dataset.iosPwaBlurFix="on";h.appendChild(d)}catch(e){}})();`;
 
 /**
  * Absolute base for og:image / twitter:image / og:url resolution. Next
@@ -201,10 +201,11 @@ export const metadata: Metadata = {
   applicationName: siteName,
   appleWebApp: {
     capable: true,
-    // `default` gives the strip a normal (non-translucent) status bar to
-    // extend into. `black-translucent` is what lets the iOS 27 blur bleed
-    // into web content.
-    statusBarStyle: "default",
+    // Translucent gives white status-bar glyphs on the painted strip and
+    // exposes the real safe-area inset to CSS. The blur workaround reads
+    // `env(safe-area-inset-top)` through --osler-top-inset instead of a fixed
+    // 12px, so iPhone notches and iPad status bars get the correct height.
+    statusBarStyle: "black-translucent",
     title: siteShortName,
   },
   formatDetection: {

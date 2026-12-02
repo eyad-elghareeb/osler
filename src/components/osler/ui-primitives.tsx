@@ -535,16 +535,20 @@ export function StatTile({
   playOnceKey,
 }: StatTileProps) {
   const Container = onClick ? Motion.button : Motion.div;
-  let played = false;
-  if (playOnceKey) {
-    played = playedTileKeys.has(playOnceKey);
+  // Registering a one-shot key during render can be poisoned by a discarded
+  // concurrent render. Do it in an effect so only a committed mount counts.
+  const playedRef = React.useRef(false);
+  if (!playedRef.current && playOnceKey && playedTileKeys.has(playOnceKey)) playedRef.current = true;
+  React.useEffect(() => {
+    if (!playOnceKey || playedRef.current) return;
+    playedRef.current = true;
     playedTileKeys.add(playOnceKey);
-  }
+  }, [playOnceKey]);
   return (
     <Container
       type={onClick ? "button" : undefined}
       onClick={onClick}
-      initial={played ? false : { opacity: 0, y: 4 }}
+      initial={playedRef.current ? false : { opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_TRANSITION.base}
       whileHover="hover"

@@ -56,7 +56,7 @@ export function ThemeStep() {
                 setThemeId(option.id);
               }}
               className={cn(
-                "rounded-lg border p-1.5 text-start flex flex-col gap-1.5 transition-all",
+                "rounded-lg border p-1.5 text-start flex flex-col gap-1.5 transition-[color,background-color,border-color,box-shadow,transform]",
                 active
                   ? "border-primary ring-2 ring-primary/20"
                   : "border-border hover:border-primary/40",
@@ -87,7 +87,7 @@ export function ThemeStep() {
         }}
         aria-pressed={followSystem}
         className={cn(
-          "w-full rounded-lg border p-2.5 mb-2 flex items-center gap-2.5 text-start transition-all",
+          "w-full rounded-lg border p-2.5 mb-2 flex items-center gap-2.5 text-start transition-[color,background-color,border-color,box-shadow,transform]",
           followSystem
             ? "border-primary ring-2 ring-primary/20"
             : "border-border hover:border-primary/40",
@@ -124,3 +124,4 @@ export function ThemeStep() {
     </div>
   );
 }
+

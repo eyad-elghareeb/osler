@@ -1270,7 +1270,7 @@ export function QuizView({
             <div className="grid grid-cols-3 gap-2">
               <button
                 onClick={() => onRate(question.id, "hard")}
-                className={`px-3 py-2 rounded-lg text-sm font-medium border-2 transition-all ${
+                className={`px-3 py-2 rounded-lg text-sm font-medium border-2 transition-[color,background-color,border-color,box-shadow,transform] ${
                   qRating === "hard"
                     ? "border-destructive bg-destructive-soft text-destructive"
                     : "border-border hover:border-destructive/40"
@@ -1281,7 +1281,7 @@ export function QuizView({
               </button>
               <button
                 onClick={() => onRate(question.id, "unknown")}
-                className={`px-3 py-2 rounded-lg text-sm font-medium border-2 transition-all ${
+                className={`px-3 py-2 rounded-lg text-sm font-medium border-2 transition-[color,background-color,border-color,box-shadow,transform] ${
                   qRating === "unknown"
                     ? "border-warning bg-warning-soft text-warning"
                     : "border-border hover:border-warning/40"
@@ -1292,7 +1292,7 @@ export function QuizView({
               </button>
               <button
                 onClick={() => onRate(question.id, "easy")}
-                className={`px-3 py-2 rounded-lg text-sm font-medium border-2 transition-all ${
+                className={`px-3 py-2 rounded-lg text-sm font-medium border-2 transition-[color,background-color,border-color,box-shadow,transform] ${
                   qRating === "easy"
                     ? "border-success bg-success-soft text-success"
                     : "border-border hover:border-success/40"
@@ -2821,3 +2821,4 @@ export function QuizView({
     </div>
   );
 }
+

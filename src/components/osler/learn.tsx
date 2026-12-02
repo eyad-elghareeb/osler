@@ -308,7 +308,7 @@ function ModuleCard({
             <span className="text-[11px] text-muted-foreground tabular-nums">
               {count === null ? "—" : t(`learn.count.${def.id}`, { n: count })}
             </span>
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright group-hover:gap-1.5 transition-all">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5">
               {t("learn.open")}
               <ArrowRight
                 className={cn("size-3.5", rtl && "rtl-flip-x")}
@@ -341,7 +341,7 @@ function TrackerCard({ onOpen }: { onOpen: () => void }) {
           <h3 className="text-base md:text-lg font-semibold mb-1">{t("learn.tracker.title")}</h3>
           <p className="text-xs text-muted-foreground mb-3 line-clamp-2">{t("learn.tracker.desc")}</p>
           <div className="flex items-center justify-end">
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright group-hover:gap-1.5 transition-all">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5">
               {t("learn.open")}
               <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />
             </span>
@@ -375,7 +375,7 @@ function NotesCard({ onOpen, count }: { onOpen: () => void; count: number | null
             <span className="text-[11px] text-muted-foreground tabular-nums">
               {count === null ? "—" : t("learn.count.notes", { n: count })}
             </span>
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright group-hover:gap-1.5 transition-all">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5">
               {t("learn.open")}
               <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />
             </span>

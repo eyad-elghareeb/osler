@@ -188,20 +188,21 @@ export function ExplanationCard({
     ? pickedSet.map((i) => choiceLetter(i, lang)).join(", ")
     : "—";
   const correctLetter = correctSet.filter((i) => i >= 0).map((i) => choiceLetter(i, lang)).join(", ");
+  const skipped = !!q.skipped;
 
   return (
     <Motion.div
       initial={instant ? false : { opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_TRANSITION.normal}
-      className={`rounded-xl border-2 overflow-hidden ${isCorrect ? "border-success" : "border-destructive"}`}
+      className={`rounded-xl border-2 overflow-hidden ${skipped ? "border-border" : isCorrect ? "border-success" : "border-destructive"}`}
     >
-      <div className={`px-4 py-3 flex items-center gap-3 ${isCorrect ? "bg-success-soft text-success" : "bg-destructive-soft text-destructive"}`}>
-        <div className={`size-9 rounded-full flex items-center justify-center shrink-0 ${isCorrect ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}`}>
-          {isCorrect ? <Check className="size-5" /> : <X className="size-5" />}
+      <div className={`px-4 py-3 flex items-center gap-3 ${skipped ? "bg-muted text-muted-foreground" : isCorrect ? "bg-success-soft text-success" : "bg-destructive-soft text-destructive"}`}>
+        <div className={`size-9 rounded-full flex items-center justify-center shrink-0 ${skipped ? "bg-muted-foreground/15 text-muted-foreground" : isCorrect ? "bg-success text-success-foreground" : "bg-destructive text-destructive-foreground"}`}>
+          {skipped ? "—" : isCorrect ? <Check className="size-5" /> : <X className="size-5" />}
         </div>
         <div className="flex-1 min-w-0">
-          <div className="text-base font-bold">{isCorrect ? t("qbank.explanation.correct") : t("qbank.explanation.incorrect")}</div>
+          <div className="text-base font-bold">{skipped ? t("qbank.home.unanswered") : isCorrect ? t("qbank.explanation.correct") : t("qbank.explanation.incorrect")}</div>
           <div className="text-xs mt-0.5">
             {t("qbank.explanation.yourAnswer", { letter: selectedLetter })}
             {!isCorrect && (
