@@ -66,7 +66,9 @@ export function examResultReviewSession(
     pool.push({
       id: q.id,
       stem: `${passage}${q.question}`,
-      images: resolve(q.images).length ? resolve(q.images) : undefined,
+      images: [...resolve(q.images), ...resolve(q.passage?.images)].length
+        ? [...resolve(q.images), ...resolve(q.passage?.images)]
+        : undefined,
       explanationImages: resolve(q.explanationImages).length ? resolve(q.explanationImages) : undefined,
       choices: q.options ?? [],
       correct,

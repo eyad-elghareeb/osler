@@ -157,9 +157,13 @@ function examImagesOf(raw: unknown): ContentImage[] {
 /** Map a sanitized attempt payload into the standard session question shape.
  *  Correct answers stay -1 (never known client-side); written items are
  *  marked `examWritten` since sanitized payloads carry no rubric/model answer. */
-export function examSessionQuestions(questions: ExamStartPayload["questions"]): SessionQuestion[] {
+export function examSessionQuestions(
+  questions: ExamStartPayload["questions"],
+  assets: Pick<ActiveExamState, "assetBase" | "assetTicket">,
+): SessionQuestion[] {
+  const resolve = (raw: unknown) => examImagesOf(raw).map((img) => ({ ...img, src: examAssetUrl(img.src, assets) }));
   return questions.map((q) => {
-    const images = examImagesOf(q.images);
+    const images = resolve(q.images);
     const base: SessionQuestion = {
       id: q.id,
       stem: q.question,
@@ -183,7 +187,7 @@ export function examSessionQuestions(questions: ExamStartPayload["questions"]): 
       return {
         ...base,
         stem: `${q.passage.content}\n\n${q.question}`,
-        images: examImagesOf(q.passage.images).length ? examImagesOf(q.passage.images) : base.images,
+        images: resolve(q.passage.images).length ? resolve(q.passage.images) : base.images,
       };
     }
     return base;
@@ -198,7 +202,7 @@ export function examSessionFromState(state: ActiveExamState): SessionData {
     packLang: state.language,
     engine: "quiz",
     mode: "timed",
-    questions: examSessionQuestions(state.questions),
+    questions: examSessionQuestions(state.questions, state),
     // Only the ANSWERED questions get an entry — the same shape a normal
     // quiz session has. Seeding every index with -1 made the navigator read
     // an unanswered question as answered (the cell keys off `!== undefined`).
