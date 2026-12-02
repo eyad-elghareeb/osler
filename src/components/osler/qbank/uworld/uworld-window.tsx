@@ -197,6 +197,18 @@ export function UwWindow({
 }) {
   const { t } = useI18n();
   const { rect, maximized, toggleMaximize, handleProps, headerProps, zIndex } = win;
+
+  React.useEffect(() => {
+    if (!onClose) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !win.focused) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose, win.focused]);
   return createPortal(
     <div
       className={cn("uw-win", maximized && "uw-win--maximized", className)}
