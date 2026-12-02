@@ -1612,6 +1612,181 @@
  * Same UWorld surfaces, but the navigator becomes a drawer over the question
  * instead of stealing a third of the screen, and every touch target clears
  * 44px. Desktop layout above is untouched. */
+/* ── Floating tool windows (exhibits, notes, assistant) ───────────────────── */
+.uworld-portal .uw-win,
+body > .uw-win {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  border: 2px solid var(--primary);
+  border-radius: 5px;
+  background: var(--card);
+  color: var(--card-foreground);
+  box-shadow: var(--shadow-e2);
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+
+.uw-world-window-body {
+  user-select: text;
+  touch-action: pan-x pan-y;
+}
+
+.uw-win__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 30px;
+  padding-inline: 10px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  cursor: move;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.uw-win__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.uw-win__tools {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+}
+
+.uw-win__tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.uw-win__tools button:hover {
+  background: #ffffff22;
+}
+
+.uw-win__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  cursor: default;
+  overscroll-behavior: contain;
+}
+
+.uw-win__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--muted);
+}
+
+.uw-win__footer button,
+.uw-win__tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--primary-bright);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.uw-img-holder {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 240px;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--muted);
+}
+
+.uw-img-holder:active {
+  cursor: grabbing;
+}
+
+.uw-img-holder img {
+  max-width: 100%;
+  max-height: 100%;
+  will-change: transform;
+}
+
+.uw-win__tabs {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  overflow-x: auto;
+  padding-inline: 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--muted);
+}
+
+.uw-win__tab {
+  flex: none;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.uw-win__tab.is-active {
+  color: var(--primary-bright);
+  border-bottom: 2px solid var(--primary-bright);
+  font-weight: 600;
+}
+
+.uw-win__handle {
+  position: absolute;
+  z-index: 2;
+}
+
+.uw-win__handle--n { top: -4px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }
+.uw-win__handle--s { bottom: -4px; left: 10px; right: 10px; height: 8px; cursor: ns-resize; }
+.uw-win__handle--e { right: -4px; top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }
+.uw-win__handle--w { left: -4px; top: 10px; bottom: 10px; width: 8px; cursor: ew-resize; }
+.uw-win__handle--ne { right: -4px; top: -4px; width: 14px; height: 14px; cursor: nesw-resize; }
+.uw-win__handle--nw { left: -4px; top: -4px; width: 14px; height: 14px; cursor: nwse-resize; }
+.uw-win__handle--se { right: -4px; bottom: -4px; width: 14px; height: 14px; cursor: nwse-resize; }
+.uw-win__handle--sw { left: -4px; bottom: -4px; width: 14px; height: 14px; cursor: nesw-resize; }
+
+.uw-win--maximized .uw-win__handle {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  body > .uw-win {
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+  }
+}
+
 @media (max-width: 767px) {
   .uworld-experience .rt-list {
     position: absolute;

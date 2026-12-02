@@ -1,15 +1,14 @@
 "use client";
 
 /**
- * UWorld-style exhibit surfaces. The heavy Osler panels are loaded on first
- * open (never in the runner's first-load set) and rendered inside the same
- * UWorld modal shell, so a session feels like a real exam while keeping all
- * of Osler's notes, AI and image behaviour.
+ * UWorld-style floating tool windows. The heavy Osler panels stay lazy so
+ * the runner's first-load set is unchanged, but notes, AI and exhibits now
+ * live in draggable/resizable/focusable windows like the real exam client.
  */
 
 import * as React from "react";
-import { ZoomIn, ZoomOut } from "lucide-react";
-import { UwModal } from "./uworld-ui";
+import { RotateCcw, User, BookOpen, Zap } from "lucide-react";
+import { UwWindow, type UwWindowState } from "./uworld-window";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 
@@ -22,18 +21,20 @@ const AiAssistant = React.lazy(() =>
 
 function Pending() {
   const { t } = useI18n();
-  return <p className="p-4 text-sm text-muted-foreground">{t("common.loading")}</p>;
+  return <p className="uw-world-window-body p-4 text-sm text-muted-foreground">{t("common.loading")}</p>;
 }
 
 export function UwNotesSurface({
   open,
   onClose,
+  win,
   packUid,
   packTitle,
   currentQuestionIdx,
 }: {
   open: boolean;
   onClose: () => void;
+  win: UwWindowState;
   packUid?: string;
   packTitle?: string;
   currentQuestionIdx: number;
@@ -41,7 +42,12 @@ export function UwNotesSurface({
   const { t } = useI18n();
   if (!open) return null;
   return (
-    <UwModal title={t("uworld.notes")} color="#3a50a4" wide dark actions={<button className="yes" onClick={onClose}>{t("uworld.close")}</button>}>
+    <UwWindow
+      win={win}
+      title={t("uworld.notes")}
+      onClose={onClose}
+      footer={<button type="button" onClick={onClose}>{t("uworld.close")}</button>}
+    >
       <React.Suspense fallback={<Pending />}>
         <NotesPanel
           variant="embedded"
@@ -52,57 +58,176 @@ export function UwNotesSurface({
           currentQuestionIdx={currentQuestionIdx}
         />
       </React.Suspense>
-    </UwModal>
+    </UwWindow>
   );
 }
 
 export function UwAssistantSurface({
   open,
   onClose,
+  win,
   questionContext,
 }: {
   open: boolean;
   onClose: () => void;
+  win: UwWindowState;
   questionContext?: unknown;
 }) {
   const { t } = useI18n();
   if (!open) return null;
   return (
-    <UwModal title={t("uworld.assistant")} color="#3a50a4" wide dark actions={<button className="yes" onClick={onClose}>{t("uworld.close")}</button>}>
+    <UwWindow
+      win={win}
+      title={t("uworld.assistant")}
+      onClose={onClose}
+      footer={<button type="button" onClick={onClose}>{t("uworld.close")}</button>}
+    >
       <React.Suspense fallback={<Pending />}>
         <AiAssistant questionContext={questionContext as never} />
       </React.Suspense>
-    </UwModal>
+    </UwWindow>
+  );
+}
+
+export interface UwExhibitItem {
+  id: number;
+  src: string;
+  alt: string;
+  typeId: number;
+}
+
+type ImageView = { scale: number; x: number; y: number };
+
+function UwImageViewer({
+  src,
+  alt,
+  view,
+  setView,
+}: {
+  src: string;
+  alt: string;
+  view: ImageView;
+  setView: React.Dispatch<React.SetStateAction<ImageView>>;
+}) {
+  const drag = React.useRef<{ id: number; x: number; y: number; ox: number; oy: number } | null>(null);
+
+  const zoomAt = (factor: number, cx: number, cy: number) =>
+    setView((v) => {
+      const scale = Math.min(8, Math.max(1, v.scale * factor));
+      const ratio = scale / v.scale;
+      return { scale, x: cx - (cx - v.x) * ratio, y: cy - (cy - v.y) * ratio };
+    });
+
+  return (
+    <div
+      className="uw-img-holder"
+      onWheel={(e) => {
+        e.preventDefault();
+        const box = e.currentTarget.getBoundingClientRect();
+        zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - box.left, e.clientY - box.top);
+      }}
+      onDoubleClick={(e) => {
+        const box = e.currentTarget.getBoundingClientRect();
+        haptic("light");
+        zoomAt(2, e.clientX - box.left, e.clientY - box.top);
+      }}
+      onPointerDown={(e) => {
+        drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: view.x, oy: view.y };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d || d.id !== e.pointerId) return;
+        setView((v) => ({ ...v, x: d.ox + e.clientX - d.x, y: d.oy + e.clientY - d.y }));
+      }}
+      onPointerUp={() => { drag.current = null; }}
+      onPointerCancel={() => { drag.current = null; }}
+    >
+      <img
+        src={src}
+        alt={alt}
+        draggable={false}
+        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, transformOrigin: "0 0" }}
+      />
+    </div>
   );
 }
 
 export function UwExhibitSurface({
-  src,
-  alt,
+  win,
+  items,
+  currentId,
+  onSelect,
   onClose,
+  onAddToFlashcard,
+  onNotebook,
 }: {
-  src: string | null;
-  alt: string;
+  win: UwWindowState;
+  items: UwExhibitItem[];
+  currentId: number | null;
+  onSelect: (id: number) => void;
   onClose: () => void;
+  onAddToFlashcard?: () => void;
+  onNotebook?: () => void;
 }) {
   const { t } = useI18n();
-  const [zoom, setZoom] = React.useState(1);
-  React.useEffect(() => setZoom(1), [src]);
-  if (!src) return null;
+  const current = items.find((item) => item.id === currentId) ?? items[0];
+  const [view, setView] = React.useState<ImageView>({ scale: 1, x: 0, y: 0 });
+  React.useEffect(() => setView({ scale: 1, x: 0, y: 0 }), [current?.id]);
+  if (!current) return null;
+  const zoomAt = (factor: number, cx: number, cy: number) =>
+    setView((v) => {
+      const scale = Math.min(8, Math.max(1, v.scale * factor));
+      const ratio = scale / v.scale;
+      return { scale, x: cx - (cx - v.x) * ratio, y: cy - (cy - v.y) * ratio };
+    });
+
   return (
-    <UwModal title={alt || t("uworld.exhibit")} color="#3a50a4" wide dark actions={<button className="yes" onClick={onClose}>{t("uworld.close")}</button>}>
-      <div className="uw-exhibit">
-        <div className="uw-exhibit-tools">
-          <button type="button" onClick={() => { haptic("light"); setZoom((z) => Math.max(1, z - 0.25)); }} aria-label={t("uworld.zoomOut")}>
-            <ZoomOut className="size-4" />
+    <UwWindow
+      win={win}
+      title={t("uworld.exhibitDisplay")}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={() => { haptic("light"); zoomAt(1 / 1.25, 200, 150); }} aria-label={t("uworld.zoomOut")}>
+            {t("uworld.zoomOut")}
           </button>
-          <span>{Math.round(zoom * 100)}%</span>
-          <button type="button" onClick={() => { haptic("light"); setZoom((z) => Math.min(4, z + 0.25)); }} aria-label={t("uworld.zoomIn")}>
-            <ZoomIn className="size-4" />
+          <button type="button" onClick={() => { haptic("light"); zoomAt(1.25, 200, 150); }} aria-label={t("uworld.zoomIn")}>
+            {t("uworld.zoomIn")}
           </button>
+          <button type="button" onClick={() => { haptic("light"); setView({ scale: 1, x: 0, y: 0 }); }} aria-label={t("uworld.reset")}>
+            <RotateCcw className="size-4" /> {t("uworld.reset")}
+          </button>
+          {onAddToFlashcard && <button type="button" onClick={onAddToFlashcard}><Zap className="size-4" /> {t("uworld.addToFlashcard")}</button>}
+          {onNotebook && <button type="button" onClick={onNotebook}><BookOpen className="size-4" /> {t("uworld.myNotebook")}</button>}
+        </>
+      }
+    >
+      {items.length > 1 && (
+        <div className="uw-win__tabs">
+          {items.map((item, i) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`uw-win__tab ${item.id === current.id ? "is-active" : ""}`}
+              onClick={() => { haptic("selection"); onSelect(item.id); }}
+            >
+              {item.alt || t("uworld.exhibitTab", { n: i + 1 })}
+            </button>
+          ))}
         </div>
-        <img src={src} alt={alt} style={{ transform: `scale(${zoom})` }} />
+      )}
+      <div className="uw-world-window-body uw-exhibit">
+        {current.typeId === 401 ? (
+          <iframe src={current.src} title={current.alt} style={{ border: 0, width: "100%", height: "100%" }} />
+        ) : current.typeId === 2 ? (
+          <audio controls src={current.src} />
+        ) : current.typeId === 3 ? (
+          <video controls src={current.src} />
+        ) : (
+          <UwImageViewer src={current.src} alt={current.alt} view={view} setView={setView} />
+        )}
       </div>
-    </UwModal>
+    </UwWindow>
   );
 }
