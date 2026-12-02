@@ -461,7 +461,7 @@ function StepCard({
 
   return (
     <div className="flex flex-col items-center w-full">
-      <div className={cn("w-full rounded-xl border p-3.5 transition-all group relative", kindCardClass(step.kind))}>
+      <div className={cn("w-full rounded-xl border p-3.5 transition-[border-color,box-shadow,background-color,transform,width] group relative", kindCardClass(step.kind))}>
         <div className="flex items-center gap-2.5">
           <div className={cn("shrink-0 w-7 h-7 rounded-lg flex items-center justify-center", kindMeta.bg)}>
             <Icon className={cn("w-3.5 h-3.5", kindMeta.color)} />
@@ -481,7 +481,7 @@ function StepCard({
           <button
             type="button"
             onClick={() => onDelete(step.id)}
-            className="shrink-0 w-6 h-6 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 text-destructive hover:bg-destructive/10 transition-all"
+            className="shrink-0 w-6 h-6 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 text-destructive hover:bg-destructive/10 transition-[border-color,box-shadow,background-color,transform,width]"
             title={t("admin.mermaid.deleteStep")}
             aria-label={t("admin.mermaid.deleteStep")}
           >
@@ -606,7 +606,7 @@ function StepCard({
                       key={kind.value}
                       onClick={() => onAddAfter(step.id, kind.value, t(kind.medicalKey as any))}
                       className={cn(
-                        "flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-all whitespace-nowrap",
+                        "flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-[border-color,box-shadow,background-color,transform,width] whitespace-nowrap",
                         kind.bg,
                         kind.color,
                         "border-border hover:brightness-125",
@@ -983,7 +983,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                             key={kind.value}
                             onClick={() => setNewStepKind(kind.value)}
                             className={cn(
-                              "flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-all",
+                              "flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-[border-color,box-shadow,background-color,transform,width]",
                               newStepKind === kind.value
                                 ? cn(kind.bg, kind.color, "border-border")
                                 : "text-muted-foreground border-border hover:text-foreground",
@@ -1197,7 +1197,7 @@ function MermaidTemplateGallery({ onPickPreset, onStartBlank, onClose }: Mermaid
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ ...MOTION_TRANSITION.quick, delay: Math.min(idx * 0.05, 0.24) }}
                 onClick={() => (card.id === blankId ? onStartBlank() : onPickPreset(card.id as (typeof PRESETS)[number]["id"]))}
-                className="group flex flex-col items-start gap-2.5 p-4 rounded-xl border border-border bg-card text-start hover:border-primary/40 hover:shadow-e2 transition-all"
+                className="group flex flex-col items-start gap-2.5 p-4 rounded-xl border border-border bg-card text-start hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform,width]"
               >
                 <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center transition-transform group-hover:scale-105", card.bg)}>
                   <CIcon className={cn("w-5 h-5", card.color)} />

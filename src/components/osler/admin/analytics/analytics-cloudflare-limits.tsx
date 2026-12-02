@@ -561,7 +561,7 @@ function QuotaCard({
   const colors = getStatusColor(status);
 
   return (
-    <div className="rounded-xl border border-border bg-card p-4 min-w-0 transition-all hover:border-primary/30">
+    <div className="rounded-xl border border-border bg-card p-4 min-w-0 transition-[border-color,box-shadow,background-color,transform,width] hover:border-primary/30">
       <div className="flex items-start justify-between gap-2 mb-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
@@ -590,3 +590,4 @@ function QuotaCard({
     </div>
   );
 }
+

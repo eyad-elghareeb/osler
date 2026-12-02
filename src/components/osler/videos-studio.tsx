@@ -677,7 +677,7 @@ export function VideosStudio({
         onMouseEnter={() => warmFolderLeaves(node)}
         onFocus={() => warmFolderLeaves(node)}
         aria-label={node.title}
-        className="osler-fade-in text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-all group flex flex-col gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 w-full"
+        className="osler-fade-in text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow,background-color,transform,width] group flex flex-col gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 w-full"
         style={{ animationDelay: `${Math.min(idx, 10) * 0.04}s` }}
       >
         <div className="flex items-center gap-3.5">
@@ -779,7 +779,7 @@ export function VideosStudio({
                 <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-90" />
                 <div className="absolute inset-0 flex items-center justify-center">
                   <div
-                    className="size-12 rounded-full flex items-center justify-center backdrop-blur-sm bg-black/60 border border-white/30 text-white group-hover:scale-110 transition-all"
+                    className="size-12 rounded-full flex items-center justify-center backdrop-blur-sm bg-black/60 border border-white/30 text-white group-hover:scale-110 transition-[border-color,box-shadow,background-color,transform,width]"
                   >
                     <Play className="size-5 ms-0.5" fill="currentColor" />
                   </div>
@@ -2078,7 +2078,7 @@ function VideoPlayerView({
                     onSelectFromPlaylist(v);
                   }}
                   className={cn(
-                    "w-full text-start flex items-start gap-3 p-2 rounded-xl border transition-all duration-150 group",
+                    "w-full text-start flex items-start gap-3 p-2 rounded-xl border transition-[border-color,box-shadow,background-color,transform,width] duration-150 group",
                     isActive
                       ? "bg-primary/10 border-primary/40 shadow-e1"
                       : "bg-card/60 hover:bg-card border-border hover:border-border"
@@ -2347,3 +2347,4 @@ function collectLeaves(node: ContentTreeNode): ContentTreeNode[] {
   if (node.items.length === 0) return [node];
   return node.items.flatMap(collectLeaves);
 }
+

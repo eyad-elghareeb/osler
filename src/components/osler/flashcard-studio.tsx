@@ -1912,7 +1912,7 @@ function FlashcardStudioInner({
                   </div>
                   <div className="mt-2 h-1.5 rounded-full bg-muted/40 overflow-hidden">
                     <div
-                      className="h-full rounded-full transition-all duration-200"
+                      className="h-full rounded-full transition-[border-color,box-shadow,background-color,transform,width] duration-200"
                       style={{
                         width: `${pct}%`,
                         backgroundColor: FLASHCARD_COLOR,
@@ -2190,7 +2190,7 @@ function FlashcardStudioInner({
         {/* Progress bar */}
         <div className="shrink-0 h-1 bg-muted/40">
           <div
-            className="h-full bg-primary transition-all duration-200"
+            className="h-full bg-primary transition-[border-color,box-shadow,background-color,transform,width] duration-200"
             style={{ width: `${totalCount > 0 ? Math.min(100, (doneCount / totalCount) * 100) : 0}%` }}
           />
         </div>
@@ -2516,7 +2516,7 @@ function RateButton({
       disabled={disabled}
       onClick={() => onRate(rating)}
       className={cn(
-        "h-auto w-full flex-col gap-0.5 px-1.5 py-2 rounded-xl border-2 transition-all",
+        "h-auto w-full flex-col gap-0.5 px-1.5 py-2 rounded-xl border-2 transition-[border-color,box-shadow,background-color,transform,width]",
         colorMap[color],
       )}
     >
@@ -2542,3 +2542,4 @@ function RateButton({
     </Button>
   );
 }
+
