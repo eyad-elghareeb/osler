@@ -76,7 +76,7 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget }: DailyGoal
                   type="button"
                   onClick={() => handleSelectPreset(preset.value)}
                   className={cn(
-                    "p-3 rounded-xl border text-start transition-all flex flex-col justify-between h-20",
+                    "p-3 rounded-xl border text-start transition-[border-color,box-shadow,background-color,transform,width] flex flex-col justify-between h-20",
                     active
                       ? "border-primary bg-primary/10 text-primary shadow-sm"
                       : "border-border bg-card hover:border-border/80 text-foreground"
@@ -144,3 +144,4 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget }: DailyGoal
     </Dialog>
   );
 }
+

@@ -728,7 +728,7 @@ const PerformanceInsights = React.memo(function PerformanceInsights({ metrics }:
                       </div>
                       <div className="h-1.5 rounded-full bg-muted/40 overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-warning transition-all"
+                          className="h-full rounded-full bg-warning transition-[border-color,box-shadow,background-color,transform,width]"
                           style={{ width: `${s.accuracy ?? 0}%` }}
                         />
                       </div>
@@ -760,7 +760,7 @@ const PerformanceInsights = React.memo(function PerformanceInsights({ metrics }:
                       <div className="h-1.5 rounded-full bg-muted/40 overflow-hidden">
                         <div
                           className={cn(
-                            "h-full rounded-full transition-all",
+                            "h-full rounded-full transition-[border-color,box-shadow,background-color,transform,width]",
                             s.accuracy != null && s.accuracy < 50
                               ? "bg-destructive"
                               : s.accuracy != null && s.accuracy < 75
@@ -1244,7 +1244,7 @@ function Achievement({
   return (
     <div
       className={cn(
-        "osler-card--default flex items-center gap-3 transition-all",
+        "osler-card--default flex items-center gap-3 transition-[border-color,box-shadow,background-color,transform,width]",
         unlocked
           ? "border-primary/40 bg-primary/5"
           : "opacity-60"
@@ -1290,4 +1290,5 @@ function timeAgo(
   if (day < 7) return t("dash.timeAgo.days", { n: day });
   return new Date(ts).toLocaleDateString();
 }
+
 

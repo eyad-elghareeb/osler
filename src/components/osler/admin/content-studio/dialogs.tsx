@@ -566,7 +566,7 @@ export function UploadDialog({
               </div>
               <div className="h-1 overflow-hidden rounded-full bg-muted">
                 <div
-                  className="h-full rounded-full bg-primary transition-all duration-200"
+                  className="h-full rounded-full bg-primary transition-[border-color,box-shadow,background-color,transform,width] duration-200"
                   style={{ width: `${(progress.fraction * 100).toFixed(2)}%` }}
                 />
               </div>
@@ -587,3 +587,4 @@ export function UploadDialog({
     </Dialog>
   );
 }
+

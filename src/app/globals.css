@@ -301,6 +301,13 @@
   button, [role="button"], a, label, summary, input, select, textarea {
     touch-action: manipulation;
   }
+  /* Control labels must not select text or pop the iOS callout on long
+   * press; form fields above stay selectable because their text is content. */
+  button, [role="button"], .tab, .chip {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
   body {
     @apply bg-background text-foreground;
     font-feature-settings: "rlig" 1, "calt" 1, "ss01" 1;
@@ -325,6 +332,9 @@
   }
   html, body {
     overflow: hidden;
+    /* The app owns its scroll containers. Stop Android pull-to-refresh and
+     * the iOS whole-page rubber band from hijacking a swipe at their edges. */
+    overscroll-behavior: none;
     /* 100vh, NOT 100%: percentage heights silently collapse
      * viewport-fit=cover + translucent status bar (Safari falls back to
      * non-cover layout and env() insets misreport — fullscreen-PWA game
@@ -675,26 +685,26 @@
  * Premium recipe: subtle elevation (shadow-e1) at rest, refined hover
  * border + shadow-e2 lift on interactive cards. */
 .osler-card {
-  @apply bg-card border border-border rounded-xl transition-all;
+  @apply bg-card border border-border rounded-xl transition-[border-color,box-shadow,background-color,transform];
   box-shadow: var(--shadow-e1);
 }
 .osler-card--compact {
-  @apply bg-card border border-border rounded-xl p-3 transition-all;
+  @apply bg-card border border-border rounded-xl p-3 transition-[border-color,box-shadow,background-color,transform];
   box-shadow: var(--shadow-e1);
 }
 .osler-card--default {
-  @apply bg-card border border-border rounded-xl p-4 transition-all;
+  @apply bg-card border border-border rounded-xl p-4 transition-[border-color,box-shadow,background-color,transform];
   box-shadow: var(--shadow-e1);
 }
 .osler-card--roomy {
-  @apply bg-card border border-border rounded-xl p-5 md:p-6 transition-all;
+  @apply bg-card border border-border rounded-xl p-5 md:p-6 transition-[border-color,box-shadow,background-color,transform];
   box-shadow: var(--shadow-e1);
 }
 /* Interactive card — clickable pack / module / quick action.
  * Premium hover: border leans into primary, shadow lifts to e2, and a
  * subtle 1px translate-y communicates affordance without parallax. */
 .osler-card--interactive {
-  @apply bg-card border border-border rounded-xl p-5 md:p-6 transition-all hover:border-primary/40 hover:shadow-e2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40;
+  @apply bg-card border border-border rounded-xl p-5 md:p-6 transition-[border-color,box-shadow,background-color,transform] hover:border-primary/40 hover:shadow-e2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40;
   box-shadow: var(--shadow-e1);
 }
 .osler-card--interactive:hover {
@@ -707,15 +717,15 @@
   transition-duration: 100ms;
 }
 
-/* Motion-driven card — use INSTEAD of `transition-all` on any `motion.*`
+/* Motion-driven card — use INSTEAD of a broad CSS transition on any `motion.*`
  * element whose opacity/transform framer-motion owns (entrance variants,
  * whileHover lift, whileTap scale). A CSS `transition: all` retargets every
  * JS-driven frame through a 150–200ms transition; the rendered value
  * perpetually chases and WebKit/Gecko visibly stick near-hidden through the
  * whole entrance, then pop in at the end (fine on Blink, broken elsewhere).
  * Paint-only properties keep hover border/shadow/color feedback working.
- * Unlayered author CSS beats both the layered `transition-all` utility and
- * the `transition-all` baked into `.osler-card--*`, so this wins on those
+ * Unlayered author CSS beats both the layered Tailwind utility and
+ * the transition baked into `.osler-card--*`, so this wins on those
  * elements without touching the plain-div card recipe. */
 .osler-motion-card {
   transition-property: color, background-color, border-color, box-shadow;
@@ -728,7 +738,7 @@
  * so the value reads as the focal point. The value row has a min-height so
  * tiles with and without a trend/sparkline line up perfectly in a grid. */
 .osler-stat-tile {
-  @apply bg-card border border-border rounded-xl p-4 transition-all;
+  @apply bg-card border border-border rounded-xl p-4 transition-[border-color,box-shadow,background-color,transform];
   box-shadow: var(--shadow-e1);
   display: flex;
   flex-direction: column;
@@ -861,7 +871,7 @@ button.osler-stat-tile--compact:hover {
   @apply h-1 rounded-full bg-muted overflow-hidden;
 }
 .osler-metric-bar__fill {
-  @apply h-full rounded-full transition-all duration-300 ease-out;
+  @apply h-full rounded-full transition-[border-color,box-shadow,background-color,transform] duration-300 ease-out;
 }
 
 /* Premium surface — slightly elevated card with a subtle gradient sheen.
@@ -2413,7 +2423,7 @@ html[data-vt="off"] .osler-view-enter {
   border-radius: var(--radius-xl);
   padding: 1rem;
   box-shadow: var(--shadow-e1);
-  transition: all 0.18s ease;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
 }
 .qbank-card-header {
   display: flex;
@@ -2450,7 +2460,7 @@ html[data-vt="off"] .osler-view-enter {
   text-align: left;
   width: 100%;
   cursor: pointer;
-  transition: all 0.18s ease;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
 }
 .qbank-mode-card:hover {
   border-color: color-mix(in oklch, var(--primary) 40%, var(--border));
@@ -2470,7 +2480,7 @@ html[data-vt="off"] .osler-view-enter {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: all 0.18s ease;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
 }
 .qbank-mode-card.active .qbank-mode-card-icon {
   background: color-mix(in oklch, var(--primary) 10%, transparent);
@@ -2766,7 +2776,7 @@ html.osler-ar body,
   stroke-width: 1.5px !important;
   rx: 8px !important;
   ry: 8px !important;
-  transition: all 0.2s ease !important;
+  transition: fill 0.2s ease, stroke 0.2s ease !important;
 }
 
 /* Labels / Texts */

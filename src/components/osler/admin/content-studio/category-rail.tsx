@@ -360,7 +360,7 @@ function CategoryTile({
             onDrop={handleDrop}
             aria-pressed={active}
             className={cn(
-              "group relative flex w-full items-center gap-2 rounded-md border p-1.5 text-start transition-all",
+              "group relative flex w-full items-center gap-2 rounded-md border p-1.5 text-start transition-[border-color,box-shadow,background-color,transform,width]",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-background",
               cls.tile,
               active && cls.tileActive,
@@ -415,3 +415,4 @@ function CategoryTile({
     </TooltipProvider>
   );
 }
+
