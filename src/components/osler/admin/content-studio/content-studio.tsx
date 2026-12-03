@@ -39,7 +39,7 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -1565,12 +1565,9 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       {/* ── Mobile sheets for side panels ──────────────────────────────── */}
       <Sheet open={mobileRailOpen} onOpenChange={setMobileRailOpen}>
         <SheetContent side={rtl ? "right" : "left"} className="w-72 max-w-[calc(100vw-2rem)] p-0">
-          <SheetHeader className="sr-only">
-            <SheetTitle>{t("admin.studio.allCategories")}</SheetTitle>
-          </SheetHeader>
           <div className="flex h-full flex-col">
             <div className="h-[calc(3.5rem+var(--osler-top-inset,0px))] shrink-0 border-b border-border flex items-center px-4 osler-titlebar-pt">
-              <h2 className="text-sm font-semibold">{t("admin.studio.allCategories")}</h2>
+              <SheetTitle className="text-sm font-semibold">{t("admin.studio.allCategories")}</SheetTitle>
             </div>
             <div className="flex-1 overflow-y-auto safe-pb">
               <CategoryRail
@@ -1605,12 +1602,9 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
 
       <Sheet open={mobileDetailOpen} onOpenChange={setMobileDetailOpen}>
         <SheetContent side={rtl ? "left" : "right"} className="w-80 max-w-[calc(100vw-2rem)] p-0">
-          <SheetHeader className="sr-only">
-            <SheetTitle>{t("admin.studio.noSelection")}</SheetTitle>
-          </SheetHeader>
           <div className="flex h-full flex-col">
             <div className="h-[calc(3.5rem+var(--osler-top-inset,0px))] shrink-0 border-b border-border flex items-center px-4 osler-titlebar-pt">
-              <h2 className="text-sm font-semibold">{t("admin.studio.quickActions")}</h2>
+              <SheetTitle className="text-sm font-semibold">{t("admin.studio.quickActions")}</SheetTitle>
             </div>
             <div className="flex-1 overflow-y-auto safe-pb">
               <DetailPanel {...detailPanelProps} />

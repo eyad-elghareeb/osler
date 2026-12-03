@@ -12,7 +12,6 @@ import { HIGHLIGHT_COLOR_KEYS, ERASER_TOOL } from "@/lib/osler/highlight-palette
 import { rubricText } from "@/lib/osler/qbank-pool";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { HighlighterToolbar } from "@/components/osler/highlighter-toolbar";
@@ -313,7 +312,6 @@ export function QuizView({
   // one question per page, swiped or wheeled through. OFF: one question on
   // screen and the next/previous buttons as the only way through it.
   const scrolling = quizSettingsState.scrolling ?? true;
-  const [articleSearchOpen, setArticleSearchOpen] = React.useState(false);
   const [articlePickerOpen, setArticlePickerOpen] = React.useState(false);
   const [articleFolderUid, setArticleFolderUid] = React.useState<string | null>(null);
   const selectedArticleFolder = React.useMemo(() => findArticleFolder(articleTree, articleFolderUid), [articleTree, articleFolderUid]);
