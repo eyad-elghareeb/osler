@@ -214,77 +214,11 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
         </Tooltip>
       </TooltipProvider>
 
-      {/* View toggle */}
+      {/* View toggle — one shared icon-button recipe for all three modes. */}
       <div className="flex shrink-0 items-center rounded-md border border-border bg-background/60">
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="iconSm"
-                onClick={() => {
-                  haptic("selection");
-                  onViewModeChange("tree");
-                }}
-                aria-pressed={viewMode === "tree"}
-                className={cn(
-                  "flex items-center justify-center rounded-s-md transition-colors",
-                  viewMode === "tree" ? "bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary" : "text-muted-foreground hover:bg-muted",
-                )}
-              >
-                <ListTree className="size-3" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("admin.studio.view.tree")}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="iconSm"
-                onClick={() => {
-                  haptic("selection");
-                  onViewModeChange("grid");
-                }}
-                aria-pressed={viewMode === "grid"}
-                className={cn(
-                  "flex items-center justify-center transition-colors",
-                  viewMode === "grid" ? "bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary" : "text-muted-foreground hover:bg-muted",
-                )}
-              >
-                <LayoutGrid className="size-3" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("admin.studio.view.grid")}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="iconSm"
-                onClick={() => {
-                  haptic("selection");
-                  onViewModeChange("list");
-                }}
-                aria-pressed={viewMode === "list"}
-                className={cn(
-                  "flex items-center justify-center rounded-e-md transition-colors",
-                  viewMode === "list" ? "bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary" : "text-muted-foreground hover:bg-muted",
-                )}
-              >
-                <ListIcon className="size-3" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("admin.studio.view.list")}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+        <IconActionButton icon={ListTree} label={t("admin.studio.view.tree")} active={viewMode === "tree"} onClick={() => onViewModeChange("tree")} className="rounded-s-md" />
+        <IconActionButton icon={LayoutGrid} label={t("admin.studio.view.grid")} active={viewMode === "grid"} onClick={() => onViewModeChange("grid")} />
+        <IconActionButton icon={ListIcon} label={t("admin.studio.view.list")} active={viewMode === "list"} onClick={() => onViewModeChange("list")} className="rounded-e-md" />
       </div>
 
       {/* Refresh */}

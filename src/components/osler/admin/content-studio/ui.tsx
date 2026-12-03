@@ -236,6 +236,7 @@ export function IconActionButton({
   onClick,
   variant = "ghost",
   size = "iconSm",
+  active,
   className,
 }: {
   icon: LucideIcon;
@@ -244,6 +245,7 @@ export function IconActionButton({
   onClick: () => void;
   variant?: "ghost" | "outline" | "default";
   size?: "iconSm" | "iconXs";
+  active?: boolean;
   className?: string;
 }) {
   return (
@@ -259,7 +261,11 @@ export function IconActionButton({
               onClick();
             }}
             aria-label={label}
-            className={className}
+            aria-pressed={active}
+            className={cn(
+              active && "bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary",
+              className,
+            )}
           >
             <Icon className="size-3.5" />
           </Button>
