@@ -1773,10 +1773,8 @@ export function QuizView({
           bottom inset, so a full safe-screen here would double-count both
           (on a notched iPhone h-12 + safe-pt alone leaves ~4px of content). */}
       {/* ── Top bar (exam-mode navy) ────────────────────────────────────────
-          All icon buttons in this bar use size-7 (matching the graduation cap
-          button) for visual consistency. The mobile-only navigator button uses
-          size-8 to give a slightly larger touch target on phones (it's the
-          only way to access the navigator on mobile).
+          All icon buttons in this bar share one 36px square recipe, so the
+          mobile navigator is no longer a different size from the rest.
           Height grows with --osler-top-inset (border-box keeps the 48px
           content row intact) so the bar bleeds under the status bar on
           notched phones; under WCO the inset collapses to 0 — Chromium
@@ -1791,7 +1789,7 @@ export function QuizView({
         style={{ backgroundColor: "var(--primary)", color: "var(--primary-foreground)" }}
       >
         <button onClick={onExitRequest} className="flex items-center gap-2 hover:opacity-80 transition-opacity shrink-0" title={session.isReview && session.completedAt ? t("qbank.results.backToResults") : t("qbank.session.backToHub")}>
-          <div className="size-7 rounded-lg bg-primary-foreground/15 flex items-center justify-center">
+          <div className="size-9 rounded-lg bg-primary-foreground/15 flex items-center justify-center shrink-0">
             <GraduationCap className="size-4" />
           </div>
           <span className="hidden sm:inline text-sm font-semibold tracking-tight">{t("nav.qbank")}</span>
@@ -1808,7 +1806,7 @@ export function QuizView({
         <button
           onClick={() => { haptic("selection"); onNavMobileChange(!navOpenMobile); }}
           data-walkthrough="qbank-nav-mobile"
-          className={`lg:hidden size-8 rounded-lg flex items-center justify-center me-1 shrink-0 transition-colors ${
+          className={`lg:hidden size-9 rounded-lg flex items-center justify-center me-1 shrink-0 transition-colors ${
             navOpenMobile
               ? "bg-primary-foreground/30 ring-1 ring-inset ring-primary-foreground/40"
               : "bg-primary-foreground/15 hover:bg-primary-foreground/25"
@@ -1847,7 +1845,7 @@ export function QuizView({
           <button
             data-walkthrough="qbank-settings"
             onClick={onToggleQuizSettings}
-            className={`size-7 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+            className={`size-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
               readonly ? "me-1.5 sm:me-2" : ""
             } ${
               quizSettingsOpen
@@ -1869,7 +1867,7 @@ export function QuizView({
               <button
                 onClick={togglePause}
                 aria-pressed={isPausedOrLocked}
-                className="size-7 rounded-lg bg-primary-foreground/15 hover:bg-primary-foreground/25 flex items-center justify-center transition-colors shrink-0"
+                className="size-9 rounded-lg bg-primary-foreground/15 hover:bg-primary-foreground/25 flex items-center justify-center transition-colors shrink-0"
                 title={isPausedOrLocked ? t("qbank.session.resume") : t("qbank.session.pause")}
                 aria-label={isPausedOrLocked ? t("qbank.session.resume") : t("qbank.session.pause")}
               >
@@ -1902,7 +1900,7 @@ export function QuizView({
             {!isExamMode && (
               <button
                 onClick={onToggleNotes}
-                className={`size-7 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+                className={`size-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
                   notesOpen
                     ? "bg-primary-foreground/30 ring-1 ring-inset ring-primary-foreground/40"
                     : "bg-primary-foreground/15 hover:bg-primary-foreground/25"
@@ -2479,7 +2477,7 @@ export function QuizView({
             <Button
               variant="outline" size="sm" onClick={flagWithHaptic}
               data-walkthrough="qbank-flag"
-              className={`h-9 rounded-lg ${session.flagged[session.current] ? "border-warning bg-warning-soft text-warning hover:bg-warning-soft hover:text-warning hover:border-warning" : ""}`}
+              className={cn(`h-9 min-w-9 rounded-lg`, session.flagged[session.current] && "border-warning bg-warning-soft text-warning hover:bg-warning-soft hover:text-warning hover:border-warning")}
               title={session.flagged[session.current] ? t("qbank.session.unflagQuestion") : t("qbank.session.flagForReview")}
             >
               <Flag className={`size-4 ${session.flagged[session.current] ? "fill-warning text-warning" : ""}`} />
@@ -2490,7 +2488,7 @@ export function QuizView({
               variant="outline" size="sm"
               data-walkthrough="qbank-reporting"
               onClick={() => { haptic("light"); setReportOpen(true); }}
-              className="h-9 rounded-lg"
+              className="h-9 min-w-9 rounded-lg"
               title={t("support.reportQuestion")}
             >
               <MessageSquareWarning className="size-4" />

@@ -429,6 +429,9 @@
  * `osler-has-scroll` / `osler-scroll` class usages are dropped. */
 .osler-scroll,
 .osler-has-scroll {
+  /* Keep nested scrollers from chaining to the page — avoids extra scroll
+     work on the main thread without changing how the scroller itself feels. */
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklch, var(--ring) 20%, transparent) transparent;
 }
