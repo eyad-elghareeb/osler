@@ -1361,7 +1361,10 @@
  * interactive controls opt back out, and everything else in the bar
  * drags the window like an OS-native toolbar would.
  */
-:root { --osler-top-inset: env(safe-area-inset-top, 0px); }
+:root {
+  --osler-top-inset: env(safe-area-inset-top, 0px);
+  --osler-bottom-inset: env(safe-area-inset-bottom, 0px);
+}
 html[data-wco="on"] { --osler-top-inset: 0px; }
 /* Reserved-area padding for WCO-aware bars (same value on and off the
  * overlay — the var already resolves to the right inset for each mode). */

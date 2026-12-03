@@ -1527,7 +1527,7 @@ function MobileReader({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 64, opacity: 0 }}
             transition={MOTION_TRANSITION.quick}
-            className="fixed inset-x-0 bottom-[calc(min(env(safe-area-inset-bottom,0px),2.5rem)+0.625rem)] z-30 flex justify-center pointer-events-none"
+            className="fixed inset-x-0 bottom-[calc(min(var(--osler-bottom-inset,0px),2.5rem)+0.625rem)] z-30 flex justify-center pointer-events-none"
           >
             <nav
               aria-label={t("library.readerToolbar")}
