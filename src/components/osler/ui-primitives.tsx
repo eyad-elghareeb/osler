@@ -1491,7 +1491,7 @@ export function ToolButton({
       disabled={disabled}
       title={title}
       className={cn(
-        "h-9 rounded-lg transition-colors",
+        "h-9 w-9 shrink-0 rounded-lg px-0 flex items-center justify-center transition-colors",
         active && "border-primary bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
         className,
       )}
