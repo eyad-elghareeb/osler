@@ -1,6 +1,46 @@
 export type PerformanceTier = "constrained" | "standard";
 
 /**
+ * iOS does not expose Low Power Mode to web apps. This manual switch lets an
+ * iOS user apply the same conservative tier used for constrained devices:
+ * fewer shadows/animations, no speculative precache and no realtime socket.
+ */
+const LOW_POWER_KEY = "osler-low-power-mode";
+const LOW_POWER_EVENT = "osler-low-power-changed";
+
+export function isLowPowerModeEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(LOW_POWER_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function setLowPowerModeEnabled(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (enabled) window.localStorage.setItem(LOW_POWER_KEY, "true");
+    else window.localStorage.removeItem(LOW_POWER_KEY);
+  } catch {
+    /* storage-disabled contexts still apply for this session */
+  }
+  applyPerformanceTier();
+  window.dispatchEvent(new CustomEvent(LOW_POWER_EVENT, { detail: { enabled } }));
+}
+
+export function subscribeLowPowerMode(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(LOW_POWER_EVENT, listener);
+  const onStorage = (e: StorageEvent) => { if (e.key === LOW_POWER_KEY) listener(); };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(LOW_POWER_EVENT, listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+/**
  * Conservative client-side capability check. These values are deliberately
  * used only to postpone speculative work; interaction and feature access are
  * never withheld. Four-core / 2 GB Android tablets therefore stay responsive
@@ -8,6 +48,7 @@ export type PerformanceTier = "constrained" | "standard";
  */
 export function getPerformanceTier(): PerformanceTier {
   if (typeof navigator === "undefined") return "standard";
+  if (isLowPowerModeEnabled()) return "constrained";
 
   const nav = navigator as Navigator & {
     deviceMemory?: number;

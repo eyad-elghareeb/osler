@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { Gauge, FileArchive, Vibrate, SwitchCamera, Sun, Wifi, GlassWater, Smartphone } from "lucide-react";
+import { Gauge, FileArchive, Vibrate, SwitchCamera, Sun, Wifi, GlassWater, Smartphone, BatteryLow } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { FileSyncPanel } from "@/components/osler/sync/file-sync-panel";
@@ -10,6 +10,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { isHapticsEnabled, setHapticsEnabled, haptic, isViewTransitionsSupported, isWakeLockSupported, subscribeWakeLockState, isBlurEffectsEnabled, setBlurEffectsEnabled, isIosStandalonePwa, isIosPwaBlurFixEnabled, setIosPwaBlurFixEnabled, subscribeIosPwaBlurFix } from "@/lib/osler/native";
 import { isAnimationsEnabled, setAnimationsEnabled } from "@/lib/osler/motion";
+import { isLowPowerModeEnabled, setLowPowerModeEnabled, subscribeLowPowerMode } from "@/lib/osler/performance";
 export function BackupSettingsSection() {
   const { t } = useI18n();
   return (
@@ -37,6 +38,8 @@ export function NativeSettingsSection() {
   const [wakeLockOn, setWakeLockOn] = React.useState(false);
   const [iosPwa, setIosPwa] = React.useState(false);
   const [iosBlurFixOn, setIosBlurFixOn] = React.useState(true);
+  const [lowPowerOn, setLowPowerOn] = React.useState(false);
+  const [isIos, setIsIos] = React.useState(false);
 
   // Hydrate initial state from the lib helpers.
   React.useEffect(() => {
@@ -46,9 +49,13 @@ export function NativeSettingsSection() {
     setBlurOn(isBlurEffectsEnabled());
     setIosPwa(isIosStandalonePwa());
     setIosBlurFixOn(isIosPwaBlurFixEnabled());
+    setLowPowerOn(isLowPowerModeEnabled());
+    const platform = window.navigator.platform ?? "";
+    setIsIos(/iPad|iPhone|iPod/.test(platform) || (platform === "MacIntel" && window.navigator.maxTouchPoints > 1));
     const unsubFix = subscribeIosPwaBlurFix(() => setIosBlurFixOn(isIosPwaBlurFixEnabled()));
+    const unsubLowPower = subscribeLowPowerMode(() => setLowPowerOn(isLowPowerModeEnabled()));
     const unsubWake = subscribeWakeLockState(setWakeLockOn);
-    return () => { unsubFix(); unsubWake(); };
+    return () => { unsubFix(); unsubWake(); unsubLowPower(); };
   }, []);
 
   const toggleHaptics = () => {
@@ -71,6 +78,12 @@ export function NativeSettingsSection() {
     setBlurOn(next);
     setBlurEffectsEnabled(next);
     haptic(next ? "success" : "light");
+  };
+
+  const toggleLowPower = () => {
+    const next = !lowPowerOn;
+    haptic(next ? "success" : "light");
+    setLowPowerModeEnabled(next);
   };
 
   const toggleIosBlurFix = () => {
@@ -209,6 +222,24 @@ export function NativeSettingsSection() {
           </div>
         </div>
       </Card>
+
+      {/* iOS Low Power Mode has no public web API — offer the conservative tier manually. */}
+      {isIos && (
+        <Card className="p-5">
+          <div className="flex items-start gap-3">
+            <div className="size-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <BatteryLow className="size-4" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-sm font-semibold">{t("native.lowPower.title")}</h3>
+              <p className="text-xs text-muted-foreground mt-1 mb-3 leading-relaxed">
+                {t("native.lowPower.desc")}
+              </p>
+              <ToggleSwitch checked={lowPowerOn} onChange={toggleLowPower} label={t("native.lowPower.title")} />
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* iOS installed-PWA top blur workaround — iOS standalone only */}
       {iosPwa && (

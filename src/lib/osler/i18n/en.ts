@@ -2489,6 +2489,8 @@ export const en = {
     "native.blur.desc": "Render blurred translucent backgrounds behind modals, panels, and top bars; the frosted-glass material.",
     "native.blur.enable": "Enable blur effects",
     "native.blur.offHint": "Blur is off by default for the best performance; surfaces render solid instead.",
+    "native.lowPower.title": "Low Power Mode",
+    "native.lowPower.desc": "iOS does not share its Low Power Mode with web apps. Turn this on to reduce shadows, animations and background sync work.",
     "native.iosBlur.title": "iOS status-bar blur fix",
     "native.iosBlur.desc": "Installed iOS PWAs paint a system blur over the top of the app. This draws a solid strip in the status-bar area and shifts content below it.",
     "native.iosBlur.enable": "Reduce top blur",

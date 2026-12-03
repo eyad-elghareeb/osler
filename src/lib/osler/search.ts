@@ -102,7 +102,7 @@ export const SETTINGS_CATALOG: SettingCatalogItem[] = [
   { section: "shortcuts", labelKey: "settings.section.shortcuts", keywords: "keyboard shortcuts hotkeys bindings لوحة المفاتيح" },
   { section: "downloads", labelKey: "settings.section.downloads", keywords: "downloads offline cache storage service worker التنزيلات" },
   { section: "sync", labelKey: "settings.section.sync", keywords: "sync peer webrtc qr sync devices المزامنة" },
-  { section: "native", labelKey: "settings.section.native", keywords: "native haptics view transitions wake lock network ios pwa blur status bar الميزات الأصلية" },
+  { section: "native", labelKey: "settings.section.native", keywords: "native haptics view transitions wake lock network ios pwa blur status bar low power battery الميزات الأصلية" },
   { section: "privacy", labelKey: "settings.section.privacy", keywords: "privacy analytics opt out telemetry tracking do not track dnt data collection الخصوصية والتحليلات" },
   { section: "support", labelKey: "settings.section.support", descKey: "support.section.desc", keywords: "support help report problem bug ticket feedback contact admin issue الدعم" },
   { section: "backup", labelKey: "settings.section.backup", keywords: "backup restore export import file النسخ والاستعادة" },
