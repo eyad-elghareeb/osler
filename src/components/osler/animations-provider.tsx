@@ -22,7 +22,7 @@ import {
   MOTION_TRANSITION,
 } from "@/lib/osler/motion";
 import { isBlurEffectsEnabled, applyBlurEffectsFlag } from "@/lib/osler/native";
-import { applyPerformanceTier } from "@/lib/osler/performance";
+import { applyPerformanceTier, subscribeLowPowerMode } from "@/lib/osler/performance";
 
 const loadMotionFeatures = () =>
   import("@/lib/osler/motion-features").then((mod) => mod.default);
@@ -45,6 +45,10 @@ export function AnimationsProvider({ children }: { children: React.ReactNode }) 
   // begin. The same marker lets navigation skip costly full-page snapshots.
   React.useEffect(() => {
     applyPerformanceTier();
+    return subscribeLowPowerMode(() => {
+      applyPerformanceTier();
+      applyAnimationsFlag(isAnimationsEnabled());
+    });
   }, []);
 
   // Blur effects preference (once): <html> ships with data-blur="off" so the

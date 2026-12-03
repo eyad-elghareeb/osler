@@ -170,6 +170,10 @@ const BOOT_GATE_SCRIPT = `(function(){var t=${BOOT_GATE_MS};var HTML='<div class
  * above) and is `position: fixed`, so it occupies no layout space. It sits in
  * the 12px status-bar band that iOS already paints with the system blur.
  */
+/** Apply the manual Low Power tier before first paint so shadows/heavy CSS
+ *  never flash on iOS devices where the browser exposes no LPM signal. */
+const LOW_POWER_INIT_SCRIPT = `(function(){try{if(localStorage.getItem("osler-low-power-mode")==="true")document.documentElement.dataset.perf="low"}catch(e){}})();`;
+
 const IOS_PWA_BLUR_FIX_SCRIPT = `(function(){try{if(!navigator.standalone)return;try{if(localStorage.getItem("osler-ios-pwa-blur-fix-enabled")==="false")return}catch(e){}var h=document.documentElement;var d=document.createElement("div");d.className="osler-ios-pwa-blur-fix";d.setAttribute("aria-hidden","true");h.dataset.iosPwaBlurFix="on";h.appendChild(d)}catch(e){}})();`;
 
 /**
@@ -306,6 +310,7 @@ export default function RootLayout({
         <meta name="format-detection" content="telephone=no" />
         <script dangerouslySetInnerHTML={{ __html: LANG_INIT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      <script dangerouslySetInnerHTML={{ __html: LOW_POWER_INIT_SCRIPT }} />
       <script dangerouslySetInnerHTML={{ __html: IOS_PWA_BLUR_FIX_SCRIPT }} />
         {/* WCO pre-init: raw inline script per the boot-scripts contract (constraint
          * #333) — next/script would defer it and the first WCO frame would paint
