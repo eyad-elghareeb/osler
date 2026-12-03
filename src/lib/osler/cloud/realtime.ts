@@ -23,6 +23,7 @@
 
 import { readNetworkInfo, subscribeNetworkInfo } from "@/lib/osler/native";
 import { randomId } from "@/lib/osler/random";
+import { isConstrainedDevice, subscribeLowPowerMode } from "@/lib/osler/performance";
 
 const HEARTBEAT_MS = 45_000;
 // If no frame (pong or poke) arrives within this window the edge silently
@@ -63,6 +64,7 @@ let lastPongAt = 0;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let unsubNetwork: (() => void) | null = null;
+let unsubLowPower: (() => void) | null = null;
 let bound = false;
 
 /** Stable per-tab connection id — lets the hub skip the socket that caused a
@@ -92,7 +94,7 @@ function shouldConnect(): boolean {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
   if (!opts.getApiUrl() || !opts.getAccessToken()) return false;
   // Honor the user's Data Saver: the socket is a convenience, not a need.
-  if (readNetworkInfo().saveData) return false;
+  if (readNetworkInfo().saveData || isConstrainedDevice()) return false;
   return true;
 }
 
@@ -270,6 +272,7 @@ export function startRealtime(options: RealtimeOptions): void {
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
     unsubNetwork = subscribeNetworkInfo(onOnline);
+    unsubLowPower = subscribeLowPowerMode(onOnline);
   }
   evaluate();
 }
@@ -287,6 +290,10 @@ export function stopRealtime(): void {
   if (unsubNetwork) {
     unsubNetwork();
     unsubNetwork = null;
+  }
+  if (unsubLowPower) {
+    unsubLowPower();
+    unsubLowPower = null;
   }
   setState("off");
 }
