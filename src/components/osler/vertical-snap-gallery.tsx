@@ -983,27 +983,48 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
 
     let acc = 0;
     let lockUntil = 0;
+    // Wheel events fire many times per trackpad tick. The owning-control
+    // walk and the scrollable-ancestor walk are DOM-shape questions, so
+    // resolve them once per target element and reuse the answer; only the
+    // cheap scrollTop checks need to run on every notch.
+    const ownedCache = new WeakMap<Element, boolean>();
+    const scrollablesCache = new WeakMap<Element, HTMLElement[]>();
 
     const onWheel = (e: WheelEvent) => {
       if (gestureActiveRef.current || deadRef.current) return;
       // Pinch-zoom (ctrl/meta + wheel) belongs to the browser — never hijack.
       if (e.ctrlKey || e.metaKey) return;
-      if (wheelOwnedByControl(e.target, container)) return;
+      const wheelTarget = e.target as Element | null;
+      if (wheelTarget) {
+        let owned = ownedCache.get(wheelTarget);
+        if (owned === undefined) {
+          owned = wheelOwnedByControl(wheelTarget, container);
+          ownedCache.set(wheelTarget, owned);
+        }
+        if (owned) return;
+      }
       if (Math.abs(e.deltaY) < 1) return;
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
 
       const target = e.target as HTMLElement | null;
-      let n: HTMLElement | null = target;
-      while (n && n !== document.body) {
-        const style = getComputedStyle(n);
-        const overflowY = style.overflowY;
-        if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") {
+      if (target) {
+        let scrollables = scrollablesCache.get(target);
+        if (!scrollables) {
+          scrollables = [];
+          let n: HTMLElement | null = target;
+          while (n && n !== document.body) {
+            const overflowY = getComputedStyle(n).overflowY;
+            if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") scrollables.push(n);
+            n = n.parentElement;
+          }
+          scrollablesCache.set(target, scrollables);
+        }
+        for (const n of scrollables) {
           const atTop = n.scrollTop <= 0;
           const atBottom = n.scrollTop + n.clientHeight >= n.scrollHeight - 1;
           if (e.deltaY < 0 && !atTop) return;
           if (e.deltaY > 0 && !atBottom) return;
         }
-        n = n.parentElement;
       }
 
       e.preventDefault();
@@ -1036,13 +1057,13 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
 
     container.addEventListener("wheel", onWheel, { passive: false });
     return () => container.removeEventListener("wheel", onWheel);
-  }, [disabled, flushParent, swipeY]);
+  }, [disabled, flushParent, swipeY, stageHeight]);
 
   // ── Measure stage height ───────────────────────────────────────
   React.useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
-    const update = () => setStageHeight(stage.offsetHeight);
+    const update = () => setStageHeight(Math.round(stage.offsetHeight));
     update();
     const ro = new ResizeObserver(update);
     ro.observe(stage);
