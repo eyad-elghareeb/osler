@@ -132,39 +132,41 @@ function settle<T>(promise: Promise<T> | undefined, ms: number): Promise<T | nul
 }
 
 /**
- * The rendition's scroller exists once epubjs mounts `.epub-container`, and it
- * needs a real height for `display()` to land. Waits for the element to appear
- * AND size up (the stage mounts a frame or two after the container).
+ * epubjs sizes its views from the stage's box when it attaches them, so the
+ * stage must be laid out (real width AND height) before `renderTo`. This waits
+ * on the host element itself: the `.epub-container` scroller does not exist
+ * until `renderTo` has run, so waiting for it (as an earlier version did) just
+ * burned the whole timeout on every open before the book could start.
  */
 function waitForStage(host: HTMLElement, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const found = host.querySelector(".epub-container");
-    if (found && found.clientHeight >= EPUB_MIN_STAGE_PX) return resolve(true);
+    const sized = () => host.clientHeight >= EPUB_MIN_STAGE_PX && host.clientWidth >= EPUB_MIN_STAGE_PX;
+    if (sized()) return resolve(true);
 
-    const started = Date.now();
     let ro: ResizeObserver | null = null;
+    let settled = false;
     const done = (ok: boolean) => {
-      window.clearInterval(timer);
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
       ro?.disconnect();
       resolve(ok);
     };
-    const onSized = (el: Element) => {
-      if (el.clientHeight < EPUB_MIN_STAGE_PX) return;
-      ro?.disconnect();
-      done(true);
-    };
-    const timer = window.setInterval(() => {
-      const el = host.querySelector(".epub-container");
-      if (el) {
-        if (!ro) {
-          ro = new ResizeObserver(() => onSized(el));
-          ro.observe(el);
+    const timer = window.setTimeout(() => done(sized()), timeoutMs);
+    if (typeof ResizeObserver === "function") {
+      ro = new ResizeObserver(() => {
+        if (sized()) done(true);
+      });
+      ro.observe(host);
+    } else {
+      const poll = window.setInterval(() => {
+        if (settled) return window.clearInterval(poll);
+        if (sized()) {
+          window.clearInterval(poll);
+          done(true);
         }
-        onSized(el);
-        return;
-      }
-      if (Date.now() - started >= timeoutMs) done(false);
-    }, 50);
+      }, 50);
+    }
   });
 }
 
