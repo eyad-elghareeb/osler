@@ -489,7 +489,7 @@ your-domain.com {
         Permissions-Policy "camera=(self), microphone=(self), geolocation=()"
         Cross-Origin-Opener-Policy same-origin
         Cross-Origin-Resource-Policy same-origin
-        Content-Security-Policy "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self' https://osler-cloud.example.workers.dev; manifest-src 'self'"
+        Content-Security-Policy "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline' blob: https://fonts.googleapis.com; font-src 'self' blob: https://fonts.gstatic.com; frame-src 'self' blob: https:; script-src 'self' 'unsafe-inline'; connect-src 'self' https://osler-cloud.example.workers.dev; manifest-src 'self'"
     }
 
     # Gzip + brotli already handled by `encode` above; this is just logging

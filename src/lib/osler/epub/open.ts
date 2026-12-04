@@ -59,6 +59,54 @@ async function loadEpubFactory(): Promise<EpubFactory> {
   return epubFactoryPromise;
 }
 
+
+/**
+ * Real-world EPUB sections are often not well-formed XML (`&nbsp;` / `&copy;`
+ * with no entity declaration, unclosed `<br>`, HTML5 markup in a `.xhtml`
+ * file). epubjs parses them as strict XML, so the browser's "This page
+ * contains the following errors" parser-error document ended up as the page
+ * text. Fall back to the lenient HTML parser and re-serialize to XHTML so the
+ * section renders like it does in other readers.
+ */
+function hasParserError(doc: Document | null | undefined): boolean {
+  try {
+    return !!doc && doc.getElementsByTagName("parsererror").length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function repairMarkup(source: string): Document | null {
+  try {
+    const lenient = new DOMParser().parseFromString(source, "text/html");
+    if (!lenient.documentElement || !lenient.body) return null;
+    const xml = new XMLSerializer().serializeToString(lenient);
+    const strict = new DOMParser().parseFromString(xml, "application/xhtml+xml");
+    return hasParserError(strict) ? lenient : strict;
+  } catch {
+    return null;
+  }
+}
+
+function installTolerantSectionParser(book: Book): void {
+  try {
+    const archive = (book as unknown as {
+      archive?: { handleResponse?: (response: unknown, type?: string) => unknown };
+    }).archive;
+    const original = archive?.handleResponse;
+    if (!archive || typeof original !== "function") return;
+    archive.handleResponse = (response: unknown, type?: string) => {
+      const parsed = original.call(archive, response, type);
+      if ((type === "xhtml" || type === "html" || type === "htm") && typeof response === "string" && hasParserError(parsed as Document)) {
+        return repairMarkup(response) ?? parsed;
+      }
+      return parsed;
+    };
+  } catch {
+    // Patch failed — strict parsing still works for well-formed books.
+  }
+}
+
 /** Resolve to null instead of hanging — pathological NCX files exist. */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return Promise.race([
@@ -80,6 +128,7 @@ export async function openEpubBook(
 ): Promise<OpenEpubBook> {
   const ePub = await loadEpubFactory();
   const book = ePub(data);
+  installTolerantSectionParser(book);
 
   try {
     await book.ready;

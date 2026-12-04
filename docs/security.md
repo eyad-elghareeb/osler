@@ -410,7 +410,7 @@ The frontend doesn't currently ship a CSP header. For additional hardening, add 
 - **Cloudflare Pages**: Dashboard → Pages → your project → Settings → Headers → `_headers` file:
   ```
   /*
-    Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://osler-cloud.example.workers.dev https://generativelanguage.googleapis.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+    Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: https:; font-src 'self' data: blob:; frame-src 'self' blob: https:; connect-src 'self' https://osler-cloud.example.workers.dev https://generativelanguage.googleapis.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
   ```
 - **Vercel**: `vercel.json` → `headers` array
 - **Self-hosted (Caddy)**: `header / Content-Security-Policy "..."` directive
