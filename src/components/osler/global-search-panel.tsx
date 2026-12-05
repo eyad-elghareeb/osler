@@ -201,7 +201,7 @@ export function GlobalSearchPanel({
       e.preventDefault();
       keyNavRef.current = true;
       setActiveIdx((i) => Math.max(i - 1, 0));
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       const r = flat[activeIdx] ?? (recent.length > 0 && !query && !kindFilter ? recent[Math.min(activeIdx, recent.length - 1)] : undefined);
       if (r) {

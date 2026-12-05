@@ -104,6 +104,10 @@ export interface OslerRouteParams {
   resume?: boolean;
   /** Launch the locally persisted exam attempt on arrival (adds ?examLaunch=1). */
   examLaunch?: boolean;
+  /** Open a saved session read-only (?review=<sessionId>). */
+  review?: string;
+  /** Rebuild a new attempt from a saved session (?retake=<sessionId>). */
+  retake?: string;
 }
 
 export function routeFor(
@@ -130,6 +134,8 @@ export function routeFor(
       if (params?.tab) q.set("tab", params.tab);
       if (params?.resume) q.set("resume", "1");
       if (params?.examLaunch) q.set("examLaunch", "1");
+      if (params?.review) q.set("review", params.review);
+      if (params?.retake) q.set("retake", params.retake);
       // Exam focus params are only meaningful with the Exams tab; emit them
       // whenever present so blank-focus navigations still surface the tab.
       if (params?.exam || params?.attempt) {

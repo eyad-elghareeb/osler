@@ -1321,7 +1321,7 @@
  * no per-bar opt-in, and no behavior change off WCO.
  */
 .safe-pt      { padding-top:    var(--osler-top-inset, 0px); }
-.safe-pb      { padding-bottom: env(safe-area-inset-bottom, 0px); }
+.safe-pb      { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--osler-keyboard-height, 0px)); }
 .safe-pl      { padding-left:   env(safe-area-inset-left,   0px); }
 .safe-pr      { padding-right:  env(safe-area-inset-right,  0px); }
 .safe-px      { padding-left:   env(safe-area-inset-left,   0px);
@@ -1336,7 +1336,7 @@
 /* Full-height flex column with safe areas — handy for full-screen sheets. */
 .safe-screen  {
   padding-top:    var(--osler-top-inset, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--osler-keyboard-height, 0px));
   padding-left:   env(safe-area-inset-left,   0px);
   padding-right:  env(safe-area-inset-right,  0px);
 }
@@ -1367,6 +1367,7 @@
 :root {
   --osler-top-inset: env(safe-area-inset-top, 0px);
   --osler-bottom-inset: env(safe-area-inset-bottom, 0px);
+  --osler-keyboard-height: 0px;
 }
 html[data-wco="on"] { --osler-top-inset: 0px; }
 /* Reserved-area padding for WCO-aware bars (same value on and off the
@@ -3470,7 +3471,21 @@ html.osler-ar body,
    * first strong character (Arabic line → RTL, next English line → LTR),
    * independent of the UI language. The `dir` attribute on the wrapper
    * keeps the editor chrome (toolbar, slash menu, placeholder) in the UI
-   * language — only the typed content auto-detects. */
+   * language — only the typed content auto-detects. The root itself stays
+   * normal: WebKit double-renders the caret for a plaintext-bidi
+   * contenteditable root, so the plaintext run lives on the blocks below. */
+  unicode-bidi: normal;
+}
+
+.osler-milkdown-editor .milkdown .ProseMirror p,
+.osler-milkdown-editor .milkdown .ProseMirror li,
+.osler-milkdown-editor .milkdown .ProseMirror blockquote,
+.osler-milkdown-editor .milkdown .ProseMirror h1,
+.osler-milkdown-editor .milkdown .ProseMirror h2,
+.osler-milkdown-editor .milkdown .ProseMirror h3,
+.osler-milkdown-editor .milkdown .ProseMirror h4,
+.osler-milkdown-editor .milkdown .ProseMirror h5,
+.osler-milkdown-editor .milkdown .ProseMirror h6 {
   unicode-bidi: plaintext;
 }
 
@@ -4355,6 +4370,18 @@ html.osler-ar body,
   line-height: inherit;
   min-height: 0;
   padding: 0 !important; /* no block-edit handle in the read-only reader */
+  unicode-bidi: normal;
+}
+
+.osler-milkdown-article .milkdown .ProseMirror p,
+.osler-milkdown-article .milkdown .ProseMirror li,
+.osler-milkdown-article .milkdown .ProseMirror blockquote,
+.osler-milkdown-article .milkdown .ProseMirror h1,
+.osler-milkdown-article .milkdown .ProseMirror h2,
+.osler-milkdown-article .milkdown .ProseMirror h3,
+.osler-milkdown-article .milkdown .ProseMirror h4,
+.osler-milkdown-article .milkdown .ProseMirror h5,
+.osler-milkdown-article .milkdown .ProseMirror h6 {
   unicode-bidi: plaintext;
 }
 /* Read-only callouts render the parsed title; the raw [!type] marker text
