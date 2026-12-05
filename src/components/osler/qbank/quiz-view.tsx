@@ -1635,6 +1635,7 @@ export function QuizView({
       }
       // Plain Enter always submits — the standard form convention, even if the
       // configured submit binding is a modifier chord.
+      if (e.isComposing) return;
       if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey && !submitted && !isExamMode) {
         // A focused toolbar button (Flag, Notes, Prev/Next…) must keep its
         // native Enter activation — don't also submit the question.
@@ -2144,7 +2145,7 @@ export function QuizView({
                            The question scrolls itself (the wheel and a
                            finger both work) — nothing pages under the
                            pointer. */
-                        <div className="flex-1 min-h-0 w-full">
+                        <div key={session.current} className="flex-1 min-h-0 w-full">
                           {renderQuestionContent(session.current, true, "pan-y")}
                         </div>
                       )}
@@ -2370,7 +2371,7 @@ export function QuizView({
                             /* Scrolling off: one explanation on screen — the
                                next/previous buttons are the only way to
                                another question, here as everywhere else. */
-                            <div className="h-full overflow-y-auto osler-scroll p-2 pb-6" style={{ touchAction: "pan-y" }}>
+                            <div key={session.current} className="h-full overflow-y-auto osler-scroll p-2 pb-6" style={{ touchAction: "pan-y" }}>
                               {renderMobileExplanation(session.current)}
                             </div>
                           )}

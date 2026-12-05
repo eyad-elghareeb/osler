@@ -11,7 +11,8 @@ import type { McpEnv, TokenScope } from "./auth";
 import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
-import { clampInt, r2KeyTooLong, bytesToDataUri, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "../r2-keys";
+import { clampInt, r2KeyTooLong, bytesToDataUri, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape, CATEGORY_TYPE_MAP } from "../r2-keys";
+import { diffPublishedBodies, recordContentEditEvent } from "../content-edit-events";
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
@@ -863,6 +864,64 @@ async function manifestTouch(ctx: McpCtx, key: string): Promise<void> {
     await ctx.updateManifestIncremental(category, folderPath ? [folderPath] : undefined);
   } catch (e: any) {
     ctx.log.warn("incremental manifest update error", { error: e.message });
+  }
+}
+
+/**
+ * Record the same student-facing "questions changed" event a normal publish
+ * writes. MCP hotfixes used to bypass this entirely, so a student who had
+ * already answered an edited question was never told. Best-effort: a diff or
+ * manifest lookup failure must never fail the hotfix itself.
+ *
+ * `silent` mirrors the admin publish dialog's notify/ silent choice: the
+ * write and version bump still happen, only the change alert is skipped.
+ */
+async function hotfixEditEvent(
+  ctx: McpCtx,
+  key: string,
+  before: string,
+  after: string,
+  silent: boolean,
+): Promise<{ recorded: number; warning?: string }> {
+  if (silent || before === after) return { recorded: 0 };
+  const rel = key.slice("content-files/".length);
+  const category = rel.split("/")[0];
+  if (!category) return { recorded: 0 };
+  try {
+    const edits = diffPublishedBodies(before, after);
+    if (!edits?.length) return { recorded: 0 };
+    const version = await ctx.readContentVersion?.();
+    // The client compares version stamps; without one the event can never
+    // match a student's answeredVersion, so skip rather than write a dead row.
+    if (!version) return { recorded: 0, warning: "No content version stamp — change alert skipped." };
+    const folderPath = rel.includes("/") ? rel.slice(category.length + 1, rel.lastIndexOf("/")) : "";
+    let leaf: { uid?: string; title?: string } | undefined;
+    const raw = await ctx.r2Get(`content-manifests/${category}/manifest.json`);
+    if (raw) {
+      const manifest = JSON.parse(raw) as { items?: any[] };
+      const findLeaf = (nodes: any[]): { uid?: string; title?: string } | undefined => {
+        for (const node of nodes ?? []) {
+          if (node.path === folderPath && node.uid) return node;
+          const found = Array.isArray(node.items) ? findLeaf(node.items) : undefined;
+          if (found) return found;
+        }
+        return undefined;
+      };
+      leaf = findLeaf(manifest.items ?? []);
+    }
+    const packUid = leaf?.uid
+      ?? [CATEGORY_TYPE_MAP[category], ...folderPath.split("/").filter(Boolean)].filter(Boolean).join("-");
+    await recordContentEditEvent(ctx.env, {
+      packUid,
+      packTitle: leaf?.title ?? folderPath.split("/").filter(Boolean).pop() ?? category,
+      category,
+      contentVersion: version,
+      edits,
+      changedTotal: edits.length,
+    });
+    return { recorded: edits.length };
+  } catch (e: any) {
+    return { recorded: 0, warning: `Change alert skipped (${e?.message ?? String(e)}).` };
   }
 }
 
@@ -2200,6 +2259,7 @@ export const TOOLS: ToolDef[] = [
         key: str('Published R2 key under content-files/, e.g. "content-files/qbank/cardiology/questions.json"'),
         body: str("New text / JSON / markdown content"),
         expectedCurrentBody: str("Required safety guard: the SHA-1 of the file's current body. The write is refused if it changed since you read it — re-read and redo your edit. Send the literal string returned by read_content_file's bodySha1 field"),
+        silent: { type: "boolean", description: "Skip the student 'questions changed' notification. Use for minor fixes, matching the admin publish dialog's silent option." },
       },
       required: ["key", "body", "expectedCurrentBody"],
     },
@@ -2215,13 +2275,16 @@ export const TOOLS: ToolDef[] = [
       // else edited it since, applying the stale-based diff would silently
       // revert their work. The sha is required because without it this write
       // has no way to notice such a revert — refusing forces the fresh read.
-      await assertPublishFresh(ctx, key, args?.expectedCurrentBody);
+      const before = await ctx.r2Get(key);
+      await assertPublishFresh(ctx, key, args?.expectedCurrentBody, before);
 
       await ctx.r2Put(key, args.body, extContentType(key, "application/json"));
       const healed = await healPublishedOwner(ctx, key, args.body);
       await manifestTouch(ctx, key);
-      await ctx.audit("mcp_update_published_file", null, { key, size: args.body.length, ownerId: healed.ownerId, objectSynced: healed.objectSynced, via: "mcp" });
-      return { ok: true, key, size: args.body.length, objectSynced: healed.objectSynced, ownerId: healed.ownerId, ...(healed.warning ? { warning: healed.warning } : {}) };
+      const editEvent = await hotfixEditEvent(ctx, key, before ?? "", args.body, args?.silent === true);
+      await ctx.audit("mcp_update_published_file", null, { key, size: args.body.length, ownerId: healed.ownerId, objectSynced: healed.objectSynced, silent: args?.silent === true, via: "mcp" });
+      const warning = [healed.warning, editEvent.warning].filter(Boolean).join(" ");
+      return { ok: true, key, size: args.body.length, objectSynced: healed.objectSynced, ownerId: healed.ownerId, changeAlert: editEvent.recorded, ...(warning ? { warning } : {}) };
     },
   },
   {
@@ -2250,6 +2313,7 @@ export const TOOLS: ToolDef[] = [
           },
         },
         expectedCurrentBody: str("Required safety guard: the SHA-1 of the file's current body (read_content_file's bodySha1). The write is refused if it changed since you read it"),
+        silent: { type: "boolean", description: "Skip the student 'questions changed' notification. Use for minor fixes, matching the admin publish dialog's silent option." },
       },
       required: ["key", "ops", "expectedCurrentBody"],
     },
@@ -2327,7 +2391,9 @@ export const TOOLS: ToolDef[] = [
       await ctx.r2Put(key, finalBody, ct);
       const healed = await healPublishedOwner(ctx, key, finalBody);
       await manifestTouch(ctx, key);
-      await ctx.audit("mcp_patch_published_file", null, { key, ops: details.length, size: finalBody.length, ownerId: healed.ownerId, objectSynced: healed.objectSynced, via: "mcp" });
+      const editEvent = await hotfixEditEvent(ctx, key, current, finalBody, args?.silent === true);
+      await ctx.audit("mcp_patch_published_file", null, { key, ops: details.length, size: finalBody.length, ownerId: healed.ownerId, objectSynced: healed.objectSynced, silent: args?.silent === true, via: "mcp" });
+      const warning = [healed.warning, editEvent.warning].filter(Boolean).join(" ");
       return {
         ok: true,
         key,
@@ -2337,7 +2403,8 @@ export const TOOLS: ToolDef[] = [
         bodySha1: await sha1Hex(finalBody),
         objectSynced: healed.objectSynced,
         ownerId: healed.ownerId,
-        ...(healed.warning ? { warning: healed.warning } : {}),
+        changeAlert: editEvent.recorded,
+        ...(warning ? { warning } : {}),
       };
     },
   },

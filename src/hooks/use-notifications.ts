@@ -53,7 +53,11 @@ export function useNotifications() {
     window.addEventListener("focus", onFocus);
     window.addEventListener("osler-account-scope-changed", onAccountScope);
     const onSupportPoke = () => void refreshNotifications();
+    const onExamPoke = () => void refreshNotifications();
     window.addEventListener("osler-support-poke", onSupportPoke);
+    // MCP exam release/grade actions poke the realtime hub; without this the
+    // released-result notification waited for focus or the 5-minute poll.
+    window.addEventListener("osler-exam-poke", onExamPoke);
     const onVis = () => {
       if (document.visibilityState === "visible") reload();
     };
@@ -65,6 +69,7 @@ export function useNotifications() {
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("osler-account-scope-changed", onAccountScope);
       window.removeEventListener("osler-support-poke", onSupportPoke);
+      window.removeEventListener("osler-exam-poke", onExamPoke);
       document.removeEventListener("visibilitychange", onVis);
     };
   }, []);

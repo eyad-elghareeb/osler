@@ -1700,7 +1700,7 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
   // (Framer's y.set() rides its frame loop, which costs one frame of lag.)
   const applyY = (px: number) => {
     const el = contentRef.current;
-    if (el) el.style.transform = `translateY(${px}px) translateZ(0)`;
+    if (el) el.style.transform = `translateY(${px}px)`;
   };
 
   // The overlay is rendered immediately before the content in the portal.
@@ -1837,7 +1837,7 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
       // exit fade take over; we just slide the sheet out.
       if (el) {
         el.style.transition = "transform 0.22s cubic-bezier(0.32, 0.72, 0, 1)";
-        el.style.transform = `translateY(${g.height}px) translateZ(0)`;
+        el.style.transform = `translateY(${g.height}px)`;
         y.set(g.height);
       }
       let cancelled = false;
@@ -1869,7 +1869,7 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
       // nudge snaps back instantly instead of lingering.
       if (el) {
         el.style.transition = "transform 0.22s cubic-bezier(0.32, 0.72, 0, 1)";
-        el.style.transform = "translateY(0px) translateZ(0)";
+        el.style.transform = "translateY(0px)";
         y.set(0);
       }
       if (overlay) {

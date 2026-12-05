@@ -23,12 +23,14 @@ import {
 } from "@/lib/osler/motion";
 import { isBlurEffectsEnabled, applyBlurEffectsFlag } from "@/lib/osler/native";
 import { applyPerformanceTier, subscribeLowPowerMode } from "@/lib/osler/performance";
+import { useVisualViewportHeight } from "@/hooks/use-visual-viewport";
 
 const loadMotionFeatures = () =>
   import("@/lib/osler/motion-features").then((mod) => mod.default);
 
 export function AnimationsProvider({ children }: { children: React.ReactNode }) {
   const enabled = useAnimationsEnabled();
+  useVisualViewportHeight();
 
   // Apply the html data attribute on mount + whenever the flag changes.
   React.useEffect(() => {
