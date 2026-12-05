@@ -571,7 +571,7 @@ export function AiAssistant({
           e.preventDefault();
           send(input);
         }}
-        className="border-t border-border bg-card p-3 md:p-4 shrink-0 pb-[min(max(env(safe-area-inset-bottom,0px),0.75rem),2.5rem)] md:pb-[min(max(env(safe-area-inset-bottom,0px),1rem),2.5rem)]"
+        className="border-t border-border bg-card p-3 md:p-4 shrink-0 pb-[min(max(var(--osler-keyboard-height,0px),env(safe-area-inset-bottom,0px),0.75rem),calc(var(--osler-keyboard-height,0px)+2.5rem))]"
       >
         <div className="flex items-end gap-2">
           <textarea
@@ -579,6 +579,7 @@ export function AiAssistant({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
                 send(input);

@@ -25,6 +25,7 @@ import { useUwWindow, useUwWindowManager } from "./uworld-window";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useResizableSidebar, SidebarResizeHandle } from "@/hooks/use-resizable-sidebar";
 import { haptic } from "@/lib/osler/native";
+import { isTextInput } from "@/lib/osler/shortcuts";
 import { resolveContentAsset } from "@/lib/osler/richtext";
 import { usePlatform } from "@/hooks/use-platform";
 import { storage } from "@/lib/osler/storage";
@@ -357,7 +358,7 @@ export function UWorldQuizView(props: Props) {
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (modal || session.examPaused || reportOpen || win.anyOpen || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement)?.tagName ?? "")) return;
+      if (e.isComposing || isTextInput(e.target)) return;
       const k = e.key.toUpperCase();
       if (e.key === "ArrowRight") { e.preventDefault(); handleNext(); }
       else if (e.key === "ArrowLeft") { e.preventDefault(); haptic("selection"); onPrev(); }

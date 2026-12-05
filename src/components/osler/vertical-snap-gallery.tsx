@@ -905,20 +905,17 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     };
 
     const onCancel = (e: PointerEvent) => {
-      if (!tracking) return;
+      if (!tracking || e.pointerId !== startPointerId) return;
       if (captured) {
         try { container.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
         captured = false;
       }
-      tracking = false;
-      gestureActiveRef.current = false;
-      scrollMode = false;
-      scrollTarget = null;
-      movedRef.current = false;
-      // Crossings already ran locally — catch the parent up before
-      // settling so it is never left behind the on-screen page.
-      flushParent();
-      flyTo(0, PAGER_SPRING);
+      // iOS Safari fires pointercancel mid-drag when the touch starts inside
+      // a native scroller, even under touch-action:none. Treat it like a
+      // release so a real drag still settles on the right page; the old
+      // unconditional flyTo(0) threw the gesture away and left the navigator
+      // pointing at a different question than the one on screen.
+      finishGesture(e.clientY, Date.now());
     };
 
     container.addEventListener("pointerdown", onDown, { passive: true });
