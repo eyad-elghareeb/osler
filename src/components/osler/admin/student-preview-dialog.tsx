@@ -15,7 +15,7 @@
  */
 
 import * as React from "react";
-import { AlertCircle, Eye, Loader2 } from "lucide-react";
+import { AlertCircle, Loader2 } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -325,13 +325,17 @@ export function StudentPreviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (next) onOpenChange(true); else closePreview(); }}>
-      <DialogContent aria-describedby={undefined} className="flex h-[88dvh] max-w-6xl flex-col gap-0 overflow-hidden p-0">
-        <DialogHeader className="shrink-0 border-b border-border px-4 py-3">
-          <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
-            <Eye className="size-4 text-primary" />
-            <span className="min-w-0 break-words" title={title || undefined}>{title || t("admin.preview.title")}</span>
-          </DialogTitle>
-          <p className="text-xs text-muted-foreground">{t("admin.preview.hint")}</p>
+      {/* Full-screen like a real student session: QuizView brings its own
+          top bar (with the exit control wired to closePreview below), so
+          the dialog chrome — header, close X, centred window — is removed
+          entirely. Exit paths: the quiz top bar, or Escape (Radix). */}
+      <DialogContent
+        aria-describedby={undefined}
+        showCloseButton={false}
+        className="fixed inset-0 top-0 left-0 flex h-[100dvh] max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 shadow-none sm:max-w-none"
+      >
+        <DialogHeader className="sr-only">
+          <DialogTitle>{title || t("admin.preview.title")}</DialogTitle>
         </DialogHeader>
 
         {/* Positioned container: QuizView's root is absolute in preview mode,
