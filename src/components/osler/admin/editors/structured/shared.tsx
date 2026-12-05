@@ -327,6 +327,35 @@ export const FOCUS_RING_CLASS = "border-primary/60 ring-2 ring-primary/20";
  *  row (bounded), scrolls it, and then keeps correcting while the rows above
  *  it grow — their editors mount lazily, so one scroll computed too early
  *  lands the target off-screen. */
+/**
+ * Scroll `el` to the vertical centre of its nearest scrollable ancestor.
+ *
+ * `scrollIntoView({ block: "center" })` is unreliable on iOS Safari for rows
+ * inside nested overflow containers (it scrolls the wrong scroller, or none,
+ * and smooth behaviour is frequently dropped). Computing the target from the
+ * container's own rect + scrollTop lands deterministically on every engine.
+ */
+export function scrollRowIntoView(el: HTMLElement, smooth: boolean): void {
+  let list: HTMLElement | null = el.parentElement;
+  while (list && list !== document.body) {
+    const overflowY = window.getComputedStyle(list).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") break;
+    list = list.parentElement;
+  }
+  if (!list || list === document.body) {
+    el.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
+    return;
+  }
+  const elRect = el.getBoundingClientRect();
+  const listRect = list.getBoundingClientRect();
+  const maxTop = Math.max(0, list.scrollHeight - list.clientHeight);
+  const top = Math.min(
+    maxTop,
+    Math.max(0, list.scrollTop + (elRect.top - listRect.top) - (list.clientHeight - elRect.height) / 2),
+  );
+  list.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+}
+
 export function useFocusScroll(focusId?: string | null) {
   React.useEffect(() => {
     if (!focusId) return;
@@ -348,7 +377,7 @@ export function useFocusScroll(focusId?: string | null) {
     let settleTimer: number | null = null;
     let observer: ResizeObserver | null = null;
     const scrollTo = (el: HTMLElement, smooth: boolean) => {
-      el.scrollIntoView({ block: "center", behavior: smooth && !reduced ? "smooth" : "auto" });
+      scrollRowIntoView(el, smooth && !reduced);
     };
     // Keep the target in view while the rows ABOVE it settle: their editors
     // mount lazily and grow, which shifts the target down the list.

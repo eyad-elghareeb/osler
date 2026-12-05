@@ -1,10 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { ChevronRight, ListChecks, Folder, Grid3x3, Search, ArrowLeft, History } from "lucide-react";
+import { ChevronRight, ListChecks, Folder, Grid3x3, Search, ArrowLeft } from "lucide-react";
 import { ENGINE_META, nodeUrls, collectLeafUids } from "@/lib/osler/content";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
-import { storage, sessions } from "@/lib/osler/storage";
+import { storage } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import { ContentCacheButton } from "@/components/osler/content-cache-button";
 import { haptic } from "@/lib/osler/native";
@@ -12,8 +12,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { NavigationStack } from "@/components/osler/navigation-stack";
 import { EmptyState, ComingSoonState, SkeletonCard, MetricBar } from "@/components/osler/ui-primitives";
 import { PackEntry, ENGINE_ICONS, countQuestions, setLastFolderUid } from "./shared";
-import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
-import { Button } from "@/components/ui/button";
+import { routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs } from "@/lib/osler/deep-link";
 
 
@@ -97,19 +96,10 @@ export const PackCard = React.memo(function PackCard({
   onOpenPack?: (item: ContentTreeNode) => void;
 }) {
   const { t, rtl } = useI18n();
-  const { navigate } = useOslerRouter();
   const meta = ENGINE_META[node.type as EngineType];
   const Icon = ENGINE_ICONS[node.type as EngineType] ?? ListChecks;
   const count = content ? countQuestions(content) : node.questionCount ?? 0;
   const packProgress = storage.packProgress(node.uid);
-  // A finished session for this pack can be replayed read-only from here.
-  // Use the same ?review= deep link the Tracker and Session History use so
-  // answer remapping, image paths and displaced-session archiving all stay
-  // in one code path.
-  const reviewSession = React.useMemo(
-    () => sessions.list().find((s) => s.packUid === node.uid && s.completedAt) ?? null,
-    [node.uid],
-  );
   const isAr = (content?.meta.lang ?? node.lang) === "ar";
 
   const packUrls = React.useMemo(() => nodeUrls(node), [node]);
@@ -196,24 +186,6 @@ export const PackCard = React.memo(function PackCard({
           </div>
         ) : (
           <span className="text-xs text-muted-foreground/50">{t("qbank.home.start")}</span>
-        )}
-        {reviewSession && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="iconSm"
-            className="shrink-0"
-            aria-label={t("qbank.review.title")}
-            title={t("qbank.review.title")}
-            onClick={(e) => {
-              e.stopPropagation();
-              haptic("selection");
-              navigate("qbank", { review: reviewSession.id });
-            }}
-            onKeyDown={(e) => e.stopPropagation()}
-          >
-            <History className="size-4" />
-          </Button>
         )}
         <ChevronRight className={cn("size-4 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0", rtl && "rtl-flip-x")} />
       </div>
