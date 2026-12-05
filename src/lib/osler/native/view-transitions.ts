@@ -29,6 +29,13 @@ import { isAnimationsEnabled } from "@/lib/osler/motion";
 export type ViewTransitionDirection = "forward" | "backward" | "none" | "tab";
 
 const VT_DIR_ATTR = "data-vt-direction";
+/**
+ * Scoped-names gate: globals.css only assigns `view-transition-name` while
+ * this attribute is present, so the shell wrappers are not permanently
+ * composited (a permanent named layer around every input makes iPadOS
+ * float the keyboard instead of docking it).
+ */
+const VT_ACTIVE_ATTR = "data-vt-active";
 
 /**
  * Firefox exposes `document.startViewTransition`, but its snapshot
@@ -166,6 +173,7 @@ export function withViewTransition<T>(
     }
 
     vtInFlight = true;
+    root.setAttribute(VT_ACTIVE_ATTR, "");
     const transition = (document as any).startViewTransition(async () => {
       await cb();
     });
@@ -186,15 +194,19 @@ export function withViewTransition<T>(
           .finally(() => {
             vtInFlight = false;
             root.removeAttribute(VT_DIR_ATTR);
+            root.removeAttribute(VT_ACTIVE_ATTR);
           });
       } else {
         vtInFlight = false;
+        root.removeAttribute(VT_ACTIVE_ATTR);
       }
     } else {
       vtInFlight = false;
+      root.removeAttribute(VT_ACTIVE_ATTR);
     }
   } catch {
     vtInFlight = false;
+    try { document.documentElement.removeAttribute(VT_ACTIVE_ATTR); } catch { /* ignore */ }
     // Any failure — just run the callback directly.
     void Promise.resolve(cb());
   }
