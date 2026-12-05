@@ -1878,7 +1878,13 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
       }
       scrim.set(1);
       const clearTransition = () => {
-        if (el) el.style.transition = "";
+        if (el) {
+          el.style.transition = "";
+          // At rest, drop the identity transform entirely — a lingering
+          // translateY(0px) keeps the sheet composited (floating iPad
+          // keyboard inside editors).
+          if (y.get() === 0) el.style.transform = "";
+        }
         if (overlay) overlay.style.transition = "";
       };
       if (el) el.addEventListener("transitionend", clearTransition, { once: true });
@@ -1892,9 +1898,10 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
       <MotionSheetContent
         ref={contentRef}
         data-slot="sheet-content"
-        // Promote to its own compositor layer — dragging a fixed surface over
-        // a complex page repaints every frame otherwise (mobile jank).
-        style={{ y, willChange: "transform" }}
+        // No permanent will-change: a permanently promoted layer around an
+        // editor makes iPadOS float the keyboard instead of docking it.
+        // Motion promotes the layer while the drag/spring actually runs.
+        style={{ y }}
         className={cn(SWIPEABLE_SHEET_CLASSES, className)}
         {...props}
       >
