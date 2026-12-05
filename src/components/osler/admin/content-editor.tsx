@@ -126,6 +126,7 @@ import {
 // Small shell (the heavy epubjs reader inside is dynamically imported), so a
 // static import keeps prop types exact without growing the initial bundle.
 import { ArtifactEditor, type ArtifactKind } from "@/components/osler/admin/editors/structured/artifact-editor";
+import { scrollRowIntoView } from "@/components/osler/admin/editors/structured/shared";
 import dynamic from "next/dynamic";
 const ConvertDialog = dynamic(
   () => import("@/components/osler/admin/content-studio/convert-dialog").then((m) => ({ default: m.ConvertDialog })),
@@ -418,7 +419,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     if (!root || typeof document === "undefined") return;
     const safeId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(qid) : qid.replace(/["\\]/g, "\\$&");
     const el = root.querySelector(`[data-focus-id="${safeId}"]`);
-    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (el instanceof HTMLElement) scrollRowIntoView(el, true);
   }
 
   /** Route both the breadcrumb and the analytics Fix action through the focused

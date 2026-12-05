@@ -73,7 +73,7 @@ function SheetContent({
             // iOS-style bottom sheet: generous top radius so the sheet reads
             // as a card floating over the dimmed page; overflow-hidden keeps
             // children inside the curve.
-            "data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom inset-x-0 bottom-0 h-auto rounded-t-2xl border-t overflow-hidden",
+            "data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom inset-x-0 bottom-0 h-auto overflow-hidden rounded-t-2xl border-t safe-pb",
           className
         )}
         {...props}
