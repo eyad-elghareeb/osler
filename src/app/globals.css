@@ -1433,6 +1433,10 @@ html[data-wco="on"] .osler-wco-bar :is(
      * WebKit-proprietary fill-available still measures the real window.
      * Non-WebKit engines drop the unknown declaration and keep 100vh. */
     height: -webkit-fill-available;
+    /* Engines with dvh + interactive-widget=resizes-content (Safari 26+)
+     * shrink with the docked keyboard; pinning to the large viewport made
+     * the shell unable to resize, which biases iPadOS toward floating. */
+    height: 100dvh;
   }
 }
 /* ── iOS 27 standalone-PWA top blur workaround ───────────────────────────
@@ -2033,17 +2037,22 @@ html[dir="rtl"] .osler-anim-slide-end { animation-name: osler-slide-in-end-rtl; 
   animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-/* Isolate persistent shell chrome (header & tab bar) so they stay stationary while content slides */
-.osler-vt-header {
+/* Isolate persistent shell chrome (header & tab bar) so they stay stationary
+ * while content slides. Names are scoped to an in-flight transition only:
+ * a permanent view-transition-name keeps the wrapper composited at all
+ * times, which makes iPadOS float the keyboard around every input inside
+ * it instead of docking the full-width keyboard. `withViewTransition`
+ * sets `data-vt-active` before capture and removes it on finish. */
+html[data-vt-active] .osler-vt-header {
   view-transition-name: app-header;
 }
-.osler-vt-tabbar {
+html[data-vt-active] .osler-vt-tabbar {
   view-transition-name: app-tabbar;
 }
-.osler-vt-mobile-topbar {
+html[data-vt-active] .osler-vt-mobile-topbar {
   view-transition-name: app-mobile-topbar;
 }
-.osler-vt-content {
+html[data-vt-active] .osler-vt-content {
   view-transition-name: app-content;
 }
 
