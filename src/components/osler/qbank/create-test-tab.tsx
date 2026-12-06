@@ -397,6 +397,32 @@ export function CreateTestTab({
     [entryByUid, onLoadPack, selectedSourceUids],
   );
 
+  // Folder-scoped bulk selection, mirroring the admin export picker. The
+  // browser resolves the currently visible folder's descendant uids; content
+  // is loaded once per new uid and the ordered selection is updated in one
+  // pass so a folder tap can never add the same pack twice.
+  const toggleAllSources = React.useCallback(
+    async (uids: string[], select: boolean) => {
+      if (!select) {
+        setSelectedSourceUids((prev) => prev.filter((uid) => !uids.includes(uid)));
+        setSelectedChapterIds([]);
+        return;
+      }
+      const loaded: string[] = [];
+      for (const uid of uids) {
+        if (selectedSourceUids.includes(uid)) continue;
+        const entry = entryByUid.get(uid);
+        if (!entry) continue;
+        if (!entry.content && !await onLoadPack(entry.node)) continue;
+        loaded.push(uid);
+      }
+      if (loaded.length === 0) return;
+      setSelectedSourceUids((prev) => [...prev, ...loaded.filter((uid) => !prev.includes(uid))]);
+      setSelectedChapterIds([]);
+    },
+    [entryByUid, onLoadPack, selectedSourceUids],
+  );
+
   // Build & start a custom session.
   const handleCreateTest = () => {
     if (!onStartCustomSession) {
@@ -541,6 +567,7 @@ export function CreateTestTab({
               tree={filteredTree}
               selected={selectedSourceUids}
               onToggle={toggleSource}
+              onToggleAll={toggleAllSources}
               leafTypes={QBANK_LEAF_TYPES}
               questionCount={(node) => {
                 const entry = entryByUid.get(node.uid);
@@ -553,6 +580,8 @@ export function CreateTestTab({
                 empty: t("qbank.home.noItems"),
                 folderCount: (n) => t("qbank.home.packsCount", { n }),
                 questionCount: (n) => t("qbank.home.questions", { n }),
+                selectAll: t("qbank.home.selectAll"),
+                clearAll: t("qbank.create.clearSelection"),
               }}
             />
 
