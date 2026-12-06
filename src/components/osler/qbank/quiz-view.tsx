@@ -2303,11 +2303,14 @@ export function QuizView({
                           >
                             <Button
                               variant="ghost"
-                              size="iconSm"
+                              size="icon"
                               className="pointer-events-auto"
                               aria-label={t("qbank.session.proximityExpand")}
                               title={t("qbank.session.proximityExpand")}
-                              onMouseDown={(e) => { e.preventDefault(); proximity.toggle(); }}
+                              // onMouseDown alone left touch, Pencil and
+                              // keyboard activation without a working handle.
+                              // The Button's native click covers all three.
+                              onClick={() => { haptic("selection"); proximity.toggle(); }}
                             >
                               <PanelRightOpen className={cn("size-4", contentRtl && "-scale-x-100")} />
                             </Button>

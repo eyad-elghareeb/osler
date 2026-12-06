@@ -75,7 +75,7 @@ export function ContentSearchModal({
       setQuery("");
       setSelectedCategory(initialCategory || "all");
       setHighlightedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 50);
+      setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 50);
     }
   }, [open, initialCategory]);
 

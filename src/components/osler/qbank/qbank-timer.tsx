@@ -60,7 +60,7 @@ export function QBankTimer({ session, onExpire }: { session: SessionData; onExpi
       role="timer"
       aria-label={`${label}: ${formatTime(display)}`}
       className={cn(
-        "flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-sm font-mono tabular-nums",
+        "flex h-9 items-center gap-1.5 px-2.5 rounded-lg text-sm font-mono tabular-nums",
         danger ? "bg-destructive text-destructive-foreground" : "bg-primary-foreground/15",
         paused && "opacity-60",
       )}

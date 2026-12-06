@@ -16,7 +16,6 @@
  */
 
 import * as React from "react";
-import { isIosStandalonePwa } from "@/lib/osler/native";
 
 const INTERACTIVE =
   'button, a[href], [role="button"], [role="tab"], input:not([type="hidden"]), select, textarea, label, summary, [tabindex]:not([tabindex="-1"])';
@@ -36,9 +35,10 @@ interface PendingTap {
 
 export function PenTapProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
-    // iPad-only: reuse the same Apple-device, Home-Screen-PWA detection the
-    // iOS blur fix uses. No listeners are installed anywhere else.
-    if (!isIosStandalonePwa()) return;
+    // Installed everywhere, but gated per event by `pointerType === "pen"`.
+    // Mouse, touch and keyboard never reach the fallback; a native click
+    // within the window cancels it. Previous PWA-only gating left Safari tabs
+    // and other installed contexts without Pencil tap support.
     let pending: PendingTap | null = null;
     // Keep every tap in the window reachable: the native `click` arrives
     // AFTER pointerup, so mutating only `pending` would miss it.
