@@ -103,7 +103,9 @@ export function HighlighterToolbar({
 
   /* ── Trigger button styling ─────────────────────────────────────────── */
   const triggerClass = cn(
-    "relative size-7 rounded-lg flex items-center justify-center transition-colors shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+    "relative rounded-lg flex items-center justify-center transition-colors shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+    // Uniform with the session bar's other 36px icon controls.
+    header ? "size-9" : "size-7",
     active
       ? header
         ? "bg-primary-foreground/30 text-primary-foreground ring-1 ring-inset ring-primary-foreground/40"

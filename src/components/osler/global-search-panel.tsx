@@ -145,7 +145,10 @@ export function GlobalSearchPanel({
 
   // Autofocus on mount (popover mounts fresh every time it opens).
   React.useEffect(() => {
-    if (autoFocus) inputRef.current?.focus();
+    // preventScroll keeps WebKit from scrolling the LAYOUT viewport when the
+    // keyboard opens — it scrolls the wrong viewport on iOS/PWA (skill:
+    // ios-keyboard-viewport).
+    if (autoFocus) inputRef.current?.focus({ preventScroll: true });
   }, [autoFocus]);
 
   const results = React.useMemo(() => {

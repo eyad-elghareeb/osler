@@ -1881,7 +1881,7 @@ function OsceStudioInner({
         setError(err instanceof Error ? err.message : t("osce.error.getResponse"));
       } finally {
         setSending(false);
-        if (inputRef.current) inputRef.current.focus();
+        if (inputRef.current) inputRef.current.focus({ preventScroll: true });
       }
     }
 
@@ -1934,7 +1934,7 @@ function OsceStudioInner({
 
     function insertPrompt(text: string) {
       setInputText(text);
-      if (inputRef.current) inputRef.current.focus();
+      if (inputRef.current) inputRef.current.focus({ preventScroll: true });
     }
 
     return (
