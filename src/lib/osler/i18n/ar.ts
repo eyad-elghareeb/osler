@@ -1149,6 +1149,7 @@ export const ar = {
 
     /* ── Create Test additions ───────────────────────────────────────── */
     "qbank.create.sources": "حزم المصدر",
+    "qbank.create.clearSelection": "إلغاء التحديد",
     "qbank.create.sourceHint": "اختر حزمة أو أكثر من أي مجلد. يمكن دمج حزم الاختيار والبنوك والمقالي والمختلط بحرية.",
     "qbank.create.onlyMode": "تصفية حسب التقدّم",
     "qbank.create.onlyModeHint": "تُجمع الفئات المحددة معًا، فتظهر الأسئلة المطابقة لأيٍّ من المرشحات المحددة.",

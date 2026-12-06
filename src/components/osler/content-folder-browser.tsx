@@ -32,7 +32,7 @@ import { ArrowLeft, ChevronRight, Folder, ListChecks, type LucideIcon } from "lu
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { haptic } from "@/lib/osler/native";
-import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
+import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { cn } from "@/lib/utils";
 import { ENGINE_META } from "@/lib/osler/content";
 import type { ContentTreeNode, EngineType } from "@/lib/osler/types";
@@ -119,9 +119,10 @@ export function ContentFolderBrowser({
   className,
 }: ContentFolderBrowserProps) {
   const reduceMotion = useReducedMotion() ?? false;
-  // Shared tokens, not a local recipe: push is the critically-damped spring
-  // the app already uses for calm folder drilling; reduced motion cross-fades.
-  const transition = reduceMotion ? MOTION_TRANSITION.fast : MOTION_SPRING.push;
+  // Folder swaps are simple fades/lifts, not navigation push springs — use
+  // the app's shared quick transition and a 4px lift (motion-primitives'
+  // listItemEnter vocabulary). Reduced motion cross-fades in place.
+  const transition = reduceMotion ? MOTION_TRANSITION.fast : MOTION_TRANSITION.quick;
   const offset = reduceMotion ? 0 : 4;
 
   /** The folders currently open, outermost first. */
@@ -237,12 +238,18 @@ export function ContentFolderBrowser({
           </Motion.div>
         )}
       </AnimatePresence>
+      {/* mode="wait" keeps the outgoing and incoming views from both
+          occupying the scroll container at once (a brief double-height
+          flicker). The views have no exit animation before this wrapper —
+          drilling in/out was a hard cut. */}
+      <AnimatePresence mode="wait" initial={false}>
       {current ? (
         /* Subfolder view — the children of the folder that is open. */
         <Motion.div
           key={`folder-${stack.map((f) => f.uid).join("/")}`}
           initial={{ opacity: 0, y: offset }}
           animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -offset }}
           transition={transition}
           className="p-3"
         >
@@ -257,7 +264,7 @@ export function ContentFolderBrowser({
           <div className="grid grid-cols-1 gap-2">
             {children.map((child) => (
               <BrowserRow
-                key={child.uid}
+                key={`${child.uid}-${child.path ?? ""}`}
                 node={child}
                 isFolder={child.items.length > 0}
                 checked={selectedSet.has(child.uid)}
@@ -281,6 +288,7 @@ export function ContentFolderBrowser({
           key="source-root"
           initial={{ opacity: 0, y: offset }}
           animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -offset }}
           transition={transition}
           className="p-3 grid grid-cols-1 gap-2"
         >
@@ -289,7 +297,7 @@ export function ContentFolderBrowser({
           ) : (
             children.map((node) => (
               <BrowserRow
-                key={node.uid}
+                key={`${node.uid}-${node.path ?? ""}`}
                 node={node}
                 isFolder={node.items.length > 0}
                 checked={selectedSet.has(node.uid)}
@@ -308,6 +316,7 @@ export function ContentFolderBrowser({
           )}
         </Motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -386,7 +395,10 @@ function BrowserRow({
       aria-disabled={!selectable || disabled}
       onClick={() => !disabled && selectable && onToggle(node.uid)}
       onKeyDown={(e) => {
-        if (!selectable || disabled) return;
+        // The Radix Checkbox owns Space/Enter when it has focus. Without this
+        // guard, keyboard activation bubbles here and toggles the same pack
+        // twice (onCheckedChange + this handler).
+        if (!selectable || disabled || e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onToggle(node.uid);
