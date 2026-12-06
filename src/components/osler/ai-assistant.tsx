@@ -210,7 +210,7 @@ export function AiAssistant({
         },
       ]);
       setError(null);
-      setTimeout(() => inputRef.current?.focus(), 150);
+      setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 150);
     }
   }, [open, questionContext?.stem]);
 
