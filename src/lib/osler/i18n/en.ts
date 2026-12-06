@@ -1148,6 +1148,7 @@ export const en = {
 
     /* ── Create Test additions ───────────────────────────────────────── */
     "qbank.create.sources": "Source packs",
+    "qbank.create.clearSelection": "Clear selection",
     "qbank.create.sourceHint": "Pick one or more packs from any folder. Quiz, bank, written, and mixed packs can be freely combined.",
     "qbank.create.onlyMode": "Filter by progress",
     "qbank.create.onlyModeHint": "Selected categories are combined: questions matching any selected filter are included.",

@@ -332,7 +332,7 @@ export function StudentPreviewDialog({
       <DialogContent
         aria-describedby={undefined}
         showCloseButton={false}
-        className="fixed inset-0 top-0 left-0 flex h-[100dvh] max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 shadow-none sm:max-w-none"
+        className="fixed inset-0 top-0 left-0 flex h-[var(--vv-height,100dvh)] max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 shadow-none sm:max-w-none"
       >
         <DialogHeader className="sr-only">
           <DialogTitle>{title || t("admin.preview.title")}</DialogTitle>

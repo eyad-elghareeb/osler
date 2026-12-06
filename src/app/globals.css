@@ -1368,6 +1368,13 @@
   --osler-top-inset: env(safe-area-inset-top, 0px);
   --osler-bottom-inset: env(safe-area-inset-bottom, 0px);
   --osler-keyboard-height: 0px;
+  /* Visual-viewport mirror (ios-keyboard-viewport). Defaults keep every
+     consumer safe before the layout effect first runs. */
+  --vv-height: 100vh;
+  --vv-top: 0px;
+  --vv-bottom: 0px;
+  --vv-layout-height: 100vh;
+  --keyboard-open: 0;
 }
 html[data-wco="on"] { --osler-top-inset: 0px; }
 /* Reserved-area padding for WCO-aware bars (same value on and off the

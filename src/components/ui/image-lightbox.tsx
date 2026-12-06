@@ -231,7 +231,7 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
       <div
         className="absolute flex items-center gap-1.5 z-10"
         style={{
-          bottom: "max(env(safe-area-inset-bottom, 0px), 1rem)",
+          bottom: "max(env(safe-area-inset-bottom, 0px), var(--osler-keyboard-height, 0px), 1rem)",
           left: "50%",
           transform: "translateX(-50%)",
         }}
@@ -262,12 +262,19 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
       <img
         src={src}
         alt={alt}
-        className="max-w-[95vw] max-h-[95dvh] object-contain transition-transform duration-75"
+        className="max-w-[95vw] object-contain transition-transform duration-75"
         style={{
+          // Track the visible rectangle, not the layout viewport: iOS Safari
+          // does not implement interactive-widget=resizes-content (WebKit
+          // 259770) and dvh stays tall behind the keyboard.
+          maxHeight: "min(95vw, calc(var(--vv-height, 100dvh) * 0.95))",
           transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
           transformOrigin: "center center",
           cursor: scale > 1 ? (dragging ? "grabbing" : "grab") : "zoom-in",
           touchAction: "none",
+          // Stop the iOS long-press save/share sheet — long-press here is
+          // reserved for the pinch/pan gesture.
+          WebkitTouchCallout: "none",
         }}
         onClick={(e) => {
           e.stopPropagation();
