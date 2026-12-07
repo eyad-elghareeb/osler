@@ -1950,7 +1950,7 @@ Update a user's role or display name.
 | --- | --- | --- | --- |
 | `role` | string | no | One of `student`, `content_admin`, `admin`. Invalid values are silently ignored (the existing role is kept). |
 | `displayName` | string | no | Trimmed and truncated to 80 chars; empty string after trimming falls back to the existing value |
-| `cohortId` | string or null | no | Trimmed cohort identifier (1–80 characters), or `null` to remove the user from a cohort |
+| `cohortId` | string or null | no | Trimmed cohort identifier (1–80 characters). `null` assigns the shared `default` cohort. |
 
 **Cannot demote self**: if the acting admin tries to set their own role to anything other than `admin`, the response is `400`. This prevents accidental self-lockout — ask another admin to demote you.
 
@@ -1985,7 +1985,7 @@ An audit log entry of action `change_role` is written with the old and new role,
 
 ### Exam cohort access
 
-Scheduled exams are assigned with the `cohortId` field on `POST /v1/admin/exams` and `PATCH /v1/admin/exams/:id`. A student's cohort is set by an administrator using `PATCH /v1/admin/users/:id` with the same `cohortId`; send `null` to unassign the user. `GET /v1/exams`, exam starts, attempt saves, submissions, and results are restricted to exams whose cohort matches the signed-in user's cohort. Exams and users with no cohort are not visible to students. The core database migration `0019_user_cohort_id.sql` and exams database migration `0003_exam_cohort_id.sql` add the fields.
+Scheduled exams are assigned with the `cohortId` field on `POST /v1/admin/exams` and `PATCH /v1/admin/exams/:id`. The operator flow is: choose a stable cohort ID (for example `cardiology-2027`), call `PATCH /v1/admin/users/:id` with `{"cohortId":"cardiology-2027"}` for each student, then create or update each exam with the same `cohortId`. These REST endpoints are sufficient for current cohort management; no admin UI is required. Sending `null` assigns the shared `default` cohort. Core migration `0021_default_cohort_backfill.sql` and exams migration `0004_default_cohort_backfill.sql` backfill legacy NULL/blank values to `default`. The Worker also treats NULL/blank values written by an older Worker during rollout as `default`. `GET /v1/exams`, exam starts, attempt saves, submissions, and results remain available to an existing unassigned student for default-cohort exams. Named cohorts remain isolated from `default` and from other named cohorts. The fields are added by core migration `0019_user_cohort_id.sql` and exams migration `0003_exam_cohort_id.sql`.
 
 > **Note on existing sessions**: the user's currently-issued session tokens still carry their old role in the JWT payload. Role changes take effect on the next `requireUser` call because the role is looked up from the `users` table at validation time, not from the token. So role changes are effective immediately for authorization, but the `role` field in `/v1/auth/me` responses reflects the current DB state.
 

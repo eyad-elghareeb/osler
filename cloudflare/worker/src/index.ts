@@ -2255,7 +2255,7 @@ async function googleUser(env: Env, claims: any): Promise<UserRow | null> {
     try {
       // Google proved ownership of this address — stamp it verified so a
       // later password login isn't gated by the anti-spam check.
-      await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)")
+      await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, email_verified_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'default')")
         .bind(userId, await availableGoogleUsername(env, claims.email), claims.email.toLowerCase(), String(claims.name || claims.email.split("@")[0]).slice(0, 80), generatedPassword.hash, generatedPassword.salt, syncShardForUserId(userId), now(), now(), now()).run();
     } catch {
       // Lost the race: a concurrent Google callback just created the
@@ -7397,9 +7397,9 @@ function parseAuditDetail(raw: unknown): unknown {
         if (targetId === session.user.id && body.role && body.role !== "admin") return json({ error: "You cannot demote yourself" }, 400, origin, log);
         const newRole = body.role && validRoles.has(body.role) ? body.role : user.role;
         const newName = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 80) || user.display_name : user.display_name;
-        let cohortId = user.cohort_id ?? null;
+        let cohortId = user.cohort_id?.trim() || "default";
         if (body.cohortId !== undefined) {
-          if (body.cohortId === null) cohortId = null;
+          if (body.cohortId === null) cohortId = "default";
           else if (typeof body.cohortId === "string" && body.cohortId.trim().length > 0 && body.cohortId.trim().length <= 80) cohortId = body.cohortId.trim();
           else return json({ error: "cohortId must be null or contain 1–80 characters" }, 400, origin, log);
         }
@@ -7413,11 +7413,10 @@ function parseAuditDetail(raw: unknown): unknown {
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
         if (!user) return json({ error: "User not found" }, 404, origin, log);
         let deletedExamAttempts = 0;
-        if (env.EXAMS_DB) {
-          await ensureExamSchema(env);
-          const deleted = await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(targetId).run();
-          deletedExamAttempts = Number(deleted.meta?.changes ?? 0);
-        }
+        if (!env.EXAMS_DB) return json({ error: "Account deletion is unavailable because the exams database is not configured", code: "exams_not_configured" }, 503, origin, log);
+        await ensureExamSchema(env);
+        const deleted = await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(targetId).run();
+        deletedExamAttempts = Number(deleted.meta?.changes ?? 0);
         await env.DB.batch([
           // No PRAGMA here: D1 already enforces declared foreign keys, and a
           // PRAGMA inside a batch is transaction-local, so it was a no-op.
@@ -10265,7 +10264,7 @@ export default {
         if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         const userId = id(); const password = await passwordHash(body.password);
         try {
-          await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now()).run();
+          await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'default')").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now()).run();
         } catch { return json({ error: "That username or email is already in use" }, 409, origin, log); }
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<any>();
         // Email signups verify before their first session: the account is
@@ -11153,10 +11152,9 @@ export default {
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         if (body.confirm !== "DELETE") return json({ error: "Type DELETE to confirm account deletion" }, 400, origin, log);
         if (Number(session.user.has_password ?? 1) === 1 && !await passwordMatches(String(body.password || ""), session.user.password_salt, session.user.password_hash)) return json({ error: "Current password is incorrect" }, 401, origin, log);
-        if (env.EXAMS_DB) {
-          await ensureExamSchema(env);
-          await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(session.user.id).run();
-        }
+        if (!env.EXAMS_DB) return json({ error: "Account deletion is unavailable because the exams database is not configured", code: "exams_not_configured" }, 503, origin, log);
+        await ensureExamSchema(env);
+        await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(session.user.id).run();
         await env.DB.batch([
           // No PRAGMA: see the admin delete path above.
           env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(session.user.id),

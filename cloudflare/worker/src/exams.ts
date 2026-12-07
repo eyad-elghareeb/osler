@@ -910,12 +910,14 @@ function examPublic(row: any, my: { attempts: number; active: any | null; best: 
   };
 }
 
-function hasExamCohortAccess(exam: any, user: { cohort_id?: string | null }): boolean {
-  return typeof user.cohort_id === "string" && user.cohort_id.length > 0 && exam.cohort_id === user.cohort_id;
+export function hasExamCohortAccess(exam: { cohort_id?: string | null }, user: { cohort_id?: string | null }): boolean {
+  const userCohort = user.cohort_id?.trim() || "default";
+  const examCohort = exam.cohort_id?.trim() || "default";
+  return examCohort === userCohort;
 }
 
-function parseCohortId(value: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
-  if (value === null || value === undefined) return { ok: true, value: null };
+function parseCohortId(value: unknown): { ok: true; value: string } | { ok: false; error: string } {
+  if (value === null || value === undefined) return { ok: true, value: "default" };
   if (typeof value !== "string") return { ok: false, error: "cohortId must be a string or null" };
   const cohortId = value.trim();
   if (!cohortId || cohortId.length > 80) return { ok: false, error: "cohortId must contain 1–80 characters" };
@@ -1385,8 +1387,8 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
    *  exams remain listed so released results stay reviewable. */
   if (request.method === "GET" && path === "/v1/exams") {
     const rows = await examDb(env).prepare(
-      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE e.status IN ('active','closed') AND e.cohort_id = ? ORDER BY e.created_at DESC LIMIT 200"
-    ).bind(session.user.cohort_id ?? "").all<any>();
+      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE e.status IN ('active','closed') AND COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ? ORDER BY e.created_at DESC LIMIT 200"
+    ).bind(session.user.cohort_id?.trim() || "default").all<any>();
     const exams = rows.results ?? [];
     let mine: any[] = [];
     if (exams.length > 0) {
@@ -1436,9 +1438,9 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const rows = await examDb(env).prepare(
       `SELECT a.*, e.title AS exam_title, e.passing_percent AS exam_passing, e.released_at AS exam_released, e.show_answers AS exam_show_answers
        FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
-       WHERE a.user_id = ? AND a.status != 'abandoned' AND e.status != 'draft' AND e.status != 'converted' AND e.cohort_id = ?
+       WHERE a.user_id = ? AND a.status != 'abandoned' AND e.status != 'draft' AND e.status != 'converted' AND COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ?
        ORDER BY COALESCE(a.submitted_at, a.started_at) DESC LIMIT 200`
-    ).bind(session.user.id, session.user.cohort_id ?? "").all<any>();
+    ).bind(session.user.id, session.user.cohort_id?.trim() || "default").all<any>();
     const results = (rows.results ?? []).map((r) => ({
       attemptId: r.id,
       examId: r.exam_id,
@@ -1559,8 +1561,8 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const saved = await examDb(env).prepare(
       `UPDATE exam_attempts SET answers = ?, answers_compressed = ?
        WHERE id = ? AND user_id = ? AND exam_id = ? AND status = 'in_progress' AND deadline_at + ? >= ?
-         AND EXISTS (SELECT 1 FROM exams e WHERE e.id = exam_attempts.exam_id AND e.cohort_id = ?)`
-    ).bind(blob.data, blob.compressed, progressMatch[2], session.user.id, progressMatch[1], SUBMIT_GRACE_MS, ctx.now(), session.user.cohort_id ?? "").run<any>();
+         AND EXISTS (SELECT 1 FROM exams e WHERE e.id = exam_attempts.exam_id AND COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ?)`
+    ).bind(blob.data, blob.compressed, progressMatch[2], session.user.id, progressMatch[1], SUBMIT_GRACE_MS, ctx.now(), session.user.cohort_id?.trim() || "default").run<any>();
     if (Number((saved as any)?.meta?.changes ?? 0) === 1) {
       return json({ ok: true, savedAt: ctx.now() }, 200, origin, log);
     }
@@ -2806,7 +2808,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     // folderId moves are independent of the schedule config: a bare
     // re-filing PATCH must not re-dirty the exam's config columns.
     const onlyFolder = body.folderId !== undefined && Object.keys(body).every((k) => k === "folderId");
-    const cohort = body.cohortId === undefined ? { ok: true as const, value: exam.cohort_id ?? null } : parseCohortId(body.cohortId);
+    const cohort = body.cohortId === undefined ? { ok: true as const, value: exam.cohort_id?.trim() || "default" } : parseCohortId(body.cohortId);
     if (!cohort.ok) return json({ error: cohort.error }, 400, origin, log);
     let folderId: string | null = null;
     if (body.folderId !== undefined) {

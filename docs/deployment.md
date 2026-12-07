@@ -175,9 +175,44 @@ npx wrangler secret put TURNSTILE_SECRET_KEY
 ### Step 3: Apply D1 migrations
 
 ```bash
-npm run db:migrate
+npm run db:migrate --prefix cloudflare/worker
 # → Applies the consolidated schema (cloudflare/worker/migrations/0001_schema.sql)
+npm run db:migrate:exams --prefix cloudflare/worker
+# → Applies migrations-exams/ to the separate osler-exams D1
 ```
+
+#### Cohort and refresh-token rollout order
+
+The core and exams databases migrate independently. Before deploying a Worker
+that reads cohort fields or refresh-token idle timestamps, apply migrations to
+both databases while the old Worker is still serving:
+
+1. Core: `npm run db:migrate --prefix cloudflare/worker` applies
+   `0019_user_cohort_id.sql`, `0020_refresh_token_idle_expiry.sql`, then
+   `0021_default_cohort_backfill.sql`.
+2. Exams: `npm run db:migrate:exams --prefix cloudflare/worker` applies
+   `0003_exam_cohort_id.sql`, then `0004_default_cohort_backfill.sql`.
+3. Only after both commands succeed, deploy with
+   `npm run deploy --prefix cloudflare/worker` (or use the root
+   `npm run deploy:worker`, which applies both database migration sets first).
+
+The schema additions, indexes, and cohort backfills are compatible with the
+old Worker: it ignores the added columns, and backfills only update cohort
+metadata. The refresh migration adds `last_used_at`, initializes old rows to
+migration time, and caps existing token expiry at 30 days from that time. The
+old Worker continues to use `expires_at` and can serve traffic during rollout.
+If the new Worker ships before core migration `0020`, refresh attempts can
+fail because its code expects `last_used_at`; before core migration `0019`,
+admin cohort writes can fail because `users.cohort_id` does not exist. If it
+ships before exams migration `0003`, cohort queries may fail until exam schema
+self-healing runs. Do not deploy the new Worker until both migration commands
+have completed successfully.
+
+The cohort backfills update only `users.cohort_id` and `exams.cohort_id`.
+They do not touch `exam_attempts`; an `in_progress` attempt retains its status,
+answers, and deadline. An old Worker can write NULL cohort values during the
+migration-to-deploy interval; the new Worker treats those values as `default`
+so students keep working until the migration completes.
 
 Optional but recommended as data grows: shard D1 into up to eight databases — core, a six-shard sync pool (user-partitioned, ~2.5 GB usable), and telemetry — each with its own 500 MB free-tier ceiling —
 `npm run db:shard` (see the worker README's "D1 sharding"). Read/write row
@@ -250,8 +285,8 @@ npm run build
 # → node scripts/build-sw.js && next build
 # → Output: out/  (Next.js static export)
 npm run deploy:pages
-# → wrangler pages deploy out --project-name osler
-# → prints https://osler-web.<your-subdomain>.pages.dev
+# → wrangler pages deploy out --project-name osler-mu61
+# → deploys the configured osler-mu61 Pages project
 ```
 
 To preview locally:
@@ -1219,7 +1254,7 @@ jobs:
       - run: npm run build
         env:
           NEXT_PUBLIC_CLOUD_API_URL: ${{ secrets.CF_WORKER_URL }}
-      - run: npx wrangler pages deploy out --project-name osler
+      - run: npx wrangler pages deploy out --project-name osler-mu61
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
