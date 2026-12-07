@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,7 @@ function parseArgs(argv) {
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i];
     if (arg === "--remote" || arg === "--local") options.mode = arg.slice(2);
+    else if (arg === "--no-verify") options.no_verify = true;
     else if (arg.startsWith("--")) {
       const key = arg.slice(2);
       const value = rest[i + 1];
@@ -121,17 +122,37 @@ function topologicalTables(rows) {
   return ordered;
 }
 
+function schemaObjectsForVerification(objects) {
+  const virtualTables = new Set(objects
+    .filter(({ type, sql }) => type === "table" && /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i.test(sql ?? ""))
+    .map(({ name }) => name));
+  const shadowPattern = /_(data|idx|content|docsize|config)$/i;
+  const shadowTables = new Set(objects
+    .filter(({ type, name }) => type === "table" && shadowPattern.test(name) && [...virtualTables].some((base) => name.startsWith(`${base}_`)))
+    .map(({ name }) => name));
+  return objects.filter(({ name, tbl_name }) =>
+    !virtualTables.has(name) && !virtualTables.has(tbl_name) && !shadowTables.has(name) && !shadowTables.has(tbl_name),
+  );
+}
+
+function canonicalSchemaObjects(objects) {
+  return objects
+    .map(({ type, name, tbl_name, sql }) => ({ type, name, tbl_name, sql }))
+    .sort((a, b) => `${a.type}:${a.name}`.localeCompare(`${b.type}:${b.name}`));
+}
+
 async function querySchema(database, context) {
   const output = await wrangler([
     "d1", "execute", database, context.mode === "remote" ? "--remote" : "--local",
     "--json", "--command",
     "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE type IN ('table','index','view','trigger') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type, name",
   ], context, database, `list tables for ${database}`);
-  const objects = jsonRows(output);
+  const rawObjects = jsonRows(output);
+  const objects = schemaObjectsForVerification(rawObjects);
   const tables = topologicalTables(objects.filter(({ type, name }) =>
     type === "table" && name !== "d1_migrations" && name !== "content_fts" && !name.startsWith("content_fts_"),
   ));
-  if (!tables.length) return { tables, objects, rowCounts: {} };
+  if (!tables.length) return { tables, objects, rawObjects, rowCounts: {} };
   const counts = await wrangler([
     "d1", "execute", database, context.mode === "remote" ? "--remote" : "--local",
     "--json", "--command",
@@ -139,7 +160,7 @@ async function querySchema(database, context) {
   ], context, database, `count authoritative tables for ${database}`);
   const row = jsonRows(counts)[0] ?? {};
   const rowCounts = Object.fromEntries(tables.map((table, index) => [table, Number(row[`count_${index}`] ?? 0)]));
-  return { tables, objects, rowCounts };
+  return { tables, objects, rawObjects, rowCounts };
 }
 
 function requiredNonEmptyTables(migrations) {
@@ -150,10 +171,58 @@ function requiredNonEmptyTables(migrations) {
 }
 
 function observedSchemaHash(objects) {
-  const canonical = objects
-    .map(({ type, name, tbl_name, sql }) => ({ type, name, tbl_name, sql }))
-    .sort((a, b) => `${a.type}:${a.name}`.localeCompare(`${b.type}:${b.name}`));
-  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+  return createHash("sha256").update(JSON.stringify(canonicalSchemaObjects(objects))).digest("hex");
+}
+
+function compareSchemaObjects(expected, actual) {
+  const expectedByKey = new Map(expected.map((object) => [`${object.type}:${object.name}`, object]));
+  const actualByKey = new Map(actual.map((object) => [`${object.type}:${object.name}`, object]));
+  const differences = [];
+  for (const key of new Set([...expectedByKey.keys(), ...actualByKey.keys()])) {
+    const expectedObject = expectedByKey.get(key);
+    const actualObject = actualByKey.get(key);
+    if (!expectedObject) differences.push(`unexpected ${key}`);
+    else if (!actualObject) differences.push(`missing ${key}`);
+    else if (expectedObject.tbl_name !== actualObject.tbl_name || expectedObject.sql !== actualObject.sql) {
+      differences.push(`changed ${key}`);
+    }
+  }
+  return differences;
+}
+
+function verifyRestoredSnapshot(database, manifest, schemaObjects, legacySchemaObjects, rowCounts) {
+  const errors = [];
+  const actualSchemaHash = observedSchemaHash(Array.isArray(manifest.schemaObjects) ? schemaObjects : legacySchemaObjects);
+  if (Array.isArray(manifest.schemaObjects)) {
+    const schemaDifferences = compareSchemaObjects(
+      canonicalSchemaObjects(manifest.schemaObjects),
+      canonicalSchemaObjects(schemaObjects),
+    );
+    if (schemaDifferences.length) errors.push(`schema objects: ${schemaDifferences.join(", ")}`);
+  }
+  if (manifest.observedSchemaSha256 && actualSchemaHash !== manifest.observedSchemaSha256) {
+    errors.push(`schema SHA-256 expected ${manifest.observedSchemaSha256}, got ${actualSchemaHash}`);
+    if (!Array.isArray(manifest.schemaObjects)) {
+      errors.push(`differing object names unavailable (legacy manifest has no schemaObjects; current objects: ${legacySchemaObjects.map(({ type, name }) => `${type} ${name}`).join(", ")})`);
+    }
+  }
+
+  if (manifest.tableRowCounts && typeof manifest.tableRowCounts === "object" && Array.isArray(manifest.tables)) {
+    const mismatches = manifest.tables.flatMap((table) => {
+        const expected = manifest.tableRowCounts[table];
+        const actual = rowCounts[table];
+        return expected === undefined || actual === undefined || Number(expected) !== Number(actual)
+          ? [`${table}: expected ${expected ?? "missing"}, got ${actual ?? "missing"}`]
+          : [];
+      });
+    if (mismatches.length) errors.push(`row counts: ${mismatches.join(", ")}`);
+  }
+
+  if (errors.length) throw new Error(`Restore verification failed for ${database}: ${errors.join("; ")}.`);
+  const skipped = [];
+  if (!manifest.observedSchemaSha256) skipped.push("schema hash absent");
+  if (!manifest.tableRowCounts) skipped.push("table row counts absent");
+  if (skipped.length) console.warn(`Compatibility warning: ${database} manifest predates verification metadata (${skipped.join(", ")}); available checks passed.`);
 }
 
 function assertRequiredRows(database, tables, rowCounts, requiredTables) {
@@ -188,6 +257,7 @@ async function backupDatabase({ database, migrations, output, context }) {
     tables,
     tableRowCounts: rowCounts,
     observedSchemaSha256: observedSchemaHash(objects),
+    schemaObjects: canonicalSchemaObjects(objects),
     requiredNonEmptyTables: requiredTables,
     dataFile,
     dataSha256,
@@ -224,6 +294,12 @@ async function restoreDatabase({ database, migrations, backup, context }) {
       "DELETE FROM content_fts; INSERT INTO content_fts (rowid, content_id, title, body) SELECT rowid, id, title, '' FROM content_objects;",
     ], context, database, `rebuild content_fts in ${database}`);
   }
+  if (context.no_verify) {
+    console.warn(`WARNING: restore verification was skipped (--no-verify); schema objects and per-table row counts were not compared for ${database}.`);
+  } else {
+    const snapshot = await querySchema(database, context);
+    verifyRestoredSnapshot(database, manifest, snapshot.objects, snapshot.rawObjects, snapshot.rowCounts);
+  }
   const violations = jsonRows(await wrangler([
     "d1", "execute", database, "--local", "--json", "--command", "PRAGMA foreign_key_check",
   ], context, database, `check foreign keys in ${database}`));
@@ -240,6 +316,10 @@ async function selfTest() {
     { name: names[2], binding: "DB_RESTORE", migrations: coreMigrations },
     { name: names[3], binding: "EXAMS_RESTORE", migrations: examsMigrations },
     { name: "osler-core-empty", binding: "DB_EMPTY", migrations: coreMigrations },
+    { name: "osler-core-bad-count", binding: "DB_BAD_COUNT", migrations: coreMigrations },
+    { name: "osler-core-legacy", binding: "DB_LEGACY", migrations: coreMigrations },
+    { name: "osler-core-drift", binding: "DB_DRIFT", migrations: coreMigrations },
+    { name: "osler-core-no-verify", binding: "DB_NO_VERIFY", migrations: coreMigrations },
   ];
   const config = path.join(cwd, "wrangler.toml");
   const configText = [
@@ -291,6 +371,40 @@ async function selfTest() {
       () => backupDatabase({ database: "osler-core-empty", migrations: coreMigrations, output: path.join(backupRoot, "empty"), context }),
       "osler-core-empty.users is empty",
     );
+
+    const badCountBackup = path.join(backupRoot, "bad-count");
+    await cloneBackup(coreBackup, badCountBackup, (manifest) => ({
+      ...manifest,
+      tableRowCounts: { ...manifest.tableRowCounts, users: 0 },
+    }));
+    const mismatch = await captureReject(
+      () => restoreDatabase({ database: "osler-core-bad-count", migrations: coreMigrations, backup: badCountBackup, context }),
+      "row counts: users: expected 0, got 1",
+    );
+    console.log(`PASS wrong-row-count demonstration: ${mismatch.message}`);
+
+    const noVerifyContext = { ...context, no_verify: true };
+    await restoreDatabase({ database: "osler-core-no-verify", migrations: coreMigrations, backup: badCountBackup, context: noVerifyContext });
+
+    const legacyBackup = path.join(backupRoot, "legacy");
+    await cloneBackup(coreBackup, legacyBackup, (manifest) => {
+      const legacy = { ...manifest };
+      delete legacy.schemaObjects;
+      return legacy;
+    });
+    // A pre-fix v1 manifest hashed all sqlite_master objects, including FTS internals.
+    const legacyManifest = JSON.parse(await readFile(path.join(legacyBackup, "manifest.json"), "utf8"));
+    const sourceSnapshot = await querySchema(names[0], context);
+    legacyManifest.observedSchemaSha256 = observedSchemaHash(sourceSnapshot.rawObjects);
+    await writeFile(path.join(legacyBackup, "manifest.json"), `${JSON.stringify(legacyManifest, null, 2)}\n`, "utf8");
+    await restoreDatabase({ database: "osler-core-legacy", migrations: coreMigrations, backup: legacyBackup, context });
+
+    await wrangler(["d1", "migrations", "apply", "osler-core-drift", "--local"], context, "osler-core-drift", "apply drift test migrations");
+    await wrangler(["d1", "execute", "osler-core-drift", "--local", "--command", "CREATE TABLE verification_drift (id TEXT PRIMARY KEY)"], context, "osler-core-drift", "add schema drift test object");
+    await expectReject(
+      () => restoreDatabase({ database: "osler-core-drift", migrations: coreMigrations, backup: coreBackup, context }),
+      "unexpected table:verification_drift",
+    );
     await restoreDatabase({ database: names[2], migrations: coreMigrations, backup: coreBackup, context });
     await restoreDatabase({ database: names[3], migrations: examsMigrations, backup: examsBackup, context });
 
@@ -322,6 +436,24 @@ async function expectReject(run, expectedMessage) {
   throw new Error(`Expected backup to fail with: ${expectedMessage}`);
 }
 
+async function captureReject(run, expectedMessage) {
+  try {
+    await run();
+  } catch (error) {
+    if (error.message.includes(expectedMessage)) return error;
+    throw error;
+  }
+  throw new Error(`Expected operation to fail with: ${expectedMessage}`);
+}
+
+async function cloneBackup(source, destination, updateManifest) {
+  await mkdir(destination, { recursive: false });
+  const manifestPath = path.join(source, "manifest.json");
+  const manifest = updateManifest(JSON.parse(await readFile(manifestPath, "utf8")));
+  await writeFile(path.join(destination, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  await copyFile(path.join(source, manifest.dataFile), path.join(destination, manifest.dataFile));
+}
+
 function manifestSelfTest() {
   const schema = [
     { type: "table", name: "users", tbl_name: "users", sql: "CREATE TABLE users(id TEXT)" },
@@ -346,7 +478,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.action === "self-test") return selfTest();
   if (args.action === "manifest-self-test") return manifestSelfTest();
-  const context = { mode: args.mode ?? "local", account_name: args.account_name, cwd: workerRoot };
+  const context = { mode: args.mode ?? "local", account_name: args.account_name, no_verify: args.no_verify === true, cwd: workerRoot };
   if (!(["local", "remote"].includes(context.mode))) throw new Error("Select --local or --remote.");
   if (args.action === "backup") {
     if (!args.output) throw new Error("backup requires --output.");
@@ -366,7 +498,7 @@ async function main() {
       context,
     });
   }
-  throw new Error("Usage: d1-logical-backup.mjs self-test | backup --database NAME --migrations DIR --output DIR [--local|--remote] [--account-name NAME] | restore --database NAME --migrations DIR --backup DIR --local");
+  throw new Error("Usage: d1-logical-backup.mjs self-test | backup --database NAME --migrations DIR --output DIR [--local|--remote] [--account-name NAME] | restore --database NAME --migrations DIR --backup DIR --local [--no-verify]");
 }
 
 main().catch((error) => {
