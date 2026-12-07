@@ -205,6 +205,15 @@ the owner's explicit confirmation. `wrangler d1 info` is read-only and acts on
 remote D1 without a `--remote` flag; still show its target and obtain the same
 confirmation before running it.
 
+0. Verify the required Worker encryption secret before planning deployment.
+   Print the account and exact Worker target and get the owner's confirmation,
+   then run this gate. It exits nonzero if the secret is absent or Wrangler
+   cannot verify it; deployment must stop in either case:
+
+   ```bash
+   node scripts/verify-gemini-encryption-secret.mjs
+   ```
+
 1. Record a UTC capture time, then run each read-only command separately:
 
    ```bash

@@ -130,9 +130,15 @@ WORKER_URL      = "https://osler-cloud.<account-subdomain>.workers.dev"
 
 ```bash
 npx wrangler secret put JWT_SECRET        # REQUIRED — openssl rand -base64 32
+npx wrangler secret put GEMINI_ENCRYPTION_KEY # REQUIRED — 32 random bytes, base64url
 ```
 
-Optional secrets (set later, each documented in [`docs/environment.md`](docs/environment.md)): `AUDIT_HMAC_KEY` (tamper-evident audit chain), `TURNSTILE_SECRET_KEY` (bot protection — then set `TURNSTILE_ENABLED = "true"` in `[vars]`), `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (Google Sign-In — the Tauri wizard can configure these for you), `GEMINI_ENCRYPTION_KEY` (encrypts users' stored Gemini keys), `CF_ANALYTICS_TOKEN` (live quota panel; add **D1 → Read** to that token for measured storage numbers).
+`GEMINI_ENCRYPTION_KEY` is mandatory for a deployed Worker. Without it, every request
+outside loopback local development returns HTTP 503, including health and login. Generate
+32 random bytes as base64url (for example, `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`)
+and store it with `wrangler secret put`; never commit its value.
+
+Optional secrets (set later, each documented in [`docs/environment.md`](docs/environment.md)): `AUDIT_HMAC_KEY` (tamper-evident audit chain), `TURNSTILE_SECRET_KEY` (bot protection — then set `TURNSTILE_ENABLED = "true"` in `[vars]`), `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (Google Sign-In — the Tauri wizard can configure these for you), `CF_ANALYTICS_TOKEN` (live quota panel; add **D1 → Read** to that token for measured storage numbers).
 
 **Transaction email (password-reset / verification)** needs one of two providers:
 

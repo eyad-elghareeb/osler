@@ -30,7 +30,7 @@
     "start": "npx serve out -p 3000",
     "preview:pages": "npx wrangler pages dev out --port 3000",
     "deploy:pages": "node scripts/deploy-pages.mjs",
-    "deploy:worker": "npm run db:migrate --prefix cloudflare/worker && npm run db:migrate:exams --prefix cloudflare/worker && npm run deploy --prefix cloudflare/worker",
+    "deploy:worker": "node scripts/verify-gemini-encryption-secret.mjs && npm run db:migrate --prefix cloudflare/worker && npm run db:migrate:exams --prefix cloudflare/worker && npm run deploy --prefix cloudflare/worker",
     "cloudflare:init": "node scripts/cloudflare-init.js",
     "lint": "eslint .",
     "audit:colors": "node scripts/audit-theme-contrast.mjs",
