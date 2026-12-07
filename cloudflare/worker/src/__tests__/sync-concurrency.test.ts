@@ -17,6 +17,30 @@ afterEach(async () => {
 });
 
 describe("sync optimistic concurrency", () => {
+  it("serializes a burst of 12 devices and converges after retries", async () => {
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS progress_documents (user_id TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, compressed INTEGER NOT NULL DEFAULT 0, raw_bytes INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, record_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, kind))").run();
+    await env.DB.prepare("ALTER TABLE progress_documents ADD COLUMN record_count INTEGER NOT NULL DEFAULT 0").run().catch(() => {});
+    const devices = Array.from({ length: 12 }, (_, index) => ({ [`device-${index}`]: { value: index } }));
+    const outcomes = await Promise.allSettled(devices.map((records) => push(records, 0)));
+    const accepted = outcomes.filter((result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof push>>> => result.status === "fulfilled");
+    const conflicted = outcomes.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+    expect(accepted).toHaveLength(1);
+    expect(conflicted).toHaveLength(11);
+
+    let server = accepted[0].value.response.tracker;
+    for (const result of conflicted) {
+      expect(result.reason).toMatchObject({ status: 409, payload: { conflict: true, kind: "tracker" } });
+    }
+    const acceptedKey = Object.keys(server.records)[0];
+    for (const records of devices) {
+      const key = Object.keys(records)[0];
+      if (key === acceptedKey) continue;
+      const retried = await push({ ...server.records, ...records }, server.updatedAt);
+      server = retried.response.tracker;
+    }
+    expect(Object.keys(server.records).sort()).toEqual(devices.flatMap(Object.keys).sort());
+  });
+
   it("lets one of two devices claim the same snapshot and converges on retry", async () => {
     await env.DB.prepare("CREATE TABLE IF NOT EXISTS progress_documents (user_id TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, compressed INTEGER NOT NULL DEFAULT 0, raw_bytes INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, record_count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, kind))").run();
     await env.DB.prepare("ALTER TABLE progress_documents ADD COLUMN record_count INTEGER NOT NULL DEFAULT 0").run().catch(() => {});
