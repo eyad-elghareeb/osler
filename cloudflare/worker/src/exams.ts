@@ -1438,9 +1438,9 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const rows = await examDb(env).prepare(
       `SELECT a.*, e.title AS exam_title, e.passing_percent AS exam_passing, e.released_at AS exam_released, e.show_answers AS exam_show_answers
        FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
-       WHERE a.user_id = ? AND a.status != 'abandoned' AND e.status != 'draft' AND e.status != 'converted' AND COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ?
+       WHERE a.user_id = ? AND a.status != 'abandoned' AND e.status != 'draft' AND e.status != 'converted'
        ORDER BY COALESCE(a.submitted_at, a.started_at) DESC LIMIT 200`
-    ).bind(session.user.id, session.user.cohort_id?.trim() || "default").all<any>();
+    ).bind(session.user.id).all<any>();
     const results = (rows.results ?? []).map((r) => ({
       attemptId: r.id,
       examId: r.exam_id,
@@ -1535,7 +1535,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   const attemptMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)$/);
   if (request.method === "GET" && attemptMatch && !path.endsWith("/result")) {
     const exam = await getExam(ctx, attemptMatch[1]);
-    if (!exam || !hasExamCohortAccess(exam, session.user)) return json({ error: "Exam not found" }, 404, origin, log);
+    if (!exam) return json({ error: "Exam not found" }, 404, origin, log);
     const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND user_id = ? AND exam_id = ?")
       .bind(attemptMatch[2], session.user.id, exam.id).first<any>();
     if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
@@ -1560,9 +1560,8 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const blob = await encodeBlob(answers);
     const saved = await examDb(env).prepare(
       `UPDATE exam_attempts SET answers = ?, answers_compressed = ?
-       WHERE id = ? AND user_id = ? AND exam_id = ? AND status = 'in_progress' AND deadline_at + ? >= ?
-         AND EXISTS (SELECT 1 FROM exams e WHERE e.id = exam_attempts.exam_id AND COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ?)`
-    ).bind(blob.data, blob.compressed, progressMatch[2], session.user.id, progressMatch[1], SUBMIT_GRACE_MS, ctx.now(), session.user.cohort_id?.trim() || "default").run<any>();
+       WHERE id = ? AND user_id = ? AND exam_id = ? AND status = 'in_progress' AND deadline_at + ? >= ?`
+    ).bind(blob.data, blob.compressed, progressMatch[2], session.user.id, progressMatch[1], SUBMIT_GRACE_MS, ctx.now()).run<any>();
     if (Number((saved as any)?.meta?.changes ?? 0) === 1) {
       return json({ ok: true, savedAt: ctx.now() }, 200, origin, log);
     }
@@ -1571,7 +1570,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
       .bind(progressMatch[2], session.user.id, progressMatch[1]).first<any>();
     if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
     const exam = await getExam(ctx, attempt.exam_id);
-    if (!exam || !hasExamCohortAccess(exam, session.user)) return json({ error: "Attempt not found" }, 404, origin, log);
+    if (!exam) return json({ error: "Attempt not found" }, 404, origin, log);
     if (attempt.status !== "in_progress") return json({ error: "Attempt is no longer in progress", code: "not_in_progress" }, 409, origin, log);
     return json({ error: "Attempt deadline has passed", code: "deadline_passed" }, 410, origin, log);
   }
@@ -1581,7 +1580,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   if (request.method === "POST" && submitMatch) {
     const body = await ctx.readJson(request).catch(() => ({}));
     const exam = await getExam(ctx, submitMatch[1]);
-    if (!exam || !hasExamCohortAccess(exam, session.user)) return json({ error: "Attempt not found" }, 404, origin, log);
+    if (!exam) return json({ error: "Attempt not found" }, 404, origin, log);
     const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND user_id = ? AND exam_id = ?")
       .bind(submitMatch[2], session.user.id, submitMatch[1]).first<any>();
     if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
@@ -1617,7 +1616,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   const resultMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)\/result$/);
   if (request.method === "GET" && resultMatch) {
     const exam = await getExam(ctx, resultMatch[1]);
-    if (!exam || !hasExamCohortAccess(exam, session.user)) return json({ error: "Exam not found" }, 404, origin, log);
+    if (!exam) return json({ error: "Exam not found" }, 404, origin, log);
     const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND user_id = ? AND exam_id = ?")
       .bind(resultMatch[2], session.user.id, exam.id).first<any>();
     if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
