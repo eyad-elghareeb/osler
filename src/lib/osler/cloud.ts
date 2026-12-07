@@ -72,19 +72,16 @@ export interface CloudSession {
   user: CloudUser;
 }
 
-/** What the sign-in endpoints return: a short-lived session plus the
- *  device's long-lived opaque refresh token (see `issueSessionWithRefresh`
- *  server-side). The refresh token lives in localStorage only and lets the
- *  client silently mint fresh sessions for up to a year without bothering
- *  the user — the "never log in again" behavior. */
+/** What sign-in endpoints return: a short-lived session plus an opaque refresh
+ *  token. The token stays in localStorage and expires after 30 days without
+ *  activity; access bearers are kept only in per-tab sessionStorage. */
 export interface AuthResponse extends CloudSession {
   refreshToken?: string;
   refreshExpiresAt?: number;
 }
 
-/** localStorage-only: the refresh token must survive tab closes and browser
- *  restarts (a sessionStorage copy would defeat the whole "remember me"
- *  purpose). Same-origin JS-readable like the session itself. */
+/** The opaque refresh token survives tab closes and browser restarts; access
+ *  bearers remain per-tab in sessionStorage. */
 const REFRESH_TOKEN_KEY = "osler-cloud-refresh-v1";
 
 export class CloudApiError extends Error {
@@ -220,55 +217,13 @@ function parseCloudSession(raw: string | null): CloudSession | null {
   }
 }
 
-/**
- * Read the persisted cloud session from either storage tier. `sessionStorage`
- * is the per-tab fast path; `localStorage` is a cross-tab / cross-restart
- * mirror that keeps the account signed in across tabs and browser sessions.
- *
- * When both copies exist they are reconciled to the one with the later
- * `expiresAt` (a rotated token supersedes an older one) and the loser copy is
- * re-synced so the two mirrors never diverge.
- */
+/** Read this tab's persisted access session and remove any legacy bearer mirror. */
 export function readStoredCloudSession(): CloudSession | null {
   if (typeof window === "undefined") return null;
-  let fromStorage: CloudSession | null = null;
-  let fromLocal: CloudSession | null = null;
-  let localReadable = true;
-  try { fromStorage = parseCloudSession(sessionStorage.getItem(SESSION_STORAGE_KEY)); } catch {}
-  try { fromLocal = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY)); } catch { localReadable = false; }
   let session: CloudSession | null = null;
-  if (fromStorage && fromLocal) {
-    session = fromStorage.expiresAt >= fromLocal.expiresAt ? fromStorage : fromLocal;
-  } else if (localReadable && fromStorage && !fromLocal && !readRefreshToken()) {
-    // Another tab explicitly logged out: BOTH the shared mirror and the
-    // device's refresh token are gone. A merely missing mirror is not enough —
-    // localStorage writes can fail in private mode while sessionStorage works.
-    try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
-    return null;
-  } else {
-    session = fromStorage ?? fromLocal;
-  }
-  if (!session) return null;
-  // Re-sync both mirrors so they agree on the winning session.
-  try { sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session)); } catch {}
-  try { localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session)); } catch {}
+  try { session = parseCloudSession(sessionStorage.getItem(SESSION_STORAGE_KEY)); } catch {}
+  try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
   return session;
-}
-
-/** Read only the shared cross-tab mirror. When another tab logs in, its
- *  localStorage copy is authoritative — this tab's sessionStorage may hold a
- *  stale (or different-account) session with a later expiry. */
-export function readCloudSessionFromMirror(): CloudSession | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const mirrored = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY));
-    if (!mirrored) return null;
-    // Adopt the mirror into this tab's fast path so subsequent reads agree.
-    try { sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(mirrored)); } catch {}
-    return mirrored;
-  } catch {
-    return null;
-  }
 }
 
 export function readCloudSession(): CloudSession | null {
@@ -282,12 +237,9 @@ export function readCloudSession(): CloudSession | null {
 }
 
 /**
- * Save the cloud session to `sessionStorage` (per-tab fast path) AND mirror
- * it to `localStorage` so the account stays signed in across new tabs and
- * browser restarts. A redacted username hint is also written for the login
- * form pre-fill. The bearer token is HMAC-signed, validated server-side
- * against D1 (revocable), and readable by same-origin JS regardless of which
- * storage tier holds it — localStorage just gives the session a longer life.
+ * Save the access bearer in this tab's `sessionStorage`. The opaque refresh
+ * token remains shared in `localStorage` so another tab or browser restart
+ * can mint a fresh per-tab session.
  *
  * NOTE: There is no longer an httpOnly cookie issued by a Next.js server
  * route — the static export has no server. Route gating is enforced purely
@@ -297,13 +249,20 @@ export function saveCloudSession(session: CloudSession | AuthResponse, opts?: { 
   if (typeof window === "undefined") return;
   const { refreshToken, refreshExpiresAt, ...pure } = session as AuthResponse;
   try { sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(pure)); } catch {}
-  try { localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(pure)); } catch {}
+  try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
   // A fresh refresh token supersedes the stored one (rotation). When the
   // response carries none (plain access-token rotation), the stored token
   // stays untouched — it is still the device's valid re-auth path.
   if (typeof refreshToken === "string" && refreshToken.length >= 32) {
     try {
       localStorage.setItem(REFRESH_TOKEN_KEY, JSON.stringify({ token: refreshToken, expiresAt: refreshExpiresAt ?? 0 }));
+    } catch {}
+  } else if (typeof refreshExpiresAt === "number") {
+    try {
+      const stored = JSON.parse(localStorage.getItem(REFRESH_TOKEN_KEY) ?? "null");
+      if (typeof stored?.token === "string") {
+        localStorage.setItem(REFRESH_TOKEN_KEY, JSON.stringify({ token: stored.token, expiresAt: refreshExpiresAt }));
+      }
     } catch {}
   }
   // Silent saves (background token rotation) must not broadcast "login" to

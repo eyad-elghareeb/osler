@@ -117,13 +117,9 @@ const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // session dies out naturally ~GRACE after its last refresh. Kept short: a
 // stolen token that expires must not remain a live credential for weeks.
 const SESSION_REFRESH_GRACE_MS = 48 * 60 * 60 * 1000;
-// Long-lived "remember me" credential: an opaque per-device token minted at
-// every sign-in. The client silently swaps it (with rotation) for a fresh
-// session whenever the session lapses — even months later — so returning
-// users stay signed in like Facebook/Google. Sliding: every rotation issues
-// a new token with a full TTL, so a device in regular use never expires;
-// an abandoned device's token dies a year after its last successful rotation.
-const REFRESH_TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+// Opaque per-device credential. Access-session refreshes extend its idle
+// expiry; an inactive device must sign in again after 30 days.
+const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const RESET_TTL_MS = 30 * 60 * 1000;
 // MAX_DOCUMENT_BYTES / MAX_STORED_PAYLOAD_BYTES live in ./sync-docs (shared
 // with the segment orchestrator): a segmented kind spreads its merged doc
@@ -1547,7 +1543,16 @@ async function refreshSession(request: Request, env: Env): Promise<{ token: stri
     .bind(spentAt, claims.sid).run();
   if ((spent.meta?.changes ?? 0) < 1) return null;
   try {
-    return await issueSession(user, env, request.headers.get("user-agent"));
+    const refreshed = await issueSession(user, env, request.headers.get("user-agent"));
+    const refreshedClaims = JSON.parse(decoder.decode(unb64url(refreshed.token.split(".")[0]))) as { sid?: string };
+    const refreshExpiresAt = now() + REFRESH_TOKEN_TTL_MS;
+    let refreshTokenExtended = false;
+    if (refreshedClaims.sid) {
+      const extended = await env.DB.prepare("UPDATE refresh_tokens SET session_id = ?, last_used_at = ?, expires_at = ? WHERE session_id = ? AND revoked_at IS NULL AND expires_at > ?")
+        .bind(refreshedClaims.sid, now(), refreshExpiresAt, claims.sid, now()).run();
+      refreshTokenExtended = Number(extended.meta?.changes ?? 0) > 0;
+    }
+    return { ...refreshed, ...(refreshTokenExtended ? { refreshExpiresAt } : {}) };
   } catch (err) {
     // Compensation: don't strand the user with no usable session if issuance
     // fails after the CAS spend.
@@ -1583,8 +1588,8 @@ async function issueRefreshToken(env: Env, userId: string, sessionId: string | n
   }
   batch.push(
     env.DB.prepare(
-      "INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)"
-    ).bind(id(), userId, await sha256(refreshToken), sessionId, refreshExpiresAt, now(), ua)
+      "INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)"
+    ).bind(id(), userId, await sha256(refreshToken), sessionId, refreshExpiresAt, now(), ua, now())
   );
   await env.DB.batch(batch);
   return { refreshToken, refreshExpiresAt };
@@ -1594,7 +1599,7 @@ async function issueRefreshToken(env: Env, userId: string, sessionId: string | n
  * Sign-in payload: a short-lived session PLUS the device's refresh token.
  * Every place that creates a session for a device (register, login, Google
  * consume, password change) returns through here so the client can silently
- * re-authenticate months later without another password prompt.
+ * re-authenticate within the 30-day refresh-token idle window.
  */
 async function issueSessionWithRefresh(user: UserRow, env: Env, userAgent?: string | null) {
   const session = await issueSession(user, env, userAgent);
@@ -1622,6 +1627,8 @@ async function issueSessionWithRefresh(user: UserRow, env: Env, userAgent?: stri
  * opaque token, revoke it (single-use rotation — a replayed token 401s, so
  * token theft surfaces as a login prompt on the victim's device instead of
  * a silent takeover), and return a brand-new session + refresh token pair.
+ * Refresh tokens expire after 30 days without use; successful access-session
+ * refreshes extend that idle window.
  * Returns null when the token is unknown, revoked, or past its TTL — the
  * client must then send the user to the login screen for real.
  */
@@ -1631,8 +1638,8 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
   // (the driver's object keeps only one), which would revoke nothing and
   // 401 every rotation. Caught by the local lifecycle test.
   const row = await env.DB.prepare(
-    "SELECT rt.id AS token_id, u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ?"
-  ).bind(await sha256(refreshToken), now()).first<Record<string, unknown> & { token_id: string }>();
+    "SELECT rt.id AS token_id, u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ? AND rt.last_used_at > ?"
+  ).bind(await sha256(refreshToken), now(), now() - REFRESH_TOKEN_TTL_MS).first<Record<string, unknown> & { token_id: string }>();
   if (!row) return null;
   const { token_id: tokenId, ...userFields } = row;
   // Conditional revoke (compare-and-swap): two tabs racing the same token

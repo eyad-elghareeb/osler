@@ -260,7 +260,7 @@ Revoked sessions are not deleted immediately — they are kept until the next cr
 
 ### Token storage on the client
 
-The frontend stores session tokens in `sessionStorage` (per-tab fast path) **mirrored to `localStorage`** (cross-tab / cross-restart persistence). This keeps an active account signed in across new tabs and browser restarts instead of silently degrading to a local-only session. Session lifetime is sliding: the client rotates the token via `POST /v1/auth/refresh` before expiry and on 401. See [`security.md`](./security.md#session-storage-client) for the full rationale and trade-offs.
+The frontend stores access session tokens only in per-tab `sessionStorage`. An opaque refresh token in `localStorage` lets a new tab or browser restart obtain its own access token; the refresh token expires after 30 days without use and successful access-token refreshes extend that idle window. See [`security.md`](./security.md#session-storage-client) for the storage model and trade-offs.
 
 Separately, route gating is enforced client-side by `RouteGuard` (see [`security.md`](./security.md#route-gating-client-side-no-middleware)) — there is no httpOnly cookie and no `/api/auth/session` route, since the frontend is a static export with no server runtime.
 

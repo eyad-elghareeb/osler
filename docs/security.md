@@ -33,7 +33,7 @@ Osler is a medical education platform. The assets we protect:
 | --- | --- | --- |
 | Student progress (QBank answers, flashcard schedules) | Low–medium | IndexedDB (local) + D1 (cloud sync, optional) |
 | Account credentials (password hash, OAuth tokens) | High | D1 (never plaintext) |
-| Session tokens | High | D1 (hash) + sessionStorage mirrored to localStorage (browser) — no cookies |
+| Session tokens | High | D1 (hash) + per-tab sessionStorage; an opaque refresh token is stored in localStorage |
 | Content (quizzes, articles) | Low | Public folder (static) + R2 (admin-managed) |
 | Admin audit log | Medium | D1 (`admin_audit` table) |
 | Email addresses | Medium | D1 (`users.email`) |
@@ -81,13 +81,12 @@ A session token is `<base64url(payload)>.<base64url(hmac-sha256(payload, JWT_SEC
 
 ### Session storage (client)
 
-Sessions are stored in `sessionStorage` **mirrored to `localStorage`** (never cookies). The `sessionStorage` copy is the per-tab fast path; the `localStorage` mirror keeps the account signed in across new tabs and browser restarts. Rationale:
+Access session bearers are stored in per-tab `sessionStorage` and are not mirrored to `localStorage`. A separate opaque refresh token is stored in `localStorage` so a new tab or browser restart can obtain a fresh per-tab access session. It expires after 30 days without use; a successful session refresh extends that idle window. Rationale:
 
 - ✅ Not sent automatically with every request (no CSRF risk from cookies).
-- ✅ Isolated per-tab sessions can still be shared via the localStorage mirror (`readStoredCloudSession()` reconciles both copies to the one with the later `expiresAt`).
-- ✅ Survives tab close + browser restart — the account no longer silently degrades to a local-only session on a new tab.
-- ✅ Revocable server-side: a rotated/revoked token dies immediately even though a copy persists locally.
-- ⚠️ localStorage persists after the browser closes, so a signed-in shared computer holds the token until sign-out. This is an accepted trade-off: the same-origin JS can read `sessionStorage` just as easily, and the app already stores the Gemini API key in `localStorage`. Sign out on shared machines.
+- ✅ Access bearers remain isolated per tab; sibling tabs obtain their own access session through the shared refresh token.
+- ✅ The refresh token survives tab close + browser restart, with a 30-day idle expiry and server-side revocation.
+- ⚠️ Same-origin JavaScript can read the refresh token in localStorage. Sign out on shared machines; moving it to an httpOnly cookie remains future work.
 
 Token lifetime is sliding — see [`POST /v1/auth/refresh`](#session-lifecycle) below.
 
@@ -95,7 +94,7 @@ Token lifetime is sliding — see [`POST /v1/auth/refresh`](#session-lifecycle) 
 
 Osler is a **static export** (`output: "export"`) — there is no server runtime, so there is no Next.js middleware and no `osler-session` cookie. Route gating is enforced client-side by `RouteGuard` (`src/components/osler/route-guard.tsx`):
 
-- It uses the session state from `OslerSessionProvider` (bearer token in `sessionStorage` + `localStorage`) to decide whether a route is protected.
+- It uses the current tab's bearer token from `OslerSessionProvider` (`sessionStorage`) to decide whether a route is protected.
 - Unauthenticated requests on protected routes are redirected to `/login?next=<path>`; the `next` param is validated with `isSafeLocalPath()` to prevent open redirect.
 - A user navigating directly to a protected URL may briefly see the page chrome render before the redirect fires, but **no actual content is exposed** — every Worker API call requires the bearer `Authorization` header, so unauthenticated requests get 401 from the Worker.
 - Cross-tab logins/logouts sync via `BroadcastChannel` so a logout on one tab clears the UI on all tabs.
@@ -329,7 +328,8 @@ The 310,000-iteration PBKDF2 takes ~50–100ms per hash on a Worker. This is int
 | User profile (username, email, display name) | — | ✅ | — |
 | Password hash + salt | — | ✅ | — |
 | OAuth identity links | — | ✅ | — |
-| Session tokens | sessionStorage + localStorage mirror (no cookie) | ✅ (hash only) | — |
+| Access session | Per-tab sessionStorage (no cookie) | ✅ (hash only) | — |
+| Refresh token | localStorage (30-day idle expiry) | ✅ (hash only) | — |
 | Content objects (quiz/article/flashcard JSON) | ✅ (cached) | — | ✅ (admin-managed) |
 | Admin audit log | — | ✅ | — |
 | Exam attempts | — | ✅ (dedicated exams database) | — |

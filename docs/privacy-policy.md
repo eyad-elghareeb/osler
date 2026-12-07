@@ -19,7 +19,7 @@ This policy is written for both students using the study app and administrators 
 Study progress and app state are stored in your browser's **IndexedDB** through the platform's storage layer. This includes:
 
 - Study progress — questions answered, scores, and spaced-repetition schedules
-- Session state and authentication tokens (mirrored in `sessionStorage` / `localStorage` so an active session survives a reload or a new tab)
+- Per-tab access session state in `sessionStorage`; an opaque refresh token in `localStorage` lets a new tab or browser session obtain a fresh access token and expires after 30 days without use
 - App preferences — theme, language, quiz settings, keyboard shortcuts, toggles
 - Notes, study plans, and locally imported content
 - Offline content caches downloaded for use without a network connection
@@ -151,7 +151,7 @@ No system is perfectly secure, and we cannot guarantee absolute security. Please
 
 Osler uses:
 
-- **`sessionStorage` / `localStorage`** — for authentication tokens, session state, and privacy preferences (including your analytics opt-out)
+- **`sessionStorage`** — for the per-tab access session; **`localStorage`** — for the opaque 30-day idle-expiring refresh token and privacy preferences (including your analytics opt-out)
 - **IndexedDB** — for study progress, notes, and app data
 - **No third-party or advertising cookies**
 
