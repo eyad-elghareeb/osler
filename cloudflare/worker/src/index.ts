@@ -526,6 +526,12 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, kind)
 )`,
+    `CREATE TABLE IF NOT EXISTS sync_document_snapshots (
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, kind)
+) WITHOUT ROWID`,
   ],
   telemetry: [
     `CREATE TABLE IF NOT EXISTS analytics_events (
@@ -1891,7 +1897,7 @@ export async function applySyncPush(
 ): Promise<{ response: Record<string, any>; quota: { usedBytes: number; limitBytes: number } }> {
   const syncShard = userSyncShard(user);
   await ensureShardSchema(env, "sync", syncShard);
-  const statements: any[] = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
+  const statements: any[] = []; const snapshotStatements: D1PreparedStatement[] = []; const snapshotClaims: Array<{ resultIndex: number; kind: string; updatedAt: number; currentUpdatedAt: number }> = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
   const { pushKinds, kindErrors } = splitValidPushKinds(body);
   // Retired kinds (RETIRED_SYNC_KINDS): legacy per-kind docs are dead
   // weight now that session-bound data rides inside the sessions doc.
@@ -1988,7 +1994,7 @@ export async function applySyncPush(
     // the updatedAt snapshot the client saw for THAT kind, so a qbank
     // change doesn't spuriously 409 the flashcards write (and vice versa).
     const since = opts.sinceByKind?.[kind];
-    if (since != null && Number.isFinite(since) && current.updatedAt > since) throw new SyncPushError(409, { error: "Conflict: data has been modified since last fetch", conflict: true, serverUpdatedAt: current.updatedAt, kind });
+    if (since != null && Number.isFinite(since) && current.updatedAt !== since) throw new SyncPushError(409, { error: "Conflict: data has been modified since last fetch", conflict: true, serverUpdatedAt: current.updatedAt, kind });
     const merged = mergeKind(current.records, local, kind);
     // Skip the write entirely when nothing changed — avoids burning a D1
     // write (and bumping updated_at) on every no-op push.
@@ -2001,7 +2007,14 @@ export async function applySyncPush(
       response[kind] = { records: current.records, updatedAt: current.updatedAt };
       continue;
     }
-    const updatedAt = now();
+    // Keep snapshots strictly increasing even when two writes land in the
+    // same millisecond; the winning transaction's claim then fences the loser.
+    const updatedAt = Math.max(now(), current.updatedAt + 1);
+    const expectedUpdatedAt = since != null && Number.isFinite(since) ? since : current.updatedAt;
+    snapshotStatements.push(syncDb(env, syncShard).prepare("INSERT INTO sync_document_snapshots (user_id, kind, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id, kind) DO NOTHING").bind(user.id, kind, expectedUpdatedAt));
+    const resultIndex = snapshotStatements.length;
+    snapshotStatements.push(syncDb(env, syncShard).prepare("UPDATE sync_document_snapshots SET updated_at = ? WHERE user_id = ? AND kind = ? AND updated_at = ?").bind(updatedAt, user.id, kind, expectedUpdatedAt));
+    snapshotClaims.push({ resultIndex, kind, updatedAt, currentUpdatedAt: current.updatedAt });
     response[kind] = { records: merged.records, updatedAt };
     // One poke per LOGICAL kind — segmentation is invisible to the
     // realtime hub, so a multi-segment push never multiplies pokes.
@@ -2022,10 +2035,10 @@ export async function applySyncPush(
       // binding 100k/day WRITE budget.
       const unchanged = unchangedSegmentKinds(segments, storedJson);
       for (const stale of deleteKinds) {
-        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(user.id, stale));
+        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ? AND EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, stale, user.id, kind, updatedAt));
       }
       if (hasLegacyPlain) {
-        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(user.id, kind));
+        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ? AND EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, kind, user.id, kind, updatedAt));
       }
       // Every segment's byte count feeds the quota projection whether it
       // is written or skipped. Changed segments encode immediately but
@@ -2065,7 +2078,7 @@ export async function applySyncPush(
         const compressedB64 = compressed[i];
         if (compressedB64 === null) continue;
         if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) throw new SyncPushError(400, { error: "Progress document is too large to store" });
-        statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(user.id, segments[i].kind, compressedB64, segmentBytes[i], Object.keys(segments[i].records).length, pending.updatedAt));
+        statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) SELECT ?, ?, ?, 1, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, segments[i].kind, compressedB64, segmentBytes[i], Object.keys(segments[i].records).length, pending.updatedAt, user.id, pending.kind, pending.updatedAt, user.id, pending.kind, pending.updatedAt));
       }
     } else {
       const plainInfo = pending.plain!;
@@ -2075,7 +2088,7 @@ export async function applySyncPush(
       // check guarantees it even for incompressible (e.g. already-encoded)
       // content that gzip can't shrink.
       if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) throw new SyncPushError(400, { error: "Progress document is too large to store" });
-      statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(user.id, pending.kind, compressedB64, plainInfo.mergedBytes, plainInfo.recordCount, pending.updatedAt));
+      statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) SELECT ?, ?, ?, 1, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, pending.kind, compressedB64, plainInfo.mergedBytes, plainInfo.recordCount, pending.updatedAt, user.id, pending.kind, pending.updatedAt, user.id, pending.kind, pending.updatedAt));
     }
   }
   // One authoritative total, computed AFTER every kind is known — the
@@ -2090,8 +2103,13 @@ export async function applySyncPush(
     changedKindBytes,
   });
   if (projectedBytes > MAX_USER_STORAGE_BYTES) throw new SyncPushError(413, { error: "Sync storage limit exceeded (25MB per user). Remove old progress to free space.", limit: MAX_USER_STORAGE_BYTES });
-  if (statements.length || retiredCleanup.length) {
-    await syncDb(env, syncShard).batch([...statements, ...retiredCleanup]);
+  if (snapshotStatements.length || statements.length || retiredCleanup.length) {
+    const results = await syncDb(env, syncShard).batch([...snapshotStatements, ...statements, ...retiredCleanup]);
+    for (const claim of snapshotClaims) {
+      if ((results[claim.resultIndex]?.meta?.changes ?? 0) === 1) continue;
+      const latest = await syncDb(env, syncShard).prepare("SELECT updated_at FROM sync_document_snapshots WHERE user_id = ? AND kind = ?").bind(user.id, claim.kind).first<{ updated_at: number }>();
+      throw new SyncPushError(409, { error: "Conflict: data has been modified since last fetch", conflict: true, serverUpdatedAt: Number(latest?.updated_at) || claim.currentUpdatedAt, kind: claim.kind });
+    }
     // Fire-and-forget poke: the user's other connected devices pull
     // immediately over the realtime hub (clients no longer idle-poll).
     // The pushing
@@ -7439,7 +7457,10 @@ function parseAuditDetail(raw: unknown): unknown {
         // storage leak).
         const targetShard = userSyncShard(user);
         await ensureShardSchema(env, "sync", targetShard);
-        await syncDb(env, targetShard).prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(targetId).run();
+        await syncDb(env, targetShard).batch([
+          syncDb(env, targetShard).prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(targetId),
+          syncDb(env, targetShard).prepare("DELETE FROM sync_document_snapshots WHERE user_id = ?").bind(targetId),
+        ]);
         await auditLog(env, session.user.id, "delete_user", targetId, { username: user.username, contentReassignedTo: session.user.id, examAttemptsDeleted: deletedExamAttempts, adminAuditRetained: true }, log);
         return json({ ok: true }, 200, origin, log);
       }
@@ -11163,7 +11184,10 @@ export default {
         // Sync shard: no FK cascade across databases (see admin user delete).
         const syncShard = userSyncShard(session.user);
         await ensureShardSchema(env, "sync", syncShard);
-        await syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(session.user.id).run();
+        await syncDb(env, syncShard).batch([
+          syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(session.user.id),
+          syncDb(env, syncShard).prepare("DELETE FROM sync_document_snapshots WHERE user_id = ?").bind(session.user.id),
+        ]);
         return json({ ok: true }, 200, origin, log);
       }
 

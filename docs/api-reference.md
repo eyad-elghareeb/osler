@@ -1428,6 +1428,10 @@ The `records` field inside each document must be a plain object (not an array, n
 
 Both comparisons use `Number(value) >= Number(other)` with `0` as the default if a timestamp is missing. Ties go to the local (incoming) value, which means re-submitting the same record is idempotent.
 
+#### Snapshot concurrency
+
+Clients send the last server `updatedAt` snapshot for each pushed kind in `x-sync-since-<kind>` (for example, `x-sync-since-tracker: 1735000100000`). The legacy `If-Unmodified-Since` header is used for kinds without a per-kind header. The Worker claims each changed kind's snapshot in the same D1 batch as its document writes. If another device claimed that snapshot first, the losing write is skipped and the Worker returns `409 Conflict` with `{ "error": "Conflict: data has been modified since last fetch", "conflict": true, "serverUpdatedAt": 1735000200000, "kind": "tracker" }`. Re-fetch the server snapshot, merge it with the still-local records, and retry. The client does this automatically.
+
 #### Size limits
 
 Each document (`qbank.records` and `flashcards.records` independently) is capped at **900,000 UTF-8 bytes** when serialized to JSON. This is enforced via `new TextEncoder().encode(JSON.stringify(records)).length`, so multi-byte characters (e.g. CJK content) count correctly toward the limit.
@@ -3399,14 +3403,14 @@ The `exp` field inside the JWT payload is in seconds — this is the OAuth/JWT s
 
 ### Conflict resolution in sync
 
-Sync conflicts are resolved entirely by timestamp. There is no server-side conflict detection, no versioning, no diff API for sync — the merge rules are:
+Sync uses per-kind server snapshots to reject concurrent stale writes, then merges records by their timestamps:
 
 - **QBank**: newer `timestamp` wins (ties go to local).
 - **Flashcards**: newer `lastReviewed` wins (ties go to local).
 
-This means if two devices edit the same QBank question offline and then sync, the one with the newer timestamp overwrites the older one — no merge, no three-way diff. For Osler's use case (per-question answer history) this is correct because each question's record is an atomic snapshot, not a partial update.
+If two devices edit different records offline, the client re-pulls and retries so both records converge. If both edit the same QBank question, the record with the newer timestamp wins; there is no three-way field-level diff. For Osler's use case (per-question answer history) each question's record is an atomic snapshot, not a partial update.
 
-If a user reports "my progress was lost", the most common cause is that they had an older device with stale data sync after a newer device had already synced. There is no recovery — the older device's data was correctly discarded by the merge rule. The fix is to ensure devices sync regularly so timestamps stay current.
+If a user reports "my progress was lost", check whether the same record was edited on multiple devices and compare its record timestamp. A 409 keeps the losing device's local changes available for re-pull and retry; same-record edits still resolve by the merge rules above.
 
 ---
 

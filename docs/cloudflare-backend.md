@@ -144,7 +144,7 @@ All API routes are prefixed with `/v1`. Authenticated requests carry `Authorizat
 | Method | Route | Auth | Description |
 | --- | --- | --- | --- |
 | `GET` | `/v1/sync` | Session | Fetch QBank and flashcards progress documents. |
-| `PUT` | `/v1/sync` | Session | Upload and merge QBank and flashcards progress. UTF-8 byte size cap of 900 KB per document. |
+| `PUT` | `/v1/sync` | Session | Upload and merge progress. Per-kind snapshot headers fence concurrent writes; a stale snapshot returns 409 and the client re-pulls before retrying. UTF-8 byte size caps are enforced per document. |
 
 ### Admin — Identity & Stats
 
