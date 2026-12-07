@@ -1946,6 +1946,7 @@ Update a user's role or display name.
 | --- | --- | --- | --- |
 | `role` | string | no | One of `student`, `content_admin`, `admin`. Invalid values are silently ignored (the existing role is kept). |
 | `displayName` | string | no | Trimmed and truncated to 80 chars; empty string after trimming falls back to the existing value |
+| `cohortId` | string or null | no | Trimmed cohort identifier (1–80 characters), or `null` to remove the user from a cohort |
 
 **Cannot demote self**: if the acting admin tries to set their own role to anything other than `admin`, the response is `400`. This prevents accidental self-lockout — ask another admin to demote you.
 
@@ -1957,7 +1958,8 @@ curl -s -X PATCH https://osler-cloud.example.workers.dev/v1/admin/users/9c7e2f1a
   -H "content-type: application/json" \
   -d '{
     "role": "content_admin",
-    "displayName": "Alice (Content Editor)"
+    "displayName": "Alice (Content Editor)",
+    "cohortId": "cardiology-2027"
   }'
 ```
 
@@ -1969,12 +1971,17 @@ curl -s -X PATCH https://osler-cloud.example.workers.dev/v1/admin/users/9c7e2f1a
   "username": "medstudent2025",
   "displayName": "Alice (Content Editor)",
   "role": "content_admin",
+  "cohortId": "cardiology-2027",
   "email": "alice@medschool.edu",
   "createdAt": 1734000000000
 }
 ```
 
-An audit log entry of action `change_role` is written with the old and new role, and the new display name.
+An audit log entry of action `change_role` is written with the old and new role, display name, and cohort assignment.
+
+### Exam cohort access
+
+Scheduled exams are assigned with the `cohortId` field on `POST /v1/admin/exams` and `PATCH /v1/admin/exams/:id`. A student's cohort is set by an administrator using `PATCH /v1/admin/users/:id` with the same `cohortId`; send `null` to unassign the user. `GET /v1/exams`, exam starts, attempt saves, submissions, and results are restricted to exams whose cohort matches the signed-in user's cohort. Exams and users with no cohort are not visible to students. The core database migration `0019_user_cohort_id.sql` and exams database migration `0003_exam_cohort_id.sql` add the fields.
 
 > **Note on existing sessions**: the user's currently-issued session tokens still carry their old role in the JWT payload. Role changes take effect on the next `requireUser` call because the role is looked up from the `users` table at validation time, not from the token. So role changes are effective immediately for authorization, but the `role` field in `/v1/auth/me` responses reflects the current DB state.
 

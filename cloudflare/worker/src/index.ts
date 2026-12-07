@@ -700,6 +700,7 @@ interface UserRow {
   gemini_model?: string | null;
   gemini_max_wait?: number | null;
   email_verified_at?: number | null;
+  cohort_id?: string | null;
   /** Which sync shard owns this user's progress_documents (1-based).
    *  NULL until `npm run db:shard` assigns it — treated as shard 1. */
   sync_shard?: number | null;
@@ -2655,7 +2656,7 @@ function isAdmin(session: SessionRow | null): boolean { return session?.user?.ro
 function isAdminOrContent(session: SessionRow | null): boolean { return ADMIN_ROLES.has(session?.user?.role ?? ""); }
 
 function adminPublicUser(user: UserRow) {
-  return { id: user.id, username: user.username, displayName: user.display_name, role: user.role, email: user.email ?? null, createdAt: user.created_at, updatedAt: user.updated_at ?? user.created_at };
+  return { id: user.id, username: user.username, displayName: user.display_name, role: user.role, email: user.email ?? null, cohortId: user.cohort_id ?? null, createdAt: user.created_at, updatedAt: user.updated_at ?? user.created_at };
 }
 
 /* R2 key helpers */
@@ -7371,8 +7372,14 @@ function parseAuditDetail(raw: unknown): unknown {
         if (targetId === session.user.id && body.role && body.role !== "admin") return json({ error: "You cannot demote yourself" }, 400, origin, log);
         const newRole = body.role && validRoles.has(body.role) ? body.role : user.role;
         const newName = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 80) || user.display_name : user.display_name;
-        await env.DB.prepare("UPDATE users SET role = ?, display_name = ?, updated_at = ? WHERE id = ?").bind(newRole, newName, now(), targetId).run();
-        await auditLog(env, session.user.id, "change_role", targetId, { from: user.role, to: newRole, displayName: newName }, log);
+        let cohortId = user.cohort_id ?? null;
+        if (body.cohortId !== undefined) {
+          if (body.cohortId === null) cohortId = null;
+          else if (typeof body.cohortId === "string" && body.cohortId.trim().length > 0 && body.cohortId.trim().length <= 80) cohortId = body.cohortId.trim();
+          else return json({ error: "cohortId must be null or contain 1–80 characters" }, 400, origin, log);
+        }
+        await env.DB.prepare("UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ?").bind(newRole, newName, cohortId, now(), targetId).run();
+        await auditLog(env, session.user.id, "change_role", targetId, { from: user.role, to: newRole, displayName: newName, cohortId }, log);
         const updated = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
         return json(adminPublicUser(updated), 200, origin, log);
       }
