@@ -292,9 +292,16 @@ npm run build
 # → node scripts/build-sw.js && next build
 # → Output: out/  (Next.js static export)
 npm run deploy:pages
-# → wrangler pages deploy out --project-name osler-mu61
-# → deploys the configured osler-mu61 Pages project
+# → uses CF_PAGES_PROJECT from the deployment environment
 ```
+
+Set the canonical site origin before building so social image URLs match this
+instance. The build uses `site.url` in `public/osler.config.json` first, then
+`NEXT_PUBLIC_SITE_URL`, then Cloudflare Pages' `CF_PAGES_URL`. For local
+development only, it falls back to `http://localhost:3000`. A production build
+fails if none of those production origins is configured; it will not silently
+publish localhost metadata. A fork using the GitHub Actions example below must
+set the `NEXT_PUBLIC_SITE_URL` repository variable to its public site origin.
 
 To preview locally:
 

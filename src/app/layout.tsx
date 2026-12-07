@@ -191,11 +191,16 @@ const IOS_PWA_BLUR_FIX_SCRIPT = `(function(){try{if(!navigator.standalone)return
  * other devices. Prefer the configured canonical origin, falling back to
  * the Cloudflare Pages build URL when deploying there.
  */
-const siteUrl = siteConfig.url ?? process.env.CF_PAGES_URL;
-const metadataBase = siteUrl ? new URL(siteUrl) : undefined;
+const siteUrl = siteConfig.url?.trim()
+  || process.env.NEXT_PUBLIC_SITE_URL?.trim()
+  || process.env.CF_PAGES_URL?.trim();
+if (!siteUrl && process.env.NODE_ENV === "production") {
+  throw new Error("Set site.url in public/osler.config.json or NEXT_PUBLIC_SITE_URL before a production build.");
+}
+const metadataBase = new URL(siteUrl || "http://localhost:3000");
 
 export const metadata: Metadata = {
-  ...(metadataBase ? { metadataBase } : {}),
+  metadataBase,
   title: `${siteName} — ${siteTagline}`,
   description:
     `${siteName} — Quiz, Question Bank, Flashcards, Written Prompts, and OSCE clinical cases.`,
