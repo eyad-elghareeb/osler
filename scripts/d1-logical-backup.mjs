@@ -163,11 +163,11 @@ async function querySchema(database, context) {
   return { tables, objects, rawObjects, rowCounts };
 }
 
-function requiredNonEmptyTables(migrations) {
+function requiredTablePolicy(migrations) {
   const directory = path.resolve(migrations);
-  if (directory === path.resolve(coreMigrations)) return ["users"];
-  if (directory === path.resolve(examsMigrations)) return ["exams"];
-  return [];
+  if (directory === path.resolve(coreMigrations)) return { required: ["users"], nonEmpty: ["users"] };
+  if (directory === path.resolve(examsMigrations)) return { required: ["exams"], nonEmpty: [] };
+  return { required: [], nonEmpty: [] };
 }
 
 function observedSchemaHash(objects) {
@@ -225,19 +225,25 @@ function verifyRestoredSnapshot(database, manifest, schemaObjects, legacySchemaO
   if (skipped.length) console.warn(`Compatibility warning: ${database} manifest predates verification metadata (${skipped.join(", ")}); available checks passed.`);
 }
 
-function assertRequiredRows(database, tables, rowCounts, requiredTables) {
+function assertRequiredRows(database, tables, rowCounts, requiredTables, nonEmptyTables = requiredTables) {
   for (const table of requiredTables) {
     if (!tables.includes(table)) throw new Error(`${database} is missing required authoritative table ${table}.`);
-    if (rowCounts[table] === 0) throw new Error(`${database}.${table} is empty; refusing a backup that should contain data.`);
+    if (nonEmptyTables.includes(table) && rowCounts[table] === 0) {
+      throw new Error(`${database}.${table} is empty; refusing a backup that should contain data.`);
+    }
   }
+  return requiredTables.filter((table) => rowCounts[table] === 0);
 }
 
 async function backupDatabase({ database, migrations, output, context }) {
   if (!database || !migrations || !output) throw new Error("backup requires --database, --migrations, and --output.");
   const { tables, objects, rowCounts } = await querySchema(database, context);
   if (!tables.length) throw new Error(`${database} has no authoritative tables; refusing an empty backup.`);
-  const requiredTables = requiredNonEmptyTables(migrations);
-  assertRequiredRows(database, tables, rowCounts, requiredTables);
+  const { required: requiredTables, nonEmpty: nonEmptyTables } = requiredTablePolicy(migrations);
+  const emptyRequiredTables = assertRequiredRows(database, tables, rowCounts, requiredTables, nonEmptyTables);
+  if (emptyRequiredTables.length) {
+    console.warn(`WARNING: required tables are empty in ${database}: ${emptyRequiredTables.join(", ")}; backup continues and records the warning.`);
+  }
   await mkdir(path.dirname(output), { recursive: true });
   await mkdir(output, { recursive: false });
   const dataFile = `${database}-data.sql`;
@@ -258,7 +264,8 @@ async function backupDatabase({ database, migrations, output, context }) {
     tableRowCounts: rowCounts,
     observedSchemaSha256: observedSchemaHash(objects),
     schemaObjects: canonicalSchemaObjects(objects),
-    requiredNonEmptyTables: requiredTables,
+    requiredNonEmptyTables: nonEmptyTables,
+    emptyRequiredTables,
     dataFile,
     dataSha256,
   };
@@ -320,6 +327,7 @@ async function selfTest() {
     { name: "osler-core-legacy", binding: "DB_LEGACY", migrations: coreMigrations },
     { name: "osler-core-drift", binding: "DB_DRIFT", migrations: coreMigrations },
     { name: "osler-core-no-verify", binding: "DB_NO_VERIFY", migrations: coreMigrations },
+    { name: "osler-exams-empty", binding: "EXAMS_EMPTY", migrations: examsMigrations },
   ];
   const config = path.join(cwd, "wrangler.toml");
   const configText = [
@@ -359,13 +367,19 @@ async function selfTest() {
     const examsBackup = path.join(backupRoot, "exams");
     await backupDatabase({ database: names[0], migrations: coreMigrations, output: coreBackup, context });
     await backupDatabase({ database: names[1], migrations: examsMigrations, output: examsBackup, context });
+    const emptyExamsBackup = path.join(backupRoot, "empty-exams");
+    await backupDatabase({ database: "osler-exams-empty", migrations: examsMigrations, output: emptyExamsBackup, context });
     const coreManifest = JSON.parse(await readFile(path.join(coreBackup, "manifest.json"), "utf8"));
     const examsManifest = JSON.parse(await readFile(path.join(examsBackup, "manifest.json"), "utf8"));
+    const emptyExamsManifest = JSON.parse(await readFile(path.join(emptyExamsBackup, "manifest.json"), "utf8"));
     if (coreManifest.tableRowCounts.users !== 1 || !/^[a-f0-9]{64}$/.test(coreManifest.observedSchemaSha256)) {
       throw new Error("Core backup manifest did not record its user row count and observed schema hash.");
     }
     if (examsManifest.tableRowCounts.exams !== 1 || examsManifest.tableRowCounts.exam_attempts !== 1 || !/^[a-f0-9]{64}$/.test(examsManifest.observedSchemaSha256)) {
       throw new Error("Exams backup manifest did not record its exam/attempt row counts and observed schema hash.");
+    }
+    if (JSON.stringify(emptyExamsManifest.emptyRequiredTables) !== JSON.stringify(["exams"])) {
+      throw new Error("Empty exams backup did not record its required-table warning.");
     }
     await expectReject(
       () => backupDatabase({ database: "osler-core-empty", migrations: coreMigrations, output: path.join(backupRoot, "empty"), context }),
@@ -471,6 +485,10 @@ function manifestSelfTest() {
     rejectedEmpty = error.message.includes("users is empty");
   }
   if (!rejectedEmpty) throw new Error("Manifest guard did not reject an empty required table.");
+  const emptyExamTables = assertRequiredRows("exams", ["exams"], { exams: 0 }, ["exams"], []);
+  if (JSON.stringify(emptyExamTables) !== JSON.stringify(["exams"])) {
+    throw new Error("Manifest guard did not record an empty exams table as a warning.");
+  }
   console.log("PASS backup manifest checks: per-table counts enforce required rows; observed schema hash is deterministic SHA-256.");
 }
 
