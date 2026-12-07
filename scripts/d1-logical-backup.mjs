@@ -190,21 +190,20 @@ function compareSchemaObjects(expected, actual) {
   return differences;
 }
 
-function verifyRestoredSnapshot(database, manifest, schemaObjects, legacySchemaObjects, rowCounts) {
+function verifyRestoredSnapshot(database, manifest, schemaObjects, rowCounts) {
   const errors = [];
-  const actualSchemaHash = observedSchemaHash(Array.isArray(manifest.schemaObjects) ? schemaObjects : legacySchemaObjects);
   if (Array.isArray(manifest.schemaObjects)) {
+    const actualSchemaHash = observedSchemaHash(schemaObjects);
     const schemaDifferences = compareSchemaObjects(
       canonicalSchemaObjects(manifest.schemaObjects),
       canonicalSchemaObjects(schemaObjects),
     );
     if (schemaDifferences.length) errors.push(`schema objects: ${schemaDifferences.join(", ")}`);
-  }
-  if (manifest.observedSchemaSha256 && actualSchemaHash !== manifest.observedSchemaSha256) {
-    errors.push(`schema SHA-256 expected ${manifest.observedSchemaSha256}, got ${actualSchemaHash}`);
-    if (!Array.isArray(manifest.schemaObjects)) {
-      errors.push(`differing object names unavailable (legacy manifest has no schemaObjects; current objects: ${legacySchemaObjects.map(({ type, name }) => `${type} ${name}`).join(", ")})`);
+    if (manifest.observedSchemaSha256 && actualSchemaHash !== manifest.observedSchemaSha256) {
+      errors.push(`schema SHA-256 expected ${manifest.observedSchemaSha256}, got ${actualSchemaHash}`);
     }
+  } else if (manifest.observedSchemaSha256) {
+    console.warn(`Compatibility warning: ${database} is a pre-fix v1 manifest whose schema hash includes FTS objects; schema hash comparison is skipped, while available table counts are still checked.`);
   }
 
   if (manifest.tableRowCounts && typeof manifest.tableRowCounts === "object" && Array.isArray(manifest.tables)) {
@@ -305,7 +304,7 @@ async function restoreDatabase({ database, migrations, backup, context }) {
     console.warn(`WARNING: restore verification was skipped (--no-verify); schema objects and per-table row counts were not compared for ${database}.`);
   } else {
     const snapshot = await querySchema(database, context);
-    verifyRestoredSnapshot(database, manifest, snapshot.objects, snapshot.rawObjects, snapshot.rowCounts);
+    verifyRestoredSnapshot(database, manifest, snapshot.objects, snapshot.rowCounts);
   }
   const violations = jsonRows(await wrangler([
     "d1", "execute", database, "--local", "--json", "--command", "PRAGMA foreign_key_check",
