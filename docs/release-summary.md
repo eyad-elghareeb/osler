@@ -20,9 +20,17 @@ applied them:
 - Exams database `osler-exams`: `0003_exam_cohort_id.sql`,
   `0004_default_cohort_backfill.sql`.
 
-Before either database is migrated, the owner must fill both bookmark rows in
-the release record in [deployment.md](deployment.md), and verify both logical
-backup manifests are readable. If either bookmark is blank, stop.
+Both bookmarks were read from the authenticated Cloudflare account
+`Eyad.elghareeb@gmail.com's Account` on 2026-12-07, 4 seconds apart:
+
+| Database | Captured at (UTC) | Bookmark |
+|---|---|---|
+| `osler-cloud` | 2026-12-07 19:43:58.758 | `00002de2-0000004e-0000513a-fb90d605e8b1712416a4f3c1772a67f4` |
+| `osler-exams` | 2026-12-07 19:44:02.347 | `00001b31-00000000-0000513a-1e0a8a3998b3d32e39a0c3a5ed0803e7` |
+
+The release record is filled in [deployment.md](deployment.md). The logical
+backup manifests still need to be taken and verified before production
+migration.
 
 ## Watch during the first hour
 
@@ -43,8 +51,8 @@ immediately before migration. Print and confirm the account and exact database
 name before each command:
 
 ```bash
-npx wrangler d1 time-travel restore osler-cloud --bookmark="<CORE_PRE_MIGRATION_BOOKMARK>"
-npx wrangler d1 time-travel restore osler-exams --bookmark="<EXAMS_PRE_MIGRATION_BOOKMARK>"
+npx wrangler d1 time-travel restore osler-cloud --bookmark="00002de2-0000004e-0000513a-fb90d605e8b1712416a4f3c1772a67f4"
+npx wrangler d1 time-travel restore osler-exams --bookmark="00001b31-00000000-0000513a-1e0a8a3998b3d32e39a0c3a5ed0803e7"
 ```
 
 Each restore destructively replaces that database with its earlier state.
