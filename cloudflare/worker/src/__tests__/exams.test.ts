@@ -66,7 +66,7 @@ describe("exam cohort access", () => {
     expect(hasExamCohortAccess({ cohort_id: "" }, { cohort_id: undefined })).toBe(true);
   });
 
-  it("keeps named cohorts isolated from the default cohort", () => {
+  it("does not show a legacy null-cohort exam to a named-cohort student", () => {
     expect(hasExamCohortAccess({ cohort_id: null }, { cohort_id: "cohort-a" })).toBe(false);
     expect(hasExamCohortAccess({ cohort_id: "cohort-a" }, { cohort_id: null })).toBe(false);
     expect(hasExamCohortAccess({ cohort_id: "cohort-a" }, { cohort_id: "cohort-a" })).toBe(true);

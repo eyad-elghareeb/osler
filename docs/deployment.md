@@ -217,9 +217,11 @@ have completed successfully.
 
 The cohort backfills update only `users.cohort_id` and `exams.cohort_id`.
 They do not touch `exam_attempts`; an `in_progress` attempt retains its status,
-answers, and deadline. An old Worker can write NULL cohort values during the
-migration-to-deploy interval; the new Worker treats those values as `default`
-so students keep working until the migration completes.
+answers, and deadline. NULL means `default`, not visible-to-all: a legacy exam
+becomes a default-cohort exam, so students already assigned to a named cohort
+stop seeing it until an operator reassigns that exam to their cohort. An old
+Worker can write NULL cohort values during the migration-to-deploy interval;
+the new Worker treats those values as `default`.
 
 Optional but recommended as data grows: shard D1 into up to eight databases — core, a six-shard sync pool (user-partitioned, ~2.5 GB usable), and telemetry — each with its own 500 MB free-tier ceiling —
 `npm run db:shard` (see the worker README's "D1 sharding"). Read/write row
