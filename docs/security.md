@@ -332,6 +332,7 @@ The 310,000-iteration PBKDF2 takes ~50–100ms per hash on a Worker. This is int
 | Session tokens | sessionStorage + localStorage mirror (no cookie) | ✅ (hash only) | — |
 | Content objects (quiz/article/flashcard JSON) | ✅ (cached) | — | ✅ (admin-managed) |
 | Admin audit log | — | ✅ | — |
+| Exam attempts | — | ✅ (dedicated exams database) | — |
 
 ### Data export
 
@@ -349,7 +350,7 @@ This is the GDPR "right to data portability" — users can take their data with 
 
 ### Data deletion
 
-Users can self-delete via `DELETE /v1/account` (requires `confirm: "DELETE"` and password verification). Admins can delete via `DELETE /v1/admin/users/:id`. Both delete all user data including sessions, progress, OAuth links, password reset tokens, and (for self-delete) content objects. Admin-driven deletes **reassign** content objects to the acting admin so published content stays live.
+Users can self-delete via `DELETE /v1/account` (requires `confirm: "DELETE"` and password verification). Admins can delete a user's data via `DELETE /v1/admin/users/:id`; this action is recorded in `admin_audit`. Both paths delete the user's exam attempts from the dedicated exams database, along with sessions, progress, OAuth links, password reset tokens, and (for self-delete) content objects. Admin-driven deletes **reassign** content objects to the acting admin so published content stays live. The admin audit record is retained for the normal 365-day audit period after the target account is removed.
 
 ### Data retention
 

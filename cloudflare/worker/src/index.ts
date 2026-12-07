@@ -59,6 +59,7 @@ import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, type ExamRouteCtx } from "./exams";
+import { ensureExamSchema, examDb } from "./exams";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
@@ -7379,6 +7380,12 @@ function parseAuditDetail(raw: unknown): unknown {
         if (targetId === session.user.id) return json({ error: "Cannot delete your own account" }, 400, origin, log);
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
         if (!user) return json({ error: "User not found" }, 404, origin, log);
+        let deletedExamAttempts = 0;
+        if (env.EXAMS_DB) {
+          await ensureExamSchema(env);
+          const deleted = await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(targetId).run();
+          deletedExamAttempts = Number(deleted.meta?.changes ?? 0);
+        }
         await env.DB.batch([
           // No PRAGMA here: D1 already enforces declared foreign keys, and a
           // PRAGMA inside a batch is transaction-local, so it was a no-op.
@@ -7419,7 +7426,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const targetShard = userSyncShard(user);
         await ensureShardSchema(env, "sync", targetShard);
         await syncDb(env, targetShard).prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(targetId).run();
-        await auditLog(env, session.user.id, "delete_user", targetId, { username: user.username, contentReassignedTo: session.user.id }, log);
+        await auditLog(env, session.user.id, "delete_user", targetId, { username: user.username, contentReassignedTo: session.user.id, examAttemptsDeleted: deletedExamAttempts, adminAuditRetained: true }, log);
         return json({ ok: true }, 200, origin, log);
       }
     }
@@ -11111,6 +11118,10 @@ export default {
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         if (body.confirm !== "DELETE") return json({ error: "Type DELETE to confirm account deletion" }, 400, origin, log);
         if (Number(session.user.has_password ?? 1) === 1 && !await passwordMatches(String(body.password || ""), session.user.password_salt, session.user.password_hash)) return json({ error: "Current password is incorrect" }, 401, origin, log);
+        if (env.EXAMS_DB) {
+          await ensureExamSchema(env);
+          await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(session.user.id).run();
+        }
         await env.DB.batch([
           // No PRAGMA: see the admin delete path above.
           env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(session.user.id),
