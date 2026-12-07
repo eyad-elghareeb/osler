@@ -187,6 +187,13 @@ The core and exams databases migrate independently. Before deploying a Worker
 that reads cohort fields or refresh-token idle timestamps, apply migrations to
 both databases while the old Worker is still serving:
 
+Before running remote commands, replace the `REPLACE_WITH_D1_DATABASE_ID` and
+`REPLACE_WITH_EXAMS_D1_DATABASE_ID` placeholders in the environment's
+`cloudflare/worker/wrangler.toml` with the IDs for that same environment. The
+tracked config intentionally contains placeholders; Wrangler cannot target the
+production databases until the operator supplies the real IDs. Keep the core
+and exams IDs paired with the same deployment environment.
+
 1. Core: `npm run db:migrate --prefix cloudflare/worker` applies
    `0019_user_cohort_id.sql`, `0020_refresh_token_idle_expiry.sql`, then
    `0021_default_cohort_backfill.sql`.
