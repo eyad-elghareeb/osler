@@ -61,6 +61,10 @@ Osler is a medical education platform. The assets we protect:
 
 ## 2. Authentication & sessions
 
+### Desktop GitHub OAuth
+
+The Tauri admin app uses the authorization-code flow with PKCE (`S256`) and a public client ID. The release workflow and `build.rs` do not accept or inject a GitHub client secret. GitHub's OAuth token endpoint still requires a client secret for OAuth Apps, so an operator may enter it at runtime in the admin app; it is stored in the user's OS config directory and is not protected from that user's local account. Any previously distributed build containing a client secret must be treated as exposed. The project owner must rotate that credential in GitHub manually; this change does not perform rotation.
+
 ### Session token format
 
 A session token is `<base64url(payload)>.<base64url(hmac-sha256(payload, JWT_SECRET))>` where payload is:

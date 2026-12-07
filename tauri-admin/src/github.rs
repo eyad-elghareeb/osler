@@ -24,11 +24,13 @@
 // used. `gh_sign_out` clears both.
 
 use crate::commands::ProjectRoot;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{State, Window};
@@ -44,17 +46,6 @@ use tauri::{State, Window};
 /// This is a public OAuth app identifier — never a secret.
 const DEFAULT_GH_CLIENT_ID: &str = match option_env!("OSLER_GH_CLIENT_ID") {
     Some(id) if !id.is_empty() => id,
-    _ => "",
-};
-
-/// Optional OAuth client_secret, injected at build time from the
-/// `GH_OAUTH_CLIENT_SECRET` value in the project's `.env`. Only needed when the
-/// GitHub OAuth App is registered as a *confidential* app. Like the client_id,
-/// this is supplied by the builder of the app (not the end user) and is safe to
-/// bake into a privately-distributed build. For public releases, the app should
-/// be registered as a public client so no secret is required.
-const DEFAULT_GH_CLIENT_SECRET: &str = match option_env!("OSLER_GH_CLIENT_SECRET") {
-    Some(s) if !s.is_empty() => s,
     _ => "",
 };
 
@@ -178,20 +169,15 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-/// Generate an unguessable OAuth state string. Combines nanosecond timestamp,
-/// process id, and a per-process atomic counter, then hex-encodes the mix.
-/// Sufficient entropy for CSRF protection — we don't need cryptographic
-/// randomness here, just unguessability within a single sign-in session.
-fn random_state() -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id() as u128;
-    let n = COUNTER.fetch_add(1, Ordering::SeqCst) as u128;
-    let mixed = nanos ^ (pid << 64) ^ (n << 32);
-    format!("{:032x}", mixed)
+/// Generate cryptographically random OAuth state and PKCE verifier material.
+fn secure_random_token() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes).map_err(|e| format!("Could not generate OAuth randomness: {}", e))?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn pkce_challenge(code_verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()))
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -482,7 +468,7 @@ fn write_response_html(stream: &mut std::net::TcpStream, status: u16, body: &str
     let _ = stream.flush();
 }
 
-fn start_callback_server(expected_state: String, client_id: String, client_secret: String) {
+fn start_callback_server(expected_state: String, client_id: String, client_secret: String, code_verifier: String) {
     std::thread::spawn(move || {
         let listener = match TcpListener::bind(("127.0.0.1", LOCAL_CALLBACK_PORT)) {
             Ok(l) => l,
@@ -593,7 +579,7 @@ fn start_callback_server(expected_state: String, client_id: String, client_secre
             return;
         }
 
-        match exchange_code_for_token(&code, &client_id, &client_secret) {
+        match exchange_code_for_token(&code, &client_id, &client_secret, &code_verifier) {
             Ok(token) => {
                 write_response_html(
                     &mut stream,
@@ -622,10 +608,11 @@ fn start_callback_server(expected_state: String, client_id: String, client_secre
 /// Exchange the OAuth code for an access token. Calls
 /// POST https://github.com/login/oauth/access_token with `Accept: application/json`
 /// so the response is parseable JSON (default is URL-encoded form).
-fn exchange_code_for_token(code: &str, client_id: &str, client_secret: &str) -> Result<String, String> {
+fn exchange_code_for_token(code: &str, client_id: &str, client_secret: &str, code_verifier: &str) -> Result<String, String> {
     let mut body = json!({
         "client_id": client_id,
         "code": code,
+        "code_verifier": code_verifier,
         "redirect_uri": REDIRECT_URI,
     });
     if !client_secret.is_empty() {
@@ -673,10 +660,9 @@ pub fn gh_get_oauth_config() -> Result<Value, String> {
     // The effective client_id is the user override if set, else the build-time
     // default. `usingDefaultApp` tells the UI to show a "preconfigured" hint.
     let using_default = cfg.client_id.is_empty() && !DEFAULT_GH_CLIENT_ID.is_empty();
-    let secret_from_default = cfg.client_secret.is_empty() && !DEFAULT_GH_CLIENT_SECRET.is_empty();
     Ok(json!({
         "clientId": if cfg.client_id.is_empty() { DEFAULT_GH_CLIENT_ID } else { cfg.client_id.as_str() },
-        "clientSecretSet": !cfg.client_secret.is_empty() || secret_from_default,
+        "clientSecretSet": !cfg.client_secret.is_empty(),
         "redirectUri": REDIRECT_URI,
         "scopes": OAUTH_SCOPES,
         "defaultClientId": DEFAULT_GH_CLIENT_ID,
@@ -714,14 +700,6 @@ pub fn gh_sign_in(window: Window) -> Result<Value, String> {
         );
     };
 
-    // Prefer the user's saved secret; otherwise fall back to the build-time
-    // default secret (for confidential OAuth apps).
-    let client_secret = if !cfg.client_secret.is_empty() {
-        cfg.client_secret.clone()
-    } else {
-        DEFAULT_GH_CLIENT_SECRET.to_string()
-    };
-
     // If a flow is already pending, refuse to start another — the port is busy.
     {
         let p = shared_oauth().lock().unwrap();
@@ -730,7 +708,9 @@ pub fn gh_sign_in(window: Window) -> Result<Value, String> {
         }
     }
 
-    let state = random_state();
+    let state = secure_random_token()?;
+    let code_verifier = secure_random_token()?;
+    let code_challenge = pkce_challenge(&code_verifier);
     {
         let mut p = shared_oauth().lock().unwrap();
         p.state = state.clone();
@@ -739,15 +719,16 @@ pub fn gh_sign_in(window: Window) -> Result<Value, String> {
         p.token = String::new();
     }
 
-    start_callback_server(state.clone(), client_id.clone(), client_secret.clone());
+    start_callback_server(state.clone(), client_id.clone(), cfg.client_secret.clone(), code_verifier);
 
     let auth_url = format!(
-        "{}?client_id={}&redirect_uri={}&scope={}&state={}",
+        "{}?client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256",
         GH_OAUTH_AUTHORIZE,
         url_encode(&client_id),
         url_encode(REDIRECT_URI),
         url_encode(OAUTH_SCOPES),
         url_encode(&state),
+        url_encode(&code_challenge),
     );
 
     // Open in the system browser.
@@ -1125,4 +1106,26 @@ pub fn gh_close_pr(
     );
     let _resp = authed_patch(&url, &token, &json!({ "state": "closed" }))?;
     Ok(json!({ "closed": true, "number": pr_number }))
+}
+
+#[cfg(test)]
+mod oauth_pkce_tests {
+    use super::{pkce_challenge, secure_random_token};
+
+    #[test]
+    fn uses_the_rfc_7636_s256_challenge_vector() {
+        assert_eq!(
+            pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
+    #[test]
+    fn verifier_material_is_cryptographic_and_url_safe() {
+        let first = secure_random_token().expect("OS random source should be available");
+        let second = secure_random_token().expect("OS random source should be available");
+        assert_eq!(first.len(), 43);
+        assert!(first.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'));
+        assert_ne!(first, second);
+    }
 }

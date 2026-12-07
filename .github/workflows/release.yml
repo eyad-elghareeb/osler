@@ -36,9 +36,8 @@ jobs:
 
       # build.rs reads tauri-admin/.env (file only, not process env), so
       # materialise the OAuth client id for the preconfigured GitHub sign-in.
-      # The client_secret is deliberately NOT written: build.rs no longer reads
-      # it, and a secret baked into a downloadable installer is a published
-      # secret. Users of a confidential OAuth App enter it at runtime.
+      # GitHub sign-in uses PKCE; this release file materialises only the
+      # public client ID. No client secret is a build input.
       - name: Write OAuth env file
         working-directory: tauri-admin
         shell: bash
