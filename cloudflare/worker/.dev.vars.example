@@ -57,12 +57,14 @@ CF_ANALYTICS_TOKEN=
 # R2 bucket the live ops/storage queries are scoped to.
 CF_R2_BUCKET=osler-content
 
-# ─── Optional: Field-level encryption (AES-256-GCM for Gemini keys) ─────────
+# ─── Local-only exception: field-level encryption for Gemini keys ───────────
 
 # 32-byte base64url-encoded key used to encrypt sensitive per-user fields
 # (Gemini API key) at rest in D1. Generate with:
 #   openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
-# Without this key, fields are stored in plaintext.
+# Outside loopback local development this secret is required; the Worker
+# refuses requests if it is absent, malformed, or shorter than 32 bytes.
+# A loopback Wrangler dev server may omit it for local-only development.
 GEMINI_ENCRYPTION_KEY=
 
 # ─────────────────────────────────────────────────────────────────────────────

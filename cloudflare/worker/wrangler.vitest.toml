@@ -132,6 +132,8 @@ ALLOWED_ORIGIN = "http://localhost:3000"
 # free human-verification gate on register/login/reset that distributed
 # attackers cannot parallelize.
 TURNSTILE_ENABLED = "false"
+# Test-only 32-byte key; deployments must use a generated Worker secret.
+GEMINI_ENCRYPTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 # The Worker callback base URL. Replace after first deployment.
 WORKER_URL = "http://localhost:8787"
 # Per-invocation subrequest budget for bulk admin work (adopt/backfill/copy/

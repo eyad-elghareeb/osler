@@ -803,8 +803,8 @@ async function deriveFieldKey(rawKey: string, salt: Uint8Array): Promise<CryptoK
   );
 }
 
-async function encryptField(plaintext: string, encryptionKey?: string): Promise<string> {
-  if (!encryptionKey) return plaintext;
+export async function encryptField(plaintext: string, encryptionKey?: string): Promise<string> {
+  if (!encryptionKey) throw new Error("GEMINI_ENCRYPTION_KEY is required to encrypt sensitive fields");
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveFieldKey(encryptionKey, salt);
@@ -1126,7 +1126,7 @@ function requestOrigin(request: Request, env: Env): string {
  * operator sets an https ALLOWED_ORIGIN. localhost is exempt so `wrangler dev`
  * keeps working.
  */
-function originConfigError(env: Env): string | null {
+function originConfigError(env: Env, request: Request): string | null {
   const allowed = (env.ALLOWED_ORIGIN || "").trim();
   if (!allowed) return "ALLOWED_ORIGIN is not set";
   let parsed: URL;
@@ -1134,6 +1134,16 @@ function originConfigError(env: Env): string | null {
   const host = parsed.hostname;
   const local = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".localhost");
   if (parsed.protocol !== "https:" && !local) return "ALLOWED_ORIGIN must use https for a public host";
+  const requestHost = new URL(request.url).hostname;
+  const loopbackRequest = requestHost === "localhost" || requestHost === "127.0.0.1" || requestHost === "::1" || requestHost === "[::1]" || requestHost.endsWith(".localhost");
+  if (!env.GEMINI_ENCRYPTION_KEY && !loopbackRequest) return "GEMINI_ENCRYPTION_KEY is required outside local development";
+  if (env.GEMINI_ENCRYPTION_KEY) {
+    try {
+      if (unb64url(env.GEMINI_ENCRYPTION_KEY).length < 32) return "GEMINI_ENCRYPTION_KEY must decode to at least 32 bytes";
+    } catch {
+      return "GEMINI_ENCRYPTION_KEY must be valid base64url";
+    }
+  }
   return null;
 }
 
@@ -9673,7 +9683,7 @@ export default {
     if (!env.DB || !env.JWT_SECRET) return json({ error: "Worker is not configured" }, 503, origin, { requestId: "unconfigured" });
     // Development defaults must not survive into a public deployment. The 503
     // body names the problem, so a monitor sees why the instance is refusing.
-    const cfgError = originConfigError(env);
+    const cfgError = originConfigError(env, request);
     if (cfgError) return json({ error: cfgError }, 503, origin, { requestId: "misconfigured" });
 
     const url = new URL(request.url);
