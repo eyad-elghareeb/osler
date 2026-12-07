@@ -147,18 +147,6 @@ function step(label) {
 function readFile(p) { return fs.readFileSync(p, "utf8"); }
 function writeFile(p, s) { fs.writeFileSync(p, s); }
 
-function patchFile(p, replacements) {
-  let text = readFile(p);
-  let changed = false;
-  for (const [from, to] of replacements) {
-    if (text.includes(from)) { text = text.replace(from, to); changed = true; }
-    else if (text.includes(to)) { /* already patched */ }
-    else console.warn(`  ⚠  pattern not found in ${path.basename(p)}: ${from}`);
-  }
-  if (changed) writeFile(p, text);
-  return changed;
-}
-
 function parseEnvFile(p) {
   const out = {};
   if (!fs.existsSync(p)) { console.error(`Error: env file not found: ${p}`); process.exit(1); }
