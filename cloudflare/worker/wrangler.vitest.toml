@@ -19,7 +19,7 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "osler-cloud"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "00000000-0000-4000-8000-000000000001" # local Vitest namespace only
 
 # ── Dedicated exams database (REQUIRED for exam mode) ──
 # Exams, attempts and per-question stats live in their OWN database: exam
@@ -34,7 +34,7 @@ database_id = "REPLACE_WITH_D1_DATABASE_ID"
 [[d1_databases]]
 binding = "EXAMS_DB"
 database_name = "osler-exams"
-database_id = "REPLACE_WITH_EXAMS_D1_DATABASE_ID"
+database_id = "00000000-0000-4000-8000-000000000002" # local Vitest namespace only
 migrations_dir = "migrations-exams"
 
 # ── BEGIN optional D1 shards (managed by `npm run db:shard`) ──
@@ -53,43 +53,36 @@ migrations_dir = "migrations-exams"
 # [[d1_databases]]
 # binding = "DB_SYNC_1"
 # database_name = "osler-sync-1"
-# database_id = "REPLACE_WITH_SYNC_1_D1_ID"
 # migrations_dir = "migrations-sync"
 #
 # [[d1_databases]]
 # binding = "DB_SYNC_2"
 # database_name = "osler-sync-2"
-# database_id = "REPLACE_WITH_SYNC_2_D1_ID"
 # migrations_dir = "migrations-sync"
 #
 # [[d1_databases]]
 # binding = "DB_SYNC_3"
 # database_name = "osler-sync-3"
-# database_id = "REPLACE_WITH_SYNC_3_D1_ID"
 # migrations_dir = "migrations-sync"
 #
 # [[d1_databases]]
 # binding = "DB_SYNC_4"
 # database_name = "osler-sync-4"
-# database_id = "REPLACE_WITH_SYNC_4_D1_ID"
 # migrations_dir = "migrations-sync"
 #
 # [[d1_databases]]
 # binding = "DB_SYNC_5"
 # database_name = "osler-sync-5"
-# database_id = "REPLACE_WITH_SYNC_5_D1_ID"
 # migrations_dir = "migrations-sync"
 #
 # [[d1_databases]]
 # binding = "DB_SYNC_6"
 # database_name = "osler-sync-6"
-# database_id = "REPLACE_WITH_SYNC_6_D1_ID"
 # migrations_dir = "migrations-sync"
 #
 # [[d1_databases]]
 # binding = "DB_TELEMETRY"
 # database_name = "osler-telemetry"
-# database_id = "REPLACE_WITH_TELEMETRY_D1_ID"
 # migrations_dir = "migrations-telemetry"
 # ── END optional D1 shards ──
 

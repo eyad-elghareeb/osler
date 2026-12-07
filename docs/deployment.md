@@ -145,11 +145,29 @@ npm install
 
 # 2. Create the D1 database
 npx wrangler d1 create osler-cloud
-# → Copy the returned database_id into wrangler.toml → [[d1_databases]]
+# → Record the returned ID; fill it into the DB binding in Step 0
 
 # 3. (Optional) Create the R2 bucket for admin content management
 npx wrangler r2 bucket create osler-content
 ```
+
+Step 0 is the first deploy-day action after provisioning: configure both D1
+IDs before running any remote migration or deployment command.
+
+### Step 0: Configure the target environment's D1 IDs
+
+The tracked Worker template intentionally has no account-specific D1 IDs. In
+Cloudflare Dashboard, open **Workers & Pages → D1 SQL Databases**, select the
+core database (default name `osler-cloud`) and copy its UUID into
+`cloudflare/worker/wrangler.toml` in the `[[d1_databases]]` block whose
+`binding` is `DB`, as `database_id = "<core database UUID>"`. Repeat for the
+exams database (default name `osler-exams`) in the block whose `binding` is
+`EXAMS_DB`. For a separate production/staging config, fill both IDs from that
+same environment; never pair a production core DB with another environment's
+exams DB. The local test-only `wrangler.vitest.toml` IDs are fixed local
+namespaces and must not be copied to a remote deployment. Alternatively,
+`npm run cloudflare:init -- --origin https://your-site.example` can provision
+the databases and insert their IDs into the local Worker config.
 
 ### Step 2: Set Worker secrets
 
@@ -187,12 +205,9 @@ The core and exams databases migrate independently. Before deploying a Worker
 that reads cohort fields or refresh-token idle timestamps, apply migrations to
 both databases while the old Worker is still serving:
 
-Before running remote commands, replace the `REPLACE_WITH_D1_DATABASE_ID` and
-`REPLACE_WITH_EXAMS_D1_DATABASE_ID` placeholders in the environment's
-`cloudflare/worker/wrangler.toml` with the IDs for that same environment. The
-tracked config intentionally contains placeholders; Wrangler cannot target the
-production databases until the operator supplies the real IDs. Keep the core
-and exams IDs paired with the same deployment environment.
+Before running remote commands, complete Step 0 for the target environment.
+Wrangler cannot target remote databases until both real IDs are configured.
+Keep the core and exams IDs paired with the same deployment environment.
 
 1. Core: `npm run db:migrate --prefix cloudflare/worker` applies
    `0019_user_cohort_id.sql`, `0020_refresh_token_idle_expiry.sql`, then
