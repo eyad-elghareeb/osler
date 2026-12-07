@@ -2363,6 +2363,7 @@ async function beginAccountDeletion(env: Env, user: UserRow, actorId: string, mo
     deletionIntentId: intentId,
     mode,
     requestedAt,
+    examAttempts: env.EXAMS_DB ? "pending deletion" : "none (EXAMS_DB is unbound; no exam attempts to remove)",
   });
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO account_deletion_intents
@@ -2383,9 +2384,9 @@ async function beginAccountDeletion(env: Env, user: UserRow, actorId: string, mo
 
 async function completePersistedAccountDeletion(env: Env, intent: AccountDeletionIntent): Promise<void> {
   await completeAccountDeletion(intent, {
-    deleteExamAttempts: async ({ user_id }) => {
+    ...(env.EXAMS_DB ? { deleteExamAttempts: async ({ user_id }: AccountDeletionIntent) => {
       await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(user_id).run();
-    },
+    } } : {}),
     markAttemptsDeleted: async ({ id }) => {
       await env.DB.prepare("UPDATE account_deletion_intents SET state = 'attempts_deleted' WHERE id = ? AND state = 'pending'").bind(id).run();
     },
@@ -2433,8 +2434,7 @@ async function completePersistedAccountDeletion(env: Env, intent: AccountDeletio
 }
 
 async function reconcileAccountDeletions(env: Env): Promise<void> {
-  if (!env.EXAMS_DB) return;
-  await ensureExamSchema(env);
+  if (env.EXAMS_DB) await ensureExamSchema(env);
   const pending = await env.DB.prepare("SELECT * FROM account_deletion_intents WHERE state != 'done' ORDER BY requested_at LIMIT 25").all<AccountDeletionIntent>();
   for (const intent of pending.results ?? []) {
     try {
@@ -7533,8 +7533,7 @@ function parseAuditDetail(raw: unknown): unknown {
       }
       if (request.method === "DELETE") {
         if (targetId === session.user.id) return json({ error: "Cannot delete your own account" }, 400, origin, log);
-        if (!env.EXAMS_DB) return json({ error: "Account deletion is unavailable because the exams database is not configured", code: "exams_not_configured" }, 503, origin, log);
-        await ensureExamSchema(env);
+        if (env.EXAMS_DB) await ensureExamSchema(env);
         let intent = await findAccountDeletionIntent(env, targetId);
         if (!intent) {
           const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<UserRow>();
@@ -11234,8 +11233,7 @@ export default {
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         if (body.confirm !== "DELETE") return json({ error: "Type DELETE to confirm account deletion" }, 400, origin, log);
         if (Number(session.user.has_password ?? 1) === 1 && !await passwordMatches(String(body.password || ""), session.user.password_salt, session.user.password_hash)) return json({ error: "Current password is incorrect" }, 401, origin, log);
-        if (!env.EXAMS_DB) return json({ error: "Account deletion is unavailable because the exams database is not configured", code: "exams_not_configured" }, 503, origin, log);
-        await ensureExamSchema(env);
+        if (env.EXAMS_DB) await ensureExamSchema(env);
         const intent = await beginAccountDeletion(env, session.user, session.user.id, "self");
         await completePersistedAccountDeletion(env, intent);
         return json({ ok: true }, 200, origin, log);

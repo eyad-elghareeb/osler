@@ -13,7 +13,7 @@ export interface AccountDeletionIntent {
 }
 
 export interface AccountDeletionSteps {
-  deleteExamAttempts(intent: AccountDeletionIntent): Promise<void>;
+  deleteExamAttempts?(intent: AccountDeletionIntent): Promise<void>;
   markAttemptsDeleted(intent: AccountDeletionIntent): Promise<void>;
   deleteAccountAndMark(intent: AccountDeletionIntent): Promise<void>;
   deleteSyncData(intent: AccountDeletionIntent): Promise<void>;
@@ -26,7 +26,7 @@ export async function completeAccountDeletion(
   steps: AccountDeletionSteps,
 ): Promise<void> {
   if (intent.state === "pending") {
-    await steps.deleteExamAttempts(intent);
+    await steps.deleteExamAttempts?.(intent);
     await steps.markAttemptsDeleted(intent);
   }
   if (intent.state === "pending" || intent.state === "attempts_deleted") {
