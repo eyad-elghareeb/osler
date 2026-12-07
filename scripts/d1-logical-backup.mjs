@@ -1,0 +1,293 @@
+#!/usr/bin/env node
+import { createHash, randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import readline from "node:readline/promises";
+import { stdin, stdout } from "node:process";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const workerRoot = path.join(repoRoot, "cloudflare", "worker");
+const wranglerBin = path.join(workerRoot, "node_modules", "wrangler", "bin", "wrangler.js");
+const coreMigrations = path.join(workerRoot, "migrations");
+const examsMigrations = path.join(workerRoot, "migrations-exams");
+
+function parseArgs(argv) {
+  const [action, ...rest] = argv;
+  const options = {};
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i];
+    if (arg === "--remote" || arg === "--local") options.mode = arg.slice(2);
+    else if (arg.startsWith("--")) {
+      const key = arg.slice(2);
+      const value = rest[i + 1];
+      if (!value || value.startsWith("--")) throw new Error(`Missing value for ${arg}`);
+      options[key.replaceAll("-", "_")] = value;
+      i += 1;
+    } else throw new Error(`Unexpected argument: ${arg}`);
+  }
+  return { action, ...options };
+}
+
+function commandArgs(args, context) {
+  const globalArgs = context.config
+    ? ["--config", context.config, "--cwd", context.cwd]
+    : ["--config", path.join(workerRoot, "wrangler.toml"), "--cwd", workerRoot];
+  return [...globalArgs, ...args];
+}
+
+async function confirmRemote(account, database, command) {
+  if (!account) throw new Error("Remote operations require --account-name.");
+  console.log(`Cloudflare account: ${account}`);
+  console.log(`Exact D1 target: ${database}`);
+  console.log(`Command: wrangler ${command.join(" ")}`);
+  const rl = readline.createInterface({ input: stdin, output: stdout });
+  try {
+    const answer = await rl.question(`Owner confirmation required. Type BACKUP ${database} to continue: `);
+    if (answer !== `BACKUP ${database}`) throw new Error("Remote operation cancelled; confirmation did not match.");
+  } finally {
+    rl.close();
+  }
+}
+
+async function wrangler(args, context, database, label = "local command") {
+  const command = commandArgs(args, context);
+  if (context.mode === "remote") await confirmRemote(context.account_name, database, command);
+  const result = spawnSync(process.execPath, [wranglerBin, ...command], {
+    cwd: context.cwd ?? workerRoot,
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+    input: context.input,
+    env: process.env,
+  });
+  if (result.status !== 0) {
+    if (result.stdout) process.stderr.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+    throw new Error(`${label} failed with exit ${result.status ?? result.signal}.`);
+  }
+  return result.stdout.trim();
+}
+
+function jsonRows(output) {
+  let value;
+  try {
+    value = JSON.parse(output);
+  } catch {
+    throw new Error(`Could not parse Wrangler JSON output: ${output.slice(0, 300)}`);
+  }
+  const blocks = Array.isArray(value) ? value : [value];
+  return blocks.flatMap((block) => {
+    if (block.success === false) throw new Error("D1 query returned success=false.");
+    return block.results ?? [];
+  });
+}
+
+function migrationHashes(directory) {
+  return readdir(directory, { withFileTypes: true }).then(async (entries) =>
+    Promise.all(entries
+      .filter((entry) => entry.isFile() && /^\d+_.+\.sql$/.test(entry.name))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(async (entry) => {
+        const content = await readFile(path.join(directory, entry.name));
+        return { name: entry.name, sha256: createHash("sha256").update(content).digest("hex") };
+      })),
+  );
+}
+
+function topologicalTables(rows) {
+  const tables = new Map(rows
+    .filter(({ name }) => name !== "d1_migrations" && name !== "content_fts" && !name.startsWith("content_fts_"))
+    .map((row) => [row.name, row.sql ?? ""]));
+  const dependencies = new Map([...tables.keys()].map((name) => [name, new Set()]));
+  const reference = /\bREFERENCES\s+(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][\w]*))/gi;
+  for (const [child, sql] of tables) {
+    for (const match of sql.matchAll(reference)) {
+      const parent = match[1] ?? match[2] ?? match[3] ?? match[4];
+      if (parent !== child && tables.has(parent)) dependencies.get(child).add(parent);
+    }
+  }
+  const ordered = [];
+  const remaining = new Set(tables.keys());
+  while (remaining.size) {
+    const ready = [...remaining].filter((table) => [...dependencies.get(table)].every((parent) => !remaining.has(parent))).sort();
+    if (!ready.length) throw new Error(`Foreign-key dependency cycle among tables: ${[...remaining].join(", ")}`);
+    for (const table of ready) {
+      ordered.push(table);
+      remaining.delete(table);
+    }
+  }
+  return ordered;
+}
+
+async function querySchema(database, context) {
+  const output = await wrangler([
+    "d1", "execute", database, context.mode === "remote" ? "--remote" : "--local",
+    "--json", "--command",
+    "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name",
+  ], context, database, `list tables for ${database}`);
+  return topologicalTables(jsonRows(output));
+}
+
+async function backupDatabase({ database, migrations, output, context }) {
+  if (!database || !migrations || !output) throw new Error("backup requires --database, --migrations, and --output.");
+  const tables = await querySchema(database, context);
+  if (!tables.length) throw new Error(`${database} has no authoritative tables; refusing an empty backup.`);
+  await mkdir(path.dirname(output), { recursive: true });
+  await mkdir(output, { recursive: false });
+  const dataFile = `${database}-data.sql`;
+  const file = path.join(output, dataFile);
+  await wrangler([
+    "d1", "export", database,
+    context.mode === "remote" ? "--remote" : "--local",
+    "--no-schema", ...tables.flatMap((table) => ["--table", table]), "--output", file,
+  ], context, database, `export authoritative tables for ${database}`);
+  const dataSha256 = createHash("sha256").update(await readFile(file)).digest("hex");
+  const manifest = {
+    format: "osler-d1-logical-backup-v1",
+    database,
+    capturedAt: new Date().toISOString(),
+    schemaSource: "committed migrations",
+    migrations: await migrationHashes(migrations),
+    tables,
+    dataFile,
+    dataSha256,
+  };
+  await writeFile(path.join(output, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  console.log(`Logical backup complete: one data-only snapshot of ${tables.length} tables -> ${path.resolve(output)}`);
+}
+
+async function restoreDatabase({ database, migrations, backup, context }) {
+  if (context.mode !== "local") throw new Error("Restore is deliberately local-only; use the documented Time Travel runbook for production recovery.");
+  if (!database || !migrations || !backup) throw new Error("restore requires --database, --migrations, and --backup.");
+  const manifest = JSON.parse(await readFile(path.join(backup, "manifest.json"), "utf8"));
+  if (manifest.format !== "osler-d1-logical-backup-v1") throw new Error("Unsupported logical backup format.");
+  const actualMigrations = await migrationHashes(migrations);
+  if (JSON.stringify(actualMigrations) !== JSON.stringify(manifest.migrations)) {
+    throw new Error("Committed migrations do not match the backup manifest.");
+  }
+
+  await wrangler(["d1", "migrations", "apply", database, "--local"], context, database, `apply migrations to ${database}`);
+  const tableNames = new Set(manifest.tables);
+  const dataFile = path.join(backup, manifest.dataFile);
+  const content = await readFile(dataFile);
+  if (createHash("sha256").update(content).digest("hex") !== manifest.dataSha256) throw new Error(`Checksum mismatch: ${manifest.dataFile}`);
+  const rowCountExpression = manifest.tables.map((table) => `(SELECT COUNT(*) FROM "${table}")`).join(" + ");
+  const existingRows = jsonRows(await wrangler([
+    "d1", "execute", database, "--local", "--json", "--command", `SELECT ${rowCountExpression} AS row_count`,
+  ], context, database, `check empty restore target ${database}`))[0]?.row_count;
+  if (Number(existingRows) !== 0) throw new Error(`Restore target ${database} is not empty.`);
+  await wrangler(["d1", "execute", database, "--local", "--file", dataFile], context, database, `load data into ${database}`);
+
+  if (tableNames.has("content_objects")) {
+    await wrangler([
+      "d1", "execute", database, "--local", "--command",
+      "DELETE FROM content_fts; INSERT INTO content_fts (rowid, content_id, title, body) SELECT rowid, id, title, '' FROM content_objects;",
+    ], context, database, `rebuild content_fts in ${database}`);
+  }
+  const violations = jsonRows(await wrangler([
+    "d1", "execute", database, "--local", "--json", "--command", "PRAGMA foreign_key_check",
+  ], context, database, `check foreign keys in ${database}`));
+  if (violations.length) throw new Error(`${database} restore has ${violations.length} foreign-key violation(s).`);
+  console.log(`Logical restore complete: ${manifest.tables.length} tables -> ${database}`);
+}
+
+async function selfTest() {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "osler-d1-backup-test-"));
+  const names = ["osler-core-source", "osler-exams-source", "osler-core-restore", "osler-exams-restore"];
+  const configs = [
+    { name: names[0], binding: "DB_SOURCE", migrations: coreMigrations },
+    { name: names[1], binding: "EXAMS_SOURCE", migrations: examsMigrations },
+    { name: names[2], binding: "DB_RESTORE", migrations: coreMigrations },
+    { name: names[3], binding: "EXAMS_RESTORE", migrations: examsMigrations },
+  ];
+  const config = path.join(cwd, "wrangler.toml");
+  const configText = [
+    'name = "osler-logical-backup-selftest"',
+    'compatibility_date = "2026-07-23"',
+    ...configs.flatMap(({ name, binding, migrations }) => [
+      "[[d1_databases]]",
+      `binding = "${binding}"`,
+      `database_name = "${name}"`,
+      `database_id = "${randomUUID()}"`,
+      `migrations_dir = "${migrations.replaceAll("\\", "/")}"`,
+    ]),
+    "",
+  ].join("\n");
+  await writeFile(config, configText, "utf8");
+  const context = { mode: "local", config, cwd };
+  const backupRoot = path.join(cwd, "backup");
+  await mkdir(backupRoot);
+  try {
+    for (const { name } of configs.slice(0, 2)) {
+      await wrangler(["d1", "migrations", "apply", name, "--local"], context, name, `apply test migrations to ${name}`);
+    }
+    await wrangler(["d1", "execute", names[0], "--local", "--command", [
+      "INSERT INTO users (id, username, display_name, password_hash, password_salt, created_at, updated_at)",
+      "VALUES ('backup-user', 'backup-user', 'Backup Test User', 'hash', 'salt', 1, 1);",
+      "INSERT INTO content_objects (id, r2_key_base, content_type, title, created_by, created_at, updated_at)",
+      "VALUES ('backup-content', 'backup-content', 'article', 'logicalbackupneedle', 'backup-user', 1, 1);",
+    ].join(" ")], context, names[0], "seed core test rows");
+    await wrangler(["d1", "execute", names[1], "--local", "--command", [
+      "INSERT INTO exams (id, content_id, title, duration_minutes, created_by, created_at, updated_at)",
+      "VALUES ('backup-exam', 'pack', 'Backup exam', 60, 'backup-user', 1, 1);",
+      "INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, answers)",
+      "VALUES ('backup-attempt', 'backup-exam', 'backup-user', 1, 'in_progress', 1, 999999, CAST('{\"q1\":1}' AS BLOB));",
+    ].join(" ")], context, names[1], "seed exams test rows");
+
+    const coreBackup = path.join(backupRoot, "core");
+    const examsBackup = path.join(backupRoot, "exams");
+    await backupDatabase({ database: names[0], migrations: coreMigrations, output: coreBackup, context });
+    await backupDatabase({ database: names[1], migrations: examsMigrations, output: examsBackup, context });
+    await restoreDatabase({ database: names[2], migrations: coreMigrations, backup: coreBackup, context });
+    await restoreDatabase({ database: names[3], migrations: examsMigrations, backup: examsBackup, context });
+
+    const searchRows = jsonRows(await wrangler([
+      "d1", "execute", names[2], "--local", "--json", "--command",
+      "SELECT content_id FROM content_fts WHERE content_fts MATCH 'logicalbackupneedle'",
+    ], context, names[2], "verify restored FTS search"));
+    if (searchRows.length !== 1 || searchRows[0].content_id !== "backup-content") throw new Error("Restored content_fts search did not find the synthetic article.");
+    const attempts = jsonRows(await wrangler([
+      "d1", "execute", names[3], "--local", "--json", "--command",
+      "SELECT status, deadline_at, CAST(answers AS TEXT) AS answers FROM exam_attempts WHERE id='backup-attempt'",
+    ], context, names[3], "verify restored in-progress attempt"));
+    if (attempts.length !== 1 || attempts[0].status !== "in_progress" || Number(attempts[0].deadline_at) !== 999999 || attempts[0].answers !== '{"q1":1}') {
+      throw new Error("Restored in-progress attempt did not retain status, deadline, and answers.");
+    }
+    console.log("PASS local logical backup self-test: both schemas rebuilt from migrations; authoritative table snapshots loaded; FTS search and in-progress attempt verified.");
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.action === "self-test") return selfTest();
+  const context = { mode: args.mode ?? "local", account_name: args.account_name, cwd: workerRoot };
+  if (!(["local", "remote"].includes(context.mode))) throw new Error("Select --local or --remote.");
+  if (args.action === "backup") {
+    if (!args.output) throw new Error("backup requires --output.");
+    return backupDatabase({
+      database: args.database,
+      migrations: path.resolve(repoRoot, args.migrations ?? "cloudflare/worker/migrations"),
+      output: path.resolve(repoRoot, args.output ?? ""),
+      context,
+    });
+  }
+  if (args.action === "restore") {
+    if (!args.backup) throw new Error("restore requires --backup.");
+    return restoreDatabase({
+      database: args.database,
+      migrations: path.resolve(repoRoot, args.migrations ?? "cloudflare/worker/migrations"),
+      backup: path.resolve(repoRoot, args.backup ?? ""),
+      context,
+    });
+  }
+  throw new Error("Usage: d1-logical-backup.mjs self-test | backup --database NAME --migrations DIR --output DIR [--local|--remote] [--account-name NAME] | restore --database NAME --migrations DIR --backup DIR --local");
+}
+
+main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

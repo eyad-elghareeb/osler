@@ -123,7 +123,9 @@ Run through this checklist **every** time you deploy, whether it's the first dep
 
 ### Backup & rollback plan
 
-- [ ] **Before** the deploy: record a separate D1 Time Travel recovery point for both the core and exams databases, and complete the portable logical backup procedure in [Database backup and recovery](#database-backup-and-recovery)
+- [ ] **Before any production migration:** record each D1 current bookmark and UTC timestamp in the release record; take both portable logical backups and prove their manifests/checksums are readable
+- [ ] Run each migration manually in the lowest-traffic window, only after the account and exact database target have been printed and the owner has confirmed that command
+- [ ] After migration, run the health, default-cohort exam catalogue, attempt-save, and attempt-submit smoke checks in [Database backup and recovery](#database-backup-and-recovery)
 - [ ] If self-hosted: `out/` from the previous working build is preserved (e.g. `/opt/osler.prev`)
 - [ ] Previous deploy's git SHA recorded so you can roll back via `git reset --hard <sha>` if needed
 - [ ] Maintenance communication plan ready (status page, Discord/Slack announcement) if this is a high-risk change
@@ -149,12 +151,12 @@ Use both mechanisms below because they cover different recovery needs:
 2. **Portable logical backups** are the route for an isolated restore, migration
    rehearsal, or recovery outside the Time Travel retention window. Rebuild the
    schema by applying the repository's committed migrations to empty D1
-   databases, export each authoritative table as data-only SQL, load those
-   tables into their respective databases, then rebuild derived indexes. For
-   each authoritative table, use `wrangler d1 export <database> --remote
-   --no-schema --table <table> --output <database>-<table>.sql`; keep the
-   per-table artifacts together with a manifest of database, table, timestamp,
-   and migration version. In core, `content_fts` is the FTS5 index derived from
+   databases, export each authoritative table as data-only SQL in one export
+   snapshot per database, load that snapshot, then rebuild derived indexes.
+   The script below discovers and dependency-orders tables, selects each with
+   its own `--table` option in one Wrangler export invocation, and records the
+   selected table names and snapshot checksum in a manifest. In core,
+   `content_fts` is the FTS5 index derived from
    `content_objects`; after loading the authoritative rows, rebuild it with:
 
    ```sql
@@ -175,35 +177,119 @@ Use both mechanisms below because they cover different recovery needs:
    recovery copy. See Cloudflare's [D1 export documentation](https://developers.cloudflare.com/workers/wrangler/commands/#d1-export)
    and [12 November 2026 export announcement](https://developers.cloudflare.com/changelog/product/d1/).
 
-#### Required staging restore drill
+#### Local logical-backup verification
 
-Run this only after staging is approved and provisioned. Use synthetic data in
-separate staging core and exams D1 databases and a separate Pages project; do
-not point the drill at production resources or live data.
+Run the synthetic end-to-end test without Cloudflare access:
 
-1. Record a recovery point for each database independently: UTC timestamp and
-   `wrangler d1 time-travel info <database> --timestamp=<timestamp>` output /
-   bookmark. Record each database's applied migration version.
-2. **Time Travel rehearsal:** on the isolated staging databases, capture the
-   current bookmarks, run `wrangler d1 time-travel restore <database>
-   --bookmark=<recorded-bookmark>` for core and exams separately, then verify
-   both restored states. Because this overwrites in place, use only the staging
-   targets and rehearse the recovery-point selection before running it.
-3. **Portable logical rehearsal:** create empty isolated staging D1 targets,
-   apply the committed core and exams migrations, load their respective
-   authoritative-table exports, and rebuild `content_fts` after the core load
-   using the SQL above.
-4. For both paths, verify cross-database consistency (completed deletion intents
-   have no attempts, pending intents remain resumable, exam assignments
-   reference existing users and exams), representative `content_fts` searches,
-   and restored exam attempts including an `in_progress` attempt with its
-   answers and deadline.
-   Save command output, row counts, search results, migration versions, and
-   elapsed restore times with the drill record.
+```bash
+node scripts/d1-logical-backup.mjs self-test
+```
 
-The drill passes only when both databases are usable together, representative
-searches return expected results, and attempts retain their state. A successful
-single-database restore alone is not sufficient evidence of Osler recovery.
+It creates isolated local D1 namespaces, applies the committed core and exams
+migration chains, inserts synthetic content and an in-progress attempt, writes
+one data-only snapshot per database with each authoritative table selected,
+and records manifests/checksums. It restores into fresh local namespaces
+from migrations plus those exports, rebuilds `content_fts`, and asserts that a
+representative search and the attempt status, answers, and deadline survive.
+It removes its temporary local files at the end. This validates the logical
+backup format and restore procedure locally; it does not validate a Cloudflare
+production restore.
+
+#### Production pre-migration checklist
+
+Use the account's narrowly scoped Cloudflare API token for D1 operations (and
+Worker permissions only when separately required). Do not use a global API key
+or a token with DNS, route, or account-settings permissions. Before every
+remote command, print the account name and exact D1/Worker target, then stop for
+the owner's explicit confirmation. `wrangler d1 info` is read-only and acts on
+remote D1 without a `--remote` flag; still show its target and obtain the same
+confirmation before running it.
+
+1. Record a UTC capture time, then run each read-only command separately:
+
+   ```bash
+   npx wrangler d1 info osler-cloud --json
+   npx wrangler d1 info osler-exams --json
+   ```
+
+   Copy each current bookmark, the command output, and its UTC start/end time
+   into the release record below. Run the two commands back-to-back before any
+   migration. Record each command's own UTC start time. If a strictly aligned
+   cross-database snapshot is required, briefly pause application writes while
+   capturing both; D1 does not provide a cross-database atomic bookmark.
+   Never use a bookmark from one database for the other.
+2. Take the portable backup of each database. The script asks for the account
+   name and exact database confirmation before every remote Wrangler operation:
+
+   ```bash
+   node scripts/d1-logical-backup.mjs backup --database osler-cloud --migrations cloudflare/worker/migrations --output backups/pre-migration/CORE_TIMESTAMP --remote --account-name "ACCOUNT_NAME"
+   node scripts/d1-logical-backup.mjs backup --database osler-exams --migrations cloudflare/worker/migrations-exams --output backups/pre-migration/EXAMS_TIMESTAMP --remote --account-name "ACCOUNT_NAME"
+   ```
+
+   Replace `ACCOUNT_NAME` with the verified Cloudflare account name and each
+   timestamp label with a unique UTC value such as `20261207T193000Z`.
+   Confirm that each `manifest.json` exists, all listed table files have
+   matching SHA-256 checksums, and the manifest migration hashes match the
+   current committed migration chain. Keep the artifacts outside the database
+   account. Do not proceed if an export or verification fails.
+3. In the lowest-traffic window, after printing the account and exact target and
+   receiving the owner's confirmation for each command, apply migrations
+   manually in this order. These commands are intentionally not hidden in an
+   automatic deploy step:
+
+   ```bash
+   npx wrangler d1 migrations apply osler-cloud --remote
+   npx wrangler d1 migrations apply osler-exams --remote
+   ```
+
+4. Deploy the Worker separately only after the owner confirms its exact name
+   and the migration outputs are reviewed. This checklist does not automate
+   deployment.
+5. Run post-migration smoke checks and record the outputs:
+   - `GET /v1/health` returns `{"ok":true,...}`.
+   - A student assigned to the default cohort can list and see an assigned
+     exam from `GET /v1/exams`.
+   - Start an exam attempt and save an answer; verify the save response and
+     read-back.
+   - Submit that attempt; verify the submitted status/result and read-back.
+
+##### Release record — complete before migration
+
+| Database | Exact target | UTC captured at | Current bookmark | Info output recorded | Logical backup path | Manifest/checksums verified |
+|---|---|---|---|---|---|---|
+| Core | `osler-cloud` |  |  |  |  |  |
+| Exams | `osler-exams` |  |  |  |  |  |
+
+Record the account name, branch/commit, migration version before and after,
+operator confirmation, lowest-traffic window, migration output, smoke-test
+output, and elapsed times in the same release record.
+
+#### Rollback procedure
+
+Choose only the pre-migration bookmarks recorded in the release record above.
+Print and confirm the Cloudflare account and exact target before each restore.
+Time Travel restore acts on the remote database even though the command has no
+`--remote` flag. Restore both databases to their respective bookmarks captured
+back-to-back before the migration; restoring one without the other can leave
+users, exam assignments, deletion intents, and attempts inconsistent.
+
+```bash
+npx wrangler d1 time-travel restore osler-cloud --bookmark="<CORE_PRE_MIGRATION_BOOKMARK>"
+npx wrangler d1 time-travel restore osler-exams --bookmark="<EXAMS_PRE_MIGRATION_BOOKMARK>"
+```
+
+Each restore overwrites that entire database in place and cancels its in-flight
+queries and transactions; all database changes made after the selected
+bookmark are lost for that database. It is destructive, not a clone, and there
+is no atomic two-database restore. Keep writes paused until both commands
+complete, cross-database consistency is checked, and the smoke checks pass.
+Cloudflare does not publish an elapsed-time guarantee for a restore; measure
+and record the actual start/end time for each database during the incident. No
+production restore has been run for this instance, so its recovery duration is
+not yet measured. The restore response's previous bookmark can be used to undo
+that individual restore if the chosen point was wrong. See [Cloudflare Time
+Travel](https://developers.cloudflare.com/d1/reference/time-travel/) for the
+restore semantics.
 
 ---
 
