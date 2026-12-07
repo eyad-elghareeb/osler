@@ -217,11 +217,21 @@ function parseCloudSession(raw: string | null): CloudSession | null {
   }
 }
 
-/** Read this tab's persisted access session and remove any legacy bearer mirror. */
+/** Read this tab's access session, migrating a legacy mirror only when it is
+ * the sole credential. A refresh token takes the silent-rotation path below. */
 export function readStoredCloudSession(): CloudSession | null {
   if (typeof window === "undefined") return null;
   let session: CloudSession | null = null;
   try { session = parseCloudSession(sessionStorage.getItem(SESSION_STORAGE_KEY)); } catch {}
+  if (!session && !readRefreshToken()) {
+    try {
+      const legacy = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY));
+      if (legacy && legacy.expiresAt > Date.now()) {
+        sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(legacy));
+        session = legacy;
+      }
+    } catch {}
+  }
   try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
   return session;
 }
