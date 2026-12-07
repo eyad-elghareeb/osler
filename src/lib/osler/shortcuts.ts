@@ -54,6 +54,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   action("qbank.notesNew", "qbank", "mod+shift+n"),
   action("qbank.highlight", "qbank", "h"),
   action("qbank.eraser", "qbank", "e"),
+  action("qbank.strike", "qbank", "x"),
   action("qbank.quizSettings", "qbank", ","),
   action("qbank.shortcutsHelp", "qbank", "shift+/"),
   action("qbank.pause", "qbank", "space"),

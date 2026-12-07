@@ -42,7 +42,7 @@ export function SyncStep() {
         </div>
       </div>
 
-      <div className="mt-3 flex items-start gap-2 text-[11px] text-muted-foreground">
+      <div className="mt-3 flex items-start gap-2 text-2xs text-muted-foreground">
         <WifiOff className="size-3 shrink-0 mt-0.5" />
         <span>{t("onboarding.sync.offlineNote")}</span>
       </div>

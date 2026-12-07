@@ -33,7 +33,10 @@ export function uiLocale(): string | undefined {
   }
 }
 
-const LANG_BCP47 = { ar: "ar-EG", en: "en-GB" } satisfies Record<string, string>;
+/** Kept as a literal: this module takes no `@/` dependency, so it cannot import
+ *  `AR_DATE_LOCALE` from the i18n module. The two must agree — Latin digits in
+ *  Arabic dates, as recorded in `docs/numerals.md`. */
+const LANG_BCP47 = { ar: "ar-EG-u-nu-latn", en: "en-GB" } satisfies Record<string, string>;
 
 /** Numeric display date, day before month. Compacts where space is tight:
  *  "14/11" when the due date falls in the current year, "14/11/26" otherwise.

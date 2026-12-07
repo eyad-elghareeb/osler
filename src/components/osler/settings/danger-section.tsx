@@ -25,6 +25,23 @@ export function DangerZoneSection() {
   const { navigate } = useOslerRouter();
   const [progressCount, setProgressCount] = React.useState(0);
   const [confirmClear, setConfirmClear] = React.useState(false);
+  // "Clear progress" swaps its trigger for a confirm/cancel pair in place. The
+  // trigger unmounts, so focus fell back to <body>, Escape did nothing and
+  // nothing told a screen reader that a confirmation had appeared.
+  const clearTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const clearConfirmRef = React.useRef<HTMLButtonElement | null>(null);
+  const wasConfirmingClear = React.useRef(false);
+  React.useEffect(() => {
+    if (confirmClear) {
+      clearConfirmRef.current?.focus();
+    } else if (wasConfirmingClear.current) {
+      // Cancelled: hand focus back. After a successful clear the trigger is
+      // disabled with nothing left to clear, and the toast reports the result.
+      const trigger = clearTriggerRef.current;
+      if (trigger && !trigger.disabled) trigger.focus();
+    }
+    wasConfirmingClear.current = confirmClear;
+  }, [confirmClear]);
   // Full-reset flow: typed-confirmation gate + busy state so a reload
   // after deletion shows the cleared state immediately.
   const [confirmResetAll, setConfirmResetAll] = React.useState(false);
@@ -143,15 +160,23 @@ export function DangerZoneSection() {
       </div>
 
       {!confirmClear ? (
-        <Button variant="destructive" size="sm" onClick={() => setConfirmClear(true)} disabled={progressCount === 0}>
+        <Button ref={clearTriggerRef} variant="destructive" size="sm" onClick={() => setConfirmClear(true)} disabled={progressCount === 0}>
           <Trash2 className="size-3.5 me-1.5" />
           {t("settings.danger.clearAll")}
         </Button>
       ) : (
         <>
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-destructive font-medium">{t("settings.danger.confirm")}</span>
-          <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={handleClearProgress} disabled={clearing} loading={clearing}>
+        <div
+          className="flex items-center gap-2"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setConfirmClear(false);
+            }
+          }}
+        >
+          <span id="clear-progress-confirm" className="text-xs text-destructive font-medium">{t("settings.danger.confirm")}</span>
+          <Button ref={clearConfirmRef} size="sm" variant="destructive" className="h-7 text-xs" aria-describedby="clear-progress-confirm" onClick={handleClearProgress} disabled={clearing} loading={clearing}>
             {t("settings.danger.confirmYes")}
           </Button>
           <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setConfirmClear(false)}>
@@ -192,17 +217,23 @@ export function DangerZoneSection() {
           </Button>
         ) : (
           <div className="space-y-2">
-            <label className="text-xs text-muted-foreground">
+            <label htmlFor="reset-all-confirm" className="text-xs text-muted-foreground">
               {t("settings.danger.resetAllConfirm")}
             </label>
             <input
+              id="reset-all-confirm"
+              name="reset-all-confirm"
               type="text"
+              aria-describedby="reset-all-hint"
               value={resetAllText}
               onChange={(e) => setResetAllText(e.target.value)}
               placeholder="RESET"
               autoFocus
               className="w-full h-9 px-3 bg-background border border-destructive/40 rounded-md text-sm outline-none focus:border-destructive font-[var(--font-code)]"
             />
+            <span id="reset-all-hint" className="sr-only">
+              {t("settings.danger.resetAllConfirm")}
+            </span>
             {resetError && (
               <FormNotice tone="error" message={resetError} />
             )}

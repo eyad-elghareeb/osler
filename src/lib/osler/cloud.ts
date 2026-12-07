@@ -850,7 +850,8 @@ function pullableKind(kind: SyncKind): boolean {
 }
 
 /** Helper: resolve the cloud API URL the same way admin-api.ts does. */
-function resolvedApiUrl(): string | null {
+// Exported for the Gemini transport: the proxy lives on the same API base.
+export function resolvedApiUrl(): string | null {
   if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_CLOUD_API_URL) {
     return process.env.NEXT_PUBLIC_CLOUD_API_URL.replace(/\/$/, "");
   }
@@ -880,7 +881,10 @@ export async function getCloudAccount(session: CloudSession): Promise<CloudAccou
   return request<CloudAccount>("/v1/auth/me", { method: "GET" }, session.token);
 }
 
-export async function updateCloudAccount(session: CloudSession, input: { displayName: string; email: string | null }): Promise<CloudAccount> {
+export async function updateCloudAccount(session: CloudSession, input: { displayName: string; email: string | null; currentPassword?: string }): Promise<CloudAccount> {
+  // `currentPassword` is only sent when the address changes on an account that
+  // has a password: the Worker answers 401 without it, and an account without
+  // one (Google/OTP sign-in) must not be asked for it at all.
   return request<CloudAccount>("/v1/account", { method: "PATCH", body: JSON.stringify(input) }, session.token);
 }
 

@@ -78,7 +78,7 @@ export function ShortcutsSettingsSection() {
               <div key={scope}>
                 <div className="mb-2">
                   <h3 className="text-sm font-semibold">{meta.label}</h3>
-                  <p className="text-[11px] text-muted-foreground">{meta.description}</p>
+                  <p className="text-2xs text-muted-foreground">{meta.description}</p>
                 </div>
                 <div className="rounded-lg border border-border overflow-hidden">
                   <table className="w-full">
@@ -97,9 +97,9 @@ export function ShortcutsSettingsSection() {
                           <tr key={a.id} className={idx > 0 ? "border-t border-border" : ""}>
                             <td className="py-2.5 px-3 align-middle w-1/2">
                               <div className="text-sm font-medium">{t(a.labelKey)}</div>
-                              <div className="text-[11px] text-muted-foreground">{t(a.descriptionKey)}</div>
+                              <div className="text-2xs text-muted-foreground">{t(a.descriptionKey)}</div>
                               {conflicts.length > 0 && (
-                                <div className="text-[11px] text-warning mt-1">
+                                <div className="text-2xs text-warning mt-1">
                                   ⚠ {t("settings.shortcuts.conflictsWith", { names: conflictNames })}
                                 </div>
                               )}
@@ -111,12 +111,12 @@ export function ShortcutsSettingsSection() {
                                 onReset={() => handleResetOne(a.id)}
                               />
                               {!isDefault && currentBinding && (
-                                <div className="text-[11px] text-muted-foreground mt-1">
+                                <div className="text-2xs text-muted-foreground mt-1">
                                   {t("settings.shortcuts.default")}: <span className="font-mono">{describeBinding(a.defaultBinding)}</span>
                                 </div>
                               )}
                               {!currentBinding && (
-                                <div className="text-[11px] text-muted-foreground mt-1">{t("settings.shortcuts.disabled")}</div>
+                                <div className="text-2xs text-muted-foreground mt-1">{t("settings.shortcuts.disabled")}</div>
                               )}
                             </td>
                           </tr>
@@ -213,7 +213,7 @@ function KeyCaptureInput({
         />
         <button
           onClick={() => setCapturing(false)}
-          className="text-[11px] text-muted-foreground hover:text-foreground shrink-0"
+          className="text-2xs text-muted-foreground hover:text-foreground shrink-0"
         >
           {t("settings.shortcuts.cancel")}
         </button>

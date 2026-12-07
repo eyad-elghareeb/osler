@@ -137,7 +137,7 @@ function PreviewCard({ item, pack, selected, onToggle, t }: {
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <StatusBadges record={record} wrong={item.wrong} flagged={item.flagged} t={t} />
-            <span className="flex items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
+            <span className="flex items-center gap-2 text-2xs text-muted-foreground tabular-nums">
               <span>{new Date(record.timestamp).toLocaleDateString()}</span>
               {(record.timeMs ?? 0) > 0 && (
                 <span className="flex items-center gap-1">

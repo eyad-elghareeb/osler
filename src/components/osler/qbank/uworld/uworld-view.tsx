@@ -32,6 +32,7 @@ import { storage } from "@/lib/osler/storage";
 import type { HighlightItem } from "@/lib/osler/storage";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { cn } from "@/lib/utils";
+import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 import { UwCalculator, UwFlag, UwLabPanel, UwIco, UwModal } from "./uworld-ui";
 import "./uworld.css";
 
@@ -295,7 +296,7 @@ export function UWorldQuizView(props: Props) {
     return storage.recordsForUids([uid]).find((r) => r.qid === q.id && !r.deletedAt)?.timestamp ?? null;
   }, [q, activeItem.uid]);
   const lastUpdatedText = lastUpdated
-    ? new Date(lastUpdated).toLocaleDateString(activeItem.lang === "ar" ? "ar" : "en-US")
+    ? new Date(lastUpdated).toLocaleDateString(activeItem.lang === "ar" ? AR_DATE_LOCALE : "en-US")
     : "—";
   /** The "answered correctly" figure comes from the same peer aggregate the
    *  choice percentages use — never from this learner's own outcome. */
@@ -909,7 +910,7 @@ export function UWorldQuizView(props: Props) {
         </UwModal>
       )}
       {modal === "timeup" && (
-        <UwModal dark={dark} title={t("uworld.timeUp")} color="#ee5766" actions={<button className="yes" onClick={() => { setModal(null); onTimeUp(); }}>{t("uworld.ok")}</button>}>
+        <UwModal dark={dark} title={t("uworld.timeUp")} color="var(--destructive)" actions={<button className="yes" onClick={() => { setModal(null); onTimeUp(); }}>{t("uworld.ok")}</button>}>
           <p><b>{t("uworld.timeUpBody")}</b></p>
         </UwModal>
       )}

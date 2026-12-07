@@ -93,6 +93,7 @@ import {
   type ContentObject,
 } from "@/components/osler/admin/admin-api";
 import { folderChildren, examsInSubtree, folderExamCounts, folderPath, folderSubtreeIds } from "@/lib/osler/exam-folders";
+import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 
 import { fmtDate, downloadCsv } from "./utils";
 
@@ -100,7 +101,7 @@ import { WrittenItemGrader } from "./written-item-grader";
 
 export function GradingQueuePanel({ onBack }: { onBack: () => void }) {
   const { t, lang } = useI18n();
-  const locale = lang === "ar" ? "ar" : "en";
+  const locale = lang === "ar" ? AR_DATE_LOCALE : "en";
   const [queue, setQueue] = React.useState<AdminExamGradingEntry[] | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [exporting, setExporting] = React.useState(false);
@@ -195,7 +196,7 @@ export function GradingQueuePanel({ onBack }: { onBack: () => void }) {
             ))}
           </Stagger>
         )}
-        <p className="text-[11px] leading-relaxed text-muted-foreground">{t("admin.exams.gradingLlmHint")}</p>
+        <p className="text-2xs leading-relaxed text-muted-foreground">{t("admin.exams.gradingLlmHint")}</p>
       </div>
       <GradingImportDialog
         open={importOpen}
@@ -408,7 +409,7 @@ export function GradingCard({ entry, locale, onGraded }: { entry: AdminExamGradi
             {entry.attempt.displayName || entry.attempt.username || entry.attempt.userId}
             <span className="text-muted-foreground"> · {entry.exam.title}</span>
           </div>
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-2xs text-muted-foreground">
             #{entry.attempt.attemptNumber} · {fmtDate(entry.attempt.submittedAt ?? entry.attempt.startedAt, locale)}
             {entry.attempt.autoSubmitted && ` · ${t("admin.exams.autoSubmitted")}`}
           </div>

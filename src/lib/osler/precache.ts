@@ -42,6 +42,7 @@ const APP_ROUTES = [
   "/osce/",
   "/videos/",
   "/notes/",
+  "/study-tracker/",
   "/profile/",
   "/settings/",
 ] as const;

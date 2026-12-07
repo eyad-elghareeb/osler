@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { NotesStudio } from "@/components/osler/notes-studio";
 import { RouteReady } from "@/components/osler/route-ready";
+import { HubSkeleton } from "@/components/osler/ui-primitives";
 
 /**
  * Notes hub + editor, driven by `?note=<id>` / `?folder=<id>` deep links.
@@ -12,7 +13,7 @@ import { RouteReady } from "@/components/osler/route-ready";
  */
 export default function NotesPage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<HubSkeleton statCount={0} cardCount={6} className="flex flex-col flex-1 min-h-0" />}>
       <RouteReady />
       <NotesView />
     </Suspense>

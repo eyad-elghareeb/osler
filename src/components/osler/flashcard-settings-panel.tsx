@@ -169,7 +169,7 @@ export function FlashcardSettingsPanel({
             </div>
             <div className="flex-1 min-w-0">
               <h3 className="text-sm font-semibold">{t("flash.settings.title")}</h3>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 {t("flash.settings.subtitle")}
               </p>
             </div>
@@ -272,7 +272,7 @@ export function FlashcardSettingsPanel({
                         )}
                       >
                         <Icon className="size-4" />
-                        <span className="text-[11px] font-medium">{t(opt.key)}</span>
+                        <span className="text-2xs font-medium">{t(opt.key)}</span>
                       </button>
                     );
                   })}

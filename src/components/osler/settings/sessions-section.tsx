@@ -195,12 +195,12 @@ export function SessionsSettingsSection() {
                       {describeDevice(info.userAgent)}
                     </span>
                     {info.current && (
-                      <span className="text-[11px] uppercase font-semibold px-1.5 py-0.5 rounded-full bg-primary/15 text-primary shrink-0">
+                      <span className="text-2xs uppercase font-semibold px-1.5 py-0.5 rounded-full bg-primary/15 text-primary-bright shrink-0">
                         {t("settings.sessions.current")}
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] text-muted-foreground mt-0.5">
+                  <div className="text-2xs text-muted-foreground mt-0.5">
                     {t("settings.sessions.lastActive", { when: formatRelative(info.lastSeenAt) })}
                   </div>
                 </div>

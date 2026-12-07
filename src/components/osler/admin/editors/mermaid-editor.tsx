@@ -115,7 +115,7 @@ function kindChipClass(kind: StepKind): string {
     case "decision": return "bg-warning/10 text-warning";
     case "start": return "bg-success/10 text-success";
     case "end": return "bg-destructive/10 text-destructive";
-    default: return "bg-primary/10 text-primary";
+    default: return "bg-primary/10 text-primary-bright";
   }
 }
 
@@ -474,14 +474,14 @@ function StepCard({
               placeholder={t("admin.mermaid.stepNamePlaceholder")}
               labelKey="admin.mermaid.clickToEdit"
             />
-            <span className="text-[11px] uppercase tracking-wider font-medium text-muted-foreground">
+            <span className="text-2xs uppercase tracking-wider font-medium text-muted-foreground">
               {t(kindMeta.medicalKey as any)}
             </span>
           </div>
           <button
             type="button"
             onClick={() => onDelete(step.id)}
-            className="shrink-0 w-6 h-6 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 text-destructive hover:bg-destructive/10 transition-[border-color,box-shadow,background-color,transform,width]"
+            className="osler-hover-reveal osler-hover-reveal--tap shrink-0 w-6 h-6 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 text-destructive hover:bg-destructive/10 transition-[border-color,box-shadow,background-color,transform,width]"
             title={t("admin.mermaid.deleteStep")}
             aria-label={t("admin.mermaid.deleteStep")}
           >
@@ -497,19 +497,19 @@ function StepCard({
                 <InlineEdit
                   value={branch.label}
                   onChange={(label) => onUpdateBranchLabel(step.id, branch.id, label)}
-                  className="text-[11px] text-warning font-medium"
+                  className="text-2xs text-warning font-medium"
                   placeholder={t("admin.mermaid.conditionPlaceholder")}
                   labelKey="admin.mermaid.clickToEdit"
                 />
                 {branch.targetId ? (
-                  <span className="text-[11px] px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20 truncate max-w-[100px]">
+                  <span className="text-2xs px-1.5 py-0.5 rounded bg-primary/10 text-primary-bright border border-primary/20 truncate max-w-[100px]">
                     {allSteps.find((s) => s.id === branch.targetId)?.label || branch.targetId}
                   </span>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setShowBranchTarget(showBranchTarget === branch.id ? null : branch.id)}
-                    className="text-[11px] px-1.5 py-0.5 rounded border border-dashed border-border text-muted-foreground hover:text-primary hover:border-primary/30 transition-colors flex items-center gap-0.5"
+                    className="text-2xs px-1.5 py-0.5 rounded border border-dashed border-border text-muted-foreground hover:text-primary hover:border-primary/30 transition-colors flex items-center gap-0.5"
                   >
                     {t("admin.mermaid.connect")}
                     <ArrowRight className="w-2.5 h-2.5 rtl-flip-x" />
@@ -543,7 +543,7 @@ function StepCard({
               <button
                 type="button"
                 onClick={() => onAddBranch(step.id)}
-                className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-warning transition-colors ps-5"
+                className="flex items-center gap-1 text-2xs text-muted-foreground hover:text-warning transition-colors ps-5"
               >
                 <Plus className="w-2.5 h-2.5" /> {t("admin.mermaid.addBranch")}
               </button>
@@ -554,7 +554,7 @@ function StepCard({
         {showBranchTarget && (
           <div className="absolute start-0 end-0 top-full mt-1 z-30 rounded-lg border border-border bg-card shadow-e2 max-h-40 overflow-y-auto osler-scroll-y">
             {availableTargets.length === 0 ? (
-              <div className="p-3 text-[11px] text-muted-foreground text-center">{t("admin.mermaid.addMoreStepsFirst")}</div>
+              <div className="p-3 text-2xs text-muted-foreground text-center">{t("admin.mermaid.addMoreStepsFirst")}</div>
             ) : (
               availableTargets.map((target) => (
                 <button
@@ -566,7 +566,7 @@ function StepCard({
                   }}
                   className="w-full flex items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted/60 transition-colors text-start"
                 >
-                  <span className={cn("w-4 h-4 rounded flex items-center justify-center text-[11px] shrink-0", kindChipClass(target.kind))}>
+                  <span className={cn("w-4 h-4 rounded flex items-center justify-center text-2xs shrink-0", kindChipClass(target.kind))}>
                     {target.id.charAt(0)}
                   </span>
                   <span className="truncate">{target.label}</span>
@@ -606,7 +606,7 @@ function StepCard({
                       key={kind.value}
                       onClick={() => onAddAfter(step.id, kind.value, t(kind.medicalKey as any))}
                       className={cn(
-                        "flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-[border-color,box-shadow,background-color,transform,width] whitespace-nowrap",
+                        "flex items-center gap-1 px-2 py-1 rounded-md text-2xs font-medium border transition-[border-color,box-shadow,background-color,transform,width] whitespace-nowrap",
                         kind.bg,
                         kind.color,
                         "border-border hover:brightness-125",
@@ -870,7 +870,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
           </div>
           <div className="min-w-0">
             <h3 className="font-semibold text-sm text-foreground">{t("admin.mermaid.flowBuilder")}</h3>
-            <span className="text-[11px] uppercase tracking-wider font-medium text-muted-foreground">
+            <span className="text-2xs uppercase tracking-wider font-medium text-muted-foreground">
               {t("admin.mermaid.flowBuilderSub")}
             </span>
           </div>
@@ -898,7 +898,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
           {/* Left panel — flow builder */}
           <div className="w-[300px] sm:w-[340px] shrink-0 flex flex-col min-h-0 border-e border-border bg-muted/10">
             {unsupported && (
-              <div className="mx-3 mt-3 px-3 py-2 rounded-lg border border-warning/30 bg-warning/10 text-warning text-[11px] flex items-start gap-2">
+              <div className="mx-3 mt-3 px-3 py-2 rounded-lg border border-warning/30 bg-warning/10 text-warning text-2xs flex items-start gap-2">
                 <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
                 <span className="break-words">{t("admin.mermaid.notSupported")}</span>
               </div>
@@ -915,11 +915,11 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                 >
                   <X className="w-3 h-3" />
                 </button>
-                <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider font-semibold text-primary mb-1">
+                <div className="flex items-center gap-1.5 text-2xs uppercase tracking-wider font-semibold text-primary mb-1">
                   <Sparkles className="w-3 h-3 shrink-0" />
                   {t("admin.mermaid.guideTitle")}
                 </div>
-                <ul className="text-[11px] text-muted-foreground leading-relaxed space-y-0.5">
+                <ul className="text-2xs text-muted-foreground leading-relaxed space-y-0.5">
                   <li>1. {t("admin.mermaid.guideTip1")}</li>
                   <li>2. {t("admin.mermaid.guideTip2")}</li>
                   <li>3. {t("admin.mermaid.guideTip3")}</li>
@@ -928,7 +928,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
             )}
 
             <div className="px-4 pt-3 pb-2.5">
-              <span className="text-[11px] uppercase tracking-wider font-medium block mb-1.5 text-muted-foreground">
+              <span className="text-2xs uppercase tracking-wider font-medium block mb-1.5 text-muted-foreground">
                 {t("admin.mermaid.diagramTitle")}
               </span>
               <Input
@@ -967,7 +967,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                         setAddingStep(true);
                         window.setTimeout(() => addInputRef.current?.focus(), 50);
                       }}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-dashed border-border text-[11px] font-medium text-muted-foreground hover:text-primary hover:border-primary/30 transition-colors"
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl border border-dashed border-border text-2xs font-medium text-muted-foreground hover:text-primary hover:border-primary/30 transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" /> {t("admin.mermaid.addNextStep")}
                     </button>
@@ -983,7 +983,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                             key={kind.value}
                             onClick={() => setNewStepKind(kind.value)}
                             className={cn(
-                              "flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition-[border-color,box-shadow,background-color,transform,width]",
+                              "flex items-center gap-1 px-2 py-1 rounded-md text-2xs font-medium border transition-[border-color,box-shadow,background-color,transform,width]",
                               newStepKind === kind.value
                                 ? cn(kind.bg, kind.color, "border-border")
                                 : "text-muted-foreground border-border hover:text-foreground",
@@ -1038,10 +1038,10 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
             </div>
 
             <div className="px-4 py-2 border-t border-border flex items-center justify-between shrink-0 gap-2">
-              <span className="text-[11px] text-muted-foreground tabular-nums">
+              <span className="text-2xs text-muted-foreground tabular-nums">
                 {steps.length} {t(steps.length === 1 ? "admin.mermaid.stepSingular" : "admin.mermaid.stepPlural")}
               </span>
-              <span className="text-[11px] text-muted-foreground hidden sm:block">{t("admin.mermaid.hint")}</span>
+              <span className="text-2xs text-muted-foreground hidden sm:block">{t("admin.mermaid.hint")}</span>
             </div>
           </div>
 
@@ -1060,7 +1060,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
               <button
                 type="button"
                 onClick={() => setZoom(1)}
-                className="shrink-0 min-w-11 h-7 px-1.5 rounded-md flex items-center justify-center text-[11px] font-medium tabular-nums text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
+                className="shrink-0 min-w-11 h-7 px-1.5 rounded-md flex items-center justify-center text-2xs font-medium tabular-nums text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
                 title={t("admin.mermaid.zoomReset")}
                 aria-label={t("admin.mermaid.zoomReset")}
               >
@@ -1101,7 +1101,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
               <button
                 type="button"
                 onClick={() => setShowSyntax((s) => !s)}
-                className="w-full flex items-center gap-1.5 px-2.5 py-2 text-[11px] uppercase tracking-wider font-semibold text-muted-foreground hover:text-foreground transition-colors"
+                className="w-full flex items-center gap-1.5 px-2.5 py-2 text-2xs uppercase tracking-wider font-semibold text-muted-foreground hover:text-foreground transition-colors"
               >
                 <ChevronDown className={cn("w-3 h-3 transition-transform", showSyntax && "rotate-180")} />
                 {t("admin.mermaid.generatedSyntax")}
@@ -1115,7 +1115,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                     transition={MOTION_TRANSITION.quick}
                     className="overflow-hidden"
                   >
-                    <code className="text-[11px] font-[var(--font-code)] block whitespace-pre overflow-x-auto px-3 pb-2.5 leading-relaxed text-primary">
+                    <code className="text-2xs font-[var(--font-code)] block whitespace-pre overflow-x-auto px-3 pb-2.5 leading-relaxed text-primary">
                       {generatedCode}
                     </code>
                   </Motion.div>
@@ -1170,7 +1170,7 @@ function MermaidTemplateGallery({ onPickPreset, onStartBlank, onClose }: Mermaid
         </div>
         <div className="min-w-0">
           <h3 className="font-semibold text-sm text-foreground">{t("admin.mermaid.startWithTemplate")}</h3>
-          <span className="text-[11px] uppercase tracking-wider font-medium text-muted-foreground">
+          <span className="text-2xs uppercase tracking-wider font-medium text-muted-foreground">
             {t("admin.mermaid.startWithTemplateSub")}
           </span>
         </div>
@@ -1206,7 +1206,7 @@ function MermaidTemplateGallery({ onPickPreset, onStartBlank, onClose }: Mermaid
                   <div className="text-sm font-semibold text-foreground">{card.name}</div>
                   <div className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{card.desc}</div>
                 </div>
-                <div className="mt-auto flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider text-primary/80 group-hover:text-primary transition-colors">
+                <div className="mt-auto flex items-center gap-1 text-2xs font-medium uppercase tracking-wider text-primary/80 group-hover:text-primary transition-colors">
                   {t("admin.mermaid.useTemplate")}
                   <ArrowRight className="w-3 h-3 rtl-flip-x" />
                 </div>
@@ -1217,7 +1217,7 @@ function MermaidTemplateGallery({ onPickPreset, onStartBlank, onClose }: Mermaid
       </div>
 
       <div className="px-4 py-3 shrink-0 border-t border-border flex items-center justify-between gap-2">
-        <span className="text-[11px] text-muted-foreground hidden sm:block">{t("admin.mermaid.hint")}</span>
+        <span className="text-2xs text-muted-foreground hidden sm:block">{t("admin.mermaid.hint")}</span>
         <Button variant="outline" size="sm" onClick={onClose} className="h-8 px-3 ms-auto">
           {t("common.cancel")}
         </Button>

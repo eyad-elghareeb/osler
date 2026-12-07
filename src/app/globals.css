@@ -23,6 +23,12 @@
   --font-serif: var(--font-newsreader);
   --font-display: var(--font-playfair);
   --font-code: var(--font-jetbrains-mono);
+  /* Type floor. 11px is 8.25pt: hard to read on a phone at arm's length, and
+     smaller still in Arabic, where Cairo's x-height sits below the Latin faces.
+     Metadata, badges, timestamps and helper text use `text-2xs`; nothing in the
+     app is smaller except four decorative spots (a unit suffix, a ring caption
+     and a 9px count inside a 15px pill). */
+  --text-2xs: 0.75rem;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -162,14 +168,14 @@
   --accent-foreground: oklch(0.96 0.005 240);
   --destructive: oklch(0.68 0.21 22);
   --destructive-foreground: oklch(0.14 0.018 260);
-  --border: oklch(1 0 0 / 8%);
+  --border: oklch(1 0 0 / 14%);
   /* 8% -> 16% white. The step has to be big enough to actually read: at 14%
    * a raised border was only 1.22x --border, where every custom dark palette
    * lands at 1.30x. 16% is also exactly what the theme provider derives for a
    * custom dark palette, so built-in and custom themes agree.
    * (npm run audit:colors asserts the >= 1.25x relationship.) */
-  --border-strong: oklch(1 0 0 / 16%);
-  --input: oklch(1 0 0 / 10%);
+  --border-strong: oklch(1 0 0 / 48%);
+  --input: oklch(1 0 0 / 33%);
   --ring: oklch(0.54 0.15 245);
   --chart-1: oklch(0.58 0.14 245);
   --chart-2: oklch(0.65 0.18 145);
@@ -240,9 +246,9 @@
   --accent-foreground: oklch(0.2 0.02 250);
   --destructive: oklch(0.48 0.24 27);
   --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(0.9 0.01 240);
-  --border-strong: oklch(0.82 0.012 240);
-  --input: oklch(0.9 0.01 240);
+  --border: oklch(0.82 0.01 240);
+  --border-strong: oklch(0.55 0.012 240);
+  --input: oklch(0.62 0.012 240);
   --ring: oklch(0.4 0.1 255);
   --chart-1: oklch(0.38 0.09 255);
   --chart-2: oklch(0.6 0.15 145);
@@ -268,11 +274,11 @@
    * raises the backdrop and drops the label to ~3.5-3.9:1. These are stepped
    * down until the label clears 4.5:1 on its own 18% tint (the system's
    * strongest soft alpha) as well as on the card, verified by audit:colors. */
-  --success: oklch(0.48 0.15 145);
+  --success: oklch(0.42 0.15 145);
   --success-foreground: oklch(0.99 0 0);
-  --warning: oklch(0.51 0.16 70);
+  --warning: oklch(0.47 0.16 70);
   --warning-foreground: oklch(0.99 0 0);
-  --info: oklch(0.47 0.16 220);
+  --info: oklch(0.41 0.16 220);
   --info-foreground: oklch(0.99 0 0);
   /* Soft surface tints — light theme uses stronger opacity to read on white.
      Each tracks the status colour above, so the label/tint pair stays legible. */
@@ -755,7 +761,7 @@
   flex-direction: column;
 }
 .osler-stat-tile__label {
-  @apply text-[11px] font-medium uppercase tracking-wider text-muted-foreground;
+  @apply text-2xs font-medium uppercase tracking-wider text-muted-foreground;
 }
 .osler-stat-tile__value {
   @apply text-2xl font-bold tabular-nums;
@@ -1653,20 +1659,60 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   min-height: 48px;
   padding: 4px 8px;
   color: var(--muted-foreground);
-  font-size: 11px;
+  font-size: 0.75rem;
   font-weight: 500;
   transition: color 0.15s ease, transform 0.12s ease;
   -webkit-tap-highlight-color: transparent;
 }
+/* Skip link — the first focusable element in the shell. Off-screen until it
+ * takes focus, then it reads as a normal button over the header. */
+/* Row controls that reveal on hover (folder menu, list-row delete). On a
+ * coarse pointer there is no hover, so they were invisible but still tappable —
+ * which made renaming or deleting a folder a guessing game on a phone. Show
+ * them at rest there and give them a finger-sized hit area. */
+@media (hover: none) {
+  .osler-hover-reveal {
+    opacity: 1;
+  }
+  .osler-hover-reveal.osler-hover-reveal--tap {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+  }
+}
+
+.osler-skip-link {
+  position: fixed;
+  top: calc(0.5rem + var(--osler-top-inset, 0px));
+  inset-inline-start: 0.75rem;
+  z-index: 100;
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--radius-md, 0.625rem);
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
+  font-size: 13px;
+  font-weight: 600;
+  transform: translateY(-200%);
+  transition: transform 0.15s ease;
+}
+.osler-skip-link:focus-visible {
+  transform: translateY(0);
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 .osler-tabbar-item.active {
-  color: var(--primary);
+  /* 11px label: --primary is a fill and reads 4.02:1 on --background, so the
+   * active tab uses the text token, as the desktop nav already does. */
+  color: var(--primary-bright);
 }
 /* Touch-down highlight — the tab tints immediately on press, before the
  * navigation commits (the hover state already covers pointer devices). The
  * subtle shrink sells the tap instantly, so the switch feels responsive even
  * while the route chunk is still committing. */
 .osler-tabbar-item:active {
-  color: var(--primary);
+  color: var(--primary-bright);
   transform: scale(0.94);
 }
 /* Sliding active pill — rendered by <MobileTabBar> as a motion.span with
@@ -1833,6 +1879,18 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
 [data-blur="off"] [class*="bg-card/"] { background-color: var(--card) !important; }
 [data-blur="off"] [class*="bg-popover/"] { background-color: var(--popover) !important; }
 [data-blur="off"] [class*="bg-background/"] { background-color: var(--background) !important; }
+
+/* Dim scrims are colour, not material: they stay translucent when the blur pass
+ * is off. They cannot use a translucent bg utility, because the [data-blur="off"]
+ * strip above forces every such utility to the solid token, which turned the
+ * walkthrough spotlight strips opaque and painted the dashboard over with its
+ * own background the moment onboarding ended. `.osler-scrim` is a class the
+ * strip does not match. The scrim elements are empty decorative strips, so
+ * opacity is safe here. */
+.osler-scrim {
+  background-color: var(--background);
+  opacity: 0.8;
+}
 /* Full-screen gradient overlays that leaned on the blur pass for legibility
  * (OSCE voice overlay: from-background via-background to-card/40) resolve to
  * their solid base token so conversation content never shows through
@@ -2499,7 +2557,7 @@ html[data-vt="off"] .osler-view-enter {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 0.75rem;
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -2877,7 +2935,7 @@ html.osler-ar body,
 .osler-mermaid-inner svg .edgeLabel text,
 .osler-mermaid-svg svg .edgeLabel text {
   fill: var(--muted-foreground) !important;
-  font-size: 11px !important;
+  font-size: 0.75rem !important;
   font-weight: 400 !important;
 }
 

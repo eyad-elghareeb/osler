@@ -248,7 +248,7 @@ export function Profile({
                     {cloudSession?.user.displayName || username}
                   </h1>
                   {cloudSession && (
-                    <Badge variant="outline" className="text-[11px] bg-primary/10 text-primary border-primary/30">
+                    <Badge variant="outline" className="text-2xs bg-primary/10 text-primary-bright border-primary/30">
                       <Cloud className="size-3 me-1" />
                       {cloudSession.user.role === "admin"
                         ? t("settings.account.admin")
@@ -263,11 +263,11 @@ export function Profile({
                 </p>
               </div>
               <div className="hidden sm:flex flex-col items-end gap-1">
-                <Badge variant="secondary" className="text-[11px]">
+                <Badge variant="secondary" className="text-2xs">
                   <AnimatedFlame className="size-3 me-1" />
                   {progress.length > 0 ? t("profile.activeLearner") : t("profile.newHere")}
                 </Badge>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   {t("profile.questionsAnswered", { n: attemptedTotal })}
                 </span>
               </div>
@@ -527,7 +527,7 @@ function ActivityHeatmapGrid() {
         )}
       </svg>
       {/* Legend */}
-      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+      <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
         <span>{t("profile.activity.less")}</span>
         {HEATMAP_LEVELS.map((cls) => (
           <div key={cls} className={cn("size-3 rounded-[3px]", cls)} />
@@ -931,7 +931,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
         {/* Top metrics summary bar */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
           <div className="bg-card border border-border rounded-xl p-3 text-start">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-1">
+            <div className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-1">
               <AnimatedFlame className="size-3.5 text-warning" />
               <span>{t("dash.streak.title")}</span>
             </div>
@@ -944,7 +944,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
           </div>
 
           <div className="bg-card border border-border rounded-xl p-3 text-start">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-1">
+            <div className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-1">
               <Calendar className="size-3.5 text-primary" />
               <span>{t("profile.streak.activeRatio")}</span>
             </div>
@@ -955,7 +955,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
           </div>
 
           <div className="bg-card border border-border rounded-xl p-3 text-start">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-1">
+            <div className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-1">
               <Activity className="size-3.5 text-success" />
               <span>{t("profile.streak.avgDaily")}</span>
             </div>
@@ -965,7 +965,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
           </div>
 
           <div className="bg-card border border-border rounded-xl p-3 text-start">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-1">
+            <div className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5 mb-1">
               <TrendingUp className="size-3.5 text-info" />
               <span>{t("profile.streak.peakDay")}</span>
             </div>
@@ -1074,7 +1074,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
                   left: `${left}px`,
                 }}
               >
-                <div className="bg-popover border border-border text-popover-foreground rounded-lg px-2.5 py-1 text-[11px] font-medium shadow-e3 whitespace-nowrap flex items-center gap-1.5">
+                <div className="bg-popover border border-border text-popover-foreground rounded-lg px-2.5 py-1 text-2xs font-medium shadow-e3 whitespace-nowrap flex items-center gap-1.5">
                   <span className="text-foreground">
                     {activity[hovered].date === today
                       ? t("dash.streak.today")
@@ -1094,7 +1094,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
           </AnimatePresence>
 
           {/* Timeline Date Footer */}
-          <div className="flex justify-between items-center text-[11px] text-muted-foreground/70 mt-2 font-medium">
+          <div className="flex justify-between items-center text-2xs text-muted-foreground/70 mt-2 font-medium">
             <span>
               {activity[0]?.date ? new Date(activity[0].date + "T00:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric" }) : ""}
             </span>
@@ -1257,7 +1257,7 @@ function Achievement({
         className={cn(
           "w-10 h-10 rounded-lg flex items-center justify-center shrink-0",
           unlocked
-            ? "bg-primary/15 text-primary"
+            ? "bg-primary/15 text-primary-bright"
             : "bg-muted text-muted-foreground"
         )}
         animate={unlocked ? { scale: [1, 1.08, 1] } : undefined}

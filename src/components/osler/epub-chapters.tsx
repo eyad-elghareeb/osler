@@ -65,7 +65,7 @@ function ChaptersHeader({ data, fallbackTitle }: { data: EpubChaptersData; fallb
                 style={{ width: `${percent}%` }}
               />
             </div>
-            <span className="text-[11px] tabular-nums text-muted-foreground shrink-0">{label}</span>
+            <span className="text-2xs tabular-nums text-muted-foreground shrink-0">{label}</span>
           </div>
         )}
       </div>
@@ -139,7 +139,7 @@ export function EpubChapterList({
           >
             <span
               className={cn(
-                "mt-px size-5 shrink-0 grid place-items-center rounded-md text-[11px] font-semibold tabular-nums",
+                "mt-px size-5 shrink-0 grid place-items-center rounded-md text-2xs font-semibold tabular-nums",
                 active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
               )}
             >

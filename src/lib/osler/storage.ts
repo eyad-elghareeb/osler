@@ -989,21 +989,27 @@ async function hydrateCache(): Promise<void> {
     const db = await openDB();
     const storeNames = Array.from(db.objectStoreNames);
     const tx = db.transaction(storeNames, "readonly");
-    for (const name of storeNames) {
-      const store = tx.objectStore(name);
-      const req = store.getAll();
-      await new Promise<void>((resolve, reject) => {
-        req.onsuccess = () => {
-          for (const item of req.result ?? []) {
-            if (item.key && item.value !== undefined) {
-              memoryCache.set(`${name}:${item.key}`, item.value);
-            }
-          }
-          resolve();
-        };
-        req.onerror = () => reject(req.error);
-      });
-    }
+    // Issue every store's getAll() in the SAME transaction, then await once.
+    // The previous version awaited inside the loop, so a profile with a dozen
+    // stores paid a dozen serial IDB round trips before first paint, and every
+    // store's data still landed in memoryCache either way.
+    await Promise.all(
+      storeNames.map(
+        (name) =>
+          new Promise<void>((resolve, reject) => {
+            const req = tx.objectStore(name).getAll();
+            req.onsuccess = () => {
+              for (const item of req.result ?? []) {
+                if (item.key && item.value !== undefined) {
+                  memoryCache.set(`${name}:${item.key}`, item.value);
+                }
+              }
+              resolve();
+            };
+            req.onerror = () => reject(req.error);
+          }),
+      ),
+    );
     cacheHydrated = true;
   } catch (e) {
     console.warn("Failed to hydrate IndexedDB cache:", e);

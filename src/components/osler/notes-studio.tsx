@@ -651,7 +651,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
             </Button>
             <span
               className={cn(
-                "flex items-center gap-1.5 text-[11px] text-muted-foreground",
+                "flex items-center gap-1.5 text-2xs text-muted-foreground",
                 saving && "text-warning",
               )}
             >
@@ -810,9 +810,9 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 setTagFilter((cur) => (cur === tag ? null : tag));
               }}
               className={cn(
-                "px-2 py-0.5 rounded-full text-[11px] border transition-colors",
+                "px-2 py-0.5 rounded-full text-2xs border transition-colors",
                 tagFilter === tag
-                  ? "bg-primary/10 border-primary/40 text-primary"
+                  ? "bg-primary/10 border-primary/40 text-primary-bright"
                   : "bg-muted/60 border-transparent text-muted-foreground hover:text-foreground",
               )}
             >
@@ -1222,7 +1222,7 @@ function FoldChip({
       data-fold-target={targetKey}
       title={targetKey === "root" ? t("notes.page.moveToRoot") : label}
       className={cn(
-        "max-w-44 truncate px-2 py-0.5 rounded-full text-[11px] border shrink-0 transition-colors",
+        "max-w-44 truncate px-2 py-0.5 rounded-full text-2xs border shrink-0 transition-colors",
         active
           ? "border-primary bg-primary text-primary-foreground"
           : "border-border text-muted-foreground hover:text-foreground hover:border-primary/40 hover:bg-primary/5",
@@ -1364,18 +1364,18 @@ function FolderCard({
           className="flex items-center gap-1 pt-3 border-t border-border"
           onClick={(e) => e.stopPropagation()}
         >
-          <span className="text-[11px] text-destructive truncate flex-1">
+          <span className="text-2xs text-destructive truncate flex-1">
             {t("qbank.notes.folders.confirmDelete", { name: folder.name })}
           </span>
           <Button
             size="sm"
             variant="outline"
-            className="h-6 px-2 text-[11px]"
+            className="h-6 px-2 text-2xs"
             onClick={onConfirmDelete}
           >
             {t("qbank.notes.folders.confirmYes")}
           </Button>
-          <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={onDelete}>
+          <Button size="sm" variant="ghost" className="h-6 px-2 text-2xs" onClick={onDelete}>
             {t("qbank.notes.folders.keep")}
           </Button>
         </div>
@@ -1433,7 +1433,7 @@ function DragGhost({
                   <Folder className="size-5" />
                 </span>
                 <div className="min-w-0">
-                  <h3 className="text-sm font-semibold truncate">{f.name}</h3>
+                  <h3 className="text-sm font-semibold truncate"><bdi>{f.name}</bdi></h3>
                   <p className="text-xs text-muted-foreground">
                     {t("qbank.notes.count", { n: nested })}
                   </p>

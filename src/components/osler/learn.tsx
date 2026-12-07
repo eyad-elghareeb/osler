@@ -295,7 +295,7 @@ function ModuleCard({
               {t(def.titleKey)}
             </h3>
             {isRecent && (
-              <span className="text-[11px] uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/30">
+              <span className="text-2xs uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-primary/10 text-primary-bright border border-primary/30">
                 {t("learn.continue")}
               </span>
             )}
@@ -305,7 +305,7 @@ function ModuleCard({
           </p>
 
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-muted-foreground tabular-nums">
+            <span className="text-2xs text-muted-foreground tabular-nums">
               {count === null ? "—" : t(`learn.count.${def.id}`, { n: count })}
             </span>
             <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5">
@@ -372,7 +372,7 @@ function NotesCard({ onOpen, count }: { onOpen: () => void; count: number | null
           <h3 className="text-base md:text-lg font-semibold mb-1">{t("learn.notes.title")}</h3>
           <p className="text-xs text-muted-foreground mb-3 line-clamp-2">{t("learn.notes.desc")}</p>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-muted-foreground tabular-nums">
+            <span className="text-2xs text-muted-foreground tabular-nums">
               {count === null ? "—" : t("learn.count.notes", { n: count })}
             </span>
             <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright transition-transform group-hover:translate-x-0.5">

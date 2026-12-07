@@ -184,7 +184,7 @@ export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
 
       {/* Footer hint (height grows with the home indicator; row stays 36px) */}
       <div className="shrink-0 h-[calc(2.25rem+env(safe-area-inset-bottom,0px))] flex items-center justify-center safe-pb">
-        <p className="text-[11px] text-muted-foreground/50">
+        <p className="text-2xs text-muted-foreground/50">
           Scroll to zoom · Drag to pan · Press Esc to close
         </p>
       </div>

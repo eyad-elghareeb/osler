@@ -117,7 +117,7 @@ export function WrittenItemGrader({
       </div>
 
       <div className="rounded-lg border border-border bg-background p-3">
-        <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.exams.gradingStudentAnswer")}</div>
+        <div className="mb-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.exams.gradingStudentAnswer")}</div>
         <div className="max-h-60 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed">
           {item.studentAnswer?.trim() ? item.studentAnswer : <span className="text-muted-foreground">{t("admin.exams.gradingNoAnswer")}</span>}
         </div>
@@ -129,7 +129,7 @@ export function WrittenItemGrader({
             type="button"
             onClick={() => setShowKey((v) => !v)}
             aria-expanded={showKey}
-            className="flex w-full items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-success"
+            className="flex w-full items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-success"
           >
             <ChevronRight className={cn("size-3 transition-transform", showKey && "rotate-90")} />
             {t("admin.exams.gradingAnswerKey")}
@@ -153,7 +153,7 @@ export function WrittenItemGrader({
 
       <div className="grid gap-2 sm:grid-cols-[120px_1fr]">
         <div className="grid gap-1">
-          <Label className="text-[11px]">{t("admin.exams.gradingScore")}</Label>
+          <Label className="text-2xs">{t("admin.exams.gradingScore")}</Label>
           <Input
             type="number"
             min={0}
@@ -166,7 +166,7 @@ export function WrittenItemGrader({
           />
         </div>
         <div className="grid gap-1">
-          <Label className="text-[11px]">{t("admin.exams.gradingFeedback")}</Label>
+          <Label className="text-2xs">{t("admin.exams.gradingFeedback")}</Label>
           <Textarea
             rows={2}
             value={feedback}

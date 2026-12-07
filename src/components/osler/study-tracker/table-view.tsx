@@ -113,7 +113,7 @@ export function TableView({ board, items, subjectById, onOpenItem }: TableViewPr
           ))}
         </colgroup>
         <thead>
-          <tr className="border-b border-border text-start text-[11px] uppercase tracking-wider text-muted-foreground">
+          <tr className="border-b border-border text-start text-2xs uppercase tracking-wider text-muted-foreground">
             {columns.map((c) => (
               <th
                 key={c.key}
@@ -199,7 +199,7 @@ function StatusCheck({ item }: { item: TrackerItem }) {
   );
 }
 
-const pillClasses = "flex items-center gap-1.5 rounded-full border border-transparent px-2 py-0.5 text-[11px] font-medium transition-colors hover:border-border w-full max-w-full";
+const pillClasses = "flex items-center gap-1.5 rounded-full border border-transparent px-2 py-0.5 text-2xs font-medium transition-colors hover:border-border w-full max-w-full";
 
 interface CellMenuOption {
   id: string | null;
@@ -305,7 +305,7 @@ function DueCell({ item }: { item: TrackerItem }) {
   return (
     <label
       className={cn(
-        "flex w-fit items-center gap-1.5 rounded-full border border-transparent px-2 py-0.5 text-[11px] transition-colors hover:border-border",
+        "flex w-fit items-center gap-1.5 rounded-full border border-transparent px-2 py-0.5 text-2xs transition-colors hover:border-border",
         overdue ? "font-medium text-destructive" : "text-muted-foreground",
       )}
     >
@@ -317,7 +317,7 @@ function DueCell({ item }: { item: TrackerItem }) {
           haptic("light");
           void updateItem(item.id, { dueDate: e.target.value || null });
         }}
-        className="w-24 bg-transparent text-[11px] tabular-nums outline-none"
+        className="w-24 bg-transparent text-2xs tabular-nums outline-none"
         aria-label={t("studyTracker.editor.dueDate")}
       />
     </label>

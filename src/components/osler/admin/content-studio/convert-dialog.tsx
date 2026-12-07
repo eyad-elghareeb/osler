@@ -218,7 +218,7 @@ export function ConvertDialog({ open, onOpenChange, node, directBody, directType
   }, [body, bodyLoading, isEpubSource]);
 
   // ── Compute available conversion options ──────────────────────────────
-  const options = React.useMemo(() => {
+  const options = React.useMemo<ConvertOption[]>(() => {
     if (!sourceType) return [];
     // EPUB sources get a single extraction option — the markdown body only
     // exists after the spine-to-markdown extractor runs.
@@ -226,8 +226,11 @@ export function ConvertDialog({ open, onOpenChange, node, directBody, directType
       return [
         {
           target: "library" as ContentType,
-          label: t("admin.studio.convertEpubLabel"),
-          description: t("admin.studio.convertEpubDesc"),
+          // ConvertOption keys, not pre-translated strings: the option
+          // grid renders t(opt.labelKey) / t(opt.descriptionKey), so a
+          // literal `label` here made the card render "undefined".
+          labelKey: "admin.studio.convertEpubLabel",
+          descriptionKey: "admin.studio.convertEpubDesc",
         },
       ];
     }
@@ -337,7 +340,7 @@ export function ConvertDialog({ open, onOpenChange, node, directBody, directType
             <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("admin.studio.convertTo")}:
             </span>
-            <span className="rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-xs text-primary">
+            <span className="rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-xs text-primary-bright">
               {selected?.target ?? "?"}
             </span>
           </div>
@@ -390,7 +393,7 @@ export function ConvertDialog({ open, onOpenChange, node, directBody, directType
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-card p-3">
               <div className="min-w-0">
                 <p className="text-xs font-semibold">{t("admin.studio.convertChapters")}</p>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   {t("admin.studio.convertChaptersHint")}
                 </p>
               </div>
@@ -416,7 +419,7 @@ export function ConvertDialog({ open, onOpenChange, node, directBody, directType
               <div className="rounded-md border border-border bg-muted/30 px-3 py-2">
                 <p className="text-xs font-medium text-foreground">{converted.summary}</p>
                 {converted.itemCount != null && (
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  <p className="mt-0.5 text-2xs text-muted-foreground">
                     {t("admin.studio.convertItemsProduced", { n: String(converted.itemCount) })}
                   </p>
                 )}
@@ -425,7 +428,7 @@ export function ConvertDialog({ open, onOpenChange, node, directBody, directType
                 <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
                   {t("admin.studio.convertPreview")}
                 </summary>
-                <pre className="mt-2 max-h-60 overflow-auto osler-scroll-y rounded-md border border-border bg-card p-2 text-[11px] font-mono whitespace-pre-wrap break-words">
+                <pre className="mt-2 max-h-60 overflow-auto osler-scroll-y rounded-md border border-border bg-card p-2 text-2xs font-mono whitespace-pre-wrap break-words">
                   {converted.body.slice(0, 4000)}
                   {converted.body.length > 4000 && `\n\n${t("admin.studio.convertMoreChars", { n: String(converted.body.length - 4000) })}`}
                 </pre>

@@ -183,7 +183,7 @@ export function DownloadsSettingsSection() {
             />
             <FolderTree className="size-4 text-muted-foreground shrink-0" />
             <span className="text-sm font-medium truncate">{node.title}</span>
-            <span className="text-[11px] text-muted-foreground ms-auto shrink-0">
+            <span className="text-2xs text-muted-foreground ms-auto shrink-0">
               {t("settings.downloads.cachedCount", { cached: cachedCount, total: leafCount })}
             </span>
           </button>
@@ -200,7 +200,7 @@ export function DownloadsSettingsSection() {
         <Layers className="size-4 text-muted-foreground/60 shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="text-sm truncate">{node.title}</div>
-          <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+          <div className="flex items-center gap-2 text-2xs text-muted-foreground">
             <span>{t("settings.downloads.leafCount", { n: node.files?.length ?? 0 })}</span>
             {(node.images?.length ?? 0) > 0 && (
               <span>· {t("settings.downloads.images", { n: node.images!.length })}</span>

@@ -183,7 +183,7 @@ export function MyWorkButton({
                         <span className="truncate text-sm font-medium group-hover:text-primary-bright">
                           {o.title || t("admin.studio.untitled")}
                         </span>
-                        <span className="text-[11px] text-muted-foreground">{categoryLabel(o, t)}</span>
+                        <span className="text-2xs text-muted-foreground">{categoryLabel(o, t)}</span>
                       </span>
                       {o.status === "rejected" ? (
                         <span className="mt-0.5 block text-xs leading-relaxed text-destructive">
@@ -196,7 +196,7 @@ export function MyWorkButton({
                       )}
                     </span>
                     <span className="mt-0.5 flex shrink-0 items-center text-muted-foreground">
-                      {o.status === "rejected" ? <Send className="size-3" /> : <span className="text-[11px]">→</span>}
+                      {o.status === "rejected" ? <Send className="size-3" /> : <span className="text-2xs">→</span>}
                     </span>
                   </button>
                 </li>
@@ -210,7 +210,7 @@ export function MyWorkButton({
 
               {decided.length > 0 && (
                 <li className="border-t border-border bg-success-soft/40">
-                  <p className="px-3 pt-2 text-[11px] font-semibold uppercase tracking-wider text-success">
+                  <p className="px-3 pt-2 text-2xs font-semibold uppercase tracking-wider text-success">
                     {t("admin.studio.myWorkDecided")}
                   </p>
                   <ul>
@@ -229,7 +229,7 @@ export function MyWorkButton({
                               <span className="truncate text-sm font-medium group-hover:text-primary-bright">
                                 {o.title || t("admin.studio.untitled")}
                               </span>
-                              <span className="text-[11px] text-muted-foreground">{categoryLabel(o, t)}</span>
+                              <span className="text-2xs text-muted-foreground">{categoryLabel(o, t)}</span>
                             </span>
                             <span className="mt-0.5 block text-xs text-muted-foreground">
                               {t("admin.studio.myWorkApproved")}

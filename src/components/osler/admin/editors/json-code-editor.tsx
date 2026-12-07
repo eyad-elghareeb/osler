@@ -77,17 +77,17 @@ export function JsonCodeEditor({
       {/* Toolbar */}
       <div className="shrink-0 flex items-center gap-2 px-3 py-1.5 border-b border-border bg-muted/30">
         <AlignLeft className="size-3.5 text-muted-foreground" />
-        <span className="text-[11px] text-muted-foreground font-mono">
+        <span className="text-2xs text-muted-foreground font-mono">
           {t("admin.json.lines", { n: String(lines) })} · {t("admin.json.chars", { n: String(chars) })}
         </span>
         <div className="ms-auto flex items-center gap-2">
           {error ? (
-            <span className="flex items-center gap-1 text-[11px] text-destructive">
+            <span className="flex items-center gap-1 text-2xs text-destructive">
               <XCircle className="size-3.5" />
               <span className="truncate max-w-xs">{error}</span>
             </span>
           ) : (
-            <span className="flex items-center gap-1 text-[11px] text-success">
+            <span className="flex items-center gap-1 text-2xs text-success">
               <CheckCircle2 className="size-3.5" />
               {t("admin.content.editor.valid")}
             </span>

@@ -530,6 +530,50 @@ export function looksLikeHtmlDocument(text: string): boolean {
 }
 
 /**
+ * Direction and language for a standalone HTML article document.
+ *
+ * The document's own root attributes describe the body it holds, so they win;
+ * the article's metadata (frontmatter, sidecar, or the content node it sits in)
+ * fills the gaps. `ContentLang` is only ever `en` or `ar`, so a document that
+ * declares any other language still reads left-to-right.
+ */
+export function htmlDocumentDirection(html: string, lang?: ContentLang): { dir: "ltr" | "rtl"; lang: ContentLang } {
+  const attrs = /<html\b([^>]*)>/i.exec(html)?.[1] ?? "";
+  const read = (name: string): string => {
+    const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(attrs);
+    return (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").trim().toLowerCase();
+  };
+  const docLang = read("lang");
+  const docDir = read("dir");
+  const metaLang: ContentLang = lang === "ar" ? "ar" : "en";
+  const resolvedLang: ContentLang = docLang.startsWith("ar") || metaLang === "ar" ? "ar" : "en";
+  const resolvedDir: "ltr" | "rtl" = docDir === "rtl" || docDir === "ltr"
+    ? (docDir as "ltr" | "rtl")
+    : resolvedLang === "ar" ? "rtl" : "ltr";
+  return { dir: resolvedDir, lang: resolvedLang };
+}
+
+/**
+ * Stamp `dir` and `lang` onto an HTML article's root element before it goes
+ * into an `<iframe srcDoc>`. The iframe element's own `dir`/`lang` do not reach
+ * the embedded document — its root element is the only place that counts — so
+ * an Arabic HTML article would otherwise render left-to-right inside an Arabic
+ * app. A bare fragment has no root element to carry the attributes and is
+ * returned untouched.
+ */
+export function withHtmlDocumentDirection(html: string, lang?: ContentLang): string {
+  const root = /<html\b[^>]*>/i.exec(html);
+  if (!root) return html;
+  const { dir, lang: resolvedLang } = htmlDocumentDirection(html, lang);
+  const stripped = root[0]
+    .replace(/\s+lang\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, "")
+    .replace(/\s+dir\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, "")
+    .replace(/\s*\/?>$/, "");
+  const next = `${stripped} lang="${resolvedLang}" dir="${dir}">`;
+  return html.slice(0, root.index) + next + html.slice(root.index + root[0].length);
+}
+
+/**
  * Read one library file's text, or null when it cannot be read.
  *
  * The library index walks every article file, and a single unreachable file
@@ -829,7 +873,7 @@ export async function loadArticleContent(filePath: string): Promise<Article | nu
       content: text,
       html: text,
       fileUrl: `${libraryBaseUrl()}${filePath}`,
-      lang: "en",
+      lang: (await lookupNodeLangForFile(filePath)) ?? "en",
       contentType: "html",
     });
   }

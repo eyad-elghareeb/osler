@@ -60,13 +60,13 @@ function RecordCountChips({ wrong, flagged, wrongLabel, flaggedLabel }: { wrong:
       title={summary}
     >
       {wrong > 0 && (
-        <span className="flex items-center gap-1 whitespace-nowrap rounded-md bg-destructive-soft px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-destructive">
+        <span className="flex items-center gap-1 whitespace-nowrap rounded-md bg-destructive-soft px-1.5 py-0.5 text-2xs font-medium tabular-nums text-destructive">
           <X className="size-3" aria-hidden="true" />
           {wrong}
         </span>
       )}
       {flagged > 0 && (
-        <span className="flex items-center gap-1 whitespace-nowrap rounded-md bg-warning-soft px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-warning">
+        <span className="flex items-center gap-1 whitespace-nowrap rounded-md bg-warning-soft px-1.5 py-0.5 text-2xs font-medium tabular-nums text-warning">
           <Flag className="size-3" aria-hidden="true" />
           {flagged}
         </span>
@@ -79,7 +79,7 @@ function RecordCountChips({ wrong, flagged, wrongLabel, flaggedLabel }: { wrong:
 function SessionsChip({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    <span className="flex items-center gap-1 whitespace-nowrap rounded-md bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+    <span className="flex items-center gap-1 whitespace-nowrap rounded-md bg-muted/60 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground">
       <History className="size-3" aria-hidden="true" />
       {count}
     </span>
@@ -361,7 +361,7 @@ export function TrackerTree({
               <Folder className={cn("size-4 shrink-0", isSelected ? "text-primary" : "text-muted-foreground/70")} aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate">{node.title}</span>
               {!isOpen && node.children.length > 0 && (
-                <span className="shrink-0 whitespace-nowrap rounded bg-muted/40 px-1 text-[11px] tabular-nums text-muted-foreground/70">
+                <span className="shrink-0 whitespace-nowrap rounded bg-muted/40 px-1 text-2xs tabular-nums text-muted-foreground/70">
                   +{node.children.length}
                 </span>
               )}
@@ -452,7 +452,7 @@ export function TrackerTree({
                       </span>
                       <span className="min-w-0 flex-1 truncate">{q.title}</span>
                       {q.dismissed && (
-                        <span className="shrink-0 rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                        <span className="shrink-0 rounded bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
                           {t("qbank.tracker.dismissed")}
                         </span>
                       )}

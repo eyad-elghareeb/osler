@@ -97,7 +97,7 @@ export function NodeBadges({
 
   const badgeWrapperCls = cn(
     "inline-flex items-center gap-1 rounded-md border transition-colors shadow-2xs",
-    variant === "compact" ? "p-0.5 text-[11px]" : "px-1.5 py-0.5 text-xs font-medium",
+    variant === "compact" ? "p-0.5 text-2xs" : "px-1.5 py-0.5 text-xs font-medium",
   );
 
   return (
@@ -216,8 +216,8 @@ export function MetaRow({ label, value, hint, mono }: { label: string; value: st
   return (
     <div className="rounded-md border border-border bg-muted/30 px-2.5 py-1.5">
       <dt className="text-xs uppercase tracking-wider text-muted-foreground">{label}</dt>
-      <dd className={cn("truncate text-xs font-medium", mono && "font-mono text-[11px]")} title={value}>{value}</dd>
-      {hint && <dd className="mt-0.5 text-[11px] leading-snug text-muted-foreground/80">{hint}</dd>}
+      <dd className={cn("truncate text-xs font-medium", mono && "font-mono text-2xs")} title={value}>{value}</dd>
+      {hint && <dd className="mt-0.5 text-2xs leading-snug text-muted-foreground/80">{hint}</dd>}
     </div>
   );
 }
@@ -263,7 +263,7 @@ export function IconActionButton({
             aria-label={label}
             aria-pressed={active}
             className={cn(
-              active && "bg-primary/10 text-primary hover:bg-primary/10 hover:text-primary",
+              active && "bg-primary/10 text-primary-bright hover:bg-primary/10 hover:text-primary-bright",
               className,
             )}
           >
@@ -284,7 +284,7 @@ export function FileTypeIcon({ node, className }: { node: ContentTreeNode; class
       "flex items-center justify-center rounded-xl border",
       node.kind === "folder"
         ? cn(folderTileCls, folderIconCls)
-        : "bg-primary/10 border-primary/30 text-primary",
+        : "bg-primary/10 border-primary/30 text-primary-bright",
       className,
     )}>
       <NodeIcon node={node} className="size-6" />

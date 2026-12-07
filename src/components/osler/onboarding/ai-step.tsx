@@ -126,9 +126,9 @@ export function AiStep() {
         )}
       />
       {invalid ? (
-        <p className="text-[11px] text-destructive mt-1">{t("settings.ai.keyLengthError")}</p>
+        <p className="text-2xs text-destructive mt-1">{t("settings.ai.keyLengthError")}</p>
       ) : (
-        <p className="text-[11px] text-muted-foreground mt-1">
+        <p className="text-2xs text-muted-foreground mt-1">
           {t("settings.ai.getKey")}{" "}
           <a
             href="https://aistudio.google.com/apikey"
@@ -147,7 +147,7 @@ export function AiStep() {
           {testing ? <Loader2 className="size-3 animate-spin" /> : null}
           {t("settings.ai.testConnection")}
         </Button>
-        <span className="text-[11px] text-muted-foreground">{t("onboarding.ai.optional")}</span>
+        <span className="text-2xs text-muted-foreground">{t("onboarding.ai.optional")}</span>
       </div>
       {testResult && (
         <p className={cn("text-xs mt-1.5", testResult.startsWith("✓") ? "text-success" : "text-destructive")}>
@@ -155,7 +155,7 @@ export function AiStep() {
         </p>
       )}
 
-      <p className="text-[11px] text-muted-foreground mt-4 pt-3 border-t border-border">
+      <p className="text-2xs text-muted-foreground mt-4 pt-3 border-t border-border">
         {t("onboarding.ai.manage")}
       </p>
     </div>

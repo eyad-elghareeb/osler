@@ -222,7 +222,7 @@ export function ContentFolderBrowser({
             transition={transition}
             className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5"
           >
-            <span className="min-w-0 truncate text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            <span className="min-w-0 truncate text-2xs font-medium uppercase tracking-wider text-muted-foreground">
               {scopeLabel}
             </span>
             <Button
@@ -375,7 +375,7 @@ function BrowserRow({
         </div>
         <div className="min-w-0 flex-1">
           <h4 className="break-words text-sm font-medium" title={node.title}>{node.title}</h4>
-          <p className="text-[11px] text-muted-foreground">{folderCountLabel}</p>
+          <p className="text-2xs text-muted-foreground">{folderCountLabel}</p>
           {folderNote}
         </div>
         <ChevronRight className="size-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-muted-foreground rtl-flip-x" />
@@ -421,7 +421,7 @@ function BrowserRow({
       </div>
       <div className="min-w-0 flex-1">
         <h4 className="break-words text-sm font-medium" title={node.title}>{node.title}</h4>
-        <p className="text-[11px] text-muted-foreground">{countLabel}</p>
+        <p className="text-2xs text-muted-foreground">{countLabel}</p>
         {leafNote}
       </div>
       {selectable && (

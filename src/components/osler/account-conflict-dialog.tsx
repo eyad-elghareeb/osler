@@ -151,7 +151,7 @@ function SummaryGrid({
     <div className="rounded-lg border border-border bg-muted/30 p-3">
       <div className="flex items-center gap-2 mb-2">
         <Icon className="size-3.5 text-muted-foreground" />
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <span className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
           {title}
         </span>
       </div>

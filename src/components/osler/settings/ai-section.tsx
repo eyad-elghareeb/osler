@@ -249,7 +249,7 @@ export function AiSettingsSection() {
           <label className="text-xs font-semibold text-muted-foreground flex items-center justify-between">
             <span>{t("settings.ai.apiKey")}</span>
             {draft.apiKey !== saved.apiKey && (
-              <span className="text-[11px] text-warning font-normal">{t("settings.ai.unsaved")}</span>
+              <span className="text-2xs text-warning font-normal">{t("settings.ai.unsaved")}</span>
             )}
           </label>
           <input
@@ -261,9 +261,9 @@ export function AiSettingsSection() {
               errors.apiKey ? "border-destructive focus:border-destructive" : "border-border focus:border-primary"
             }`}
           />
-          {errors.apiKey && <p className="text-[11px] text-destructive">{errors.apiKey}</p>}
+          {errors.apiKey && <p className="text-2xs text-destructive">{errors.apiKey}</p>}
           {!errors.apiKey && (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-2xs text-muted-foreground">
               {t("settings.ai.getKey")}
             </p>
           )}
@@ -298,7 +298,7 @@ export function AiSettingsSection() {
               <option value="60">{t("settings.ai.maxWait.60")}</option>
               <option value="120">{t("settings.ai.maxWait.120")}</option>
             </select>
-            {errors.maxWait && <p className="text-[11px] text-destructive">{errors.maxWait}</p>}
+            {errors.maxWait && <p className="text-2xs text-destructive">{errors.maxWait}</p>}
           </div>
         </div>
 
@@ -331,7 +331,7 @@ export function AiSettingsSection() {
                     <option key={id} value={id}>{label}</option>
                   ))}
                 </select>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   {t("settings.ai.liveModelDesc")}
                 </p>
               </div>
@@ -348,7 +348,7 @@ export function AiSettingsSection() {
                   <option value="1.2">{t("settings.ai.ttsRate.fast")}</option>
                   <option value="1.5">{t("settings.ai.ttsRate.fastest")}</option>
                 </select>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   {t("settings.ai.ttsRateDesc")}
                 </p>
               </div>
@@ -358,7 +358,7 @@ export function AiSettingsSection() {
             <div className="flex items-start justify-between gap-3 pt-3 mt-1 border-t border-border">
               <div className="min-w-0 space-y-1">
                 <div className="text-xs font-semibold text-foreground">{t("settings.ai.liveTranscripts")}</div>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                <p className="text-2xs text-muted-foreground leading-relaxed">
                   {t("settings.ai.liveTranscriptsDesc")}
                 </p>
               </div>

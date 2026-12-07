@@ -736,7 +736,7 @@ export function ReviewQueue() {
                       )}
                       {waitDays >= 1 && (
                         <span className={cn(
-                          "rounded-full border px-1.5 py-px text-[11px] font-medium tabular-nums",
+                          "rounded-full border px-1.5 py-px text-2xs font-medium tabular-nums",
                           waitDays >= 7
                             ? "border-warning/30 bg-warning-soft text-warning"
                             : "border-border bg-muted text-muted-foreground",

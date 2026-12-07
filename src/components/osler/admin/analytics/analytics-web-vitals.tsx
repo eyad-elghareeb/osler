@@ -121,7 +121,7 @@ export function AnalyticsWebVitalsPanel({ data, loading }: AnalyticsWebVitalsPan
                     </span>
                   </div>
                   <span className={cn(
-                    "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                    "inline-flex items-center rounded-full border px-2 py-0.5 text-2xs font-medium",
                     RATING_COLORS[r],
                   )}>
                     {t(`admin.analytics.webVitals.rating.${r === "n/a" ? "na" : r}` as any)}
@@ -130,7 +130,7 @@ export function AnalyticsWebVitalsPanel({ data, loading }: AnalyticsWebVitalsPan
                 <div className="grid grid-cols-4 gap-2 text-center">
                   {(["p50", "p75", "p95", "max"] as const).map((k) => (
                     <div key={k} className="rounded-md bg-muted/40 py-1.5 px-2">
-                      <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                      <div className="text-2xs uppercase tracking-wider text-muted-foreground">
                         {t(`admin.analytics.webVitals.${k}` as any)}
                       </div>
                       <div className="text-sm font-mono font-medium tabular-nums">
@@ -160,14 +160,14 @@ export function AnalyticsWebVitalsPanel({ data, loading }: AnalyticsWebVitalsPan
                       <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" dir="ltr">
                         {route.path}
                       </span>
-                      <span className="text-[11px] text-muted-foreground tabular-nums">
+                      <span className="text-2xs text-muted-foreground tabular-nums">
                         {t("admin.analytics.webVitals.samples", { n: route.count.toLocaleString() })}
                       </span>
                       <span className="w-14 shrink-0 text-right font-mono text-xs tabular-nums">
                         {formatValue("CLS", route.p75)}
                       </span>
                       <span className={cn(
-                        "inline-flex w-16 shrink-0 items-center justify-center rounded-full border px-1.5 py-0.5 text-[11px] font-medium",
+                        "inline-flex w-16 shrink-0 items-center justify-center rounded-full border px-1.5 py-0.5 text-2xs font-medium",
                         RATING_COLORS[r],
                       )}>
                         {t(`admin.analytics.webVitals.rating.${r === "n/a" ? "na" : r}` as any)}
@@ -193,7 +193,7 @@ export function AnalyticsWebVitalsPanel({ data, loading }: AnalyticsWebVitalsPan
                     <code className="min-w-0 flex-1 truncate font-[var(--font-code)] text-xs text-foreground" dir="ltr">
                       {source.selector}
                     </code>
-                    <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                    <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
                       {t("admin.analytics.webVitals.shifts", { n: source.count })}
                     </span>
                   </div>

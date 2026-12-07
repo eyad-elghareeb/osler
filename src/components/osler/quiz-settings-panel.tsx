@@ -118,7 +118,7 @@ export function QuizSettingsPanel({
             "size-9 rounded-full flex items-center justify-center",
             tone === "header"
               ? "bg-primary-foreground/15"
-              : "bg-primary/15 text-primary"
+              : "bg-primary/15 text-primary-bright"
           )}
         >
           <Sliders className="size-4" />
@@ -127,7 +127,7 @@ export function QuizSettingsPanel({
           <h3 className="text-sm font-semibold">{t("qbank.settings.title")}</h3>
           <p
             className={cn(
-              "text-[11px]",
+              "text-2xs",
               tone === "header" ? "text-primary-foreground/70" : "text-muted-foreground"
             )}
           >
@@ -391,7 +391,7 @@ export function QuizSettingsPanel({
                       <span className={cn("block text-xs font-medium", settings.proximitySidebar && "text-primary")}>
                         {t("qbank.settings.proximitySidebar")}
                       </span>
-                      <span className="block text-[11px] text-muted-foreground">
+                      <span className="block text-2xs text-muted-foreground">
                         {t("qbank.settings.proximitySidebar.desc")}
                       </span>
                     </span>
@@ -467,7 +467,7 @@ export function QuizSettingsPanel({
                     )}
                   >
                     <Icon className="size-4" />
-                    <span className="text-[11px] font-medium">{t(opt.key as StringKey)}</span>
+                    <span className="text-2xs font-medium">{t(opt.key as StringKey)}</span>
                   </button>
                 );
               })}
@@ -563,7 +563,7 @@ function LayoutOption({
       <Icon className="size-4" />
       <div>
         <div className="text-xs font-semibold text-foreground">{label}</div>
-        <div className="text-[11px] text-muted-foreground">{description}</div>
+        <div className="text-2xs text-muted-foreground">{description}</div>
       </div>
     </button>
   );

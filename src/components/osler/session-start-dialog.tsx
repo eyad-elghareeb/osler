@@ -77,7 +77,7 @@ function StatPill({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="flex flex-1 flex-col items-center gap-0.5 rounded-lg bg-muted/40 px-2.5 py-2">
       <div className="text-base font-bold tabular-nums text-foreground">{value}</div>
-      <div className="text-[11px] font-medium text-muted-foreground">{label}</div>
+      <div className="text-2xs font-medium text-muted-foreground">{label}</div>
     </div>
   );
 }
@@ -477,7 +477,7 @@ export function SessionStartDialog({
                         }}
                         className={cn(
                           "flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                          autoMode ? "bg-primary/10 text-primary" : "text-primary hover:underline",
+                          autoMode ? "bg-primary/10 text-primary-bright" : "text-primary hover:underline",
                         )}
                       >
                         <Play className="size-3" aria-hidden />
@@ -533,11 +533,11 @@ export function SessionStartDialog({
                                     </span>
                                     <span className="flex shrink-0 items-center gap-1.5">
                                       {isEntry ? (
-                                        <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                                        <span className="rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-semibold text-primary-bright">
                                           {t("qbank.chapters.autoEntry")}
                                         </span>
                                       ) : (
-                                        <span className="tabular-nums text-[11px]">
+                                        <span className="tabular-nums text-2xs">
                                           {attempted > 0 ? `${attempted}/${ch.count}` : ch.count}
                                         </span>
                                       )}
@@ -610,7 +610,7 @@ export function SessionStartDialog({
                             {isFinished && (
                               <CheckCircle2 className="size-3.5 text-success" aria-label={t("qbank.chapters.finished")} />
                             )}
-                            <span className={cn("tabular-nums text-[11px]", attempted > 0 && !isFinished && "text-warning")}>
+                            <span className={cn("tabular-nums text-2xs", attempted > 0 && !isFinished && "text-warning")}>
                               {attempted > 0 ? `${attempted}/${ch.count}` : ch.count}
                             </span>
                           </span>
@@ -738,7 +738,7 @@ export function SessionStartDialog({
                           aria-label={t("qbank.launch.sequential")}
                           className={cn(
                             "flex items-center justify-center px-2 sm:px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none",
-                            order === "sequential" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+                            order === "sequential" ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
                           )}
                         >
                           <ArrowDown className="size-3.5 sm:hidden" />
@@ -750,7 +750,7 @@ export function SessionStartDialog({
                           aria-label={t("qbank.launch.random")}
                           className={cn(
                             "border-s border-border flex items-center justify-center px-2 sm:px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none",
-                            order === "random" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+                            order === "random" ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
                           )}
                         >
                           <Shuffle className="size-3.5 sm:hidden" />

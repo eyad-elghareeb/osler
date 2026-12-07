@@ -34,14 +34,15 @@
  */
 import arabicReshaper from "arabic-reshaper";
 import bidiFactory from "bidi-js";
+import { hasArabic } from "./text-script";
+
+// Re-exported so `@/lib/osler/arabic` callers keep working. The definition
+// lives in `text-script.ts` so the qbank route does not pull the shaping
+// libraries in just to test a string.
+export { hasArabic };
 
 // `bidiFactory` returns a fresh instance — we only need one.
 const bidi = bidiFactory();
-
-/** Detect any Arabic characters in text. */
-export function hasArabic(text: string): boolean {
-  return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text);
-}
 
 // ── Cairo font fallback ──────────────────────────────────────────
 // Cairo is missing 42 isolated presentation-form codepoints

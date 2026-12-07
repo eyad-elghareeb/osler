@@ -487,7 +487,7 @@ export function Dashboard({
           >
             <div className="flex items-start justify-between gap-4 flex-wrap">
               <div className="flex-1 min-w-0">
-                <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium flex items-center gap-1.5">
+                <span className="text-2xs uppercase tracking-wider text-muted-foreground font-medium flex items-center gap-1.5">
                   <Activity className="size-3" />
                   {t("dash.continueLearning")}
                 </span>
@@ -521,7 +521,7 @@ export function Dashboard({
                       }}
                     />
                   </div>
-                  <span className="text-[11px] text-muted-foreground tabular-nums whitespace-nowrap">
+                  <span className="text-2xs text-muted-foreground tabular-nums whitespace-nowrap">
                     {activeSession.total > 0
                       ? Math.round(((activeSession.current + 1) / activeSession.total) * 100)
                       : 0}
@@ -710,7 +710,7 @@ export function Dashboard({
                       <p className="text-xs text-muted-foreground mb-1.5">
                         {t(`engine.${node.type}` as any)}
                       </p>
-                      <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                      <div className="flex items-center gap-2 text-2xs text-muted-foreground">
                         <span>{t("dash.attempted", { n: progress.attempted })}</span>
                         <span className="text-success">
                           {t("dash.correct", { n: progress.correct })}
@@ -813,7 +813,7 @@ function ContinueHeroCard({
     >
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div className="flex-1 min-w-0">
-          <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium flex items-center gap-1.5">
+          <span className="text-2xs uppercase tracking-wider text-muted-foreground font-medium flex items-center gap-1.5">
             <Icon className="size-3" />
             {t("dash.continueLearning")}
           </span>
@@ -868,7 +868,7 @@ function ContinueHeroCard({
                   style={{ width: `${videoPct}%` }}
                 />
               </div>
-              <span className="text-[11px] text-muted-foreground tabular-nums whitespace-nowrap">
+              <span className="text-2xs text-muted-foreground tabular-nums whitespace-nowrap">
                 {videoPct}%
               </span>
             </div>

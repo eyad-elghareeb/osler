@@ -31,6 +31,7 @@
  */
 
 import type { ContentType } from "@/components/osler/admin/admin-api";
+import type { StringKey } from "@/lib/osler/i18n";
 
 export interface ConvertResult {
   contentType: ContentType;
@@ -44,8 +45,11 @@ export interface ConvertResult {
 export interface ConvertOption {
   target: ContentType;
   /** i18n keys — translated at render time by ConvertDialog. */
-  labelKey: "admin.studio.convertLabelBank" | "admin.studio.convertLabelMixed" | "admin.studio.convertLabelQuiz";
-  descriptionKey: "admin.studio.convertDescQuizToBank" | "admin.studio.convertDescBankToQuiz" | "admin.studio.convertDescToMixed" | "admin.studio.convertDescWrittenToMixed";
+  // Typed as StringKey rather than the literal union of the four
+  // convertOptionsFrom() entries: the EPUB branch in ConvertDialog
+  // builds its own option, and the narrow union rejected its keys.
+  labelKey: StringKey;
+  descriptionKey: StringKey;
 }
 
 export type ChapterHandling = "retain" | "remove";

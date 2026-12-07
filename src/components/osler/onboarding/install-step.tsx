@@ -93,7 +93,7 @@ export function InstallStep() {
             <ol className="space-y-2.5">
               {steps.map((step, i) => (
                 <li key={i} className="flex items-start gap-2.5 text-xs text-muted-foreground">
-                  <span className="size-5 rounded-full bg-primary/10 text-primary text-[11px] font-semibold flex items-center justify-center shrink-0 tabular-nums">
+                  <span className="size-5 rounded-full bg-primary/10 text-primary text-2xs font-semibold flex items-center justify-center shrink-0 tabular-nums">
                     {i + 1}
                   </span>
                   <span className="pt-0.5">{step}</span>
@@ -103,11 +103,11 @@ export function InstallStep() {
           </div>
 
           {!isSecure && (
-            <p className="text-[11px] text-warning mt-3">
+            <p className="text-2xs text-warning mt-3">
               {t("pwa.notSecure", { url: typeof window !== "undefined" ? `http://${window.location.host}` : "" })}
             </p>
           )}
-          <p className="text-[11px] text-muted-foreground mt-3">{t("onboarding.install.later")}</p>
+          <p className="text-2xs text-muted-foreground mt-3">{t("onboarding.install.later")}</p>
         </>
       )}
     </div>

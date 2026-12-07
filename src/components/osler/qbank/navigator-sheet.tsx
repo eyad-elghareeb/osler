@@ -140,7 +140,7 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
 
         {/* Live progress summary */}
         <div className="px-4 py-3 flex flex-col gap-2.5 border-b border-border bg-muted/20">
-          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="flex items-center justify-between text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
             <span>{t("qbank.home.progress")}</span>
             <span className="tabular-nums">{p.progressPct}%</span>
           </div>
@@ -176,7 +176,7 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
               let cellClass = "bg-sidebar text-muted-foreground border-border hover:border-primary/40 hover:bg-sidebar-accent";
               if (isRevealed && isCorrect) cellClass = "bg-success/15 text-success border-success/30 hover:bg-success/25";
               else if (isRevealed && !isCorrect) cellClass = "bg-destructive/15 text-destructive border-destructive/30 hover:bg-destructive/25";
-              else if (isAnswered) cellClass = "bg-primary/15 text-primary border-primary/30 hover:bg-primary/25";
+              else if (isAnswered) cellClass = "bg-primary/15 text-primary-bright border-primary/30 hover:bg-primary/25";
               // Exam mode: an unanswered question is flagged as still owed, not
               // left as an empty cell the eye skips over — and it is never
               // painted in the destructive red, which reads as "graded wrong".
@@ -204,7 +204,7 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
           </div>
 
           {/* Compact legend */}
-          <div className="mt-3 pt-2.5 border-t border-border flex flex-wrap gap-x-3 gap-y-1.5 text-[11px] text-muted-foreground">
+          <div className="mt-3 pt-2.5 border-t border-border flex flex-wrap gap-x-3 gap-y-1.5 text-2xs text-muted-foreground">
             {showOutcome ? (
               <>
                 <LegendSwatch className="bg-success/15 border border-success/30" label={t("qbank.home.correct")} />
@@ -273,12 +273,12 @@ function NavigatorChip({
         : tone === "warning"
           ? "bg-warning/15 text-warning border-warning/30"
           : tone === "primary"
-            ? "bg-primary/15 text-primary border-primary/30"
+            ? "bg-primary/15 text-primary-bright border-primary/30"
             : tone === "info"
               ? "bg-info-soft text-info border-info/30"
               : "bg-sidebar text-muted-foreground border-border";
   return (
-    <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold tabular-nums", toneClass)}>
+    <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-1 text-2xs font-semibold tabular-nums", toneClass)}>
       <Icon className="size-3 shrink-0" />
       <span>{value}</span>
       <span className="font-medium opacity-80">{label}</span>

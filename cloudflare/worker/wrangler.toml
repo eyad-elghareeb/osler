@@ -2,7 +2,11 @@ name = "osler-cloud"
 main = "src/index.ts"
 compatibility_date = "2026-07-23"
 compatibility_flags = ["nodejs_compat"]
-workers_dev = true
+# Publish only on the custom domain / route. The *.workers.dev hostname is a
+# second public surface that bypasses any domain-scoped WAF, rate-limit or
+# Access rule an operator adds, and it is the hostname that ends up in logs.
+# `wrangler dev` works locally without it.
+workers_dev = false
 
 [[d1_databases]]
 binding = "DB"
@@ -163,6 +167,8 @@ enabled = true
 # Set this to the Pages/custom-domain origin hosting the Osler app.
 # Multiple origins are not supported; set this to the exact origin
 # (scheme + host + port) the browser uses to load your app.
+# MUST be https for any public host: the Worker refuses to serve a non-local
+# ALLOWED_ORIGIN that is not https (session bearers travel on every request).
 ALLOWED_ORIGIN = "http://localhost:3000"
 # Set to true after configuring TURNSTILE_SECRET_KEY and publishing its site key.
 # PRODUCTION INSTANCES SHOULD ENABLE THIS: with the flag off, login brute-force

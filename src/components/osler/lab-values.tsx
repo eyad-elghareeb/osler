@@ -168,7 +168,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
           )}
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-medium text-muted-foreground">{t("lab.system")}</span>
+          <span className="text-2xs font-medium text-muted-foreground">{t("lab.system")}</span>
           <div className="flex rounded-lg border border-border overflow-hidden" role="group" aria-label={t("lab.system")}>
             {(["conv", "si"] as const).map((s) => (
               <button
@@ -177,7 +177,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
                 onClick={() => { haptic("selection"); setSystem(s); }}
                 aria-pressed={unitSystem === s}
                 className={cn(
-                  "px-2.5 py-1 text-[11px] font-semibold transition-colors",
+                  "px-2.5 py-1 text-2xs font-semibold transition-colors",
                   unitSystem === s
                     ? "bg-primary text-primary-foreground"
                     : "bg-card text-muted-foreground hover:text-foreground",
@@ -198,7 +198,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
             onClick={() => { haptic("selection"); setTab(tb.id); }}
             aria-pressed={activeTab === tb.id}
             className={cn(
-              "px-3 py-2 text-[11px] font-semibold uppercase tracking-wider transition-colors border-b-2 whitespace-nowrap",
+              "px-3 py-2 text-2xs font-semibold uppercase tracking-wider transition-colors border-b-2 whitespace-nowrap",
               activeTab === tb.id
                 ? "border-primary text-primary bg-card"
                 : "border-transparent text-muted-foreground hover:text-foreground",
@@ -228,7 +228,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
                 <span className="text-xs font-medium text-foreground">
                   {lab.name}
                 </span>
-                <span className="text-[11px] font-semibold text-primary-bright tabular-nums shrink-0" dir="ltr">
+                <span className="text-2xs font-semibold text-primary-bright tabular-nums shrink-0" dir="ltr">
                   {shown}
                 </span>
               </div>
@@ -241,9 +241,9 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
                       onClick={() => { haptic("selection"); setLabUnit(lab.name, i); }}
                       aria-pressed={uIdx === i}
                       className={cn(
-                        "px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                        "px-1.5 py-0.5 rounded-md text-2xs font-semibold tabular-nums border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                         uIdx === i
-                          ? "border-primary bg-primary/10 text-primary"
+                          ? "border-primary bg-primary/10 text-primary-bright"
                           : "border-border text-muted-foreground hover:text-foreground hover:border-primary/40 active:bg-muted/60",
                       )}
                     >
@@ -252,7 +252,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
                   ))}
                 </div>
               )}
-              <p className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">
+              <p className="text-2xs text-muted-foreground mt-0.5 leading-relaxed">
                 {lab.note}
               </p>
             </div>

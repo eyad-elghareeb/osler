@@ -295,7 +295,7 @@ export function AttemptDetailDialog({
                 ))}
                 <div className="flex items-center justify-end gap-2">
                   {hasPendingWritten && (
-                    <span className="me-auto text-[11px] text-warning">{t("admin.exams.gradingPendingHint")}</span>
+                    <span className="me-auto text-2xs text-warning">{t("admin.exams.gradingPendingHint")}</span>
                   )}
                   <Button size="sm" onClick={() => void saveGrades()} disabled={busy} className="gap-1.5">
                     {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}

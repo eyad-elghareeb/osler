@@ -129,7 +129,7 @@ export function ThemeSettingsSection() {
       <div className="flex items-center justify-between gap-2 mb-3">
         <span className="text-sm font-semibold truncate">{family.name}</span>
         {activeFamily?.id === family.id && activeOption && (
-          <span className="text-[11px] text-muted-foreground shrink-0">{variantLabel(activeOption.variant)}</span>
+          <span className="text-2xs text-muted-foreground shrink-0">{variantLabel(activeOption.variant)}</span>
         )}
       </div>
       <div className="grid grid-cols-2 gap-2" role="group" aria-label={family.name}>
@@ -206,7 +206,7 @@ export function ThemeSettingsSection() {
             <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
               {t("settings.theme.builtinTitle")}
             </h3>
-            <p className="text-[11px] text-muted-foreground mb-3">
+            <p className="text-2xs text-muted-foreground mb-3">
               {t("settings.theme.builtinDesc")}
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
@@ -220,7 +220,7 @@ export function ThemeSettingsSection() {
               <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
                 {t("settings.theme.customTitle")}
               </h3>
-              <p className="text-[11px] text-muted-foreground mb-3">
+              <p className="text-2xs text-muted-foreground mb-3">
                 {t("settings.theme.customDesc")}
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">

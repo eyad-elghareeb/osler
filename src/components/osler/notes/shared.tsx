@@ -303,7 +303,7 @@ export function MoveDestinationMenu({
           <DropdownMenuItem key={f.id} onClick={() => onPick(f.id)}>
             <span className="flex items-center gap-1 min-w-0" style={{ paddingInlineStart: (depth.get(f.id) ?? 0) * 12 }}>
               <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">{f.name}</span>
+              <span className="truncate"><bdi>{f.name}</bdi></span>
             </span>
           </DropdownMenuItem>
         ))}
@@ -336,12 +336,12 @@ export function SelectionBar({
   const { t } = useI18n();
   return (
     <div className="rounded-xl border border-primary/30 bg-primary/5 p-2 flex items-center gap-1.5 flex-wrap">
-      <span className="text-[11px] font-semibold text-primary tabular-nums px-1">
+      <span className="text-2xs font-semibold text-primary tabular-nums px-1">
         {t("qbank.notes.selectedN", { n: selectedCount })}
       </span>
       <button
         onClick={onSelectAllVisible}
-        className="px-2 py-1 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+        className="px-2 py-1 rounded-md text-2xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
       >
         {t("qbank.notes.selectAll", { n: totalVisible })}
       </button>
@@ -352,7 +352,7 @@ export function SelectionBar({
           trigger={
             <button
               disabled={selectedCount === 0}
-              className="px-2 py-1 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:pointer-events-none disabled:opacity-50"
+              className="px-2 py-1 rounded-md text-2xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:pointer-events-none disabled:opacity-50"
               title={t("qbank.notes.folders.moveTo")}
             >
               {t("qbank.notes.move")}
@@ -362,7 +362,7 @@ export function SelectionBar({
         <button
           onClick={onExportSelected}
           disabled={selectedCount === 0}
-          className="px-2 py-1 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:pointer-events-none disabled:opacity-50 flex items-center gap-1"
+          className="px-2 py-1 rounded-md text-2xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:pointer-events-none disabled:opacity-50 flex items-center gap-1"
         >
           <Download className="size-3" />
           {t("qbank.notes.exportShort")}
@@ -371,7 +371,7 @@ export function SelectionBar({
           onClick={onRequestBulkDelete}
           disabled={selectedCount === 0}
           className={cn(
-            "px-2 py-1 rounded-md text-[11px] font-medium transition-colors flex items-center gap-1 disabled:pointer-events-none disabled:opacity-50",
+            "px-2 py-1 rounded-md text-2xs font-medium transition-colors flex items-center gap-1 disabled:pointer-events-none disabled:opacity-50",
             confirmBulkDelete
               ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
               : "text-muted-foreground hover:text-destructive hover:bg-destructive/10",
@@ -498,7 +498,7 @@ export function NoteCard({
               {note.title || <span className="italic text-muted-foreground">{t("qbank.notes.card.untitled")}</span>}
             </h4>
           </div>
-          <div className="flex items-center gap-0.5 text-[11px] text-muted-foreground shrink-0">
+          <div className="flex items-center gap-0.5 text-2xs text-muted-foreground shrink-0">
             <Clock className="size-3" />
             <span>{timeAgo(note.updatedAt, t)}</span>
           </div>
@@ -513,26 +513,26 @@ export function NoteCard({
             {note.tags.slice(0, 4).map((tag) => (
               <span
                 key={tag}
-                className="px-1.5 py-0.5 rounded text-[11px] bg-muted text-muted-foreground"
+                className="px-1.5 py-0.5 rounded text-2xs bg-muted text-muted-foreground"
               >
                 {tag}
               </span>
             ))}
             {note.tags.length > 4 && (
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-2xs text-muted-foreground">
                 +{note.tags.length - 4}
               </span>
             )}
           </div>
         )}
         {folderName && (
-          <div className="flex items-center gap-1 text-[11px] text-muted-foreground pt-1">
+          <div className="flex items-center gap-1 text-2xs text-muted-foreground pt-1">
             <Folder className="size-3" />
             <span className="truncate">{folderName}</span>
           </div>
         )}
         {note.packTitle && (
-          <div className="flex items-center gap-1 text-[11px] text-muted-foreground pt-1">
+          <div className="flex items-center gap-1 text-2xs text-muted-foreground pt-1">
             <Folder className="size-3" />
             <span className="truncate">{note.packTitle}</span>
             {note.questionIdx !== undefined && (
@@ -552,7 +552,7 @@ export function NoteCard({
         {onOpenInQBank && (
           <button
             onClick={onOpenInQBank}
-            className="px-2 py-0.5 rounded text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
+            className="px-2 py-0.5 rounded text-2xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
             title={t("qbank.notes.card.openInQBank")}
           >
             <ExternalLink className="size-3" />
@@ -565,7 +565,7 @@ export function NoteCard({
             haptic("light");
             downloadNoteMarkdown(note);
           }}
-          className="px-2 py-0.5 rounded text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
+          className="px-2 py-0.5 rounded text-2xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
           title={t("qbank.notes.export")}
         >
           <Download className="size-3" />
@@ -577,7 +577,7 @@ export function NoteCard({
             onRequestDelete();
           }}
           className={cn(
-            "px-2 py-0.5 rounded text-[11px] transition-colors flex items-center gap-1",
+            "px-2 py-0.5 rounded text-2xs transition-colors flex items-center gap-1",
             confirming
               ? "bg-destructive/10 text-destructive font-medium"
               : "text-muted-foreground hover:text-destructive hover:bg-destructive/10",
@@ -640,7 +640,7 @@ export function EditorView({
             onValueChange={(v) => onUpdate({ folderId: v === "unfiled" ? null : v })}
           >
             <SelectTrigger
-              className="h-7 flex-1 min-w-0 text-[11px] rounded-lg border-border"
+              className="h-7 flex-1 min-w-0 text-2xs rounded-lg border-border"
               aria-label={t("qbank.notes.editor.folder")}
             >
               <SelectValue />
@@ -661,11 +661,12 @@ export function EditorView({
           {note.tags.map((tag) => (
             <span
               key={tag}
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-muted text-[11px] text-foreground"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-muted text-2xs text-foreground"
             >
               {tag}
               <button
                 onClick={() => onRemoveTag(tag)}
+                aria-label={t("notes.page.removeTag")}
                 className="size-3 rounded hover:bg-muted-foreground/20 flex items-center justify-center"
               >
                 <X className="size-2.5" />
@@ -690,7 +691,7 @@ export function EditorView({
             autoCorrect="off"
             autoCapitalize="off"
             spellCheck={false}
-            className="flex-1 min-w-[80px] bg-transparent outline-none text-[11px] placeholder:text-muted-foreground"
+            className="flex-1 min-w-[80px] bg-transparent outline-none text-2xs placeholder:text-muted-foreground"
           />
         </div>
       </div>

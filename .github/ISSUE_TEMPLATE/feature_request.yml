@@ -1,0 +1,66 @@
+name: Feature request
+description: Propose a change in behaviour, a new capability, or an improvement
+title: "[feature] "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem before the solution. A request that starts with
+        "add a button" is hard to evaluate; one that starts with "I cannot tell
+        which pack I finished last week" is easy.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: Who runs into this, when, and what it costs them.
+      placeholder: A student revising on a phone cannot see which chapter they were in, so they reopen the pack from the top each time.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: The behaviour you want. Sketch the screen if it helps.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Including doing nothing, and any workaround people use today.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - QBank / Quiz
+        - Written
+        - Flashcards
+        - OSCE
+        - Library / reader
+        - Videos
+        - Exams
+        - Dashboard / navigation
+        - Settings / profile
+        - Admin panel
+        - Arabic / RTL
+        - Accessibility
+        - Sync / accounts
+        - Worker / API
+        - Docs / tooling
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints worth knowing
+      description: Offline behaviour, RTL, iPad layout, free-tier limits, existing config switches.
+  - type: checkboxes
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and the docs for this
+          required: true
+        - label: I am willing to open a pull request for it

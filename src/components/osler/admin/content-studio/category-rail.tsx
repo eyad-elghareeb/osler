@@ -197,7 +197,7 @@ function ShortcutGroup({
             >
               <FileText className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[11px] font-medium leading-tight">{item.title}</span>
+                <span className="block truncate text-2xs font-medium leading-tight">{item.title}</span>
                 <span className="block truncate text-xs leading-tight text-muted-foreground/70">{item.type}</span>
               </span>
             </button>
@@ -282,7 +282,7 @@ function PinnedFoldersGroup({
               >
                 <Folder className={cn("size-3.5 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[11px] font-medium leading-tight">{name}</span>
+                  <span className="block truncate text-2xs font-medium leading-tight">{name}</span>
                   <span className="block truncate text-xs leading-tight text-muted-foreground/70">{folder}</span>
                 </span>
               </button>
@@ -371,7 +371,7 @@ function CategoryTile({
             {/* Drop target overlay */}
             {dropActive && (
               <span className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-md bg-primary/10">
-                <span className="max-w-[90%] truncate rounded bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground">
+                <span className="max-w-[90%] truncate rounded bg-primary px-2 py-0.5 text-2xs font-semibold text-primary-foreground">
                   {dropLabel}
                 </span>
               </span>
@@ -395,10 +395,10 @@ function CategoryTile({
 
             {/* Text block */}
             <div className="flex min-w-0 flex-1 items-center justify-between gap-1">
-              <span className="truncate text-[11px] font-semibold">{label}</span>
+              <span className="truncate text-2xs font-semibold">{label}</span>
               <span
                 className={cn(
-                  "shrink-0 rounded-full px-1.5 py-px text-[11px] font-medium tabular-nums",
+                  "shrink-0 rounded-full px-1.5 py-px text-2xs font-medium tabular-nums",
                   active ? cls.badge : "bg-muted text-muted-foreground",
                 )}
               >

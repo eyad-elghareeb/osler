@@ -128,8 +128,8 @@ export const ACCENT_CLASSES: Record<CategoryDef["accent"], {
 }> = {
   violet: {
     tile: "bg-primary/5 hover:bg-primary/10 border-border text-foreground",
-    tileActive: "bg-primary/10 border-primary/30 text-primary font-semibold shadow-xs",
-    badge: "bg-primary/10 text-primary border-primary/20",
+    tileActive: "bg-primary/10 border-primary/30 text-primary-bright font-semibold shadow-xs",
+    badge: "bg-primary/10 text-primary-bright border-primary/20",
     dot: "bg-primary",
     ring: "ring-primary/30",
   },

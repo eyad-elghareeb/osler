@@ -73,6 +73,7 @@ import { ExamResultView } from "@/components/osler/exams/exam-result-view";
 import { NavigationStack } from "@/components/osler/navigation-stack";
 import { ENGINE_META } from "@/lib/osler/content";
 import { useOslerRouter } from "@/lib/osler/navigation";
+import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 
 type ViewMode = "list" | "result";
 
@@ -512,7 +513,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
                         </Badge>
                       ) : undefined
                     }
-                    meta={formatWindow(e.availableFrom, e.availableUntil, lang === "ar" ? "ar" : "en", t("exam.hub.windowAlways"))}
+                    meta={formatWindow(e.availableFrom, e.availableUntil, lang === "ar" ? AR_DATE_LOCALE : "en", t("exam.hub.windowAlways"))}
                     attemptsLabel={
                       e.attemptsPolicy === "single"
                         ? t("exam.hub.singleAttempt")
@@ -545,7 +546,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
                     e.releaseAt != null && e.releaseAt > now ? (
                       <Badge variant="outline" className="gap-1">
                         <CalendarClock className="size-3" />
-                        {t("exam.hub.resultsOn", { date: new Date(e.releaseAt).toLocaleString(lang === "ar" ? "ar" : "en", { dateStyle: "medium", timeStyle: "short" }) })}
+                        {t("exam.hub.resultsOn", { date: new Date(e.releaseAt).toLocaleString(lang === "ar" ? AR_DATE_LOCALE : "en", { dateStyle: "medium", timeStyle: "short" }) })}
                       </Badge>
                     ) : (
                       <Badge variant="outline" className="gap-1"><Hourglass className="size-3" />{t("exam.hub.awaitingBadge")}</Badge>
@@ -859,11 +860,11 @@ function ExamRow(props: ({ exam: ExamSummary } | { result: ExamResultSummary }) 
             <span>{t("exam.hub.rowQuestions", { n: String(questionCount) })}</span>
           )}
           {submittedAt != null && (
-            <span>{new Date(submittedAt).toLocaleDateString(props.lang === "ar" ? "ar" : "en")}</span>
+            <span>{new Date(submittedAt).toLocaleDateString(props.lang === "ar" ? AR_DATE_LOCALE : "en")}</span>
           )}
           {props.attemptsLabel && <span>{props.attemptsLabel}</span>}
         </div>
-        {props.meta && <div className="mt-1 text-[11px] text-muted-foreground">{props.meta}</div>}
+        {props.meta && <div className="mt-1 text-2xs text-muted-foreground">{props.meta}</div>}
       </div>
       {props.onPrimary && props.primaryLabel && (
         <Button

@@ -478,7 +478,7 @@ export function UploadDialog({
 
           {canAdmin && (
             <div className="space-y-1.5 border border-border rounded-lg p-2.5 bg-card/60">
-              <label className="block text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              <label className="block text-2xs font-medium uppercase tracking-wider text-muted-foreground">
                 {t("admin.content.upload.destination")}
               </label>
               <div className="flex items-center gap-2">
@@ -502,7 +502,7 @@ export function UploadDialog({
                   />
                 </div>
               </div>
-              <p className="text-[11px] text-muted-foreground/80 break-all">
+              <p className="text-2xs text-muted-foreground/80 break-all">
                 {t("admin.content.upload.destinationPreview", { dest: destinationLabel })}
               </p>
             </div>
@@ -529,7 +529,7 @@ export function UploadDialog({
 
           {dropped.length > 0 && (
             <div className="min-w-0 space-y-1.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <p className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
                 {t("admin.content.queuedFiles", { n: dropped.length })}
               </p>
               <div className="max-h-40 min-w-0 space-y-1 overflow-x-hidden overflow-y-auto osler-scroll-y">
@@ -557,10 +557,10 @@ export function UploadDialog({
               </div>
             </div>
           )}
-          <p className="text-[11px] text-muted-foreground">{t("admin.content.dropzone.hint")}</p>
+          <p className="text-2xs text-muted-foreground">{t("admin.content.dropzone.hint")}</p>
           {uploading && progress && (
             <div className="space-y-1">
-              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+              <div className="flex items-center gap-2 text-2xs text-muted-foreground">
                 <span className="min-w-0 flex-1 truncate font-mono">{progress.name}</span>
                 <span className="tabular-nums">{Math.round(progress.fraction * 100)}%</span>
               </div>

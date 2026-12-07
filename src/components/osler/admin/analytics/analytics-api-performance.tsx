@@ -119,7 +119,7 @@ export function AnalyticsApiPerformancePanel({ data, loading }: AnalyticsApiPerf
                       </td>
                       <td className="px-3 py-2 text-end">
                         <span className={cn(
-                          "inline-flex items-center justify-center rounded-full border px-2 py-0.5 text-[11px] font-medium font-mono tabular-nums whitespace-nowrap min-w-[4.5rem]",
+                          "inline-flex items-center justify-center rounded-full border px-2 py-0.5 text-2xs font-medium font-mono tabular-nums whitespace-nowrap min-w-[4.5rem]",
                           RATING_COLORS[r],
                         )}>
                           {fmtMs(row.p95)}
@@ -149,7 +149,7 @@ export function AnalyticsApiPerformancePanel({ data, loading }: AnalyticsApiPerf
                       {t("admin.analytics.apiPerf.col.p50")}: <span className="font-mono tabular-nums text-foreground">{fmtMs(row.p50)}</span>
                     </span>
                     <span className={cn(
-                      "inline-flex items-center rounded-full border px-1.5 py-px text-[11px] font-medium font-mono tabular-nums",
+                      "inline-flex items-center rounded-full border px-1.5 py-px text-2xs font-medium font-mono tabular-nums",
                       RATING_COLORS[r],
                     )}>
                       {t("admin.analytics.apiPerf.col.p95")}: {fmtMs(row.p95)}

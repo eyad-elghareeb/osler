@@ -192,13 +192,38 @@ export function ensureAdminStrings(lang: UiLang): Promise<void> {
   return pending;
 }
 
+/** BCP-47 tag for Arabic dates and times. The `-u-nu-latn` extension pins the
+ *  Latin numbering system, so an Arabic date reads 14/11/2026 like every
+ *  counter, timer and score in the UI - and like the PDF exporter. Recorded in
+ *  `docs/numerals.md`; changing it here changes every date in the app. */
+export const AR_DATE_LOCALE = "ar-EG-u-nu-latn";
+
 /* ─────────────────────────── Translate ───────────────────────────────── */
 
-/** Translate a key for the given UI language, with `{name}` placeholder interpolation. */
+/** Unicode bidi isolates, the character-level equivalent of wrapping a run in
+ *  `<bdi>`: U+2068 FIRST STRONG ISOLATE / U+2069 POP DIRECTIONAL ISOLATE. */
+const FSI = "\u2068";
+const PDI = "\u2069";
+
+/** Isolate a substituted value so a Latin identifier or a number cannot reorder
+ *  the sentence it lands in. Right-to-left languages only, and a blank value has
+ *  nothing to isolate. */
+function isolateFor(lang: UiLang, value: string): string {
+  return isRtl(lang) && value.trim() !== "" ? `${FSI}${value}${PDI}` : value;
+}
+
+/**
+ * Translate a key for the given UI language, with `{name}` placeholder interpolation.
+ *
+ * `opts.isolate` wraps each substituted value in bidi isolates. On-screen
+ * strings want it; a string destined for a PDF does not, because the embedded
+ * font carries no glyph for the isolate characters.
+ */
 export function translate(
   lang: UiLang,
   key: StringKey,
   params?: Record<string, string | number>,
+  opts?: { isolate?: boolean },
 ): string {
   const table = STRING_TABLES[lang] ?? STRING_TABLES.en;
   let value = (table[key] ?? STRING_TABLES.en[key] ?? key) as string;
@@ -206,7 +231,11 @@ export function translate(
     for (const [k, v] of Object.entries(params)) {
       // Replacer function prevents `$&`, `$'` and backticks in user data
       // from being interpreted as replacement patterns.
-      value = value.replace(new RegExp(`\\{${k}\\}`, "g"), () => String(v));
+      const raw = String(v);
+      value = value.replace(
+        new RegExp(`\\{${k}\\}`, "g"),
+        () => (opts?.isolate ? isolateFor(lang, raw) : raw),
+      );
     }
   }
   return value;

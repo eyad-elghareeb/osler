@@ -371,13 +371,13 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
             </Button>
           )}
           {node.managed && node.cloudObject?.status === "pending" && (
-            <span role="status" className="col-span-2 flex items-center gap-1.5 self-center text-[11px] text-warning">
+            <span role="status" className="col-span-2 flex items-center gap-1.5 self-center text-2xs text-warning">
               <Clock className="size-3 shrink-0" aria-hidden />
               {t("admin.studio.pendingNeedsReview")}
             </span>
           )}
           {node.managed && node.cloudObject?.status === "rejected" && (
-            <span role="status" className="col-span-2 flex items-center gap-1.5 self-center text-[11px] text-destructive">
+            <span role="status" className="col-span-2 flex items-center gap-1.5 self-center text-2xs text-destructive">
               <Undo2 className="size-3 shrink-0" aria-hidden />
               {t("admin.studio.rejectedNeedsResubmit")}
             </span>
@@ -516,7 +516,7 @@ function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMov
       )}
 
       {!canManage && (
-        <p className="text-[11px] text-muted-foreground">{t("admin.content.clickToEdit")}</p>
+        <p className="text-2xs text-muted-foreground">{t("admin.content.clickToEdit")}</p>
       )}
     </div>
   );

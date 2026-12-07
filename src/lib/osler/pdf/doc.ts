@@ -9,6 +9,7 @@ import { jsPDF } from "jspdf";
 import { registerPdfFonts } from "../pdf-fonts";
 import { bidiReorder, fallbackArabicPres, hasArabic, shapeArabicLetters } from "@/lib/osler/arabic";
 import type { StringKey } from "@/lib/osler/i18n";
+import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 import { C, DOC_THEMES, R, edge, type PdfDocTheme, type RGB, type SectionKey, type ThemePalette } from "./tokens";
 import { computeLayout, lh, sp, type Layout, type PdfPageConfig, type StyleMode } from "./layout";
 import { choiceLetter, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc } from "./text";
@@ -193,7 +194,7 @@ export class PdfDoc {
   }
 
   formatDate(ts: number | Date): string {
-    return new Date(ts).toLocaleDateString(this.lang === "ar" ? "ar" : "en-US", {
+    return new Date(ts).toLocaleDateString(this.lang === "ar" ? AR_DATE_LOCALE : "en-US", {
       year: "numeric",
       month: "long",
       day: "numeric",

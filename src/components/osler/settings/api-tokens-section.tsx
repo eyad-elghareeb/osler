@@ -264,7 +264,7 @@ export function ApiTokensSection() {
                       <Badge
                         variant="outline"
                         className={cn(
-                          "text-[11px] shrink-0 font-medium",
+                          "text-2xs shrink-0 font-medium",
                           scopeBadge === "admin" ? "border-destructive/40 bg-destructive/10 text-destructive" : scopeBadge === "student" ? "border-info/30 text-info" : "border-border bg-muted/40 text-muted-foreground"
                         )}
                       >
@@ -274,7 +274,7 @@ export function ApiTokensSection() {
                       <Badge
                         variant="outline"
                         className={cn(
-                          "text-[11px] shrink-0",
+                          "text-2xs shrink-0",
                           status === "active" && "border-success/30 text-success",
                           status === "revoked" && "border-destructive/30 text-destructive",
                           status === "expired" && "border-warning/30 text-warning",

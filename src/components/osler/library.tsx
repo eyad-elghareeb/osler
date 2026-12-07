@@ -39,6 +39,7 @@ import {
   articlesFromManifestTree,
   buildArticleDisplayTree,
   articleDirOf,
+  withHtmlDocumentDirection,
   type ArticleMeta,
   type Article,
 } from "@/lib/osler/articles";
@@ -49,7 +50,7 @@ import type { ContentTreeNode } from "@/lib/osler/types";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { EmptyState as SharedEmptyState, ComingSoonState } from "./ui-primitives";
+import { EmptyState as SharedEmptyState, ComingSoonState, ContentUnavailableState } from "./ui-primitives";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useArticleHighlighter } from "@/hooks/use-article-highlighter";
@@ -200,6 +201,10 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     initialArticleId ?? null
   );
   const [activeArticle, setActiveArticle] = React.useState<Article | null>(null);
+  // A failed article load used to collapse to `activeArticle = null`, which
+  // renders the hub's empty pane with no message and no way to retry.
+  const [articleError, setArticleError] = React.useState(false);
+  const [articleAttempt, setArticleAttempt] = React.useState(0);
   const [bookmarks, setBookmarks] = React.useState<Set<string>>(new Set());
   const [display, setDisplay] = React.useState<ReaderDisplayPrefs>(() => {
     if (typeof window === "undefined") return { ...DEFAULT_DISPLAY };
@@ -363,13 +368,18 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
 
   // Load full article content when activeFile changes
   React.useEffect(() => {
-    if (!activeFile) { setActiveArticle(null); return; }
+    if (!activeFile) { setActiveArticle(null); setArticleError(false); return; }
     setLoading(true);
+    setArticleError(false);
     loadArticleContent(activeFile)
       .then((article) => setActiveArticle(article))
-      .catch(() => setActiveArticle(null))
+      .catch((e) => {
+        console.error("Failed to load article:", e);
+        setActiveArticle(null);
+        setArticleError(true);
+      })
       .finally(() => setLoading(false));
-  }, [activeFile]);
+  }, [activeFile, articleAttempt]);
 
   // Load bookmarks
   React.useEffect(() => {
@@ -667,7 +677,9 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
         />
       }
       subpage={
-        activeFile && activeArticle ? (
+        activeFile && articleError && !activeArticle ? (
+          <ContentUnavailableState onRetry={() => setArticleAttempt((n) => n + 1)} />
+        ) : activeFile && activeArticle ? (
           <MobileReader
             article={activeArticle}
             articlePath={activeFile ?? ""}
@@ -881,7 +893,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
               ) : activeArticle.contentType === "html" ? (
                 <div className="flex-1 flex flex-col bg-muted/20">
                   <iframe
-                    srcDoc={activeArticle.content}
+                    srcDoc={withHtmlDocumentDirection(activeArticle.content, activeArticle.lang)}
                     sandbox="allow-scripts allow-same-origin allow-modals allow-popups"
                     className="w-full flex-1 border-0 bg-background"
                     title={activeArticle.title}
@@ -929,6 +941,11 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
               )}
             </div>
           </>
+        ) : articleError && activeFile ? (
+          <ContentUnavailableState
+            className="flex-1"
+            onRetry={() => setArticleAttempt((n) => n + 1)}
+          />
         ) : (
           <EmptyState
             onOpen={openArticleByFile}
@@ -1156,13 +1173,13 @@ function MobileArticleRow({
           ? "bg-warning-soft text-warning"
           : a.contentType === "epub"
             ? "bg-info-soft text-info"
-            : "bg-primary/10 text-primary"
+            : "bg-primary/10 text-primary-bright"
       )}>
         {a.contentType === "pdf" ? <FileText className="size-4" /> : <BookOpen className="size-4" />}
       </div>
       <div className="flex-1 min-w-0">
         <div className="truncate text-sm font-medium" title={a.title}>{a.title}</div>
-        <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
+        <div className="flex items-center gap-2 text-2xs text-muted-foreground mt-0.5">
           {a.readTimeMin && (
             <span className="flex items-center gap-1">
               <Clock className="size-3" />
@@ -1183,7 +1200,7 @@ function MobileArticleRow({
         className={cn(
           "size-8 rounded-lg flex items-center justify-center shrink-0 transition-colors",
           isBookmarked
-            ? "text-primary bg-primary/10"
+            ? "text-primary-bright bg-primary/10"
             : "text-muted-foreground/40 hover:text-muted-foreground hover:bg-muted/60"
         )}
         aria-label={isBookmarked ? t("article.bookmarkRemove") : t("article.bookmarkAdd")}
@@ -1250,7 +1267,7 @@ function MobileTreeNode({
         <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground truncate">
           {node.title}
         </h3>
-        <span className="text-[11px] text-muted-foreground/40 ms-auto tabular-nums shrink-0">
+        <span className="text-2xs text-muted-foreground/40 ms-auto tabular-nums shrink-0">
           {count === 1 ? t("library.oneArticle") : t("library.articlesCount", { n: count })}
         </span>
         <ChevronRight
@@ -1375,7 +1392,7 @@ function MobileReader({
 
           <div className="flex-1 min-w-0">
             <h1 className="truncate text-sm font-semibold" title={article.title}>{article.title}</h1>
-            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">
               <span className="truncate">
                 {article.contentType === "epub" && epub?.state ? epub.state.chapterLabel : article.specialty}
               </span>
@@ -1470,7 +1487,7 @@ function MobileReader({
         ) : article.contentType === "html" ? (
           <div className="flex-1 flex flex-col bg-muted/20">
             <iframe
-              srcDoc={article.content}
+              srcDoc={withHtmlDocumentDirection(article.content, article.lang)}
               sandbox="allow-scripts allow-same-origin allow-modals allow-popups"
               className="w-full flex-1 border-0 bg-background"
               title={article.title}
@@ -1591,7 +1608,7 @@ function MobileReader({
                 className={cn(
                   "size-9 rounded-full flex items-center justify-center transition-colors",
                   isBookmarked
-                    ? "text-primary bg-primary/15 hover:bg-primary/25"
+                    ? "text-primary-bright bg-primary/15 hover:bg-primary/25"
                     : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
                 )}
                 title={isBookmarked ? t("article.bookmarkRemove") : t("article.bookmarkAdd")}
@@ -1674,7 +1691,7 @@ function SidebarContent({
               className={cn(
                 "size-7 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                 sidebarTab === "toc"
-                  ? "bg-primary/15 text-primary"
+                  ? "bg-primary/15 text-primary-bright"
                   : "text-muted-foreground hover:bg-muted/60 active:bg-muted/80"
               )}
               title={t("library.tableOfContents")}
@@ -1688,7 +1705,7 @@ function SidebarContent({
               className={cn(
                 "size-7 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                 sidebarTab === "bookmarks"
-                  ? "bg-primary/15 text-primary"
+                  ? "bg-primary/15 text-primary-bright"
                   : "text-muted-foreground hover:bg-muted/60 active:bg-muted/80"
               )}
               title={t("library.bookmarks")}
@@ -1720,7 +1737,7 @@ function SidebarContent({
           <div className="flex flex-col items-center justify-center py-10 text-center">
             <BookmarkX className="size-8 text-muted-foreground/40 mb-2" />
             <p className="text-xs text-muted-foreground">{t("library.noBookmarksYet")}</p>
-            <p className="text-[11px] text-muted-foreground/60 mt-1">
+            <p className="text-2xs text-muted-foreground/60 mt-1">
               {t("library.bookmarkHint")}
             </p>
           </div>
@@ -1752,7 +1769,7 @@ function SidebarContent({
         )}
       </div>
 
-      <div className="px-3 py-2 border-t border-border text-[11px] text-muted-foreground flex items-center justify-between">
+      <div className="px-3 py-2 border-t border-border text-2xs text-muted-foreground flex items-center justify-between">
         <span>{t("library.articlesCount", { n: articleCount })}</span>
         <span>{t("library.bookmarkedCount", { n: bookmarks.size })}</span>
       </div>
@@ -1766,7 +1783,7 @@ function SidebarContent({
 
 function MenuLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+    <div className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
       {children}
     </div>
   );
@@ -1822,7 +1839,7 @@ function DisplayPills<T extends string>({
           className={cn(
             "flex-1 h-7 rounded-md text-xs font-medium transition-colors",
             value === opt.value
-              ? "bg-primary/15 text-primary border border-primary/30"
+              ? "bg-primary/15 text-primary-bright border border-primary/30"
               : "bg-muted/60 text-muted-foreground hover:text-foreground border border-transparent",
           )}
         >
@@ -2018,7 +2035,7 @@ function ArticleHeader({
           // reader header, with the live chapter underneath when known.
           <>
             <div className="text-sm font-semibold leading-tight truncate">{article.title}</div>
-            <div className="text-[11px] leading-tight text-muted-foreground truncate">
+            <div className="text-2xs leading-tight text-muted-foreground truncate">
               {epub ? epub.state.chapterLabel : article.specialty}
             </div>
           </>
@@ -2137,7 +2154,7 @@ function ArticleHeader({
           className={cn(
             "size-9 rounded-md flex items-center justify-center transition-colors shrink-0",
             isBookmarked
-              ? "text-primary bg-primary/10 hover:bg-primary/15"
+              ? "text-primary-bright bg-primary/10 hover:bg-primary/15"
               : "text-muted-foreground hover:bg-muted/60"
           )}
           title={isBookmarked ? "Remove bookmark" : "Bookmark article"}
@@ -2192,7 +2209,7 @@ function EmptyState({
                   className="text-left text-xs px-3 py-2 rounded-md border border-border bg-card hover:border-primary/40 transition-colors"
                 >
                   <div className="truncate font-medium" title={a.title}>{a.title}</div>
-                  <div className="text-muted-foreground text-[11px] mt-0.5">
+                  <div className="text-muted-foreground text-2xs mt-0.5">
                     {a.specialty} &middot; {a.readTimeMin} min
                   </div>
                 </button>

@@ -52,7 +52,7 @@ export function ConsentStep() {
         .
       </div>
 
-      <p className="text-[11px] text-muted-foreground mt-3">{t("onboarding.consent.bannerNote")}</p>
+      <p className="text-2xs text-muted-foreground mt-3">{t("onboarding.consent.bannerNote")}</p>
     </div>
   );
 }

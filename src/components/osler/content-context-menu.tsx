@@ -378,7 +378,7 @@ export function ContentContextMenu() {
               }}
               className={cn(
                 "w-full flex items-center gap-2.5 px-3 h-9 rounded-lg text-sm text-start transition-colors",
-                "text-foreground hover:bg-primary/10 hover:text-primary",
+                "text-foreground hover:bg-primary/10 hover:text-primary-bright",
               )}
             >
               <item.icon className="size-4 text-muted-foreground" />

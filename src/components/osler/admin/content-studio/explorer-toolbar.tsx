@@ -21,7 +21,7 @@ import {
   ChevronLeft, ChevronRight, ArrowUp, RefreshCw, Search,
   LayoutGrid, List as ListIcon, ListTree, FolderPlus, FilePlus, Upload,
   Plus, Sparkles, Loader2, Home, PanelLeft, PanelRight, MoreHorizontal,
-  Trash2, Filter, FolderSearch, Copy, X, Pin, PinOff, ArchiveRestore,
+  Trash2, Filter, FolderSearch, Copy, X, Pin, PinOff, ArchiveRestore, FileText,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -68,6 +68,8 @@ export interface ExplorerToolbarProps {
   onNewContent: () => void;
   /** Upload an edited content bundle (offline round-trip re-upload). */
   onImport?: () => void;
+  /** Turn a past-paper / lecture PDF into a draft pack (parsed in the browser). */
+  onPdfImport?: () => void;
   /** Optional so the bulk-storage items can be gated on their own capability
    *  rather than riding on `canManage`: rebuild, backfill, GC, verify and copy
    *  all write straight to the content R2 bucket. */
@@ -104,7 +106,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
     statusFilter, onStatusFilterChange,
     viewMode, onViewModeChange,
     onRefresh, loading, canManage,
-    onNewFile, onNewFolder, onUpload, onNewContent, onImport,
+    onNewFile, onNewFolder, onUpload, onNewContent, onImport, onPdfImport,
     onRegenerateManifests, onRegenerateFolderManifest, regenerating,
     onBackfill, backfilling, backfillProgress, onCancelBackfill,
     onGcOrphans, gcRunning, gcProgress, onCancelGc,
@@ -120,7 +122,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
         label={t("admin.studio.allCategories")}
         size="iconSm"
         onClick={onToggleRail}
-        className={railOpen ? "text-primary bg-primary/10" : "text-muted-foreground"}
+        className={railOpen ? "text-primary-bright bg-primary/10" : "text-muted-foreground"}
       />
 
       {/* Nav buttons. Back/Up stay visible on phones — they are the only way
@@ -180,7 +182,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
       >
         <Search className="size-3.5 text-muted-foreground" />
         <span className="hidden lg:inline">{t("admin.studio.searchModal.title")}</span>
-        <kbd className="hidden md:inline-flex items-center gap-0.5 rounded border border-border bg-muted/60 px-1 font-mono text-[11px] text-muted-foreground">
+        <kbd className="hidden md:inline-flex items-center gap-0.5 rounded border border-border bg-muted/60 px-1 font-mono text-2xs text-muted-foreground">
           Ctrl K
         </kbd>
       </Button>
@@ -235,7 +237,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
           per-menu spinners were invisible. This stays visible for the whole
           (potentially multi-round-trip) operation. */}
       {(regenerating || backfilling || gcRunning) && (
-        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2 py-1 text-[11px] font-medium text-primary">
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2 py-1 text-2xs font-medium text-primary-bright">
           <Loader2 className="size-3 animate-spin" />
           {regenerating
             ? t("admin.studio.rebuildingManifests")
@@ -355,6 +357,12 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
                 <span className="hidden sm:inline">{t("admin.studio.importBundle")}</span>
               </Button>
             )}
+            {onPdfImport && (
+              <Button size="sm" variant="outline" onClick={onPdfImport} title={t("admin.studio.pdfImportTip")} className="h-8 shadow-2xs">
+                <FileText className="size-3.5 text-muted-foreground" />
+                <span className="hidden sm:inline">{t("admin.studio.pdfImport")}</span>
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={onNewFolder} title={t("admin.studio.newFolderTip")} className="h-8 shadow-2xs">
               <FolderPlus className="size-3.5 text-muted-foreground" />
               <span className="hidden sm:inline">{t("admin.studio.newFolder")}</span>
@@ -373,7 +381,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
         label={t("admin.studio.noSelection")}
         size="iconSm"
         onClick={onToggleDetail}
-        className={detailOpen ? "text-primary bg-primary/10" : "text-muted-foreground"}
+        className={detailOpen ? "text-primary-bright bg-primary/10" : "text-muted-foreground"}
       />
       {/* Pin the open folder for quick access (rail shortcuts) */}
       {folderPin && (
@@ -382,7 +390,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
           label={t(folderPin.pinned ? "admin.studio.unpinFolder" : "admin.studio.pinFolder")}
           size="iconSm"
           onClick={folderPin.onToggle}
-          className={folderPin.pinned ? "text-primary bg-primary/10" : "text-muted-foreground"}
+          className={folderPin.pinned ? "text-primary-bright bg-primary/10" : "text-muted-foreground"}
         />
       )}
     </div>

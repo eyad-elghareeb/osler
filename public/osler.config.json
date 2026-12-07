@@ -1,9 +1,7 @@
 {
   "$schema": "../src/lib/osler/config.ts",
   "$comment": "Osler configuration file. Edit this to white-label the platform, enable/disable engine plugins, define custom themes, and set default options. The Tauri admin panel can also write this file via the Config Editor view (including the curriculum section — courses and lectures students import into their study tracker). See AGENTS.md - Configuration system - for the full schema. NOTE: this file is served from the web root and is therefore PUBLIC. Never put a secret here: cloud.apiUrl and cloud.turnstileSiteKey are public by necessity, and real secrets belong in the Worker environment via `wrangler secret put`. See docs/environment.md section 4.0.",
-
   "schemaVersion": 1,
-
   "site": {
     "name": "Osler",
     "shortName": "Osler",
@@ -13,18 +11,64 @@
     "supportEmail": "",
     "url": ""
   },
-
   "engines": {
-    "quiz":      { "enabled": true,  "label": "Quiz",           "singular": "Quiz",     "color": "oklch(0.62 0.16 250)", "icon": "clipboard" },
-    "bank":      { "enabled": true,  "label": "Question Bank",  "singular": "Bank",     "color": "oklch(0.58 0.14 245)", "icon": "book" },
-    "written":   { "enabled": true,  "label": "Written",        "singular": "Set",      "color": "oklch(0.78 0.16 80)",  "icon": "pen-tool" },
-    "flashcard": { "enabled": true,  "label": "Flashcards",     "singular": "Deck",     "color": "oklch(0.7 0.18 145)",  "icon": "layers" },
-    "osce":      { "enabled": true,  "label": "OSCE",           "singular": "OSCE",     "color": "oklch(0.7 0.2 16)",    "icon": "activity" },
-    "library":   { "enabled": true,  "label": "Library",        "singular": "Article",  "color": "oklch(0.65 0.15 280)", "icon": "book-open" },
-    "video":     { "enabled": true,  "label": "Videos",         "singular": "Video",    "color": "oklch(0.68 0.18 195)", "icon": "video" },
-    "exam":      { "enabled": true,  "label": "Exams",          "singular": "Exam",     "color": "oklch(0.62 0.2 25)",   "icon": "file-badge" }
+    "quiz": {
+      "enabled": true,
+      "label": "Quiz",
+      "singular": "Quiz",
+      "color": "oklch(0.62 0.16 250)",
+      "icon": "clipboard"
+    },
+    "bank": {
+      "enabled": true,
+      "label": "Question Bank",
+      "singular": "Bank",
+      "color": "oklch(0.58 0.14 245)",
+      "icon": "book"
+    },
+    "written": {
+      "enabled": true,
+      "label": "Written",
+      "singular": "Set",
+      "color": "oklch(0.78 0.16 80)",
+      "icon": "pen-tool"
+    },
+    "flashcard": {
+      "enabled": true,
+      "label": "Flashcards",
+      "singular": "Deck",
+      "color": "oklch(0.7 0.18 145)",
+      "icon": "layers"
+    },
+    "osce": {
+      "enabled": true,
+      "label": "OSCE",
+      "singular": "OSCE",
+      "color": "oklch(0.7 0.2 16)",
+      "icon": "activity"
+    },
+    "library": {
+      "enabled": true,
+      "label": "Library",
+      "singular": "Article",
+      "color": "oklch(0.65 0.15 280)",
+      "icon": "book-open"
+    },
+    "video": {
+      "enabled": true,
+      "label": "Videos",
+      "singular": "Video",
+      "color": "oklch(0.68 0.18 195)",
+      "icon": "video"
+    },
+    "exam": {
+      "enabled": true,
+      "label": "Exams",
+      "singular": "Exam",
+      "color": "oklch(0.62 0.2 25)",
+      "icon": "file-badge"
+    }
   },
-
   "themes": {
     "default": "dark",
     "custom": [
@@ -45,8 +89,8 @@
         "muted": "oklch(0.25 0.025 160)",
         "mutedForeground": "oklch(0.72 0.02 150)",
         "destructive": "oklch(0.69 0.21 22)",
-        "border": "oklch(1 0 0 / 8%)",
-        "input": "oklch(1 0 0 / 10%)",
+        "border": "oklch(1 0 0 / 14%)",
+        "input": "oklch(1 0 0 / 33%)",
         "ring": "oklch(0.7 0.18 145)",
         "sidebar": "oklch(0.19 0.022 160)",
         "sidebarForeground": "oklch(0.96 0.01 150)",
@@ -73,8 +117,8 @@
         "secondaryForeground": "oklch(0.22 0.02 155)",
         "muted": "oklch(0.95 0.01 155)",
         "mutedForeground": "oklch(0.48 0.02 155)",
-        "border": "oklch(0.92 0.01 155)",
-        "input": "oklch(0.92 0.01 155)",
+        "border": "oklch(0.84 0.01 155)",
+        "input": "oklch(0.6 0.01 155)",
         "ring": "oklch(0.45 0.14 150)",
         "sidebar": "oklch(0.96 0.008 155)",
         "sidebarForeground": "oklch(0.2 0.025 155)",
@@ -97,14 +141,14 @@
         "popover": "oklch(0.2 0.03 20)",
         "popoverForeground": "oklch(0.96 0.01 20)",
         "primaryForeground": "oklch(0.99 0 0)",
-        "primaryBright": "oklch(0.63 0.22 16)",
+        "primaryBright": "oklch(0.71 0.21 16)",
         "secondary": "oklch(0.28 0.03 20)",
         "secondaryForeground": "oklch(0.96 0.01 20)",
         "muted": "oklch(0.26 0.025 20)",
         "mutedForeground": "oklch(0.7 0.02 20)",
         "destructive": "oklch(0.7 0.21 22)",
-        "border": "oklch(1 0 0 / 8%)",
-        "input": "oklch(1 0 0 / 10%)",
+        "border": "oklch(1 0 0 / 14%)",
+        "input": "oklch(1 0 0 / 33%)",
         "ring": "oklch(0.58 0.22 16)",
         "sidebar": "oklch(0.18 0.027 20)",
         "sidebarForeground": "oklch(0.96 0.01 20)",
@@ -131,8 +175,8 @@
         "secondaryForeground": "oklch(0.2 0.02 20)",
         "muted": "oklch(0.96 0.008 20)",
         "mutedForeground": "oklch(0.48 0.015 20)",
-        "border": "oklch(0.92 0.008 20)",
-        "input": "oklch(0.92 0.008 20)",
+        "border": "oklch(0.84 0.008 20)",
+        "input": "oklch(0.6 0.008 20)",
         "ring": "oklch(0.5 0.18 16)",
         "sidebar": "oklch(0.97 0.005 20)",
         "sidebarForeground": "oklch(0.18 0.02 20)",
@@ -155,13 +199,13 @@
         "popover": "oklch(0.2 0.028 285)",
         "popoverForeground": "oklch(0.96 0.008 280)",
         "primaryForeground": "oklch(0.99 0 0)",
-        "primaryBright": "oklch(0.6 0.16 285)",
+        "primaryBright": "oklch(0.69 0.16 285)",
         "secondary": "oklch(0.26 0.028 285)",
         "secondaryForeground": "oklch(0.96 0.008 280)",
         "muted": "oklch(0.24 0.024 285)",
         "mutedForeground": "oklch(0.7 0.018 280)",
-        "border": "oklch(1 0 0 / 8%)",
-        "input": "oklch(1 0 0 / 10%)",
+        "border": "oklch(1 0 0 / 14%)",
+        "input": "oklch(1 0 0 / 33%)",
         "ring": "oklch(0.56 0.16 285)",
         "sidebar": "oklch(0.16 0.024 285)",
         "sidebarForeground": "oklch(0.96 0.008 280)",
@@ -188,8 +232,8 @@
         "secondaryForeground": "oklch(0.2 0.025 285)",
         "muted": "oklch(0.95 0.012 280)",
         "mutedForeground": "oklch(0.5 0.018 280)",
-        "border": "oklch(0.9 0.012 280)",
-        "input": "oklch(0.9 0.012 280)",
+        "border": "oklch(0.84 0.012 280)",
+        "input": "oklch(0.6 0.012 280)",
         "ring": "oklch(0.42 0.13 285)",
         "sidebar": "oklch(0.97 0.006 280)",
         "sidebarForeground": "oklch(0.18 0.025 285)",
@@ -217,8 +261,8 @@
         "muted": "oklch(0.24 0.006 250)",
         "mutedForeground": "oklch(0.68 0.005 250)",
         "destructive": "oklch(0.69 0.18 22)",
-        "border": "oklch(1 0 0 / 8%)",
-        "input": "oklch(1 0 0 / 10%)",
+        "border": "oklch(1 0 0 / 14%)",
+        "input": "oklch(1 0 0 / 33%)",
         "ring": "oklch(0.68 0.02 250)",
         "sidebar": "oklch(0.17 0.005 250)",
         "sidebarForeground": "oklch(0.93 0.003 250)",
@@ -245,9 +289,9 @@
         "secondaryForeground": "oklch(0.2 0.006 250)",
         "muted": "oklch(0.95 0.004 250)",
         "mutedForeground": "oklch(0.5 0.005 250)",
-        "destructive": "oklch(0.51 0.2 27)",
-        "border": "oklch(0.9 0.004 250)",
-        "input": "oklch(0.9 0.004 250)",
+        "destructive": "oklch(0.46 0.2 27)",
+        "border": "oklch(0.84 0.004 250)",
+        "input": "oklch(0.6 0.004 250)",
         "ring": "oklch(0.45 0.015 250)",
         "sidebar": "oklch(0.97 0.003 250)",
         "sidebarForeground": "oklch(0.2 0.006 250)",
@@ -263,6 +307,7 @@
         "name": "Warm Sand",
         "variant": "light",
         "primary": "oklch(0.55 0.14 40)",
+        "primaryBright": "oklch(0.52 0.14 40)",
         "background": "oklch(0.97 0.012 75)",
         "foreground": "oklch(0.22 0.02 50)",
         "card": "oklch(0.99 0.008 75)",
@@ -275,8 +320,8 @@
         "muted": "oklch(0.94 0.014 70)",
         "mutedForeground": "oklch(0.52 0.018 60)",
         "destructive": "oklch(0.5 0.2 27)",
-        "border": "oklch(0.88 0.014 70)",
-        "input": "oklch(0.88 0.014 70)",
+        "border": "oklch(0.84 0.014 70)",
+        "input": "oklch(0.6 0.014 70)",
         "ring": "oklch(0.55 0.14 40)",
         "sidebar": "oklch(0.96 0.012 75)",
         "sidebarForeground": "oklch(0.22 0.02 50)",
@@ -304,8 +349,8 @@
         "muted": "oklch(0.25 0.018 60)",
         "mutedForeground": "oklch(0.7 0.015 70)",
         "destructive": "oklch(0.7 0.2 22)",
-        "border": "oklch(1 0 0 / 8%)",
-        "input": "oklch(1 0 0 / 10%)",
+        "border": "oklch(1 0 0 / 14%)",
+        "input": "oklch(1 0 0 / 33%)",
         "ring": "oklch(0.7 0.15 40)",
         "sidebar": "oklch(0.18 0.017 60)",
         "sidebarForeground": "oklch(0.94 0.012 70)",
@@ -333,8 +378,8 @@
         "muted": "oklch(0.25 0.014 80)",
         "mutedForeground": "oklch(0.72 0.015 85)",
         "destructive": "oklch(0.7 0.21 22)",
-        "border": "oklch(1 0 0 / 8%)",
-        "input": "oklch(1 0 0 / 10%)",
+        "border": "oklch(1 0 0 / 14%)",
+        "input": "oklch(1 0 0 / 33%)",
         "ring": "oklch(0.78 0.09 85)",
         "sidebar": "oklch(0.19 0.013 80)",
         "sidebarForeground": "oklch(0.95 0.008 85)",
@@ -361,8 +406,8 @@
         "secondaryForeground": "oklch(0.24 0.014 80)",
         "muted": "oklch(0.945 0.01 95)",
         "mutedForeground": "oklch(0.47 0.015 85)",
-        "border": "oklch(0.9 0.012 90)",
-        "input": "oklch(0.9 0.012 90)",
+        "border": "oklch(0.84 0.012 90)",
+        "input": "oklch(0.6 0.012 90)",
         "ring": "oklch(0.5 0.075 80)",
         "sidebar": "oklch(0.96 0.009 95)",
         "sidebarForeground": "oklch(0.22 0.012 80)",
@@ -389,8 +434,8 @@
         "secondaryForeground": "oklch(0.95 0.01 235)",
         "muted": "oklch(0.24 0.024 245)",
         "mutedForeground": "oklch(0.72 0.02 240)",
-        "border": "oklch(1 0 0 / 8%)",
-        "input": "oklch(1 0 0 / 10%)",
+        "border": "oklch(1 0 0 / 14%)",
+        "input": "oklch(1 0 0 / 33%)",
         "ring": "oklch(0.75 0.12 230)",
         "sidebar": "oklch(0.18 0.022 245)",
         "sidebarForeground": "oklch(0.95 0.01 235)",
@@ -406,6 +451,7 @@
         "name": "Sky Blue Light",
         "variant": "light",
         "primary": "oklch(0.52 0.13 235)",
+        "primaryBright": "oklch(0.49 0.13 235)",
         "background": "oklch(0.98 0.006 235)",
         "foreground": "oklch(0.2 0.02 245)",
         "card": "oklch(1 0 0)",
@@ -417,8 +463,8 @@
         "secondaryForeground": "oklch(0.22 0.022 245)",
         "muted": "oklch(0.95 0.008 235)",
         "mutedForeground": "oklch(0.48 0.02 245)",
-        "border": "oklch(0.9 0.012 235)",
-        "input": "oklch(0.9 0.012 235)",
+        "border": "oklch(0.84 0.012 235)",
+        "input": "oklch(0.6 0.012 235)",
         "ring": "oklch(0.52 0.13 235)",
         "sidebar": "oklch(0.965 0.007 235)",
         "sidebarForeground": "oklch(0.2 0.02 245)",
@@ -431,7 +477,6 @@
       }
     ]
   },
-
   "defaults": {
     "view": "dashboard",
     "language": {
@@ -455,19 +500,17 @@
     }
   },
   "cloud": {
-    "enabled": true,
-    "apiUrl": "http://localhost:8787",
+    "enabled": false,
+    "apiUrl": "",
     "syncQbank": true,
     "syncFlashcards": true,
     "syncContent": true,
     "turnstileSiteKey": ""
   },
-
   "wizard": {
     "completed": false,
     "version": 1
   },
-
   "curriculum": {
     "courses": []
   }

@@ -226,7 +226,7 @@ export function LinkPicker({ open, onOpenChange, onAttach, onAttachMany }: LinkP
 
           {index && lectureRows.length > 0 && (
             <section>
-            <h4 className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <h4 className="mb-1 px-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("studyTracker.picker.lecturesGroup")}
             </h4>
             <ul>
@@ -240,7 +240,7 @@ export function LinkPicker({ open, onOpenChange, onAttach, onAttachMany }: LinkP
                     <GraduationCap className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{lecture.name}</span>
                     <span className="hidden truncate text-xs text-muted-foreground sm:block">{course.name}</span>
-                    <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[11px] text-muted-foreground">
+                    <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-2xs text-muted-foreground">
                       {t("studyTracker.picker.lectureHint", { count: lecture.links?.length ?? 0 })}
                     </span>
                   </button>
@@ -316,7 +316,7 @@ function SearchSection({
           )}
           {grouped.map((group) => (
             <section key={group.kind} className="mb-2">
-              <h4 className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <h4 className="mb-1 px-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
                 {t(SEARCH_GROUP_LABEL_KEY[group.kind])}
               </h4>
               <ul>
@@ -436,7 +436,7 @@ function CategoryRootNode({
         <Chevron className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span>
-        <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[11px] tabular-nums text-muted-foreground">{g.count}</span>
+        <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-2xs tabular-nums text-muted-foreground">{g.count}</span>
       </button>
       {open && (
         <ul>
@@ -547,7 +547,7 @@ function BrowseNode({
           ? <FolderOpen className="size-4 shrink-0 text-primary" aria-hidden />
           : <Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{node.title}</span>
-        <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[11px] tabular-nums text-muted-foreground">
+        <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-2xs tabular-nums text-muted-foreground">
           {node.packCount ?? countLeaves(node)}
         </span>
       </button>

@@ -63,7 +63,7 @@ export function ThemeStep() {
               )}
             >
               <ThemePreview themeScope={themeScope} className="border-0" />
-              <span className="flex items-center justify-between gap-1 text-[11px] font-medium px-0.5">
+              <span className="flex items-center justify-between gap-1 text-2xs font-medium px-0.5">
                 <span>{variantLabel(option.variant)}</span>
                 {active && <Check className="size-3 shrink-0 text-primary" />}
               </span>

@@ -94,6 +94,7 @@ const APP_SHELL_ROUTES = [
   "/osce/",
   "/videos/",
   "/notes/",
+  "/study-tracker/",
   "/profile/",
   "/settings/",
 ];

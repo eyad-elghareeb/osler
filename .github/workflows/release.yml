@@ -36,20 +36,15 @@ jobs:
 
       # build.rs reads tauri-admin/.env (file only, not process env), so
       # materialise the OAuth client id for the preconfigured GitHub sign-in.
-      # The secret is only needed for confidential OAuth Apps; public clients
-      # ship without it (build succeeds with empty values — sign-in then
-      # requires a manual client_id).
+      # The client_secret is deliberately NOT written: build.rs no longer reads
+      # it, and a secret baked into a downloadable installer is a published
+      # secret. Users of a confidential OAuth App enter it at runtime.
       - name: Write OAuth env file
         working-directory: tauri-admin
         shell: bash
         run: |
           if [ -n "${{ secrets.GH_OAUTH_CLIENT_ID }}" ]; then
-            {
-              echo "GH_OAUTH_CLIENT_ID=${{ secrets.GH_OAUTH_CLIENT_ID }}"
-              if [ -n "${{ secrets.GH_OAUTH_CLIENT_SECRET }}" ]; then
-                echo "GH_OAUTH_CLIENT_SECRET=${{ secrets.GH_OAUTH_CLIENT_SECRET }}"
-              fi
-            } > .env
+            echo "GH_OAUTH_CLIENT_ID=${{ secrets.GH_OAUTH_CLIENT_ID }}" > .env
           fi
 
       - name: Build with Tauri Action

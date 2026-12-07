@@ -1071,7 +1071,10 @@
 }
 
 .uworld-portal .mo-h {
-  color: #fff;
+  /* The header fill is a prop (--destructive for alerts, an amber default
+   * otherwise), so its label reads the paired foreground token instead of a
+   * fixed white that only worked on dark fills. */
+  color: var(--destructive-foreground, #fff);
   font-size: 18px;
   padding: 0 20px;
   height: 56px;
@@ -1529,7 +1532,7 @@
 }
 
 .uworld-portal.dark .mo-h {
-  color: #fff;
+  color: var(--destructive-foreground, #fff);
 }
 
 .uworld-portal.dark .mo-b,

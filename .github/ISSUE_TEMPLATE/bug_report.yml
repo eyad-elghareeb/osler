@@ -1,0 +1,88 @@
+name: Bug report
+description: Something in the app is broken or behaves unexpectedly
+title: "[bug] "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. For anything that looks like a security problem,
+        stop here and follow [SECURITY.md](https://github.com/eyad-elghareeb/osler/blob/main/SECURITY.md)
+        instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+      placeholder: I opened a cardiology pack, tapped Start, and the question counter stayed on 0 of 10.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps. If it only happens sometimes, say what you did before it broke.
+      placeholder: |
+        1. Open QBank
+        2. Choose Cardiology, 10 questions
+        3. Tap Start
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: From `package.json`, the release tag, or Settings, About.
+      placeholder: 0.3.0
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: How is it running
+      options:
+        - Self-hosted (my own Cloudflare account)
+        - Hosted demo
+        - Local development (npm run dev)
+        - Installed as an app on my device
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: accounts
+    attributes:
+      label: Accounts and sync
+      description: Whether the cloud backend was involved helps narrow it down.
+      options:
+        - Off, local only
+        - Signed in, sync on
+        - Signed in, sync off
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Device and browser
+      placeholder: iPad Air 5, iPadOS 26.1, Safari; or Windows 11, Chrome 141
+    validations:
+      required: true
+  - type: textarea
+    id: console
+    attributes:
+      label: Console errors
+      description: Browser devtools console, or `wrangler tail` output for Worker errors. Paste text, not screenshots.
+      render: shell
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or recording
+      description: Drag images here. If the UI is in Arabic, say so, since layout bugs often only show in RTL.
+  - type: checkboxes
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues for this problem
+          required: true
+        - label: This is not a security vulnerability
+          required: true

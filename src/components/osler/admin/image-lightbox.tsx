@@ -19,7 +19,7 @@
  */
 
 import * as React from "react";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
@@ -154,6 +154,9 @@ export function ImageLightbox({ open, onOpenChange, src, alt, fileName, sizeByte
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl p-0 overflow-hidden gap-0" onKeyDown={handleKeyDown}>
+        {/* The only DialogContent in the app without a title: Radix needs one
+            for the accessible name, and the header text below IS that title. */}
+        <DialogTitle className="sr-only">{fileName ?? alt ?? t("admin.preview.image")}</DialogTitle>
         <div className="flex items-center gap-2 border-b border-border px-4 py-2.5 bg-card/60">
           <span className="text-sm font-medium truncate">{fileName ?? alt ?? t("admin.preview.image")}</span>
           <span className="ms-auto text-xs text-muted-foreground shrink-0">
@@ -161,17 +164,17 @@ export function ImageLightbox({ open, onOpenChange, src, alt, fileName, sizeByte
             {dims && sizeBytes != null ? " · " : ""}
             {sizeBytes != null ? formatBytes(sizeBytes) : ""}
           </span>
-          <div className="flex items-center gap-0.5 shrink-0 border-s border-border ps-2 ms-1">
-            <Button type="button" variant="ghost" size="iconSm" onClick={() => zoomBy(-0.4)} disabled={scale <= MIN_SCALE} title={t("admin.preview.zoomOut")}>
+          <div className="flex items-center gap-1 shrink-0 border-s border-border ps-2 ms-1">
+            <Button type="button" variant="ghost" size="icon" onClick={() => zoomBy(-0.4)} disabled={scale <= MIN_SCALE} aria-label={t("admin.preview.zoomOut")} title={t("admin.preview.zoomOut")}>
               <ZoomOut className="size-3.5" />
             </Button>
-            <span className="text-[11px] tabular-nums text-muted-foreground w-9 text-center">
+            <span className="text-2xs tabular-nums text-muted-foreground w-9 text-center">
               {Math.round(scale * 100)}%
             </span>
-            <Button type="button" variant="ghost" size="iconSm" onClick={() => zoomBy(0.4)} disabled={scale >= MAX_SCALE} title={t("admin.preview.zoomIn")}>
+            <Button type="button" variant="ghost" size="icon" onClick={() => zoomBy(0.4)} disabled={scale >= MAX_SCALE} aria-label={t("admin.preview.zoomIn")} title={t("admin.preview.zoomIn")}>
               <ZoomIn className="size-3.5" />
             </Button>
-            <Button type="button" variant="ghost" size="iconSm" onClick={resetView} disabled={scale === MIN_SCALE} title={t("admin.preview.zoomReset")}>
+            <Button type="button" variant="ghost" size="icon" onClick={resetView} disabled={scale === MIN_SCALE} aria-label={t("admin.preview.zoomReset")} title={t("admin.preview.zoomReset")}>
               <Maximize2 className="size-3.5" />
             </Button>
           </div>

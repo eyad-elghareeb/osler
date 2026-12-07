@@ -1115,6 +1115,23 @@ function requestOrigin(request: Request, env: Env): string {
   return "";
 }
 
+/**
+ * A public origin served over plain http is a misconfiguration: the session
+ * bearer and the refresh token ride on every request. Refuse to serve until the
+ * operator sets an https ALLOWED_ORIGIN. localhost is exempt so `wrangler dev`
+ * keeps working.
+ */
+function originConfigError(env: Env): string | null {
+  const allowed = (env.ALLOWED_ORIGIN || "").trim();
+  if (!allowed) return "ALLOWED_ORIGIN is not set";
+  let parsed: URL;
+  try { parsed = new URL(allowed); } catch { return "ALLOWED_ORIGIN is not a valid URL"; }
+  const host = parsed.hostname;
+  const local = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".localhost");
+  if (parsed.protocol !== "https:" && !local) return "ALLOWED_ORIGIN must use https for a public host";
+  return null;
+}
+
 function clientIp(request: Request): string {
   return request.headers.get("CF-Connecting-IP")
     || request.headers.get("X-Real-IP")
@@ -2443,8 +2460,12 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
   try {
     const cutoff = now() - AUDIT_RETENTION_MS;
     const analyticsCutoff = now() - ANALYTICS_RETENTION_MS;
+    // No `PRAGMA foreign_keys = ON` statement: D1 enforces declared foreign
+    // keys by default, and a PRAGMA inside a batch is transaction-local, so it
+    // was a no-op. Leaving it out also removes the one statement that could
+    // abort the whole sweep (a failed statement fails the batch, and the catch
+    // below only logs — see JOB-01).
     await env.DB.batch([
-      env.DB.prepare("PRAGMA foreign_keys = ON;"),
       env.DB.prepare("DELETE FROM oauth_states WHERE expires_at < ?").bind(now()),
       env.DB.prepare("DELETE FROM auth_handoffs WHERE expires_at < ?").bind(now()),
       env.DB.prepare("DELETE FROM password_reset_tokens WHERE expires_at < ?").bind(now()),
@@ -7359,13 +7380,26 @@ function parseAuditDetail(raw: unknown): unknown {
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
         if (!user) return json({ error: "User not found" }, 404, origin, log);
         await env.DB.batch([
-          env.DB.prepare("PRAGMA foreign_keys = ON;"),
+          // No PRAGMA here: D1 already enforces declared foreign keys, and a
+          // PRAGMA inside a batch is transaction-local, so it was a no-op.
+          // Content and webhooks are re-owned rather than deleted: they are
+          // instance config, not the departing user's data.
           env.DB.prepare("UPDATE content_objects SET created_by = ? WHERE created_by = ?").bind(session.user.id, targetId),
+          env.DB.prepare("UPDATE webhooks SET created_by = ? WHERE created_by = ?").bind(session.user.id, targetId),
           env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(targetId),
+          // api_tokens declares no FK, so no cascade fires: without this the
+          // deleted user's MCP tokens sit in the table forever.
+          env.DB.prepare("DELETE FROM api_tokens WHERE user_id = ?").bind(targetId),
+          // Lockout rows are keyed by identifier (lowercased username/email),
+          // not by user id.
+          env.DB.prepare("DELETE FROM login_failures WHERE identifier = ? OR identifier = ?").bind(String(user.username ?? "").toLowerCase(), String(user.email ?? "").toLowerCase()),
+          // content_uploads is deliberately NOT deleted: cleanupStale needs
+          // those rows to abort the user's in-flight R2 multipart upload, and
+          // they age out within UPLOAD_EXPIRY_MS.
           // Support/email PII is not covered by the user FK — scrub it before
           // the user row disappears, while keeping the admin audit trail.
           env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(targetId),
@@ -9330,7 +9364,12 @@ function parseAuditDetail(raw: unknown): unknown {
   if (path === "/v1/admin/webhooks") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET") {
-      const rows = await env.DB.prepare("SELECT * FROM webhooks ORDER BY created_at DESC").all();
+      // `secret` is the HMAC key behind every outbound webhook signature. The
+      // caller supplies it at creation and never needs to read it back, so it
+      // must not ride a list response: one XSS, one leaked bearer or one admin
+      // screen-share would hand out the instance's signing key. Enumerate the
+      // columns instead of SELECT *.
+      const rows = await env.DB.prepare("SELECT id, url, events, enabled, created_by, created_at FROM webhooks ORDER BY created_at DESC").all();
       return json({ webhooks: rows.results || [] }, 200, origin, log);
     }
     if (request.method === "POST") {
@@ -9519,6 +9558,10 @@ export default {
     if (!origin) return json({ error: "Origin is not allowed" }, 403, "", { requestId: "blocked" });
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
     if (!env.DB || !env.JWT_SECRET) return json({ error: "Worker is not configured" }, 503, origin, { requestId: "unconfigured" });
+    // Development defaults must not survive into a public deployment. The 503
+    // body names the problem, so a monitor sees why the instance is refusing.
+    const cfgError = originConfigError(env);
+    if (cfgError) return json({ error: cfgError }, 503, origin, { requestId: "misconfigured" });
 
     const url = new URL(request.url);
     const ip = clientIp(request);
@@ -11001,6 +11044,17 @@ export default {
         // issued for the old address must not validate the new one (the new
         // address could belong to someone else and become a Google-link anchor).
         const emailChanged = email !== session.user.email;
+        // A stolen session must not be able to move the account onto an address
+        // the attacker controls: that turns session theft into a permanent
+        // takeover (change the email, then use "forgot password"). Require the
+        // current password, the same rule the self-delete and password-change
+        // routes already apply. OAuth-only accounts (has_password = 0) keep
+        // working — they have no password to ask for.
+        if (emailChanged && Number(session.user.has_password ?? 1) === 1) {
+          if (!await passwordMatches(String(body.currentPassword || body.password || ""), session.user.password_salt, session.user.password_hash)) {
+            return json({ error: "Current password is incorrect" }, 401, origin, log);
+          }
+        }
         try { await env.DB.prepare("UPDATE users SET display_name = ?, email = ?, email_verified_at = ?, updated_at = ? WHERE id = ?").bind(displayName, email, emailChanged ? null : session.user.email_verified_at ?? null, now(), session.user.id).run(); } catch { return json({ error: "That email is already in use" }, 409, origin, log); }
         // A changed address must be re-verified before the next password
         // login — send the link now so the user isn't locked out without one.
@@ -11058,12 +11112,18 @@ export default {
         if (body.confirm !== "DELETE") return json({ error: "Type DELETE to confirm account deletion" }, 400, origin, log);
         if (Number(session.user.has_password ?? 1) === 1 && !await passwordMatches(String(body.password || ""), session.user.password_salt, session.user.password_hash)) return json({ error: "Current password is incorrect" }, 401, origin, log);
         await env.DB.batch([
-          env.DB.prepare("PRAGMA foreign_keys = ON;"),
+          // No PRAGMA: see the admin delete path above.
           env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(session.user.id),
+          // Self-delete leaves no successor to re-own these, so they go: the
+          // webhook would otherwise hold a NOT NULL FK to a vanished user, and
+          // the tokens/lockout rows would outlive the account they belong to.
+          env.DB.prepare("DELETE FROM webhooks WHERE created_by = ?").bind(session.user.id),
+          env.DB.prepare("DELETE FROM api_tokens WHERE user_id = ?").bind(session.user.id),
+          env.DB.prepare("DELETE FROM login_failures WHERE identifier = ? OR identifier = ?").bind(String(session.user.username ?? "").toLowerCase(), String(session.user.email ?? "").toLowerCase()),
           env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(session.user.id),
           env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), session.user.id),
           env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), session.user.id),
@@ -11084,9 +11144,12 @@ export default {
 
       // ── Gemini API key management ──
       if (request.method === "GET" && url.pathname === "/v1/account/gemini-key") {
-        const row = await env.DB.prepare("SELECT gemini_api_key, gemini_model, gemini_max_wait FROM users WHERE id = ?").bind(session.user.id).first<any>();
-        const key = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
-        return json({ apiKey: key, model: row?.gemini_model ?? null, maxWait: row?.gemini_max_wait ?? null, hasKey: !!key }, 200, origin, log);
+        // Metadata only. The account key is used server-side by the proxy and
+        // the Live token endpoint; it is never returned to a browser. The
+        // response shape is unchanged (apiKey is always null) so existing
+        // clients keep working — they just stop receiving a secret.
+        const row = await env.DB.prepare("SELECT gemini_model, gemini_max_wait, (gemini_api_key IS NOT NULL) AS has_key FROM users WHERE id = ?").bind(session.user.id).first<any>();
+        return json({ apiKey: null, model: row?.gemini_model ?? null, maxWait: row?.gemini_max_wait ?? null, hasKey: !!row?.has_key }, 200, origin, log);
       }
       if (request.method === "PUT" && url.pathname === "/v1/account/gemini-key") {
         const body = await readBodyOrNull(request);
@@ -11109,7 +11172,12 @@ export default {
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/account/gemini/proxy") {
-        const row = await env.DB.prepare("SELECT gemini_api_key, gemini_model FROM users WHERE id = ?").bind(session.user.id).first<any>();
+        // Every call spends the user's own quota and holds this invocation open
+        // for the upstream round trip, so cap it per user and per IP.
+        if (!rateLimit(`user:${session.user.id}`, "gemini:proxy") || !rateLimit(ip, "gemini:proxy:ip")) {
+          return json({ error: "Too many AI requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
+        const row = await env.DB.prepare("SELECT gemini_api_key, gemini_model, gemini_max_wait FROM users WHERE id = ?").bind(session.user.id).first<any>();
         const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
         if (!decryptedKey) return json({ error: "No Gemini API key saved" }, 400, origin, log);
         const body = await readBodyOrNull(request);
@@ -11125,13 +11193,78 @@ export default {
         const gatewayBase = typeof rawGateway === "string" && rawGateway.trim()
           ? rawGateway.trim().replace(/\/+$/, "")
           : "https://generativelanguage.googleapis.com/v1beta";
+        // The base URL is instance config (admin-editable), and the user's key
+        // is concatenated into it: require https before that happens.
+        try {
+          if (new URL(gatewayBase).protocol !== "https:") throw new Error("not https");
+        } catch {
+          return json({ error: "The configured AI gateway URL must be an https URL" }, 500, origin, log);
+        }
+        // The user's max-wait setting is an IDLE timeout on the client, so the
+        // server's ceiling has to be much longer than it or a healthy long
+        // answer gets cut mid-stream: 4x the idle window, floored at 60s and
+        // capped at 240s so a stalled upstream cannot hang the invocation.
+        const waitSec = Math.min(120, Math.max(5, Number(row.gemini_max_wait) || 30));
+        const hardTimeoutMs = Math.min(240_000, Math.max(60_000, waitSec * 4000));
+        const upstream = async (target: string, init: RequestInit) => {
+          try {
+            return await fetch(target, { ...init, signal: AbortSignal.timeout(hardTimeoutMs) });
+          } catch {
+            return null;
+          }
+        };
+        // Streaming call sites parse `data:` lines, and Google's default for
+        // streamGenerateContent is a JSON array, so ask for SSE explicitly.
+        const streamQuery = endpoint === "streamGenerateContent" ? "?alt=sse" : "";
+        const upstreamHeaders = {
+          "content-type": "application/json",
+          "x-goog-api-key": decryptedKey,
+        };
         if (!/^(generateContent|streamGenerateContent|countTokens)$/.test(endpoint)) {
-          const r = await fetch(`${gatewayBase}/models?key=${encodeURIComponent(decryptedKey)}`, { method: "GET", headers: { "content-type": "application/json" } });
+          const r = await upstream(`${gatewayBase}/models`, { method: "GET", headers: upstreamHeaders });
+          if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
           return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
         }
-        const url2 = `${gatewayBase}/models/${model}:${endpoint}?key=${encodeURIComponent(decryptedKey)}`;
-        const r = await fetch(url2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body.body ?? {}) });
+        const url2 = `${gatewayBase}/models/${model}:${endpoint}${streamQuery}`;
+        const r = await upstream(url2, { method: "POST", headers: upstreamHeaders, body: JSON.stringify(body.body ?? {}) });
+        if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
         return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
+      }
+      // ── Gemini Live ephemeral token ──
+      // The Live API is a WebSocket, and a browser cannot set an Authorization
+      // header on `new WebSocket()`: without this the account key would have to
+      // travel in a client-visible query string. Mint Google's documented
+      // short-lived, single-use token instead, so the key stays in the Worker.
+      if (request.method === "POST" && url.pathname === "/v1/account/gemini/live-token") {
+        if (!rateLimit(`user:${session.user.id}`, "gemini:live") || !rateLimit(ip, "gemini:live:ip")) {
+          return json({ error: "Too many voice sessions" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
+        const row = await env.DB.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(session.user.id).first<any>();
+        const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
+        if (!decryptedKey) return json({ error: "No Gemini API key saved" }, 400, origin, log);
+        // 30 minutes of messages, 5 minutes to open the socket (the browser
+        // prompts for mic permission first), one session. The client mints a
+        // fresh token per voice session, so one use is enough.
+        const expireTime = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+        const newSessionExpireTime = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+        let tokenRes: Response | null = null;
+        try {
+          tokenRes = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-goog-api-key": decryptedKey },
+            body: JSON.stringify({ uses: 1, expireTime, newSessionExpireTime }),
+            signal: AbortSignal.timeout(10_000),
+          });
+        } catch {
+          return json({ error: "Could not reach the Gemini token service" }, 502, origin, log);
+        }
+        if (!tokenRes.ok) {
+          const detail = await tokenRes.text().catch(() => "");
+          return json({ error: "Gemini token service refused the request", status: tokenRes.status, detail: detail.slice(0, 200) }, 502, origin, log);
+        }
+        const minted = await tokenRes.json<any>().catch(() => null);
+        if (!minted?.name) return json({ error: "Gemini returned no ephemeral token" }, 502, origin, log);
+        return json({ token: minted.name, expiresAt: expireTime }, 200, origin, log);
       }
 
       // ── Sync ──

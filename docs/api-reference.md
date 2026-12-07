@@ -981,8 +981,14 @@ Update the current user's display name and/or email.
 | --- | --- | --- | --- |
 | `displayName` | string | no | Trimmed and truncated to 80 chars; must be non-empty if present |
 | `email` | string \| null | no | Must pass email regex if non-null; pass `null` or `""` to clear the email; stored lowercased |
+| `currentPassword` | string | conditional | Required if and only if this request changes the stored email address and the account has a password (`has_password = 1`). Verified against the stored PBKDF2 hash. Ignored for accounts with no password, whose sign-in is the provider session. |
 
 Both fields are optional. Omitting a field leaves it unchanged.
+
+Changing the email address is the one edit that needs the account's own password: a
+stolen session could otherwise move the account onto an address the attacker
+controls and then take it over through the reset flow. A request that leaves the
+address alone never needs `currentPassword`.
 
 #### Example request
 
@@ -1024,6 +1030,13 @@ Email already in use by another account — `409`:
 
 ```json
 { "error": "That email is already in use" }
+```
+
+Wrong current password, or an address change on a password account with
+`currentPassword` missing (`401`):
+
+```json
+{ "error": "Current password is incorrect" }
 ```
 
 Missing or invalid token — `401`:

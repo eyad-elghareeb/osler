@@ -50,7 +50,7 @@ function CardFace({
   if (!html && images.length === 0) return null;
   return (
     <div className="grid gap-2">
-      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+      <div className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
         <Icon className="size-3" />
         {label}
       </div>

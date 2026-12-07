@@ -46,7 +46,7 @@ export function AnalyticsVisitorsPanel({ timeseries, loading }: AnalyticsVisitor
           <Radio className="size-4 text-success" />
           {t("admin.analytics.visitors.title")}
           {!loading && supported && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-success/30 bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
+            <span className="inline-flex items-center gap-1 rounded-full border border-success/30 bg-success/15 px-2 py-0.5 text-2xs font-medium text-success">
               <span className="size-1.5 rounded-full bg-success animate-pulse" />
               {t("admin.analytics.visitors.live")}
             </span>

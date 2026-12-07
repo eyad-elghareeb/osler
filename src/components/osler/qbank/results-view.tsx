@@ -153,16 +153,16 @@ function InsightRow({
         <span className="flex-1 min-w-0">
           <span className="flex items-baseline gap-2">
             <span className="text-sm font-semibold truncate">{label}</span>
-            <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+            <span className="text-2xs text-muted-foreground tabular-nums shrink-0">
               {bucket.correct}/{bucket.answered}
             </span>
           </span>
           <span className="mt-1 flex items-center gap-1.5 min-w-0">
-            <span className="inline-flex items-center gap-1 rounded-full bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground shrink-0">
+            <span className="inline-flex items-center gap-1 rounded-full bg-muted/60 px-2 py-0.5 text-2xs font-medium text-foreground shrink-0">
               <VerdictIcon className={cn("size-3", meta.tone)} />
               {t(meta.key)}
             </span>
-            <span className="text-[11px] text-muted-foreground tabular-nums truncate">
+            <span className="text-2xs text-muted-foreground tabular-nums truncate">
               {bucket.avgMs != null ? (
                 <>
                   {t("qbank.results.bucketAvg", { t: formatMs(bucket.avgMs) })}
@@ -241,7 +241,7 @@ function InsightRow({
                         {t("qbank.results.slowest")}
                       </span>
                     )}
-                    <span className="ms-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
+                    <span className="ms-auto text-2xs text-muted-foreground tabular-nums shrink-0">
                       {p.ms != null ? formatMs(p.ms) : t("qbank.results.noTiming")}
                     </span>
                     <ChevronRight className={cn("size-3.5 text-muted-foreground shrink-0", rtl && "rtl-flip-x")} />
@@ -589,7 +589,7 @@ export function ResultsView({
                 >
                   {t("qbank.results.performance")}
                 </SectionHeading>
-                <p className="text-[11px] text-muted-foreground mb-4">
+                <p className="text-2xs text-muted-foreground mb-4">
                   {t("qbank.results.cardHint")}
                 </p>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -701,7 +701,7 @@ export function ResultsView({
                         </span>
                         <span className="flex items-center gap-2 shrink-0 ms-2">
                           {isMCQ && submittedQ && (
-                            <span className="text-[11px] font-medium">
+                            <span className="text-2xs font-medium">
                               {isCorrect ? (
                                 <span className="text-success">
                                   {t("qbank.explanation.correctAnswer", { letter: letters(correctIdx) })}

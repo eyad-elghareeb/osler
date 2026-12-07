@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
-import { Send, RotateCcw, Stethoscope, Clock, Check, X, ChevronLeft, ChevronRight, Home, Activity, Lightbulb, RefreshCw, Loader2, AlertCircle, AlignLeft, Tag, BarChart3, ArrowRight, ArrowLeft, Folder, Play, Phone, PhoneOff, Maximize2, FlaskConical } from "lucide-react";
+import { Send, RotateCcw, Stethoscope, Clock, Check, X, ChevronLeft, ChevronRight, Home, Activity, Lightbulb, RefreshCw, Loader2, AlertCircle, AlignLeft, Tag, BarChart3, ArrowRight, ArrowLeft, Folder, Play, Phone, PhoneOff, Maximize2, FlaskConical, Flag } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { loadCategoryTree, loadContentByUid, flattenTree, collectPackUrls, getCachedCategoryTree } from "@/lib/osler/content";
 import { NavigationStack } from "@/components/osler/navigation-stack";
@@ -29,6 +29,7 @@ import { MAX_TURNS, WARN_TURNS, EXAM_TIME, STORAGE, MAP_STEPS, formatTime, timer
 import { nodeFromPack, buildAchievements, launchConfetti, getSpeakerName, OsceStreamBubble } from "./osce/session-utils";
 import { DataTablesRenderer, DataImagesRenderer, PrintedMaterialsModal, LiveVoiceOverlay } from "./osce/renderers";
 import { LabValuesSidebar } from "./lazy-tools";
+import { geminiLiveToken } from "@/lib/osler/gemini-transport";
 
 
 /* ── Component Props ───────────────────────────────────────────────── */
@@ -390,6 +391,9 @@ function OsceStudioInner({
   /* ── Gemini Live Voice System ────────────────────────── */
 
   const liveSessionRef = React.useRef<WebSocket | null>(null);
+  // Bumped on every start/stop so a token minted for a superseded attempt is
+  // discarded instead of opening a socket after the user stopped.
+  const liveStartSeqRef = React.useRef(0);
   const liveAudioCtxRef = React.useRef<AudioContext | null>(null);
   const liveMicStreamRef = React.useRef<MediaStream | null>(null);
   const liveMicProcessorRef = React.useRef<AudioNode | null>(null);
@@ -432,7 +436,7 @@ function OsceStudioInner({
     return activeCase.patient.gender === "female" ? "Aoede" : "Charon";
   }
 
-  function startGeminiLive() {
+  async function startGeminiLive() {
     stopGeminiLive();
     if (!hasApiKey()) { setError(t("osce.error.apiKeyRequiredLive")); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -442,9 +446,21 @@ function OsceStudioInner({
     setVoicePhase("listening");
     const modelName = getLiveModel();
     const apiKey = getApiKey();
-    const wsUrl =
-      "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
-      apiKey;
+    // Prefer a short-lived token minted server-side: a browser cannot set an
+    // Authorization header on `new WebSocket()`, so the alternative is putting
+    // the account's long-lived key in a client-visible URL.
+    const startSeq = ++liveStartSeqRef.current;
+    const liveToken = await geminiLiveToken();
+    if (startSeq !== liveStartSeqRef.current) return;
+    if (!liveToken && !apiKey) {
+      setError(t("osce.error.apiKeyRequiredLive"));
+      return;
+    }
+    const wsUrl = liveToken
+      ? "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=" +
+        encodeURIComponent(liveToken)
+      : "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" +
+        encodeURIComponent(apiKey);
     const ws = new WebSocket(wsUrl);
     // Use arraybuffer for predictable binary frame handling — Gemini Live
     // sends JSON text frames, but Blob parsing adds a FileReader microtask
@@ -651,6 +667,7 @@ function OsceStudioInner({
   }
 
   function stopGeminiLive() {
+    liveStartSeqRef.current += 1;
     stopLiveMic();
     livePlayScheduleTimeRef.current = 0;
     liveInterimTextRef.current = "";
@@ -1299,7 +1316,7 @@ function OsceStudioInner({
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <ContentCacheButton packId={node.uid} urls={packUrls} />
-              <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+              <span className="text-2xs font-medium text-muted-foreground tabular-nums">
                 {stationCount} {stationCount === 1 ? "station" : "stations"}
               </span>
               <ArrowRight className="size-3.5 text-muted-foreground group-hover:text-primary group-hover:translate-x-0.5 transition-[border-color,box-shadow,background-color,transform,width]" />
@@ -1318,7 +1335,7 @@ function OsceStudioInner({
               {tags.map((tag) => (
                 <span
                   key={tag}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-muted/60 text-muted-foreground border border-border"
+                  className="inline-flex items-center gap-1 text-2xs font-medium px-2 py-0.5 rounded-full bg-muted/60 text-muted-foreground border border-border"
                 >
                   <Tag className="size-2.5" />
                   {tag}
@@ -1443,7 +1460,7 @@ function OsceStudioInner({
               <AlertCircle className="size-4 shrink-0 mt-0.5" />
               <div className="flex-1">{error}</div>
               <button
-                className="text-destructive/80 hover:text-destructive text-[11px] font-medium underline"
+                className="text-destructive/80 hover:text-destructive text-2xs font-medium underline"
                 onClick={() => setError(null)}
               >
                 {t("common.dismiss")}
@@ -1646,10 +1663,10 @@ function OsceStudioInner({
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap mb-1">
-                    <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
+                    <span className="text-2xs uppercase tracking-wider text-muted-foreground font-medium">
                       {isDataInterp ? t("osce.session.dataInterp") : t("osce.session.virtualPatient")}
                     </span>
-                    <span className={cn("text-[11px] font-semibold px-2 py-0.5 rounded-full border", diffClass(activeCase.difficulty))}>
+                    <span className={cn("text-2xs font-semibold px-2 py-0.5 rounded-full border", diffClass(activeCase.difficulty))}>
                       {activeCase.difficulty}
                     </span>
                   </div>
@@ -1657,12 +1674,17 @@ function OsceStudioInner({
                   <p className="text-xs text-muted-foreground">{activeCase.specialty}</p>
                 </div>
               </div>
+              {/* Said once, outside the roleplay: the student is talking to a
+                  model, and nothing here is clinical advice. */}
+              <p className="text-2xs text-muted-foreground mt-4 pt-3 border-t border-border">
+                {t("osce.lobby.simulatedNotice")}
+              </p>
             </div>
 
             {/* Patient info */}
             {!isDataInterp && (
               <div className="bg-card border border-border rounded-xl p-4 mb-4">
-                <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium mb-2">{t("osce.session.patient")}</p>
+                <p className="text-2xs uppercase tracking-wider text-muted-foreground font-medium mb-2">{t("osce.session.patient")}</p>
                 <div className="flex items-center gap-3">
                   <div className="size-10 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-bold text-sm shrink-0">
                     {p.name[0]}
@@ -1677,14 +1699,14 @@ function OsceStudioInner({
 
             {/* Task */}
             <div className="bg-card border border-border rounded-xl p-4 mb-4" data-walkthrough="osce-task">
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium mb-2">{t("osce.session.yourTask")}</p>
+              <p className="text-2xs uppercase tracking-wider text-muted-foreground font-medium mb-2">{t("osce.session.yourTask")}</p>
               <p className="text-sm leading-relaxed">{activeCase.task}</p>
             </div>
 
             {/* Data (if data-interp) */}
             {isDataInterp && activeCase.dataPresented?.scenario && (
               <div className="bg-card border border-border rounded-xl p-4 mb-4">
-                <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium mb-2">{t("osce.session.clinicalScenario")}</p>
+                <p className="text-2xs uppercase tracking-wider text-muted-foreground font-medium mb-2">{t("osce.session.clinicalScenario")}</p>
                 <p className="text-sm leading-relaxed">{activeCase.dataPresented.scenario}</p>
               </div>
             )}
@@ -1709,7 +1731,7 @@ function OsceStudioInner({
                 <div key={label} className="bg-card border border-border rounded-xl p-3 text-center">
                   <Icon className="size-4 text-primary mx-auto mb-1" />
                   <div className="text-sm font-bold tabular-nums">{val}</div>
-                  <div className="text-[11px] text-muted-foreground mt-0.5">{label}</div>
+                  <div className="text-2xs text-muted-foreground mt-0.5">{label}</div>
                 </div>
               ))}
             </div>
@@ -1717,7 +1739,7 @@ function OsceStudioInner({
             {/* Station navigation (if multiple) */}
             {stations.length > 1 && (
               <div className="bg-card border border-border rounded-xl p-4 mb-4">
-                <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium mb-3">
+                <p className="text-2xs uppercase tracking-wider text-muted-foreground font-medium mb-3">
                   {t("osce.session.stations", { n: stations.length })}
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -1737,7 +1759,7 @@ function OsceStudioInner({
                       className={cn(
                         "h-8 px-3 rounded-md text-xs font-medium border transition-colors",
                         i === activeIdx
-                          ? "bg-primary/10 border-primary/30 text-primary"
+                          ? "bg-primary/10 border-primary/30 text-primary-bright"
                           : "border-border text-muted-foreground hover:border-primary/30 hover:text-foreground"
                       )}
                     >
@@ -1957,7 +1979,7 @@ function OsceStudioInner({
             <div className="text-sm font-semibold truncate">
               {isDataInterp ? activeCase.examiner?.name || t("osce.home.examiner") : activeCase.title}
             </div>
-            <div className="text-[11px] text-muted-foreground truncate">{activeCase.specialty}</div>
+            <div className="text-2xs text-muted-foreground truncate">{activeCase.specialty}</div>
           </div>
           {/* Timer pill */}
           <div className="flex items-center gap-1.5 shrink-0 px-2.5 py-1 rounded-lg bg-muted/40 border border-border">
@@ -1996,13 +2018,26 @@ function OsceStudioInner({
               "h-8 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold transition-[border-color,box-shadow,background-color,transform,width] shrink-0",
               voiceOn
                 ? "bg-destructive-soft border-destructive/30 text-destructive hover:bg-destructive/20"
-                : "border-primary/30 bg-primary/10 text-primary hover:bg-primary/20"
+                : "border-primary/30 bg-primary/10 text-primary-bright hover:bg-primary/20"
             )}
             title={voiceOn ? t("osce.session.voiceOverlay.minimise") : t("osce.session.toggleVoice")}
             aria-label={voiceOn ? t("osce.session.voiceOverlay.minimise") : t("osce.session.toggleVoice")}
           >
             {voiceOn ? <PhoneOff className="size-3.5" /> : <Phone className="size-3.5" />}
             <span className="hidden sm:inline">{voiceOn ? t("osce.session.voiceOverlay.endCall") : t("osce.session.toggleVoice")}</span>
+          </button>
+          {/* Ending the station lives here, in the header that never scrolls and
+              is never covered by the keyboard. Below the composer it was the
+              first thing pushed out of view on a phone with the keyboard open. */}
+          <button
+            onClick={handleSubmit}
+            disabled={sending || thinking || !transcript.length}
+            className="h-8 px-3 rounded-lg border border-border bg-card hover:border-primary/40 text-xs font-semibold text-muted-foreground hover:text-foreground transition-[border-color,box-shadow,background-color,transform,width] shrink-0 flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+            title={t("osce.session.submitFeedback")}
+            aria-label={t("osce.session.submitFeedback")}
+          >
+            <Flag className="size-3.5" />
+            <span className="hidden sm:inline">{t("osce.session.submitFeedback")}</span>
           </button>
         </header>
 
@@ -2057,7 +2092,7 @@ function OsceStudioInner({
                     <div className="text-sm font-semibold truncate">
                       {isDataInterp ? activeCase.examiner?.name || "Examiner" : p.name}
                     </div>
-                    <div className="text-[11px] text-muted-foreground truncate">
+                    <div className="text-2xs text-muted-foreground truncate">
                       {isDataInterp
                         ? activeCase.examiner?.title || "Consultant"
                         : `${p.age}y · ${p.gender} · ${activeCase.specialty}`}
@@ -2075,7 +2110,7 @@ function OsceStudioInner({
                 <div className="bg-card border border-border rounded-xl p-3 shadow-e1">
                   <button
                     onClick={() => setMaterialsModalOpen(true)}
-                    className="w-full flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-muted-foreground group"
+                    className="w-full flex items-center justify-between text-2xs font-bold uppercase tracking-wider text-muted-foreground group"
                   >
                     <span className="flex items-center gap-1.5">
                       <BarChart3 className="size-3.5 text-primary" />
@@ -2096,6 +2131,7 @@ function OsceStudioInner({
                           <button
                             key={i}
                             onClick={() => setMaterialsModalOpen(true)}
+                            aria-label={t("osce.openMaterials")}
                             className="rounded-md border border-border overflow-hidden bg-background aspect-square"
                           >
                             <img src={src} alt="" className="w-full h-full object-cover" loading="lazy" />
@@ -2109,8 +2145,8 @@ function OsceStudioInner({
 
               {/* Progress card */}
               <div className="bg-card border border-border rounded-xl p-3 space-y-2.5 shadow-e1">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t("osce.home.progress")}</div>
-                <div className="flex justify-between text-[11px]">
+                <div className="text-2xs font-bold uppercase tracking-wider text-muted-foreground">{t("osce.home.progress")}</div>
+                <div className="flex justify-between text-2xs">
                   <span className="text-muted-foreground">{t("osce.session.questions")}</span>
                   <span className="font-semibold tabular-nums">{turnCount} / {MAX_TURNS}</span>
                 </div>
@@ -2120,7 +2156,7 @@ function OsceStudioInner({
                     style={{ width: momentum + "%" }}
                   />
                 </div>
-                <div className="flex justify-between text-[11px]">
+                <div className="flex justify-between text-2xs">
                   <span className="text-muted-foreground">{t("osce.session.timeUsed")}</span>
                   <span className="font-semibold tabular-nums">{timeUsedPct}%</span>
                 </div>
@@ -2129,13 +2165,13 @@ function OsceStudioInner({
               {/* Consultation map */}
               {!isDataInterp && (
                 <div className="bg-card border border-border rounded-xl p-3 shadow-e1">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-2">{t("osce.session.consultationMap")}</div>
+                  <div className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-2">{t("osce.session.consultationMap")}</div>
                   <div className="flex flex-col gap-0.5">
                     {MAP_STEPS.map(([label, desc], i) => (
                       <div
                         key={i}
                         className={cn(
-                          "flex items-center gap-2 text-[11px] px-1.5 py-1 rounded-md transition-[border-color,box-shadow,background-color,transform,width]",
+                          "flex items-center gap-2 text-2xs px-1.5 py-1 rounded-md transition-[border-color,box-shadow,background-color,transform,width]",
                           i < mapStep && "text-success",
                           i === mapStep && "text-foreground font-semibold bg-primary/10",
                           i > mapStep && "text-muted-foreground"
@@ -2157,7 +2193,7 @@ function OsceStudioInner({
               {/* Quick prompts */}
               {!isDataInterp && (
                 <div className="bg-card border border-border rounded-xl p-3 shadow-e1">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-2">{t("osce.session.quickPrompts")}</div>
+                  <div className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-2">{t("osce.session.quickPrompts")}</div>
                   <div className="flex flex-col gap-1">
                     {[
                       [t("osce.session.prompt.open"), "Can you tell me more about what brought you in today?"],
@@ -2170,7 +2206,7 @@ function OsceStudioInner({
                       <button
                         key={label}
                         onClick={() => insertPrompt(prompt)}
-                        className="w-full text-left px-2 py-1.5 rounded-md text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+                        className="w-full text-left px-2 py-1.5 rounded-md text-2xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
                       >
                         {label}
                       </button>
@@ -2183,7 +2219,7 @@ function OsceStudioInner({
               <button
                 onClick={handleSubmit}
                 disabled={sending || thinking || !transcript.length}
-                className="w-full h-10 rounded-xl bg-primary/10 border border-primary/30 text-primary text-xs font-semibold hover:bg-primary/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed mt-auto"
+                className="w-full h-10 rounded-xl bg-primary/10 border border-primary/30 text-primary-bright text-xs font-semibold hover:bg-primary/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed mt-auto"
               >
                 {t("osce.session.submitFeedback")}
               </button>
@@ -2206,7 +2242,7 @@ function OsceStudioInner({
                     {t("osce.dataPresented.printedMaterials")}
                     {(() => {
                       const n = (activeCase.dataPresented?.images || []).length;
-                      return n > 0 ? <span className="text-[11px] font-medium text-muted-foreground">({n})</span> : null;
+                      return n > 0 ? <span className="text-2xs font-medium text-muted-foreground">({n})</span> : null;
                     })()}
                   </span>
                   <ChevronRight className="size-3.5" />
@@ -2250,7 +2286,7 @@ function OsceStudioInner({
                   >
                     <div
                       className={cn(
-                        "text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1",
+                        "text-2xs font-semibold uppercase tracking-wider flex items-center gap-1",
                         isModel ? "text-primary/70" : "text-muted-foreground"
                       )}
                     >
@@ -2291,7 +2327,7 @@ function OsceStudioInner({
                     exit={{ opacity: 0, y: -4 }}
                     className="self-start flex flex-col gap-1"
                   >
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-primary/70 flex items-center gap-1">
+                    <div className="text-2xs font-semibold uppercase tracking-wider text-primary/70 flex items-center gap-1">
                       <Stethoscope className="size-2.5" />
                       {isDataInterp ? activeCase.examiner?.name || "Examiner" : speakerName}
                     </div>
@@ -2314,7 +2350,7 @@ function OsceStudioInner({
                   animate={{ opacity: 1 }}
                   className="self-end flex flex-col gap-1 items-end max-w-[80%]"
                 >
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{t("osce.session.you")}</div>
+                  <div className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">{t("osce.session.you")}</div>
                   <div className="px-3.5 py-2.5 rounded-2xl rounded-tr-sm bg-primary/5 border border-primary/10 text-sm text-muted-foreground italic">
                     {interimText}
                   </div>
@@ -2325,7 +2361,7 @@ function OsceStudioInner({
                   professor speaks, only when transcripts are enabled. */}
               {voiceOn && isLiveTranscriptsOn() && modelInterim && (
                 <div className="self-start flex flex-col gap-1 max-w-[80%] md:max-w-[640px]">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-primary/70 flex items-center gap-1">
+                  <div className="text-2xs font-semibold uppercase tracking-wider text-primary/70 flex items-center gap-1">
                     <Stethoscope className="size-2.5" />
                     {isDataInterp ? activeCase.examiner?.name || t("osce.session.examiner") : speakerName}
                   </div>
@@ -2376,7 +2412,7 @@ function OsceStudioInner({
                         className="shrink-0"
                         aria-hidden="true"
                       />
-                      <span className="text-[11px] text-muted-foreground flex-1 text-left min-w-0 truncate">
+                      <span className="text-2xs text-muted-foreground flex-1 text-left min-w-0 truncate">
                         {voicePhase === "speaking" ? t("osce.session.voiceOverlay.speaking") :
                          voicePhase === "listening" ? t("osce.session.voiceOverlay.listening") :
                          t("osce.session.voiceOverlay.title")}
@@ -2414,6 +2450,7 @@ function OsceStudioInner({
                       handleSend();
                     }
                   }}
+                  aria-label={isDataInterp ? t("osce.answerExaminer") : t("osce.askPatient")}
                   placeholder={isDataInterp ? "Answer the examiner's question…" : "Ask the patient a question…"}
                   rows={1}
                   enterKeyHint="send"
@@ -2439,7 +2476,7 @@ function OsceStudioInner({
               <div className="flex items-center gap-2 mt-2">
                 <span
                   className={cn(
-                    "text-[11px] font-semibold px-2 py-0.5 rounded-full border tabular-nums",
+                    "text-2xs font-semibold px-2 py-0.5 rounded-full border tabular-nums",
                     turnCount >= WARN_TURNS
                       ? "border-destructive/30 text-destructive bg-destructive-soft"
                       : turnCount >= Math.floor(WARN_TURNS * 0.7)
@@ -2450,29 +2487,12 @@ function OsceStudioInner({
                   {turnCount}/{MAX_TURNS}
                 </span>
 
-                {isMobile && (
-                  <button
-                    onClick={handleSubmit}
-                    disabled={sending || thinking || !transcript.length}
-                    className="flex-1 h-7 px-3 rounded-md border border-border text-[11px] font-medium text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                  >
-                    {t("osce.session.submitFeedback")}
-                  </button>
-                )}
-
+                {/* Submitting the station moved to the header (see above); this
+                    bar keeps only the turn counter and the reset. */}
                 <div className="ml-auto flex items-center gap-1">
-                  {!isMobile && (
-                    <button
-                      onClick={handleSubmit}
-                      disabled={sending || thinking || !transcript.length}
-                      className="h-7 px-3 rounded-md border border-border text-[11px] font-medium text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                      {t("osce.session.submitFeedback")}
-                    </button>
-                  )}
                   <button
                     onClick={() => setResetModalOpen(true)}
-                    className="h-7 px-2.5 rounded-md border border-border text-[11px] text-muted-foreground hover:border-destructive/40 hover:text-destructive transition-colors flex items-center gap-1"
+                    className="h-7 px-2.5 rounded-md border border-border text-2xs text-muted-foreground hover:border-destructive/40 hover:text-destructive transition-colors flex items-center gap-1"
                   >
                     <RotateCcw className="size-3" />
                     Reset
@@ -2654,7 +2674,7 @@ function OsceStudioInner({
               <div className="flex items-center gap-5 flex-wrap">
                 <div className="size-20 rounded-full border-2 border-primary/30 bg-primary/10 flex flex-col items-center justify-center shrink-0">
                   <div className="text-2xl font-bold tracking-tight tabular-nums text-primary-bright leading-none">{result.score}</div>
-                  <div className="text-[11px] text-muted-foreground mt-0.5">/ 100</div>
+                  <div className="text-2xs text-muted-foreground mt-0.5">/ 100</div>
                 </div>
                 <div className="flex-1 min-w-[160px]">
                   <div className="text-lg font-bold tracking-tight mb-1">{band}</div>
@@ -2685,14 +2705,14 @@ function OsceStudioInner({
               ].map((s) => (
                 <div key={s.label} className="bg-card border border-border rounded-xl p-3 text-center">
                   <div className={cn("text-base font-bold tabular-nums", s.color)}>{s.val}</div>
-                  <div className="text-[11px] text-muted-foreground mt-0.5">{s.label}</div>
+                  <div className="text-2xs text-muted-foreground mt-0.5">{s.label}</div>
                 </div>
               ))}
             </div>
 
             {/* Domain scores */}
             <div className="bg-card border border-border rounded-xl p-4">
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-bold mb-3 flex items-center gap-1.5">
+              <p className="text-2xs uppercase tracking-wider text-muted-foreground font-bold mb-3 flex items-center gap-1.5">
                 <Activity className="size-3" /> {t("osce.debrief.domainScores")}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2732,7 +2752,7 @@ function OsceStudioInner({
 
             {/* Feedback */}
             <div className="bg-card border border-border rounded-xl p-4">
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-bold mb-2 flex items-center gap-1.5">
+              <p className="text-2xs uppercase tracking-wider text-muted-foreground font-bold mb-2 flex items-center gap-1.5">
                 <Lightbulb className="size-3" /> {t("osce.debrief.feedback")}
               </p>
               <AiMarkdown text={result.feedback} className="text-sm leading-relaxed" />
@@ -2746,12 +2766,12 @@ function OsceStudioInner({
 
             {/* Criteria review */}
             <div className="bg-card border border-border rounded-xl p-4">
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-bold mb-3 flex items-center gap-1.5">
+              <p className="text-2xs uppercase tracking-wider text-muted-foreground font-bold mb-3 flex items-center gap-1.5">
                 <AlignLeft className="size-3" /> {t("osce.debrief.criteriaReview")}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-success mb-2">
+                  <h4 className="text-2xs font-bold uppercase tracking-wider text-success mb-2">
                     {t("osce.debrief.covered", { n: result.asked.length })}
                   </h4>
                   <div className="space-y-1">
@@ -2763,7 +2783,7 @@ function OsceStudioInner({
                   </div>
                 </div>
                 <div>
-                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-destructive mb-2">
+                  <h4 className="text-2xs font-bold uppercase tracking-wider text-destructive mb-2">
                     {t("osce.debrief.missed", { n: result.missed.length })}
                   </h4>
                   <div className="space-y-1">
@@ -2780,7 +2800,7 @@ function OsceStudioInner({
             {/* Achievements */}
             {badges.length > 0 && (
               <div className="bg-card border border-border rounded-xl p-4">
-                <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-bold mb-3">
+                <p className="text-2xs uppercase tracking-wider text-muted-foreground font-bold mb-3">
                   {t("osce.achievement.title")}
                 </p>
                 <div className="flex flex-wrap gap-2">

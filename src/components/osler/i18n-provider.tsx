@@ -42,6 +42,13 @@ interface I18nContextValue {
   setContentFilter: (v: ContentLangFilter) => void;
 }
 
+/** On-screen translations: substituted values are bidi-isolated so a Latin run,
+ *  a filename or a number cannot reorder the Arabic sentence around it. Text
+ *  destined for a PDF goes through `translate` directly and stays plain. */
+function translateForUi(lang: UiLang, key: StringKey, params?: Record<string, string | number>): string {
+  return translate(lang, key, params, { isolate: true });
+}
+
 const I18nContext = React.createContext<I18nContextValue | null>(null);
 
 export function OslerI18nProvider({ children }: { children: React.ReactNode }) {
@@ -141,9 +148,9 @@ export function OslerI18nProvider({ children }: { children: React.ReactNode }) {
     (key: StringKey, params?: Record<string, string | number>) => {
       // Overlay config-driven site identity on the i18n keys. The user can
       // customise the site name in osler.config.json without touching i18n.
-      if (key === "app.name") return getSiteName() || translate(lang, key, params);
-      if (key === "app.tagline") return getSiteTagline() || translate(lang, key, params);
-      return translate(lang, key, params);
+      if (key === "app.name") return getSiteName() || translateForUi(lang, key, params);
+      if (key === "app.tagline") return getSiteTagline() || translateForUi(lang, key, params);
+      return translateForUi(lang, key, params);
     },
     [lang],
   );
@@ -189,19 +196,19 @@ export function useI18n(): I18nContextValue {
       t: (k, params) => {
         if (k === "app.name") {
           try {
-            return getSiteName() || translate(fallbackLang, k, params);
+            return getSiteName() || translateForUi(fallbackLang, k, params);
           } catch {
-            return translate(fallbackLang, k, params);
+            return translateForUi(fallbackLang, k, params);
           }
         }
         if (k === "app.tagline") {
           try {
-            return getSiteTagline() || translate(fallbackLang, k, params);
+            return getSiteTagline() || translateForUi(fallbackLang, k, params);
           } catch {
-            return translate(fallbackLang, k, params);
+            return translateForUi(fallbackLang, k, params);
           }
         }
-        return translate(fallbackLang, k, params);
+        return translateForUi(fallbackLang, k, params);
       },
       tList: (k) => translateList(fallbackLang, k),
       setLang: () => {},

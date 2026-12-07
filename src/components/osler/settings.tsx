@@ -241,7 +241,7 @@ export function Settings({
           rtl={rtl}
           home={
             <div className="max-w-2xl mx-auto px-4 py-3">
-              <div className="text-[11px] uppercase tracking-wider text-muted-foreground px-1 mb-2">
+              <div className="text-2xs uppercase tracking-wider text-muted-foreground px-1 mb-2">
                 {t("settings.mobileHomeSubtitle")}
               </div>
               <div className="rounded-xl border border-border overflow-hidden bg-card">
@@ -263,7 +263,7 @@ export function Settings({
                       </span>
                       <span className="flex-1 min-w-0">
                         <span className="block text-sm font-medium truncate">{t(s.labelKey)}</span>
-                        <span className="block text-[11px] text-muted-foreground truncate">{t(s.descriptionKey)}</span>
+                        <span className="block text-2xs text-muted-foreground truncate">{t(s.descriptionKey)}</span>
                       </span>
                       <ChevronRight className={cn("size-4 text-muted-foreground shrink-0", rtl && "rtl-flip-x")} />
                     </button>
@@ -330,7 +330,7 @@ export function Settings({
           <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] lg:grid-cols-[260px_1fr] gap-6">
             {/* Sidebar */}
             <aside className="md:sticky md:top-6 md:self-start">
-              <div className="text-[11px] uppercase tracking-wider text-muted-foreground px-2 mb-1.5">
+              <div className="text-2xs uppercase tracking-wider text-muted-foreground px-2 mb-1.5">
                 {t("settings.sidebarTitle")}
               </div>
               <nav className="space-y-0.5">
@@ -346,7 +346,7 @@ export function Settings({
                         className={cn(
                           "relative w-full text-start h-9 px-3 rounded-md text-sm font-medium flex items-center gap-2 transition-colors",
                           active
-                            ? "text-primary bg-primary/10"
+                            ? "text-primary-bright bg-primary/10"
                             : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
                         )}
                       >

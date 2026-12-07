@@ -94,7 +94,7 @@ const ActivityCurve = React.memo(function ActivityCurve({
       ) : (
         <p className="py-4 text-center text-xs text-muted-foreground">{t("dash.streak.noActivity")}</p>
       )}
-      <div className="mt-1 flex justify-between text-[11px] text-muted-foreground tabular-nums">
+      <div className="mt-1 flex justify-between text-2xs text-muted-foreground tabular-nums">
         <span>{shown[0]?.date.slice(-2)}</span>
         <span className="text-warning">{t("dash.streak.today")} · {today.slice(-2)}</span>
       </div>
@@ -182,7 +182,7 @@ export const StreakCard = React.memo(function StreakCard() {
             <div className="osler-display-bold text-lg font-bold text-foreground leading-tight flex items-center gap-1.5">
               <span>{t("dash.streak.title")}</span>
               {data.activeToday && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-success bg-success-soft px-2 py-0.5 rounded-full border border-success/30">
+                <span className="inline-flex items-center gap-1 text-2xs font-semibold text-success bg-success-soft px-2 py-0.5 rounded-full border border-success/30">
                   <CalendarCheck className="size-3" />
                   {t("dash.streak.today")}
                 </span>
@@ -212,7 +212,7 @@ export const StreakCard = React.memo(function StreakCard() {
                 {t("dash.goal.title")}
               </span>
               {isAchieved && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-success bg-success-soft px-1.5 py-0.5 rounded-full border border-success/30">
+                <span className="inline-flex items-center gap-1 text-2xs font-bold text-success bg-success-soft px-1.5 py-0.5 rounded-full border border-success/30">
                   <CheckCircle2 className="size-3" />
                   {t("dash.goal.achieved")}
                 </span>
@@ -289,7 +289,7 @@ export const StreakCard = React.memo(function StreakCard() {
 
       {/* One curve for the rhythm — 7d / 14d in place. No second chart. */}
       <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-1 text-2xs text-muted-foreground">
           <TrendingUp className="size-3.5 text-primary" />
           <span className="tabular-nums font-semibold">{t("dash.streak.questions", { n: todayCounts.total })}</span>
           <span>{t("dash.streak.today").toLowerCase()}</span>
@@ -358,7 +358,7 @@ export function StreakRestoreBanner({ deadline }: { deadline: number }) {
           transition={MOTION_TRANSITION.normal}
         />
       </div>
-      <p className="mt-1.5 text-[11px] text-warning/80">{t("dash.streak.keepGoing")}</p>
+      <p className="mt-1.5 text-2xs text-warning/80">{t("dash.streak.keepGoing")}</p>
     </Motion.div>
   );
 }

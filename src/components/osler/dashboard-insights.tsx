@@ -36,7 +36,7 @@ function Widget({
 }) {
   return (
     <OslerCard padding="compact" className="flex min-w-0 flex-col gap-2">
-      <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+      <div className="flex items-center gap-1.5 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
         <Icon className="size-3.5 text-primary" />
         <span className="truncate">{label}</span>
       </div>

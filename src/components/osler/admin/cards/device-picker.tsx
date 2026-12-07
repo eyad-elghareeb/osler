@@ -75,7 +75,7 @@ export function DevicePicker({ entries, value, onChange, className }: DevicePick
             .filter((group) => group.list.length > 0)
             .map((group) => (
               <div key={group.key}>
-                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                <p className="mb-1.5 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
                   {group.key === "phone" ? t("admin.cards.devices.groupPhone") : t("admin.cards.devices.groupDesktop")}
                 </p>
                 <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">

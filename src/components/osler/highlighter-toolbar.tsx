@@ -109,7 +109,7 @@ export function HighlighterToolbar({
     active
       ? header
         ? "bg-primary-foreground/30 text-primary-foreground ring-1 ring-inset ring-primary-foreground/40"
-        : "bg-primary/15 text-primary ring-1 ring-inset ring-primary/25"
+        : "bg-primary/15 text-primary-bright ring-1 ring-inset ring-primary/25"
       : header
         ? "bg-primary-foreground/15 text-primary-foreground hover:bg-primary-foreground/25"
         : "text-muted-foreground hover:text-foreground hover:bg-muted",
@@ -221,7 +221,7 @@ export function HighlighterToolbar({
             <>
               <div className="w-px h-5 bg-border shrink-0" />
               <span
-                className="inline-flex h-5 min-w-5 items-center justify-center rounded px-1 text-[11px] font-semibold tabular-nums bg-muted text-muted-foreground"
+                className="inline-flex h-5 min-w-5 items-center justify-center rounded px-1 text-2xs font-semibold tabular-nums bg-muted text-muted-foreground"
                 title={t("highlighter.clearAllLabel")}
               >
                 {count > 99 ? "99+" : count}

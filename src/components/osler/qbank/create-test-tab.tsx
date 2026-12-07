@@ -596,7 +596,7 @@ export function CreateTestTab({
                       animate={{ opacity: 1, scale: 1 }}
                       exit={{ opacity: 0, scale: reduceMotion ? 1 : 0.96 }}
                       transition={sourceTransition}
-                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-primary/10 text-primary text-xs font-medium"
+                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-primary/10 text-primary-bright text-xs font-medium"
                     >
                       {node.title}
                       <button
@@ -729,7 +729,7 @@ export function CreateTestTab({
                       className="size-4"
                     />
                     <span className="text-sm flex-1 truncate">{ch.title}</span>
-                    <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">({ch.count})</span>
+                    <span className="text-2xs text-muted-foreground tabular-nums shrink-0">({ch.count})</span>
                   </label>
                 );
               })}
@@ -792,7 +792,7 @@ export function CreateTestTab({
                   onClick={() => { haptic("light"); setCountInput(String(n)); if (!timerEditedRef.current) setTimerMinutes(String(n)); }}
                   className={cn(
                     "px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors",
-                    desiredCount === n ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground",
+                    desiredCount === n ? "border-primary bg-primary/10 text-primary-bright" : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground",
                   )}
                 >
                   {n}
@@ -807,7 +807,7 @@ export function CreateTestTab({
                   }}
                   className={cn(
                     "px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors",
-                    desiredCount === totalAvailable ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground",
+                    desiredCount === totalAvailable ? "border-primary bg-primary/10 text-primary-bright" : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground",
                   )}
                   aria-label={t("qbank.create.countAllLabel")}
                 >
@@ -873,7 +873,7 @@ export function CreateTestTab({
                   onClick={() => { haptic("selection"); setOrder("sequential"); }}
                   className={cn(
                     "min-h-10 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none sm:min-h-0 sm:py-1.5",
-                    order === "sequential" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+                    order === "sequential" ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {t("qbank.home.defaultOrder")}
@@ -882,7 +882,7 @@ export function CreateTestTab({
                   onClick={() => { haptic("selection"); setOrder("random"); }}
                   className={cn(
                     "min-h-10 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none sm:min-h-0 sm:py-1.5",
-                    order === "random" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+                    order === "random" ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {t("qbank.home.randomized")}
@@ -1003,7 +1003,7 @@ export function CreateTestTab({
                 <Plus className="size-4 me-2" />
                 {t("qbank.create.startCustom")}
               </Button>
-              <p className="text-[11px] text-muted-foreground text-center mt-2">
+              <p className="text-2xs text-muted-foreground text-center mt-2">
                 {selectedEntries.length > 0
                   ? t("qbank.create.availableAfterFilter", { n: totalAvailable })
                   : t("qbank.home.noItems")}
@@ -1029,7 +1029,7 @@ export function CreateTestTab({
                     </div>
                     <div className="flex-1 min-w-0">
                       <span className="text-xs font-medium truncate block">{node.title}</span>
-                      <span className="text-[11px] text-muted-foreground">
+                      <span className="text-2xs text-muted-foreground">
                         {ENGINE_META[node.type as EngineType].label}
                         {content && ` · ${countQuestions(content)} questions`}
                       </span>
@@ -1111,7 +1111,7 @@ export function CheckboxColumn({
           title={t("qbank.home.selectAll")}
         />
         <span className="text-xs font-semibold uppercase tracking-wider text-foreground flex-1">{title}</span>
-        <span className="text-[11px] text-muted-foreground tabular-nums">
+        <span className="text-2xs text-muted-foreground tabular-nums">
           {selected.length}/{items.length}
         </span>
       </div>
@@ -1136,7 +1136,7 @@ export function CheckboxColumn({
                 <span className={`text-sm flex-1 truncate ${isSel ? "text-foreground font-medium" : "text-foreground"}`}>
                   {item.label}
                 </span>
-                <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">({item.count})</span>
+                <span className="text-2xs text-muted-foreground tabular-nums shrink-0">({item.count})</span>
               </label>
             );
           })

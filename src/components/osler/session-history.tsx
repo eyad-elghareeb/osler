@@ -572,7 +572,7 @@ export function SessionHistoryView() {
             <div className="space-y-4">
               {recentVideos.length > 0 && (
                 <div>
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground mb-2">
+                  <p className="text-2xs font-medium uppercase tracking-wider text-muted-foreground mb-2">
                     {t("qbank.history.recentVideos")}
                   </p>
                   <div className="space-y-1.5">
@@ -591,7 +591,7 @@ export function SessionHistoryView() {
                         </span>
                         <span className="flex-1 min-w-0">
                           <span className="block text-sm font-medium truncate">{video.title}</span>
-                          <span className="block text-[11px] text-muted-foreground tabular-nums">
+                          <span className="block text-2xs text-muted-foreground tabular-nums">
                             {new Date(at).toLocaleDateString()}
                           </span>
                         </span>
@@ -602,7 +602,7 @@ export function SessionHistoryView() {
               )}
               {recentDecks.length > 0 && (
                 <div>
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground mb-2">
+                  <p className="text-2xs font-medium uppercase tracking-wider text-muted-foreground mb-2">
                     {t("qbank.history.recentDecks")}
                   </p>
                   <div className="space-y-1.5">
@@ -621,7 +621,7 @@ export function SessionHistoryView() {
                         </span>
                         <span className="flex-1 min-w-0">
                           <span className="block text-sm font-medium truncate">{node.title}</span>
-                          <span className="block text-[11px] text-muted-foreground tabular-nums">
+                          <span className="block text-2xs text-muted-foreground tabular-nums">
                             {new Date(at).toLocaleDateString()}
                           </span>
                         </span>
@@ -632,7 +632,7 @@ export function SessionHistoryView() {
               )}
               {recentArticles.length > 0 && (
                 <div>
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground mb-2">
+                  <p className="text-2xs font-medium uppercase tracking-wider text-muted-foreground mb-2">
                     {t("qbank.history.recentArticles")}
                   </p>
                   <div className="space-y-1.5">
@@ -651,7 +651,7 @@ export function SessionHistoryView() {
                         </span>
                         <span className="flex-1 min-w-0">
                           <span className="block text-sm font-medium truncate">{article.title}</span>
-                          <span className="block text-[11px] text-muted-foreground tabular-nums">
+                          <span className="block text-2xs text-muted-foreground tabular-nums">
                             {new Date(at).toLocaleDateString()}
                           </span>
                         </span>
@@ -850,14 +850,14 @@ function SessionRow({
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-1 flex-wrap">
           <span className="text-sm font-semibold truncate">{s.packTitle}</span>
-          <Badge variant="secondary" className="text-[11px] capitalize">
+          <Badge variant="secondary" className="text-2xs capitalize">
             {ENGINE_META[s.engine]?.label ?? s.engine}
           </Badge>
-          <Badge variant="outline" className="text-[11px] capitalize">
+          <Badge variant="outline" className="text-2xs capitalize">
             {s.mode === "timed" ? t("qbank.home.timed") : t("qbank.home.tutor")}
           </Badge>
         </div>
-        <div className="flex items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground flex-wrap">
+        <div className="flex items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground flex-wrap">
           <span className="tabular-nums">
             {s.correctCount}/{total} {t("qbank.tracker.correctLabel").toLowerCase()}
           </span>

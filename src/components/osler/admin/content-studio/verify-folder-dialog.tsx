@@ -146,12 +146,12 @@ export function VerifyFolderDialog({
               </dl>
               {report.sample.length > 0 && (
                 <div className="min-w-0 space-y-1">
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <p className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
                     {t("admin.studio.verify.sample")}
                   </p>
                   <ul className="max-h-32 min-w-0 max-w-full space-y-0.5 overflow-x-hidden overflow-y-auto" dir="ltr">
                     {report.sample.map((k) => (
-                      <li key={k} className="max-w-full truncate font-[var(--font-code)] text-[11px] text-muted-foreground">
+                      <li key={k} className="max-w-full truncate font-[var(--font-code)] text-2xs text-muted-foreground">
                         {k}
                       </li>
                     ))}

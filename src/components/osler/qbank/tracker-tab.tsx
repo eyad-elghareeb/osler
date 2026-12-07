@@ -42,6 +42,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useExamTries } from "@/components/osler/exams/tracker-exam-results";
 import type { ExamResultSummary } from "@/lib/osler/cloud";
 import { useOslerSession } from "@/lib/osler/session-context";
+import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 import { RECENT_SESSION_PREVIEW_COUNT, TestMode, SessionData, PackEntry, formatTime, formatMs, sessionDurationSec, remapSessionIndexMaps } from "./shared";
 
 
@@ -1158,15 +1159,15 @@ export function TrackerTab({
               </div>
               <div className="flex-1 min-w-0">
                 <div className="truncate text-sm font-semibold" title={activeSession.itemTitle}>{activeSession.itemTitle}</div>
-                <div className="flex items-center gap-2 text-[11px] text-muted-foreground flex-wrap">
-                  <Badge variant="secondary" className="text-[11px] capitalize">
+                <div className="flex items-center gap-2 text-2xs text-muted-foreground flex-wrap">
+                  <Badge variant="secondary" className="text-2xs capitalize">
                     {ENGINE_META[activeSession.engine]?.label ?? activeSession.engine}
                   </Badge>
-                  <Badge variant="outline" className="text-[11px] capitalize">
+                  <Badge variant="outline" className="text-2xs capitalize">
                     {activeSession.mode === "timed" ? t("qbank.home.timed") : t("qbank.home.tutor")}
                   </Badge>
                   {activeFlaggedCount > 0 && (
-                    <Badge variant="outline" className="text-[11px] capitalize text-warning border-warning/30">
+                    <Badge variant="outline" className="text-2xs capitalize text-warning border-warning/30">
                       <Flag className="size-3 me-1" /> {activeFlaggedCount}
                     </Badge>
                   )}
@@ -1207,7 +1208,7 @@ export function TrackerTab({
                 label={t("qbank.tracker.attempted")}
                 className="flex-1"
               />
-              <span className="text-[11px] text-muted-foreground tabular-nums whitespace-nowrap">
+              <span className="text-2xs text-muted-foreground tabular-nums whitespace-nowrap">
                 {activeAnsweredCount}/{activeSession.questions.length}{" "}
                 {t("qbank.tracker.attempted").toLowerCase()} · {activeProgressPct}%
               </span>
@@ -1219,7 +1220,7 @@ export function TrackerTab({
             // is correct; hide a time the sweep hasn't processed yet.
             const overdue = r.deadlineAt != null && r.deadlineAt + 120_000 < Date.now();
             const time = r.deadlineAt != null && !overdue
-              ? new Date(r.deadlineAt).toLocaleTimeString(lang === "ar" ? "ar" : "en", { hour: "2-digit", minute: "2-digit" })
+              ? new Date(r.deadlineAt).toLocaleTimeString(lang === "ar" ? AR_DATE_LOCALE : "en", { hour: "2-digit", minute: "2-digit" })
               : null;
             return (
               <div key={r.attemptId} dir={rtl ? "rtl" : "ltr"} className="osler-card--default">
@@ -1229,8 +1230,8 @@ export function TrackerTab({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="truncate text-sm font-semibold" title={r.title}>{r.title}</div>
-                    <div className="flex items-center gap-2 text-[11px] text-muted-foreground flex-wrap">
-                      <Badge variant="secondary" className="text-[11px]">
+                    <div className="flex items-center gap-2 text-2xs text-muted-foreground flex-wrap">
+                      <Badge variant="secondary" className="text-2xs">
                         {t("engine.exam")}
                       </Badge>
                       {time != null && <span className="tabular-nums">{t("exam.tracker.endsAt", { time })}</span>}
@@ -1316,7 +1317,7 @@ export function TrackerTab({
                       className={cn(
                         "size-12 rounded-xl flex items-center justify-center shrink-0 text-sm font-bold tabular-nums",
                         pending || passed === null
-                          ? "bg-primary/10 text-primary"
+                          ? "bg-primary/10 text-primary-bright"
                           : passed
                             ? "bg-success/15 text-success"
                             : "bg-destructive/15 text-destructive",
@@ -1327,17 +1328,17 @@ export function TrackerTab({
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
                         <span className="truncate text-sm font-semibold" title={r.title}>{r.title}</span>
-                        <Badge variant="secondary" className="text-[11px]">
+                        <Badge variant="secondary" className="text-2xs">
                           {t("engine.exam")}
                         </Badge>
                         {pending && (
-                          <Badge variant="outline" className="gap-1 text-[11px] text-warning">
+                          <Badge variant="outline" className="gap-1 text-2xs text-warning">
                             <Hourglass className="size-3" />
                             {t("exam.tracker.gradingPending")}
                           </Badge>
                         )}
                       </div>
-                      <div className="flex items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground flex-wrap">
+                      <div className="flex items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground flex-wrap">
                         {r.correctCount != null && r.totalQuestions != null && (
                           <>
                             <span className="tabular-nums">
@@ -1352,7 +1353,7 @@ export function TrackerTab({
                             <span aria-hidden>·</span>
                           </>
                         )}
-                        <span>{new Date(row.time).toLocaleDateString(lang === "ar" ? "ar" : "en")}</span>
+                        <span>{new Date(row.time).toLocaleDateString(lang === "ar" ? AR_DATE_LOCALE : "en")}</span>
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
@@ -1392,14 +1393,14 @@ export function TrackerTab({
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
                       <span className="truncate text-sm font-semibold" title={s.packTitle}>{s.packTitle}</span>
-                      <Badge variant="secondary" className="text-[11px] capitalize">
+                      <Badge variant="secondary" className="text-2xs capitalize">
                         {ENGINE_META[s.engine]?.label ?? s.engine}
                       </Badge>
-                      <Badge variant="outline" className="text-[11px] capitalize">
+                      <Badge variant="outline" className="text-2xs capitalize">
                         {s.mode === "timed" ? t("qbank.home.timed") : t("qbank.home.tutor")}
                       </Badge>
                     </div>
-                    <div className="flex items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground flex-wrap">
+                    <div className="flex items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground flex-wrap">
                       <span className="tabular-nums">
                         {s.correctCount}/{total} {t("qbank.tracker.correctLabel").toLowerCase()}
                       </span>
@@ -1485,7 +1486,7 @@ export function TrackerTab({
               type="button"
               onClick={() => { haptic("selection"); setBehaviourOpen((v) => !v); }}
               aria-expanded={behaviourOpen}
-              className="flex w-full items-center gap-1.5 rounded-sm text-[11px] font-medium uppercase tracking-wider text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="flex w-full items-center gap-1.5 rounded-sm text-2xs font-medium uppercase tracking-wider text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <History className="size-3.5" aria-hidden="true" />
               {t("qbank.progressResolution")}

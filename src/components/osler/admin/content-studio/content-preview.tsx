@@ -127,7 +127,7 @@ function PreviewImages({
             className="max-h-24 rounded border border-border object-contain"
           />
           {img.caption && (
-            <figcaption className="mt-0.5 text-[11px] text-muted-foreground">{img.caption}</figcaption>
+            <figcaption className="mt-0.5 text-2xs text-muted-foreground">{img.caption}</figcaption>
           )}
         </figure>
       ))}
@@ -137,7 +137,7 @@ function PreviewImages({
 
 function PreviewHeader({ icon: Icon, title }: { icon: LucideIcon; title: string }) {
   return (
-    <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+    <div className="mb-1 flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
       <Icon className="size-3 shrink-0" />
       <span className="truncate">{title}</span>
     </div>
@@ -182,7 +182,7 @@ function useReveal(total: number) {
 
 function MetaPill({ label }: { label: string }) {
   return (
-    <span className="rounded-full border border-border bg-muted/40 px-1.5 py-px text-[11px] text-muted-foreground">
+    <span className="rounded-full border border-border bg-muted/40 px-1.5 py-px text-2xs text-muted-foreground">
       {label}
     </span>
   );
@@ -200,7 +200,7 @@ function QuizPreview({ data, r2Key, lang }: { data: any; r2Key?: string; lang?: 
       {qs.slice(0, reveal.shown).map((q: any, i: number) => (
         <div key={q?.id ?? i} className="rounded-md border border-border bg-card p-1.5">
           <div className="mb-1">
-            <span className="me-1 text-[11px] font-semibold text-muted-foreground">{i + 1}.</span>
+            <span className="me-1 text-2xs font-semibold text-muted-foreground">{i + 1}.</span>
             <span className="text-xs font-semibold"><MarkdownBody compact md={q?.question ?? ""} r2Key={r2Key} /></span>
           </div>
           <PreviewImages images={q?.images} r2Key={r2Key} />
@@ -211,14 +211,14 @@ function QuizPreview({ data, r2Key, lang }: { data: any; r2Key?: string; lang?: 
                 <li
                   key={oi}
                   className={cn(
-                    "flex gap-1 rounded px-1 py-px text-[11px]",
+                    "flex gap-1 rounded px-1 py-px text-2xs",
                     correct && "bg-success/10 text-success",
                   )}
                 >
                   {correct ? (
                     <CheckCircle2 className="mt-px size-2.5 shrink-0" />
                   ) : (
-                    <span className="mt-px w-2.5 shrink-0 text-center text-[11px] text-muted-foreground">
+                    <span className="mt-px w-2.5 shrink-0 text-center text-2xs text-muted-foreground">
                       {choiceLetter(oi, lang)}
                     </span>
                   )}
@@ -229,10 +229,10 @@ function QuizPreview({ data, r2Key, lang }: { data: any; r2Key?: string; lang?: 
           </ul>
           {q?.explanation && (
             <details className="mt-1">
-              <summary className="cursor-pointer text-[11px] font-medium text-primary">
+              <summary className="cursor-pointer text-2xs font-medium text-primary">
                 {t("admin.studio.preview.explanation")}
               </summary>
-              <div className="mt-0.5 text-[11px] text-muted-foreground">
+              <div className="mt-0.5 text-2xs text-muted-foreground">
                 <MarkdownBody compact md={q.explanation} r2Key={r2Key} />
               </div>
             </details>
@@ -265,14 +265,14 @@ function BankPassage({ passage, index, r2Key, lang }: { passage: any; index: num
   const pReveal = useReveal(pQs.length);
   return (
     <div className="rounded-md border border-border bg-card p-1.5">
-      <p className="mb-0.5 text-[11px] font-semibold text-muted-foreground">
+      <p className="mb-0.5 text-2xs font-semibold text-muted-foreground">
         {t("admin.studio.preview.passage", { n: index + 1 })}
       </p>
       <div className="text-xs"><MarkdownBody compact md={passage?.content ?? ""} r2Key={r2Key} /></div>
       <PreviewImages images={passage?.images} r2Key={r2Key} />
       {pQs.length > 0 && (
         <div className="mt-1.5 space-y-1.5 border-t border-border pt-1.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <p className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
             {t("admin.studio.preview.questions", { n: pQs.length })}
           </p>
           {pQs.slice(0, pReveal.shown).map((q: any, qi: number) => (
@@ -289,14 +289,14 @@ function BankPassage({ passage, index, r2Key, lang }: { passage: any; index: num
                     <li
                       key={oi}
                       className={cn(
-                        "flex gap-1 rounded px-1 py-px text-[11px]",
+                        "flex gap-1 rounded px-1 py-px text-2xs",
                         correct && "bg-success/10 text-success",
                       )}
                     >
                       {correct ? (
                         <CheckCircle2 className="mt-px size-2.5 shrink-0" />
                       ) : (
-                        <span className="mt-px w-2.5 shrink-0 text-center text-[11px] text-muted-foreground">
+                        <span className="mt-px w-2.5 shrink-0 text-center text-2xs text-muted-foreground">
                           {choiceLetter(oi, lang)}
                         </span>
                       )}
@@ -307,10 +307,10 @@ function BankPassage({ passage, index, r2Key, lang }: { passage: any; index: num
               </ul>
               {q?.explanation && (
                 <details className="mt-1">
-                  <summary className="cursor-pointer text-[11px] font-medium text-primary">
+                  <summary className="cursor-pointer text-2xs font-medium text-primary">
                     {t("admin.studio.preview.explanation")}
                   </summary>
-                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                  <div className="mt-0.5 text-2xs text-muted-foreground">
                     <MarkdownBody compact md={q.explanation} r2Key={r2Key} />
                   </div>
                 </details>
@@ -346,16 +346,16 @@ function FlashcardPreview({ data }: { data: any }) {
         const isCloze = c?.type === "cloze" || !!c?.text;
         return (
           <div key={c?.id ?? i} className="rounded-md border border-border bg-card p-1.5">
-            <span className="mb-0.5 block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="mb-0.5 block text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t(isCloze ? "admin.studio.preview.cloze" : "admin.studio.preview.basic")} #{i + 1}
             </span>
             {isCloze ? (
               <p className="text-xs"><MarkdownBody compact md={unCloze(c?.text ?? "")} r2Key={undefined} /></p>
             ) : (
               <>
-                <p className="mb-0.5 text-[11px] font-medium text-muted-foreground">{t("admin.studio.preview.front")}</p>
+                <p className="mb-0.5 text-2xs font-medium text-muted-foreground">{t("admin.studio.preview.front")}</p>
                 <p className="text-xs"><MarkdownBody compact md={c?.front ?? ""} r2Key={undefined} /></p>
-                <p className="mb-0.5 mt-1.5 text-[11px] font-medium text-muted-foreground">{t("admin.studio.preview.back")}</p>
+                <p className="mb-0.5 mt-1.5 text-2xs font-medium text-muted-foreground">{t("admin.studio.preview.back")}</p>
                 <p className="text-xs"><MarkdownBody compact md={c?.back ?? ""} r2Key={undefined} /></p>
               </>
             )}
@@ -384,7 +384,7 @@ function WrittenPreview({ data }: { data: any }) {
       {prompts.slice(0, reveal.shown).map((p: any, i: number) => (
         <div key={p?.id ?? i} className="rounded-md border border-border bg-card p-1.5">
           <div className="mb-1 flex flex-wrap items-center gap-1">
-            <span className="text-[11px] font-semibold text-muted-foreground">#{i + 1}</span>
+            <span className="text-2xs font-semibold text-muted-foreground">#{i + 1}</span>
             {p?.wordLimit ? <MetaPill label={t("admin.studio.preview.wordLimit", { n: p.wordLimit })} /> : null}
             {(p?.tags ?? []).slice(0, 3).map((tag: string, ti: number) => (
               <MetaPill key={ti} label={tag} />
@@ -393,10 +393,10 @@ function WrittenPreview({ data }: { data: any }) {
           <p className="text-xs"><MarkdownBody compact md={p?.prompt ?? ""} r2Key={undefined} /></p>
           {Array.isArray(p?.rubric) && p.rubric.length > 0 && (
             <div className="mt-1 border-t border-border pt-1">
-              <p className="mb-0.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <p className="mb-0.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
                 {t("admin.studio.preview.rubric")}
               </p>
-              <ul className="list-inside list-disc space-y-px text-[11px] text-muted-foreground">
+              <ul className="list-inside list-disc space-y-px text-2xs text-muted-foreground">
                 {p.rubric.slice(0, 4).map((r: unknown, ri: number) => (
                   <li key={ri}>{rubricLabel(r)}</li>
                 ))}
@@ -425,7 +425,7 @@ function OscePreview({ data, r2Key }: { data: any; r2Key?: string }) {
             {s?.specialty ? <MetaPill label={s.specialty} /> : null}
             {typeof s?.difficulty === "string" ? <MetaPill label={s.difficulty} /> : null}
           </div>
-          <div className="mb-1 flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+          <div className="mb-1 flex flex-wrap gap-3 text-2xs text-muted-foreground">
             {s?.task && (
               <span className="flex items-center gap-1"><Tag className="size-3" />{t("admin.studio.preview.task")}: {s.task}</span>
             )}
@@ -438,7 +438,7 @@ function OscePreview({ data, r2Key }: { data: any; r2Key?: string }) {
           </div>
           <div className="text-xs text-muted-foreground"><MarkdownBody compact md={s?.task ?? ""} r2Key={r2Key} /></div>
           {(s?.questions ?? []).length > 0 && (
-            <ul className="mt-1 list-inside list-decimal space-y-px border-t border-border pt-1 text-[11px]">
+            <ul className="mt-1 list-inside list-decimal space-y-px border-t border-border pt-1 text-2xs">
               {(s.questions ?? []).slice(0, 4).map((q: any, qi: number) => (
                 <li key={qi}>{q?.question}</li>
               ))}
@@ -464,7 +464,7 @@ function VideoPreview({ data }: { data: any }) {
             <span className="min-w-0 flex-1 truncate text-xs font-semibold">{v?.title ?? v?.id ?? `#${i + 1}`}</span>
             {v?.source?.type ? <MetaPill label={v.source.type} /> : null}
           </div>
-          <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap gap-3 text-2xs text-muted-foreground">
             {v?.specialty && (
               <span className="flex items-center gap-1"><Tag className="size-3" />{v.specialty}</span>
             )}
@@ -473,7 +473,7 @@ function VideoPreview({ data }: { data: any }) {
             )}
           </div>
           {v?.description && (
-            <p className="mt-0.5 text-[11px] text-muted-foreground line-clamp-2"><MarkdownBody compact md={v.description} r2Key={undefined} /></p>
+            <p className="mt-0.5 text-2xs text-muted-foreground line-clamp-2"><MarkdownBody compact md={v.description} r2Key={undefined} /></p>
           )}
         </div>
       ))}
