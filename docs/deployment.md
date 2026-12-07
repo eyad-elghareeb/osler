@@ -291,8 +291,8 @@ npm install
 npm run build
 # → node scripts/build-sw.js && next build
 # → Output: out/  (Next.js static export)
-npm run deploy:pages
-# → uses CF_PAGES_PROJECT from the deployment environment
+CF_PAGES_PROJECT=osler-mu61 npm run deploy:pages
+# → Wrangler deploys to the project selected by CF_PAGES_PROJECT
 ```
 
 Set the canonical site origin before building so social image URLs match this
@@ -302,6 +302,12 @@ development only, it falls back to `http://localhost:3000`. A production build
 fails if none of those production origins is configured; it will not silently
 publish localhost metadata. A fork using the GitHub Actions example below must
 set the `NEXT_PUBLIC_SITE_URL` repository variable to its public site origin.
+
+The Pages project is deployment configuration, not app identity. Set
+`CF_PAGES_PROJECT` to the exact project name for the deployment environment.
+For example, this instance currently uses `osler-mu61`; forks should use their
+own project name. The deploy script fails with a clear message when the
+variable is missing or malformed.
 
 To preview locally:
 
@@ -1225,6 +1231,8 @@ The workflow below is a reference example you can save as `.github/workflows/dep
 | `CF_JWT_SECRET` | Backend Worker HMAC signing secret (`openssl rand -base64 48`) |
 | `CF_WORKER_URL` | Backend Worker URL, e.g. `https://osler-cloud.<sub>.workers.dev` — also baked as `NEXT_PUBLIC_CLOUD_API_URL` |
 | `CF_ALLOWED_ORIGIN` | Frontend origin, e.g. `https://osler-web.<sub>.pages.dev` |
+| `CF_PAGES_PROJECT` (repository variable) | Target Cloudflare Pages project name |
+| `NEXT_PUBLIC_SITE_URL` (repository variable) | Canonical public origin baked into static social metadata |
 
 Reference shape:
 
@@ -1268,10 +1276,12 @@ jobs:
       - run: npm run build
         env:
           NEXT_PUBLIC_CLOUD_API_URL: ${{ secrets.CF_WORKER_URL }}
-      - run: npx wrangler pages deploy out --project-name osler-mu61
+          NEXT_PUBLIC_SITE_URL: ${{ vars.NEXT_PUBLIC_SITE_URL }}
+      - run: npm run deploy:pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_PAGES_PROJECT: ${{ vars.CF_PAGES_PROJECT }}
 ```
 
 ### Vercel — `.github/workflows/deploy-vercel.yml`

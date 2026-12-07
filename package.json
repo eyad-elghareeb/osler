@@ -22,7 +22,7 @@
     "build": "node scripts/fix-safari-lookbehind.mjs && node scripts/test-flashcard-note-text.mjs && node scripts/build-sw.js --prod && node scripts/generate-social-images.js && next build",
     "start": "npx serve out -p 3000",
     "preview:pages": "npx wrangler pages dev out --port 3000",
-    "deploy:pages": "npx wrangler pages deploy out --project-name osler-mu61",
+    "deploy:pages": "node scripts/deploy-pages.mjs",
     "deploy:worker": "npm run db:migrate --prefix cloudflare/worker && npm run db:migrate:exams --prefix cloudflare/worker && npm run deploy --prefix cloudflare/worker",
     "cloudflare:init": "node scripts/cloudflare-init.js",
     "lint": "eslint .",
