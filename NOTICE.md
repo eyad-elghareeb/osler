@@ -6,8 +6,8 @@ This file records what in the repository is not covered by the MIT licence in
 ## Bundled fonts
 
 The font binaries under `src/fonts/` (web UI) and `public/fonts/` (PDF export)
-were obtained from their upstream projects. All of them except one are
-published under the SIL Open Font License 1.1, which requires the licence text
+were obtained from their upstream projects. All are published under the SIL
+Open Font License 1.1, which requires the licence text
 and copyright notice to travel with the font files. Those files are not in the
 repository yet; add them before publishing a fork.
 
@@ -20,9 +20,9 @@ repository yet; add them before publishing a fork.
 | `src/fonts/playfair-latin.woff2`, `playfair-latin-italic.woff2` | Playfair Display | SIL OFL 1.1 | add OFL text and copyright line |
 | `src/fonts/jetbrains-mono-latin.woff2` | JetBrains Mono | SIL OFL 1.1 | add OFL text and copyright line |
 | `public/fonts/cairo/*`, `public/fonts/lora/*`, `public/fonts/poppins/*` | Cairo, Lora, Poppins | SIL OFL 1.1 | add OFL text and copyright line |
-| `src/fonts/google-sans-latin.woff2` | Google Sans | **not open source** | replace with an OFL or Apache face (Inter, Source Sans 3, Open Sans) unless the owner can show a redistribution right |
+| `src/fonts/google-sans-latin.woff2` | Google Sans | SIL OFL 1.1 | retain under the [SIL Open Font License 1.1](https://openfontlicense.org/open-font-license-official-text/) |
 
-The OFL text is available at <https://openfontlicense.org/open-font-license-official-text/>.
+The OFL text is available at the [official SIL Open Font License 1.1 text](https://openfontlicense.org/open-font-license-official-text/).
 The canonical practice is to ship it as `LICENSES/OFL-1.1.txt` and to list each
 family's copyright line below this table.
 
