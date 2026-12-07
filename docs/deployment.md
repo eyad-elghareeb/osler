@@ -388,9 +388,10 @@ Keep the core and exams IDs paired with the same deployment environment.
    `0021_default_cohort_backfill.sql` and `0022_account_deletion_intents.sql`.
 2. Exams: `npm run db:migrate:exams --prefix cloudflare/worker` applies
    `0003_exam_cohort_id.sql`, then `0004_default_cohort_backfill.sql`.
-3. Only after both commands succeed, deploy with
-   `npm run deploy --prefix cloudflare/worker` (or use the root
-   `npm run deploy:worker`, which applies both database migration sets first).
+3. Only after both explicitly confirmed migration commands succeed, deploy with
+   `npm run deploy:worker` or `npm run deploy --prefix cloudflare/worker`. Both
+   deployment paths check `wrangler secret list` and refuse to deploy if
+   `GEMINI_ENCRYPTION_KEY` is absent. Deployment never applies migrations.
 
 Migration `0022_account_deletion_intents.sql` is core-only and must be applied
 before deploying the Worker that records and reconciles account deletions. It
@@ -1455,11 +1456,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npm run db:migrate
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      - run: npx wrangler deploy --var ALLOWED_ORIGIN:${{ secrets.CF_ALLOWED_ORIGIN }} --var WORKER_URL:${{ secrets.CF_WORKER_URL }}
+      # Migrations are a separately confirmed release step; do not run them in this workflow.
+      - run: npm run deploy:worker --prefix ../..
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
