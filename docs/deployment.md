@@ -469,12 +469,23 @@ bucket_name   = "osler-content"
 crons = ["0 * * * *"]   # hourly cleanup of expired sessions/tokens/audit logs
 ```
 
-### Step 5: Deploy the Worker
+### Step 5: Bootstrap and deploy the Worker
 
 ```bash
+cd cloudflare/worker
+npx wrangler deploy
+# First deployment only: creates the Worker so Wrangler can inspect and set secrets.
+npx wrangler secret put JWT_SECRET
+npx wrangler secret put GEMINI_ENCRYPTION_KEY
 npm run deploy
-# → Wrangler uploads the worker; prints https://osler-cloud.<your-subdomain>.workers.dev
+# Later deployments: run npm run deploy; its secret gate checks GEMINI_ENCRYPTION_KEY first.
 ```
+
+The one-time plain `npx wrangler deploy` is required on a fresh instance because
+`wrangler secret list` cannot inspect a Worker that does not exist yet. The bootstrap Worker
+returns HTTP 503 for every request, including health and login, until `GEMINI_ENCRYPTION_KEY`
+is set. The subsequent `npm run deploy` verifies that secret before deploying. Apply database
+migrations separately using the confirmed sequence above before enabling the instance for students.
 
 Verify:
 
@@ -1466,7 +1477,11 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       # Migrations are a separately confirmed release step; do not run them in this workflow.
-      - run: npm run deploy:worker --prefix ../..
+      - run: node ../../scripts/verify-gemini-encryption-secret.mjs
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - run: npx wrangler deploy --var "ALLOWED_ORIGIN:${{ secrets.CF_ALLOWED_ORIGIN }}" --var "WORKER_URL:${{ secrets.CF_WORKER_URL }}"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

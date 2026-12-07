@@ -126,17 +126,29 @@ WORKER_URL      = "https://osler-cloud.<account-subdomain>.workers.dev"
 
 `ALLOWED_ORIGIN` is enforced for CORS — a mismatch means every browser request fails. `WORKER_URL` backs Google OAuth callbacks and transactional email; set it now and correct the subdomain after the first deploy if needed.
 
-### Step 4 — Set the Worker secrets
+### Step 4 — Bootstrap the Worker on a fresh instance
 
 ```bash
-npx wrangler secret put JWT_SECRET        # REQUIRED — openssl rand -base64 32
-npx wrangler secret put GEMINI_ENCRYPTION_KEY # REQUIRED — 32 random bytes, base64url
+npx wrangler deploy     # one-time bootstrap: creates the Worker before the secret gate can inspect it
 ```
 
-`GEMINI_ENCRYPTION_KEY` is mandatory for a deployed Worker. Without it, every request
-outside loopback local development returns HTTP 503, including health and login. Generate
-32 random bytes as base64url (for example, `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`)
-and store it with `wrangler secret put`; never commit its value.
+The first plain deploy creates the Worker so Wrangler can list and set its secrets. Until
+`GEMINI_ENCRYPTION_KEY` is configured, every request returns HTTP 503, including health and
+login. This is only the first-deploy bootstrap; use the gated command in Step 5 for later deploys.
+
+### Step 5 — Set required secrets and deploy the Worker
+
+```bash
+npx wrangler secret put JWT_SECRET              # REQUIRED — openssl rand -base64 32
+npx wrangler secret put GEMINI_ENCRYPTION_KEY    # REQUIRED — 32 random bytes, base64url
+npm run deploy                                  # checks GEMINI_ENCRYPTION_KEY exists, then deploys
+```
+
+Generate `GEMINI_ENCRYPTION_KEY` as 32 random bytes encoded as base64url (for example,
+`node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`) and never
+commit its value. For every later release, run `npm run deploy`; it refuses to deploy if the
+required secret is missing. Apply database migrations separately using the confirmed sequence
+in [`docs/deployment.md`](docs/deployment.md) before enabling the instance for students.
 
 Optional secrets (set later, each documented in [`docs/environment.md`](docs/environment.md)): `AUDIT_HMAC_KEY` (tamper-evident audit chain), `TURNSTILE_SECRET_KEY` (bot protection — then set `TURNSTILE_ENABLED = "true"` in `[vars]`), `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (Google Sign-In — the Tauri wizard can configure these for you), `CF_ANALYTICS_TOKEN` (live quota panel; add **D1 → Read** to that token for measured storage numbers).
 
@@ -146,13 +158,6 @@ Optional secrets (set later, each documented in [`docs/environment.md`](docs/env
 - **Resend** (branded domain) — `RESEND_API_KEY` + `EMAIL_FROM` secrets.
 
 With neither configured, the app works but reset/verification emails are not sent.
-
-### Step 5 — Apply migrations and deploy the Worker
-
-```bash
-npm run db:migrate      # applies migrations/*.sql to the core D1 database
-npm run deploy          # deploys the Worker; prints its URL
-```
 
 **Verify:** `curl https://<worker-url>/v1/health` → `{"ok":true,...}`.
 
