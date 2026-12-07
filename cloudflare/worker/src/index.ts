@@ -60,6 +60,7 @@ import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, type ExamRouteCtx } from "./exams";
 import { ensureExamSchema, examDb } from "./exams";
+import { completeAccountDeletion, type AccountDeletionIntent, type AccountDeletionMode } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
@@ -2299,26 +2300,138 @@ async function accountPayload(env: Env, user: UserRow): Promise<{ user: any; pro
 
 // ─── M6: HMAC-augmented audit logging ────────────────────────────────────────
 
+interface AuditEntry {
+  id: string;
+  actorId: string;
+  action: string;
+  targetId: string | null;
+  detailJson: string | null;
+  prevHash: string;
+  rowHash: string;
+  createdAt: number;
+}
+
+async function makeAuditEntry(env: Env, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<AuditEntry> {
+  const auditKey = env.AUDIT_HMAC_KEY || env.JWT_SECRET;
+  const detailJson = detail ? JSON.stringify(detail) : null;
+  // Order by rowid (strict insert order), not created_at — two entries in
+  // the same millisecond would otherwise fork the hash chain and trip a
+  // false "chain broken" in verifyAuditChain.
+  const prev = await env.DB.prepare("SELECT row_hash FROM admin_audit ORDER BY rowid DESC LIMIT 1").first<{ row_hash: string }>();
+  const prevHash = prev?.row_hash || "";
+  const createdAt = now();
+  const rowHash = await hmac(prevHash + action + (targetId || "") + (detailJson || "") + String(createdAt), auditKey);
+  return { id: id(), actorId, action, targetId, detailJson, prevHash, rowHash, createdAt };
+}
+
+function auditInsert(env: Env, entry: AuditEntry) {
+  return env.DB.prepare("INSERT INTO admin_audit (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(entry.id, entry.actorId, entry.action, entry.targetId, entry.detailJson, entry.prevHash, entry.rowHash, entry.createdAt);
+}
+
 async function auditLog(env: Env, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null, _log?: Logger): Promise<void> {
   try {
-    const auditKey = env.AUDIT_HMAC_KEY || env.JWT_SECRET;
-    const auditId = id();
-    const detailJson = detail ? JSON.stringify(detail) : null;
-    // Order by rowid (strict insert order), not created_at — two entries in
-    // the same millisecond would otherwise fork the hash chain and trip a
-    // false "chain broken" in verifyAuditChain.
-    const prev = await env.DB.prepare("SELECT row_hash FROM admin_audit ORDER BY rowid DESC LIMIT 1").first<{ row_hash: string }>();
-    const prevHash = prev?.row_hash || "";
-    // One timestamp for both the hash input and the stored row — a second
-    // now() after the awaited HMAC could cross a millisecond and break verify.
-    const createdAt = now();
-    const chainInput = prevHash + action + (targetId || "") + (detailJson || "") + String(createdAt);
-    const rowHash = await hmac(chainInput, auditKey);
-    await env.DB.prepare("INSERT INTO admin_audit (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(auditId, actorId, action, targetId ?? null, detailJson, prevHash, rowHash, createdAt).run();
+    await auditInsert(env, await makeAuditEntry(env, actorId, action, targetId, detail)).run();
   } catch (error: any) {
     const logger = _log || createLogger();
     logger.error("auditLog write failed", { error: error.message, actorId, action, targetId });
+  }
+}
+
+async function findAccountDeletionIntent(env: Env, userId: string): Promise<AccountDeletionIntent | null> {
+  return env.DB.prepare("SELECT * FROM account_deletion_intents WHERE user_id = ?").bind(userId).first<AccountDeletionIntent>();
+}
+
+async function beginAccountDeletion(env: Env, user: UserRow, actorId: string, mode: AccountDeletionMode): Promise<AccountDeletionIntent> {
+  const existing = await findAccountDeletionIntent(env, user.id);
+  if (existing) return existing;
+
+  const intentId = id();
+  const requestedAt = now();
+  const syncShard = userSyncShard(user);
+  const audit = await makeAuditEntry(env, actorId, mode === "admin" ? "delete_user" : "self_delete_account", user.id, {
+    deletionIntentId: intentId,
+    mode,
+    requestedAt,
+  });
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO account_deletion_intents
+      (id, user_id, requested_at, actor_id, mode, state, username, email, sync_shard)
+      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+      ON CONFLICT(user_id) DO NOTHING`)
+      .bind(intentId, user.id, requestedAt, actorId, mode, user.username, user.email ?? null, syncShard),
+    env.DB.prepare(`INSERT OR IGNORE INTO admin_audit
+      (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?
+      WHERE EXISTS (SELECT 1 FROM account_deletion_intents WHERE id = ? AND user_id = ?)`)
+      .bind(audit.id, audit.actorId, audit.action, audit.targetId, audit.detailJson, audit.prevHash, audit.rowHash, audit.createdAt, intentId, user.id),
+  ]);
+  const intent = await findAccountDeletionIntent(env, user.id);
+  if (!intent) throw new Error("Could not persist account deletion intent");
+  return intent;
+}
+
+async function completePersistedAccountDeletion(env: Env, intent: AccountDeletionIntent): Promise<void> {
+  await completeAccountDeletion(intent, {
+    deleteExamAttempts: async ({ user_id }) => {
+      await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(user_id).run();
+    },
+    markAttemptsDeleted: async ({ id }) => {
+      await env.DB.prepare("UPDATE account_deletion_intents SET state = 'attempts_deleted' WHERE id = ? AND state = 'pending'").bind(id).run();
+    },
+    deleteAccountAndMark: async (deletion) => {
+      const userId = deletion.user_id;
+      const actorId = deletion.actor_id;
+      const statements = deletion.mode === "admin"
+        ? [
+            env.DB.prepare("UPDATE content_objects SET created_by = ? WHERE created_by = ?").bind(actorId, userId),
+            env.DB.prepare("UPDATE webhooks SET created_by = ? WHERE created_by = ?").bind(actorId, userId),
+          ]
+        : [
+            env.DB.prepare("DELETE FROM webhooks WHERE created_by = ?").bind(userId),
+            env.DB.prepare("DELETE FROM content_objects WHERE created_by = ?").bind(userId),
+          ];
+      statements.push(...[
+        env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM api_tokens WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM login_failures WHERE identifier = ? OR identifier = ?").bind(deletion.username.toLowerCase(), String(deletion.email ?? "").toLowerCase()),
+        env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(userId),
+        env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", now(), userId),
+        env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", now(), userId),
+        env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(deletion.email ?? "").toLowerCase()),
+        env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId),
+        env.DB.prepare("UPDATE account_deletion_intents SET state = 'account_deleted' WHERE id = ? AND state = 'attempts_deleted'").bind(deletion.id),
+      ]);
+      await env.DB.batch(statements);
+    },
+    deleteSyncData: async ({ user_id, sync_shard }) => {
+      await ensureShardSchema(env, "sync", sync_shard);
+      await syncDb(env, sync_shard).batch([
+        syncDb(env, sync_shard).prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(user_id),
+        syncDb(env, sync_shard).prepare("DELETE FROM sync_document_snapshots WHERE user_id = ?").bind(user_id),
+      ]);
+    },
+    markDone: async ({ id }) => {
+      await env.DB.prepare("UPDATE account_deletion_intents SET state = 'done', username = '[deleted]', email = NULL WHERE id = ? AND state = 'account_deleted'").bind(id).run();
+    },
+  });
+}
+
+async function reconcileAccountDeletions(env: Env): Promise<void> {
+  if (!env.EXAMS_DB) return;
+  await ensureExamSchema(env);
+  const pending = await env.DB.prepare("SELECT * FROM account_deletion_intents WHERE state != 'done' ORDER BY requested_at LIMIT 25").all<AccountDeletionIntent>();
+  for (const intent of pending.results ?? []) {
+    try {
+      await completePersistedAccountDeletion(env, intent);
+    } catch (error) {
+      console.error("account deletion reconciliation failed", { intentId: intent.id, error: String(error) });
+    }
   }
 }
 
@@ -7410,57 +7523,15 @@ function parseAuditDetail(raw: unknown): unknown {
       }
       if (request.method === "DELETE") {
         if (targetId === session.user.id) return json({ error: "Cannot delete your own account" }, 400, origin, log);
-        const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
-        if (!user) return json({ error: "User not found" }, 404, origin, log);
-        let deletedExamAttempts = 0;
         if (!env.EXAMS_DB) return json({ error: "Account deletion is unavailable because the exams database is not configured", code: "exams_not_configured" }, 503, origin, log);
         await ensureExamSchema(env);
-        const deleted = await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(targetId).run();
-        deletedExamAttempts = Number(deleted.meta?.changes ?? 0);
-        await env.DB.batch([
-          // No PRAGMA here: D1 already enforces declared foreign keys, and a
-          // PRAGMA inside a batch is transaction-local, so it was a no-op.
-          // Content and webhooks are re-owned rather than deleted: they are
-          // instance config, not the departing user's data.
-          env.DB.prepare("UPDATE content_objects SET created_by = ? WHERE created_by = ?").bind(session.user.id, targetId),
-          env.DB.prepare("UPDATE webhooks SET created_by = ? WHERE created_by = ?").bind(session.user.id, targetId),
-          env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(targetId),
-          env.DB.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(targetId),
-          env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(targetId),
-          env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(targetId),
-          env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(targetId),
-          // api_tokens declares no FK, so no cascade fires: without this the
-          // deleted user's MCP tokens sit in the table forever.
-          env.DB.prepare("DELETE FROM api_tokens WHERE user_id = ?").bind(targetId),
-          // Lockout rows are keyed by identifier (lowercased username/email),
-          // not by user id.
-          env.DB.prepare("DELETE FROM login_failures WHERE identifier = ? OR identifier = ?").bind(String(user.username ?? "").toLowerCase(), String(user.email ?? "").toLowerCase()),
-          // content_uploads is deliberately NOT deleted: cleanupStale needs
-          // those rows to abort the user's in-flight R2 multipart upload, and
-          // they age out within UPLOAD_EXPIRY_MS.
-          // Support/email PII is not covered by the user FK — scrub it before
-          // the user row disappears, while keeping the admin audit trail.
-          env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(targetId),
-          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), targetId),
-          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), targetId),
-          env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(user.email ?? "").toLowerCase()),
-          // D1 does not enforce FKs, so declared ON DELETE CASCADE is inert —
-          // delete these PII-bearing rows explicitly before the user row goes.
-          env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(targetId),
-          env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId),
-        ]);
-        // progress_documents may live on any sync shard, where the users FK
-        // cannot cascade across databases — delete it explicitly from the
-        // user's own shard, after the core removal succeeded (an orphaned
-        // progress row is inert; a deleted user who still owns one is a
-        // storage leak).
-        const targetShard = userSyncShard(user);
-        await ensureShardSchema(env, "sync", targetShard);
-        await syncDb(env, targetShard).batch([
-          syncDb(env, targetShard).prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(targetId),
-          syncDb(env, targetShard).prepare("DELETE FROM sync_document_snapshots WHERE user_id = ?").bind(targetId),
-        ]);
-        await auditLog(env, session.user.id, "delete_user", targetId, { username: user.username, contentReassignedTo: session.user.id, examAttemptsDeleted: deletedExamAttempts, adminAuditRetained: true }, log);
+        let intent = await findAccountDeletionIntent(env, targetId);
+        if (!intent) {
+          const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<UserRow>();
+          if (!user) return json({ error: "User not found" }, 404, origin, log);
+          intent = await beginAccountDeletion(env, user, session.user.id, "admin");
+        }
+        await completePersistedAccountDeletion(env, intent);
         return json({ ok: true }, 200, origin, log);
       }
     }
@@ -9566,6 +9637,7 @@ export default {
       return;
     }
     ctx.waitUntil(cleanupStale(env));
+    ctx.waitUntil(reconcileAccountDeletions(env));
     ctx.waitUntil(processScheduledContent(env));
     // Exam mode: grade in-progress attempts whose deadline passed without
     // an explicit submit (their last autosaved answers become the verdict).
@@ -11154,38 +11226,8 @@ export default {
         if (Number(session.user.has_password ?? 1) === 1 && !await passwordMatches(String(body.password || ""), session.user.password_salt, session.user.password_hash)) return json({ error: "Current password is incorrect" }, 401, origin, log);
         if (!env.EXAMS_DB) return json({ error: "Account deletion is unavailable because the exams database is not configured", code: "exams_not_configured" }, 503, origin, log);
         await ensureExamSchema(env);
-        await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(session.user.id).run();
-        await env.DB.batch([
-          // No PRAGMA: see the admin delete path above.
-          env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(session.user.id),
-          // Self-delete leaves no successor to re-own these, so they go: the
-          // webhook would otherwise hold a NOT NULL FK to a vanished user, and
-          // the tokens/lockout rows would outlive the account they belong to.
-          env.DB.prepare("DELETE FROM webhooks WHERE created_by = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM api_tokens WHERE user_id = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM login_failures WHERE identifier = ? OR identifier = ?").bind(String(session.user.username ?? "").toLowerCase(), String(session.user.email ?? "").toLowerCase()),
-          env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(session.user.id),
-          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), session.user.id),
-          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), session.user.id),
-          env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(session.user.email ?? "").toLowerCase()),
-          // D1 does not enforce FKs — declared cascades are inert. Delete the
-          // PII-bearing token rows and owned content explicitly (the API docs
-          // promise self-delete cascades the user's content objects).
-          env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM content_objects WHERE created_by = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM users WHERE id = ?").bind(session.user.id),
-        ]);
-        // Sync shard: no FK cascade across databases (see admin user delete).
-        const syncShard = userSyncShard(session.user);
-        await ensureShardSchema(env, "sync", syncShard);
-        await syncDb(env, syncShard).batch([
-          syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(session.user.id),
-          syncDb(env, syncShard).prepare("DELETE FROM sync_document_snapshots WHERE user_id = ?").bind(session.user.id),
-        ]);
+        const intent = await beginAccountDeletion(env, session.user, session.user.id, "self");
+        await completePersistedAccountDeletion(env, intent);
         return json({ ok: true }, 200, origin, log);
       }
 

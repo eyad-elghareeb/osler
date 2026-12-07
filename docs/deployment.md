@@ -211,12 +211,19 @@ Keep the core and exams IDs paired with the same deployment environment.
 
 1. Core: `npm run db:migrate --prefix cloudflare/worker` applies
    `0019_user_cohort_id.sql`, `0020_refresh_token_idle_expiry.sql`, then
-   `0021_default_cohort_backfill.sql`.
+   `0021_default_cohort_backfill.sql` and `0022_account_deletion_intents.sql`.
 2. Exams: `npm run db:migrate:exams --prefix cloudflare/worker` applies
    `0003_exam_cohort_id.sql`, then `0004_default_cohort_backfill.sql`.
 3. Only after both commands succeed, deploy with
    `npm run deploy --prefix cloudflare/worker` (or use the root
    `npm run deploy:worker`, which applies both database migration sets first).
+
+Migration `0022_account_deletion_intents.sql` is core-only and must be applied
+before deploying the Worker that records and reconciles account deletions. It
+preserves the existing audit rows and hash-chain order while removing the
+actor-to-user foreign key, so a self-delete cannot cascade away its own audit
+record. The old Worker ignores the new intent table and continues to use the
+same `admin_audit` columns.
 
 The schema additions, indexes, and cohort backfills are compatible with the
 old Worker: it ignores the added columns, and backfills only update cohort
