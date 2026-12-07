@@ -123,10 +123,87 @@ Run through this checklist **every** time you deploy, whether it's the first dep
 
 ### Backup & rollback plan
 
-- [ ] **Before** the deploy: D1 database exported (`npx wrangler d1 export osler-cloud --remote --output=backup-YYYY-MM-DD.sql`)
+- [ ] **Before** the deploy: record a separate D1 Time Travel recovery point for both the core and exams databases, and complete the portable logical backup procedure in [Database backup and recovery](#database-backup-and-recovery)
 - [ ] If self-hosted: `out/` from the previous working build is preserved (e.g. `/opt/osler.prev`)
 - [ ] Previous deploy's git SHA recorded so you can roll back via `git reset --hard <sha>` if needed
 - [ ] Maintenance communication plan ready (status page, Discord/Slack announcement) if this is a high-risk change
+
+### Database backup and recovery
+
+Osler uses two D1 databases: the core database (`DB`) and the exams database
+(`EXAMS_DB`). Back them up and recover them as a pair. Their recovery points are
+recorded independently; neither D1 Time Travel nor a single-database export
+creates an atomic cross-database snapshot. Preserve each database name, UTC
+timestamp, bookmark (where applicable), migration version, and backup artifact
+checksum in the same incident/deploy record.
+
+Use both mechanisms below because they cover different recovery needs:
+
+1. **D1 Time Travel** is the fast in-place point-in-time recovery path. It is
+   available for 7 days on Workers Free and 30 days on Workers Paid. Restore is
+   destructive: it overwrites the selected database in place, cancels in-flight
+   queries, and is not a clone or a cross-database transaction. Capture the
+   current bookmark for each database before a restore, then restore core and
+   exams separately to their recorded recovery points and reconcile them before
+   reopening traffic. Follow Cloudflare's [Time Travel and backups guide](https://developers.cloudflare.com/d1/reference/time-travel/).
+2. **Portable logical backups** are the route for an isolated restore, migration
+   rehearsal, or recovery outside the Time Travel retention window. Rebuild the
+   schema by applying the repository's committed migrations to empty D1
+   databases, export each authoritative table as data-only SQL, load those
+   tables into their respective databases, then rebuild derived indexes. For
+   each authoritative table, use `wrangler d1 export <database> --remote
+   --no-schema --table <table> --output <database>-<table>.sql`; keep the
+   per-table artifacts together with a manifest of database, table, timestamp,
+   and migration version. In core, `content_fts` is the FTS5 index derived from
+   `content_objects`; after loading the authoritative rows, rebuild it with:
+
+   ```sql
+   DELETE FROM content_fts;
+   INSERT INTO content_fts (rowid, content_id, title, body)
+   SELECT rowid, id, title, '' FROM content_objects;
+   ```
+
+   Keep FTS virtual tables and their shadow tables out of the authoritative
+   data dumps; they are reconstructed from `content_objects`. Apply table data
+   in dependency order where foreign keys require it. Validate and
+   checksum the logical data exports, and retain them separately from the
+   database account. **Never drop production FTS tables to make an export
+   succeed.** Since 12 November 2026, `wrangler d1 export --remote
+   --compatibility sqlite3_cli_only` can include virtual tables such as FTS5,
+   but that output targets the SQLite CLI and cannot be imported into D1. Treat
+   it only as an offline inspection/archive artifact, not as a portable D1
+   recovery copy. See Cloudflare's [D1 export documentation](https://developers.cloudflare.com/workers/wrangler/commands/#d1-export)
+   and [12 November 2026 export announcement](https://developers.cloudflare.com/changelog/product/d1/).
+
+#### Required staging restore drill
+
+Run this only after staging is approved and provisioned. Use synthetic data in
+separate staging core and exams D1 databases and a separate Pages project; do
+not point the drill at production resources or live data.
+
+1. Record a recovery point for each database independently: UTC timestamp and
+   `wrangler d1 time-travel info <database> --timestamp=<timestamp>` output /
+   bookmark. Record each database's applied migration version.
+2. **Time Travel rehearsal:** on the isolated staging databases, capture the
+   current bookmarks, run `wrangler d1 time-travel restore <database>
+   --bookmark=<recorded-bookmark>` for core and exams separately, then verify
+   both restored states. Because this overwrites in place, use only the staging
+   targets and rehearse the recovery-point selection before running it.
+3. **Portable logical rehearsal:** create empty isolated staging D1 targets,
+   apply the committed core and exams migrations, load their respective
+   authoritative-table exports, and rebuild `content_fts` after the core load
+   using the SQL above.
+4. For both paths, verify cross-database consistency (completed deletion intents
+   have no attempts, pending intents remain resumable, exam assignments
+   reference existing users and exams), representative `content_fts` searches,
+   and restored exam attempts including an `in_progress` attempt with its
+   answers and deadline.
+   Save command output, row counts, search results, migration versions, and
+   elapsed restore times with the drill record.
+
+The drill passes only when both databases are usable together, representative
+searches return expected results, and attempts retain their state. A successful
+single-database restore alone is not sufficient evidence of Osler recovery.
 
 ---
 
@@ -1200,11 +1277,13 @@ sudo systemctl start osler
 curl -I https://your-domain.com    # verify
 ```
 
-If you also need to roll back the database (rare; only for broken migrations), restore from the pre-deploy D1 backup:
-
-```bash
-npx wrangler d1 execute osler-cloud --remote --file=backup-YYYY-MM-DD.sql
-```
+Database recovery is separate from application rollback. Do not feed a
+`sqlite3_cli_only` dump to `wrangler d1 execute`; it is not importable into D1.
+For point-in-time recovery, use the documented Time Travel procedure above on
+the intended database, understanding that it overwrites that database. For an
+isolated or portable restore, use the logical backup procedure and rebuild
+derived indexes after loading authoritative data. Always restore and validate
+core and exams as a pair before resuming service.
 
 ### Docker / Kubernetes
 
