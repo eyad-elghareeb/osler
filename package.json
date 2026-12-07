@@ -111,7 +111,7 @@
     "katex": "^0.18.4",
     "lucide-react": "^1.39.0",
     "lz-string": "^1.5.0",
-    "mermaid": "^11.17.2",
+    "mermaid": "12.4.1",
     "next": "16.4.5",
     "next-themes": "^0.4.6",
     "paho-mqtt": "^1.1.0",
