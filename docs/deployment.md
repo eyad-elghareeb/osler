@@ -201,9 +201,8 @@ Use the account's narrowly scoped Cloudflare API token for D1 operations (and
 Worker permissions only when separately required). Do not use a global API key
 or a token with DNS, route, or account-settings permissions. Before every
 remote command, print the account name and exact D1/Worker target, then stop for
-the owner's explicit confirmation. `wrangler d1 info` is read-only and acts on
-remote D1 without a `--remote` flag; still show its target and obtain the same
-confirmation before running it.
+the owner's explicit confirmation. Bookmark capture is read-only and acts on
+remote D1; show its target and obtain the same confirmation before running it.
 
 0. Verify the required Worker encryption secret before planning deployment.
    Print the account and exact Worker target and get the owner's confirmation,
@@ -217,12 +216,14 @@ confirmation before running it.
 1. Record a UTC capture time, then run each read-only command separately:
 
    ```bash
-   npx wrangler d1 info osler-cloud --json
-   npx wrangler d1 info osler-exams --json
+   npx wrangler d1 time-travel info osler-cloud --json
+   npx wrangler d1 time-travel info osler-exams --json
    ```
 
-   Copy each current bookmark, the command output, and its UTC start/end time
-   into the release record below. Run the two commands back-to-back before any
+   Copy the `bookmark` property from each JSON response, the full command
+   output, and its UTC start/end time into the release record below. `wrangler
+   d1 info` reports database metadata, not a Time Travel bookmark. Run the two
+   commands back-to-back before any
    migration. Record each command's own UTC start time. If a strictly aligned
    cross-database snapshot is required, briefly pause application writes while
    capturing both; D1 does not provide a cross-database atomic bookmark.
@@ -278,7 +279,8 @@ output, and elapsed times in the same release record.
 Choose only the pre-migration bookmarks recorded in the release record above.
 Print and confirm the Cloudflare account and exact target before each restore.
 Time Travel restore acts on the remote database even though the command has no
-`--remote` flag. Restore both databases to their respective bookmarks captured
+`--remote` flag. The recorded value is the `bookmark` field returned by
+`wrangler d1 time-travel info <database> --json`. Restore both databases to their respective bookmarks captured
 back-to-back before the migration; restoring one without the other can leave
 users, exam assignments, deletion intents, and attempts inconsistent.
 
