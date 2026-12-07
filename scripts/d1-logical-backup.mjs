@@ -125,15 +125,50 @@ async function querySchema(database, context) {
   const output = await wrangler([
     "d1", "execute", database, context.mode === "remote" ? "--remote" : "--local",
     "--json", "--command",
-    "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name",
+    "SELECT type, name, tbl_name, sql FROM sqlite_master WHERE type IN ('table','index','view','trigger') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type, name",
   ], context, database, `list tables for ${database}`);
-  return topologicalTables(jsonRows(output));
+  const objects = jsonRows(output);
+  const tables = topologicalTables(objects.filter(({ type, name }) =>
+    type === "table" && name !== "d1_migrations" && name !== "content_fts" && !name.startsWith("content_fts_"),
+  ));
+  if (!tables.length) return { tables, objects, rowCounts: {} };
+  const counts = await wrangler([
+    "d1", "execute", database, context.mode === "remote" ? "--remote" : "--local",
+    "--json", "--command",
+    `SELECT ${tables.map((table, index) => `(SELECT COUNT(*) FROM "${table.replaceAll('"', '""')}") AS "count_${index}"`).join(", ")}`,
+  ], context, database, `count authoritative tables for ${database}`);
+  const row = jsonRows(counts)[0] ?? {};
+  const rowCounts = Object.fromEntries(tables.map((table, index) => [table, Number(row[`count_${index}`] ?? 0)]));
+  return { tables, objects, rowCounts };
+}
+
+function requiredNonEmptyTables(migrations) {
+  const directory = path.resolve(migrations);
+  if (directory === path.resolve(coreMigrations)) return ["users"];
+  if (directory === path.resolve(examsMigrations)) return ["exams"];
+  return [];
+}
+
+function observedSchemaHash(objects) {
+  const canonical = objects
+    .map(({ type, name, tbl_name, sql }) => ({ type, name, tbl_name, sql }))
+    .sort((a, b) => `${a.type}:${a.name}`.localeCompare(`${b.type}:${b.name}`));
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
+
+function assertRequiredRows(database, tables, rowCounts, requiredTables) {
+  for (const table of requiredTables) {
+    if (!tables.includes(table)) throw new Error(`${database} is missing required authoritative table ${table}.`);
+    if (rowCounts[table] === 0) throw new Error(`${database}.${table} is empty; refusing a backup that should contain data.`);
+  }
 }
 
 async function backupDatabase({ database, migrations, output, context }) {
   if (!database || !migrations || !output) throw new Error("backup requires --database, --migrations, and --output.");
-  const tables = await querySchema(database, context);
+  const { tables, objects, rowCounts } = await querySchema(database, context);
   if (!tables.length) throw new Error(`${database} has no authoritative tables; refusing an empty backup.`);
+  const requiredTables = requiredNonEmptyTables(migrations);
+  assertRequiredRows(database, tables, rowCounts, requiredTables);
   await mkdir(path.dirname(output), { recursive: true });
   await mkdir(output, { recursive: false });
   const dataFile = `${database}-data.sql`;
@@ -151,6 +186,9 @@ async function backupDatabase({ database, migrations, output, context }) {
     schemaSource: "committed migrations",
     migrations: await migrationHashes(migrations),
     tables,
+    tableRowCounts: rowCounts,
+    observedSchemaSha256: observedSchemaHash(objects),
+    requiredNonEmptyTables: requiredTables,
     dataFile,
     dataSha256,
   };
@@ -201,6 +239,7 @@ async function selfTest() {
     { name: names[1], binding: "EXAMS_SOURCE", migrations: examsMigrations },
     { name: names[2], binding: "DB_RESTORE", migrations: coreMigrations },
     { name: names[3], binding: "EXAMS_RESTORE", migrations: examsMigrations },
+    { name: "osler-core-empty", binding: "DB_EMPTY", migrations: coreMigrations },
   ];
   const config = path.join(cwd, "wrangler.toml");
   const configText = [
@@ -220,7 +259,7 @@ async function selfTest() {
   const backupRoot = path.join(cwd, "backup");
   await mkdir(backupRoot);
   try {
-    for (const { name } of configs.slice(0, 2)) {
+    for (const { name } of configs.slice(0, 2).concat(configs.slice(4))) {
       await wrangler(["d1", "migrations", "apply", name, "--local"], context, name, `apply test migrations to ${name}`);
     }
     await wrangler(["d1", "execute", names[0], "--local", "--command", [
@@ -240,6 +279,18 @@ async function selfTest() {
     const examsBackup = path.join(backupRoot, "exams");
     await backupDatabase({ database: names[0], migrations: coreMigrations, output: coreBackup, context });
     await backupDatabase({ database: names[1], migrations: examsMigrations, output: examsBackup, context });
+    const coreManifest = JSON.parse(await readFile(path.join(coreBackup, "manifest.json"), "utf8"));
+    const examsManifest = JSON.parse(await readFile(path.join(examsBackup, "manifest.json"), "utf8"));
+    if (coreManifest.tableRowCounts.users !== 1 || !/^[a-f0-9]{64}$/.test(coreManifest.observedSchemaSha256)) {
+      throw new Error("Core backup manifest did not record its user row count and observed schema hash.");
+    }
+    if (examsManifest.tableRowCounts.exams !== 1 || examsManifest.tableRowCounts.exam_attempts !== 1 || !/^[a-f0-9]{64}$/.test(examsManifest.observedSchemaSha256)) {
+      throw new Error("Exams backup manifest did not record its exam/attempt row counts and observed schema hash.");
+    }
+    await expectReject(
+      () => backupDatabase({ database: "osler-core-empty", migrations: coreMigrations, output: path.join(backupRoot, "empty"), context }),
+      "osler-core-empty.users is empty",
+    );
     await restoreDatabase({ database: names[2], migrations: coreMigrations, backup: coreBackup, context });
     await restoreDatabase({ database: names[3], migrations: examsMigrations, backup: examsBackup, context });
 
@@ -261,9 +312,40 @@ async function selfTest() {
   }
 }
 
+async function expectReject(run, expectedMessage) {
+  try {
+    await run();
+  } catch (error) {
+    if (error.message.includes(expectedMessage)) return;
+    throw error;
+  }
+  throw new Error(`Expected backup to fail with: ${expectedMessage}`);
+}
+
+function manifestSelfTest() {
+  const schema = [
+    { type: "table", name: "users", tbl_name: "users", sql: "CREATE TABLE users(id TEXT)" },
+    { type: "index", name: "users_email", tbl_name: "users", sql: "CREATE INDEX users_email ON users(email)" },
+  ];
+  const hash = observedSchemaHash(schema);
+  if (!/^[a-f0-9]{64}$/.test(hash) || observedSchemaHash([...schema].reverse()) !== hash) {
+    throw new Error("Observed schema hash is not a deterministic SHA-256.");
+  }
+  assertRequiredRows("core", ["users"], { users: 1 }, ["users"]);
+  let rejectedEmpty = false;
+  try {
+    assertRequiredRows("core", ["users"], { users: 0 }, ["users"]);
+  } catch (error) {
+    rejectedEmpty = error.message.includes("users is empty");
+  }
+  if (!rejectedEmpty) throw new Error("Manifest guard did not reject an empty required table.");
+  console.log("PASS backup manifest checks: per-table counts enforce required rows; observed schema hash is deterministic SHA-256.");
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.action === "self-test") return selfTest();
+  if (args.action === "manifest-self-test") return manifestSelfTest();
   const context = { mode: args.mode ?? "local", account_name: args.account_name, cwd: workerRoot };
   if (!(["local", "remote"].includes(context.mode))) throw new Error("Select --local or --remote.");
   if (args.action === "backup") {

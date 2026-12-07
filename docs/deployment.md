@@ -240,7 +240,9 @@ remote D1; show its target and obtain the same confirmation before running it.
    timestamp label with a unique UTC value such as `20261207T193000Z`.
    Confirm that each `manifest.json` exists, all listed table files have
    matching SHA-256 checksums, and the manifest migration hashes match the
-   current committed migration chain. Keep the artifacts outside the database
+   current committed migration chain. Review its `tableRowCounts` and
+   `observedSchemaSha256`; the backup refuses to continue if core `users` or
+   exams `exams` has zero rows. Keep the artifacts outside the database
    account. Do not proceed if an export or verification fails.
 3. In the lowest-traffic window, after printing the account and exact target and
    receiving the owner's confirmation for each command, apply migrations
