@@ -60,7 +60,7 @@ import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, type ExamRouteCtx } from "./exams";
 import { ensureExamSchema, examDb } from "./exams";
-import { accountDeletionCompletionAuditDetail, accountDeletionIntentAuditDetail, completeAccountDeletion, type AccountDeletionExamCheckpoint, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
+import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionIntentAuditDetail, completeAccountDeletion, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
@@ -2386,57 +2386,37 @@ async function beginAccountDeletion(env: Env, user: UserRow, actorId: string, mo
   return intent;
 }
 
-async function accountDeletionExamCheckpoint(env: Env, intent: AccountDeletionIntent): Promise<AccountDeletionExamCheckpoint | null> {
-  const checkpointId = `${intent.id}:exam-cleanup`;
-  const readCheckpoint = async () => {
-    const row = await env.DB.prepare("SELECT detail FROM admin_audit WHERE id = ?").bind(checkpointId).first<{ detail: string }>();
-    if (!row?.detail) return null;
-    let detail: AccountDeletionExamCheckpoint;
-    try {
-      detail = JSON.parse(row.detail) as AccountDeletionExamCheckpoint;
-    } catch {
-      throw new Error(`Invalid exam cleanup audit checkpoint for deletion ${intent.id}`);
-    }
-    if (typeof detail.examStepRan !== "boolean" || !Number.isInteger(detail.examAttemptsRemoved) || detail.examAttemptsRemoved < 0) {
-      throw new Error(`Invalid exam cleanup audit checkpoint for deletion ${intent.id}`);
-    }
-    return { examStepRan: detail.examStepRan, examAttemptsRemoved: detail.examAttemptsRemoved };
-  };
-  const existing = await readCheckpoint();
-  if (existing || intent.state !== "pending") return existing;
-
-  const examStepRan = Boolean(env.EXAMS_DB);
-  const count = examStepRan
-    ? await examDb(env).prepare("SELECT COUNT(*) AS count FROM exam_attempts WHERE user_id = ?").bind(intent.user_id).first<{ count: number }>()
-    : null;
-  const checkpoint: AccountDeletionExamCheckpoint = {
-    examStepRan,
-    examAttemptsRemoved: Number(count?.count ?? 0),
-  };
-  const audit = await makeAuditEntry(env, intent.actor_id, "account_deletion_exam_cleanup", intent.user_id, {
-    deletionIntentId: intent.id,
-    ...checkpoint,
-  });
-  audit.id = checkpointId;
-  await env.DB.batch([
-    env.DB.prepare(`INSERT OR IGNORE INTO admin_audit
-      (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?
-      WHERE EXISTS (SELECT 1 FROM account_deletion_intents WHERE id = ? AND state = 'pending')`)
-      .bind(audit.id, audit.actorId, audit.action, audit.targetId, audit.detailJson, audit.prevHash, audit.rowHash, audit.createdAt, intent.id),
-  ]);
-  return await readCheckpoint() ?? checkpoint;
+async function accountRowExists(env: Env, userId: string): Promise<boolean> {
+  const row = await env.DB.prepare("SELECT 1 AS present FROM users WHERE id = ?").bind(userId).first<{ present: number }>();
+  return Boolean(row?.present);
 }
 
 async function completePersistedAccountDeletion(env: Env, intent: AccountDeletionIntent): Promise<void> {
-  const examCheckpoint = await accountDeletionExamCheckpoint(env, intent);
+  try {
+    await completePersistedAccountDeletionSteps(env, intent);
+  } catch (error) {
+    // Everything left once the users row is gone is retryable bookkeeping the
+    // reconciler will pick up. The account the caller asked to delete is
+    // already deleted, so that must not surface as a 500.
+    if (await accountRowExists(env, intent.user_id)) throw error;
+    console.error("account deletion bookkeeping failed after the account was deleted", { intentId: intent.id, error: String(error) });
+  }
+}
+
+async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDeletionIntent): Promise<void> {
   await completeAccountDeletion(intent, {
     ...(env.EXAMS_DB ? { deleteExamAttempts: async ({ user_id }: AccountDeletionIntent) => {
-      const result = await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(user_id).run();
-      return examCheckpoint?.examAttemptsRemoved ?? Number(result.meta?.changes ?? 0);
+      // Count before deleting: the count is what the intent records as
+      // exam_attempts_removed, and a retry that finds nothing left must not
+      // overwrite a recorded number with 0.
+      const count = await examDb(env).prepare("SELECT COUNT(*) AS count FROM exam_attempts WHERE user_id = ?").bind(user_id).first<{ count: number }>();
+      await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(user_id).run();
+      return Number(count?.count ?? 0);
     } } : {}),
-    markAttemptsDeleted: async ({ id }) => {
-      await env.DB.prepare("UPDATE account_deletion_intents SET state = 'attempts_deleted' WHERE id = ? AND state = 'pending'").bind(id).run();
+    markAttemptsDeleted: async ({ id }, checkpoint) => {
+      await env.DB.prepare(ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL)
+        .bind(checkpoint.examStepRan ? 1 : 0, checkpoint.examAttemptsRemoved, id)
+        .run();
     },
     deleteAccountAndMark: async (deletion) => {
       const userId = deletion.user_id;
@@ -2475,27 +2455,24 @@ async function completePersistedAccountDeletion(env: Env, intent: AccountDeletio
         syncDb(env, sync_shard).prepare("DELETE FROM sync_document_snapshots WHERE user_id = ?").bind(user_id),
       ]);
     },
-    markDone: async (deletion, outcome: AccountDeletionOutcome) => {
-      const audit = await makeAuditEntry(env, deletion.actor_id,
-        deletion.mode === "admin" ? "delete_user_completed" : "self_delete_account_completed",
-        deletion.user_id,
-        accountDeletionCompletionAuditDetail(deletion, outcome),
-      );
+    markDone: async (deletion, outcome) => {
+      // The actor's users row is already gone on a self-deletion, so the
+      // outcome goes on the intent row (no foreign key, survives the delete)
+      // in the same batch as the terminal state, never into admin_audit,
+      // where actor_id's ON DELETE CASCADE would fail the insert and wedge
+      // every retry (migration 0023).
+      const columns = accountDeletionCompletionColumns(outcome, now());
       await env.DB.batch([
-        env.DB.prepare(`INSERT INTO admin_audit
-          (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at)
-          SELECT ?, ?, ?, ?, ?, ?, ?, ?
-          WHERE EXISTS (SELECT 1 FROM account_deletion_intents WHERE id = ? AND state = 'account_deleted')`)
-          .bind(audit.id, audit.actorId, audit.action, audit.targetId, audit.detailJson, audit.prevHash, audit.rowHash, audit.createdAt, deletion.id),
-        env.DB.prepare("UPDATE account_deletion_intents SET state = 'done', username = '[deleted]', email = NULL WHERE id = ? AND state = 'account_deleted'").bind(deletion.id),
+        env.DB.prepare(ACCOUNT_DELETION_DONE_SQL)
+          .bind(columns.completed_at, columns.outcome, columns.exam_step_ran, columns.exam_attempts_removed, deletion.id),
       ]);
     },
-  }, examCheckpoint);
+  });
 }
 
 async function reconcileAccountDeletions(env: Env): Promise<void> {
   if (env.EXAMS_DB) await ensureExamSchema(env);
-  const pending = await env.DB.prepare("SELECT * FROM account_deletion_intents WHERE state != 'done' ORDER BY requested_at LIMIT 25").all<AccountDeletionIntent>();
+  const pending = await env.DB.prepare(PENDING_ACCOUNT_DELETION_SQL).all<AccountDeletionIntent>();
   for (const intent of pending.results ?? []) {
     try {
       await completePersistedAccountDeletion(env, intent);

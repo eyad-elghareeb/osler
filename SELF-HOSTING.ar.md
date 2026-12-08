@@ -123,6 +123,7 @@ npx wrangler secret put JWT_SECRET        # مطلوب — openssl rand -base64 
 
 ```bash
 npm run db:migrate
+npm run db:migrate:exams
 npm run deploy
 ```
 

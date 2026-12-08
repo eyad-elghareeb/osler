@@ -163,7 +163,7 @@ export function AnalyticsWebVitalsPanel({ data, loading }: AnalyticsWebVitalsPan
                       <span className="text-2xs text-muted-foreground tabular-nums">
                         {t("admin.analytics.webVitals.samples", { n: route.count.toLocaleString() })}
                       </span>
-                      <span className="w-14 shrink-0 text-right font-mono text-xs tabular-nums">
+                      <span className="w-14 shrink-0 text-end font-mono text-xs tabular-nums">
                         {formatValue("CLS", route.p75)}
                       </span>
                       <span className={cn(

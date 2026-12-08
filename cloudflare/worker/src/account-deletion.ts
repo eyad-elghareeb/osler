@@ -10,11 +10,20 @@ export interface AccountDeletionIntent {
   username: string;
   email: string | null;
   sync_shard: number;
+  /** Epoch ms when the intent reached `done` (migration 0023). */
+  completed_at?: number | null;
+  /** Terminal outcome written with `done` (migration 0023). */
+  outcome?: string | null;
+  /** 1 = exam cleanup ran, 0 = skipped because EXAMS_DB is unbound,
+   *  null = resumed past the exam step with no recorded checkpoint. */
+  exam_step_ran?: number | null;
+  /** Rows the exam cleanup removed; null alongside a null exam_step_ran. */
+  exam_attempts_removed?: number | null;
 }
 
 export interface AccountDeletionSteps {
   deleteExamAttempts?(intent: AccountDeletionIntent): Promise<number>;
-  markAttemptsDeleted(intent: AccountDeletionIntent): Promise<void>;
+  markAttemptsDeleted(intent: AccountDeletionIntent, checkpoint: AccountDeletionExamCheckpoint): Promise<void>;
   deleteAccountAndMark(intent: AccountDeletionIntent): Promise<void>;
   deleteSyncData(intent: AccountDeletionIntent): Promise<void>;
   markDone(intent: AccountDeletionIntent, outcome: AccountDeletionOutcome): Promise<void>;
@@ -31,6 +40,31 @@ export interface AccountDeletionExamCheckpoint {
   examStepRan: boolean;
   examAttemptsRemoved: number;
 }
+
+/**
+ * The only query the reconciler runs. Kept here so the SQLite proof test drives
+ * the same statement the Worker does.
+ */
+export const PENDING_ACCOUNT_DELETION_SQL =
+  "SELECT * FROM account_deletion_intents WHERE state != 'done' ORDER BY requested_at LIMIT 25";
+
+/**
+ * Advances the intent and stores the exam checkpoint in one statement. The
+ * checkpoint has to land with the state change: if the exam rows are deleted and
+ * the state update is lost, a retry would re-count zero attempts and report a
+ * wrong examAttemptsRemoved.
+ */
+export const ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL =
+  "UPDATE account_deletion_intents SET state = 'attempts_deleted', exam_step_ran = ?, exam_attempts_removed = ? WHERE id = ? AND state = 'pending'";
+
+/**
+ * Terminal update: state, scrub, and the four outcome columns in one statement.
+ * No admin_audit row is written here: the actor's users row is already gone on
+ * a self-deletion, so an audit insert keyed on that actor would fail the
+ * ON DELETE CASCADE foreign key and wedge the intent (migration 0023).
+ */
+export const ACCOUNT_DELETION_DONE_SQL =
+  "UPDATE account_deletion_intents SET state = 'done', username = '[deleted]', email = NULL, completed_at = ?, outcome = ?, exam_step_ran = ?, exam_attempts_removed = ? WHERE id = ? AND state = 'account_deleted'";
 
 export function accountDeletionIntentAuditDetail(input: {
   intentId: string;
@@ -50,20 +84,29 @@ export function accountDeletionIntentAuditDetail(input: {
   };
 }
 
-export function accountDeletionCompletionAuditDetail(
-  intent: AccountDeletionIntent,
+/**
+ * Values written to the intent row when the deletion reaches its terminal state.
+ * They replace the admin_audit completion row that could not survive the delete.
+ */
+export function accountDeletionCompletionColumns(
   outcome: AccountDeletionOutcome,
-): Record<string, unknown> {
+  completedAt: number,
+): { completed_at: number; outcome: string; exam_step_ran: number | null; exam_attempts_removed: number | null } {
   return {
-    deletionIntentId: intent.id,
-    mode: intent.mode,
-    finalState: outcome.finalState,
-    examStepRan: outcome.examStepRan,
-    examAttemptsRemoved: outcome.examAttemptsRemoved,
-    stepsCompleted: outcome.stepsCompleted,
-    username: intent.username,
-    ...(intent.mode === "admin" ? { contentReassignedTo: intent.actor_id } : {}),
+    completed_at: completedAt,
+    outcome: outcome.finalState,
+    exam_step_ran: outcome.examStepRan === null ? null : outcome.examStepRan ? 1 : 0,
+    exam_attempts_removed: outcome.examAttemptsRemoved,
   };
+}
+
+/** Reads the exam checkpoint back off the intent row (migration 0023). */
+export function accountDeletionExamCheckpointFromIntent(
+  intent: AccountDeletionIntent,
+): AccountDeletionExamCheckpoint | null {
+  if (intent.exam_step_ran === null || intent.exam_step_ran === undefined) return null;
+  if (intent.exam_attempts_removed === null || intent.exam_attempts_removed === undefined) return null;
+  return { examStepRan: Boolean(intent.exam_step_ran), examAttemptsRemoved: Number(intent.exam_attempts_removed) };
 }
 
 /** Each operation is idempotent so a retry can repeat it after a crash. */
@@ -72,17 +115,18 @@ export async function completeAccountDeletion(
   steps: AccountDeletionSteps,
   priorExamCheckpoint?: AccountDeletionExamCheckpoint | null,
 ): Promise<AccountDeletionOutcome> {
+  const checkpoint = priorExamCheckpoint ?? accountDeletionExamCheckpointFromIntent(intent);
   const stepsCompleted = intent.state === "pending"
     ? []
     : [
-        priorExamCheckpoint
-          ? priorExamCheckpoint.examStepRan ? "deleteExamAttempts" : "skipExamAttemptsUnbound"
+        checkpoint
+          ? checkpoint.examStepRan ? "deleteExamAttempts" : "skipExamAttemptsUnbound"
           : "examAttemptOutcomeUnavailable",
         "markAttemptsDeleted",
         ...(intent.state === "account_deleted" ? ["deleteAccountAndMark"] : []),
       ];
-  let examStepRan = intent.state === "pending" ? false : priorExamCheckpoint?.examStepRan ?? null;
-  let examAttemptsRemoved = intent.state === "pending" ? 0 : priorExamCheckpoint?.examAttemptsRemoved ?? null;
+  let examStepRan = intent.state === "pending" ? false : checkpoint?.examStepRan ?? null;
+  let examAttemptsRemoved = intent.state === "pending" ? 0 : checkpoint?.examAttemptsRemoved ?? null;
   if (intent.state === "pending") {
     if (steps.deleteExamAttempts) {
       examAttemptsRemoved = await steps.deleteExamAttempts(intent);
@@ -91,7 +135,7 @@ export async function completeAccountDeletion(
     } else {
       stepsCompleted.push("skipExamAttemptsUnbound");
     }
-    await steps.markAttemptsDeleted(intent);
+    await steps.markAttemptsDeleted(intent, { examStepRan: Boolean(examStepRan), examAttemptsRemoved: examAttemptsRemoved ?? 0 });
     stepsCompleted.push("markAttemptsDeleted");
   }
   if (intent.state === "pending" || intent.state === "attempts_deleted") {

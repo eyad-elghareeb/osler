@@ -172,7 +172,7 @@ export function ChartTooltip({
             {entry.name && (
               <span className="text-muted-foreground truncate">{entry.name}</span>
             )}
-            <span className="ml-auto font-medium text-popover-foreground tabular-nums">
+            <span className="ms-auto font-medium text-popover-foreground tabular-nums">
               {valueFormatter ? valueFormatter(entry.value, entry.name) : entry.value}
             </span>
           </div>

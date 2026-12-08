@@ -528,7 +528,7 @@ export function AppShell({ children }: AppShellProps) {
             (split below), reserving the caption-controls column exactly
             once. On the header it would stack with the row's padding and
             push the tools a whole cluster-width from the buttons. */}
-        <div className="osler-titlebar-safe-x h-full w-full pl-3 sm:pl-4 pr-3 sm:pr-4 flex items-center gap-2 sm:gap-3">
+        <div className="osler-titlebar-safe-x h-full w-full ps-3 sm:ps-4 pe-3 sm:pe-4 flex items-center gap-2 sm:gap-3">
           {/* Left section: logo + desktop nav */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button

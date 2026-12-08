@@ -935,7 +935,8 @@
 [data-osler-hl-id] {
   cursor: pointer;
   border-radius: 3px;
-  padding: 0 1px;
+  padding-block: 0;
+  padding-inline: 1px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
   transition: filter 0.15s, box-shadow 0.15s;
@@ -963,7 +964,8 @@
   line-height: 1.65;
 }
 .osler-prose p {
-  margin: 0.65rem 0;
+  margin-block: 0.65rem;
+  margin-inline: 0;
 }
 /* Paragraph spacing is for spacing BETWEEN paragraphs. A stem, an option or an
    explanation is usually ONE paragraph inside a container that already has its
@@ -980,7 +982,8 @@
   color: var(--foreground);
   font-family: var(--font-playfair), var(--font-newsreader), Georgia, serif;
   font-weight: 700;
-  margin: 1rem 0 0.5rem;
+  margin-block: 1rem 0.5rem;
+  margin-inline: 0;
   text-wrap: balance;
 }
 .osler-prose h1 { font-size: 1.3rem; }
@@ -988,16 +991,19 @@
 .osler-prose h3 { font-size: 1.05rem; }
 .osler-prose ul {
   list-style: disc;
-  padding-left: 1.5rem;
-  margin: 0.5rem 0;
+  padding-inline-start: 1.5rem;
+  margin-block: 0.5rem;
+  margin-inline: 0;
 }
 .osler-prose ol {
   list-style: decimal;
-  padding-left: 1.5rem;
-  margin: 0.5rem 0;
+  padding-inline-start: 1.5rem;
+  margin-block: 0.5rem;
+  margin-inline: 0;
 }
 .osler-prose li {
-  margin: 0.25rem 0;
+  margin-block: 0.25rem;
+  margin-inline: 0;
 }
 .osler-prose strong {
   color: var(--foreground);
@@ -1016,21 +1022,24 @@
 .osler-prose code {
   font-family: var(--font-geist-mono), ui-monospace, monospace;
   background: var(--muted);
-  padding: 0.1rem 0.35rem;
+  padding-block: 0.1rem;
+  padding-inline: 0.35rem;
   border-radius: 4px;
   font-size: 0.85em;
 }
 .osler-prose blockquote {
-  border-left: 3px solid var(--primary);
-  padding-left: 1rem;
-  margin: 0.75rem 0;
+  border-inline-start: 3px solid var(--primary);
+  padding-inline-start: 1rem;
+  margin-block: 0.75rem;
+  margin-inline: 0;
   color: var(--muted-foreground);
   font-style: italic;
 }
 .osler-prose table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.75rem 0;
+  margin-block: 0.75rem;
+  margin-inline: 0;
   font-size: 0.9rem;
 }
 /* A data table inside a question can be wider than a phone. Letting cells wrap
@@ -1038,15 +1047,16 @@
    scrolls off the screen is worse than a cramped one. */
 .osler-prose th, .osler-prose td {
   border: 1px solid var(--border);
-  padding: 0.4rem 0.6rem;
-  text-align: left;
+  padding-block: 0.4rem;
+  padding-inline: 0.6rem;
+  text-align: start;
   overflow-wrap: anywhere;
 }
 /* Markdown column alignment arrives as the presentational `align` attribute,
    which a bare `text-align: left` above would otherwise win over. */
-.osler-prose th[align="right"], .osler-prose td[align="right"] { text-align: right; }
+.osler-prose th[align="right"], .osler-prose td[align="right"] { text-align: end; }
 .osler-prose th[align="center"], .osler-prose td[align="center"] { text-align: center; }
-.osler-prose th[align="left"], .osler-prose td[align="left"] { text-align: left; }
+.osler-prose th[align="left"], .osler-prose td[align="left"] { text-align: start; }
 .osler-prose th {
   background: var(--muted);
   font-weight: 600;
@@ -1056,7 +1066,8 @@
   max-width: 100%;
   height: auto;
   border-radius: 6px;
-  margin: 0.5rem 0;
+  margin-block: 0.5rem;
+  margin-inline: 0;
   cursor: zoom-in;
   transition: opacity 0.15s;
 }
@@ -1073,7 +1084,8 @@
 .cloze-blank {
   display: inline-block;
   min-width: 2.5rem;
-  padding: 0 0.35rem;
+  padding-block: 0;
+  padding-inline: 0.35rem;
   border-radius: 5px;
   color: var(--primary);
   font-weight: 700;
@@ -1081,7 +1093,8 @@
   border-bottom: 2px solid var(--primary);
 }
 .cloze-answer {
-  padding: 0.05rem 0.3rem;
+  padding-block: 0.05rem;
+  padding-inline: 0.3rem;
   border-radius: 5px;
   color: var(--primary);
   font-weight: 700;
@@ -1100,7 +1113,8 @@
  */
 .osler-inline-image {
   display: block;
-  margin: 0.5rem auto;
+  margin-block: 0.5rem;
+  margin-inline: auto;
   max-width: 100%;
   text-align: center;
 }
@@ -1122,7 +1136,8 @@
 }
 .osler-inline-image__missing-label {
   display: inline-block;
-  padding: 0.15rem 0.5rem;
+  padding-block: 0.15rem;
+  padding-inline: 0.5rem;
   border-radius: var(--radius-md, 0.375rem);
   border: 1px dashed var(--destructive);
   background: var(--destructive-soft);
@@ -1136,7 +1151,8 @@
  * every render, so styling here only controls presentation — never security. */
 .osler-embed {
   display: block;
-  margin: 1rem 0;
+  margin-block: 1rem;
+  margin-inline: 0;
   width: 100%;
   overflow: hidden;
   border-radius: var(--radius-xl, 0.75rem);
@@ -1156,14 +1172,17 @@
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
-  margin: 1rem 0;
-  padding: 0.75rem 1rem;
+  margin-block: 1rem;
+  margin-inline: 0;
+  padding-block: 0.75rem;
+  padding-inline: 1rem;
   border-radius: var(--radius-xl, 0.75rem);
   border: 1px dashed var(--border-strong, var(--border));
   background: var(--muted);
 }
 .osler-widget__badge {
-  padding: 0.1rem 0.5rem;
+  padding-block: 0.1rem;
+  padding-inline: 0.5rem;
   border-radius: var(--radius-md, 0.375rem);
   background: var(--primary-soft);
   color: var(--primary);
@@ -1193,61 +1212,67 @@
 
 /* ── AI chat markdown (AI assistant + OSCE replies, via AiMarkdown) ──────── */
 .ai-chat-msg { unicode-bidi: plaintext; }
-.ai-chat-msg p { margin: 0.15rem 0; }
+.ai-chat-msg p { margin-block: 0.15rem; margin-inline: 0; }
 .ai-chat-msg p:first-child { margin-top: 0; }
 .ai-chat-msg p:last-child { margin-bottom: 0; }
 .ai-chat-msg h1, .ai-chat-msg h2, .ai-chat-msg h3, .ai-chat-msg h4 {
-  font-weight: 600; line-height: 1.35; margin: 0.5rem 0 0.25rem;
+  font-weight: 600; line-height: 1.35; margin-block: 0.5rem 0.25rem; margin-inline: 0;
 }
 .ai-chat-msg h1 { font-size: 1.05rem; }
 .ai-chat-msg h2 { font-size: 1rem; }
 .ai-chat-msg h3, .ai-chat-msg h4 { font-size: 0.925rem; }
 .ai-chat-msg > :first-child { margin-top: 0; }
 .ai-chat-msg > :last-child { margin-bottom: 0; }
-.ai-chat-msg ul, .ai-chat-msg ol { margin: 0.2rem 0; padding-inline-start: 1.2rem; }
+.ai-chat-msg ul, .ai-chat-msg ol { margin-block: 0.2rem; margin-inline: 0; padding-inline-start: 1.2rem; }
 .ai-chat-msg li { margin-bottom: 0.1rem; }
 .ai-chat-msg li > p { margin: 0; }
 .ai-chat-msg strong { font-weight: 600; }
 .ai-chat-msg code {
   font-family: var(--font-jetbrains-mono), var(--font-geist-mono), ui-monospace, monospace;
   background: color-mix(in oklch, var(--muted) 60%, transparent);
-  padding: 0.08rem 0.3rem;
+  padding-block: 0.08rem;
+  padding-inline: 0.3rem;
   border-radius: 4px;
   font-size: 0.8em;
 }
 .ai-chat-msg pre {
   background: color-mix(in oklch, var(--muted) 50%, transparent);
-  padding: 0.5rem 0.7rem;
+  padding-block: 0.5rem;
+  padding-inline: 0.7rem;
   border-radius: 8px;
-  overflow-x: auto;
-  margin: 0.3rem 0;
+  overflow-inline: auto;
+  margin-block: 0.3rem;
+  margin-inline: 0;
   font-size: 0.8rem;
 }
 .ai-chat-msg pre code { background: none; padding: 0; }
 .ai-chat-msg blockquote {
   border-inline-start: 3px solid var(--primary);
   padding-inline-start: 0.6rem;
-  margin: 0.25rem 0;
+  margin-block: 0.25rem;
+  margin-inline: 0;
   opacity: 0.85;
 }
 .ai-chat-msg table {
   border-collapse: collapse;
   width: 100%;
-  margin: 0.4rem 0;
+  margin-block: 0.4rem;
+  margin-inline: 0;
   font-size: 0.8rem;
   display: block;
-  overflow-x: auto;
+  overflow-inline: auto;
 }
 .ai-chat-msg th, .ai-chat-msg td {
   border: 1px solid var(--border);
-  padding: 0.25rem 0.5rem;
+  padding-block: 0.25rem;
+  padding-inline: 0.5rem;
   text-align: start;
 }
 .ai-chat-msg th {
   background: color-mix(in oklch, var(--muted) 60%, transparent);
   font-weight: 600;
 }
-.ai-chat-msg hr { border: none; border-top: 1px solid var(--border); margin: 0.5rem 0; }
+.ai-chat-msg hr { border: none; border-top: 1px solid var(--border); margin-block: 0.5rem; margin-inline: 0; }
 .ai-chat-msg img { max-width: 100%; border-radius: 8px; }
 .ai-chat-msg a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; }
 /* Pulsing ▍ while a reply is being written — injected after the last
@@ -1328,10 +1353,9 @@
  */
 .safe-pt      { padding-top:    var(--osler-top-inset, 0px); }
 .safe-pb      { padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--osler-keyboard-height, 0px)); }
-.safe-pl      { padding-left:   env(safe-area-inset-left,   0px); }
-.safe-pr      { padding-right:  env(safe-area-inset-right,  0px); }
-.safe-px      { padding-left:   env(safe-area-inset-left,   0px);
-                padding-right:  env(safe-area-inset-right,  0px); }
+.safe-pl      { padding-inline-start:   env(safe-area-inset-left,   0px); }
+.safe-pr      { padding-inline-end:  env(safe-area-inset-right,  0px); }
+.safe-px      { padding-inline:   env(safe-area-inset-left,   0px) env(safe-area-inset-right,  0px); }
 .safe-py      { padding-top:    var(--osler-top-inset, 0px);
                 padding-bottom: env(safe-area-inset-bottom, 0px); }
 .safe-mt      { margin-top:     var(--osler-top-inset, 0px); }
@@ -1343,8 +1367,7 @@
 .safe-screen  {
   padding-top:    var(--osler-top-inset, 0px);
   padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--osler-keyboard-height, 0px));
-  padding-left:   env(safe-area-inset-left,   0px);
-  padding-right:  env(safe-area-inset-right,  0px);
+  padding-inline:   env(safe-area-inset-left,   0px) env(safe-area-inset-right,  0px);
 }
 
 /* ── Window Controls Overlay ─────────────────────────────────────────────
@@ -1376,10 +1399,10 @@
   --osler-keyboard-height: 0px;
   /* Visual-viewport mirror (ios-keyboard-viewport). Defaults keep every
      consumer safe before the layout effect first runs. */
-  --vv-height: 100vh;
+  --vv-height: 100vb;
   --vv-top: 0px;
   --vv-bottom: 0px;
-  --vv-layout-height: 100vh;
+  --vv-layout-height: 100vb;
   --keyboard-open: 0;
 }
 html[data-wco="on"] { --osler-top-inset: 0px; }
@@ -1391,14 +1414,14 @@ html[data-wco="on"] { --osler-top-inset: 0px; }
  * (both envs are unset outside WCO, and the calc then cancels to 0 —
  * bars keep their own padding). */
 html[data-wco="on"] .osler-titlebar-safe-x {
-  padding-right: var(--osler-controls-w, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))) !important;
+  padding-inline-end: var(--osler-controls-w, calc(100vi - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vi))) !important;
 }
 /* Left-reservation ONLY for platforms that mirror the controls (the
  * subscriber sets data-wco-left exactly when the exclusion is nonzero):
  * an unconditional left padding here would zero the bars' own left
  * padding everywhere else (titlebar-area-x is 0 on right-side builds). */
 html[data-wco-left="on"] .osler-titlebar-safe-x {
-  padding-left: var(--osler-controls-left) !important;
+  padding-inline-start: var(--osler-controls-left) !important;
 }
 /* A right-docked sheet's close button sits in the window's top-right
  * corner — exactly where the native caption controls float — so under the
@@ -1407,7 +1430,7 @@ html[data-wco-left="on"] .osler-titlebar-safe-x {
  * their button where it is: their top-right is mid-window, not under the
  * controls. */
 html[data-wco="on"] [data-slot="sheet-content"][data-side="right"] .osler-sheet-close {
-  margin-right: var(--osler-controls-w, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+  margin-inline-end: var(--osler-controls-w, calc(100vi - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vi)));
 }
 /* Drag surface: the whole bar grabs the window; interactive controls
  * opt back out. -webkit- prefix for the long-standing Chromium support.
@@ -1464,7 +1487,7 @@ html[data-wco="on"] .osler-wco-bar :is(
 .osler-ios-pwa-blur-fix {
   position: fixed;
   top: 0;
-  left: 0;
+  inset-inline-start: 0;
   width: 100%;
   height: var(--osler-top-inset, 12px);
   background: var(--osler-strip-bg, var(--background));
@@ -1637,7 +1660,7 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * (content scrolls right to the edge). The ::after spacer is real content
  * so it always participates in the scroll area. */
 .osler-tabbar-pad {
-  scroll-padding-bottom: calc(3rem + min(max(env(safe-area-inset-bottom, 0px), 0.5rem), 2.5rem));
+  scroll-padding-block-end: calc(3rem + min(max(env(safe-area-inset-bottom, 0px), 0.5rem), 2.5rem));
 }
 .osler-tabbar-pad::after {
   content: "";
@@ -1657,7 +1680,8 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   gap: 2px;
   flex: 1;
   min-height: 48px;
-  padding: 4px 8px;
+  padding-block: 4px;
+  padding-inline: 8px;
   color: var(--muted-foreground);
   font-size: 0.75rem;
   font-weight: 500;
@@ -1685,7 +1709,8 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   top: calc(0.5rem + var(--osler-top-inset, 0px));
   inset-inline-start: 0.75rem;
   z-index: 100;
-  padding: 0.5rem 0.875rem;
+  padding-block: 0.5rem;
+  padding-inline: 0.875rem;
   border-radius: var(--radius-md, 0.625rem);
   background: var(--card);
   color: var(--foreground);
@@ -1721,8 +1746,8 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
 .osler-tabbar-indicator {
   position: absolute;
   top: 0;
-  left: 50%;
-  margin-left: -14px;
+  inset-inline-start: 50%;
+  margin-inline-start: -14px;
   width: 28px;
   height: 2px;
   border-radius: 0 0 2px 2px;
@@ -1749,7 +1774,7 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * native reload gesture firing during scroll-bounce.
  */
 .osler-scroll-x {
-  overflow-x: auto;
+  overflow-inline: auto;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
 }
@@ -2251,7 +2276,8 @@ html[data-vt="off"] .osler-view-enter {
 /* ── Quiz / Bank question option rows ───────────────────────────────────── */
 .osler-option {
   display: flex; gap: 0.75rem;
-  padding: 0.85rem 1rem;
+  padding-block: 0.85rem;
+  padding-inline: 1rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--card);
@@ -2307,9 +2333,10 @@ html[data-vt="off"] .osler-view-enter {
 .osler-explanation {
   background: color-mix(in oklch, var(--primary) 6%, var(--card));
   border: 1px solid color-mix(in oklch, var(--primary) 25%, var(--border));
-  border-left: 4px solid var(--primary);
+  border-inline-start: 4px solid var(--primary);
   border-radius: var(--radius-md);
-  padding: 1rem 1.15rem;
+  padding-block: 1rem;
+  padding-inline: 1.15rem;
   color: var(--foreground);
   font-size: 0.92rem; line-height: 1.65;
 }
@@ -2323,7 +2350,8 @@ html[data-vt="off"] .osler-view-enter {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 1.25rem 1.5rem;
+  padding-block: 1.25rem;
+  padding-inline: 1.5rem;
   display: flex; gap: 1rem; align-items: flex-start;
 }
 .osler-osce-patient-avatar {
@@ -2363,7 +2391,8 @@ html[data-vt="off"] .osler-view-enter {
   position: fixed; inset: 0; z-index: 100;
   background: rgba(0, 0, 0, 0.85);
   display: flex; align-items: center; justify-content: center;
-  padding: max(1rem, var(--osler-top-inset, 0px)) 1rem max(1rem, env(safe-area-inset-bottom, 0px));
+  padding-block: max(1rem, var(--osler-top-inset, 0px)) max(1rem, env(safe-area-inset-bottom, 0px));
+  padding-inline: 1rem;
   overflow: hidden;
   overscroll-behavior: contain;
   touch-action: none;
@@ -2377,7 +2406,7 @@ html[data-vt="off"] .osler-view-enter {
   width: 100%;
   box-shadow: var(--shadow-e4);
   max-height: calc(100dvh - 2rem);
-  overflow-y: auto;
+  overflow-block: auto;
   overscroll-behavior: contain;
 }
 .osler-camera-video {
@@ -2403,7 +2432,8 @@ html[data-vt="off"] .osler-view-enter {
   display: block;
   max-width: 100%;
   max-height: 60vh;
-  margin: 0 auto;
+  margin-block: 0;
+  margin-inline: auto;
 }
 .osler-crop-overlay {
   position: absolute;
@@ -2437,16 +2467,17 @@ html[data-vt="off"] .osler-view-enter {
   position: absolute;
   inset: -12px;
 }
-.osler-crop-handle--nw { top: -14px; left: -14px; cursor: nw-resize; }
-.osler-crop-handle--ne { top: -14px; right: -14px; cursor: ne-resize; }
-.osler-crop-handle--sw { bottom: -14px; left: -14px; cursor: sw-resize; }
-.osler-crop-handle--se { bottom: -14px; right: -14px; cursor: se-resize; }
+.osler-crop-handle--nw { top: -14px; inset-inline-start: -14px; cursor: nw-resize; }
+.osler-crop-handle--ne { top: -14px; inset-inline-end: -14px; cursor: ne-resize; }
+.osler-crop-handle--sw { bottom: -14px; inset-inline-start: -14px; cursor: sw-resize; }
+.osler-crop-handle--se { bottom: -14px; inset-inline-end: -14px; cursor: se-resize; }
 .osler-photo-preview {
   max-height: 220px;
   border-radius: 8px;
   max-width: 100%;
   display: block;
-  margin: 0 auto;
+  margin-block: 0;
+  margin-inline: auto;
   object-fit: contain;
   background: var(--muted);
 }
@@ -2455,7 +2486,8 @@ html[data-vt="off"] .osler-view-enter {
   max-height: 300px;
   border-radius: 8px;
   display: block;
-  margin: 0 auto;
+  margin-block: 0;
+  margin-inline: auto;
   border: 1px solid var(--border);
 }
 
@@ -2574,7 +2606,7 @@ html[data-vt="off"] .osler-view-enter {
   border-radius: var(--radius-xl);
   border: 1px solid var(--border);
   background: var(--card);
-  text-align: left;
+  text-align: start;
   width: 100%;
   cursor: pointer;
   transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
@@ -2610,9 +2642,11 @@ html[data-vt="off"] .osler-view-enter {
 
 .library-article {
   flex: 1;
-  padding: 1.25rem clamp(1rem, 3vw, 2rem) 2rem;
+  padding-block: 1.25rem 2rem;
+  padding-inline: clamp(1rem, 3vi, 2rem);
   max-width: 1040px;
-  margin: 0 auto;
+  margin-block: 0;
+  margin-inline: auto;
   color: var(--foreground);
   font-family: var(--font-newsreader), Georgia, serif;
   font-size: 0.95rem;
@@ -2622,7 +2656,8 @@ html[data-vt="off"] .osler-view-enter {
   max-width: 100%;
   height: auto;
   border-radius: 6px;
-  margin: 0.75rem 0;
+  margin-block: 0.75rem;
+  margin-inline: 0;
   cursor: zoom-in;
   transition: opacity 0.15s;
 }
@@ -2633,7 +2668,8 @@ html[data-vt="off"] .osler-view-enter {
   font-family: var(--font-playfair), var(--font-newsreader), Georgia, serif;
   font-size: 1.85rem;
   font-weight: 700;
-  margin: 0 0 0.5rem 0;
+  margin-block: 0 0.5rem;
+  margin-inline: 0;
   letter-spacing: -0.01em;
   text-wrap: balance;
 }
@@ -2641,7 +2677,8 @@ html[data-vt="off"] .osler-view-enter {
   font-family: var(--font-playfair), var(--font-newsreader), Georgia, serif;
   font-size: 1.35rem;
   font-weight: 700;
-  margin: 1.75rem 0 0.75rem;
+  margin-block: 1.75rem 0.75rem;
+  margin-inline: 0;
   padding-bottom: 0.35rem;
   border-bottom: 1px solid var(--border);
   text-wrap: balance;
@@ -2650,18 +2687,20 @@ html[data-vt="off"] .osler-view-enter {
   font-family: var(--font-playfair), var(--font-newsreader), Georgia, serif;
   font-size: 1.1rem;
   font-weight: 700;
-  margin: 1.4rem 0 0.5rem;
+  margin-block: 1.4rem 0.5rem;
+  margin-inline: 0;
   color: var(--primary);
   text-wrap: balance;
 }
-.library-article p { margin: 0.65rem 0; }
+.library-article p { margin-block: 0.65rem; margin-inline: 0; }
 .library-article ul, .library-article ol {
-  padding-left: 1.5rem;
-  margin: 0.5rem 0;
+  padding-inline-start: 1.5rem;
+  margin-block: 0.5rem;
+  margin-inline: 0;
 }
 .library-article ul { list-style: disc; }
 .library-article ol { list-style: decimal; }
-.library-article li { margin: 0.25rem 0; }
+.library-article li { margin-block: 0.25rem; margin-inline: 0; }
 .library-article strong { color: var(--foreground); font-weight: 600; }
 .library-article em { color: var(--primary); font-style: italic; }
 .library-article a {
@@ -2672,27 +2711,31 @@ html[data-vt="off"] .osler-view-enter {
 .library-article code {
   font-family: var(--font-geist-mono), ui-monospace, monospace;
   background: var(--muted);
-  padding: 0.1rem 0.35rem;
+  padding-block: 0.1rem;
+  padding-inline: 0.35rem;
   border-radius: 4px;
   font-size: 0.85em;
 }
 .library-article blockquote {
-  border-left: 3px solid var(--primary);
-  padding-left: 1rem;
-  margin: 0.75rem 0;
+  border-inline-start: 3px solid var(--primary);
+  padding-inline-start: 1rem;
+  margin-block: 0.75rem;
+  margin-inline: 0;
   color: var(--muted-foreground);
   font-style: italic;
 }
 .library-article table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.75rem 0;
+  margin-block: 0.75rem;
+  margin-inline: 0;
   font-size: 0.9rem;
 }
 .library-article th, .library-article td {
   border: 1px solid var(--border);
-  padding: 0.4rem 0.6rem;
-  text-align: left;
+  padding-block: 0.4rem;
+  padding-inline: 0.6rem;
+  text-align: start;
 }
 .library-article th {
   background: var(--muted);
@@ -2700,20 +2743,24 @@ html[data-vt="off"] .osler-view-enter {
 }
 .library-article .callout {
   background: color-mix(in oklch, var(--primary) 8%, transparent);
-  border-left: 4px solid var(--primary);
-  padding: 0.75rem 1rem;
+  border-inline-start: 4px solid var(--primary);
+  padding-block: 0.75rem;
+  padding-inline: 1rem;
   border-radius: 6px;
-  margin: 1rem 0;
+  margin-block: 1rem;
+  margin-inline: 0;
 }
 /* A `.warning` blockquote in an article. Reads --warning like every other
  * warning surface; the literal amber it used to carry was 2.9:1 on a white
  * card, so the callout read as a decorative stripe rather than a caution. */
 .library-article .warning {
   background: var(--warning-soft);
-  border-left: 4px solid var(--warning);
-  padding: 0.75rem 1rem;
+  border-inline-start: 4px solid var(--warning);
+  padding-block: 0.75rem;
+  padding-inline: 1rem;
   border-radius: 6px;
-  margin: 1rem 0;
+  margin-block: 1rem;
+  margin-inline: 0;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -2743,12 +2790,8 @@ html.osler-ar kbd {
 .osler-content-ar {
   font-family: var(--font-cairo), var(--font-geist-sans), system-ui, sans-serif;
   direction: rtl;
+  /* stylelint-disable-next-line liberty/use-logical-spec, logical-css/require-logical-keywords -- direction-scoped rule: physical right is the intended side */
   text-align: right;
-}
-.osler-content-ar .callout,
-.osler-content-ar .warning {
-  border-left: none;
-  border-right: 4px solid currentColor;
 }
 
 /* Content bodies marked lang="ar" (via dirForContent + the lang attribute on
@@ -2760,27 +2803,18 @@ html.osler-ar kbd {
 :lang(ar).library-article {
   font-family: var(--font-cairo), var(--font-geist-sans), system-ui, sans-serif;
 }
-:lang(ar) .callout,
-:lang(ar) .warning {
-  border-left: none;
-  border-right: 4px solid currentColor;
-}
 
 /* When UI is RTL, mirror common asymmetric patterns.
    We rely on Tailwind logical properties (ms-, me-, ps-, pe-, start-, end-)
    in component code wherever possible. This block catches stragglers. */
 html[dir="rtl"] .library-article {
+  /* stylelint-disable-next-line liberty/use-logical-spec, logical-css/require-logical-keywords -- direction-scoped rule: physical right is the intended side */
   text-align: right;
-}
-html[dir="rtl"] .library-article .callout,
-html[dir="rtl"] .library-article .warning {
-  border-left: none;
-  border-right: 4px solid currentColor;
 }
 html[dir="rtl"] .library-article pre,
 html[dir="rtl"] .library-article code {
   direction: ltr;
-  text-align: left;
+  text-align: start;
   unicode-bidi: embed;
 }
 
@@ -2788,7 +2822,7 @@ html[dir="rtl"] .library-article code {
    lab values, code snippets, numbers). */
 html[dir="rtl"] .osler-content-en {
   direction: ltr;
-  text-align: left;
+  text-align: start;
 }
 
 /* Numbers in Arabic UI should still render as Western Arabic numerals
@@ -2804,9 +2838,11 @@ html[dir="rtl"] .rtl-flip-x {
   transform: scaleX(-1);
 }
 
-/* Search input — keep caret on the correct side */
+/* Search input — keep the placeholder on the side the text starts from.
+   `start`, not `right`: the scope is the document direction, and an LTR field
+   (a URL, an e-mail) inside an Arabic UI should still align left. */
 html[dir="rtl"] input::placeholder {
-  text-align: right;
+  text-align: start;
 }
 
 /* Tooltip & popover arrows flip naturally with `dir` since floating-ui
@@ -2835,7 +2871,8 @@ html.osler-ar body,
 
 .osler-mermaid {
   position: relative;
-  margin: 1.5rem 0;
+  margin-block: 1.5rem;
+  margin-inline: 0;
   border-radius: 12px;
   border: 1px solid oklch(from var(--border) l c h / 0.6);
   background: oklch(from var(--card) l c h / 0.6);
@@ -2862,14 +2899,16 @@ html.osler-ar body,
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  padding: 0.375rem 0.75rem;
+  padding-block: 0.375rem;
+  padding-inline: 0.75rem;
   border-top: 1px solid oklch(from var(--border) l c h / 0.4);
   background: oklch(from var(--muted) l c h / 0.4);
   gap: 0.5rem;
 }
 
 .osler-mermaid-error {
-  padding: 1rem 1.5rem;
+  padding-block: 1rem;
+  padding-inline: 1.5rem;
   color: var(--destructive);
   font-size: 0.8rem;
   font-family: var(--font-mono, monospace);
@@ -2977,7 +3016,8 @@ html.osler-ar body,
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0 0.75rem;
+  padding-block: 0;
+  padding-inline: 0.75rem;
   height: 2.5rem;
   background: oklch(from var(--muted) l c h / 0.5);
   border-bottom: 1px solid oklch(from var(--border) l c h / 0.5);
@@ -3022,7 +3062,8 @@ html.osler-ar body,
     position: static !important;
     width: 100% !important;
     max-width: 760px !important;
-    margin: 0 auto !important;
+    margin-block: 0 !important;
+    margin-inline: auto !important;
     padding: 0 !important;
     font-size: 11pt !important;
     line-height: 1.6 !important;
@@ -3039,7 +3080,8 @@ html.osler-ar body,
   .osler-print-title-block h1 {
     font-size: 22pt !important;
     font-weight: 700 !important;
-    margin: 0 0 0.25rem !important;
+    margin-block: 0 0.25rem !important;
+    margin-inline: 0 !important;
     color: #1a1a1a !important;
   }
 
@@ -3066,18 +3108,21 @@ html.osler-ar body,
   .library-article th,
   .library-article td {
     border: 1px solid #ccc !important;
-    padding: 4pt 6pt !important;
+    padding-block: 4pt !important;
+    padding-inline: 6pt !important;
     font-size: 9pt !important;
     color: #1a1a1a !important;
   }
   .library-article th { background: #f0f0f0 !important; }
 
   .library-article blockquote {
-    border-left: 3px solid #555 !important;
+    border-inline-start: 3px solid #555 !important;
     background: #f8f8f8 !important;
     color: #333 !important;
-    margin: 0.75rem 0 !important;
-    padding: 0.5rem 1rem !important;
+    margin-block: 0.75rem !important;
+    margin-inline: 0 !important;
+    padding-block: 0.5rem !important;
+    padding-inline: 1rem !important;
     page-break-inside: avoid;
   }
 
@@ -3085,7 +3130,8 @@ html.osler-ar body,
     background: #f4f4f4 !important;
     color: #1a1a1a !important;
     border: 1px solid #ddd !important;
-    padding: 1px 4px !important;
+    padding-block: 1px !important;
+    padding-inline: 4px !important;
     font-size: 9pt !important;
   }
 
@@ -3159,7 +3205,8 @@ html.osler-ar body,
 /* Admin tree row — file-tree look like the tauri-admin content view */
 .admin-tree-row {
   display: flex; align-items: center; gap: 0.5rem;
-  padding: 0.375rem 0.5rem; border-radius: var(--radius-sm, 6px);
+  padding-block: 0.375rem;
+  padding-inline: 0.5rem; border-radius: var(--radius-sm, 6px);
   cursor: pointer; user-select: none;
   color: var(--foreground); transition: background 0.1s ease;
   font-size: 0.8125rem;
@@ -3235,7 +3282,8 @@ html.osler-ar body,
   font-style: italic;
   text-align: center;
   color: var(--foreground);
-  margin: 2rem auto;
+  margin-block: 2rem;
+  margin-inline: auto;
   max-width: 80%;
   position: relative;
 }
@@ -3259,7 +3307,8 @@ html.osler-ar body,
   font-size: 0.825em;
   background: color-mix(in oklch, var(--muted) 80%, transparent);
   border: 1px solid color-mix(in oklch, var(--border) 60%, transparent);
-  padding: 0.1rem 0.35rem;
+  padding-block: 0.1rem;
+  padding-inline: 0.35rem;
   border-radius: 4px;
 }
 
@@ -3304,7 +3353,8 @@ html.osler-ar body,
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  margin: 2rem 0 1.5rem;
+  margin-block: 2rem 1.5rem;
+  margin-inline: 0;
 }
 .osler-section-divider::before,
 .osler-section-divider::after {
@@ -3320,7 +3370,8 @@ html.osler-ar body,
   letter-spacing: 0.08em;
   color: var(--muted-foreground);
   white-space: nowrap;
-  padding: 0 0.25rem;
+  padding-block: 0;
+  padding-inline: 0.25rem;
 }
 
 /* --- Gradient text — reserved for brand moments, one per viewport --- */
@@ -3343,8 +3394,9 @@ html.osler-ar body,
 /* A table inside a question stem, an option or an explanation can be wider
    than a phone. Scroll it rather than letting it overflow the page. */
 .osler-table-scroll {
-  overflow-x: auto;
-  margin: 0.75rem 0;
+  overflow-inline: auto;
+  margin-block: 0.75rem;
+  margin-inline: 0;
   -webkit-overflow-scrolling: touch;
 }
 .osler-table-scroll .osler-table {
@@ -3353,7 +3405,8 @@ html.osler-ar body,
 .osler-table th {
   font-weight: 600;
   text-align: start;
-  padding: 0.625rem 0.875rem;
+  padding-block: 0.625rem;
+  padding-inline: 0.875rem;
   border-bottom: 1px solid var(--border);
   color: var(--muted-foreground);
   font-size: 0.75rem;
@@ -3361,7 +3414,8 @@ html.osler-ar body,
   letter-spacing: 0.05em;
 }
 .osler-table td {
-  padding: 0.625rem 0.875rem;
+  padding-block: 0.625rem;
+  padding-inline: 0.875rem;
   border-bottom: 1px solid color-mix(in oklch, var(--border) 50%, transparent);
   color: var(--foreground);
 }
@@ -3518,7 +3572,7 @@ html.osler-ar body,
    * answers, admin forms) `height: 100%` resolves to auto, so the editor
    * just grows with its content. */
   height: 100%;
-  overflow-y: auto;
+  overflow-block: auto;
 }
 
 /* ProseMirror content surface — Crepe's reset.css sets
@@ -3527,16 +3581,18 @@ html.osler-ar body,
  * `.milkdown .ProseMirror` selector has the same specificity as ours
  * but loads later in the cascade.
  *
- * LEFT PADDING NOTE: the Crepe block-edit handle (the +/drag button
- * that appears on hover) is positioned absolutely to the left of the
- * text by floating-UI. With our minimized 18px handle (37px total
- * width for the two-button group), it sits ~83px to the left of the
- * text. We give the ProseMirror 3rem (48px) left padding + the editor
- * wrapper has its own padding, so the handle lands inside the card. */
+ * INLINE-START PADDING NOTE: the Crepe block-edit handle (the +/drag
+ * button that appears on hover) is positioned by floating-UI on the
+ * text's starting side. With our minimized 18px handle (37px total
+ * width for the two-button group), it sits ~83px out from the text. We
+ * give the ProseMirror 3rem (48px) inline-start padding + the editor
+ * wrapper has its own padding, so the handle lands inside the card; in
+ * RTL the same 3rem lands on the right, which is where the handle goes. */
 .osler-milkdown-editor .milkdown .ProseMirror {
   outline: none !important;
   min-height: 160px;
-  padding: 0.75rem 1rem 0.75rem 3rem !important;
+  padding-block: 0.75rem !important;
+  padding-inline: 3rem 1rem !important;
   color: var(--crepe-color-on-background);
   font-family: var(--crepe-font-default);
   font-size: var(--crepe-base-font-size);
@@ -3574,7 +3630,8 @@ html.osler-ar body,
   font-weight: 600;
   color: var(--crepe-color-on-background);
   line-height: 1.3;
-  margin: 0.85rem 0 0.35rem;
+  margin-block: 0.85rem 0.35rem;
+  margin-inline: 0;
   padding: 0 !important;
 }
 .osler-milkdown-editor .milkdown .ProseMirror h1 {
@@ -3603,7 +3660,8 @@ html.osler-ar body,
 }
 
 .osler-milkdown-editor .milkdown .ProseMirror p {
-  margin: 0.4rem 0;
+  margin-block: 0.4rem;
+  margin-inline: 0;
   padding: 0 !important;
   font-size: 1em;
   line-height: 1.65;
@@ -3611,16 +3669,20 @@ html.osler-ar body,
 .osler-milkdown-editor .milkdown .ProseMirror ul,
 .osler-milkdown-editor .milkdown .ProseMirror ol {
   padding-inline-start: 1.5rem !important;
-  margin: 0.4rem 0;
+  margin-block: 0.4rem;
+  margin-inline: 0;
 }
 .osler-milkdown-editor .milkdown .ProseMirror li {
-  margin: 0.15rem 0;
+  margin-block: 0.15rem;
+  margin-inline: 0;
 }
 .osler-milkdown-editor .milkdown .ProseMirror blockquote {
   border-inline-start: 3px solid var(--crepe-color-primary);
   border-radius: 0 0.25rem 0.25rem 0;
-  padding: 0.25rem 0.75rem !important;
-  margin: 0.5rem 0;
+  padding-block: 0.25rem !important;
+  padding-inline: 0.75rem !important;
+  margin-block: 0.5rem;
+  margin-inline: 0;
   color: var(--crepe-color-on-surface-variant);
   background: color-mix(in oklch, var(--crepe-color-primary) 6%, transparent);
 }
@@ -3631,7 +3693,8 @@ html.osler-ar body,
   font-family: var(--crepe-font-code);
   background: var(--crepe-color-surface);
   color: var(--crepe-color-inline-code);
-  padding: 0.1rem 0.35rem !important;
+  padding-block: 0.1rem !important;
+  padding-inline: 0.35rem !important;
   border-radius: 0.25rem;
   font-size: 0.875em;
   line-height: 1.4;
@@ -3641,9 +3704,11 @@ html.osler-ar body,
   background: var(--crepe-color-surface) !important;
   border: 1px solid var(--border);
   border-radius: 0.5rem;
-  padding: 0.75rem 1rem !important;
-  margin: 0.5rem 0;
-  overflow-x: auto;
+  padding-block: 0.75rem !important;
+  padding-inline: 1rem !important;
+  margin-block: 0.5rem;
+  margin-inline: 0;
+  overflow-inline: auto;
 }
 .osler-milkdown-editor .milkdown .ProseMirror pre code {
   background: transparent !important;
@@ -3660,7 +3725,8 @@ html.osler-ar body,
   max-width: 100%;
   height: auto;
   border-radius: 0.5rem;
-  margin: 0.5rem 0;
+  margin-block: 0.5rem;
+  margin-inline: 0;
 }
 .osler-milkdown-editor .milkdown .ProseMirror hr {
   border: none;
@@ -3668,17 +3734,20 @@ html.osler-ar body,
   border-top: 1px solid var(--crepe-color-inline-area);
   height: 1px !important;
   padding: 0 !important;
-  margin: 1rem 0;
+  margin-block: 1rem;
+  margin-inline: 0;
 }
 .osler-milkdown-editor .milkdown .ProseMirror table {
   border-collapse: collapse;
   width: 100%;
-  margin: 0.5rem 0;
+  margin-block: 0.5rem;
+  margin-inline: 0;
 }
 .osler-milkdown-editor .milkdown .ProseMirror th,
 .osler-milkdown-editor .milkdown .ProseMirror td {
   border: 1px solid var(--crepe-color-inline-area);
-  padding: 0.35rem 0.6rem;
+  padding-block: 0.35rem;
+  padding-inline: 0.6rem;
   text-align: start;
 }
 .osler-milkdown-editor .milkdown .ProseMirror th {
@@ -3741,7 +3810,8 @@ html.osler-ar body,
   background: var(--border);
   width: 1px;
   height: 18px;
-  margin: 6px 4px;
+  margin-block: 6px;
+  margin-inline: 4px;
 }
 
 /* ── 6. Slash command menu (the / command palette) ──────────────────── */
@@ -3763,7 +3833,8 @@ html.osler-ar body,
 /* Tab strip at the top (Text / List / Advanced) */
 .osler-milkdown-editor .milkdown .milkdown-slash-menu .tab-group {
   border-bottom: 1px solid var(--border) !important;
-  padding: 6px 6px 0 !important;
+  padding-block: 6px 0 !important;
+  padding-inline: 6px !important;
 }
 .osler-milkdown-editor .milkdown .milkdown-slash-menu .tab-group ul {
   padding: 0 !important;
@@ -3772,7 +3843,8 @@ html.osler-ar body,
   flex-wrap: nowrap;
 }
 .osler-milkdown-editor .milkdown .milkdown-slash-menu .tab-group ul li {
-  padding: 6px 10px !important;
+  padding-block: 6px !important;
+  padding-inline: 10px !important;
   font-size: 0.8rem !important;
   font-weight: 600;
   line-height: 1.2;
@@ -3792,14 +3864,15 @@ html.osler-ar body,
 .osler-milkdown-editor .milkdown .milkdown-slash-menu .menu-groups {
   padding: 4px !important;
   max-height: 320px;
-  overflow-y: auto;
+  overflow-block: auto;
   overscroll-behavior: contain;
 }
 .osler-milkdown-editor .milkdown .milkdown-slash-menu .menu-groups .menu-group h6 {
   font-size: 0.7rem !important;
   font-weight: 700;
   line-height: 1.2;
-  padding: 8px 8px 4px !important;
+  padding-block: 8px 4px !important;
+  padding-inline: 8px !important;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--muted-foreground);
@@ -3841,7 +3914,8 @@ html.osler-ar body,
 }
 .osler-milkdown-editor .milkdown .milkdown-slash-menu .menu-groups .menu-group + .menu-group::before {
   background: var(--border) !important;
-  margin: 4px 8px !important;
+  margin-block: 4px !important;
+  margin-inline: 8px !important;
   height: 1px !important;
 }
 
@@ -3891,8 +3965,10 @@ html.osler-ar body,
   background: var(--muted) !important;
   border: 1px solid var(--border) !important;
   border-radius: var(--radius-md) !important;
-  padding: 8px 12px 12px !important;
-  margin: 0.5rem 0;
+  padding-block: 8px 12px !important;
+  padding-inline: 12px !important;
+  margin-block: 0.5rem;
+  margin-inline: 0;
 }
 .osler-milkdown-editor .milkdown .milkdown-code-block .language-picker {
   padding-top: 4px !important;
@@ -3938,7 +4014,8 @@ html.osler-ar body,
 .osler-milkdown-editor .milkdown .milkdown-link-preview > .link-preview {
   background: var(--card) !important;
   border-radius: var(--radius-md) !important;
-  padding: 4px 10px !important;
+  padding-block: 4px !important;
+  padding-inline: 10px !important;
   height: auto !important;
 }
 .osler-milkdown-editor .milkdown .milkdown-link-preview > .link-preview > .link-icon > svg,
@@ -3953,7 +4030,8 @@ html.osler-ar body,
   border: 1px solid var(--border) !important;
   border-radius: var(--radius-sm) !important;
   color: var(--foreground) !important;
-  padding: 4px 8px !important;
+  padding-block: 4px !important;
+  padding-inline: 8px !important;
   font-size: 0.85rem;
 }
 
@@ -3961,7 +4039,8 @@ html.osler-ar body,
 .osler-milkdown-editor .milkdown .milkdown-top-bar {
   background: var(--muted) !important;
   border-bottom: 1px solid var(--border) !important;
-  padding: 0 8px !important;
+  padding-block: 0 !important;
+  padding-inline: 8px !important;
   min-height: 40px !important;
   /* The bar paints its own full-width muted background — round its top to
      match the editor wrapper's outer radius (rounded-xl = 0.75rem, inset
@@ -3999,7 +4078,8 @@ html.osler-ar body,
   fill: var(--primary);
 }
 .osler-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-button {
-  padding: 4px 8px !important;
+  padding-block: 4px !important;
+  padding-inline: 8px !important;
   border-radius: 4px;
   cursor: pointer;
 }
@@ -4022,11 +4102,12 @@ html.osler-ar body,
   /* The callout selector lists ~12 types — cap the dropdown and scroll
      inside it instead of overflowing the viewport. */
   max-height: 340px;
-  overflow-y: auto;
+  overflow-block: auto;
   overscroll-behavior: contain;
 }
 .osler-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-option {
-  padding: 6px 10px !important;
+  padding-block: 6px !important;
+  padding-inline: 10px !important;
   border-radius: 4px;
   font-size: 0.8rem !important;
   color: var(--foreground) !important;
@@ -4042,7 +4123,8 @@ html.osler-ar body,
   background: var(--border) !important;
   width: 1px;
   height: 20px;
-  margin: 8px 4px !important;
+  margin-block: 8px !important;
+  margin-inline: 4px !important;
 }
 
 /* ── 11. Caret + selection ──────────────────────────────────────────── */
@@ -4072,7 +4154,8 @@ html.osler-ar body,
 
 /* ── 13. Image block (when an image is selected) ────────────────────── */
 .osler-milkdown-editor .milkdown .milkdown-image-block {
-  margin: 0.5rem 0;
+  margin-block: 0.5rem;
+  margin-inline: 0;
   border-radius: var(--radius-md);
   overflow: hidden;
 }
@@ -4084,7 +4167,8 @@ html.osler-ar body,
 .osler-milkdown-editor .milkdown .milkdown-image-block .image-caption {
   font-size: 0.8rem;
   color: var(--muted-foreground);
-  padding: 4px 8px;
+  padding-block: 4px;
+  padding-inline: 8px;
   text-align: center;
 }
 /* Image edit confirm button — Crepe uses a hardcoded rgba(29,25,43,0.08)
@@ -4125,7 +4209,8 @@ html.osler-ar body,
 .osler-milkdown-editor .milkdown .ProseMirror table {
   border-collapse: collapse;
   width: 100%;
-  margin: 0.5rem 0;
+  margin-block: 0.5rem;
+  margin-inline: 0;
   overflow: hidden;
 }
 .osler-milkdown-editor .milkdown .ProseMirror .milkdown-table th,
@@ -4133,7 +4218,8 @@ html.osler-ar body,
 .osler-milkdown-editor .milkdown .ProseMirror table th,
 .osler-milkdown-editor .milkdown .ProseMirror table td {
   border: 1px solid var(--border) !important;
-  padding: 0.35rem 0.6rem;
+  padding-block: 0.35rem;
+  padding-inline: 0.6rem;
   position: relative;
   vertical-align: top;
 }
@@ -4226,33 +4312,35 @@ html.osler-ar body,
 }
 
 /* ── 17. RTL support ──────────────────────────────────────────────────
- * When the editor is in RTL mode (Arabic UI), flip the block-edit
- * handle to the RIGHT side, swap blockquote border to the right, and
- * ensure list padding starts from the right. The `dir="rtl"` attribute
- * on the wrapper handles text direction automatically; these rules
- * handle the UI chrome that's positioned absolutely. */
-.osler-milkdown-editor--rtl .milkdown .ProseMirror {
-  padding-left: 1rem !important;
-  padding-right: 3rem !important;
-}
+ * The editor wrapper sets `dir` on itself (milkdown-editor.tsx:797), so the
+ * logical base rules above already mirror in Arabic: `padding-inline-start`
+ * on the ProseMirror reserves the handle gutter at the text's starting edge
+ * (right in RTL), `border-inline-start` puts the quote stripe there too, and
+ * the list padding follows the reading direction on its own.
+ *
+ * This block used to re-declare all three "for RTL" and, once the bases were
+ * logical, each re-declaration mirrored a second time:
+ *   - padding-inline 1rem 3rem inverted the base 3rem 1rem, so the text
+ *     started flush against the right edge with the gutter stranded on the
+ *     left, under nothing;
+ *   - border-inline-start:none + border-inline-end:3px moved the stripe to
+ *     the side the quote ends on;
+ *   - padding-inline-start:0 + padding-inline-end:1.5rem moved the list
+ *     marker gutter to the left, outside the text block;
+ *   - the .absolute.end-1\.5 flip re-flipped a utility that is already
+ *     logical.
+ * The block handle is the one thing here floating-ui still positions
+ * physically, so it is the only rule left. */
 .osler-milkdown-editor--rtl .milkdown .milkdown-block-handle {
-  right: 4px;
-  left: auto;
-}
-.osler-milkdown-editor--rtl .milkdown .ProseMirror blockquote {
-  border-inline-start: none;
-  border-inline-end: 3px solid var(--crepe-color-primary);
-  border-radius: 0.25rem 0 0 0.25rem;
-}
-.osler-milkdown-editor--rtl .milkdown .ProseMirror ul,
-.osler-milkdown-editor--rtl .milkdown .ProseMirror ol {
-  padding-inline-start: 0 !important;
-  padding-inline-end: 1.5rem !important;
-}
-/* Image upload button moves to the left in RTL */
-.osler-milkdown-editor--rtl .absolute.end-1\.5 {
-  inset-inline-end: auto;
-  inset-inline-start: 0.375rem;
+  /* inline-start is the text's starting edge — left in LTR, right in RTL —
+     which is the side the handle belongs to. floating-ui writes an inline
+     `left`/`top`, and an inline style beats any stylesheet declaration, so
+     `end: auto` does not remove it: what pins the handle is the non-auto
+     `right` (inline-start in RTL), which wins the over-constrained
+     absolutely-positioned box resolution because the wrapper is
+     direction: rtl. Result in Arabic: 4px from the right edge, inside the
+     3rem inline-start gutter. */
+  inset-inline: 4px auto;
 }
 
 
@@ -4284,8 +4372,10 @@ html.osler-ar body,
 .osler-callout,
 .osler-milkdown-editor .milkdown .ProseMirror blockquote.osler-callout,
 .osler-milkdown-article .milkdown .ProseMirror blockquote.osler-callout {
-  margin: 1rem 0;
-  padding: 0.75rem 1rem !important;
+  margin-block: 1rem;
+  margin-inline: 0;
+  padding-block: 0.75rem !important;
+  padding-inline: 1rem !important;
   border: 1px solid color-mix(in oklch, var(--callout-accent) 22%, transparent);
   border-inline-start: 3px solid var(--callout-accent);
   border-radius: 0.5rem;
@@ -4312,7 +4402,8 @@ html.osler-ar body,
 .osler-milkdown-editor .milkdown .ProseMirror blockquote.osler-callout .osler-callout-title,
 .osler-milkdown-article .milkdown .ProseMirror blockquote.osler-callout .osler-callout-title {
   display: block;
-  margin: 0 0 0.3rem 0 !important;
+  margin-block: 0 0.3rem !important;
+  margin-inline: 0 !important;
   font-weight: 600;
   font-size: 0.9em;
   letter-spacing: 0.02em;
@@ -4553,38 +4644,45 @@ html.osler-ar body,
    scale the whole document, not just body text. */
 .osler-milkdown-article .milkdown .ProseMirror h1 {
   font-size: 1.9em;
-  margin: 0 0 0.6em 0;
+  margin-block: 0 0.6em;
+  margin-inline: 0;
   letter-spacing: -0.01em;
 }
 .osler-milkdown-article .milkdown .ProseMirror h2 {
   font-size: 1.4em;
-  margin: 1.4em 0 0.5em;
+  margin-block: 1.4em 0.5em;
+  margin-inline: 0;
   padding-bottom: 0.3em !important;
   border-bottom: 1px solid var(--border);
 }
 .osler-milkdown-article .milkdown .ProseMirror h3 {
   font-size: 1.15em;
-  margin: 1.4em 0 0.5em;
+  margin-block: 1.4em 0.5em;
+  margin-inline: 0;
   color: var(--primary);
 }
 .osler-milkdown-article .milkdown .ProseMirror h4 {
   font-size: 1.05em;
-  margin: 1.2em 0 0.5em;
+  margin-block: 1.2em 0.5em;
+  margin-inline: 0;
 }
 .osler-milkdown-article .milkdown .ProseMirror h5 {
   font-size: 0.975em;
-  margin: 1em 0 0.5em;
+  margin-block: 1em 0.5em;
+  margin-inline: 0;
 }
 .osler-milkdown-article .milkdown .ProseMirror h6 {
   font-size: 0.9em;
-  margin: 1em 0 0.5em;
+  margin-block: 1em 0.5em;
+  margin-inline: 0;
   color: var(--muted-foreground);
 }
 .osler-milkdown-article .milkdown .ProseMirror p {
   font-size: 1em;
   line-height: inherit;
   padding: 0 !important;
-  margin: 0.75em 0;
+  margin-block: 0.75em;
+  margin-inline: 0;
 }
 /* The HTML article pipeline styles `.library-article > p:first-of-type`, but
    Milkdown nests paragraphs inside ProseMirror. Restore the lead treatment
@@ -4604,20 +4702,24 @@ html.osler-ar body,
 
 .osler-milkdown-article .milkdown .ProseMirror ul,
 .osler-milkdown-article .milkdown .ProseMirror ol {
-  margin: 0.6em 0;
+  margin-block: 0.6em;
+  margin-inline: 0;
   padding-inline-start: 1.6em !important;
 }
 .osler-milkdown-article .milkdown .ProseMirror ul { list-style: disc; }
 .osler-milkdown-article .milkdown .ProseMirror ol { list-style: decimal; }
 .osler-milkdown-article .milkdown .ProseMirror li {
-  margin: 0.3em 0;
+  margin-block: 0.3em;
+  margin-inline: 0;
   padding: 0;
 }
 /* Plain blockquotes (callouts get their own .osler-callout styling). */
 .osler-milkdown-article .milkdown .ProseMirror blockquote {
   border-inline-start: 3px solid var(--primary);
-  padding: 0.25rem 0 0.25rem 1rem !important;
-  margin: 0.8em 0;
+  padding-block: 0.25rem !important;
+  padding-inline: 1rem 0 !important;
+  margin-block: 0.8em;
+  margin-inline: 0;
   color: var(--muted-foreground);
   font-style: italic;
   background: transparent;
@@ -4630,7 +4732,8 @@ html.osler-ar body,
   font-family: var(--font-jetbrains-mono), var(--font-geist-mono), ui-monospace, monospace;
   background: var(--muted);
   color: var(--foreground);
-  padding: 0.1rem 0.35rem !important;
+  padding-block: 0.1rem !important;
+  padding-inline: 0.35rem !important;
   border-radius: 4px;
   font-size: 0.85em;
   display: inline;
@@ -4640,9 +4743,11 @@ html.osler-ar body,
   background: var(--muted) !important;
   border: 1px solid var(--border);
   border-radius: 0.5rem;
-  padding: 0.75rem 1rem !important;
-  margin: 0.75rem 0;
-  overflow-x: auto;
+  padding-block: 0.75rem !important;
+  padding-inline: 1rem !important;
+  margin-block: 0.75rem;
+  margin-inline: 0;
+  overflow-inline: auto;
 }
 .osler-milkdown-article .milkdown .ProseMirror pre code {
   background: transparent !important;
@@ -4661,7 +4766,8 @@ html.osler-ar body,
   max-width: 100%;
   height: auto;
   border-radius: 6px;
-  margin: 0.75rem 0;
+  margin-block: 0.75rem;
+  margin-inline: 0;
   cursor: zoom-in;
   transition: opacity 0.15s;
 }
@@ -4674,19 +4780,22 @@ html.osler-ar body,
   border-top: 1px solid var(--border);
   height: 1px !important;
   padding: 0 !important;
-  margin: 1.5rem 0;
+  margin-block: 1.5rem;
+  margin-inline: 0;
 }
 .osler-milkdown-article .milkdown .ProseMirror table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.5em 0 0.75em;
+  margin-block: 0.5em 0.75em;
+  margin-inline: 0;
   /* em — table text scales with the reader's font size / zoom options. */
   font-size: 0.9em;
 }
 .osler-milkdown-article .milkdown .ProseMirror th,
 .osler-milkdown-article .milkdown .ProseMirror td {
   border: 1px solid var(--border) !important;
-  padding: 0.4rem 0.6rem;
+  padding-block: 0.4rem;
+  padding-inline: 0.6rem;
   text-align: start;
   vertical-align: top;
 }
@@ -4744,13 +4853,16 @@ html[dir="rtl"] .osler-milkdown-article .milkdown .ProseMirror :is(h2, h3).osler
 /* ── Compact line-spacing — tighter block rhythm on top of the reduced
    line-height the reader style already applies. */
 .osler-milkdown-article.osler-compact-spacing .milkdown .ProseMirror p {
-  margin: 0.5em 0;
+  margin-block: 0.5em;
+  margin-inline: 0;
 }
 .osler-milkdown-article.osler-compact-spacing .milkdown .ProseMirror li {
-  margin: 0.15em 0;
+  margin-block: 0.15em;
+  margin-inline: 0;
 }
 .osler-milkdown-article.osler-compact-spacing .milkdown .ProseMirror blockquote {
-  margin: 0.6em 0;
+  margin-block: 0.6em;
+  margin-inline: 0;
 }
 
 /* Code blocks (mermaid diagrams etc.) render as themed cards in the
@@ -4759,8 +4871,10 @@ html[dir="rtl"] .osler-milkdown-article .milkdown .ProseMirror :is(h2, h3).osler
   background: var(--muted) !important;
   border: 1px solid var(--border) !important;
   border-radius: var(--radius-md) !important;
-  padding: 8px 12px 12px !important;
-  margin: 0.75rem 0;
+  padding-block: 8px 12px !important;
+  padding-inline: 12px !important;
+  margin-block: 0.75rem;
+  margin-inline: 0;
 }
 .osler-milkdown-article .milkdown .milkdown-code-block .cm-editor {
   background: transparent !important;
@@ -4784,7 +4898,7 @@ html[dir="rtl"] .osler-milkdown-article .milkdown .ProseMirror :is(h2, h3).osler
   max-width: 100%;
   margin-inline: auto;
   border-radius: var(--radius-md);
-  overflow-x: auto;
+  overflow-inline: auto;
   cursor: zoom-in;
   transition: box-shadow 0.15s ease;
 }

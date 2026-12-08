@@ -257,7 +257,7 @@ function ThreadView({ thread, onSent }: { thread: TicketThread; onSent: () => vo
         {thread.tickets.map((ticket) => (
           <React.Fragment key={ticket.id}>
             <div className="flex justify-end">
-              <div className="max-w-[85%] rounded-2xl rounded-br-md bg-primary px-3 py-2 text-sm text-primary-foreground whitespace-pre-wrap break-words">
+              <div className="max-w-[85%] rounded-2xl rounded-ee-md bg-primary px-3 py-2 text-sm text-primary-foreground whitespace-pre-wrap break-words">
                 {ticket.message}
                 <div className="mt-1 text-2xs opacity-80 tabular-nums">
                   {formatTime(ticket.createdAt)}
@@ -267,7 +267,7 @@ function ThreadView({ thread, onSent }: { thread: TicketThread; onSent: () => vo
             </div>
             {ticket.reply && (
               <div className="flex justify-start">
-                <div className="max-w-[85%] rounded-2xl rounded-bl-md border border-border bg-muted/60 px-3 py-2 text-sm whitespace-pre-wrap break-words">
+                <div className="max-w-[85%] rounded-2xl rounded-es-md border border-border bg-muted/60 px-3 py-2 text-sm whitespace-pre-wrap break-words">
                   <div className="mb-0.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
                     {t("support.chat.admin")}
                   </div>

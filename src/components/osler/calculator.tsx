@@ -537,7 +537,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
         </div>
       </div>
       <div className="p-2.5">
-        <div className="bg-muted rounded-lg p-2 mb-2 text-right">
+        <div className="bg-muted rounded-lg p-2 mb-2 text-end">
           <div className="text-2xs text-muted-foreground h-3 tabular-nums truncate">
             {equation || "\u00A0"}
           </div>

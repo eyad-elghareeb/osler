@@ -20,13 +20,15 @@ applied them:
 - Exams database `osler-exams`: `0003_exam_cohort_id.sql`,
   `0004_default_cohort_backfill.sql`.
 
-Both bookmarks were read from the authenticated Cloudflare account
-`Eyad.elghareeb@gmail.com's Account` on 2026-12-07, 4 seconds apart:
+Both bookmarks were read from the authenticated Cloudflare account on
+2026-12-07, 4 seconds apart:
 
 | Database | Captured at (UTC) | Bookmark |
 |---|---|---|
 | `osler-cloud` | 2026-12-07 19:43:58.758 | `00002de2-0000004e-0000513a-fb90d605e8b1712416a4f3c1772a67f4` |
 | `osler-exams` | 2026-12-07 19:44:02.347 | `00001b31-00000000-0000513a-1e0a8a3998b3d32e39a0c3a5ed0803e7` |
+
+If either captured-at date is more than 7 days before the release (30 days on Workers Paid), both bookmarks must be re-read and this table updated.
 
 The release record is filled in [deployment.md](deployment.md). The logical
 backup manifests still need to be taken and verified before production
@@ -47,7 +49,10 @@ migration.
 ## Rollback
 
 Pause writes and restore each database to the bookmark captured for it
-immediately before migration. Print and confirm the account and exact database
+immediately before migration. If either captured-at date is more than 7 days
+before the restore (30 days on Workers Paid), both bookmarks must be re-read and
+the table above updated first: D1 keeps Time Travel points for 7 days on Workers
+Free and 30 on Workers Paid, so an older bookmark is already gone. Print and confirm the account and exact database
 name before each command:
 
 ```bash

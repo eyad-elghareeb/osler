@@ -680,7 +680,7 @@ function EmptyState({ onSuggestion }: { onSuggestion: (s: string) => void }) {
             key={s}
             type="button"
             onClick={() => onSuggestion(s)}
-            className="text-left text-xs px-3 py-2.5 rounded-md border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors"
+            className="text-start text-xs px-3 py-2.5 rounded-md border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors"
           >
             {s}
           </button>

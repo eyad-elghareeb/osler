@@ -2007,7 +2007,7 @@ export function QuizView({
             Tablets use the bottom-sheet navigator like phones (see above):
             the 40px strip buttons are finger-hostile and the sheet gives the
             whole palette to the fingers. */}
-        <div className="hidden lg:flex flex-col w-12 shrink-0 border-r border-border bg-sidebar" data-walkthrough="qbank-nav-strip">
+        <div className="hidden lg:flex flex-col w-12 shrink-0 border-e border-border bg-sidebar" data-walkthrough="qbank-nav-strip">
           <div className="flex-1 overflow-y-auto osler-scroll p-1 space-y-0.5">
             {session.questions.map((_, i) => {
               const isCurrent = i === session.current;

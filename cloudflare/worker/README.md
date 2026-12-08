@@ -106,6 +106,7 @@ Two safety properties worth knowing: the worker **bootstraps shard schemas itsel
 | `npm run db:list` | List applied and pending migrations. |
 | `npm run db:shard` | One-time optional D1 shard setup: create + wire + migrate + copy + verify (see "D1 sharding"). |
 | `npm run db:migrate:shards` | Apply pending migrations to the six sync shards + telemetry (after editing `migrations-sync/` / `migrations-telemetry/`). |
+| `npm run test:account-deletion-sqlite` | Replay a self-deletion against the real migrations in `node:sqlite` with foreign keys enforced, then check the reconciler has nothing left to write (needs Node 22.18+). |
 | `npm run tail` | Tail live logs from the deployed Worker (`wrangler tail`). |
 | `npm run secret:list` | List configured Worker secrets (names only, not values). |
 

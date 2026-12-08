@@ -1309,7 +1309,7 @@ function OsceStudioInner({
           dir={dirForContent(node.lang)}
           lang={node.lang ?? undefined}
         >
-          <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-primary/60 to-primary/20 opacity-0 group-hover:opacity-100 transition-opacity" />
+          <div className="absolute top-0 start-0 end-0 h-0.5 bg-gradient-to-r from-primary/60 to-primary/20 opacity-0 group-hover:opacity-100 transition-opacity" />
           <div className="flex items-start justify-between gap-3 mb-3">
             <div className="size-9 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
               <Stethoscope className="size-4 text-primary" />
@@ -1656,7 +1656,7 @@ function OsceStudioInner({
 
             {/* Header */}
             <div className="relative overflow-hidden bg-card border border-border rounded-xl p-5 md:p-6 mb-5" data-walkthrough="osce-brief">
-              <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-primary/60 to-transparent" />
+              <div className="absolute top-0 start-0 end-0 h-0.5 bg-gradient-to-r from-primary/60 to-transparent" />
               <div className="flex items-start gap-4">
                 <div className="size-12 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
                   <Stethoscope className="size-6 text-primary" />
@@ -2206,7 +2206,7 @@ function OsceStudioInner({
                       <button
                         key={label}
                         onClick={() => insertPrompt(prompt)}
-                        className="w-full text-left px-2 py-1.5 rounded-md text-2xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+                        className="w-full text-start px-2 py-1.5 rounded-md text-2xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
                       >
                         {label}
                       </button>
@@ -2331,7 +2331,7 @@ function OsceStudioInner({
                       <Stethoscope className="size-2.5" />
                       {isDataInterp ? activeCase.examiner?.name || "Examiner" : speakerName}
                     </div>
-                    <div className="bg-card border border-border rounded-2xl rounded-tl-sm px-4 py-3 flex items-center gap-3 shadow-e1">
+                    <div className="bg-card border border-border rounded-2xl rounded-ss-sm px-4 py-3 flex items-center gap-3 shadow-e1">
                       <ThinkingStatus
                         size={64}
                         interval={1800}
@@ -2351,7 +2351,7 @@ function OsceStudioInner({
                   className="self-end flex flex-col gap-1 items-end max-w-[80%]"
                 >
                   <div className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">{t("osce.session.you")}</div>
-                  <div className="px-3.5 py-2.5 rounded-2xl rounded-tr-sm bg-primary/5 border border-primary/10 text-sm text-muted-foreground italic">
+                  <div className="px-3.5 py-2.5 rounded-2xl rounded-se-sm bg-primary/5 border border-primary/10 text-sm text-muted-foreground italic">
                     {interimText}
                   </div>
                 </Motion.div>
@@ -2365,7 +2365,7 @@ function OsceStudioInner({
                     <Stethoscope className="size-2.5" />
                     {isDataInterp ? activeCase.examiner?.name || t("osce.session.examiner") : speakerName}
                   </div>
-                  <div className="px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-card/60 border border-dashed border-border text-sm leading-relaxed text-muted-foreground italic">
+                  <div className="px-3.5 py-2.5 rounded-2xl rounded-ss-sm bg-card/60 border border-dashed border-border text-sm leading-relaxed text-muted-foreground italic">
                     {modelInterim}
                     <span className="osler-stream-caret" />
                   </div>
@@ -2412,7 +2412,7 @@ function OsceStudioInner({
                         className="shrink-0"
                         aria-hidden="true"
                       />
-                      <span className="text-2xs text-muted-foreground flex-1 text-left min-w-0 truncate">
+                      <span className="text-2xs text-muted-foreground flex-1 text-start min-w-0 truncate">
                         {voicePhase === "speaking" ? t("osce.session.voiceOverlay.speaking") :
                          voicePhase === "listening" ? t("osce.session.voiceOverlay.listening") :
                          t("osce.session.voiceOverlay.title")}
@@ -2489,7 +2489,7 @@ function OsceStudioInner({
 
                 {/* Submitting the station moved to the header (see above); this
                     bar keeps only the turn counter and the reset. */}
-                <div className="ml-auto flex items-center gap-1">
+                <div className="ms-auto flex items-center gap-1">
                   <button
                     onClick={() => setResetModalOpen(true)}
                     className="h-7 px-2.5 rounded-md border border-border text-2xs text-muted-foreground hover:border-destructive/40 hover:text-destructive transition-colors flex items-center gap-1"
@@ -2662,7 +2662,7 @@ function OsceStudioInner({
             {/* Score banner */}
             <div className="relative overflow-hidden bg-card border border-border rounded-xl p-5 md:p-6">
               <div
-                className="absolute top-0 left-0 right-0 h-0.5"
+                className="absolute top-0 start-0 end-0 h-0.5"
                 style={{
                   background: `linear-gradient(${rtl ? 270 : 90}deg, ${
                     result.passed ? "var(--success)" :

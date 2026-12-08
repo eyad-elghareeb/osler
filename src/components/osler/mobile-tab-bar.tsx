@@ -52,7 +52,7 @@ function ProfileIcon({ className }: { className?: string }) {
   return (
     <span className="relative inline-flex items-center justify-center">
       <UserIcon className={className} />
-      <Cog className={cn("absolute -bottom-0.5 size-2.5 text-muted-foreground", rtl ? "-left-0.5" : "-right-0.5")} />
+      <Cog className={cn("absolute -bottom-0.5 size-2.5 text-muted-foreground", "-start-0.5")} />
     </span>
   );
 }
