@@ -709,7 +709,10 @@ export function UWorldQuizView(props: Props) {
               <div className="choices">
                 {q.choices.map((choice, c) => {
                   const isSelected = selected.includes(c);
-                  const correctSet = q.correctOptions ?? (q.multiple && q.correct >= 0 ? [q.correct] : [q.correct]);
+                  // Both arms of the old expression were [q.correct], so an unanswered key
+                  // (q.correct === -1) produced [-1] and marked a phantom choice as
+                  // correct. No key means no correct set.
+                  const correctSet = q.correctOptions ?? (q.correct >= 0 ? [q.correct] : []);
                   const mark = revealed ? (correctSet.includes(c) ? "ok" : isSelected ? "no" : "") : "";
                   const pct = revealed && showPeerStats ? choicePercent(stat, c, q.choices.length) : null;
                   return (
