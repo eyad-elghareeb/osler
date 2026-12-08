@@ -304,9 +304,19 @@ export function UWorldQuizView(props: Props) {
     : "—";
   /** The "answered correctly" figure comes from the same peer aggregate the
    *  choice percentages use — never from this learner's own outcome. */
+  // An unanswered key (q.correct < 0, no explicit correctOptions) means there is
+  // no peer figure to show. Reducing an empty set returned 0 and printed "0%",
+  // which reads as "nobody got it right" rather than "not recorded".
+  const peerCorrectSet = isMCQ
+    ? q.multiple && q.correctOptions && q.correctOptions.length
+      ? q.correctOptions
+      : q.correct >= 0
+        ? [q.correct]
+        : []
+    : [];
   const peerCorrectPct =
-    stat && isMCQ && stat.t > 0
-      ? Math.round((((q.multiple && q.correctOptions) || (q.correct >= 0 ? [q.correct] : [])).reduce((n, i) => n + (stat.c[i] ?? 0), 0) / stat.t) * 100)
+    stat && stat.t > 0 && peerCorrectSet.length > 0
+      ? Math.round((peerCorrectSet.reduce((n, i) => n + (stat.c[i] ?? 0), 0) / stat.t) * 100)
       : null;
   const splitExplanation = revealed && quizPrefs.explanationMode === "split";
 
