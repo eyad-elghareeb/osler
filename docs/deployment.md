@@ -272,6 +272,8 @@ remote D1; show its target and obtain the same confirmation before running it.
 | Core | `osler-cloud` | 2026-12-07 19:43:58.758 UTC | `00002de2-0000004e-0000513a-fb90d605e8b1712416a4f3c1772a67f4` | `wrangler d1 time-travel info osler-cloud --json` |  |  |
 | Exams | `osler-exams` | 2026-12-07 19:44:02.347 UTC | `00001b31-00000000-0000513a-1e0a8a3998b3d32e39a0c3a5ed0803e7` | `wrangler d1 time-travel info osler-exams --json` |  |  |
 
+If either captured-at value is more than 7 days older than the release (30 days on Workers Paid), both bookmarks must be re-read with the two `time-travel info` commands in step 1 and this table updated before migrating.
+
 Record the account name, branch/commit, migration version before and after,
 operator confirmation, lowest-traffic window, migration output, smoke-test
 output, and elapsed times in the same release record.
@@ -280,18 +282,24 @@ output, and elapsed times in the same release record.
 
 Choose only the pre-migration bookmarks recorded in the release record above.
 Print and confirm the Cloudflare account and exact target before each restore.
-Time Travel restore acts on the remote database even though the command has no
+Re-read both bookmarks first if either captured-at value is more than 7 days
+older than the restore (30 days on Workers Paid): D1 keeps Time Travel points for
+7 days on Workers Free and 30 on Workers Paid, so an older bookmark is already
+gone and the restore fails or lands somewhere that is not the pre-migration
+state. Time Travel restore acts on the remote database even though the command has no
 `--remote` flag. The recorded value is the `bookmark` field returned by
 `wrangler d1 time-travel info <database> --json`. Restore both databases to their respective bookmarks captured
 back-to-back before the migration; restoring one without the other can leave
 users, exam assignments, deletion intents, and attempts inconsistent.
 
-Captured for this release under Cloudflare account `Eyad.elghareeb@gmail.com's Account`:
+Captured for this release:
 
 | Database | Captured at (UTC) | Bookmark |
 |---|---|---|
 | `osler-cloud` | 2026-12-07 19:43:58.758 UTC | `00002de2-0000004e-0000513a-fb90d605e8b1712416a4f3c1772a67f4` |
 | `osler-exams` | 2026-12-07 19:44:02.347 UTC | `00001b31-00000000-0000513a-1e0a8a3998b3d32e39a0c3a5ed0803e7` |
+
+If either captured-at value is more than 7 days older than the restore (30 days on Workers Paid), both bookmarks must be re-read with the commands in step 1 and this table updated before restoring.
 
 ```bash
 npx wrangler d1 time-travel restore osler-cloud --bookmark="00002de2-0000004e-0000513a-fb90d605e8b1712416a4f3c1772a67f4"
@@ -317,7 +325,7 @@ restore semantics.
 
 This is the **recommended default**: one vendor for frontend, backend, database, and object storage. The free tier covers a small-to-medium medical school easily.
 
-> **Frontend hosting note:** Osler ships as a Next.js **static export** (`output: "export"` → `out/`) deployed to **Cloudflare Pages** (`.pages.dev`). There is no server runtime, middleware, or `/api/*` route handlers. The browser talks directly to the Worker for any dynamic data. The repo is pre-configured — see Steps 6–7.
+> **Frontend hosting note:** Osler ships as a Next.js **static export** (`output: "export"` → `out/`) deployed to **Cloudflare Pages** (`.pages.dev`). There is no server runtime, middleware, or `/api/*` route handlers. The browser talks directly to the Worker for any dynamic data. The repo is pre-configured — see Steps 7–8.
 
 ### Step 1: Provision Cloudflare resources
 
