@@ -958,6 +958,7 @@ export const en = {
     /* Notes panel */
     "qbank.notes.title": "Notes",
     "qbank.notes.subtitle.thisPack": "In: {name}",
+    "qbank.notes.subtitle.thisPackNoName": "In this pack",
     "qbank.notes.subtitle.all": "All your notes",
     "qbank.notes.editing": "Editing note",
     "qbank.notes.close": "Close notes",
