@@ -766,12 +766,10 @@ function OsceStudioInner({
         // "suspended" on WebKit, in which case the worklet never runs and the
         // model hears silence. resume() is a no-op when already running.
         if (actx.state === "suspended") void actx.resume().catch(() => undefined);
-        // Capture the ACTUAL context sample rate — iOS Safari may silently
-        // ignore the requested 16000Hz and create the context at 48000. If
-        // we hard-code rate=16000 in the mime but the PCM is actually at
-        // 48000, Gemini's VAD hears chipmunk-speed audio and never fires.
-        const micSampleRate = actx.sampleRate;
-        liveMicSampleRateRef.current = micSampleRate;
+        // iOS Safari may silently ignore the requested 16000Hz and create the
+        // context at 48000. The worklet resamples from the device rate to
+        // LIVE_MIC_RATE before it encodes, so the mime type stays correct
+        // either way and the main thread never needs the raw rate.
         const source = actx.createMediaStreamSource(stream);
         // A real same-origin worklet, not a blob: URL. The page CSP is
         // `script-src 'self'`, so addModule(blobUrl) was blocked and voice mode
