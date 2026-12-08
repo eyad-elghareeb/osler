@@ -1531,7 +1531,16 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     return json(await attemptStartPayload(ctx, exam, obj, pack, attempt), 201, origin, log);
   }
 
-  /* GET /v1/exams/:id/attempts/:attemptId — resume state after a reload. */
+  /* GET /v1/exams/:id/attempts/:attemptId — resume state after a reload.
+   *
+   * This is the only route that hands the LIVE pack to a student, so the
+   * attempt id must stop working the moment the attempt does. Without the two
+   * guards below an attempt row is a permanent reader for whatever the exam's
+   * pack holds today: a student whose attempt was submitted (or graded by the
+   * sweep) keeps fetching the current questions, and an exam that is later
+   * re-cohorted, re-opened or edited for the next group leaks to everyone who
+   * ever started it. After the bell the release-gated result route is the read
+   * path. */
   const attemptMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)$/);
   if (request.method === "GET" && attemptMatch && !path.endsWith("/result")) {
     const exam = await getExam(ctx, attemptMatch[1]);
@@ -1539,6 +1548,15 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND user_id = ? AND exam_id = ?")
       .bind(attemptMatch[2], session.user.id, exam.id).first<any>();
     if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
+    if (attempt.status !== "in_progress") {
+      return json({ error: "This attempt is already submitted", code: "not_in_progress" }, 409, origin, log);
+    }
+    if (ctx.now() > Number(attempt.deadline_at) + SUBMIT_GRACE_MS) {
+      // Same rule /start applies to a stale in-progress attempt: grade what was
+      // autosaved instead of serving a pack the student can no longer answer.
+      await finalizeAttemptFromProgress(ctx, exam, attempt, true);
+      return json({ error: "The attempt deadline has passed — your saved answers were submitted", code: "deadline_passed" }, 410, origin, log);
+    }
     const loaded = await loadExamPack(ctx, exam);
     if (!loaded) return json({ error: "The exam pack is unavailable" }, 503, origin, log);
     return json(await attemptStartPayload(ctx, exam, loaded.obj, loaded.pack, attempt), 200, origin, log);
