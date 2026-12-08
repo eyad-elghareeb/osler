@@ -76,13 +76,13 @@ import {
   completePartsError,
   manifestPropagationForKey,
   MAX_UPLOAD_BYTES,
-  MAX_INFLIGHT_UPLOADS,
   UPLOAD_EXPIRY_MS,
   MULTIPART_DEFAULT_PART_BYTES,
   MULTIPART_MAX_PART_BYTES,
   MULTIPART_MAX_PARTS,
   MULTIPART_MIN_PART_BYTES,
 } from "./upload-multipart";
+import { claimUploadSlot } from "./upload-slots";
 import {
   isStagedKey,
   dedupeStagedKeys,
@@ -7742,25 +7742,31 @@ function parseAuditDetail(raw: unknown): unknown {
         // admin bucket is generous, so without this a looping client mints
         // unbounded R2 multipart uploads, each billing staged parts until
         // aborted.
-        const inflight = await env.DB.prepare(
-          "SELECT COUNT(*) AS n FROM content_uploads WHERE admin_user_id = ?"
-        ).bind(session.user.id).first<{ n: number }>().catch(() => null);
-        if (inflight && inflight.n >= MAX_INFLIGHT_UPLOADS) {
-          return json({ error: "too many in-flight uploads" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        }
         const created = await env.CONTENT.createMultipartUpload(key, {
           httpMetadata: { contentType: guessImageContentType(key) },
         });
+        let claimed: boolean;
         try {
-          await env.DB.prepare(
-            "INSERT INTO content_uploads (upload_id, r2_key, admin_user_id, declared_size, created_at, touched_at) VALUES (?, ?, ?, ?, ?, ?)"
-          ).bind(created.uploadId, key, session.user.id, Number.isFinite(size) ? Math.floor(size) : 0, now(), now()).run();
+          claimed = await claimUploadSlot(env.DB, {
+            uploadId: created.uploadId,
+            key,
+            adminUserId: session.user.id,
+            declaredSize: Number.isFinite(size) ? Math.floor(size) : 0,
+            now: now(),
+          });
         } catch {
           // Fail closed: an upload we cannot track is an upload whose parts
           // we can never sweep. Release the MPU rather than staging into it
           // blind (covers a missing migration as well as a D1 outage).
           try { await env.CONTENT.resumeMultipartUpload(key, created.uploadId).abort(); } catch { }
           return json({ error: "upload tracking unavailable" }, 503, origin, log);
+        }
+        if (!claimed) {
+          // The cap is enforced inside the insert, so two init calls racing for
+          // the last slot cannot both win. Release the MPU the loser just
+          // minted instead of leaving it billing staged parts.
+          try { await env.CONTENT.resumeMultipartUpload(key, created.uploadId).abort(); } catch { }
+          return json({ error: "too many in-flight uploads" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
         return json({ ok: true, key, uploadId: created.uploadId, partBytes: MULTIPART_DEFAULT_PART_BYTES, minPartBytes: MULTIPART_MIN_PART_BYTES, maxParts: MULTIPART_MAX_PARTS }, 200, origin, log);
       }
