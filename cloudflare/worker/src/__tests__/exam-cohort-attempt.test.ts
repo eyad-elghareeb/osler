@@ -17,7 +17,8 @@ async function route(method: string, path: string, cohortId: string, body?: unkn
   });
   return handleExamRoutes({
     request,
-    env: env as any,
+    // CI has no .dev.vars; exam asset tickets are HMAC-signed with JWT_SECRET.
+    env: { ...env, JWT_SECRET: "test-jwt-secret" } as any,
     session: { user: { id: userId, role: "student", cohort_id: cohortId }, sessionId: `session-${suffix}` },
     url: new URL(request.url),
     origin: "https://worker.test",
