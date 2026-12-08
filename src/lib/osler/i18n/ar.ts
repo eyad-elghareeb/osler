@@ -2402,7 +2402,7 @@ export const ar = {
     "qbank.home.tutorDesc": "احصل على تعليقات فورية وشروحات بعد كل سؤال.",
     "qbank.home.all": "الكل",
     "qbank.home.allPacks": "جميع الحزم",
-    "qbank.home.selected": "مختارة",
+    "qbank.home.selected": "{n} مختارة",
     "qbank.home.createTest": "إنشاء اختبار",
     "qbank.home.tip": "نصيحة",
     "qbank.home.tipContent": "استخدم <strong>وضع المعلم</strong> للمذاكرة الأولى؛ تشاهد الشرح فور الإرسال. واستخدم <strong>الوضع الموقوت</strong> للتمرّن على السرعة تحت ظروف الامتحان الحقيقية.",
