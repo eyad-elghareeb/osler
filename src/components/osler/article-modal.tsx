@@ -46,6 +46,7 @@ import { HighlighterToolbar } from "./highlighter-toolbar";
 import { usePlatform } from "@/hooks/use-platform";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
+import { AUTHORED_FRAME_SANDBOX } from "@/lib/osler/frame-sandbox";
 
 
 interface FloatingArticleModalProps {
@@ -420,7 +421,7 @@ export function FloatingArticleModal({
                   ) : article.contentType === "html" ? (
                     <iframe
                       srcDoc={withHtmlDocumentDirection(article.content, article.lang)}
-                      sandbox="allow-scripts allow-same-origin allow-modals allow-popups"
+                      sandbox={AUTHORED_FRAME_SANDBOX}
                       className="w-full h-full border-0 bg-background"
                       title={article.title}
                     />
