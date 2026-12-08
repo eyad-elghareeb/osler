@@ -325,7 +325,7 @@ restore semantics.
 
 This is the **recommended default**: one vendor for frontend, backend, database, and object storage. The free tier covers a small-to-medium medical school easily.
 
-> **Frontend hosting note:** Osler ships as a Next.js **static export** (`output: "export"` → `out/`) deployed to **Cloudflare Pages** (`.pages.dev`). There is no server runtime, middleware, or `/api/*` route handlers. The browser talks directly to the Worker for any dynamic data. The repo is pre-configured — see Steps 7–8.
+> **Frontend hosting note:** Osler ships as a Next.js **static export** (`output: "export"` → `out/`) deployed to **Cloudflare Pages** (`.pages.dev`). There is no server runtime, middleware, or `/api/*` route handlers. The browser talks directly to the Worker for any dynamic data. The repo is pre-configured — see Steps 6–7.
 
 ### Step 1: Provision Cloudflare resources
 

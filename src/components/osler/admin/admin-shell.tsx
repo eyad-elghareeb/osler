@@ -367,9 +367,9 @@ function AdminShellInner({ children }: AdminShellProps) {
           column (JS-measured, env fallback). */}
       <header className="osler-wco-bar z-40 shrink-0 h-[calc(3.5rem+var(--osler-top-inset,0px))] border-b border-border bg-background osler-titlebar-pt">
         {/* Single carrier of .osler-titlebar-safe-x: its !important
-            padding-right REPLACES this row's own right padding (px split
-            below), reserving the controls column exactly once — on the
-            header it would stack with the row's own padding. */}
+            padding-inline-end REPLACES this row's own inline-end padding
+            (ps/pe split below), reserving the controls column exactly
+            once — on the header it would stack with the row's own padding. */}
         <div className="osler-titlebar-safe-x h-full w-full ps-3 sm:ps-4 pe-3 sm:pe-4 flex items-center gap-2 sm:gap-3">
           {/* Logo doubles as the sidebar toggle — desktop: collapse/expand;
               mobile: open slide-in sheet. The Dashboard nav item remains the

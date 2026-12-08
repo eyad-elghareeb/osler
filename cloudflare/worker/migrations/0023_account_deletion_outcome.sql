@@ -1,15 +1,18 @@
 -- Record the account-deletion outcome on the intent row.
 --
--- admin_audit.actor_id is TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE
--- (0001_schema.sql). The terminal bookkeeping used to insert an admin_audit
--- completion row with actor_id = deletion.actor_id after deleteAccountAndMark
--- had already deleted that user, so the insert broke the foreign key, the whole
--- batch rolled back, the intent stayed at 'account_deleted', and every
--- reconciler pass repeated the same doomed write while the self-delete route
--- answered 500 for an account that was already gone. The exam-cleanup
--- checkpoint row had the same root cause: it was written against the actor and
--- cascade-deleted with the account, so a retry reported examStepRan: null even
--- though the step had run.
+-- 0001_schema.sql declared admin_audit.actor_id as TEXT NOT NULL REFERENCES
+-- users(id) ON DELETE CASCADE; 0022_account_deletion_intents.sql rebuilt the
+-- table without that foreign key, so on this schema a completion row with a
+-- deleted actor no longer fails the constraint (that failure only reproduces on
+-- a schema stopped at 0021). The write is wrong anyway: the terminal
+-- bookkeeping used admin_audit as its ledger, keyed to an account that
+-- deleteAccountAndMark had just deleted, and any error after DELETE FROM users
+-- escaped completePersistedAccountDeletion, so the intent stayed at
+-- 'account_deleted', the self-delete route answered 500 for an account that was
+-- already gone, and every reconciler pass repeated the same write. The
+-- exam-cleanup checkpoint was an admin_audit row keyed on that same actor, so
+-- the step's outcome lived in a ledger row about an account that no longer
+-- existed (and on a 0021-shaped schema that insert failed outright).
 --
 -- account_deletion_intents has no foreign key on user_id (0022) and survives
 -- the delete, so the terminal outcome is recorded here instead.

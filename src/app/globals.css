@@ -3581,12 +3581,13 @@ html.osler-ar body,
  * `.milkdown .ProseMirror` selector has the same specificity as ours
  * but loads later in the cascade.
  *
- * LEFT PADDING NOTE: the Crepe block-edit handle (the +/drag button
- * that appears on hover) is positioned absolutely to the left of the
- * text by floating-UI. With our minimized 18px handle (37px total
- * width for the two-button group), it sits ~83px to the left of the
- * text. We give the ProseMirror 3rem (48px) left padding + the editor
- * wrapper has its own padding, so the handle lands inside the card. */
+ * INLINE-START PADDING NOTE: the Crepe block-edit handle (the +/drag
+ * button that appears on hover) is positioned by floating-UI on the
+ * text's starting side. With our minimized 18px handle (37px total
+ * width for the two-button group), it sits ~83px out from the text. We
+ * give the ProseMirror 3rem (48px) inline-start padding + the editor
+ * wrapper has its own padding, so the handle lands inside the card; in
+ * RTL the same 3rem lands on the right, which is where the handle goes. */
 .osler-milkdown-editor .milkdown .ProseMirror {
   outline: none !important;
   min-height: 160px;
