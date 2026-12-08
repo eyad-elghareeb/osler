@@ -4910,3 +4910,23 @@ html[dir="rtl"] .osler-milkdown-article .milkdown .ProseMirror :is(h2, h3).osler
   height: auto;
   vertical-align: middle;
 }
+
+/* ── Math inside RTL text ─────────────────────────────────────────────────
+ * A formula is left-to-right by nature. In an Arabic paragraph the browser's
+ * bidi resolution reorders an equation's own run, so a derivation reads with
+ * its equals-chain reversed - the student sees "= 0.40 ... P1 =" instead of
+ * "P1 = ... = 0.40". KaTeX ships no direction or isolation of its own (checked
+ * in katex.min.css), so the surrounding paragraph decides.
+ *
+ * Isolate the math instead of forcing the paragraph: direction: ltr gives the
+ * equation its own order, unicode-bidi: isolate keeps that order from leaking
+ * into the sentence around it, and the sentence keeps flowing right-to-left.
+ * Inline math is isolated the same way, so a formula mid-sentence does not drag
+ * the words beside it. KaTeX output is generated at render time, so this is done
+ * in CSS where it covers every surface rather than on any one component.
+ */
+.katex,
+.katex-display {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
