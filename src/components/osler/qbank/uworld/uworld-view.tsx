@@ -111,6 +111,56 @@ function choicePercent(stat: QuestionChoiceStats | undefined, idx: number, count
   return Math.round((c / stat.t) * 100);
 }
 
+/**
+ * Fit KaTeX display equations to the width they actually have.
+ *
+ * A display block is `white-space: nowrap`, so an equation wider than the
+ * explanation pane is clipped at the pane edge - in the split layout the pane is
+ * 449px wide on a landscape iPad and a three-step derivation runs past it. The
+ * pane scrolls horizontally, which on a touch device has no visible affordance,
+ * so scrolling only moves which end of the maths is unreadable. Scaling the
+ * block to the space available keeps the whole equation on screen instead.
+ *
+ * Only font-size changes, so KaTeX's own metrics stay consistent and nothing is
+ * hidden or truncated; a block that fits is left untouched at its natural size.
+ */
+function useFitDisplayMath(
+  rootRef: React.RefObject<HTMLElement | null>,
+  signature: unknown,
+) {
+  React.useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+
+    const fit = () => {
+      const blocks = root.querySelectorAll<HTMLElement>(".katex-display");
+      blocks.forEach((block) => {
+        const katex = block.querySelector<HTMLElement>(".katex");
+        if (!katex) return;
+        katex.style.fontSize = "";
+        const available = block.clientWidth;
+        if (!available) return;
+        // Two passes: shrinking the type can change the intrinsic width slightly
+        // (kerning and the fraction stack), so measure once more after the first
+        // scale rather than trusting a single ratio.
+        for (let pass = 0; pass < 2; pass += 1) {
+          const needed = katex.scrollWidth;
+          if (!needed || needed <= available + 1) break;
+          const scale = Math.max(0.5, available / needed);
+          const current = Number.parseFloat(katex.style.fontSize || "100") || 100;
+          katex.style.fontSize = `${Math.max(50, Math.round(current * scale))}%`;
+        }
+      });
+    };
+
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [rootRef, signature]);
+}
+
 export function UWorldQuizView(props: Props) {
   const {
     session,
@@ -319,6 +369,13 @@ export function UWorldQuizView(props: Props) {
       ? Math.round((peerCorrectSet.reduce((n, i) => n + (stat.c[i] ?? 0), 0) / stat.t) * 100)
       : null;
   const splitExplanation = revealed && quizPrefs.explanationMode === "split";
+  // A display equation cannot wrap, so it is fitted to the width it has after
+  // every reveal, question change and split-pane resize rather than clipped.
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
+  useFitDisplayMath(
+    rootRef,
+    `${revealed ? 1 : 0}:${splitExplanation ? 1 : 0}:${explResize.width ?? 0}:${activeItem.uid}`,
+  );
 
   const openExhibitItems = React.useCallback((items: UwExhibitItem[]) => {
     if (!items.length) return;
@@ -576,7 +633,7 @@ export function UWorldQuizView(props: Props) {
   ) : null;
 
   return (
-    <div className={cn("uworld-experience", rev && "rev", dark && "dark", `z${zoom}`)} data-suppress-ctx-longpress>
+    <div ref={rootRef} className={cn("uworld-experience", rev && "rev", dark && "dark", `z${zoom}`)} data-suppress-ctx-longpress>
       {listOpen && (
         <div className="rt-list">
           <button
