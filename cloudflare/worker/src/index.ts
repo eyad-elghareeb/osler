@@ -82,7 +82,7 @@ import {
   MULTIPART_MAX_PARTS,
   MULTIPART_MIN_PART_BYTES,
 } from "./upload-multipart";
-import { claimUploadSlot } from "./upload-slots";
+import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { RATE_LIMIT_MAX, type RateLimitBucket } from "./rate-buckets";
 import {
   isStagedKey,
@@ -7676,9 +7676,7 @@ function parseAuditDetail(raw: unknown): unknown {
         // used to fall through to R2 and surface as a 500. The row also binds
         // the upload to its key, so staging under one key and completing under
         // another fails here instead of deep inside R2.
-        const tracked = await env.DB.prepare(
-          "SELECT r2_key FROM content_uploads WHERE upload_id = ?"
-        ).bind(uploadId).first<{ r2_key: string }>().catch(() => null);
+        const tracked = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
         if (!tracked) return json({ error: "unknown upload" }, 404, origin, log);
         if (tracked.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
         let bytes: Uint8Array;
@@ -7727,9 +7725,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
-        const tracked = await env.DB.prepare(
-          "SELECT r2_key, declared_size, touched_at FROM content_uploads WHERE upload_id = ?"
-        ).bind(uploadId).first<{ r2_key: string; declared_size: number; touched_at: number }>().catch(() => null);
+        const tracked = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
         if (!tracked) return json({ error: "unknown upload" }, 404, origin, log);
         if (tracked.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
         const parts = await env.DB.prepare(
@@ -7766,9 +7762,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (normalized.some((p: any) => !Number.isInteger(p.partNumber) || p.partNumber < 1 || !p.etag)) {
           return json({ error: "invalid parts payload" }, 400, origin, log);
         }
-        const trackedComplete = await env.DB.prepare(
-          "SELECT r2_key FROM content_uploads WHERE upload_id = ?"
-        ).bind(uploadId).first<{ r2_key: string }>().catch(() => null);
+        const trackedComplete = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
         if (!trackedComplete) return json({ error: "unknown upload" }, 404, origin, log);
         if (trackedComplete.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
         const stagedRows = await env.DB.prepare(
@@ -7812,16 +7806,25 @@ function parseAuditDetail(raw: unknown): unknown {
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
-        // Forget the tracking alongside the R2 abort: an aborted upload must
-        // not count against the per-admin in-flight cap, and must not be
-        // completable afterwards.
-        await env.DB.batch([
-          env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(uploadId),
-          env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ?").bind(uploadId),
-        ]).catch(() => {});
-        // Aborting is best-effort: the point is to release the staged parts, and
-        // a failure here must not mask the original upload error.
-        try { await env.CONTENT.resumeMultipartUpload(key, uploadId).abort(); } catch { }
+        // Only the admin who minted the upload may drop its tracking. Abort
+        // stays idempotent (an upload that is already gone answers ok), but an
+        // id that belongs to another admin is a no-op: deleting their row would
+        // orphan parts the cron sweep can no longer find, so they would bill
+        // until R2's own lifecycle, and it would quietly free a slot the other
+        // admin is still using.
+        const trackedAbort = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
+        if (trackedAbort) {
+          // Forget the tracking alongside the R2 abort: an aborted upload must
+          // not count against the per-admin in-flight cap, and must not be
+          // completable afterwards.
+          await env.DB.batch([
+            env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(uploadId),
+            env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ? AND admin_user_id = ?").bind(uploadId, session.user.id),
+          ]).catch(() => {});
+          // Aborting is best-effort: the point is to release the staged parts,
+          // and a failure here must not mask the original upload error.
+          try { await env.CONTENT.resumeMultipartUpload(key, uploadId).abort(); } catch { }
+        }
         return json({ ok: true }, 200, origin, log);
       }
 
