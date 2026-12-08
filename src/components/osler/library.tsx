@@ -116,6 +116,7 @@ import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, absoluteDeepLink, syncUrlParam } from "@/lib/osler/deep-link";
 import { findNodeByUid } from "@/lib/osler/content";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
+import { AUTHORED_FRAME_SANDBOX } from "@/lib/osler/frame-sandbox";
 import { PdfViewer } from "./pdf-viewer";
 
 interface LibraryProps {
@@ -894,7 +895,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
                 <div className="flex-1 flex flex-col bg-muted/20">
                   <iframe
                     srcDoc={withHtmlDocumentDirection(activeArticle.content, activeArticle.lang)}
-                    sandbox="allow-scripts allow-same-origin allow-modals allow-popups"
+                    sandbox={AUTHORED_FRAME_SANDBOX}
                     className="w-full flex-1 border-0 bg-background"
                     title={activeArticle.title}
                   />
@@ -1488,7 +1489,7 @@ function MobileReader({
           <div className="flex-1 flex flex-col bg-muted/20">
             <iframe
               srcDoc={withHtmlDocumentDirection(article.content, article.lang)}
-              sandbox="allow-scripts allow-same-origin allow-modals allow-popups"
+              sandbox={AUTHORED_FRAME_SANDBOX}
               className="w-full flex-1 border-0 bg-background"
               title={article.title}
             />

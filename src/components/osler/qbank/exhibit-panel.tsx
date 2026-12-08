@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import type { Exhibit } from "@/lib/osler/types";
+import { AUTHORED_FRAME_SANDBOX } from "@/lib/osler/frame-sandbox";
 import { MarkdownContent } from "./markdown-content";
 import { ContentImageFigure } from "./shared";
 
@@ -72,7 +73,13 @@ export function ExhibitPanel({
       </div>
       <div className="px-4 pb-4 osler-prose">
         {ex.type === "iframe" && src ? (
-          <iframe src={src} title={ex.title || t("qbank.exhibit.title")} className="h-80 w-full rounded-lg border border-border" />
+          <iframe
+            src={src}
+            title={ex.title || t("qbank.exhibit.title")}
+            sandbox={AUTHORED_FRAME_SANDBOX}
+            referrerPolicy="no-referrer"
+            className="h-80 w-full rounded-lg border border-border"
+          />
         ) : ex.type === "video" && src ? (
           <video controls src={src} className="max-h-[420px] w-full rounded-lg" />
         ) : ex.type === "audio" && src ? (
