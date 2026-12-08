@@ -194,6 +194,10 @@ export function UWorldQuizView(props: Props) {
   const isTimed = session.mode === "timed";
   const isTutor = session.mode === "tutor";
   const isExam = !!session.examAttempt && !session.isReview;
+  /** A timed attempt is running (scheduled exam or a timed practice block).
+   *  The settings modal locks what would change it mid-flight, matching the
+   *  Osler panel; see src/lib/osler/exam-settings.ts. */
+  const settingsLocked = isTimed && !session.isReview && !session.completedAt;
   const answeredCount = session.questions.filter((item, i) => questionIsAnswered(session, item, i)).length;
   const strikethroughs = session.strikethroughs[idx] ?? [];
   const qHighlights = (session.highlights?.[idx] ?? []).filter((h) => !h.deletedAt);
@@ -300,9 +304,19 @@ export function UWorldQuizView(props: Props) {
     : "—";
   /** The "answered correctly" figure comes from the same peer aggregate the
    *  choice percentages use — never from this learner's own outcome. */
+  // An unanswered key (q.correct < 0, no explicit correctOptions) means there is
+  // no peer figure to show. Reducing an empty set returned 0 and printed "0%",
+  // which reads as "nobody got it right" rather than "not recorded".
+  const peerCorrectSet = isMCQ
+    ? q.multiple && q.correctOptions && q.correctOptions.length
+      ? q.correctOptions
+      : q.correct >= 0
+        ? [q.correct]
+        : []
+    : [];
   const peerCorrectPct =
-    stat && isMCQ && stat.t > 0
-      ? Math.round((((q.multiple && q.correctOptions) || (q.correct >= 0 ? [q.correct] : [])).reduce((n, i) => n + (stat.c[i] ?? 0), 0) / stat.t) * 100)
+    stat && stat.t > 0 && peerCorrectSet.length > 0
+      ? Math.round((peerCorrectSet.reduce((n, i) => n + (stat.c[i] ?? 0), 0) / stat.t) * 100)
       : null;
   const splitExplanation = revealed && quizPrefs.explanationMode === "split";
 
@@ -635,7 +649,7 @@ export function UWorldQuizView(props: Props) {
             </span>
             <span>{t("uworld.textZoom")}</span>
           </button>
-          {!isExam && <button className="tb" aria-label={t("uworld.settings")} onClick={() => { haptic("selection"); setModal("settings"); }}><UwIco n="gear" /><span>{t("uworld.settings")}</span></button>}
+          <button className="tb" aria-label={t("uworld.settings")} onClick={() => { haptic("selection"); setModal("settings"); }}><UwIco n="gear" /><span>{t("uworld.settings")}</span></button>
         </div>
 
         <div className="rt-body">
@@ -695,7 +709,10 @@ export function UWorldQuizView(props: Props) {
               <div className="choices">
                 {q.choices.map((choice, c) => {
                   const isSelected = selected.includes(c);
-                  const correctSet = q.correctOptions ?? (q.multiple && q.correct >= 0 ? [q.correct] : [q.correct]);
+                  // Both arms of the old expression were [q.correct], so an unanswered key
+                  // (q.correct === -1) produced [-1] and marked a phantom choice as
+                  // correct. No key means no correct set.
+                  const correctSet = q.correctOptions ?? (q.correct >= 0 ? [q.correct] : []);
                   const mark = revealed ? (correctSet.includes(c) ? "ok" : isSelected ? "no" : "") : "";
                   const pct = revealed && showPeerStats ? choicePercent(stat, c, q.choices.length) : null;
                   return (
@@ -935,7 +952,9 @@ export function UWorldQuizView(props: Props) {
           <div className="uw-settings-grid">
             <div className="uw-settings-col">
           {/* Interface switch — persisted, so the next session opens in the
-              chosen view. */}
+              chosen view. Locked while a timed attempt runs: it swaps the
+              mounted runner. */}
+          {!settingsLocked && (<>
           <div className="uw-section-head"><LayoutTemplate className="size-4" />{t("qbank.settings.interfaceMode")}</div>
           <div className="uw-iface-row">
             <button className="uw-iface-btn on" disabled>
@@ -949,6 +968,7 @@ export function UWorldQuizView(props: Props) {
             </button>
           </div>
           <small className="uw-hint">{t("uworld.switchToOslerHint")}</small>
+          </>)}
 
           <div className="uw-section-head"><Contrast className="size-4" />{t("uworld.runnerOptions")}</div>
           <UwSettingRow icon={Moon} label={t("uworld.darkMode")}>
@@ -966,9 +986,11 @@ export function UWorldQuizView(props: Props) {
           <UwSettingRow icon={BarChart3} label={t("uworld.showPeerStats")}>
             <Switch checked={showPeerStats} onCheckedChange={(v) => { haptic("selection"); setShowPeerStats(v); }} />
           </UwSettingRow>
+          {!settingsLocked && (
           <UwSettingRow icon={Timer} label={t("uworld.showTimer")}>
             <Switch checked={showTimer} onCheckedChange={(v) => { haptic("selection"); setShowTimer(v); }} />
           </UwSettingRow>
+          )}
           <UwSettingRow icon={Type} label={t("uworld.textSize")}>
             <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
               <option value={1}>{t("uworld.small")}</option>
@@ -996,12 +1018,16 @@ export function UWorldQuizView(props: Props) {
           </div>
 
           <div className="uw-section-head"><Zap className="size-4" />{t("uworld.sessionOptions")}</div>
+          {!settingsLocked && (
           <UwSettingRow icon={Zap} label={t("qbank.settings.autoSubmit")}>
             <Switch checked={quizPrefs.autoSubmit} onCheckedChange={(v) => { haptic("selection"); updateQuizPrefs({ autoSubmit: v }); }} />
           </UwSettingRow>
+          )}
+          {!settingsLocked && (
           <UwSettingRow icon={Forward} label={t("qbank.settings.autoAdvance")}>
             <Switch checked={quizPrefs.autoAdvance} onCheckedChange={(v) => { haptic("selection"); updateQuizPrefs({ autoAdvance: v }); }} />
           </UwSettingRow>
+          )}
             </div>
           </div>
         </UwModal>

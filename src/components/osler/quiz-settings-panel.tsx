@@ -65,6 +65,9 @@ const ALIGN_OPTIONS: Array<{
 interface QuizSettingsPanelProps {
   open: boolean;
   onClose: () => void;
+  /** A timed attempt is running: lock the settings that would change it
+   *  mid-flight (see src/lib/osler/exam-settings.ts). */
+  examMode?: boolean;
   /** Tone: "header" when invoked from the navy QBank header bar, "surface" otherwise */
   tone?: "header" | "surface";
 }
@@ -73,6 +76,7 @@ export function QuizSettingsPanel({
   open,
   onClose,
   tone = "header",
+  examMode = false,
 }: QuizSettingsPanelProps) {
   const platform = usePlatform();
   const { t, rtl } = useI18n();
@@ -187,7 +191,9 @@ export function QuizSettingsPanel({
           </Section>
         </div>
 
-        {/* Test interface: standard Osler view or the UWorld-style runner */}
+        {/* Test interface: standard Osler view or the UWorld-style runner.
+            Locked during a timed attempt: it swaps the mounted runner. */}
+        {!examMode && (
         <div data-walkthrough="quiz-settings-interface">
           <Section
             icon={LayoutTemplate}
@@ -212,6 +218,7 @@ export function QuizSettingsPanel({
             </div>
           </Section>
         </div>
+        )}
 
         {/* Typography */}
         <div data-walkthrough="quiz-settings-typography">
@@ -276,6 +283,7 @@ export function QuizSettingsPanel({
             title={t("qbank.settings.section.behavior")}
             description={t("qbank.settings.section.behavior.desc")}
           >
+            {!examMode && (
             <Field
               label={t("qbank.settings.autoSubmit")}
               description={t("qbank.settings.autoSubmit.desc")}
@@ -286,7 +294,9 @@ export function QuizSettingsPanel({
                 onCheckedChange={(v) => update({ autoSubmit: v })}
               />
             </Field>
+            )}
 
+            {!examMode && (
             <Field
               label={t("qbank.settings.autoAdvance")}
               description={t("qbank.settings.autoAdvance.desc")}
@@ -297,7 +307,9 @@ export function QuizSettingsPanel({
                 onCheckedChange={(v) => update({ autoAdvance: v })}
               />
             </Field>
+            )}
 
+            {!examMode && (
             <Field
               label={t("qbank.settings.allowRetry")}
               description={t("qbank.settings.allowRetry.desc")}
@@ -308,7 +320,9 @@ export function QuizSettingsPanel({
                 onCheckedChange={(v) => update({ allowRetry: v })}
               />
             </Field>
+            )}
 
+            {!examMode && (
             <Field
               label={t("qbank.settings.confirmFinish")}
               description={t("qbank.settings.confirmFinish.desc")}
@@ -319,6 +333,7 @@ export function QuizSettingsPanel({
                 onCheckedChange={(v) => update({ confirmFinish: v })}
               />
             </Field>
+            )}
 
             <Field
               label={t("qbank.settings.scrolling")}

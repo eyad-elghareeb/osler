@@ -43,6 +43,7 @@ import { examResultReviewSession } from "@/components/osler/exams/exam-result-re
 import { HomeView } from "./qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
 import { UWorldQuizRouter } from "@/components/osler/qbank/uworld/uworld-router";
+import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer } from "./qbank/shared";
 
 
@@ -844,6 +845,12 @@ export function QBankStudio({
     };
   }, [reviewSessionId, retakeSessionId]);
 
+  // The runner the user actually has mounted. The router picks between the
+  // Osler view and the UWorld view from this same reactive value, so reading
+  // it here keeps end-of-test handling in step with what is on screen; a store
+  // read can be a beat ahead of the mounted tree.
+  const { settings: interfaceSettings } = useQuizSettings();
+
   // Tools state (calculator, lab values, article modal, AI, quiz settings, notes)
   const [calculatorOpen, setCalculatorOpen] = React.useState(false);
   // Retake resolution popup — pending deep-link retake awaiting the user's
@@ -1307,17 +1314,16 @@ export function QBankStudio({
   const requestFinish = React.useCallback(() => {
     haptic("selection");
     const isExamAttempt = !!sessionRef.current?.examAttempt;
-    const s = quizSettingsStore.getSync();
     // The UWorld runner owns its own two-step End Test confirmation. Showing
     // Osler's dialog on top would stack two modals, so finish directly there.
-    if (s.interfaceMode === "uworld") {
+    if (interfaceSettings.interfaceMode === "uworld") {
       endSession();
-    } else if (isExamAttempt || (s.confirmFinish ?? true)) {
+    } else if (isExamAttempt || (interfaceSettings.confirmFinish ?? true)) {
       setFinishConfirmOpen(true);
     } else {
       endSession();
     }
-  }, [endSession]);
+  }, [endSession, interfaceSettings.interfaceMode, interfaceSettings.confirmFinish]);
 
   // Restart the finished session with EXACTLY the question set it contained —
   // same questions, same order, fresh answers/flags/timer. Previously this
@@ -2037,6 +2043,7 @@ export function QBankStudio({
         <QuizSettingsPanel
           open={quizSettingsOpen}
           boundaryOpen={quizSettingsOpen}
+          examMode={!!session && session.mode === "timed" && !session.isReview && !session.completedAt}
           onClose={() => setQuizSettingsOpen(false)}
           tone="header"
         />
