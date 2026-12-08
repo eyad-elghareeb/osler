@@ -6,12 +6,15 @@ var PdfStreamTooLarge = class extends Error {
     this.name = "PdfStreamTooLarge";
   }
 };
+var MAX_DECODED_STREAM_BYTES = 64e6;
 async function inflate(data) {
   const tryFormat = async (format) => {
     const stream = new DecompressionStream(format);
     const writer = stream.writable.getWriter();
-    void writer.write(data);
-    void writer.close();
+    void writer.write(data).catch(() => {
+    });
+    void writer.close().catch(() => {
+    });
     const chunks = [];
     let total = 0;
     const reader = stream.readable.getReader();
@@ -21,6 +24,15 @@ async function inflate(data) {
       if (value) {
         chunks.push(value);
         total += value.length;
+        if (total > MAX_DECODED_STREAM_BYTES) {
+          try {
+            const cancelled = reader.cancel();
+            if (cancelled && typeof cancelled.then === "function") cancelled.then(void 0, () => {
+            });
+          } catch {
+          }
+          throw new PdfStreamTooLarge();
+        }
       }
     }
     const out = new Uint8Array(total);
@@ -33,7 +45,8 @@ async function inflate(data) {
   };
   try {
     return await tryFormat("deflate");
-  } catch {
+  } catch (err) {
+    if (err instanceof PdfStreamTooLarge) throw err;
     return tryFormat("deflate-raw");
   }
 }
