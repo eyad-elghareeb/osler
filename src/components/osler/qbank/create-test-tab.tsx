@@ -13,7 +13,7 @@ import { toast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { SectionHeading, HubSkeleton, OslerCard, SelectableCard, Pill } from "@/components/osler/ui-primitives";
+import { SectionHeading, HubSkeleton, OslerCard, SelectableCard, Pill, SegmentedControl } from "@/components/osler/ui-primitives";
 import { ContentFolderBrowser } from "@/components/osler/content-folder-browser";
 import { Checkbox } from "@/components/ui/checkbox";
 
@@ -868,26 +868,18 @@ export function CreateTestTab({
             {/* Order toggle */}
             <div className="ms-auto flex items-center gap-2">
               <span className="text-xs text-muted-foreground">{t("qbank.home.questionOrder")}:</span>
-              <div className="flex rounded-lg border border-border bg-card overflow-hidden">
-                <button
-                  onClick={() => { haptic("selection"); setOrder("sequential"); }}
-                  className={cn(
-                    "min-h-10 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none sm:min-h-0 sm:py-1.5",
-                    order === "sequential" ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {t("qbank.home.defaultOrder")}
-                </button>
-                <button
-                  onClick={() => { haptic("selection"); setOrder("random"); }}
-                  className={cn(
-                    "min-h-10 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none sm:min-h-0 sm:py-1.5",
-                    order === "random" ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {t("qbank.home.randomized")}
-                </button>
-              </div>
+              <SegmentedControl
+                label={t("qbank.home.questionOrder")}
+                value={order}
+                onChange={(next) => {
+                  haptic("selection");
+                  setOrder(next);
+                }}
+                options={[
+                  { value: "sequential" as const, label: t("qbank.home.defaultOrder") },
+                  { value: "random" as const, label: t("qbank.home.randomized") },
+                ]}
+              />
             </div>
 
             {testMode === "timed" && (
