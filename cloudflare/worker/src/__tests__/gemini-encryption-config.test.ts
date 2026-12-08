@@ -4,6 +4,11 @@ import worker, { encryptField } from "../index";
 
 const encryptionKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
+// CI has no .dev.vars; the Worker refuses every request before its encryption
+// gate unless these two values are present. Supply them in the fixture so the
+// assertions below still exercise the encryption-key gate itself.
+const testEnv = { ...env, JWT_SECRET: "test-jwt-secret", ALLOWED_ORIGIN: "http://localhost:3000" } as any;
+
 describe("Gemini encryption configuration", () => {
   it("never stores a sensitive field as plaintext when the key is missing", async () => {
     await expect(encryptField("user-api-key")).rejects.toThrow("GEMINI_ENCRYPTION_KEY is required");
@@ -16,7 +21,7 @@ describe("Gemini encryption configuration", () => {
     });
     const response = await worker.fetch(
       request,
-      { ...env, GEMINI_ENCRYPTION_KEY: undefined } as any,
+      { ...testEnv, GEMINI_ENCRYPTION_KEY: undefined } as any,
       { waitUntil: () => undefined } as any,
     );
 
@@ -32,7 +37,7 @@ describe("Gemini encryption configuration", () => {
     });
     const response = await worker.fetch(
       request,
-      { ...env, GEMINI_ENCRYPTION_KEY: undefined } as any,
+      { ...testEnv, GEMINI_ENCRYPTION_KEY: undefined } as any,
       { waitUntil: () => undefined } as any,
     );
 

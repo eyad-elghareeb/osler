@@ -13,6 +13,9 @@ jobs:
   frontend:
     name: "Frontend: lint, typecheck, build"
     runs-on: ubuntu-latest
+    env:
+      # next build requires an absolute metadataBase; CI has no instance config.
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
     steps:
       - uses: actions/checkout@v4
 
