@@ -516,7 +516,9 @@
   font-weight: 700;
   font-size: 16px;
   width: 100px;
-  height: 30px;
+  /* 44px is the iOS minimum; 30px was under it on every device that is not a
+     phone (the phone media query below already raised it). */
+  height: 44px;
 }
 
 .uworld-experience .submit:disabled {
