@@ -141,7 +141,7 @@ const WCO_INIT_SCRIPT = `(function(){try{var o=window.navigator.windowControlsOv
  * the gate must be legible in all 16 themes without knowing which is active.
  */
 const BOOT_GATE_CSS = `
-#osler-boot-gate{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:1.5rem;background:var(--background);color:var(--foreground);font-family:var(--font-geist-sans),system-ui,-apple-system,sans-serif}
+#osler-boot-gate{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:1.5rem;background:var(--background);color:var(--foreground);font-family:var(--font-cairo),var(--font-geist-sans),system-ui,-apple-system,sans-serif}
 #osler-boot-gate[hidden]{display:none}
 .osler-boot-gate__card{max-width:24rem;text-align:center}
 .osler-boot-gate__title{font-size:1rem;font-weight:600;margin:0 0 .5rem}
