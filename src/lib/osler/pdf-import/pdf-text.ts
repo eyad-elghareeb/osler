@@ -318,7 +318,19 @@ function ascii85Decode(text: string): Uint8Array {
   return Uint8Array.from(out);
 }
 
-async function inflate(data: Uint8Array): Promise<Uint8Array> {
+/** Thrown when one stream decodes past `MAX_DECODED_STREAM_BYTES`. Separate
+ *  from an ordinary decode failure, which callers treat as "try the next
+ *  filter"; this one has to reach the admin as a refusal. */
+export class PdfStreamTooLarge extends Error {
+  constructor() {
+    super("a compressed stream in this PDF expands past the decode limit");
+    this.name = "PdfStreamTooLarge";
+  }
+}
+
+/** Inflate one PDF stream. Exported for `scripts/pdf-inflate-cap.ts`, which
+ *  pins the decode cap. */
+export async function inflate(data: Uint8Array): Promise<Uint8Array> {
   const tryFormat = async (format: "deflate" | "deflate-raw"): Promise<Uint8Array> => {
     const stream = new DecompressionStream(format);
     const writer = stream.writable.getWriter();
