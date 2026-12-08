@@ -16,6 +16,7 @@ import { HubSkeleton, EmptyState, ComingSoonState, ContentUnavailableState } fro
 import { Button } from "@/components/ui/button";
 import { ContentCacheButton } from "@/components/osler/content-cache-button";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
+import { toast } from "@/hooks/use-toast";
 import { ThinkingStatus, type ThinkingPhase } from "@/components/osler/thinking-status";
 import { type OrbState } from "thinking-orbs";
 import FluidOrb from "@/components/ui/fluid-orb";
@@ -457,7 +458,7 @@ function OsceStudioInner({
     // Authorization header on `new WebSocket()`, so the alternative is putting
     // the account's long-lived key in a client-visible URL.
     const startSeq = ++liveStartSeqRef.current;
-    const liveToken = await geminiLiveToken();
+    const liveToken = await geminiLiveToken(modelName);
     if (startSeq !== liveStartSeqRef.current) return;
     if (!liveToken && !apiKey) {
       setError(t("osce.error.apiKeyRequiredLive"));
@@ -538,7 +539,21 @@ function OsceStudioInner({
           setTimeout(startLiveMic, 300);
           return;
         }
-        if (data.error) { console.error("[GeminiLive] Error:", data.error); return; }
+        if (data.error) {
+          // A Live error frame used to be logged and dropped, which is why
+          // voice mode looked like it simply did nothing. Say it out loud.
+          const liveError = data.error as { message?: string; code?: number } | string;
+          const detail = typeof liveError === "string" ? liveError : liveError?.message || "";
+          console.error("[GeminiLive] Error:", data.error);
+          toast({
+            title: t("osce.session.voice.liveError"),
+            description: detail || t("osce.session.voice.liveErrorDesc"),
+            variant: "destructive",
+          });
+          setError(detail || t("osce.session.voice.liveError"));
+          stopGeminiLive();
+          return;
+        }
         const sc = data.serverContent;
         if (!sc) return;
         if (sc.inputTranscription && sc.inputTranscription.text) {

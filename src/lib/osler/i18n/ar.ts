@@ -1525,6 +1525,9 @@ export const ar = {
       "الميكروفون غير متاح هنا. يحتاج وضع الصوت إلى اتصال آمن (HTTPS) أو تطبيقًا مثبتًا.",
     "osce.session.voice.micDenied":
       "تم حجب الميكروفون: {msg}. أعد تفعيله من إعدادات هذا الموقع في متصفحك (أيقونة القفل في شريط العنوان ← الأذونات) ثم حاول مجددًا.",
+    "osce.session.voice.liveError": "خطأ في جلسة الصوت",
+    "osce.session.voice.liveErrorDesc":
+      "أغلق خدمة الصوت الجلسة. ابدأها مرة أخرى، ولو تكرر الخطأ غيّر موديل الصوت من الإعدادات ← الذكاء الاصطناعي.",
 
     "settings.ai.liveTranscripts": "النصوص المباشرة",
     "settings.ai.liveTranscriptsDesc":
