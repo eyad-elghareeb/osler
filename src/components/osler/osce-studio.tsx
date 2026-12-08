@@ -4,7 +4,7 @@ import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import { Send, RotateCcw, Stethoscope, Clock, Check, X, ChevronLeft, ChevronRight, Home, Activity, Lightbulb, RefreshCw, Loader2, AlertCircle, AlignLeft, Tag, BarChart3, ArrowRight, ArrowLeft, Folder, Play, Phone, PhoneOff, Maximize2, FlaskConical, Flag } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { loadCategoryTree, loadContentByUid, flattenTree, collectPackUrls, getCachedCategoryTree } from "@/lib/osler/content";
+import { loadCategoryTree, loadContentByUid, loadPackByUid, flattenTree, collectPackUrls, getCachedCategoryTree } from "@/lib/osler/content";
 import { NavigationStack } from "@/components/osler/navigation-stack";
 import type { ContentTreeNode, OsceContent, OsceStation } from "@/lib/osler/types";
 import { cn } from "@/lib/utils";
@@ -295,8 +295,8 @@ function OsceStudioInner({
     }
     let cancelled = false;
     setSelfPackError(false);
-    loadContentByUid(uid, "osce")
-      .then((loaded) => {
+    loadPackByUid(uid, "osce")
+      .then(({ node, content: loaded }) => {
         if (cancelled) return;
         if (loaded.type === "flashcard") {
           router.replace(routeFor("flashcards", { uid }));
@@ -306,7 +306,10 @@ function OsceStudioInner({
           router.replace(routeFor("qbank", { uid }));
           return;
         }
-        setSelfPack(nodeFromPack({ uid, type: "osce", title: loaded.meta?.title || uid, path: "" } as ContentTreeNode, loaded));
+        // Keep the manifest node's path: every station image resolves against
+        // it, so a node with an empty path turns /osce/<pack>/images/<file>
+        // into /osce/images/<file> and every one of them 404s.
+        setSelfPack(nodeFromPack({ ...node, title: loaded.meta?.title || node.title }, loaded));
       })
       .catch((err) => {
         if (cancelled) return;

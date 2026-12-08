@@ -56,8 +56,9 @@
     "test:flashcard-text": "node scripts/test-flashcard-note-text.mjs",
     "postinstall": "node scripts/fix-safari-lookbehind.mjs",
     "test:route-ready": "node scripts/check-route-ready.mjs",
+    "test:osce-assets": "node scripts/test-osce-pack-asset-urls.mjs",
     "test:migrations": "python scripts/test-publish-key-unique.py",
-    "prebuild": "npm run test:route-ready && npm run audit:i18n && npm run audit:prefix && npm run audit:admin-errors && npm run audit:admin-jargon && npm run audit:icon-buttons && npm run audit:bundle",
+    "prebuild": "npm run test:route-ready && npm run test:osce-assets && npm run audit:i18n && npm run audit:prefix && npm run audit:admin-errors && npm run audit:admin-jargon && npm run audit:icon-buttons && npm run audit:bundle",
     "audit:bundle": "node scripts/audit-bundle-roundtrip.mjs",
     "audit:heavy-libs": "node scripts/verify-heavy-libs.mjs",
     "smoke:cards": "node scripts/card-studio-smoke.mjs"
