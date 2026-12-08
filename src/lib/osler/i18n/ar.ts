@@ -3315,6 +3315,7 @@ export const ar = {
     "exam.hub.passed": "ناجح",
     "exam.hub.failed": "غير ناجح",
     "exam.hub.autoSubmitted": "إرسال تلقائي",
+    "exam.hub.deadlinePassed": "انتهى الوقت",
     "exam.hub.resume": "متابعة",
     "exam.hub.start": "ابدأ",
     "exam.hub.viewResult": "مراجعة",
@@ -3397,6 +3398,10 @@ export const ar = {
     "exam.errors.inProgressTitle": "المحاولة جارية بالفعل",
     "exam.errors.inProgressBody": "تابعها من قسم «قيد التنفيذ».",
     "exam.errors.startFailedTitle": "تعذّر بدء الاختبار",
+    "exam.errors.deadlinePassedTitle": "انتهى وقت المحاولة",
+    "exam.errors.deadlinePassedBody": "سُلّمت إجاباتك المحفوظة للتصحيح، وتظهر النتيجة عند إعلانها.",
+    "exam.errors.alreadySubmittedTitle": "المحاولة مُسلّمة بالفعل",
+    "exam.errors.alreadySubmittedBody": "سُلّمت هذه المحاولة من جهاز آخر. جارٍ تحديث الاختبارات.",
 
     "exam.tracker.tries": "محاولات الاختبار",
     "exam.tracker.average": "متوسط الدرجات",

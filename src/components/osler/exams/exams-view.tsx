@@ -52,9 +52,10 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { toast } from "@/hooks/use-toast";
-import { readCloudSession, startExamAttempt, fetchExamAttempt, type ExamSummary, type ExamResultSummary, type ExamFolderInfo } from "@/lib/osler/cloud";
+import { CloudApiError, readCloudSession, startExamAttempt, fetchExamAttempt, type ExamSummary, type ExamResultSummary, type ExamFolderInfo } from "@/lib/osler/cloud";
 import {
   activeExamFromPayload,
+  attemptIsResumable,
   clearActiveExam,
   hydrateExamCache,
   loadActiveExam,
@@ -192,7 +193,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
     }
     const activeState = await loadActiveExam();
     if (activeState) {
-      if (activeState.deadlineAt + 120_000 > Date.now() + activeState.clockSkewMs) {
+      if (attemptIsResumable(activeState, Date.now(), activeState.clockSkewMs)) {
         setActive(activeState);
       } else {
         void clearActiveExam().then(() => setActive(null));
@@ -274,6 +275,24 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
       setActive(state);
       enterAttempt(state);
     } catch (error: unknown) {
+      // The worker closes an attempt the moment it is submitted (409) or its
+      // deadline + grace passes (410). The row we rendered came from the
+      // cache, so drop the dead local copy and re-pull: the exam then renders
+      // the state it is actually in instead of a button that keeps failing.
+      if (error instanceof CloudApiError && (error.status === 409 || error.status === 410)) {
+        const expired = error.status === 410;
+        haptic("error");
+        if (active && active.examId === exam.id) {
+          await clearActiveExam();
+          setActive(null);
+        }
+        toast({
+          title: t(expired ? "exam.errors.deadlinePassedTitle" : "exam.errors.alreadySubmittedTitle"),
+          description: t(expired ? "exam.errors.deadlinePassedBody" : "exam.errors.alreadySubmittedBody"),
+        });
+        void pull();
+        return;
+      }
       const message = error instanceof Error ? error.message : String(error);
       toast({ title: t("exam.errors.startFailedTitle"), description: message, variant: "destructive" });
       haptic("error");
@@ -451,10 +470,25 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
     layerFolders: ExamFolderInfo[],
     isCurrentLayer: boolean,
   ) => {
-    // In-progress: regardless of exam state (closing the exam never strands a
+    // In progress: regardless of exam state (closing the exam never strands a
     // running attempt — the server resumes it); "converted" can't happen with
     // an attempt in flight (convert refuses while attempts are in progress).
-    const inProgress = scope.exams.filter((e) => e.myActiveAttempt && e.status !== "converted");
+    // Resume is only offered while the worker would still serve the attempt:
+    // in progress and inside deadline + grace. Past that the attempt was
+    // submitted or graded from its autosaved answers, so it belongs in the
+    // awaiting section, not behind a button that answers 409/410.
+    const liveAttempt = (e: ExamSummary) => (e.status === "converted" ? null : e.myActiveAttempt);
+    const inProgress = scope.exams.filter((e) => {
+      const attempt = liveAttempt(e);
+      return attempt != null && attemptIsResumable(attempt, now);
+    });
+    // Attempts the worker has already closed: submitted elsewhere, graded, or
+    // graded from autosave after the deadline. Released ones are results and
+    // live in My results, so only the still-awaiting ones render here.
+    const closedAttempts = scope.exams.filter((e) => {
+      const attempt = liveAttempt(e);
+      return attempt != null && !attemptIsResumable(attempt, now) && !e.released;
+    });
     // Available: active AND startable. Released ≠ finished: an exam whose
     // grades were already released can still be re-takeable while its window
     // is open, so "released" does NOT exclude it here.
@@ -462,6 +496,9 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
     const awaiting = scope.exams.filter(
       (e) => e.myAttempts > 0 && !e.myActiveAttempt && !e.released && (e.status === "active" || e.status === "closed"),
     );
+    // One list: a just-closed attempt is the freshest thing the student has,
+    // so it leads the section.
+    const awaitingRows = [...closedAttempts, ...awaiting];
     // The My-results opener belongs to the visible layer only: it opens the
     // results of the CURRENT scope, and a stale copy riding a layer behind
     // the stack would flash the wrong count during the slide.
@@ -532,10 +569,10 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
           )}
 
           {/* ── Submitted, awaiting results ── */}
-          {awaiting.length > 0 && (
+          {awaitingRows.length > 0 && (
             <section className="flex flex-col gap-2.5">
               <SectionHeading icon={Hourglass}>{t("exam.hub.awaiting")}</SectionHeading>
-              {awaiting.map((e) => (
+              {awaitingRows.map((e) => (
                 <ExamRow
                   key={e.id}
                   exam={e}
@@ -543,7 +580,12 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
                   lang={lang}
                   tone="muted"
                   badge={
-                    e.releaseAt != null && e.releaseAt > now ? (
+                    closedAttempts.includes(e) ? (
+                      <Badge variant="outline" className="gap-1">
+                        <CalendarClock className="size-3" />
+                        {t("exam.hub.deadlinePassed")}
+                      </Badge>
+                    ) : e.releaseAt != null && e.releaseAt > now ? (
                       <Badge variant="outline" className="gap-1">
                         <CalendarClock className="size-3" />
                         {t("exam.hub.resultsOn", { date: new Date(e.releaseAt).toLocaleString(lang === "ar" ? AR_DATE_LOCALE : "en", { dateStyle: "medium", timeStyle: "short" }) })}
@@ -682,7 +724,12 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
     // so the height never shifts when an exam's window opens).
     const subScoped = examsInSubtree(exams, folders, folder.id);
     const subOpen = subScoped.filter((e) => !e.myActiveAttempt && e.status === "active").length;
-    const subWip = subScoped.filter((e) => e.myActiveAttempt && e.status !== "converted").length;
+    // Folder stat counts only attempts that can still be resumed: a closed one
+    // is awaiting results, not work in progress.
+    const subWip = subScoped.filter((e) => {
+      const attempt = e.status === "converted" ? null : e.myActiveAttempt;
+      return attempt != null && attemptIsResumable(attempt, now);
+    }).length;
     return (
       <div key={folder.id} className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
         <div>
