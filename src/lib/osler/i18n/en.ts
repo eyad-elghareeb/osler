@@ -2408,7 +2408,7 @@ export const en = {
     "qbank.home.tutorDesc": "Get immediate feedback and explanations after each question.",
     "qbank.home.all": "All",
     "qbank.home.allPacks": "All Packs",
-    "qbank.home.selected": "selected",
+    "qbank.home.selected": "{n} selected",
     "qbank.home.createTest": "Create Test",
     "qbank.home.tip": "Tip",
     "qbank.home.tipContent": "Use Tutor mode for first-pass learning - you see the explanation immediately after submitting. Use Timed mode to practice pacing under real exam conditions.",

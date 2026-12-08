@@ -21,6 +21,7 @@
  * operator can never read or reference another's staged file.
  */
 
+import type { RateLimitBucket } from "../rate-buckets";
 import { verifyApiToken } from "./auth";
 import { MAX_UPLOAD_BYTES, deleteUpload, listUploads, stageUpload, type UploadStore } from "./uploads";
 import { readBinaryBody } from "../upload-multipart";
@@ -28,7 +29,7 @@ import { readBinaryBody } from "../upload-multipart";
 export interface UploadRouteDeps {
   json(body: unknown, status: number, origin: string, log: any): Response;
   /** Shared rate-limit gate (per-IP "admin" bucket, per-token "mcp_token"). */
-  rateLimit(key: string, bucket: string): boolean;
+  rateLimit(key: string, bucket: RateLimitBucket): boolean;
   auditLog(env: any, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<void>;
 }
 

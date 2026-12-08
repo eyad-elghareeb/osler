@@ -56,3 +56,35 @@ export async function claimUploadSlot(
   ).run();
   return Number(res?.meta?.changes ?? 0) === 1;
 }
+
+/** One tracked in-flight upload, as stored in content_uploads. */
+export interface TrackedUpload {
+  upload_id: string;
+  r2_key: string;
+  admin_user_id: string;
+  declared_size: number;
+  touched_at: number;
+}
+
+/**
+ * Look up an in-flight upload that belongs to `adminUserId`.
+ *
+ * Ownership is part of the predicate rather than a follow-up check, so a row
+ * minted by another admin is indistinguishable from one that does not exist:
+ * no admin can stage a part into, inspect, complete or abort another admin's
+ * upload, and the per-admin slot accounting cannot be driven by rows someone
+ * else minted. Upload ids travel in a query parameter and are not treated as
+ * secrets (see the part route), so "you must hold the id" was never a
+ * sufficient check on its own.
+ */
+export async function findUploadForAdmin(
+  db: D1Database,
+  uploadId: string,
+  adminUserId: string,
+): Promise<TrackedUpload | null> {
+  const row = await db.prepare(
+    `SELECT upload_id, r2_key, admin_user_id, declared_size, touched_at
+     FROM content_uploads WHERE upload_id = ? AND admin_user_id = ?`,
+  ).bind(uploadId, adminUserId).first<TrackedUpload>();
+  return row ?? null;
+}
