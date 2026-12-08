@@ -112,6 +112,22 @@ export { UserSyncHub };
 const PASSWORD_ITERATIONS = 100_000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // After a session token's JWT `exp` passes, it may still be rotated through
+/** Live/voice models the app offers (mirrors src/lib/osler/gemini-models.ts). */
+const LIVE_VOICE_MODELS = new Set([
+  "gemini-4-live",
+  "gemini-4-live-translate",
+  "gemini-3.8-live",
+  "gemini-3.8-live-extended-thinking",
+  "gemini-3.1-flash-live-preview",
+  "gemini-2.5-flash-native-audio-preview-12-2025",
+]);
+
+/** True when `model` is a Live/voice model this app ships. Exported so the
+ *  allowlist can be tested without standing up an authenticated session. */
+export function isSupportedLiveModel(model: string): boolean {
+  return LIVE_VOICE_MODELS.has(model);
+}
+
 // /v1/auth/refresh as long as the D1 session row is no older than this grace
 // window. Every successful refresh issues a brand-new 7-day session, so an
 // active user is never forced to re-enter their password; an abandoned
@@ -11370,6 +11386,20 @@ export default {
       // travel in a client-visible query string. Mint Google's documented
       // short-lived, single-use token instead, so the key stays in the Worker.
       if (request.method === "POST" && url.pathname === "/v1/account/gemini/live-token") {
+        // Which Live models the app offers (mirrors src/lib/osler/gemini-models.ts).
+        // Minting is not model-bound — the model is chosen in the socket's setup
+        // message — so this is a guard against a client asking for a voice model
+        // the app does not ship, not a binding on the token itself.
+        let requestedModel = "";
+        try {
+          const body = (await request.json()) as { model?: unknown } | null;
+          if (body && typeof body.model === "string") requestedModel = body.model.trim();
+        } catch {
+          // No body: the client wants the default model.
+        }
+        if (requestedModel && !isSupportedLiveModel(requestedModel)) {
+          return json({ error: "Unsupported Live model" }, 400, origin, log);
+        }
         if (!rateLimit(`user:${session.user.id}`, "gemini:live") || !rateLimit(ip, "gemini:live:ip")) {
           return json({ error: "Too many voice sessions" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
