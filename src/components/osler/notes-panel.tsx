@@ -460,10 +460,14 @@ export function NotesPanel({
     updateActive({ tags: activeNote.tags.filter((tt) => tt !== tag) });
   };
 
-  // Subtitle text for the header
+  // Subtitle text for the header. The no-title case is its own key: deriving
+  // it by splitting the translated sentence on ":" made the copy depend on a
+  // character that any translation is free to drop or move.
   const subtitleText = view === "list"
     ? packUid && !showAllPacks
-      ? t("qbank.notes.subtitle.thisPack", { name: packTitle ?? t("qbank.notes.subtitle.thisPack").split(":")[0].trim() })
+      ? packTitle
+        ? t("qbank.notes.subtitle.thisPack", { name: packTitle })
+        : t("qbank.notes.subtitle.thisPackNoName")
       : t("qbank.notes.subtitle.all")
     : t("qbank.notes.editing");
 

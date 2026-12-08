@@ -958,6 +958,7 @@ export const ar = {
     /* Notes panel */
     "qbank.notes.title": "الملاحظات",
     "qbank.notes.subtitle.thisPack": "في: {name}",
+    "qbank.notes.subtitle.thisPackNoName": "في هذه الحزمة",
     "qbank.notes.subtitle.all": "كل ملاحظاتك",
     "qbank.notes.editing": "تحرير ملاحظة",
     "qbank.notes.close": "إغلاق الملاحظات",
