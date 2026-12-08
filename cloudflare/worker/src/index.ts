@@ -6797,6 +6797,24 @@ function mapSupportMessageRow(r: any) {
   };
 }
 
+/** Which thread a filed ticket lands in.
+ *
+ *  A follow-up names the thread it belongs to, and that id decides where the
+ *  message row is written — so the id is a LINK, never a write grant. When the
+ *  caller cannot already read the named thread (it is not theirs and they hold
+ *  no access token for it), the ticket starts its own thread instead of
+ *  appending to a stranger's conversation, which the admin would otherwise read
+ *  as that student's own words. */
+export function ticketThreadIdFor(input: {
+  ticketId: string;
+  requestedThreadId: string | null;
+  callerCanReadThread: boolean;
+}): string {
+  const { ticketId, requestedThreadId, callerCanReadThread } = input;
+  if (!requestedThreadId || requestedThreadId === ticketId) return ticketId;
+  return callerCanReadThread ? requestedThreadId : ticketId;
+}
+
 async function supportThreadAccess(env: Env, threadId: string, session: Session | null, accessToken?: string): Promise<any | null> {
   const row = await env.DB.prepare("SELECT * FROM support_threads WHERE id = ? AND deleted_at IS NULL").bind(threadId).first<any>();
   if (!row) return null;
@@ -6911,7 +6929,16 @@ async function handleSupportTicketCreate(request: Request, env: Env, session: Se
     try { context = JSON.stringify(body.context).slice(0, 16_000); } catch { context = null; }
   }
   const t = now();
-  const threadId = typeof body.context?.threadId === "string" && body.context.threadId.length <= 64 ? body.context.threadId : tid;
+  // A follow-up names its thread; see ticketThreadIdFor. The token is the one
+  // the guest already holds for that thread (signed-in callers need none).
+  const requestedThreadId = typeof body.context?.threadId === "string" && body.context.threadId.length <= 64 ? body.context.threadId : null;
+  const threadAccessToken = typeof body.threadAccessToken === "string" && body.threadAccessToken.length >= 32 && body.threadAccessToken.length <= 256
+    ? body.threadAccessToken
+    : undefined;
+  const callerCanReadThread = requestedThreadId == null || requestedThreadId === tid
+    ? true
+    : (await supportThreadAccess(env, requestedThreadId, session, threadAccessToken)) != null;
+  const threadId = ticketThreadIdFor({ ticketId: tid, requestedThreadId, callerCanReadThread });
   const accessToken = typeof body.accessToken === "string" && body.accessToken.length >= 32 && body.accessToken.length <= 256
     ? body.accessToken
     : session ? null : b64url(crypto.getRandomValues(new Uint8Array(32)));

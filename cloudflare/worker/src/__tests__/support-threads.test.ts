@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { supportThreadsWithMessages } from "../support-threads";
+import { ticketThreadIdFor } from "../index";
 
 /** stands in for mapSupportMessageRow in index.ts */
 const mapMessage = (row: any) => ({ id: row.id, threadId: row.thread_id, message: row.message });
@@ -85,5 +86,29 @@ describe("supportThreadsWithMessages", () => {
     expect(out.map((t) => t.id)).toEqual(["t2", "t1"]);
     expect(out[0]).toMatchObject({ id: "t2", subject: "Second", status: "open", messages: [] });
     expect(out[1]).toMatchObject({ id: "t1", status: "closed" });
+  });
+});
+
+/**
+ * Where a follow-up lands. The regression this pins: a ticket body's
+ * `context.threadId` used to be trusted as-is, so anyone holding a thread id
+ * could append a message into another student's support conversation, a row
+ * the admin then reads as that student's own words.
+ */
+describe("ticketThreadIdFor", () => {
+  it("starts a new report in its own thread", () => {
+    expect(ticketThreadIdFor({ ticketId: "t-new", requestedThreadId: null, callerCanReadThread: false })).toBe("t-new");
+  });
+
+  it("joins the named thread when the caller can already read it", () => {
+    expect(ticketThreadIdFor({ ticketId: "t-new", requestedThreadId: "t-root", callerCanReadThread: true })).toBe("t-root");
+  });
+
+  it("refuses to append to a thread the caller cannot read", () => {
+    expect(ticketThreadIdFor({ ticketId: "t-new", requestedThreadId: "t-stranger", callerCanReadThread: false })).toBe("t-new");
+  });
+
+  it("treats its own id as its own thread", () => {
+    expect(ticketThreadIdFor({ ticketId: "t-same", requestedThreadId: "t-same", callerCanReadThread: false })).toBe("t-same");
   });
 });
