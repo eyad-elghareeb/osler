@@ -1733,7 +1733,7 @@ export function QuizView({
         }
         case "qbank.notes": if (!isExamMode) { e.preventDefault(); onToggleNotes(); } break;
         case "qbank.notesNew": if (!isExamMode) { e.preventDefault(); onNewNote(); } break;
-        case "qbank.quizSettings": if (!isExamMode) { e.preventDefault(); onToggleQuizSettings(); } break;
+        case "qbank.quizSettings": e.preventDefault(); onToggleQuizSettings(); break;
         case "qbank.calculator": { e.preventDefault(); onToggleCalculator(); } break;
         case "qbank.labValues": { e.preventDefault(); onToggleLabValues(); } break;
         case "qbank.retry":
@@ -1906,9 +1906,11 @@ export function QuizView({
           </div>
         </div>
 
-        {/* Quiz settings button — opens full settings panel. Hidden in exam
-            mode: timer/shuffle/pacing must not change mid-attempt. */}
-        {!isExamMode && !preview && (
+        {/* Quiz settings button — opens the full settings panel in every mode.
+            A running timed attempt locks the settings that would change it
+            mid-flight (see src/lib/osler/exam-settings.ts), so the button
+            itself no longer has to disappear. */}
+        {!preview && (
           <button
             data-walkthrough="qbank-settings"
             onClick={onToggleQuizSettings}

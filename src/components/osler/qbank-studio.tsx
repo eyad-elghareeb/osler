@@ -2037,6 +2037,7 @@ export function QBankStudio({
         <QuizSettingsPanel
           open={quizSettingsOpen}
           boundaryOpen={quizSettingsOpen}
+          examMode={!!session && session.mode === "timed" && !session.isReview && !session.completedAt}
           onClose={() => setQuizSettingsOpen(false)}
           tone="header"
         />
