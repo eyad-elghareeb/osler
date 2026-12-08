@@ -151,6 +151,13 @@
   align-items: center;
   justify-content: center;
   height: 48px;
+  /* iOS asks for 44x44; the height was already 48 but a narrow caption or a
+     three-letter zoom glyph could leave a button thinner than a fingertip. */
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  /* Never shrink: a squeezed button would clip its own caption, which is the
+     truncation this change exists to avoid. The bar scrolls instead. */
+  flex: 0 0 auto;
   padding-block: 0;
   padding-inline: 12px;
   font-size: 12px;
@@ -178,11 +185,41 @@
   justify-content: center;
 }
 
-/* Keep the full tool cluster usable on tablet widths — drop the captions
-   before the bar can overflow, as the reference runner is desktop-only. */
-@media (max-width: 1180px) {
-  .uworld-experience .tb:not(.menu) span,
+/* The toolbar sizes its captions from the space the BAR actually has, not from
+   the viewport. A fixed max-width breakpoint was written for one tablet and was
+   wrong on every other device: UWorld's own runner keeps its captions under the
+   icons on iPad, and the old rule dropped ours at exactly the width a student
+   uses. The bar is its own container now, so a wider device keeps captions and
+   only a genuinely narrow bar loses them.
+   Order of retreat: tighter caption type and gaps, then the counter's secondary
+   line, then the bar scrolls within itself. Captions are dropped only at phone
+   widths, where there is no room for a word under an icon — never truncated. */
+.uworld-experience .rt-top {
+  container-type: inline-size;
+  container-name: uwbar;
+  overflow-inline: auto;
+  overscroll-behavior-x: contain;
+}
+
+@container uwbar (max-width: 1180px) {
+  .uworld-experience .tb:not(.menu) {
+    padding-block: 0;
+    padding-inline: 6px;
+  }
+
+  .uworld-experience .tb span {
+    font-size: 10px;
+    line-height: 1.05;
+    letter-spacing: -0.01em;
+  }
+
   .uworld-experience .tb-info small {
+    display: none;
+  }
+}
+
+@container uwbar (max-width: 560px) {
+  .uworld-experience .tb span {
     display: none;
   }
 
@@ -1905,10 +1942,6 @@ body > .uw-win {
   .uworld-experience .rt-top {
     overflow-inline: auto;
     overscroll-behavior-x: contain;
-  }
-
-  .uworld-experience .tb:not(.menu) span {
-    display: none;
   }
 
   .uworld-experience .tb-info {

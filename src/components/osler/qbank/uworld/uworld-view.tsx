@@ -595,6 +595,7 @@ export function UWorldQuizView(props: Props) {
         <div className="rt-top osler-wco-bar osler-titlebar-safe-x osler-titlebar-pt">
           <button className="tb menu" onClick={() => { haptic("selection"); setListOpen((v) => !v); }} aria-label={listOpen ? t("uworld.hideListOpt") : t("uworld.showListOpt")}>
             <UwIco n="menu" s={24} />
+            <span>{listOpen ? t("uworld.hideListOpt") : t("uworld.showListOpt")}</span>
           </button>
           {!listOpen && (
             <button
@@ -605,6 +606,7 @@ export function UWorldQuizView(props: Props) {
               onClick={() => { haptic("selection"); onExitRequest(); }}
             >
               <ArrowLeft className="size-5" />
+              <span>{t("uworld.back")}</span>
             </button>
           )}
           <div className="tb-info">
