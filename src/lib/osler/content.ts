@@ -753,6 +753,31 @@ export async function loadNodeByUid(uid: string, engineHint?: EngineType): Promi
   throw new Error(`Content not found: ${uid}`);
 }
 
+export interface LoadedPack {
+  /** The manifest node the pack resolved from. Its `path` is the pack's folder
+   *  (with trailing slash) and is what every asset URL in the pack is built
+   *  from — see resolveContentAsset(). */
+  node: ContentTreeNode;
+  content: AnyContent;
+}
+
+/**
+ * Load a pack by uid and keep the manifest node it resolved from.
+ *
+ * Surfaces that open a pack from a `?uid=` deep link build their own pack node,
+ * and that node's `path` is not cosmetic: resolveContentAsset() resolves every
+ * bare image filename against it. A node built with an empty path rewrites
+ * /v1/content/<category>/<pack path>/images/<file> into
+ * /v1/content/<category>/images/<file>, and every image in the pack 404s.
+ * Returning the node next to the content means a caller cannot lose it.
+ */
+export async function loadPackByUid(uid: string, engineHint?: EngineType): Promise<LoadedPack> {
+  const node = await loadNodeByUid(uid, engineHint);
+  // loadNodeContent populates the memo itself (generation-guarded), so there
+  // is deliberately no second write here.
+  return { node, content: await loadNodeContent(node) };
+}
+
 export async function loadContentByUid(uid: string, engineHint?: EngineType): Promise<AnyContent> {
   const cached = cacheGet(uid);
   if (cached) {
@@ -762,12 +787,7 @@ export async function loadContentByUid(uid: string, engineHint?: EngineType): Pr
   const pending = pendingContentLoads.get(uid);
   if (pending) return pending;
 
-  const load = (async () => {
-    const node = await loadNodeByUid(uid, engineHint);
-    // loadNodeContent populates the memo itself (generation-guarded), so there
-    // is deliberately no second write here.
-    return loadNodeContent(node);
-  })();
+  const load = loadPackByUid(uid, engineHint).then((pack) => pack.content);
   pendingContentLoads.set(uid, load);
 
   try {
