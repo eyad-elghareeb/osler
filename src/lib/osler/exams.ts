@@ -40,6 +40,26 @@ export function canStartExam(exam: ExamSummary, now: number): boolean {
   return true;
 }
 
+/** Accept-after-deadline grace, mirroring the worker's SUBMIT_GRACE_MS. The
+ *  worker keeps serving an in-progress attempt for two minutes past its
+ *  deadline so a submit racing the countdown still lands; after that it grades
+ *  what was autosaved and answers 410, and 409 once the attempt is submitted.
+ *  The client has to draw the same boundary, or it offers Resume for an
+ *  attempt the worker has already closed. */
+export const EXAM_SUBMIT_GRACE_MS = 120_000;
+
+/** Whether the worker would still serve this attempt's live pack: it must be
+ *  in progress and inside deadline + grace. `clockSkewMs` is the runner's
+ *  measured skew, added to the local clock the same way the exam timer does. */
+export function attemptIsResumable(
+  attempt: { deadlineAt: number } | null | undefined,
+  now: number,
+  clockSkewMs = 0,
+): boolean {
+  if (!attempt) return false;
+  return attempt.deadlineAt + EXAM_SUBMIT_GRACE_MS > now + clockSkewMs;
+}
+
 /* ── Types ─────────────────────────────────────────────────────────────── */
 
 /** Everything the runner needs to drive an in-progress attempt. */

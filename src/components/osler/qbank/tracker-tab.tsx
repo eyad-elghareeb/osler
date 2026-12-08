@@ -40,6 +40,7 @@ import { ensureUiLang, loadUiLang } from "@/lib/osler/i18n";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useExamTries } from "@/components/osler/exams/tracker-exam-results";
+import { attemptIsResumable } from "@/lib/osler/exams";
 import type { ExamResultSummary } from "@/lib/osler/cloud";
 import { useOslerSession } from "@/lib/osler/session-context";
 import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
@@ -1218,7 +1219,7 @@ export function TrackerTab({
           {examTries.actives.map((r) => {
             // deadlineAt is an absolute epoch, so a local toLocaleTimeString
             // is correct; hide a time the sweep hasn't processed yet.
-            const overdue = r.deadlineAt != null && r.deadlineAt + 120_000 < Date.now();
+            const overdue = r.deadlineAt != null && !attemptIsResumable({ deadlineAt: r.deadlineAt }, Date.now());
             const time = r.deadlineAt != null && !overdue
               ? new Date(r.deadlineAt).toLocaleTimeString(lang === "ar" ? AR_DATE_LOCALE : "en", { hour: "2-digit", minute: "2-digit" })
               : null;
@@ -1237,17 +1238,24 @@ export function TrackerTab({
                       {time != null && <span className="tabular-nums">{t("exam.tracker.endsAt", { time })}</span>}
                     </div>
                   </div>
-                  <Button
-                    variant="default"
-                    size="sm"
-                    className="rounded-xl shrink-0"
-                    onClick={() => {
-                      haptic("selection");
-                      router.push(`/qbank/?tab=exams&exam=${encodeURIComponent(r.examId)}`);
-                    }}
-                  >
-                    <Play className="size-4 me-1.5" /> {t("exam.tracker.continueExam")}
-                  </Button>
+                  {overdue ? (
+                    <Badge variant="outline" className="shrink-0 gap-1 text-2xs">
+                      <Hourglass className="size-3" />
+                      {t("exam.hub.deadlinePassed")}
+                    </Badge>
+                  ) : (
+                    <Button
+                      variant="default"
+                      size="sm"
+                      className="rounded-xl shrink-0"
+                      onClick={() => {
+                        haptic("selection");
+                        router.push(`/qbank/?tab=exams&exam=${encodeURIComponent(r.examId)}`);
+                      }}
+                    >
+                      <Play className="size-4 me-1.5" /> {t("exam.tracker.continueExam")}
+                    </Button>
+                  )}
                 </div>
               </div>
             );

@@ -3323,6 +3323,7 @@ export const en = {
     "exam.hub.passed": "Passed",
     "exam.hub.failed": "Failed",
     "exam.hub.autoSubmitted": "Auto-submitted",
+    "exam.hub.deadlinePassed": "Deadline passed",
     "exam.hub.resume": "Resume",
     "exam.hub.start": "Start",
     "exam.hub.viewResult": "Review",
@@ -3405,6 +3406,10 @@ export const en = {
     "exam.errors.inProgressTitle": "Attempt already running",
     "exam.errors.inProgressBody": "Resume it from the In-progress section.",
     "exam.errors.startFailedTitle": "Could not start the exam",
+    "exam.errors.deadlinePassedTitle": "Deadline passed",
+    "exam.errors.deadlinePassedBody": "Your saved answers were submitted for grading. The result appears when it is released.",
+    "exam.errors.alreadySubmittedTitle": "Attempt already submitted",
+    "exam.errors.alreadySubmittedBody": "This attempt was submitted elsewhere. Refreshing your exams.",
 
     "exam.tracker.tries": "Exam tries",
     "exam.tracker.average": "Average score",
