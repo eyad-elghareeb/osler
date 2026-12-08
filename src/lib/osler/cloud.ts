@@ -1272,6 +1272,9 @@ export async function submitSupportTicket(input: {
   message: string;
   context?: Record<string, unknown>;
   accessToken?: string;
+  /** Guest follow-ups: the root thread's token, so the Worker can verify the
+   *  caller may append to the thread named in context.threadId. */
+  threadAccessToken?: string;
 }): Promise<{ accessToken?: string }> {
   const session = readCloudSession();
   return request<{ accessToken?: string }>("/v1/support/tickets", { method: "POST", body: JSON.stringify(input) }, session?.token);

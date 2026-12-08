@@ -104,6 +104,10 @@ export interface SupportTicket {
   deletedAt?: number;
   /** Guest-only bearer secret returned when the ticket is filed. */
   accessToken?: string;
+  /** Guest-only: the access token of the THREAD this ticket follows up on, so
+   *  the Worker can verify the caller may append to it. Never sent for a new
+   *  report, and never used as this ticket's own token. */
+  threadAccessToken?: string;
   /** True once the Worker accepted the ticket. */
   synced: boolean;
   /** Delivery retry state for offline/queued reports. */
@@ -430,6 +434,9 @@ export async function fileFollowUp(thread: TicketThread, message: string): Promi
     subject: `Re: ${thread.subject}`.slice(0, TICKET_SUBJECT_MAX),
     message,
     context: { ...root.context, threadId: thread.id },
+    // The Worker only lets a follow-up join a thread the caller can already
+    // read; a guest proves that with the root ticket's token.
+    ...(root.accessToken ? { threadAccessToken: root.accessToken } : {}),
   });
 }
 
@@ -441,6 +448,7 @@ export async function fileTicket(input: {
   subject: string;
   message: string;
   context?: TicketContext;
+  threadAccessToken?: string;
 }): Promise<SupportTicket> {
   const ticket: SupportTicket = {
     id: randomId(),
