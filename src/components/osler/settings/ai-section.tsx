@@ -9,6 +9,7 @@ import { type StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { applyGeminiKeyInfo, GEMINI_CLOUD_SYNCED_FLAG } from "@/lib/osler/cloud";
 import { ToggleSwitch } from "./backup-native-section";
+import { FormField } from "@/components/osler/ui-primitives";
 import {
   GEMINI_MODELS as MODELS,
   GEMINI_LIVE_MODELS as OSCE_VOICE_MODELS,
@@ -16,6 +17,7 @@ import {
   DEFAULT_GEMINI_LIVE_MODEL,
 } from "@/lib/osler/gemini-models";
 import { geminiApiBase } from "@/lib/osler/gemini-url";
+import { toast } from "@/hooks/use-toast";
 
 const STORAGE_KEYS = {
   apiKey: "osler_gemini_api_key",
@@ -206,7 +208,7 @@ export function AiSettingsSection() {
 
   const handleTestKey = async () => {
     if (!draft.apiKey.trim()) {
-      setTestResult(t("settings.ai.noKeyEntered"));
+      toast({ title: t("settings.ai.noKeyEntered"), variant: "destructive" });
       return;
     }
     setTesting(true);
@@ -219,10 +221,13 @@ export function AiSettingsSection() {
       if (data?.models?.length) {
         setTestResult(t("settings.ai.keyValid", { n: data.models.length }));
       } else {
-        setTestResult(t("settings.ai.unexpectedResponse"));
+        // The key was rejected or the endpoint answered something we cannot
+        // read: session-level, so it goes to a toast rather than sitting under
+        // the button as a paragraph.
+        toast({ title: t("settings.ai.unexpectedResponse"), variant: "destructive" });
       }
     } catch {
-      setTestResult(t("settings.ai.connectionFailed"));
+      toast({ title: t("settings.ai.connectionFailed"), variant: "destructive" });
     } finally {
       setTesting(false);
     }
@@ -245,35 +250,38 @@ export function AiSettingsSection() {
 
       <div className="space-y-4">
         {/* API Key */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-muted-foreground flex items-center justify-between">
-            <span>{t("settings.ai.apiKey")}</span>
-            {draft.apiKey !== saved.apiKey && (
-              <span className="text-2xs text-warning font-normal">{t("settings.ai.unsaved")}</span>
-            )}
-          </label>
+        <FormField
+          htmlFor="ai-api-key"
+          label={
+            <>
+              <span>{t("settings.ai.apiKey")}</span>
+              {draft.apiKey !== saved.apiKey && (
+                <span className="text-2xs text-warning font-normal">{t("settings.ai.unsaved")}</span>
+              )}
+            </>
+          }
+          error={errors.apiKey}
+          hint={t("settings.ai.getKey")}
+        >
           <input
+            id="ai-api-key"
             type="password"
             value={draft.apiKey}
             onChange={(e) => setField("apiKey", e.target.value)}
             placeholder={t("settings.ai.apiKeyPlaceholder")}
-            className={`flex-1 w-full h-9 rounded-lg border bg-card px-3 text-sm outline-none transition-colors ${
+            aria-invalid={errors.apiKey ? true : undefined}
+            aria-describedby={errors.apiKey ? "ai-api-key-error" : "ai-api-key-hint"}
+            className={`w-full h-9 rounded-lg border bg-card px-3 text-sm outline-none transition-colors ${
               errors.apiKey ? "border-destructive focus:border-destructive" : "border-border focus:border-primary"
             }`}
           />
-          {errors.apiKey && <p className="text-2xs text-destructive">{errors.apiKey}</p>}
-          {!errors.apiKey && (
-            <p className="text-2xs text-muted-foreground">
-              {t("settings.ai.getKey")}
-            </p>
-          )}
-        </div>
+        </FormField>
 
         {/* Model + Max wait */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-muted-foreground">{t("settings.ai.model")}</label>
+          <FormField htmlFor="ai-model" label={t("settings.ai.model")}>
             <select
+              id="ai-model"
               value={draft.model}
               onChange={(e) => setField("model", e.target.value)}
               className="w-full h-9 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
@@ -282,13 +290,15 @@ export function AiSettingsSection() {
                 <option key={id} value={id}>{label}</option>
               ))}
             </select>
-          </div>
+          </FormField>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-muted-foreground">{t("settings.ai.maxWait")}</label>
+          <FormField htmlFor="ai-max-wait" label={t("settings.ai.maxWait")} error={errors.maxWait}>
             <select
+              id="ai-max-wait"
               value={draft.maxWait}
               onChange={(e) => setField("maxWait", e.target.value)}
+              aria-invalid={errors.maxWait ? true : undefined}
+              aria-describedby={errors.maxWait ? "ai-max-wait-error" : undefined}
               className={`w-full h-9 rounded-lg border bg-card px-3 text-sm outline-none transition-colors ${
                 errors.maxWait ? "border-destructive" : "border-border focus:border-primary"
               }`}
@@ -298,8 +308,7 @@ export function AiSettingsSection() {
               <option value="60">{t("settings.ai.maxWait.60")}</option>
               <option value="120">{t("settings.ai.maxWait.120")}</option>
             </select>
-            {errors.maxWait && <p className="text-2xs text-destructive">{errors.maxWait}</p>}
-          </div>
+          </FormField>
         </div>
 
         {/* Test result */}
@@ -320,9 +329,13 @@ export function AiSettingsSection() {
           </p>
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground">{t("settings.ai.liveModel")}</label>
+              <FormField
+                htmlFor="ai-live-model"
+                label={t("settings.ai.liveModel")}
+                hint={t("settings.ai.liveModelDesc")}
+              >
                 <select
+                  id="ai-live-model"
                   value={typeof window !== "undefined" ? localStorage.getItem(OSCE_STORAGE_KEYS.liveModel) || DEFAULT_GEMINI_LIVE_MODEL : DEFAULT_GEMINI_LIVE_MODEL}
                   onChange={(e) => { localStorage.setItem(OSCE_STORAGE_KEYS.liveModel, e.target.value); }}
                   className="w-full h-9 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
@@ -331,13 +344,14 @@ export function AiSettingsSection() {
                     <option key={id} value={id}>{label}</option>
                   ))}
                 </select>
-                <p className="text-2xs text-muted-foreground">
-                  {t("settings.ai.liveModelDesc")}
-                </p>
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground">{t("settings.ai.ttsRate")}</label>
+              </FormField>
+              <FormField
+                htmlFor="ai-tts-rate"
+                label={t("settings.ai.ttsRate")}
+                hint={t("settings.ai.ttsRateDesc")}
+              >
                 <select
+                  id="ai-tts-rate"
                   value={typeof window !== "undefined" ? localStorage.getItem(OSCE_STORAGE_KEYS.ttsRate) || "0.95" : "0.95"}
                   onChange={(e) => { localStorage.setItem(OSCE_STORAGE_KEYS.ttsRate, e.target.value); }}
                   className="w-full h-9 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
@@ -348,10 +362,7 @@ export function AiSettingsSection() {
                   <option value="1.2">{t("settings.ai.ttsRate.fast")}</option>
                   <option value="1.5">{t("settings.ai.ttsRate.fastest")}</option>
                 </select>
-                <p className="text-2xs text-muted-foreground">
-                  {t("settings.ai.ttsRateDesc")}
-                </p>
-              </div>
+              </FormField>
             </div>
 
             {/* Live transcripts opt-in (default off) */}
