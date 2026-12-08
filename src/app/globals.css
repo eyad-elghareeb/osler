@@ -2790,12 +2790,8 @@ html.osler-ar kbd {
 .osler-content-ar {
   font-family: var(--font-cairo), var(--font-geist-sans), system-ui, sans-serif;
   direction: rtl;
-  text-align: end;
-}
-.osler-content-ar .callout,
-.osler-content-ar .warning {
-  border-inline-start: none;
-  border-inline-end: 4px solid currentColor;
+  /* stylelint-disable-next-line liberty/use-logical-spec, logical-css/require-logical-keywords -- direction-scoped rule: physical right is the intended side */
+  text-align: right;
 }
 
 /* Content bodies marked lang="ar" (via dirForContent + the lang attribute on
@@ -2807,22 +2803,13 @@ html.osler-ar kbd {
 :lang(ar).library-article {
   font-family: var(--font-cairo), var(--font-geist-sans), system-ui, sans-serif;
 }
-:lang(ar) .callout,
-:lang(ar) .warning {
-  border-inline-start: none;
-  border-inline-end: 4px solid currentColor;
-}
 
 /* When UI is RTL, mirror common asymmetric patterns.
    We rely on Tailwind logical properties (ms-, me-, ps-, pe-, start-, end-)
    in component code wherever possible. This block catches stragglers. */
 html[dir="rtl"] .library-article {
-  text-align: end;
-}
-html[dir="rtl"] .library-article .callout,
-html[dir="rtl"] .library-article .warning {
-  border-inline-start: none;
-  border-inline-end: 4px solid currentColor;
+  /* stylelint-disable-next-line liberty/use-logical-spec, logical-css/require-logical-keywords -- direction-scoped rule: physical right is the intended side */
+  text-align: right;
 }
 html[dir="rtl"] .library-article pre,
 html[dir="rtl"] .library-article code {
@@ -2853,7 +2840,8 @@ html[dir="rtl"] .rtl-flip-x {
 
 /* Search input — keep caret on the correct side */
 html[dir="rtl"] input::placeholder {
-  text-align: end;
+  /* stylelint-disable-next-line liberty/use-logical-spec, logical-css/require-logical-keywords -- direction-scoped rule: physical right is the intended side */
+  text-align: right;
 }
 
 /* Tooltip & popover arrows flip naturally with `dir` since floating-ui
