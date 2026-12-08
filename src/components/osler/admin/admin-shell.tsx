@@ -271,7 +271,7 @@ function AdminShellInner({ children }: AdminShellProps) {
   if (canAccess && isAuthorizeRoute) {
     return (
       <AdminProvider identity={identity}>
-        <div className="min-h-screen bg-background safe-pt safe-pb">{children}</div>
+        <div className="min-h-dvh bg-background safe-pt safe-pb">{children}</div>
       </AdminProvider>
     );
   }
