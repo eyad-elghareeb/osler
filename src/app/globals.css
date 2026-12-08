@@ -2838,10 +2838,11 @@ html[dir="rtl"] .rtl-flip-x {
   transform: scaleX(-1);
 }
 
-/* Search input — keep caret on the correct side */
+/* Search input — keep the placeholder on the side the text starts from.
+   `start`, not `right`: the scope is the document direction, and an LTR field
+   (a URL, an e-mail) inside an Arabic UI should still align left. */
 html[dir="rtl"] input::placeholder {
-  /* stylelint-disable-next-line liberty/use-logical-spec, logical-css/require-logical-keywords -- direction-scoped rule: physical right is the intended side */
-  text-align: right;
+  text-align: start;
 }
 
 /* Tooltip & popover arrows flip naturally with `dir` since floating-ui
@@ -4310,31 +4311,35 @@ html.osler-ar body,
 }
 
 /* ── 17. RTL support ──────────────────────────────────────────────────
- * When the editor is in RTL mode (Arabic UI), flip the block-edit
- * handle to the RIGHT side, swap blockquote border to the right, and
- * ensure list padding starts from the right. The `dir="rtl"` attribute
- * on the wrapper handles text direction automatically; these rules
- * handle the UI chrome that's positioned absolutely. */
-.osler-milkdown-editor--rtl .milkdown .ProseMirror {
-  padding-inline: 1rem 3rem !important;
-}
+ * The editor wrapper sets `dir` on itself (milkdown-editor.tsx:797), so the
+ * logical base rules above already mirror in Arabic: `padding-inline-start`
+ * on the ProseMirror reserves the handle gutter at the text's starting edge
+ * (right in RTL), `border-inline-start` puts the quote stripe there too, and
+ * the list padding follows the reading direction on its own.
+ *
+ * This block used to re-declare all three "for RTL" and, once the bases were
+ * logical, each re-declaration mirrored a second time:
+ *   - padding-inline 1rem 3rem inverted the base 3rem 1rem, so the text
+ *     started flush against the right edge with the gutter stranded on the
+ *     left, under nothing;
+ *   - border-inline-start:none + border-inline-end:3px moved the stripe to
+ *     the side the quote ends on;
+ *   - padding-inline-start:0 + padding-inline-end:1.5rem moved the list
+ *     marker gutter to the left, outside the text block;
+ *   - the .absolute.end-1\.5 flip re-flipped a utility that is already
+ *     logical.
+ * The block handle is the one thing here floating-ui still positions
+ * physically, so it is the only rule left. */
 .osler-milkdown-editor--rtl .milkdown .milkdown-block-handle {
-  inset-inline: auto 4px;
-}
-.osler-milkdown-editor--rtl .milkdown .ProseMirror blockquote {
-  border-inline-start: none;
-  border-inline-end: 3px solid var(--crepe-color-primary);
-  border-radius: 0.25rem 0 0 0.25rem;
-}
-.osler-milkdown-editor--rtl .milkdown .ProseMirror ul,
-.osler-milkdown-editor--rtl .milkdown .ProseMirror ol {
-  padding-inline-start: 0 !important;
-  padding-inline-end: 1.5rem !important;
-}
-/* Image upload button moves to the left in RTL */
-.osler-milkdown-editor--rtl .absolute.end-1\.5 {
-  inset-inline-end: auto;
-  inset-inline-start: 0.375rem;
+  /* inline-start is the text's starting edge — left in LTR, right in RTL —
+     which is the side the handle belongs to. floating-ui writes an inline
+     `left`/`top`, and an inline style beats any stylesheet declaration, so
+     `end: auto` does not remove it: what pins the handle is the non-auto
+     `right` (inline-start in RTL), which wins the over-constrained
+     absolutely-positioned box resolution because the wrapper is
+     direction: rtl. Result in Arabic: 4px from the right edge, inside the
+     3rem inline-start gutter. */
+  inset-inline: 4px auto;
 }
 
 
