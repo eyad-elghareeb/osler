@@ -566,7 +566,7 @@ export function SessionStartDialog({
                           transition={MOTION_TRANSITION.quick}
                         >
                   <div
-                    className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto overscroll-contain osler-scroll pr-1"
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto overscroll-contain osler-scroll pe-1"
                     data-walkthrough="launch-chapters"
                   >
                     {chapters.map((ch) => {

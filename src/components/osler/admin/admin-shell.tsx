@@ -370,7 +370,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             padding-right REPLACES this row's own right padding (px split
             below), reserving the controls column exactly once — on the
             header it would stack with the row's own padding. */}
-        <div className="osler-titlebar-safe-x h-full w-full pl-3 sm:pl-4 pr-3 sm:pr-4 flex items-center gap-2 sm:gap-3">
+        <div className="osler-titlebar-safe-x h-full w-full ps-3 sm:ps-4 pe-3 sm:pe-4 flex items-center gap-2 sm:gap-3">
           {/* Logo doubles as the sidebar toggle — desktop: collapse/expand;
               mobile: open slide-in sheet. The Dashboard nav item remains the
               route home, so no separate menu button is needed. */}

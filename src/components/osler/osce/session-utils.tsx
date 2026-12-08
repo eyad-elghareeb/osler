@@ -164,7 +164,7 @@ export function OsceStreamBubble({
         {label}
       </div>
       <div
-        className="px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-card border border-border text-sm leading-relaxed shadow-e1"
+        className="px-3.5 py-2.5 rounded-2xl rounded-ss-sm bg-card border border-border text-sm leading-relaxed shadow-e1"
       >
         <AiMarkdown text={shown} writing={shown.length < text.length} />
       </div>

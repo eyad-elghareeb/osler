@@ -367,7 +367,7 @@ export function FloatingArticleModal({
                     animate={{ width: 280, opacity: 1 }}
                     exit={{ width: 0, opacity: 0 }}
                     transition={MOTION_TRANSITION.quick}
-                    className="border-r border-border bg-sidebar overflow-hidden flex flex-col"
+                    className="border-e border-border bg-sidebar overflow-hidden flex flex-col"
                   >
                     <div className="flex-1 overflow-y-auto osler-scroll p-2 space-y-0.5">
                       {allArticles.map((a) => (

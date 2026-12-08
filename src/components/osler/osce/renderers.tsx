@@ -39,7 +39,7 @@ export function DataTablesRenderer({ tables }: { tables?: OsceDataTable[] }) {
                   <thead>
                     <tr>
                       {t.headers.map((h, hi) => (
-                        <th key={hi} className="text-left px-2 py-1 font-bold text-muted-foreground border-b border-border text-2xs uppercase tracking-wider">
+                        <th key={hi} className="text-start px-2 py-1 font-bold text-muted-foreground border-b border-border text-2xs uppercase tracking-wider">
                           {h}
                         </th>
                       ))}
@@ -99,7 +99,7 @@ export function DataImagesRenderer({
                   <div className="text-2xs font-bold text-primary-bright uppercase tracking-wider px-3 pt-3">{im.title}</div>
                 )}
                 <button
-                  className="w-full cursor-pointer text-left"
+                  className="w-full cursor-pointer text-start"
                   aria-label={t("osce.openImage")}
                   onClick={(e) => { e.stopPropagation(); setViewerIndex(i); }}
                 >
@@ -161,7 +161,7 @@ export function PrintedMaterialsPanel({
                 <button
                   key={i}
                   onClick={() => setViewerIndex(i)}
-                  className="rounded-lg border border-border overflow-hidden bg-background text-left group"
+                  className="rounded-lg border border-border overflow-hidden bg-background text-start group"
                 >
                   <img
                     src={src}
@@ -485,7 +485,7 @@ export function LiveVoiceOverlay({
               )}
               {/* User's interim speech */}
               {interimText && (
-                <div className="self-end max-w-[85%] px-3.5 py-2 rounded-2xl rounded-tr-sm bg-primary/5 border border-primary/10 text-sm text-muted-foreground italic">
+                <div className="self-end max-w-[85%] px-3.5 py-2 rounded-2xl rounded-se-sm bg-primary/5 border border-primary/10 text-sm text-muted-foreground italic">
                   {interimText}
                 </div>
               )}

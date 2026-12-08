@@ -1895,7 +1895,7 @@ function FlashcardStudioInner({
                       </p>
                     </div>
                     <ContentCacheButton packId={node.uid} urls={packUrls} />
-                    <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ml-auto shrink-0" />
+                    <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0" />
                   </div>
                   {node.description && (
                     <p className="text-xs text-muted-foreground/70 line-clamp-2 mb-3">
@@ -2129,7 +2129,7 @@ function FlashcardStudioInner({
 
           <button
             onClick={restartDeck}
-            className="hidden sm:flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ml-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="hidden sm:flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ms-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             title={t("flash.restartTooltip")}
             aria-label={t("flash.restartTooltip")}
           >
@@ -2407,7 +2407,7 @@ function FlashcardStudioInner({
                   }
                 }}
                 {...(!isBranch ? ctxLinkAttrs(routeFor("flashcards", { uid: child.uid }), child.title) : {})}
-                className="osler-fade-in text-left bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 hover:bg-primary/[0.02] transition-colors group"
+                className="osler-fade-in text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 hover:bg-primary/[0.02] transition-colors group"
               >
                 <div className="flex items-center gap-3 mb-3">
                   <div
@@ -2427,7 +2427,7 @@ function FlashcardStudioInner({
                         : t("flash.home.cards", { n: count })}
                     </p>
                   </div>
-                  <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ml-auto shrink-0" />
+                  <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0" />
                 </div>
                 {child.description && (
                   <p className="text-xs text-muted-foreground/70 line-clamp-2 mb-3">

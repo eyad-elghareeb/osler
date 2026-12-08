@@ -237,7 +237,7 @@ export function AiSettingsSection() {
       <p className="text-xs text-muted-foreground mb-5">
         {t("settings.ai.subtitle")}
         {cloudSynced && (
-          <span className="ml-2 inline-flex items-center gap-1 text-success">
+          <span className="ms-2 inline-flex items-center gap-1 text-success">
             <Cloud className="size-3" /> {t("settings.ai.savedToAccount")}
           </span>
         )}

@@ -785,7 +785,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
               transition={MOTION_SPRING.soft}
               className={cn(
                 "absolute top-0 bottom-0 bg-sidebar flex flex-col safe-pt",
-                rtl ? "right-0" : "left-0",
+                "end-0",
                 activeFile ? "w-80 max-w-[85vw]" : "w-full"
               )}
               onClick={(e) => e.stopPropagation()}
@@ -811,7 +811,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
         )}
       </AnimatePresence>
 
-      <aside className="hidden md:flex flex-col w-72 shrink-0 border-r border-border bg-sidebar">
+      <aside className="hidden md:flex flex-col w-72 shrink-0 border-e border-border bg-sidebar">
         <SidebarContent
           tree={displayTree}
           articleCount={allArticles.length}
@@ -2206,7 +2206,7 @@ function EmptyState({
                 <button
                   key={a.file}
                   onClick={() => onOpen(a.file)}
-                  className="text-left text-xs px-3 py-2 rounded-md border border-border bg-card hover:border-primary/40 transition-colors"
+                  className="text-start text-xs px-3 py-2 rounded-md border border-border bg-card hover:border-primary/40 transition-colors"
                 >
                   <div className="truncate font-medium" title={a.title}>{a.title}</div>
                   <div className="text-muted-foreground text-2xs mt-0.5">

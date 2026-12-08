@@ -225,7 +225,7 @@ function KeyCaptureInput({
     <div className="flex items-center gap-2">
       <button
         onClick={() => setCapturing(true)}
-        className="w-full h-8 px-2 rounded border border-border bg-card text-xs font-mono text-left hover:border-primary/60 transition-colors"
+        className="w-full h-8 px-2 rounded border border-border bg-card text-xs font-mono text-start hover:border-primary/60 transition-colors"
       >
         {value ? describeBinding(value) : <span className="text-muted-foreground italic">{t("settings.shortcuts.clickToSet")}</span>}
       </button>
