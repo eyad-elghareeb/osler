@@ -78,6 +78,7 @@
 import { gzipString, gunzipString } from "./sync-docs";
 import { sendEmailBatch, emailProviderReady, examResultsReleasedEmail, type EmailEnv } from "./email";
 import type { UserSyncHub } from "./realtime-hub";
+import type { RateLimitBucket } from "./rate-buckets";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
 
@@ -124,7 +125,7 @@ export interface ExamRouteCtx {
   auditLog: (env: any, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null, log?: any) => Promise<void>;
   id: () => string;
   now: () => number;
-  rateLimitUser: (userId: string, bucket: string) => boolean;
+  rateLimitUser: (userId: string, bucket: RateLimitBucket) => boolean;
   /** Keeps post-response work (release emails) alive past the response.
    *  Absent on the cron path — there the outer waitUntil(sweep) owns it. */
   waitUntil?: (promise: Promise<unknown>) => void;
@@ -140,7 +141,7 @@ const SUBMIT_GRACE_MS = 120_000;
  *  cannot outlast it by much (duration + 10 min headroom). */
 export const EXAM_ASSET_TICKET_MS = 6 * 60 * 60 * 1000;
 /** Exam progress autosave + list pulls: burst-tolerant, hall-tolerant. */
-export const EXAM_RATE_BUCKET = "exam_user";
+export const EXAM_RATE_BUCKET: RateLimitBucket = "exam_user";
 /** Written answers are free text: hard server-side cap per answer. */
 export const EXAM_WRITTEN_MAX_CHARS = 20_000;
 /** Choice indexes (MCQ / EMQ stem / passage question). EMQ sets can carry
@@ -3112,7 +3113,7 @@ export async function handleExamAssetRequest(
   request: Request,
   url: URL,
   origin: string,
-  rateLimit: (ip: string, bucket: string) => boolean,
+  rateLimit: (ip: string, bucket: RateLimitBucket) => boolean,
   clientIpOf: (request: Request) => string,
 ): Promise<Response | null> {
   const match = url.pathname.match(/^\/v1\/exams\/([^/]+)\/assets\/(.+)$/);

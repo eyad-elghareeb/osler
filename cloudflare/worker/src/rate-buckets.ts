@@ -1,0 +1,157 @@
+// Rate-limit budgets, and the bucket type derived from them.
+//
+// The table is the single source of truth: `RateLimitBucket` is
+// `keyof typeof RATE_LIMIT_MAX`, so a call site that names a bucket which is
+// not declared here fails to compile instead of silently running on the
+// 60/min fallback. That fallback is what let "mcp-token" (hyphen) spend a
+// budget the table declared as "mcp_token" for months: the declared 240 never
+// applied and nothing said so.
+//
+// Keys are namespaced by shape:
+//   ip:*       per-IP ceilings (a shared NAT is one IP)
+//   <route>    per-IP budget for that route family
+//   <route>_user / _ip   the per-user and per-IP halves of a two-key check
+// A bucket is either spent with rateLimit(ip, bucket) or
+// rateLimitUser(userId, bucket); both increment the shared ip:global entry.
+
+export const RATE_LIMIT_MAX = {
+  "auth:login": 12,
+  "auth:register": 6,
+  "auth:reset": 6,
+  "auth:google:start": 10,
+  "auth:google:consume": 12,
+  "auth:refresh": 30,
+  "guest": 12,
+  // Per-IP ceiling across every bucket. This is a CRIME backstop, not a
+  // capacity control: it exists so one client cannot fan out across all
+  // buckets at once and bypass each individual limit. Sized for the shared-NAT
+  // case — a university or hospital where an entire 200-student cohort leaves
+  // through ONE egress IP. At the old 600/min a 200-seat room was 429'd
+  // wholesale roughly 3 requests per student per minute, so the limiter was
+  // the thing failing under load rather than protecting against it. 6000/min
+  // still caps a single hostile client (the real protection is the per-bucket
+  // limits, the D1 login lockout, and Turnstile) while letting a full
+  // lecture-hall-sized room work normally.
+  "ip:global": 6000,
+  "content": 240,
+  // The publish-time edit-event poll. Separated from `content` because it runs
+  // on a client timer and would otherwise compete with the manifest/asset
+  // fetches that actually paint the page.
+  "content:edits": 600,
+  // Media Range requests (video seeking). Deliberately separate from
+  // `content` and far more generous: one lecture issues dozens of ranges
+  // (initial probe + one per seek + re-probes after every stall), and an
+  // exam cohort on one campus NAT shares the IP bucket, so sharing the 240/min
+  // `content` budget made students 429 each other's video mid-playback. Ranges
+  // are bounded byte reads off a key already in flight, not cold metadata
+  // lookups, so the ceiling here is sized to stop a seek loop, not to ration
+  // normal playback. 1200/min covers ~4 concurrent 4K streams per student in
+  // a 200-seat room and still caps a deliberate hammering loop.
+  "media": 1200,
+  "admin": 600,
+  // Bulk admin routes get their OWN bucket. They are inherently many requests
+  // (an auto-looper re-invokes a budget-bounded run until it reports complete —
+  // 200+ for a large folder on a free plan), and sharing `admin` meant a long
+  // import ate the interactive admin's budget, so an operator's own clicks and
+  // page loads started 429ing while a background job ran. Separating them keeps
+  // each honest; the shared `ip:global` ceiling still bounds a single client.
+  "admin:bulk": 3000,
+  // The `admin:bulk` bucket covers only loop routes and is admin-gated, but a
+  // stolen admin token can still drive hundreds of calls a minute through it.
+  // It therefore draws on a SHARED allowance rather than only `ip:global`, so a
+  // scripted bulk import degrades (429, which every auto-looper retries) instead
+  // of fully displacing the auth buckets on the same egress IP.
+  "ip:bulk": 2000,
+  // Sync steady-state is one HEAD per reconcile plus occasional pushes — a
+  // per-IP bucket starves an exam hall behind one NAT (30/min shared by the
+  // whole room), while barely slowing a distributed attacker (per-isolate
+  // buckets). So sync is keyed BOTH ways: a generous per-USER budget for
+  // legitimate devices, plus a loose per-IP ceiling for abuse. See the
+  // GET/PUT /v1/sync handlers.
+  "sync_user": 60,
+  "sync_ip": 600,
+  // Realtime sync pokes: one ticket mint per (re)connect plus the upgrade
+  // itself, so steady state is ~2 requests per reconnect. The old 30/min
+  // comment claimed a classroom was covered, but it is per-IP: when a Wi-Fi
+  // blip or an AP reboot drops a 200-student room's sockets at once, every
+  // client reconnects inside the same few seconds and the 31st onward was
+  // 429'd — so a shared-NAT blip turned into a room-wide sync outage that had
+  // to be waited out, with the socket upgrade being the one route that cannot
+  // gracefully degrade (the client falls back to polling, but the ticket mint
+  // it needs to even try is what got refused). 600/min covers a full-room
+  // simultaneous reconnect storm with headroom and still caps a connect loop.
+  "realtime": 600,
+  // Exam mode student traffic: list pulls (~2/min while the exams hub is
+  // open), a progress autosave every ~20s during an attempt, and one
+  // start/submit per attempt. 240/min is sized for an exam hall sharing one
+  // isolate — the per-USER key means one student can never crowd out another.
+  "exam_user": 240,
+  "search": 30,
+  // Per-MCP-token budget, checked in addition to the shared per-IP "admin"
+  // bucket below. The IP bucket alone means every agent token that happens
+  // to call out from the same egress IP (a hosted agent platform, a shared
+  // office NAT, etc.) draws from one pool — a single busy token can starve
+  // both the human admin panel and every other token on that IP. Keying a
+  // second check by token id contains a noisy/misbehaving token to its own
+  // budget without touching anyone else's. 240/min comfortably covers a
+  // large create_content_pack batch import loop while still bounding worst
+  // case D1/R2 load from a single credential.
+  "mcp_token": 240,
+  // Analytics: 12 batches/min per IP. At 20 events/batch that's 240 writes/min
+  // = 345K/day worst case — still over the daily cap, but the global cap
+  // (ANALYTICS_DAILY_WRITE_CAP) catches it. 12/min is plenty for real user
+  // sessions (which flush every 20s = 3 batches/min).
+  "analytics": 12,
+  // Per-user analytics limit (same as per-IP). Prevents a single user from
+  // rotating IPs to bypass the per-IP limit. Uses a separate bucket name
+  // so the rateLimit() function doesn't double-count against ip:global.
+  "analytics_user": 12,
+  // QBank choice stats: reports are one POST per finished session, reads are
+  // one GET per review view (cached client-side). Generous read budget since
+  // the response is served from a single indexed query.
+  "qstats": 10,
+  "qstats_user": 10,
+  "qstats_read": 120,
+  // Support tickets: filing is a deliberate user action (a form submit), not a
+  // background loop — a handful per minute is far above legitimate usage.
+  "ticket": 5,
+  "ticket_user": 5,
+  // Ticket READS are a different shape from writes and previously shared the
+  // 5/min `ticket` bucket. That made a background poll expensive and
+  // shared-NAT hostile: `listMyTickets()` runs on every notifications refresh
+  // (5-minute interval, every focus/visibility change, and every content
+  // publish), so a student alt-tabbing between a pack and a PDF burned the
+  // filing budget, and on a campus NAT one student's polling could 429
+  // another's ticket history. Reads are one indexed page query per poll, so
+  // they get their own generous bucket while `ticket` stays a tight cap on
+  // the write path where abuse actually costs money (a support-queue flood).
+  "ticket_read": 120,
+  // ── Declared in 2026-12 after an audit found them missing ──
+  // The account page's "create an MCP token" action. It used to spend
+  // "mcp-token", which is not a key here, so it silently ran on the 60/min
+  // fallback while the table claimed 240 for a bucket nobody spent. Minting is
+  // a deliberate, rare action: 12/min is far above real use and keeps a stuck
+  // client from looping token creation.
+  "mcp_token_mint": 12,
+  // Gemini proxy (text) and Live (voice) spend the user's own upstream quota
+  // and hold the invocation open for the round trip. These four buckets were
+  // spent without being declared, so every one of them ran at the 60/min
+  // fallback; declaring them at that value keeps today's behaviour and makes
+  // the budget visible instead of accidental. Raise deliberately, with the
+  // upstream quota in mind.
+  "gemini:proxy": 60,
+  "gemini:proxy:ip": 60,
+  "gemini:live": 60,
+  "gemini:live:ip": 60,
+  // MCP OAuth (dynamic client registration, the authorize page, and the token
+  // exchange). Spent through the MCP host's rateLimit adapter, which took a
+  // bare string, so these three were never declared either and ran at the
+  // 60/min fallback. Declared at that value to keep today's behaviour.
+  "mcp:register": 60,
+  "mcp:authorize": 60,
+  "mcp:token": 60,
+} as const;
+
+/** Every bucket a route may spend. Derived from the table so the two cannot
+ *  drift: an undeclared name is a type error at the call site. */
+export type RateLimitBucket = keyof typeof RATE_LIMIT_MAX;
