@@ -16,6 +16,7 @@ import { HubSkeleton, EmptyState, ComingSoonState, ContentUnavailableState } fro
 import { Button } from "@/components/ui/button";
 import { ContentCacheButton } from "@/components/osler/content-cache-button";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
+import { toast } from "@/hooks/use-toast";
 import { ThinkingStatus, type ThinkingPhase } from "@/components/osler/thinking-status";
 import { type OrbState } from "thinking-orbs";
 import FluidOrb from "@/components/ui/fluid-orb";
@@ -31,6 +32,11 @@ import { DataTablesRenderer, DataImagesRenderer, PrintedMaterialsModal, LiveVoic
 import { LabValuesSidebar } from "./lazy-tools";
 import { geminiLiveToken } from "@/lib/osler/gemini-transport";
 
+
+/** Sample rate the capture worklet resamples to, and its frame size in
+ *  samples (~128 ms). Live expects 16 kHz mono PCM16. */
+const LIVE_MIC_RATE = 16000;
+const LIVE_MIC_FRAME = 2048;
 
 /* ── Component Props ───────────────────────────────────────────────── */
 
@@ -402,7 +408,6 @@ function OsceStudioInner({
   const liveMicProcessorRef = React.useRef<AudioNode | null>(null);
   // Actual AudioContext rate, discovered on mic start — iOS Safari may
   // silently ignore a requested 16000Hz and open at 48000.
-  const liveMicSampleRateRef = React.useRef(16000);
   const livePlayCtxRef = React.useRef<AudioContext | null>(null);
   const livePlayScheduleTimeRef = React.useRef(0);
   const liveInterimTextRef = React.useRef("");
@@ -453,7 +458,7 @@ function OsceStudioInner({
     // Authorization header on `new WebSocket()`, so the alternative is putting
     // the account's long-lived key in a client-visible URL.
     const startSeq = ++liveStartSeqRef.current;
-    const liveToken = await geminiLiveToken();
+    const liveToken = await geminiLiveToken(modelName);
     if (startSeq !== liveStartSeqRef.current) return;
     if (!liveToken && !apiKey) {
       setError(t("osce.error.apiKeyRequiredLive"));
@@ -534,7 +539,21 @@ function OsceStudioInner({
           setTimeout(startLiveMic, 300);
           return;
         }
-        if (data.error) { console.error("[GeminiLive] Error:", data.error); return; }
+        if (data.error) {
+          // A Live error frame used to be logged and dropped, which is why
+          // voice mode looked like it simply did nothing. Say it out loud.
+          const liveError = data.error as { message?: string; code?: number } | string;
+          const detail = typeof liveError === "string" ? liveError : liveError?.message || "";
+          console.error("[GeminiLive] Error:", data.error);
+          toast({
+            title: t("osce.session.voice.liveError"),
+            description: detail || t("osce.session.voice.liveErrorDesc"),
+            variant: "destructive",
+          });
+          setError(detail || t("osce.session.voice.liveError"));
+          stopGeminiLive();
+          return;
+        }
         const sc = data.serverContent;
         if (!sc) return;
         if (sc.inputTranscription && sc.inputTranscription.text) {
@@ -717,24 +736,13 @@ function OsceStudioInner({
     return 0;
   }
 
-  /** Encode one Float32 PCM chunk and stream it to the Live socket.
-      Shared by the AudioWorklet and ScriptProcessor mic paths. */
-  function sendLiveAudioChunk(samples: Float32Array): boolean {
+  /** Forward one base64 PCM16 frame from the capture worklet to the Live
+      socket. The worklet already resampled to LIVE_MIC_RATE and encoded, so
+      this is a straight send with no main-thread audio work. */
+  function sendLiveAudioFrame(data: string): boolean {
     const ws = liveSessionRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
-    const pcm = new Int16Array(samples.length);
-    for (let i = 0; i < samples.length; i++) pcm[i] = Math.max(-32768, Math.min(32767, Math.round(samples[i] * 32767)));
-    const bytes = new Uint8Array(pcm.buffer);
-    // Chunked base64 encoding — String.fromCharCode.apply(null, ...)
-    // processes ~32KB at a time and is O(n) instead of the previous
-    // O(n^2) string-concatenation loop, which stalled the audio
-    // thread on long chunks and caused glitchy playback.
-    const CHUNK = 0x8000;
-    let binary = "";
-    for (let i = 0; i < bytes.length; i += CHUNK) {
-      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK) as unknown as number[]);
-    }
-    ws.send(JSON.stringify({ realtimeInput: { audio: { data: btoa(binary), mimeType: "audio/pcm;rate=" + liveMicSampleRateRef.current } } }));
+    ws.send(JSON.stringify({ realtimeInput: { audio: { data, mimeType: `audio/pcm;rate=${LIVE_MIC_RATE}` } } }));
     return true;
   }
 
@@ -765,54 +773,31 @@ function OsceStudioInner({
         const micSampleRate = actx.sampleRate;
         liveMicSampleRateRef.current = micSampleRate;
         const source = actx.createMediaStreamSource(stream);
-        // Guard `inputs[0][0]` — when the mic is briefly disconnected
-        // (e.g., iOS Safari backgrounding, Bluetooth headset swap) the
-        // worklet receives an empty inputs array, and posting `undefined`
-        // crashes the receiver's Float32Array constructor.
-        const processorCode =
-          "class MicProcessor extends AudioWorkletProcessor{process(inputs){const c=inputs[0]&&inputs[0][0];if(c)this.port.postMessage(c);return true;}}registerProcessor('mic-processor',MicProcessor);";
-        const blob = new Blob([processorCode], { type: "application/javascript" });
-        const url = URL.createObjectURL(blob);
-        actx.audioWorklet.addModule(url).then(() => {
-          const node = new AudioWorkletNode(actx, "mic-processor");
-          // The worklet fires every 128-frame quantum (~375 msgs/sec at
-          // 48kHz). Encoding + JSON.stringify + ws.send at that rate floods
-          // the main thread and was the main cause of voice-mode stutter.
-          // Batch quanta into ~2048-sample chunks (~43ms) before sending —
-          // still far below Live's latency floor, but ~16x fewer main-thread
-          // roundtrips, which also steadies the orb's level input.
-          const MIC_CHUNK_SAMPLES = 2048;
-          let micBuf = new Float32Array(MIC_CHUNK_SAMPLES);
-          let micBufFill = 0;
-          node.port.onmessage = (e) => {
-            if (!liveSessionRef.current || liveSessionRef.current.readyState !== WebSocket.OPEN) {
-              micBufFill = 0;
-              return;
-            }
-            // Microphone audio is streamed continuously — including while the
-            // model speaks — so Gemini Live's VAD can hear the student talk
-            // over the professor and emit sc.interrupted (auto-interruption).
-            const input = e.data as Float32Array;
-            if (!input || !input.length) return;
-            micLevelRef.current = rmsLevel(input);
-            let offset = 0;
-            while (offset < input.length) {
-              const n = Math.min(MIC_CHUNK_SAMPLES - micBufFill, input.length - offset);
-              micBuf.set(input.subarray(offset, offset + n), micBufFill);
-              micBufFill += n;
-              offset += n;
-              if (micBufFill === MIC_CHUNK_SAMPLES) {
-                sendLiveAudioChunk(micBuf);
-                micBufFill = 0;
-              }
-            }
-          };
-          source.connect(node);
-          liveMicProcessorRef.current = node;
-          URL.revokeObjectURL(url);
-        }).catch(() => {
-          startLiveMicFallback(stream);
-        });
+        // A real same-origin worklet, not a blob: URL. The page CSP is
+        // `script-src 'self'`, so addModule(blobUrl) was blocked and voice mode
+        // failed silently; /pcm-worklet.js loads under 'self' with no CSP edit.
+        // The worklet resamples to LIVE_MIC_RATE and posts base64 PCM16 frames,
+        // so nothing is encoded or batched on the main thread.
+        actx.audioWorklet
+          .addModule("/pcm-worklet.js")
+          .then(() => {
+            const node = new AudioWorkletNode(actx, "pcm-capture", {
+              processorOptions: { targetRate: LIVE_MIC_RATE, frameSamples: LIVE_MIC_FRAME },
+            });
+            node.port.onmessage = (e: MessageEvent) => {
+              const msg = e.data as { data?: string; level?: number } | null;
+              if (!msg || !msg.data) return;
+              if (typeof msg.level === "number") micLevelRef.current = msg.level;
+              sendLiveAudioFrame(msg.data);
+            };
+            source.connect(node);
+            liveMicProcessorRef.current = node;
+          })
+          .catch((err) => {
+            console.error("[GeminiLive] mic worklet failed to load:", err);
+            stopGeminiLive();
+            setError(t("osce.session.voice.micUnavailable"));
+          });
       })
       .catch((err) => {
         stopGeminiLive();
@@ -820,32 +805,10 @@ function OsceStudioInner({
       });
   }
 
-  function startLiveMicFallback(stream: MediaStream) {
-    try {
-      const actx = liveAudioCtxRef.current;
-      if (!actx) return;
-      // Mirror the worklet path: use the ACTUAL context sample rate, not
-      // a hard-coded 16000 — see startLiveMic() for the iOS rationale.
-      liveMicSampleRateRef.current = actx.sampleRate;
-      const processor = actx.createScriptProcessor(4096, 1, 1);
-      processor.onaudioprocess = (e) => {
-        // Streamed continuously — see the AudioWorklet mic path above.
-        const input = e.inputBuffer.getChannelData(0);
-        if (!input || !input.length) return;
-        micLevelRef.current = rmsLevel(input);
-        sendLiveAudioChunk(input);
-      };
-      const source = actx.createMediaStreamSource(stream);
-      source.connect(processor);
-      liveMicProcessorRef.current = processor;
-    } catch {
-      stopGeminiLive();
-      setError(t("osce.error.micInit"));
-    }
-  }
-
   function stopLiveMic() {
     if (liveMicProcessorRef.current) {
+      // Let the worklet post its partial tail frame before the socket closes.
+      try { (liveMicProcessorRef.current as AudioWorkletNode).port?.postMessage("flush"); } catch {}
       try { (liveMicProcessorRef.current as AudioNode).disconnect(); } catch {}
       liveMicProcessorRef.current = null;
     }

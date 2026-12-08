@@ -58,10 +58,11 @@
     "test:route-ready": "node scripts/check-route-ready.mjs",
     "test:osce-assets": "node scripts/test-osce-pack-asset-urls.mjs",
     "test:migrations": "python scripts/test-publish-key-unique.py",
-    "prebuild": "npm run test:route-ready && npm run test:osce-assets && npm run audit:i18n && npm run audit:prefix && npm run audit:admin-errors && npm run audit:admin-jargon && npm run audit:icon-buttons && npm run audit:bundle",
+    "prebuild": "npm run test:route-ready && npm run test:osce-assets && npm run test:osce-worklet && npm run audit:i18n && npm run audit:prefix && npm run audit:admin-errors && npm run audit:admin-jargon && npm run audit:icon-buttons && npm run audit:bundle",
     "audit:bundle": "node scripts/audit-bundle-roundtrip.mjs",
     "audit:heavy-libs": "node scripts/verify-heavy-libs.mjs",
-    "smoke:cards": "node scripts/card-studio-smoke.mjs"
+    "smoke:cards": "node scripts/card-studio-smoke.mjs",
+    "test:osce-worklet": "node scripts/test-osce-mic-worklet.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

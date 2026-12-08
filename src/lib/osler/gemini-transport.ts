@@ -93,7 +93,7 @@ export async function geminiRequest(call: GeminiCall): Promise<Response> {
  * user is not signed in or has no key saved - the caller then falls back to a
  * key typed on this device.
  */
-export async function geminiLiveToken(): Promise<string | null> {
+export async function geminiLiveToken(model?: string): Promise<string | null> {
   const base = resolvedApiUrl();
   const session = readCloudSession();
   if (!base || !session?.token) return null;
@@ -104,7 +104,7 @@ export async function geminiLiveToken(): Promise<string | null> {
         "content-type": "application/json",
         authorization: `Bearer ${session.token}`,
       },
-      body: "{}",
+      body: JSON.stringify(model ? { model } : {}),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { token?: string } | null;

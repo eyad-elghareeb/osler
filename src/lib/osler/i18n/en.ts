@@ -1525,6 +1525,9 @@ export const en = {
       "Microphone is not available here. Voice mode needs a secure connection (HTTPS) or an installed app.",
     "osce.session.voice.micDenied":
       "Microphone blocked: {msg}. Re-enable it in this site’s settings (lock icon in the address bar → Permissions) and retry.",
+    "osce.session.voice.liveError": "Voice session error",
+    "osce.session.voice.liveErrorDesc":
+      "The voice service closed the session. Start it again; if it keeps failing, switch the voice model in Settings → AI.",
 
     "settings.ai.liveTranscripts": "Live Transcripts",
     "settings.ai.liveTranscriptsDesc":
