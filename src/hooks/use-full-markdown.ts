@@ -10,7 +10,8 @@
  * subset meant a table in a question came out as raw pipe text.
  *
  * Two values come back so nothing waits on a pipeline fetch:
- *   • `immediate` — the synchronous subset, available on first render.
+ *   • `immediate` — the synchronous subset, available on first render, with the
+ *     markup it cannot render stripped so it reads as plain text.
  *   • `html` — the full parse, once it lands. Identical to `immediate` until
  *     then, so a caller can pass `html` straight to `dangerouslySetInnerHTML`
  *     (or to `HighlightedContent`) without special-casing the first frame.
@@ -48,7 +49,7 @@ export function useFullMarkdown(
   packPath: string,
 ): FullMarkdown {
   const immediate = React.useMemo(
-    () => renderRichText(markdown, category, packPath),
+    () => renderRichText(markdown, category, packPath, { plainFallback: true }),
     [markdown, category, packPath],
   );
   const renderKey = JSON.stringify([category, packPath, markdown]);

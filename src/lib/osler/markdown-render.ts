@@ -323,7 +323,8 @@ function resolveImage(src: string, category: string, packPath: string): string |
  * reset on rejection so the retry really does re-fetch. Anything else (the
  * pipeline loaded but this text broke it) cannot be fixed by retrying, so it is
  * logged and the synchronous subset's HTML is returned instead — a question is
- * never blanked.
+ * never blanked. The subset is passed `plainFallback`, so it shows the source
+ * as plain text rather than printing `$$` and `###` at the student.
  *
  * The serialize step emits a `\n` after every block element; call sites must
  * not render question HTML inside a `white-space: pre-wrap` container or those
@@ -335,7 +336,7 @@ export async function renderFullMarkdown(
   category: string,
   packPath: string,
 ): Promise<string> {
-  const fallback = renderRichText(markdown, category, packPath);
+  const fallback = renderRichText(markdown, category, packPath, { plainFallback: true });
   if (!markdown.trim()) return fallback;
   // Admin preview inlines private draft images as data URIs. Never put those
   // base64 strings in (or as the key of) the module-global render cache — they
