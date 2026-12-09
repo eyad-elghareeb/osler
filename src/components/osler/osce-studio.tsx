@@ -28,6 +28,7 @@ import { ctxLinkAttrs } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { MAX_TURNS, WARN_TURNS, EXAM_TIME, STORAGE, MAP_STEPS, formatTime, timerState, diffClass, userTurnCount, sanitizeModelText, isPediatric, normalizeStation, buildPatientSysPrompt, buildDataInterpSysPrompt, ExamResult, getApiKey, hasApiKey, getLiveModel, dataImageUrl, askPatient, askExaminer, scoreInterview, scoreDataInterpExam, TranscriptEntry, OscePhase } from "./osce/gemini";
 import { nodeFromPack, buildAchievements, launchConfetti, getSpeakerName, OsceStreamBubble } from "./osce/session-utils";
+import { reportLiveClose, reportLiveErrorFrame } from "@/lib/osler/osce/live-errors";
 import { DataTablesRenderer, DataImagesRenderer, PrintedMaterialsModal, LiveVoiceOverlay } from "./osce/renderers";
 import { LabValuesSidebar } from "./lazy-tools";
 import { geminiLiveToken } from "@/lib/osler/gemini-transport";
@@ -446,6 +447,14 @@ function OsceStudioInner({
 
   async function startGeminiLive() {
     stopGeminiLive();
+    // One place builds the Live failure toast and banner, so the socket-close
+    // path cannot drift from the error-frame path.
+    const liveErrorUi = {
+      toastError: (title: string, description: string) =>
+        toast({ title, description, variant: "destructive" as const }),
+      setBanner: (message: string) => setError(message),
+      t,
+    };
     if (!hasApiKey()) { setError(t("osce.error.apiKeyRequiredLive")); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setError(t("osce.session.voice.micUnavailable"));
@@ -542,15 +551,8 @@ function OsceStudioInner({
         if (data.error) {
           // A Live error frame used to be logged and dropped, which is why
           // voice mode looked like it simply did nothing. Say it out loud.
-          const liveError = data.error as { message?: string; code?: number } | string;
-          const detail = typeof liveError === "string" ? liveError : liveError?.message || "";
           console.error("[GeminiLive] Error:", data.error);
-          toast({
-            title: t("osce.session.voice.liveError"),
-            description: detail || t("osce.session.voice.liveErrorDesc"),
-            variant: "destructive",
-          });
-          setError(detail || t("osce.session.voice.liveError"));
+          reportLiveErrorFrame(liveErrorUi, data.error);
           stopGeminiLive();
           return;
         }
@@ -667,24 +669,11 @@ function OsceStudioInner({
       micLevelRef.current = 0;
       playbackLevelRef.current = 0;
       // 1000 = normal close (user toggled voice off); 1001 = going away
-      // (page unload). Anything else is an error — surface the close
-      // code/reason so the user sees WHY the connection dropped instead
-      // of a generic failure banner.
-      if (ev.code !== 1000 && ev.code !== 1001) {
-        let reason = ev.reason || "";
-        // Gemini Live sometimes sends a structured error JSON in the
-        // reason field on 400/401/403/429 — extract the human message.
-        try {
-          const parsed = JSON.parse(reason);
-          if (parsed?.error?.message) reason = parsed.error.message;
-        } catch {}
-        if (!reason) {
-          if (ev.code === 1006) reason = "Network or auth failure — check your Gemini API key.";
-          else if (ev.code === 1008) reason = "Policy violation — check your Gemini API key and model name.";
-          else reason = `Connection closed (code ${ev.code})`;
-        }
-        setError(t("osce.error.liveDisconnected", { reason }));
-      }
+      // (page unload). Anything else is a failure: Google rejects a bad key
+      // by closing the socket without ever sending an error frame, so this
+      // path needs the same toast the frame path shows, plus the banner with
+      // the close code/reason. Normal stops stay silent.
+      reportLiveClose(liveErrorUi, ev);
     };
   }
 
