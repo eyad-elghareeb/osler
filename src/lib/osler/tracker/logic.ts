@@ -221,7 +221,22 @@ export function laneOf(item: TrackerItem, groupBy: TrackerGroupBy, now = todayLo
   return `status:${item.status}`;
 }
 
-/** Group items under their lanes (insertion order preserved within lanes). */
+/** The lane an item actually renders in: `laneOf`, resolved against the lanes
+ *  the board really has. A subject or field option deleted on another device
+ *  leaves items pointing at an id no lane carries; those belong in
+ *  "unassigned", not in whichever lane happens to come first. */
+export function laneKeyFor(board: TrackerBoard, item: TrackerItem, groupBy: TrackerGroupBy, today = todayLocal()): string {
+  return resolveLaneKey(groupLanes(board, [], groupBy), laneOf(item, groupBy, today));
+}
+
+function resolveLaneKey(lanes: TrackerLane[], key: string): string {
+  if (lanes.some((l) => l.key === key)) return key;
+  return lanes.find((l) => l.kind === "unassigned")?.key ?? lanes[0].key;
+}
+
+/** Group items under their lanes (insertion order preserved within lanes).
+ *  Every item lands in a lane the board actually has: a stale subject or field
+ *  option files under "unassigned" (see `laneKeyFor`) instead of the first lane. */
 export function groupItems(
   board: TrackerBoard,
   items: TrackerItem[],
@@ -231,8 +246,8 @@ export function groupItems(
   const lanes = groupLanes(board, items, groupBy);
   const out = new Map<string, TrackerItem[]>(lanes.map((l) => [l.key, []]));
   for (const item of items) {
-    const key = laneOf(item, groupBy, today);
-    (out.get(key) ?? out.get(lanes[0].key))!.push(item);
+    const key = resolveLaneKey(lanes, laneOf(item, groupBy, today));
+    out.get(key)!.push(item);
   }
   return out;
 }

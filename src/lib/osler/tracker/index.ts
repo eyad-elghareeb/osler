@@ -37,6 +37,7 @@ export {
   groupItems,
   groupLanes,
   isLive,
+  laneKeyFor,
   laneOf,
   localeWeekStart,
   monthGrid,
