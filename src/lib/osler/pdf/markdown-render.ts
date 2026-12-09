@@ -198,6 +198,31 @@ function coalesce(runs: Run[]): Run[] {
   return out;
 }
 
+/**
+ * The text of an Arabic line, with a space where an Arabic run meets a Latin
+ * one and the author wrote none.
+ *
+ * `**CRP** و**WBC**` joins to "CRP وWBC". In a right-to-left line the waw then
+ * sits flush against the Latin acronym and reads as part of it, which is how a
+ * printed "CRP وWBC" came back described as "WBCg CRP": the conjunction looked
+ * like a stray Latin letter. Arabic typography separates the two, and a line
+ * drawn as one string cannot rely on a run boundary to do it.
+ */
+export function joinArabicLine(runs: { text: string }[]): string {
+  return runs
+    .map((run, index) => {
+      const prev = index > 0 ? runs[index - 1].text : "";
+      const needsSpace =
+        index > 0 &&
+        !/\s$/.test(prev) &&
+        !/^\s/.test(run.text) &&
+        hasArabic(prev) !== hasArabic(run.text) &&
+        (hasArabic(prev) || hasArabic(run.text));
+      return (needsSpace ? " " : "") + run.text;
+    })
+    .join("");
+}
+
 const alignOf = (arabic: boolean): "left" | "right" => (arabic ? "right" : "left");
 
 /** Style for each block kind, derived from the body size and the type scale. */
@@ -448,7 +473,7 @@ export function drawMarkdownBlocks(pdf: PdfDoc, blocks: MdBlock[], x: number, y:
         // the engine's own alignment keeps the font's spacing intact. The line
         // can overshoot its anchor by a millimetre or two, which the list gutter
         // below absorbs.
-        const text = normalizeText(body.map((run) => run.text).join(""));
+        const text = normalizeText(joinArabicLine(body));
         const { font, style: fontStyle } = fontFor({ text, style: body[0].style }, true);
         d.setFont(font, fontStyle);
         d.setFontSize(style.size);
