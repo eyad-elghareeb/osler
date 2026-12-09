@@ -8,9 +8,8 @@
  * look, a layout or a next-session preference and stays available, because a
  * student mid-exam still needs text size, theme and the explanation layout.
  *
- * Both runners share this list (quiz-view's settings panel and the UWorld
- * runner's settings modal) so the two skins stop disagreeing about what an
- * exam mode allows.
+ * Every gate reads this list: the Osler settings panel, the UWorld settings
+ * modal, and "Reset to defaults" (which skips these keys in exam mode).
  */
 export const EXAM_LOCKED_SETTINGS = [
   "interfaceMode",
@@ -19,6 +18,7 @@ export const EXAM_LOCKED_SETTINGS = [
   "allowRetry",
   "confirmFinish",
   "showTimer",
+  "timerWarnSec",
 ] as const;
 
 export type ExamLockedSetting = (typeof EXAM_LOCKED_SETTINGS)[number];
@@ -40,6 +40,8 @@ export const EXAM_LOCKED_REASONS: Record<ExamLockedSetting, string> = {
     "read by requestFinish (qbank-studio.tsx:1315) and decides whether the hand-in asks first",
   showTimer:
     "hides the countdown the student is pacing against (uworld-view.tsx:812)",
+  timerWarnSec:
+    "sets when the running countdown turns to its danger state (qbank-timer.tsx:55), a timer option",
 };
 
 export function settingLockedDuringExam(key: string): boolean {
@@ -50,4 +52,18 @@ export function settingLockedDuringExam(key: string): boolean {
 export function sessionIsExamMode(session: { mode?: string; isReview?: boolean; completedAt?: number } | null | undefined): boolean {
   if (!session) return false;
   return session.mode === "timed" && !session.isReview && !session.completedAt;
+}
+
+/**
+ * The patch "Reset to defaults" applies. In exam mode the locked keys are left
+ * alone, so a reset cannot rewrite autoSubmit, the low-time warning and the
+ * rest mid-attempt; every other key resets as usual.
+ */
+export function resetPatch<T extends object>(defaults: T, examMode: boolean): Partial<T> {
+  if (!examMode) return { ...defaults };
+  const out: Partial<T> = {};
+  for (const [k, v] of Object.entries(defaults)) {
+    if (!settingLockedDuringExam(k)) (out as Record<string, unknown>)[k] = v;
+  }
+  return out;
 }

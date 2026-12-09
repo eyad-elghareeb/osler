@@ -3,6 +3,7 @@
  * Powered by IndexedDB for robust, large-capacity local persistence.
  */
 
+import { resetPatch } from "./exam-settings";
 import type { EngineType, ProgressResolution } from "./types";
 import type { AchievementRecord } from "./achievements";
 import { randomId } from "./random";
@@ -3384,8 +3385,8 @@ export const quizSettings = {
     return next;
   },
 
-  async reset(): Promise<QuizSettings> {
-    return quizSettings.save({ ...DEFAULT_QUIZ_SETTINGS, questionAlign: getDefaultQuestionAlign() });
+  async reset(examMode = false): Promise<QuizSettings> {
+    return quizSettings.save(resetPatch({ ...DEFAULT_QUIZ_SETTINGS, questionAlign: getDefaultQuestionAlign() }, examMode));
   },
 
   subscribe(cb: () => void): () => void {

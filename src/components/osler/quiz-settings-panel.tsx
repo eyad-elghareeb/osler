@@ -1,5 +1,6 @@
 "use client";
 
+import { settingLockedDuringExam } from "@/lib/osler/exam-settings";
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import { springSoft } from "@/lib/osler/motion";
@@ -83,6 +84,8 @@ export function QuizSettingsPanel({
   const { isDark, setVariant } = useOslerTheme();
   const { settings, update, reset } = useQuizSettings();
   const isPhone = platform.isPhone;
+  // One list decides what an exam attempt locks (src/lib/osler/exam-settings.ts).
+  const locked = (key: string) => examMode && settingLockedDuringExam(key);
 
   const resizable = useResizableSidebar({
     storageKey: "osler-quiz-settings-width",
@@ -193,7 +196,7 @@ export function QuizSettingsPanel({
 
         {/* Test interface: standard Osler view or the UWorld-style runner.
             Locked during a timed attempt: it swaps the mounted runner. */}
-        {!examMode && (
+        {!locked("interfaceMode") && (
         <div data-walkthrough="quiz-settings-interface">
           <Section
             icon={LayoutTemplate}
@@ -283,7 +286,7 @@ export function QuizSettingsPanel({
             title={t("qbank.settings.section.behavior")}
             description={t("qbank.settings.section.behavior.desc")}
           >
-            {!examMode && (
+            {!locked("autoSubmit") && (
             <Field
               label={t("qbank.settings.autoSubmit")}
               description={t("qbank.settings.autoSubmit.desc")}
@@ -296,7 +299,7 @@ export function QuizSettingsPanel({
             </Field>
             )}
 
-            {!examMode && (
+            {!locked("autoAdvance") && (
             <Field
               label={t("qbank.settings.autoAdvance")}
               description={t("qbank.settings.autoAdvance.desc")}
@@ -309,7 +312,7 @@ export function QuizSettingsPanel({
             </Field>
             )}
 
-            {!examMode && (
+            {!locked("allowRetry") && (
             <Field
               label={t("qbank.settings.allowRetry")}
               description={t("qbank.settings.allowRetry.desc")}
@@ -322,7 +325,7 @@ export function QuizSettingsPanel({
             </Field>
             )}
 
-            {!examMode && (
+            {!locked("confirmFinish") && (
             <Field
               label={t("qbank.settings.confirmFinish")}
               description={t("qbank.settings.confirmFinish.desc")}
@@ -346,6 +349,7 @@ export function QuizSettingsPanel({
               />
             </Field>
 
+            {!locked("timerWarnSec") && (
             <Field
               label={t("qbank.settings.timerWarn")}
               description={t("qbank.settings.timerWarn.desc")}
@@ -368,6 +372,7 @@ export function QuizSettingsPanel({
                 ))}
               </div>
             </Field>
+            )}
 
             <Field
               label={t("qbank.settings.explanationLayout")}
@@ -496,7 +501,7 @@ export function QuizSettingsPanel({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => reset()}
+            onClick={() => reset(examMode)}
             className="w-full h-9 rounded-lg"
           >
             <RotateCcw className="size-3.5 me-1.5" />
