@@ -24,7 +24,7 @@ type Style = { bold: boolean; italic: boolean; code: boolean; strike: boolean };
 
 type Run = { text: string; style: Style; /** drawn verbatim (a bullet glyph) */ marker?: boolean };
 
-type Line = { runs: Run[]; width: number };
+type Line = { runs: Run[]; width: number; /** list gutter reserved before the text */ gutter?: number };
 
 /** How one block's text is styled at this size. */
 type BlockStyle = {
@@ -52,6 +52,36 @@ const drawnWidth = (pdf: PdfDoc, text: string): number => {
   return pdf.doc.getTextWidth(visual);
 };
 
+/**
+ * Width of a space, in the font currently set on the document.
+ *
+ * `getTextWidth(" ")` returns 0 (jsPDF measures a lone space as nothing), and
+ * that zero is what printed "**Raised CRP and WBC**" as "RaisedCRPandWBC": run
+ * boundaries are exactly where the pen advances by measurement instead of by
+ * the drawn string. The difference between "| |" and "||" is the real advance.
+ */
+const spaceWidth = (pdf: PdfDoc): number =>
+  pdf.doc.getTextWidth("| |") - pdf.doc.getTextWidth("||");
+
+/**
+ * Width of a whole string, spaces included.
+ *
+ * jsPDF's own `getTextWidth` under-reports the space advance in the embedded
+ * webfonts (it returns 0 for a lone space), so a string measured as one call
+ * came out short: right-aligned Arabic lines overran their edge and cells
+ * carrying a space pushed past their padding. Each space-free chunk is measured
+ * with the font's own metrics and every gap between them with `spaceWidth`.
+ */
+const measure = (pdf: PdfDoc, text: string): number => {
+  const chunks = text.split(" ");
+  let w = 0;
+  chunks.forEach((chunk, index) => {
+    if (index > 0) w += spaceWidth(pdf);
+    if (chunk) w += drawnWidth(pdf, chunk);
+  });
+  return w;
+};
+
 const runStyle = (run: MdInline): Style => ({
   bold: Boolean(run.bold),
   italic: Boolean(run.italic),
@@ -63,8 +93,14 @@ const runStyle = (run: MdInline): Style => ({
 export function fontFor(run: Run, arabic: boolean): { font: string; style: string } {
   if (run.style.code) return { font: "courier", style: run.style.bold ? "bold" : "normal" };
   if (arabic) return { font: F.Ar, style: run.style.bold ? "bold" : "normal" };
-  if (run.style.bold && run.style.italic) return { font: F.Bb, style: "bolditalic" };
-  if (run.style.bold) return { font: F.Bb, style: "bold" };
+  // The emphasis face is registered as a named weight ("Poppins-Medium"), and a
+  // named weight family is only ever registered in the "normal" style. Asking it
+  // for "bold" made jsPDF log "Unable to look up font label" on every bold run
+  // and fall back to whatever face was already selected, so emphasis printed in
+  // the body font on some lines and in Poppins on others.
+  const single = F.Bb.includes("-") ? "normal" : null;
+  if (run.style.bold && run.style.italic) return { font: F.Bb, style: single ?? "bolditalic" };
+  if (run.style.bold) return { font: F.Bb, style: single ?? "bold" };
   if (run.style.italic) return { font: F.Bi, style: "italic" };
   return { font: F.B, style: "normal" };
 }
@@ -83,6 +119,13 @@ export function wrapRuns(pdf: PdfDoc, runs: Run[], maxW: number, size: number): 
   let width = 0;
 
   const pushLine = () => {
+    // A line never ends on the space that pushed it over: in an Arabic line
+    // that space turns into a leading gap in visual order and pulls the text
+    // off its right edge.
+    while (current.length > 0 && current[current.length - 1].text.trim() === "") {
+      current.pop();
+      width -= spaceWidth(pdf);
+    }
     lines.push({ runs: current, width });
     current = [];
     width = 0;
@@ -103,7 +146,7 @@ export function wrapRuns(pdf: PdfDoc, runs: Run[], maxW: number, size: number): 
         // render whitespace, which it drops.
         if (current.length > 0) {
           current.push({ text: " ", style: run.style });
-          width += drawnWidth(pdf, " ");
+          width += spaceWidth(pdf);
         }
         continue;
       }
@@ -190,22 +233,23 @@ function blockLines(pdf: PdfDoc, block: MdBlock, maxW: number, style: BlockStyle
     case "paragraph":
       return wrapRuns(pdf, inlineToRuns(block.inline), width, style.size);
     case "list": {
-      const markerW = 4.2;
+      // A right-aligned Arabic line overshoots its anchor by roughly a tenth of
+      // its own width (getTextWidth under-measures shaped Arabic), so the Arabic
+      // gutter has to clear the marker even on the widest item. Latin lines are
+      // placed by measurement and need only the marker's own width.
+      const markerW = block.items.some((item) => item.some((part) => hasArabic(part.text))) ? 7 : 5;
       const lines: Line[] = [];
       block.items.forEach((item, index) => {
         const marker = block.ordered ? `${index + 1}.` : "\u2022";
         const itemLines = wrapRuns(pdf, inlineToRuns(item), width - markerW, style.size);
         itemLines.forEach((line, lineIndex) => {
-          // jsPDF trims a trailing space off a drawn run, so the marker keeps
-          // its own width and the gutter is a separate space run.
-          const prefix: Run[] =
+          // The marker lives in a fixed gutter that is reserved, never measured:
+          // a marker placed by measurement drifted into the first word.
+          const runs: Run[] =
             lineIndex === 0
-              ? [
-                  { text: marker, style: { ...EMPTY_STYLE }, marker: true },
-                  { text: "  ", style: { ...EMPTY_STYLE } },
-                ]
-              : [{ text: " ".repeat(marker.length + 2), style: { ...EMPTY_STYLE } }];
-          lines.push({ runs: [...prefix, ...line.runs], width: line.width + markerW });
+              ? [{ text: marker, style: { ...EMPTY_STYLE }, marker: true }, ...line.runs]
+              : line.runs;
+          lines.push({ runs, width: line.width + markerW, gutter: markerW });
         });
       });
       return lines.length ? lines : [{ runs: [], width: 0 }];
@@ -222,46 +266,81 @@ function blockLines(pdf: PdfDoc, block: MdBlock, maxW: number, style: BlockStyle
   }
 }
 
+/** Cell insets in mm: horizontal inside a column, vertical inside a row. */
+const CELL_PAD = 1.8;
+const ROW_PAD = 1.1;
+/** Extra air under the tinted header band, so its rows are not flush with it. */
+const HEADER_EXTRA = 0.4;
+
+type TableBlock = Extract<MdBlock, { kind: "table" }>;
+type TableGeom = { columns: number; widths: number[]; headerRows: number; rowLines: number[] };
+
 /**
- * Table cells, wrapped to their column and padded into one line per row.
+ * One column geometry for wrapping and drawing.
  *
- * Column widths follow the widest natural cell in each column, then scale to
- * the available width, so a two-word header does not get the same space as a
- * full sentence.
+ * Column widths follow the widest natural cell in each column, then scale to the
+ * available width, so a two-word header does not get the same space as a full
+ * sentence. Measure and draw both come through here: when the two disagreed the
+ * header sat in one set of columns and the cells in another.
  */
-function tableLines(pdf: PdfDoc, block: Extract<MdBlock, { kind: "table" }>, maxW: number, style: BlockStyle): Line[] {
+function tableGeom(pdf: PdfDoc, block: TableBlock, maxW: number, style: BlockStyle): TableGeom {
   const d = pdf.doc;
   const columns = Math.max(block.header.length, ...block.rows.map((row) => row.length), 1);
   const natural: number[] = new Array(columns).fill(8);
-  const all = [block.header, ...block.rows];
   d.setFont(F.B, "normal");
   d.setFontSize(style.size);
-  for (const row of all) {
+  for (const row of [block.header, ...block.rows]) {
     for (let c = 0; c < columns; c++) {
-      const text = normalizeText(row[c] ?? "");
-      natural[c] = Math.max(natural[c], d.getTextWidth(text) + 4);
+      natural[c] = Math.max(natural[c], measure(pdf, normalizeText(row[c] ?? "")) + CELL_PAD * 2);
     }
   }
+  // The table spans the box: columns keep their natural proportions but always
+  // fill the width, so a short header column does not leave a dead margin.
   const total = natural.reduce((sum, w) => sum + w, 0);
-  const widths = total > maxW ? natural.map((w) => (w / total) * maxW) : natural;
+  const widths = natural.map((w) => (w / total) * maxW);
+  const depth = (row: string[] | undefined) => {
+    let deepest = 1;
+    for (let c = 0; c < columns; c++) {
+      deepest = Math.max(deepest, wrapRuns(pdf, [{ text: row?.[c] ?? "", style: EMPTY_STYLE }], Math.max(6, widths[c] - CELL_PAD * 2), style.size).length);
+    }
+    return deepest;
+  };
+  const headerRows = depth(block.header);
+  return { columns, widths, headerRows, rowLines: block.rows.map((row) => depth(row)) };
+}
 
+/** Height in mm of the drawn table, padding included. */
+function tableHeight(pdf: PdfDoc, block: TableBlock, maxW: number, style: BlockStyle): number {
+  const geom = tableGeom(pdf, block, maxW, style);
+  const rowH = lh(style.size, style.lineFactor) + ROW_PAD;
+  // A row that wraps is taller than one line: reserving one pitch per row let
+  // the table's last hairline land on whatever followed it.
+  return geom.headerRows * rowH + HEADER_EXTRA + geom.rowLines.reduce((sum, n) => sum + n, 0) * rowH;
+}
+
+/**
+ * Table cells, wrapped to their column and padded into one line per row.
+ *
+ * Runs come back in authored column order; the draw pass owns the right-to-left
+ * mirroring.
+ */
+function tableLines(pdf: PdfDoc, block: TableBlock, maxW: number, style: BlockStyle): Line[] {
+  const geom = tableGeom(pdf, block, maxW, style);
   const lines: Line[] = [];
-  all.forEach((row) => {
+  [block.header, ...block.rows].forEach((row) => {
     let deepest = 1;
     const cells = row.map((cell, c) => {
-      const cellLines = wrapRuns(pdf, [{ text: cell ?? "", style: EMPTY_STYLE }], Math.max(6, widths[c] - 2.4), style.size);
+      const cellLines = wrapRuns(pdf, [{ text: cell ?? "", style: EMPTY_STYLE }], Math.max(6, geom.widths[c] - CELL_PAD * 2), style.size);
       deepest = Math.max(deepest, cellLines.length);
       return cellLines;
     });
     for (let i = 0; i < deepest; i++) {
       const runs: Run[] = [];
-      let width = 0;
-      cells.forEach((cellLines, c) => {
+      cells.forEach((cellLines) => {
         const cellLine = cellLines[i];
         runs.push({ text: (cellLine?.runs ?? []).map((r) => r.text).join(""), style: { ...EMPTY_STYLE } });
-        width += widths[c];
       });
-      lines.push({ runs, width });
+      lines.push({ runs, width: maxW });
     }
   });
   return lines;
@@ -277,7 +356,11 @@ export function measureMarkdownBlocks(pdf: PdfDoc, blocks: MdBlock[], maxW: numb
       continue;
     }
     const lines = blockLines(pdf, block, maxW, style);
-    h += style.gap + lines.length * lh(style.size, style.lineFactor) + (block.kind === "table" ? 2.2 : 0);
+    // A table draws rows at their own pitch, padding included; reserving only
+    // the text height let the table's last hairline land on the paragraph after
+    // it.
+    const extra = block.kind === "table" ? tableHeight(pdf, block, maxW, style) - lines.length * lh(style.size, style.lineFactor) : 0;
+    h += style.gap + lines.length * lh(style.size, style.lineFactor) + extra;
   }
   return h;
 }
@@ -321,59 +404,75 @@ export function drawMarkdownBlocks(pdf: PdfDoc, blocks: MdBlock[], x: number, y:
       const segments = coalesce(line.runs);
       const marker = segments.find((run) => run.marker);
       const body = segments.filter((run) => !run.marker);
+      const gutter = line.gutter ?? 0;
       const arabicLine = body.some((run) => hasArabic(run.text));
 
-      const drawRun = (run: Run, atX: number, alignRight: boolean) => {
+      const drawRun = (run: Run, atX: number) => {
         const runArabic = hasArabic(run.text);
         const { font, style: fontStyle } = fontFor(run, runArabic);
         d.setFont(font, fontStyle);
         d.setFontSize(style.size);
         d.setTextColor(...(run.style.code ? C.INK : style.color));
-        const text = run.marker ? run.text : normalizeText(run.text);
-        if (alignRight) d.text(text, atX, baseline, { align: "right" });
-        else d.text(text, atX, baseline);
-        return drawnWidth(pdf, text);
+        const text = normalizeText(run.text);
+        d.text(text, atX, baseline);
+        return measure(pdf, text);
       };
 
-      // An Arabic line is drawn as ONE string through the engine's own text
-      // path. Per-segment placement needs the drawn width of a shaped Arabic
-      // run, and jsPDF does not report it: measuring the shaped string returns
-      // less than the glyphs actually advance, so the next segment starts
-      // inside the previous one (verified on a generated sample). One draw
-      // keeps shaping and word spacing correct, so inline emphasis is dropped
-      // inside a mixed Arabic line and kept everywhere else. A line whose runs
-      // all share one style keeps that style, so a fully bold Arabic line stays
-      // bold.
-      if (arabicLine && (body.length > 1 || marker)) {
-        const text = body.map((run) => run.text).join("");
-        const rightEdge = marker ? x + maxW - drawnWidth(pdf, marker.text) - 2.2 : x + maxW;
-        if (marker) drawRun(marker, x + maxW, true);
-        drawRun({ text, style: body[0].style }, rightEdge, true);
+      // The marker sits in the reserved gutter, never in the text flow.
+      if (marker) {
+        d.setFont(F.B, "normal");
+        d.setFontSize(style.size);
+        d.setTextColor(...style.color);
+        // Placed by measurement rather than jsPDF's align, so the marker can
+        // never drift onto the first word: Arabic puts it on the right edge,
+        // Latin on the left one.
+        if (arabicLine) d.text(marker.text, x + maxW, baseline, { align: "right" });
+        else d.text(marker.text, x + style.indent, baseline);
+      }
+
+      // An Arabic line is drawn as one string through the engine's own text
+      // path: per-segment placement needs the drawn width of a shaped Arabic
+      // run, and jsPDF does not report it. Emphasis is therefore dropped inside
+      // a mixed Arabic line (the style of the first run is kept) and preserved
+      // everywhere else.
+      if (arabicLine && body.length > 0) {
+        // One string, anchored with jsPDF's own right alignment, the way every
+        // other Arabic surface in the engine draws (see the feature checklist in
+        // doc.ts): getTextWidth under-measures shaped Arabic, so placing the
+        // line by measurement drifted it off the edge it was aligned to, while
+        // the engine's own alignment keeps the font's spacing intact. The line
+        // can overshoot its anchor by a millimetre or two, which the list gutter
+        // below absorbs.
+        const text = normalizeText(body.map((run) => run.text).join(""));
+        const { font, style: fontStyle } = fontFor({ text, style: body[0].style }, true);
+        d.setFont(font, fontStyle);
+        d.setFontSize(style.size);
+        d.setTextColor(...style.color);
+        d.text(text, x + maxW - gutter, baseline, { align: "right" });
         return;
       }
 
-      let cursorX = arabic ? x + maxW : x + style.indent;
-      for (const run of segments) {
-        if (!run.marker && run.text.trim() === "") {
-          // Whitespace: advance the pen only (see wrapRuns).
-          const spaceW = drawnWidth(pdf, run.text);
-          cursorX += arabic ? -spaceW : spaceW;
-          continue;
+      let cursorX = x + style.indent + gutter;
+      for (const run of body) {
+        // A run boundary is where the pen advances by measurement, and
+        // normalizeText trims: a segment such as "Raised " drew "Raised" and
+        // lost the space that separated it from the bold "CRP" after it. The
+        // whitespace around each segment is measured and advanced explicitly.
+        const trimmed = normalizeText(run.text);
+        const lead = (run.text.match(/^\s+/) ?? [""])[0].length;
+        const trail = (run.text.match(/\s+$/) ?? [""])[0].length;
+        cursorX += spaceWidth(pdf) * lead;
+        if (trimmed) {
+          cursorX += drawRun({ text: trimmed, style: run.style }, cursorX);
+          if (run.style.strike) {
+            d.setDrawColor(...C.SLATE);
+            d.setLineWidth(0.2);
+            const w = measure(pdf, trimmed);
+            const lineY = baseline - style.size * 0.3528 * 0.3;
+            d.line(cursorX - w, lineY, cursorX, lineY);
+          }
         }
-        if (arabic) {
-          const runW = drawnWidth(pdf, normalizeText(run.text));
-          cursorX -= runW;
-          drawRun(run, cursorX, false);
-        } else {
-          cursorX += drawRun(run, cursorX, false);
-        }
-        if (run.style.strike) {
-          d.setDrawColor(...C.SLATE);
-          d.setLineWidth(0.2);
-          const lineY = baseline - style.size * 0.3528 * 0.3;
-          const w = drawnWidth(pdf, normalizeText(run.text));
-          d.line(arabic ? cursorX : cursorX - w, lineY, arabic ? cursorX + w : cursorX, lineY);
-        }
+        cursorX += spaceWidth(pdf) * trail;
       }
     });
     cursor += lines.length * lineH;
@@ -382,14 +481,16 @@ export function drawMarkdownBlocks(pdf: PdfDoc, blocks: MdBlock[], x: number, y:
 }
 
 /**
- * Table ink: header row on a tint, hairlines between rows.
+ * Table ink: header row on a tint, hairlines between rows, cells inset from
+ * their column edges.
  *
- * Cells are drawn from the column edges the line builder already used, so the
- * rules line up with the text even when a column was scaled to fit.
+ * Rows carry their own vertical padding, and the header band is only as tall as
+ * its own text plus that padding: a band sized to the row pitch, or rows drawn
+ * flush, read as a block of text rather than a table.
  */
 function drawTable(
   pdf: PdfDoc,
-  block: Extract<MdBlock, { kind: "table" }>,
+  block: TableBlock,
   lines: Line[],
   x: number,
   y: number,
@@ -398,48 +499,68 @@ function drawTable(
   lineH: number,
 ): void {
   const d = pdf.doc;
-  const columns = Math.max(block.header.length, ...block.rows.map((row) => row.length), 1);
-  const headerLines = blockLines(pdf, { kind: "table", header: block.header, rows: [] }, maxW, style).length;
-  const totalLines = lines.length;
-  const widths: number[] = new Array(columns).fill(maxW / columns);
-  const tableH = totalLines * lineH;
+  const geom = tableGeom(pdf, block, maxW, style);
+  const rowH = lineH + ROW_PAD;
+  const headerH = geom.headerRows * rowH + HEADER_EXTRA;
+  const tableH = headerH + geom.rowLines.reduce((sum, n) => sum + n, 0) * rowH;
+  const ascent = style.size * 0.3528 * 0.78;
 
   d.setFillColor(...edge(C.SLATE, C.WHITE));
-  d.roundedRect(x, y, maxW, Math.min(headerLines * lineH + 1.2, tableH), R.tile, R.tile, "F");
+  d.roundedRect(x, y, maxW, headerH, R.tile, R.tile, "F");
 
   d.setDrawColor(...edge(C.SLATE, C.WHITE));
   d.setLineWidth(0.2);
-  let cursorX = x;
-  for (let c = 1; c < columns; c++) {
-    cursorX += widths[c - 1];
-    d.line(cursorX, y, cursorX, y + tableH);
+  let divider = x;
+  for (let c = 0; c < geom.columns - 1; c++) {
+    divider += geom.widths[c];
+    d.line(divider, y, divider, y + tableH);
   }
-  for (let i = 1; i <= totalLines; i++) {
-    const lineY = y + i * lineH;
-    d.line(x, lineY, x + maxW, lineY);
+  for (let i = 1; i <= geom.headerRows; i++) {
+    d.line(x, y + i * rowH, x + maxW, y + i * rowH);
   }
+  let ruleY = y + headerH;
+  geom.rowLines.forEach((count) => {
+    ruleY += count * rowH;
+    d.line(x, ruleY, x + maxW, ruleY);
+  });
 
   // An Arabic table reads right to left: the first authored column sits at the
   // right edge, not the left.
   const rtlTable = block.header.some((cell) => hasArabic(cell));
+  const offsets: number[] = [];
+  geom.widths.reduce((acc, w) => {
+    offsets.push(acc);
+    return acc + w;
+  }, 0);
+  // Each wrapped line belongs to a row and to a line inside it, so the baseline
+  // follows the row's own height instead of a flat pitch.
+  const tops: number[] = [];
+  for (let i = 0; i < geom.headerRows; i++) tops.push(y + i * rowH);
+  let bodyTop = y + headerH;
+  geom.rowLines.forEach((count) => {
+    for (let i = 0; i < count; i++) tops.push(bodyTop + i * rowH);
+    bodyTop += count * rowH;
+  });
   lines.forEach((line, index) => {
-    const baseline = y + style.size * 0.3528 * 0.78 + index * lineH;
-    let cellX = x;
-    const ordered = rtlTable ? [...line.runs].reverse() : line.runs;
-    ordered.forEach((run, position) => {
-      const c = rtlTable ? columns - 1 - position : position;
+    const inHeader = index < geom.headerRows;
+    const rowTop = tops[index] ?? y;
+    const baseline = rowTop + ROW_PAD + ascent;
+    line.runs.forEach((run, c) => {
+      if (c >= geom.columns) return;
+      const cellLeft = rtlTable ? x + maxW - offsets[c] - geom.widths[c] : x + offsets[c];
       const arabic = hasArabic(run.text);
-      const bold = index < headerLines;
-      const font = bold ? (arabic ? F.Ar : F.Bb) : arabic ? F.Ar : F.B;
-      d.setFont(font, bold ? "bold" : "normal");
+      const font = inHeader ? (arabic ? F.Ar : F.Bb) : arabic ? F.Ar : F.B;
+      // F.Bb is already the medium weight, so a Latin header cell asks for
+      // "normal": asking Poppins-Medium for "bold" logs a missing-font warning
+      // and falls back. Arabic needs the real bold face.
+      d.setFont(font, inHeader && arabic ? "bold" : "normal");
       d.setFontSize(style.size);
-      d.setTextColor(...(bold ? C.INK : style.color));
+      d.setTextColor(...(inHeader ? C.INK : style.color));
       const text = normalizeText(run.text);
-      // Same rule as body runs: draw left-aligned at the cell's own start, so a
-      // Latin cell inside an Arabic table is not mirrored.
-      if (arabic) d.text(text, cellX + widths[c] - 1.2 - d.getTextWidth(text), baseline);
-      else d.text(text, cellX + 1.2, baseline);
-      cellX += widths[c];
+      if (!text) return;
+      // A Latin cell inside an Arabic table keeps its own left-to-right shape.
+      if (arabic) d.text(text, cellLeft + geom.widths[c] - CELL_PAD, baseline, { align: "right" });
+      else d.text(text, cellLeft + CELL_PAD, baseline);
     });
   });
 }
