@@ -699,6 +699,8 @@ export function NotesPanel({
               ? undefined
               : { width: resizable.width ? `${resizable.width}px` : "28rem" }
           }
+          // modal-a11y-ok: a docked notes panel, not a modal — it can sit
+          // beside the question and be resized while typing in it.
           role="dialog"
           aria-label={t("qbank.notes.title")}
         >

@@ -160,6 +160,8 @@ export function FlashcardSettingsPanel({
                 ),
           )}
           style={inline || isPhone ? undefined : { width: "24rem", maxWidth: "92vw" }}
+          // modal-a11y-ok: a docked settings panel, not a modal — the card
+          // behind it stays interactive on purpose.
           role="dialog"
           aria-label={t("flash.settings.title")}
         >

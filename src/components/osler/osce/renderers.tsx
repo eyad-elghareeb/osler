@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, AlertCircle, BarChart3, Phone, PhoneOff, Min
 import type { OsceDataTable, OsceDataImage, OsceDataPresented } from "@/lib/osler/types";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ThinkingStatus, type ThinkingPhase } from "@/components/osler/thinking-status";
@@ -372,6 +373,9 @@ export function LiveVoiceOverlay({
   onInterrupt: () => void;
   error: string | null;
 }) {
+  // A full-screen call overlay is a modal: without a trap, Tab left the call UI
+  // and walked the page underneath, which is still mounted and focusable.
+  const overlayRef = useModalFocus<HTMLDivElement>(true);
   const { t } = useI18n();
   const reduce = useReducedMotion();
 
@@ -396,6 +400,8 @@ export function LiveVoiceOverlay({
 
   return (
     <Motion.div
+      ref={overlayRef}
+      tabIndex={-1}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -405,6 +411,7 @@ export function LiveVoiceOverlay({
       // Tap-to-dismiss is intentionally NOT enabled on the backdrop —
       // users finish a voice call via the explicit End button.
       role="dialog"
+      aria-modal="true"
       aria-label={t("osce.session.voiceOverlay.title")}
     >
       {/* Top bar — speaker name + actions (padding-grown, so safe-pt only

@@ -1887,6 +1887,7 @@ function DisplayMenu({
         align="end"
         sideOffset={6}
         className="w-64 space-y-3.5 rounded-xl p-3.5"
+        // modal-a11y-ok: a Radix popover, which owns its own focus management.
         role="dialog"
         aria-label={t("library.display")}
         onClick={(e) => e.stopPropagation()}
