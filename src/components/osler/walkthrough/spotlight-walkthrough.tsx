@@ -397,7 +397,12 @@ export function SpotlightWalkthrough({
   const radius = currentStep.highlightRadius ?? 12;
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] overflow-hidden pointer-events-none" role="dialog" aria-modal="true" aria-label={t("walkthrough.trigger")}>
+    // Not modal, and it must not claim to be: the spotlight hole is
+    // click-through on purpose so the user taps the real control underneath,
+    // and only the scrim strips and the card take pointer events. Declaring it
+    // modal told assistive tech the page behind was inert while the
+    // walkthrough was asking the user to use exactly that page.
+    <div className="fixed inset-0 z-[9999] overflow-hidden pointer-events-none" role="dialog" aria-modal="false" aria-label={t("walkthrough.trigger")}>
 
       {/* ── Dim layer: 4 strips around the spotlight so the hole stays fully
           transparent (no SVG mask to misalign) and fully click-through.

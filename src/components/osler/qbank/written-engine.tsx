@@ -11,6 +11,7 @@ import { ThinkingStatus } from "@/components/osler/thinking-status";
 import { MetricBar } from "@/components/osler/ui-primitives";
 import { FadeIn, Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { haptic } from "@/lib/osler/native";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { useCountUp } from "@/hooks/use-count-up";
 import { type WrittenDraft, type WrittenEvaluation, type HighlightItem } from "@/lib/osler/storage";
@@ -216,6 +217,9 @@ export function PhotoThumbnails({
 }) {
   const { t } = useI18n();
   const [viewer, setViewer] = React.useState<string | null>(null);
+  // The photo viewer is a modal overlay: trap the keyboard inside it, move
+  // focus in on open, hand it back on close.
+  const viewerRef = useModalFocus<HTMLDivElement>(!!viewer);
   if (!photos || photos.length === 0) return null;
   return (
     <div>
@@ -260,12 +264,22 @@ export function PhotoThumbnails({
       <AnimatePresence>
         {viewer && (
           <Motion.div
+            ref={viewerRef}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={MOTION_TRANSITION.fast}
             className="fixed inset-0 z-[100] bg-foreground/80 flex items-center justify-center p-4 safe-screen"
             onClick={() => setViewer(null)}
+            onKeyDown={(e) => {
+              // Escape dismisses the photo and stops there: the quiz session
+              // behind it must not also react to the same key.
+              if (e.key !== "Escape") return;
+              e.preventDefault();
+              e.stopPropagation();
+              setViewer(null);
+            }}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label={t("qbank.written.viewPhoto")}
