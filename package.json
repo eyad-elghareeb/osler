@@ -26,7 +26,7 @@
     "dev:worker": "npm run dev --prefix cloudflare/worker",
     "dev:full": "concurrently -n fe,worker -c cyan,yellow \"npm run dev\" \"npm run dev:worker\"",
     "build:sw": "node scripts/build-sw.js --prod",
-    "build": "node scripts/fix-safari-lookbehind.mjs && node scripts/test-flashcard-note-text.mjs && node scripts/test-cloud-session-store.mjs && node scripts/build-sw.js --prod && node scripts/generate-social-images.js && next build",
+    "build": "node scripts/fix-safari-lookbehind.mjs && node scripts/test-flashcard-note-text.mjs && node scripts/test-cloud-session-store.mjs && node scripts/test-ai-cloud-sync.mjs && node scripts/test-menu-nav.mjs && node scripts/test-editor-autosave-flush.mjs && node scripts/test-load-error-states.mjs && node scripts/test-article-bookmarks.mjs && node scripts/test-video-playback.mjs && node scripts/test-modal-focus.mjs && node scripts/build-sw.js --prod && node scripts/generate-social-images.js && next build",
     "start": "npx serve out -p 3000",
     "preview:pages": "npx wrangler pages dev out --port 3000",
     "deploy:pages": "node scripts/deploy-pages.mjs",
