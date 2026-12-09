@@ -7,7 +7,9 @@ import type { Peer } from "peerjs";
 import type * as Paho from "paho-mqtt";
 import * as SyncProtocol from "./sync-protocol";
 import { buildExportPayload, mergePayloadIntoStorage } from "./sync-helpers";
-import { P2P_SYNC_ENABLED } from "./p2p-guard";
+import { P2P_SYNC_ENABLED, assertSaneTimestamps } from "./p2p-guard";
+import { derivePairingKeys, generatePairingSecret, normalizePairingSecret, openPayload, sealPayload, type PairingKeys } from "./p2p-crypto";
+import { clearPairingSecret, loadPairingSecret, savePairingSecret } from "./p2p-pairing";
 
 /* ── Types ──────────────────────────────────────────────────────────── */
 
@@ -52,6 +54,8 @@ export interface TransportCallbacks {
   onConnectionsChanged: (connections: ConnectionInfo[]) => void;
   onDevicesChanged: (devices: DiscoveredDevice[]) => void;
   onRoomId: (roomId: string) => void;
+  /** Fired when the pairing secret is created, entered or removed (null). */
+  onPairingChanged?: (secret: string | null) => void;
   /** Fired when a peer pushes sync data over the channel. Nothing is
    *  merged until the user calls {@link NetworkTransport.acceptIncoming}. */
   onIncomingRequest: (request: IncomingSyncRequest) => void;
@@ -59,40 +63,15 @@ export interface TransportCallbacks {
 
 /* ── Device identity ─────────────────────────────────────────────────── */
 
-function generateDeviceId(): string {
-  if (typeof window === "undefined") return "unknown";
-  try {
-    let id = localStorage.getItem("osler_sync_device_id");
-    if (!id) {
-      id = Math.random().toString(36).substring(2, 8).toUpperCase();
-      localStorage.setItem("osler_sync_device_id", id);
-    }
-    return id;
-  } catch {
-    return Math.random().toString(36).substring(2, 8).toUpperCase();
-  }
-}
-
-function generateDeviceName(): string {
-  if (typeof window === "undefined") return "Device";
-  try {
-    let name = localStorage.getItem("osler_sync_device_name");
-    if (!name) {
-      const adjs = ["Red", "Blue", "Gold", "Swift", "Calm", "Bold", "Wise", "Keen"];
-      const nouns = ["Owl", "Fox", "Bear", "Wolf", "Hawk", "Lion", "Stag", "Lynx"];
-      name = `${adjs[Math.floor(Math.random() * adjs.length)]} ${nouns[Math.floor(Math.random() * nouns.length)]}`;
-      localStorage.setItem("osler_sync_device_name", name);
-    }
-    return name;
-  } catch {
-    return "Device";
-  }
+function randomPeerId(): string {
+  if (typeof crypto === "undefined") return `osler-${Math.random().toString(36).slice(2)}`;
+  return "osler-" + Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /* ── Transport ───────────────────────────────────────────────────────── */
 
 export class NetworkTransport {
-  readonly localPeerId: string;
+  localPeerId: string;
   readonly deviceName: string;
   callbacks: TransportCallbacks;
 
@@ -119,10 +98,85 @@ export class NetworkTransport {
   private devices: Record<string, DiscoveredDevice> = {};
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(callbacks: TransportCallbacks) {
+  private pairing: PairingKeys | null = null;
+  private pairingSecret: string | null = null;
+  /** Nonces of payloads already opened; a captured payload replayed is refused. */
+  private seen = new Set<string>();
+  private static readonly SEEN_CAP = 5000;
+
+  constructor(callbacks: TransportCallbacks, opts?: { deviceId?: string }) {
     this.callbacks = callbacks;
-    this.localPeerId = generateDeviceId();
-    this.deviceName = generateDeviceName();
+    // A fresh unguessable id per session. PeerJS ids are public; the pairing,
+    // not the id, decides who may send us anything.
+    this.localPeerId = opts?.deviceId ?? randomPeerId();
+    this.deviceName = this.localPeerId;
+  }
+
+  /** Label shown for any paired device. It comes from the pairing, not a name the peer chose. */
+  get pairedLabel(): string {
+    return this.pairing ? `Paired device ${this.pairing.roomId.slice(-4).toUpperCase()}` : "Unpaired";
+  }
+
+  get isPaired(): boolean {
+    return this.pairing !== null;
+  }
+
+  /** Generate a new 160-bit pairing secret on this device and use it. Returns the code to show. */
+  async createPairing(): Promise<string> {
+    if (!P2P_SYNC_ENABLED) throw new Error("P2P sync is off");
+    const secret = generatePairingSecret();
+    await this.applyPairing(secret);
+    return secret;
+  }
+
+  /** Use the code shown on the other device. */
+  async enterPairing(code: string): Promise<void> {
+    if (!P2P_SYNC_ENABLED) return;
+    let secret: string;
+    try {
+      secret = normalizePairingSecret(code);
+    } catch {
+      this.callbacks.onStatusChanged("error", "Invalid pairing code");
+      return;
+    }
+    await this.applyPairing(secret);
+  }
+
+  private async applyPairing(secret: string): Promise<void> {
+    if (this.started) this.stop();
+    this.pairing = await derivePairingKeys(secret);
+    this.pairingSecret = secret;
+    this.seen.clear();
+    savePairingSecret(secret);
+    this.callbacks.onPairingChanged?.(secret);
+    this.callbacks.onRoomId(this.pairing.roomId);
+    await this.start();
+  }
+
+  /** Remove the pairing secret and disconnect. Nothing is sent or accepted afterwards. */
+  unpair(): void {
+    this.stop();
+    this.pairing = null;
+    this.pairingSecret = null;
+    this.seen.clear();
+    clearPairingSecret();
+    this.callbacks.onPairingChanged?.(null);
+    this.callbacks.onRoomId("");
+  }
+
+  /** Authenticate-and-open; null when the message is not from a holder of the secret. */
+  private async openSealed(raw: string): Promise<unknown | null> {
+    if (!this.pairing) return null;
+    try {
+      const out = await openPayload(this.pairing.key, raw, { seen: this.seen });
+      if (this.seen.size > NetworkTransport.SEEN_CAP) {
+        const first = this.seen.values().next().value;
+        if (first !== undefined) this.seen.delete(first);
+      }
+      return out;
+    } catch {
+      return null;
+    }
   }
 
   get isConnected(): boolean {
@@ -142,6 +196,23 @@ export class NetworkTransport {
   async start(): Promise<void> {
     if (!P2P_SYNC_ENABLED) return;
     if (this.started) return;
+    if (!this.pairing) {
+      const saved = loadPairingSecret();
+      if (saved) {
+        try {
+          this.pairing = await derivePairingKeys(saved);
+          this.pairingSecret = saved;
+          this.callbacks.onPairingChanged?.(saved);
+          this.callbacks.onRoomId(this.pairing.roomId);
+        } catch {
+          clearPairingSecret();
+        }
+      }
+    }
+    if (!this.pairing) {
+      this.callbacks.onStatusChanged("error", "Pair a device first");
+      return;
+    }
     this.started = true;
 
     this.callbacks.onStatusChanged("connecting", "Initializing...");
@@ -200,9 +271,7 @@ export class NetworkTransport {
             settleOnce(() => reject(new Error("PeerJS ID unavailable after multiple retries — please try again")));
             return;
           }
-          const suffix = Math.random().toString(36).substring(2, 6).toUpperCase();
-          const newId = `${this.localPeerId}-${suffix}`;
-          try { localStorage.setItem("osler_sync_device_id", newId); } catch { }
+          this.localPeerId = randomPeerId();
           this.callbacks.onStatusChanged("error", "ID taken, re-registering...");
           this.peer?.destroy();
           this.started = false;
@@ -224,16 +293,10 @@ export class NetworkTransport {
     this.callbacks.onStatusChanged("discovering", "Discovering devices...");
 
     try {
-      // The MQTT room is opt-in per session: a random code shown to the user.
-      // The previous hostname-derived room put every visitor of a deployment
-      // into one shared discovery space, where any peer could silently push
-      // its full export onto every other device. Two devices sync only when
-      // both type the same room code (or connect via QR / manual Peer ID).
-      const code = Array.from(crypto.getRandomValues(new Uint8Array(4)))
-        .map((b) => "23456789ABCDEFGHJKMNPQRSTUVWXYZ"[b % 29])
-        .join("");
-      this.roomHash = code;
-      this.callbacks.onRoomId(code);
+      // The broker topic is derived from the pairing secret (128 bits of
+      // HKDF output), so it cannot be guessed or enumerated. Presence cards
+      // are sealed with the pairing key; unsealed or forged ones are dropped.
+      this.roomHash = this.pairing!.roomId;
 
       await this.connectMQTT();
       this.broadcastPresence();
@@ -243,49 +306,11 @@ export class NetworkTransport {
         this.pruneStaleDevices();
       }, 5000);
 
-      this.callbacks.onStatusChanged("connected", "Ready - share the room code or scan the QR");
+      this.callbacks.onStatusChanged("connected", "Ready - waiting for your paired device");
     } catch (e) {
       console.error("Network discovery failed:", e);
       this.discovering = false;
       this.callbacks.onStatusChanged("connected", `Your ID: ${this.localPeerId} (share with other device)`);
-    }
-  }
-
-  /** Join the room another device advertised. Both sides must use the same
-   *  code for discovery to find each other; data still requires explicit
-   *  consent on the receiving side. */
-  async joinRoom(code: string): Promise<void> {
-    if (!P2P_SYNC_ENABLED) return;
-    const normalized = code.trim().toUpperCase();
-    if (!/^[A-Z2-9]{4,10}$/.test(normalized)) {
-      this.callbacks.onStatusChanged("error", "Invalid room code");
-      return;
-    }
-    if (!this.started) await this.start();
-    if (!this.peer) return;
-    // Leave the old room's MQTT subscription behind.
-    if (this.mqttClient) {
-      try { (this.mqttClient as { disconnect: () => void }).disconnect(); } catch {}
-      this.mqttClient = null;
-    }
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
-    this.devices = {};
-    this.callbacks.onDevicesChanged([]);
-    this.roomHash = normalized;
-    this.callbacks.onRoomId(normalized);
-    try {
-      await this.connectMQTT();
-      this.broadcastPresence();
-      this.heartbeatTimer = setInterval(() => {
-        this.broadcastPresence();
-        this.pruneStaleDevices();
-      }, 5000);
-      this.callbacks.onStatusChanged("connected", `Joined room ${normalized}`);
-    } catch (e) {
-      this.callbacks.onStatusChanged("error", `Join failed: ${(e as Error).message}`);
     }
   }
 
@@ -349,6 +374,11 @@ export class NetworkTransport {
     const conn = this.peer!.connect(remotePeerId, { reliable: true });
     this.trackConnection(conn, remotePeerId);
 
+    conn.on("data", (raw: unknown) => {
+      if (typeof raw !== "string" || !raw) return;
+      void this.handleIncomingData(conn, raw);
+    });
+
     conn.on("open", () => {
       // Opening the channel no longer pushes data. Both sides now land in
       // "connected" and the receiver explicitly accepts before anything is
@@ -397,19 +427,26 @@ export class NetworkTransport {
 
     conn.on("data", (raw: unknown) => {
       if (typeof raw !== "string" || !raw) return;
-      this.handleIncomingData(conn, raw);
+      void this.handleIncomingData(conn, raw);
     });
   }
 
   /* ── Data transfer ─────────────────────────────────────────────────── */
 
-  private async sendExport(conn: import("peerjs").DataConnection): Promise<void> {
+  /** Send this device's export, sealed with the pairing key, to a connected peer. */
+  async sendTo(peerId: string): Promise<void> {
+    if (!P2P_SYNC_ENABLED) return;
+    const entry = this.connections.get(peerId);
+    if (!this.pairing || !entry || entry.info.status !== "connected") {
+      this.callbacks.onStatusChanged("error", "Not connected to that device");
+      return;
+    }
     try {
       const payload = await buildExportPayload();
-      const wire = SyncProtocol.encode(payload);
-      conn.send(wire);
-      this.callbacks.onTransferProgress(wire.length, wire.length);
-      this.callbacks.onStatusChanged("connected", "Data sent!");
+      const sealed = await sealPayload(this.pairing.key, { kind: "export", wire: SyncProtocol.encode(payload) });
+      entry.conn.send(sealed);
+      this.callbacks.onTransferProgress(sealed.length, sealed.length);
+      this.callbacks.onStatusChanged("connected", "Data sent - the other device must accept it");
     } catch (err) {
       this.callbacks.onStatusChanged("error", `Send failed: ${(err as Error).message}`);
     }
@@ -417,26 +454,33 @@ export class NetworkTransport {
 
   private async handleIncomingData(conn: import("peerjs").DataConnection, raw: string): Promise<void> {
     if (!P2P_SYNC_ENABLED) return;
+    // Authenticate first. Wrong key, tampering, replay, stale, oversize or a far-future
+    // timestamp all return null here, before any payload parsing, and are dropped silently.
+    const opened = await this.openSealed(raw);
+    if (!opened || typeof opened !== "object" || (opened as { kind?: unknown }).kind !== "export") return;
+    const wire = (opened as { wire?: unknown }).wire;
+    if (typeof wire !== "string") return;
     try {
-      const payload = SyncProtocol.decode(raw);
-      const summary = SyncProtocol.preview(raw);
+      const payload = SyncProtocol.decode(wire);
+      // The export rides inside the sealed envelope as a wire string, so the
+      // envelope's own ceiling check cannot see its timestamps. Check here,
+      // before any offer exists.
+      assertSaneTimestamps(payload);
+      const summary = SyncProtocol.preview(wire);
       const previewSummary: SyncPreviewSummary = {
-        senderName: String(payload.senderName ?? "Unknown device"),
+        senderName: this.pairedLabel,
         packCount: summary?.packCount ?? 0,
         progressCount: summary?.progressCount ?? 0,
       };
       const receivedAt = Date.now();
       this.callbacks.onIncomingRequest({
         peerId: conn.peer,
-        label: this.connections.get(conn.peer)?.info.label ?? conn.peer,
+        label: this.pairedLabel,
         preview: previewSummary,
         receivedAt,
       });
-      // Store the payload AFTER notifying the UI. A callback throw (UI
-      // bug) would otherwise leave the offer orphaned in the pending map
-      // with no way for the user to act on it.
-      this.pending.set(conn.peer, { peerId: conn.peer, label: conn.peer, payload, summary: previewSummary, receivedAt });
-      this.callbacks.onStatusChanged("connected", `Sync offer from ${payload.senderName || "device"} - review to accept`);
+      this.pending.set(conn.peer, { peerId: conn.peer, label: this.pairedLabel, payload, summary: previewSummary, receivedAt });
+      this.callbacks.onStatusChanged("connected", `Sync offer from ${this.pairedLabel} - review to accept`);
     } catch (err) {
       this.callbacks.onStatusChanged("error", `Import failed: ${(err as Error).message}`);
     }
@@ -495,27 +539,24 @@ export class NetworkTransport {
       client.onConnectionLost = () => { this.discovering = false; };
 
       client.onMessageArrived = (msg: { destinationName: string; payloadString: string }) => {
-        if (msg.destinationName === `osler/sync/v2/${this.roomHash}/presence`) {
-          try {
-            const data = JSON.parse(msg.payloadString);
-            if (data.id !== this.localPeerId) {
-              this.devices[data.id] = {
-                id: data.id,
-                name: data.name || "Unknown",
-                peerJsId: data.peerJsId || data.id,
-                lastSeen: Date.now(),
-              };
-              this.callbacks.onDevicesChanged(this.discoveredDevices);
-            }
-          } catch { }
-        }
+        if (msg.destinationName !== `${this.roomHash}/presence`) return;
+        void (async () => {
+          const data = await this.openSealed(msg.payloadString) as { kind?: string; id?: string; peerJsId?: string } | null;
+          if (!data || data.kind !== "presence") return;
+          const { id, peerJsId } = data;
+          if (typeof id !== "string" || typeof peerJsId !== "string") return;
+          if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || !/^[A-Za-z0-9_-]{1,64}$/.test(peerJsId)) return;
+          if (id === this.localPeerId) return;
+          this.devices[id] = { id, name: this.pairedLabel, peerJsId, lastSeen: Date.now() };
+          this.callbacks.onDevicesChanged(this.discoveredDevices);
+        })();
       };
 
       (client as { connect: (opts: Record<string, unknown>) => void }).connect({
         useSSL: true,
         onSuccess: () => {
           this.mqttClient = client;
-          (client as { subscribe: (topic: string) => void }).subscribe(`osler/sync/v2/${this.roomHash}/presence`);
+          (client as { subscribe: (topic: string) => void }).subscribe(`${this.roomHash}/presence`);
           resolve();
         },
         onFailure: (err: unknown) => reject(new Error(`MQTT: ${(err as { errorMessage: string }).errorMessage}`)),
@@ -526,19 +567,16 @@ export class NetworkTransport {
   }
 
   private broadcastPresence(): void {
-    if (!this.mqttClient || !this.roomHash) return;
-    const payload = JSON.stringify({
-      id: this.localPeerId,
-      name: this.deviceName,
-      peerJsId: this.localPeerId,
-      timestamp: Date.now(),
-    });
-    try {
-      (this.mqttClient as { send: (topic: string, payload: string) => void }).send(
-        `osler/sync/v2/${this.roomHash}/presence`,
-        payload,
-      );
-    } catch { }
+    if (!this.mqttClient || !this.roomHash || !this.pairing) return;
+    const key = this.pairing.key;
+    const topic = `${this.roomHash}/presence`;
+    void sealPayload(key, { kind: "presence", id: this.localPeerId, peerJsId: this.localPeerId })
+      .then((sealed) => {
+        try {
+          (this.mqttClient as { send: (topic: string, payload: string) => void } | null)?.send(topic, sealed);
+        } catch { }
+      })
+      .catch(() => { });
   }
 
   private pruneStaleDevices(): void {
