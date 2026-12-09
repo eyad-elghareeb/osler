@@ -131,9 +131,13 @@
 }
 
 .uworld-experience .rt-top {
-  /* The runner already pads its root by --osler-top-inset, so the bar keeps
-   * its native 52px height instead of absorbing the inset twice. */
-  height: 52px;
+  /* The root already pads by --osler-top-inset and the bar also carries
+   * osler-titlebar-pt, so its navy bleeds under the status bar. Under
+   * border-box that padding comes out of the height, so the height grows by the
+   * inset and the 52px row of controls stays intact — the same recipe as the
+   * exam-mode header in quiz-view.tsx. A bare 52px here left a few pixels of
+   * content on a notched iPhone and read as a cut-off bar. */
+  height: calc(52px + var(--osler-top-inset, 0px));
   flex: none;
   background: #3a50a4;
   color: #fff;
