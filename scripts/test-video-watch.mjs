@@ -89,6 +89,21 @@ advance();
 eq(await videoWatch.toggle("vid-1"), true, "toggle on reports watched");
 eq(videoWatch.isWatched("vid-1"), true, "toggle on marks the video");
 
+/* ── same-millisecond ordering (the counter monotonicity fix) ─────────── */
+// Both counters are wall-clock stamps and an entry is live only when a > d, so
+// a mark that lands in the same millisecond as the unmark it should outrank
+// used to read as unwatched. Nothing advances the clock in this block.
+await videoWatch.mark("vid-same");
+const markedSame = videoWatch.state()["vid-same"];
+await videoWatch.unmark("vid-same");
+const unmarkedSame = videoWatch.state()["vid-same"];
+ok(unmarkedSame.d > markedSame.a, "an unmark in the same millisecond still outranks the mark");
+eq(videoWatch.isWatched("vid-same"), false, "the same-millisecond unmark reads as not watched");
+await videoWatch.mark("vid-same");
+const remarkedSame = videoWatch.state()["vid-same"];
+ok(remarkedSame.a > unmarkedSame.d, "a re-mark in the same millisecond still outranks the unmark");
+eq(videoWatch.isWatched("vid-same"), true, "the same-millisecond re-mark reads as watched");
+
 /* ── unsafe import keys never reach the store ─────────────────────────── */
 const before = Object.keys(videoWatch.state()).length;
 eq(await videoWatch.mark("__proto__"), false, "an unsafe id is rejected");
