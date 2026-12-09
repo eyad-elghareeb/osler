@@ -104,12 +104,20 @@ export function downloadNoteMarkdown(note: NoteRecord): void {
 
 /* ── Folder helpers ───────────────────────────────────────────── */
 
-/** Breadcrumb chain for a folder (root-first). Unknown ids stop the walk. */
+/**
+ * Breadcrumb chain for a folder (root-first). Unknown ids stop the walk, and so
+ * does a folder seen twice: a cyclic tree (two devices moving X under Y and Y
+ * under X while offline, both accepted locally, both kept by the sync merge)
+ * would otherwise spin here forever and freeze the surface that renders it.
+ */
 export function folderChain(folders: NoteFolderRecord[], id: string | null): NoteFolderRecord[] {
   const byId = new Map(folders.map((f) => [f.id, f]));
   const chain: NoteFolderRecord[] = [];
+  const seen = new Set<string>();
   let cur = id == null ? null : byId.get(id) ?? null;
   while (cur) {
+    if (seen.has(cur.id)) break;
+    seen.add(cur.id);
     chain.unshift(cur);
     cur = cur.parentId == null ? null : byId.get(cur.parentId) ?? null;
   }
@@ -135,7 +143,9 @@ export function descendantFolderIds(folders: NoteFolderRecord[], id: string): Se
   const stack = [...(kids.get(id) ?? [])];
   while (stack.length > 0) {
     const cur = stack.pop() as string;
-    if (out.has(cur)) continue;
+    // A cyclic tree walks back to the starting folder; it is not its own
+    // descendant, and letting it in would put the folder inside its own subtree.
+    if (cur === id || out.has(cur)) continue;
     out.add(cur);
     stack.push(...(kids.get(cur) ?? []));
   }
@@ -179,11 +189,34 @@ export async function exportNotesZip(notes: NoteRecord[], folders: NoteFolderRec
  */
 export function folderIndex(folders: NoteFolderRecord[], notes: NoteRecord[]) {
   const folderById = new Map(folders.map((f) => [f.id, f]));
+  // Display parent, which is the stored parent only while the chain from it
+  // reaches the root. A folder whose chain is broken (dangling parent) or
+  // cyclic is shown at the ROOT instead: it stays visible and movable, and the
+  // renderer cannot recurse through the cycle, because a cycle member is nobody's
+  // child in this map.
+  const displayParent = new Map<string, string | null>();
+  for (const f of folders) {
+    const seen = new Set<string>([f.id]);
+    let p = f.parentId ?? null;
+    let parentOk = p === null;
+    while (p !== null) {
+      if (!folderById.has(p) || seen.has(p)) break;
+      seen.add(p);
+      const next = folderById.get(p)?.parentId ?? null;
+      if (next === null) {
+        parentOk = true;
+        break;
+      }
+      p = next;
+    }
+    displayParent.set(f.id, parentOk ? f.parentId ?? null : null);
+  }
   const childFolders = new Map<string | null, NoteFolderRecord[]>();
   for (const f of folders) {
-    const arr = childFolders.get(f.parentId) ?? [];
+    const parent = displayParent.get(f.id) ?? null;
+    const arr = childFolders.get(parent) ?? [];
     arr.push(f);
-    childFolders.set(f.parentId, arr);
+    childFolders.set(parent, arr);
   }
   for (const arr of childFolders.values()) arr.sort((a, b) => a.name.localeCompare(b.name));
 
