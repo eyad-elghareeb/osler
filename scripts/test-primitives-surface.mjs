@@ -119,6 +119,7 @@ if (fs.existsSync(sheetsPath)) {
 const SPLIT_MODULES = {
   "cards.tsx": ["StatTile", "StatTileProps", "OslerCard", "InteractiveCard"],
   "charts.tsx": ["MetricBar", "ChartCard"],
+  "controls.tsx": ["SegmentedControl", "SegmentedOption", "SelectableCard", "Pill", "ToolButton"],
   "headings.tsx": ["PageHeader", "SectionHeading", "SectionLabel"],
   "sections.tsx": ["SectionList", "SectionItem"],
   "states.tsx": [
