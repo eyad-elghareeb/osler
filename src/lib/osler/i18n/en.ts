@@ -877,6 +877,7 @@ export const en = {
     "uworld.reverseColor": "Reverse Color",
     "uworld.textZoom": "Text Zoom",
     "uworld.settings": "Settings",
+    "uworld.more": "More",
     "uworld.submit": "Submit",
     "uworld.correct": "Correct",
     "uworld.incorrect": "Incorrect",

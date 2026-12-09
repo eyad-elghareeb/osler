@@ -877,6 +877,7 @@ export const ar = {
     "uworld.reverseColor": "عكس الألوان",
     "uworld.textZoom": "حجم النص",
     "uworld.settings": "الإعدادات",
+    "uworld.more": "المزيد",
     "uworld.submit": "إرسال",
     "uworld.correct": "صحيح",
     "uworld.incorrect": "خطأ",

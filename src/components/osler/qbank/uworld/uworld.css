@@ -233,6 +233,85 @@
   }
 }
 
+/* Overflow menu, narrow bars only. Lab values and the calculator open their own
+   window, so on a bar that cannot hold them they move behind one labelled
+   button instead of making the student scroll the bar to find them. Wide bars
+   are untouched: the rule below hides the button, and the container query puts
+   the two tools back where they were. */
+.uworld-experience .tb-more {
+  display: none;
+}
+
+@container uwbar (max-width: 860px) {
+  /* Below this the bar's full set stops fitting (about 785px with captions at
+     the 10px step), so the two window-opening tools hand over to the menu. The
+     margin is deliberate: an extra tap on a narrow bar costs nothing, while a
+     tool scrolled past the end of the bar is invisible. */
+  .uworld-experience .tb-lab,
+  .uworld-experience .tb-calc {
+    display: none;
+  }
+
+  .uworld-experience .tb-more {
+    display: inline-flex;
+  }
+}
+
+/* The menu is portalled to the body, so these rules are not scoped under
+   .uworld-experience like the bar's own. */
+.uw-more-portal {
+  position: fixed;
+  inset: 0;
+  z-index: 78;
+}
+
+.uw-more-portal .uw-more-bd {
+  position: absolute;
+  inset: 0;
+}
+
+.uw-more-portal .uw-more {
+  position: absolute;
+  min-inline-size: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 6px;
+  background: #3a50a4;
+  color: #fff;
+  box-shadow: 0 6px 18px #00000055;
+}
+
+.uw-more-portal.dark .uw-more {
+  background: #1f2540;
+}
+
+.uw-more-portal .uw-more-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  padding-inline: 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font-size: 14px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.uw-more-portal .uw-more-item:not(:disabled):hover,
+.uw-more-portal .uw-more-item:focus-visible {
+  background: #ffffff22;
+  outline: none;
+}
+
+.uw-more-portal .uw-more-item.on {
+  background: #1f3585;
+}
+
 .uworld-experience .tb-info {
   display: flex;
   flex-direction: column;
