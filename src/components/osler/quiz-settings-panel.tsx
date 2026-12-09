@@ -538,6 +538,8 @@ export function QuizSettingsPanel({
                   width: resizable.width ? `${resizable.width}px` : "24rem",
                 }
           }
+          // modal-a11y-ok: a docked settings panel, not a modal — it shares the
+          // screen with the question and keeps focus in the dock on purpose.
           role="dialog"
           aria-label={t("qbank.settings.title")}
         >

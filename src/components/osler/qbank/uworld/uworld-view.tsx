@@ -20,6 +20,7 @@ import { questionAssetBase, questionTimeKey, choiceLetter, imageListOf, ContentI
 import { rubricLabel } from "@/lib/osler/qbank-pool";
 import { questionIsAnswered, questionIsCorrect } from "../results-analytics";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import { UwAssistantSurface, UwExhibitSurface, UwNotesSurface, type UwExhibitItem } from "./uworld-surfaces";
 import { useUwWindow, useUwWindowManager } from "./uworld-window";
@@ -259,6 +260,9 @@ export function UWorldQuizView(props: Props) {
   const isTimed = session.mode === "timed";
   const isTutor = session.mode === "tutor";
   const isExam = !!session.examAttempt && !session.isReview;
+  // The exam-pause lock covers the whole session with one Resume button; keep
+  // the keyboard in it instead of letting Tab reach the question behind.
+  const pauseRef = useModalFocus<HTMLDivElement>(Boolean(session.examPaused) && !isExam);
   /** A timed attempt is running (scheduled exam or a timed practice block).
    *  The settings modal locks what would change it mid-flight, matching the
    *  Osler panel; see src/lib/osler/exam-settings.ts. */
@@ -1136,7 +1140,7 @@ export function UWorldQuizView(props: Props) {
       )}
 
       {session.examPaused && !isExam && (
-        <div className="uw-lock" role="dialog" aria-modal="true" aria-label={t("qbank.session.pause")}>
+        <div ref={pauseRef} tabIndex={-1} className="uw-lock" role="dialog" aria-modal="true" aria-label={t("qbank.session.pause")}>
           <div className="uw-lock-card">
             <b>{t("qbank.session.pause")}</b>
             <p>{timerText}</p>
