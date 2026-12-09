@@ -119,5 +119,5 @@ export function AdminAssetImage({ url, alt, ...rest }: { url: string } & ImgProp
   // `src=""` would re-request the page itself, so render nothing until an
   // authenticated asset has actually arrived.
   if (!resolved) return null;
-  return <img src={resolved} alt={alt} {...rest} />;
+  return <img src={resolved} alt={alt} decoding="async" loading="lazy" {...rest} />;
 }

@@ -2098,7 +2098,7 @@ function OsceStudioInner({
                             aria-label={t("osce.openMaterials")}
                             className="rounded-md border border-border overflow-hidden bg-background aspect-square"
                           >
-                            <img src={src} alt="" className="w-full h-full object-cover" loading="lazy" />
+                            <img src={src} alt="" className="w-full h-full object-cover" loading="lazy" decoding="async" />
                           </button>
                         );
                       })}

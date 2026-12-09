@@ -103,7 +103,7 @@ export function DataImagesRenderer({
                   aria-label={t("osce.openImage")}
                   onClick={(e) => { e.stopPropagation(); setViewerIndex(i); }}
                 >
-                  <img src={src} alt={im.alt || im.caption || ""} className="w-full max-h-80 object-contain" loading="lazy" />
+                  <img src={src} alt={im.alt || im.caption || ""} className="w-full max-h-80 object-contain" loading="lazy" decoding="async" />
                 </button>
                 {im.caption && (
                   <div className="text-2xs text-muted-foreground px-3 pb-3 pt-1">{im.caption}</div>
@@ -168,6 +168,7 @@ export function PrintedMaterialsPanel({
                     alt={im.alt || im.caption || ""}
                     className="w-full aspect-[4/3] object-contain bg-muted/20"
                     loading="lazy"
+                    decoding="async"
                   />
                   {im.title && (
                     <div className="text-2xs font-semibold text-muted-foreground px-2 py-1 truncate group-hover:text-primary transition-colors">
@@ -278,10 +279,12 @@ export function OsceImageViewer({
         </DialogHeader>
         <div className="relative flex-1 min-h-0 flex items-center justify-center p-4">
           {src && (
+            // img-eager-ok: paints with the first frame, so it cannot wait for a scroll
             <img
               src={src}
               alt={image?.alt || image?.caption || ""}
               className="max-w-full max-h-[60vh] object-contain rounded-lg"
+              decoding="async"
             />
           )}
           {total > 1 && (
