@@ -71,7 +71,18 @@ eq(articleBookmarks.merge({ "remote.md": { a: 1 } }), false, "merging older coun
 // legacy bare-array state still reads
 store.clear();
 store.set(ARTICLE_BOOKMARKS_KEY, JSON.stringify(["legacy/a.md", "legacy/b.md"]));
-eq(Object.keys(readBookmarkState()).sort(), ["legacy/a.md", "legacy/b.md"], "a legacy bare array still migrates into entries");
+eq(articleBookmarks.live().sort(), ["legacy/a.md", "legacy/b.md"], "a legacy bare array still reads as bookmarked");
+
+// Same for the older truthy-scalar shape.
+store.clear();
+store.set(ARTICLE_BOOKMARKS_KEY, JSON.stringify({ "legacy/c.md": true, "legacy/d.md": 1712345678 }));
+eq(articleBookmarks.live().sort(), ["legacy/c.md", "legacy/d.md"], "legacy truthy scalars still read as bookmarked");
+
+// ...and a real removal still outranks a migrated legacy entry.
+store.clear();
+store.set(ARTICLE_BOOKMARKS_KEY, JSON.stringify(["legacy/e.md"]));
+eq(articleBookmarks.merge({ "legacy/e.md": { a: 1, d: Date.now() } }), true, "a removal can land on a migrated entry");
+eq(articleBookmarks.live(), [], "the removal wins over the migrated legacy entry");
 
 // garbage does not throw and does not resurrect anything
 store.set(ARTICLE_BOOKMARKS_KEY, "{not json");
