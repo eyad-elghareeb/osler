@@ -49,6 +49,7 @@
     "test:modal-focus": "node scripts/test-modal-focus.mjs",
     "test:ai-cloud-sync": "node scripts/test-ai-cloud-sync.mjs",
     "test:menu-nav": "node scripts/test-menu-nav.mjs",
+    "test:editor-autosave": "node scripts/test-editor-autosave-flush.mjs",
     "test:rtl-primitives": "node scripts/test-rtl-primitives.mjs",
     "audit:lazy-pdf": "node scripts/audit-lazy-pdf.mjs src",
     "i18n:check": "node tauri-admin/scripts/check-i18n-parity.mjs",
@@ -85,7 +86,7 @@
     "test:i18n-structure": "node scripts/test-i18n-placeholder-structure.mjs",
     "test:markdown-retry": "node scripts/test-markdown-pipeline-retry.mjs",
     "test:migrations": "python scripts/test-publish-key-unique.py",
-    "prebuild": "npm run test:pdf-inflate-cap && npm run test:epub-body-cap && npm run test:route-ready && npm run test:osce-assets && npm run test:exam-write-outcome && npm run test:fetch-timeout && npm run test:i18n-structure && npm run test:p2p-disabled && npm run test:p2p-crypto && npm run test:script-paths && npm run test:exam-settings && npm run test:uworld-menu && npm run test:p2p-loopback && npm run test:cloud-swap && npm run test:local-backup && npm run test:osce-live-errors && npm run test:markdown-retry && npm run test:osce-worklet && npm run test:pdf-markdown && npm run test:panel-docks && npm run test:uworld-topbar && npm run audit:i18n && npm run audit:prefix && npm run audit:admin-errors && npm run audit:admin-jargon && npm run audit:icon-buttons && npm run audit:ios-strip && npm run audit:rtl-logical && npm run audit:rtl-icons && npm run audit:rtl-panels && npm run test:rtl-primitives && npm run test:modal-focus && npm run audit:modal-a11y && npm run audit:image-loading && npm run audit:lazy-pdf && npm run test:ai-cloud-sync && npm run test:menu-nav && npm run audit:bundle && npm run audit:frame-sandbox",
+    "prebuild": "npm run test:pdf-inflate-cap && npm run test:epub-body-cap && npm run test:route-ready && npm run test:osce-assets && npm run test:exam-write-outcome && npm run test:fetch-timeout && npm run test:i18n-structure && npm run test:p2p-disabled && npm run test:p2p-crypto && npm run test:script-paths && npm run test:exam-settings && npm run test:uworld-menu && npm run test:p2p-loopback && npm run test:cloud-swap && npm run test:local-backup && npm run test:osce-live-errors && npm run test:markdown-retry && npm run test:osce-worklet && npm run test:pdf-markdown && npm run test:panel-docks && npm run test:uworld-topbar && npm run audit:i18n && npm run audit:prefix && npm run audit:admin-errors && npm run audit:admin-jargon && npm run audit:icon-buttons && npm run audit:ios-strip && npm run audit:rtl-logical && npm run audit:rtl-icons && npm run audit:rtl-panels && npm run test:rtl-primitives && npm run test:modal-focus && npm run audit:modal-a11y && npm run audit:image-loading && npm run audit:lazy-pdf && npm run test:ai-cloud-sync && npm run test:menu-nav && npm run test:editor-autosave && npm run audit:bundle && npm run audit:frame-sandbox",
 
     "audit:bundle": "node scripts/audit-bundle-roundtrip.mjs",
     "audit:frame-sandbox": "node scripts/audit-authored-frame-sandbox.mjs",
