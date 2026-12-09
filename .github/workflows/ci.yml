@@ -52,6 +52,19 @@ jobs:
       - name: Report bundle sizes
         run: npm run report:chunks
 
+      # Temporary measurement aid: keeps the built chunks and HTML around so a
+      # local analyzer can name the modules inside each big chunk.
+      - name: Upload bundle probe
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundle-probe
+          retention-days: 1
+          path: |
+            out/_next/static/chunks
+            out/**/*.html
+            out/_next/static/*/_buildManifest.js
+
   worker:
     name: "Worker: typecheck, tests"
     runs-on: ubuntu-latest
