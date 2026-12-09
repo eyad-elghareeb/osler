@@ -1,3 +1,4 @@
+import { swapLocalWithCloud } from "./cloud-swap";
 import { getConfig, loadConfig } from "@/lib/osler/config";
 import {
   fetchTextWithTimeout,
@@ -767,12 +768,15 @@ export async function pullAllFromCloud(session: CloudSession): Promise<void> {
     {},
     session.token,
   );
-  // Wipe local (session preserved) and merge the snapshot in. Order matters:
-  // storage.mergeCloudSnapshot expects a clean cache to receive records in,
-  // otherwise the per-kind unions would resurrect records the user just
-  // chose to discard.
-  await storage.wipeAllKeepSession();
-  await storage.mergeCloudSnapshot(remote);
+  // Wipe local (session preserved) and merge the snapshot in, as one unit:
+  // if the wipe or merge fails part-way (quota, bad record) the original
+  // local data is restored and a CloudSwapError is thrown for the dialog.
+  await storage.ensureCacheHydrated();
+  await swapLocalWithCloud(remote, {
+    capture: () => storage.exportSyncSnapshot(),
+    wipe: () => storage.wipeAllKeepSession(),
+    merge: (snap) => storage.mergeCloudSnapshot(snap as Parameters<typeof storage.mergeCloudSnapshot>[0]),
+  });
 }
 
 /**
