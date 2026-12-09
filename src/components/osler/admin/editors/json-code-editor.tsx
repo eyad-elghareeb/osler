@@ -109,7 +109,7 @@ export function JsonCodeEditor({
         placeholder={placeholder}
         className={cn(
           "admin-code-textarea flex-1 w-full p-3 outline-none",
-          error && "border-l-2 border-l-destructive",
+          error && "border-s-2 border-s-destructive",
         )}
       />
     </div>

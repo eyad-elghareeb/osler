@@ -546,7 +546,7 @@ export function StatTile({
       whileHover="hover"
       whileTap={onClick ? { scale: 0.98 } : undefined}
       className={cn(
-        "text-left",
+        "text-start",
         compact ? "osler-stat-tile--compact" : "osler-stat-tile",
         onClick && "w-full cursor-pointer osler-motion-card",
         className,

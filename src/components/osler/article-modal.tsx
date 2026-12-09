@@ -375,7 +375,7 @@ export function FloatingArticleModal({
                         <button
                           key={a.file}
                           onClick={() => handleOpen(a.file)}
-                          className={`w-full text-left px-2 py-2 rounded-md text-xs transition-colors flex items-start gap-2 ${
+                          className={`w-full text-start px-2 py-2 rounded-md text-xs transition-colors flex items-start gap-2 ${
                             a.file === activeId
                               ? "bg-primary/10 text-primary-bright font-medium"
                               : "hover:bg-muted/60 text-foreground"
