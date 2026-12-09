@@ -14,7 +14,7 @@ import {
 export function useQuizSettings(): {
   settings: QuizSettings;
   update: (patch: Partial<QuizSettings>) => Promise<void>;
-  reset: () => Promise<void>;
+  reset: (examMode?: boolean) => Promise<void>;
 } {
   const [settings, setSettings] = React.useState<QuizSettings>(
     () => quizSettings.getSync() ?? DEFAULT_QUIZ_SETTINGS
@@ -40,8 +40,8 @@ export function useQuizSettings(): {
     setSettings(next);
   }, []);
 
-  const reset = React.useCallback(async () => {
-    const next = await quizSettings.reset();
+  const reset = React.useCallback(async (examMode?: boolean) => {
+    const next = await quizSettings.reset(examMode);
     setSettings(next);
   }, []);
 

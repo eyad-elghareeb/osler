@@ -1,5 +1,6 @@
 "use client";
 
+import { sessionIsExamMode } from "@/lib/osler/exam-settings";
 import * as React from "react";
 import { AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
@@ -2043,7 +2044,7 @@ export function QBankStudio({
         <QuizSettingsPanel
           open={quizSettingsOpen}
           boundaryOpen={quizSettingsOpen}
-          examMode={!!session && session.mode === "timed" && !session.isReview && !session.completedAt}
+          examMode={sessionIsExamMode(session)}
           onClose={() => setQuizSettingsOpen(false)}
           tone="header"
         />

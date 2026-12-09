@@ -10,6 +10,7 @@
  * rendering are used underneath; only the skin is third-party.
  */
 
+import { sessionIsExamMode, settingLockedDuringExam } from "@/lib/osler/exam-settings";
 import * as React from "react";
 import { ArrowLeft, BarChart3, Clock3, CalendarDays, LayoutTemplate, Moon, Contrast, Highlighter, List, Timer, Type, BookOpen, Zap, Forward, GraduationCap } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
@@ -261,7 +262,8 @@ export function UWorldQuizView(props: Props) {
   /** A timed attempt is running (scheduled exam or a timed practice block).
    *  The settings modal locks what would change it mid-flight, matching the
    *  Osler panel; see src/lib/osler/exam-settings.ts. */
-  const settingsLocked = isTimed && !session.isReview && !session.completedAt;
+  const examSettings = sessionIsExamMode(session);
+  const settingLocked = (key: string) => examSettings && settingLockedDuringExam(key);
   const answeredCount = session.questions.filter((item, i) => questionIsAnswered(session, item, i)).length;
   const strikethroughs = session.strikethroughs[idx] ?? [];
   const qHighlights = (session.highlights?.[idx] ?? []).filter((h) => !h.deletedAt);
@@ -1054,7 +1056,7 @@ export function UWorldQuizView(props: Props) {
           {/* Interface switch — persisted, so the next session opens in the
               chosen view. Locked while a timed attempt runs: it swaps the
               mounted runner. */}
-          {!settingsLocked && (<>
+          {!settingLocked("interfaceMode") && (<>
           <div className="uw-section-head"><LayoutTemplate className="size-4" />{t("qbank.settings.interfaceMode")}</div>
           <div className="uw-iface-row">
             <button className="uw-iface-btn on" disabled>
@@ -1086,7 +1088,7 @@ export function UWorldQuizView(props: Props) {
           <UwSettingRow icon={BarChart3} label={t("uworld.showPeerStats")}>
             <Switch checked={showPeerStats} onCheckedChange={(v) => { haptic("selection"); setShowPeerStats(v); }} />
           </UwSettingRow>
-          {!settingsLocked && (
+          {!settingLocked("showTimer") && (
           <UwSettingRow icon={Timer} label={t("uworld.showTimer")}>
             <Switch checked={showTimer} onCheckedChange={(v) => { haptic("selection"); setShowTimer(v); }} />
           </UwSettingRow>
@@ -1118,12 +1120,12 @@ export function UWorldQuizView(props: Props) {
           </div>
 
           <div className="uw-section-head"><Zap className="size-4" />{t("uworld.sessionOptions")}</div>
-          {!settingsLocked && (
+          {!settingLocked("autoSubmit") && (
           <UwSettingRow icon={Zap} label={t("qbank.settings.autoSubmit")}>
             <Switch checked={quizPrefs.autoSubmit} onCheckedChange={(v) => { haptic("selection"); updateQuizPrefs({ autoSubmit: v }); }} />
           </UwSettingRow>
           )}
-          {!settingsLocked && (
+          {!settingLocked("autoAdvance") && (
           <UwSettingRow icon={Forward} label={t("qbank.settings.autoAdvance")}>
             <Switch checked={quizPrefs.autoAdvance} onCheckedChange={(v) => { haptic("selection"); updateQuizPrefs({ autoAdvance: v }); }} />
           </UwSettingRow>
