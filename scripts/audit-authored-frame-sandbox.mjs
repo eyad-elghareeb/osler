@@ -9,7 +9,9 @@
  *
  *   1. the shared AUTHORED_FRAME_SANDBOX value never pairs the two tokens;
  *   2. no component hardcodes its own sandbox string;
- *   3. every `srcDoc` iframe carries that shared sandbox.
+ *   3. every `srcDoc` iframe carries that shared sandbox;
+ *   4. every `src` iframe does too, unless a `frame-sandbox-exempt: <reason>`
+ *      comment sits right above it (third-party players, the user's own PDF).
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -43,7 +45,9 @@ function walk(dir) {
 }
 
 for (const path of walk("src")) {
-  const src = readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const src = readFileSync(path, "utf8")
+    .replace(/\/\*\s*frame-sandbox-exempt:[\s\S]*?\*\//g, "@@EXEMPT@@")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
   for (const match of src.matchAll(/sandbox=(?:"([^"]*)"|'([^']*)'|\{`([^`]*)`\})/g)) {
     const literal = match[1] ?? match[2] ?? match[3] ?? "";
     if (literal.includes("allow-scripts") && literal.includes("allow-same-origin")) {
@@ -55,10 +59,14 @@ for (const path of walk("src")) {
     const tag = src.slice(match.index, match.index + 600);
     const end = tag.indexOf("/>");
     const body = end === -1 ? tag : tag.slice(0, end);
-    if (!body.includes("srcDoc={" )) continue;
+    const isSrcDoc = body.includes("srcDoc={");
+    const isSrc = /\ssrc=/.test(body);
+    if (!isSrcDoc && !isSrc) continue;
+    const exempt = src.slice(Math.max(0, match.index - 40), match.index).includes("@@EXEMPT@@");
+    if (exempt && !isSrcDoc) continue;
     if (!body.includes("sandbox={AUTHORED_FRAME_SANDBOX}")) {
       const line = src.slice(0, match.index).split("\n").length;
-      failures.push(`${path}:${line}: srcDoc iframe does not use AUTHORED_FRAME_SANDBOX`);
+      failures.push(`${path}:${line}: ${isSrcDoc ? "srcDoc" : "src"} iframe does not use AUTHORED_FRAME_SANDBOX`);
     }
   }
 }
