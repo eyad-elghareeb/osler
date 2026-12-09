@@ -1388,7 +1388,7 @@ function MobileReader({
             className="size-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors -ms-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
             aria-label={t("library.backToLibrary")}
           >
-            <ArrowLeft className="size-5" />
+            <ArrowLeft className="size-5 rtl-flip-x" />
           </button>
 
           <div className="flex-1 min-w-0">
