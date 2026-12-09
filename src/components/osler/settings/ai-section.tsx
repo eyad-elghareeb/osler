@@ -87,27 +87,44 @@ async function syncAiFormFromCloud(onUpdate: (next: AiFormState) => void) {
 }
 
 /**
- * Push the user's Gemini key to the cloud DB so it's available on every
- * device they sign in from. Best-effort — if the push fails we still keep
- * the localStorage copy.
+ * What the cloud push did, so callers can stop claiming a sync that did not
+ * happen. `"local-only"` means there is no cloud to talk to (signed out, or a
+ * self-hosted instance), which is not a failure the user needs to hear about.
  */
-async function syncAiFormToCloud(state: AiFormState) {
-  if (typeof window === "undefined") return;
+type CloudSyncResult = "ok" | "local-only" | "cloud-save-failed" | "cloud-clear-failed";
+
+/**
+ * Push the user's Gemini key to the cloud DB so it's available on every device
+ * they sign in from. The localStorage copy stays the session's source of truth,
+ * so a failed push never blocks the save - but it must be reported: telling the
+ * user their key is in the cloud when it is not, or that a key was removed when
+ * the cloud copy is still there, is a lie about their own credentials.
+ */
+async function syncAiFormToCloud(state: AiFormState): Promise<CloudSyncResult> {
+  if (typeof window === "undefined") return "local-only";
+  let geminiApi: { save: (...a: unknown[]) => Promise<unknown>; clear: () => Promise<unknown> };
   try {
     const { cloudEnabled } = await import("@/lib/osler/cloud");
-    if (!(await cloudEnabled())) return;
-    const { geminiApi } = await import("@/components/osler/admin/admin-api");
-    const key = state.apiKey.trim();
-    const maxWaitNum = Number(state.maxWait);
+    if (!(await cloudEnabled())) return "local-only";
+    ({ geminiApi } = await import("@/components/osler/admin/admin-api"));
+  } catch {
+    // No cloud configured, or the admin API chunk failed to load: the local
+    // copy is all this session has, which is a normal state, not an error.
+    return "local-only";
+  }
+  const key = state.apiKey.trim();
+  const maxWaitNum = Number(state.maxWait);
+  try {
     if (!key) {
-      // Explicitly remove the cloud copy — PUT with null now means "keep",
-      // so clearing an emptied field needs the DELETE endpoint.
+      // Explicitly remove the cloud copy - PUT with null now means "keep", so
+      // clearing an emptied field needs the DELETE endpoint.
       await geminiApi.clear();
     } else {
       await geminiApi.save(key, state.model || null, Number.isFinite(maxWaitNum) ? maxWaitNum : null);
     }
+    return "ok";
   } catch {
-    // Silent fail — localStorage is still the source of truth for the session.
+    return key ? "cloud-save-failed" : "cloud-clear-failed";
   }
 }
 
@@ -177,8 +194,18 @@ export function AiSettingsSection() {
     setSaved(draft);
     setJustSaved(true);
     setTimeout(() => setJustSaved(false), 2000);
-    // Async-push to cloud DB (best-effort)
-    syncAiFormToCloud(draft).then(() => setCloudSynced(true));
+    // Async push to the cloud DB. The local copy is already saved, so a failure
+    // never blocks the save - but it must not be reported as a sync either.
+    setCloudSynced(false);
+    void syncAiFormToCloud(draft).then((result) => {
+      if (result === "ok") {
+        setCloudSynced(true);
+        return;
+      }
+      if (result === "cloud-save-failed") {
+        toast({ title: t("settings.ai.cloudSaveFailed"), variant: "destructive" });
+      }
+    });
   };
 
   const handleDiscard = () => {
@@ -194,16 +221,14 @@ export function AiSettingsSection() {
     setSaved(next);
     setJustSaved(true);
     setTimeout(() => setJustSaved(false), 2000);
-    // Also clear the cloud copy
-    (async () => {
-      try {
-        const { cloudEnabled } = await import("@/lib/osler/cloud");
-        if (await cloudEnabled()) {
-          const { geminiApi } = await import("@/components/osler/admin/admin-api");
-          await geminiApi.clear();
-        }
-      } catch {}
-    })();
+    // Also clear the cloud copy. This one cannot fail quietly: the user just
+    // asked for their key to be gone, and a key left in the cloud while the
+    // field reads empty is the worst version of a silent failure.
+    void syncAiFormToCloud(next).then((result) => {
+      if (result === "cloud-clear-failed") {
+        toast({ title: t("settings.ai.cloudClearFailed"), variant: "destructive" });
+      }
+    });
   };
 
   const handleTestKey = async () => {

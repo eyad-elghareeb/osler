@@ -1882,6 +1882,10 @@ export const en = {
     "settings.ai.keyLengthError":
       "API keys are usually 30+ characters of letters, digits, hyphens, underscores, or periods.",
     "settings.ai.maxWaitError": "Max wait must be between 5 and 300 seconds.",
+    "settings.ai.cloudSaveFailed":
+      "Saved on this device, but the copy in your account was not updated. Other devices will keep the previous key until it syncs.",
+    "settings.ai.cloudClearFailed":
+      "Removed on this device, but the copy in your account could not be removed. Try again, or remove it from the account settings.",
 
     "settings.shortcuts.title": "Keyboard Shortcuts",
     "settings.shortcuts.subtitle":
