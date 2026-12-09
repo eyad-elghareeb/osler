@@ -65,14 +65,23 @@ const failures = [];
 // The admin.* namespace lives in companion dictionaries loaded on demand by
 // admin surfaces. They must satisfy the same en/ar parity guarantees, so the
 // audit parses and MERGES them into the language sets before every check.
-const adminFiles = [
-  join(ROOT, "src/lib/osler/i18n/en-admin.ts"),
-  join(ROOT, "src/lib/osler/i18n/ar-admin.ts"),
-].filter(existsSync);
-const adminExports = { "en-admin": "enAdmin", "ar-admin": "arAdmin" };
-for (const f of adminFiles) {
+const companionFiles = [
+  "en-admin.ts",
+  "ar-admin.ts",
+  "en-walkthrough.ts",
+  "ar-walkthrough.ts",
+].map((name) => join(ROOT, "src/lib/osler/i18n", name)).filter(existsSync);
+// File name -> the export it holds. A namespace split out of the eager
+// dictionary keeps its parity guarantees, so it is parsed and merged here.
+const companionExports = {
+  "en-admin": "enAdmin",
+  "ar-admin": "arAdmin",
+  "en-walkthrough": "enWalkthrough",
+  "ar-walkthrough": "arWalkthrough",
+};
+for (const f of companionFiles) {
   const base = basename(f).replace(".ts", "");
-  const table = parse(readFileSync(f, "utf8"), adminExports[base]);
+  const table = parse(readFileSync(f, "utf8"), companionExports[base]);
   const langSet = base.startsWith("en") ? en : ar;
   for (const [k, v] of table) {
     if (langSet.has(k)) failures.push(`duplicate key ${k} in ${basename(f)} and the main dictionary`);
