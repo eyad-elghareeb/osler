@@ -361,6 +361,8 @@ export function measureMarkdownBlocks(pdf: PdfDoc, blocks: MdBlock[], maxW: numb
     // it.
     const extra = block.kind === "table" ? tableHeight(pdf, block, maxW, style) - lines.length * lh(style.size, style.lineFactor) : 0;
     h += style.gap + lines.length * lh(style.size, style.lineFactor) + extra;
+    // Air under a table, or the next paragraph reads as one of its rows.
+    if (block.kind === "table") h += sp(1.6, density);
   }
   return h;
 }
@@ -395,7 +397,10 @@ export function drawMarkdownBlocks(pdf: PdfDoc, blocks: MdBlock[], x: number, y:
 
     if (block.kind === "table") {
       drawTable(pdf, block, lines, x, cursor, maxW, style, lineH);
-      cursor += lines.length * lineH + 2.2;
+      // The drawn table is taller than its text: rows carry padding and a
+      // wrapped row is taller than one line. Advancing by the text height alone
+      // is what let the last hairline land on the paragraph after it.
+      cursor += tableHeight(pdf, block, maxW, style) + sp(1.6, density);
       continue;
     }
 
