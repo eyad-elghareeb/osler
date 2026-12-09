@@ -1,4 +1,10 @@
+import { swapLocalWithCloud } from "./cloud-swap";
 import { getConfig, loadConfig } from "@/lib/osler/config";
+import {
+  fetchTextWithTimeout,
+  RequestTimeoutError,
+  type TimedTextResponse,
+} from "@/lib/osler/fetch-with-timeout";
 import {
   storage,
   tracker,
@@ -23,6 +29,12 @@ export const SESSION_EXPIRED_FLAG = "osler-cloud-session-expired";
 const DIRTY_KINDS_STORAGE_KEY = "osler-dirty-sync-kinds";
 const SYNC_DEBOUNCE_MS = 4_000;
 const MIN_SYNC_INTERVAL_MS = 20_000;
+/** A first sync of a large library on a slow link legitimately takes longer
+ *  than a UI call, so the sync PUTs get their own, longer deadline instead of
+ *  being aborted by the default one. They are still bounded: an unbounded
+ *  request is the failure mode that leaves the loop waiting with nothing to
+ *  retry on. */
+const SYNC_PUSH_TIMEOUT_MS = 180_000;
 // Foreground (visibility) pulls are a backstop for pokes missed while the
 // socket was closed — a tab that flip-flops between apps must not burn a
 // reconcile request per switch. Poke pulls and pushes stay instant.
@@ -112,7 +124,7 @@ async function maybeGzipBody(body: string): Promise<{ body: BodyInit; encoding: 
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}, token?: string, extraHeaders?: Record<string, string>): Promise<T> {
+async function request<T>(path: string, init: RequestInit & { timeoutMs?: number } = {}, token?: string, extraHeaders?: Record<string, string>): Promise<T> {
   const config = await cloudConfig();
   if (!config) throw new CloudApiError(503, "Cloud accounts are unavailable");
   let body = init.body;
@@ -122,22 +134,37 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
     body = gzipped.body;
     encoding = gzipped.encoding;
   }
-  const response = await fetch(`${config.apiUrl.replace(/\/$/, "")}${path}`, {
-    ...init,
-    body,
-    headers: {
-      "content-type": "application/json",
-      ...(encoding ? { "content-encoding": encoding } : {}),
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...extraHeaders,
-      ...init.headers,
-    },
-  });
+  // A hung request must become an error the caller can act on. Without this
+  // deadline a stalled connection leaves the exam autosave, the submit and
+  // every sync pass waiting forever, with no rejection to retry on.
+  let timed: TimedTextResponse;
+  try {
+    timed = await fetchTextWithTimeout(fetch, `${config.apiUrl.replace(/\/$/, "")}${path}`, {
+      ...init,
+      body,
+      headers: {
+        "content-type": "application/json",
+        ...(encoding ? { "content-encoding": encoding } : {}),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...extraHeaders,
+        ...init.headers,
+      },
+    });
+  } catch (error) {
+    if (error instanceof RequestTimeoutError) {
+      // 504: the request went out and nothing came back. Callers already treat
+      // a 5xx as a retryable, session-level failure, and never as a closed
+      // exam attempt (which is 409/410 only).
+      throw new CloudApiError(504, "Cloud request timed out", "timeout");
+    }
+    throw error;
+  }
+  const { ok, status, headers } = timed;
   // Read the body once, as text: a 2xx whose body cannot be parsed is a
   // FAILURE, never an empty result. `response.json().catch(() => ({}))` used to
   // turn an unreadable payload into "{}", so the sync loop merged nothing and
   // still reported "Synced" — the exact shape of the double-compressed-pull bug.
-  const raw = await response.text();
+  const raw = timed.text;
   let bodyJson: (T & { error?: string; code?: string }) | null = null;
   let unreadable = false;
   if (raw) {
@@ -147,17 +174,17 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
       unreadable = true;
     }
   }
-  if (!response.ok) {
+  if (!ok) {
     // Honor the server's Retry-After (sync/content 429s carry one): without
     // it every throttled client retries on its own guess and re-hammers the
     // same window. Seconds per spec, clamped to sane bounds.
     let retryAfterMs: number | undefined;
-    const retryAfterRaw = response.headers.get("retry-after");
+    const retryAfterRaw = headers.get("retry-after");
     if (retryAfterRaw != null) {
       const secs = Number(retryAfterRaw);
       if (Number.isFinite(secs) && secs >= 0) retryAfterMs = Math.min(secs * 1000, 120_000);
     }
-    throw new CloudApiError(response.status, bodyJson?.error || "Cloud request failed", bodyJson?.code, retryAfterMs);
+    throw new CloudApiError(status, bodyJson?.error || "Cloud request failed", bodyJson?.code, retryAfterMs);
   }
   if (unreadable) throw new CloudApiError(502, "Cloud sent a response this device could not read", "unreadableResponse");
   return (bodyJson ?? {}) as T;
@@ -723,6 +750,7 @@ export async function pushAllToCloud(session: CloudSession): Promise<void> {
     method: "PUT",
     headers,
     body: JSON.stringify(payload),
+    timeoutMs: SYNC_PUSH_TIMEOUT_MS,
   }, session.token);
 }
 
@@ -740,12 +768,15 @@ export async function pullAllFromCloud(session: CloudSession): Promise<void> {
     {},
     session.token,
   );
-  // Wipe local (session preserved) and merge the snapshot in. Order matters:
-  // storage.mergeCloudSnapshot expects a clean cache to receive records in,
-  // otherwise the per-kind unions would resurrect records the user just
-  // chose to discard.
-  await storage.wipeAllKeepSession();
-  await storage.mergeCloudSnapshot(remote);
+  // Wipe local (session preserved) and merge the snapshot in, as one unit:
+  // if the wipe or merge fails part-way (quota, bad record) the original
+  // local data is restored and a CloudSwapError is thrown for the dialog.
+  await storage.ensureCacheHydrated();
+  await swapLocalWithCloud(remote, {
+    capture: () => storage.exportSyncSnapshot(),
+    wipe: () => storage.wipeAllKeepSession(),
+    merge: (snap) => storage.mergeCloudSnapshot(snap as Parameters<typeof storage.mergeCloudSnapshot>[0]),
+  });
 }
 
 /**
@@ -797,6 +828,7 @@ export async function mergeNow(session: CloudSession): Promise<void> {
     method: "PUT",
     headers,
     body: JSON.stringify(payload),
+    timeoutMs: SYNC_PUSH_TIMEOUT_MS,
   }, session.token);
 }
 
@@ -1665,6 +1697,7 @@ export function startCloudSync(session: CloudSession): () => void {
             const pushedResult = await request<Record<string, { records: Record<string, unknown>; updatedAt: number }> & { quota?: { usedBytes: number; limitBytes: number }; errors?: Record<string, string> }>("/v1/sync", {
               method: "PUT",
               headers,
+              timeoutMs: SYNC_PUSH_TIMEOUT_MS,
               body: JSON.stringify(payload),
             }, currentSession.token);
 

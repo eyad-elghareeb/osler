@@ -265,6 +265,18 @@ export interface EpubDownloadProgress {
  * straight into a Blob: epubjs (via JSZip) opens Blobs natively, which skips
  * the extra full-archive copy an `arrayBuffer()` round-trip would add.
  */
+/** Largest archive the reader will assemble in memory.
+ *
+ * A book is tens of megabytes at most; the body used to stream into a Blob
+ * with no bound at all, so a body that never ended — or one far larger than a
+ * book — grew the tab until the browser killed it, taking the reader with it. */
+const MAX_EPUB_BYTES = 200_000_000;
+
+/** One refusal message for both the streamed and the blob fallback path. */
+function tooLargeArchive(): EpubOpenError {
+  return new EpubOpenError("invalid", "the book is larger than the reader will open");
+}
+
 export async function fetchEpubArchive(
   url: string,
   signal?: AbortSignal,
@@ -283,9 +295,11 @@ export async function fetchEpubArchive(
   if (!res.body || typeof res.body.getReader !== "function") {
     try {
       const fallback = await res.blob();
+      if (fallback.size > MAX_EPUB_BYTES) throw tooLargeArchive();
       onProgress?.({ loaded: fallback.size, total: fallback.size });
       return fallback;
-    } catch {
+    } catch (err) {
+      if (err instanceof EpubOpenError) throw err;
       throw new EpubOpenError("network", "the book body could not be read");
     }
   }
@@ -299,11 +313,21 @@ export async function fetchEpubArchive(
       if (value) {
         chunks.push(value);
         loaded += value.byteLength;
+        if (loaded > MAX_EPUB_BYTES) {
+          // Stop the download. The cancel can reject on some runtimes and that
+          // is the cancel working, so it is swallowed; the cap is the news.
+          try {
+            const cancelled = reader.cancel();
+            if (cancelled && typeof cancelled.then === "function") cancelled.then(undefined, () => {});
+          } catch {}
+          throw tooLargeArchive();
+        }
         onProgress?.({ loaded, total });
       }
     }
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
+    if (err instanceof EpubOpenError) throw err;
     throw new EpubOpenError("network", "the book body could not be read");
   } finally {
     try {

@@ -318,12 +318,31 @@ function ascii85Decode(text: string): Uint8Array {
   return Uint8Array.from(out);
 }
 
-async function inflate(data: Uint8Array): Promise<Uint8Array> {
+/** Thrown when one stream decodes past `MAX_DECODED_STREAM_BYTES`. Separate
+ *  from an ordinary decode failure, which callers treat as "try the next
+ *  filter"; this one has to reach the admin as a refusal. */
+export class PdfStreamTooLarge extends Error {
+  constructor() {
+    super("a compressed stream in this PDF expands past the decode limit");
+    this.name = "PdfStreamTooLarge";
+  }
+}
+
+/** Inflate one PDF stream. Exported for `scripts/pdf-inflate-cap.ts`, which
+ *  pins the decode cap. */
+/** Decoded bytes one stream may produce. `MAX_BYTES` caps the file; this caps
+ *  what the file expands to, which is the number that actually decides whether
+ *  the tab survives. */
+const MAX_DECODED_STREAM_BYTES = 64_000_000;
+
+export async function inflate(data: Uint8Array): Promise<Uint8Array> {
   const tryFormat = async (format: "deflate" | "deflate-raw"): Promise<Uint8Array> => {
     const stream = new DecompressionStream(format);
     const writer = stream.writable.getWriter();
-    void writer.write(data as unknown as BufferSource);
-    void writer.close();
+    // Both reject once the reader cancels the stream below; the cancel is the
+    // point, so neither rejection is an error worth surfacing.
+    void writer.write(data as unknown as BufferSource).catch(() => {});
+    void writer.close().catch(() => {});
     const chunks: Uint8Array[] = [];
     let total = 0;
     const reader = stream.readable.getReader();
@@ -333,6 +352,17 @@ async function inflate(data: Uint8Array): Promise<Uint8Array> {
       if (value) {
         chunks.push(value);
         total += value.length;
+        if (total > MAX_DECODED_STREAM_BYTES) {
+          // Stop the decoder. The cancel itself can reject (Node's web-stream
+          // adapter reports the abort as a TypeError); that is the cancel
+          // working, not a second failure, so it is swallowed here and the cap
+          // is what the caller hears about.
+          try {
+            const cancelled = reader.cancel();
+            if (cancelled && typeof cancelled.then === "function") cancelled.then(undefined, () => {});
+          } catch {}
+          throw new PdfStreamTooLarge();
+        }
       }
     }
     const out = new Uint8Array(total);
@@ -345,7 +375,10 @@ async function inflate(data: Uint8Array): Promise<Uint8Array> {
   };
   try {
     return await tryFormat("deflate");
-  } catch {
+  } catch (err) {
+    // A stream that decodes past the cap is not a filter mismatch, so the
+    // raw-deflate retry below would only decode the same bomb again.
+    if (err instanceof PdfStreamTooLarge) throw err;
     // Some producers write raw deflate despite the spec; and a truncated
     // stream throws after handing back the readable part. Both are worth one
     // retry before giving up on the stream.
@@ -715,7 +748,15 @@ export class PdfDocument {
     for (const filter of filters) {
       if (!data) return undefined;
       if (filter === "FlateDecode") {
-        const decoded = await inflate(data).catch(() => undefined);
+        const decoded = await inflate(data).catch((err) => {
+        if (err instanceof PdfStreamTooLarge) {
+          throw new PdfTextError(
+            "tooLarge",
+            "A compressed stream in this PDF expands past the decode limit — the file is not a normal PDF.",
+          );
+        }
+        return undefined;
+      });
         if (!decoded) {
           this.warnings.push("A compressed stream could not be decompressed");
           return undefined;

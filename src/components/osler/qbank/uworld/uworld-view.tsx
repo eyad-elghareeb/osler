@@ -25,6 +25,7 @@ import { useUwWindow, useUwWindowManager } from "./uworld-window";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useResizableSidebar, SidebarResizeHandle } from "@/hooks/use-resizable-sidebar";
 import { haptic } from "@/lib/osler/native";
+import { useTopSurfaceColor } from "@/lib/osler/native/top-surface";
 import { isTextInput } from "@/lib/osler/shortcuts";
 import { resolveContentAsset } from "@/lib/osler/richtext";
 import { usePlatform } from "@/hooks/use-platform";
@@ -33,7 +34,7 @@ import type { HighlightItem } from "@/lib/osler/storage";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { cn } from "@/lib/utils";
 import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
-import { UwCalculator, UwFlag, UwLabPanel, UwIco, UwModal } from "./uworld-ui";
+import { UwCalculator, UwFlag, UwLabPanel, UwIco, UwModal, UwMoreMenu } from "./uworld-ui";
 import "./uworld.css";
 
 type Props = React.ComponentProps<typeof QuizView>;
@@ -111,6 +112,56 @@ function choicePercent(stat: QuestionChoiceStats | undefined, idx: number, count
   return Math.round((c / stat.t) * 100);
 }
 
+/**
+ * Fit KaTeX display equations to the width they actually have.
+ *
+ * A display block is `white-space: nowrap`, so an equation wider than the
+ * explanation pane is clipped at the pane edge - in the split layout the pane is
+ * 449px wide on a landscape iPad and a three-step derivation runs past it. The
+ * pane scrolls horizontally, which on a touch device has no visible affordance,
+ * so scrolling only moves which end of the maths is unreadable. Scaling the
+ * block to the space available keeps the whole equation on screen instead.
+ *
+ * Only font-size changes, so KaTeX's own metrics stay consistent and nothing is
+ * hidden or truncated; a block that fits is left untouched at its natural size.
+ */
+function useFitDisplayMath(
+  rootRef: React.RefObject<HTMLElement | null>,
+  signature: unknown,
+) {
+  React.useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+
+    const fit = () => {
+      const blocks = root.querySelectorAll<HTMLElement>(".katex-display");
+      blocks.forEach((block) => {
+        const katex = block.querySelector<HTMLElement>(".katex");
+        if (!katex) return;
+        katex.style.fontSize = "";
+        const available = block.clientWidth;
+        if (!available) return;
+        // Two passes: shrinking the type can change the intrinsic width slightly
+        // (kerning and the fraction stack), so measure once more after the first
+        // scale rather than trusting a single ratio.
+        for (let pass = 0; pass < 2; pass += 1) {
+          const needed = katex.scrollWidth;
+          if (!needed || needed <= available + 1) break;
+          const scale = Math.max(0.5, available / needed);
+          const current = Number.parseFloat(katex.style.fontSize || "100") || 100;
+          katex.style.fontSize = `${Math.max(50, Math.round(current * scale))}%`;
+        }
+      });
+    };
+
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [rootRef, signature]);
+}
+
 export function UWorldQuizView(props: Props) {
   const {
     session,
@@ -158,12 +209,25 @@ export function UWorldQuizView(props: Props) {
   const [showTimer, setShowTimer] = React.useState(prefs.showTimer ?? true);
   const [lab, setLab] = React.useState(false);
   const [calc, setCalc] = React.useState(false);
+  // Overflow menu for a bar too narrow to hold both tools. CSS owns the width
+  // decision (a container query on the bar); this is only the open state.
+  const [moreOpen, setMoreOpen] = React.useState(false);
+  const moreBtnRef = React.useRef<HTMLButtonElement>(null);
+  // The bar is the surface at the top of the screen, so it owns the colour of
+  // the iOS status-bar strip while it is mounted (see globals.css).
+  const topBarRef = React.useRef<HTMLDivElement>(null);
+  useTopSurfaceColor(topBarRef, [dark]);
+  const closeMore = React.useCallback(() => setMoreOpen(false), []);
   const [reportOpen, setReportOpen] = React.useState(false);
   const [notesOpen, setNotesOpen] = React.useState(false);
   const [assistantOpen, setAssistantOpen] = React.useState(false);
   const [exhibits, setExhibits] = React.useState<UwExhibitItem[]>([]);
   const [exhibitId, setExhibitId] = React.useState<string | number | null>(null);
   const win = useUwWindowManager();
+  // The two tools that open their own window. The bar button (wide bars) and the
+  // overflow menu (narrow bars) call the same function, so they cannot drift.
+  const toggleLab = () => { haptic("selection"); win.setWindowOpen("labvalues", !lab); setLab((v) => !v); };
+  const toggleCalc = () => { haptic("selection"); win.setWindowOpen("calculator", !calc); setCalc((v) => !v); };
   const notesWin = useUwWindow({ id: "notes", manager: win, initial: { x: 0, y: 0, width: 600, height: 450 }, minWidth: 360, minHeight: 280 });
   const assistantWin = useUwWindow({ id: "assistant", manager: win, initial: { x: 0, y: 0, width: 620, height: 520 }, minWidth: 360, minHeight: 320 });
   const exhibitWin = useUwWindow({ id: "exhibit", manager: win, initial: { x: 0, y: 0, width: 750, height: 550 }, minWidth: 400, minHeight: 320 });
@@ -194,6 +258,10 @@ export function UWorldQuizView(props: Props) {
   const isTimed = session.mode === "timed";
   const isTutor = session.mode === "tutor";
   const isExam = !!session.examAttempt && !session.isReview;
+  /** A timed attempt is running (scheduled exam or a timed practice block).
+   *  The settings modal locks what would change it mid-flight, matching the
+   *  Osler panel; see src/lib/osler/exam-settings.ts. */
+  const settingsLocked = isTimed && !session.isReview && !session.completedAt;
   const answeredCount = session.questions.filter((item, i) => questionIsAnswered(session, item, i)).length;
   const strikethroughs = session.strikethroughs[idx] ?? [];
   const qHighlights = (session.highlights?.[idx] ?? []).filter((h) => !h.deletedAt);
@@ -300,11 +368,28 @@ export function UWorldQuizView(props: Props) {
     : "—";
   /** The "answered correctly" figure comes from the same peer aggregate the
    *  choice percentages use — never from this learner's own outcome. */
+  // An unanswered key (q.correct < 0, no explicit correctOptions) means there is
+  // no peer figure to show. Reducing an empty set returned 0 and printed "0%",
+  // which reads as "nobody got it right" rather than "not recorded".
+  const peerCorrectSet = isMCQ
+    ? q.multiple && q.correctOptions && q.correctOptions.length
+      ? q.correctOptions
+      : q.correct >= 0
+        ? [q.correct]
+        : []
+    : [];
   const peerCorrectPct =
-    stat && isMCQ && stat.t > 0
-      ? Math.round((((q.multiple && q.correctOptions) || (q.correct >= 0 ? [q.correct] : [])).reduce((n, i) => n + (stat.c[i] ?? 0), 0) / stat.t) * 100)
+    stat && stat.t > 0 && peerCorrectSet.length > 0
+      ? Math.round((peerCorrectSet.reduce((n, i) => n + (stat.c[i] ?? 0), 0) / stat.t) * 100)
       : null;
   const splitExplanation = revealed && quizPrefs.explanationMode === "split";
+  // A display equation cannot wrap, so it is fitted to the width it has after
+  // every reveal, question change and split-pane resize rather than clipped.
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
+  useFitDisplayMath(
+    rootRef,
+    `${revealed ? 1 : 0}:${splitExplanation ? 1 : 0}:${explResize.width ?? 0}:${activeItem.uid}`,
+  );
 
   const openExhibitItems = React.useCallback((items: UwExhibitItem[]) => {
     if (!items.length) return;
@@ -562,7 +647,7 @@ export function UWorldQuizView(props: Props) {
   ) : null;
 
   return (
-    <div className={cn("uworld-experience", rev && "rev", dark && "dark", `z${zoom}`)} data-suppress-ctx-longpress>
+    <div ref={rootRef} className={cn("uworld-experience", rev && "rev", dark && "dark", `z${zoom}`)} data-suppress-ctx-longpress>
       {listOpen && (
         <div className="rt-list">
           <button
@@ -578,9 +663,10 @@ export function UWorldQuizView(props: Props) {
         </div>
       )}
       <div className="rt-main">
-        <div className="rt-top osler-wco-bar osler-titlebar-safe-x osler-titlebar-pt">
+        <div ref={topBarRef} className="rt-top osler-wco-bar osler-titlebar-safe-x osler-titlebar-pt">
           <button className="tb menu" onClick={() => { haptic("selection"); setListOpen((v) => !v); }} aria-label={listOpen ? t("uworld.hideListOpt") : t("uworld.showListOpt")}>
             <UwIco n="menu" s={24} />
+            <span>{listOpen ? t("uworld.hideListOpt") : t("uworld.showListOpt")}</span>
           </button>
           {!listOpen && (
             <button
@@ -591,6 +677,7 @@ export function UWorldQuizView(props: Props) {
               onClick={() => { haptic("selection"); onExitRequest(); }}
             >
               <ArrowLeft className="size-5" />
+              <span>{t("uworld.back")}</span>
             </button>
           )}
           <div className="tb-info">
@@ -602,6 +689,22 @@ export function UWorldQuizView(props: Props) {
             <UwFlag on={flagged} />
             <span>{t("uworld.mark")}</span>
           </label>
+          {/* Narrow bars only (see the `uwbar` container query): the two tools
+              that open their own window live in this menu instead of the bar,
+              and every other label stays. Placed before the flexible spacer so a
+              bar that still has to scroll never puts this button out of reach. */}
+          <button
+            ref={moreBtnRef}
+            type="button"
+            className={cn("tb tb-more", moreOpen && "on")}
+            aria-label={t("uworld.more")}
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            onClick={() => { haptic("selection"); setMoreOpen((v) => !v); }}
+          >
+            <UwIco n="more" />
+            <span>{t("uworld.more")}</span>
+          </button>
           <div className="tb-sp" />
           <button className="tb" aria-label={t("uworld.previous")} disabled={idx === 0} onClick={onPrev}>
             <UwIco n="prev" /><span>{t("uworld.previous")}</span>
@@ -623,9 +726,9 @@ export function UWorldQuizView(props: Props) {
               <UwIco n="book" /><span>{t("qbank.exhibit.title")}</span>
             </button>
           )}
-          <button className={cn("tb", lab && "on")} aria-label={t("uworld.labValues")} aria-pressed={lab} onClick={() => { haptic("selection"); win.setWindowOpen("labvalues", !lab); setLab((v) => !v); }}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
+          <button className={cn("tb tb-lab", lab && "on")} aria-label={t("uworld.labValues")} aria-pressed={lab} onClick={toggleLab}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
           {!isExam && <button className="tb" aria-label={t("uworld.notes")} onClick={() => { haptic("selection"); win.setWindowOpen("notes", true); setNotesOpen(true); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>}
-          <button className={cn("tb", calc && "on")} aria-label={t("uworld.calculator")} aria-pressed={calc} onClick={() => { haptic("selection"); win.setWindowOpen("calculator", !calc); setCalc((v) => !v); }}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
+          <button className={cn("tb tb-calc", calc && "on")} aria-label={t("uworld.calculator")} aria-pressed={calc} onClick={toggleCalc}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
           <button className="tb" aria-label={t("uworld.reverseColor")} aria-pressed={rev} onClick={() => { haptic("selection"); setRev((v) => !v); }}><UwIco n="contrast" /><span>{t("uworld.reverseColor")}</span></button>
           <button className="tb zoom" aria-label={t("uworld.textZoom")} onClick={() => { haptic("selection"); setZoom(zoom % 3 + 1); }}>
             <span className="zz">
@@ -635,7 +738,7 @@ export function UWorldQuizView(props: Props) {
             </span>
             <span>{t("uworld.textZoom")}</span>
           </button>
-          {!isExam && <button className="tb" aria-label={t("uworld.settings")} onClick={() => { haptic("selection"); setModal("settings"); }}><UwIco n="gear" /><span>{t("uworld.settings")}</span></button>}
+          <button className="tb" aria-label={t("uworld.settings")} onClick={() => { haptic("selection"); setModal("settings"); }}><UwIco n="gear" /><span>{t("uworld.settings")}</span></button>
         </div>
 
         <div className="rt-body">
@@ -695,7 +798,10 @@ export function UWorldQuizView(props: Props) {
               <div className="choices">
                 {q.choices.map((choice, c) => {
                   const isSelected = selected.includes(c);
-                  const correctSet = q.correctOptions ?? (q.multiple && q.correct >= 0 ? [q.correct] : [q.correct]);
+                  // Both arms of the old expression were [q.correct], so an unanswered key
+                  // (q.correct === -1) produced [-1] and marked a phantom choice as
+                  // correct. No key means no correct set.
+                  const correctSet = q.correctOptions ?? (q.correct >= 0 ? [q.correct] : []);
                   const mark = revealed ? (correctSet.includes(c) ? "ok" : isSelected ? "no" : "") : "";
                   const pct = revealed && showPeerStats ? choicePercent(stat, c, q.choices.length) : null;
                   return (
@@ -846,6 +952,17 @@ export function UWorldQuizView(props: Props) {
       </div>
 
       {calc && <UwCalculator onClose={() => { win.setWindowOpen("calculator", false); setCalc(false); }} />}
+      {moreOpen && (
+        <UwMoreMenu
+          anchor={moreBtnRef.current}
+          dark={dark}
+          onClose={closeMore}
+          items={[
+            { key: "labvalues", label: t("uworld.labValues"), icon: "flask", on: lab, onSelect: () => { closeMore(); toggleLab(); } },
+            { key: "calculator", label: t("uworld.calculator"), icon: "calc", on: calc, onSelect: () => { closeMore(); toggleCalc(); } },
+          ]}
+        />
+      )}
       <ReportTicketDialog open={reportOpen} onOpenChange={setReportOpen} source="qbank" context={reportContext} />
       <UwNotesSurface
         open={notesOpen}
@@ -935,7 +1052,9 @@ export function UWorldQuizView(props: Props) {
           <div className="uw-settings-grid">
             <div className="uw-settings-col">
           {/* Interface switch — persisted, so the next session opens in the
-              chosen view. */}
+              chosen view. Locked while a timed attempt runs: it swaps the
+              mounted runner. */}
+          {!settingsLocked && (<>
           <div className="uw-section-head"><LayoutTemplate className="size-4" />{t("qbank.settings.interfaceMode")}</div>
           <div className="uw-iface-row">
             <button className="uw-iface-btn on" disabled>
@@ -949,6 +1068,7 @@ export function UWorldQuizView(props: Props) {
             </button>
           </div>
           <small className="uw-hint">{t("uworld.switchToOslerHint")}</small>
+          </>)}
 
           <div className="uw-section-head"><Contrast className="size-4" />{t("uworld.runnerOptions")}</div>
           <UwSettingRow icon={Moon} label={t("uworld.darkMode")}>
@@ -966,9 +1086,11 @@ export function UWorldQuizView(props: Props) {
           <UwSettingRow icon={BarChart3} label={t("uworld.showPeerStats")}>
             <Switch checked={showPeerStats} onCheckedChange={(v) => { haptic("selection"); setShowPeerStats(v); }} />
           </UwSettingRow>
+          {!settingsLocked && (
           <UwSettingRow icon={Timer} label={t("uworld.showTimer")}>
             <Switch checked={showTimer} onCheckedChange={(v) => { haptic("selection"); setShowTimer(v); }} />
           </UwSettingRow>
+          )}
           <UwSettingRow icon={Type} label={t("uworld.textSize")}>
             <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
               <option value={1}>{t("uworld.small")}</option>
@@ -996,12 +1118,16 @@ export function UWorldQuizView(props: Props) {
           </div>
 
           <div className="uw-section-head"><Zap className="size-4" />{t("uworld.sessionOptions")}</div>
+          {!settingsLocked && (
           <UwSettingRow icon={Zap} label={t("qbank.settings.autoSubmit")}>
             <Switch checked={quizPrefs.autoSubmit} onCheckedChange={(v) => { haptic("selection"); updateQuizPrefs({ autoSubmit: v }); }} />
           </UwSettingRow>
+          )}
+          {!settingsLocked && (
           <UwSettingRow icon={Forward} label={t("qbank.settings.autoAdvance")}>
             <Switch checked={quizPrefs.autoAdvance} onCheckedChange={(v) => { haptic("selection"); updateQuizPrefs({ autoAdvance: v }); }} />
           </UwSettingRow>
+          )}
             </div>
           </div>
         </UwModal>

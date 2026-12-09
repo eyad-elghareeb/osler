@@ -974,7 +974,7 @@ export function CreateTestTab({
               />
               <SummaryRow
                 label={t("qbank.home.tags")}
-                value={selectedTags.length > 0 ? selectedTags.length + t("qbank.home.selected") : t("qbank.home.all")}
+                value={selectedTags.length > 0 ? t("qbank.home.selected", { n: selectedTags.length }) : t("qbank.home.all")}
               />
               <SummaryRow
                 label={t("qbank.create.onlyMode")}

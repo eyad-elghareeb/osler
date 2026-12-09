@@ -156,7 +156,38 @@ function safeUrl(url: string): string | null {
 }
 
 /**
- * Render a small, safe markdown subset to HTML. Escapes first, then applies
+ * Strip the markup the subset cannot render, for callers that would otherwise
+ * show the author's source to a student.
+ *
+ * The subset has no math and no headings, so an explanation written as
+ * `### Dose` plus `$$P_1 = \frac{a}{a+c}$$` comes out with the hashes and the
+ * delimiters visible. The full pipeline typesets it; when that pipeline is
+ * unavailable this keeps the words and drops the notation marks, which reads as
+ * plain text instead of looking broken. TeX bodies stay verbatim — dropping the
+ * backslashes would change what the formula says.
+ *
+ * Fenced code is left alone: there `$$` is literal content, not markup.
+ */
+function stripUnrenderedMarkup(markdown: string): string {
+  const fenced: string[] = [];
+  const masked = markdown.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/g, (block) => {
+    fenced.push(block);
+    return `\u0000FENCE${fenced.length - 1}\u0000`;
+  });
+  const stripped = masked
+    // $$…$$ display math, and the bracket forms the full renderer lifts to it.
+    .replace(/\$\$([\s\S]*?)\$\$/g, (_m, tex: string) => tex.trim())
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_m, tex: string) => tex.trim())
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_m, tex: string) => tex)
+    // Single-$ inline math, only when the span looks like TeX. A bare $ is a
+    // currency sign in authored content ("$5 … $10") and stays put.
+    .replace(/\$([^$\n]*[\\^_{}][^$\n]*)\$/g, (_m, tex: string) => tex)
+    // ATX headings: keep the words, drop the hashes.
+    .replace(/^[ \t]{0,3}#{1,6}[ \t]+(.*?)[ \t]*#*[ \t]*$/gm, "$1");
+  return stripped.replace(/\u0000FENCE(\d+)\u0000/g, (_m, i: string) => fenced[Number(i)] ?? "");
+}
+
+/**
  * bold / italic / inline-code / links / line-breaks. Inline images
  * `![alt](src)` and `<img src="...">` are extracted before escaping so their
  * markup survives, then resolved against the pack folder or direct CDN URLs.
@@ -174,19 +205,29 @@ function safeUrl(url: string): string | null {
  * `opts.imageSrc`, when provided, rewrites each resolved image URL right
  * before it is attribute-escaped — used by the Anki exporter to map resolved
  * URLs to bare media filenames.
+ *
+ * `opts.plainFallback`, when true, first strips the markup the subset cannot
+ * render (math delimiters, ATX heading hashes) so a surface that uses this as
+ * the fallback for the full pipeline shows plain text instead of author source.
+ * It is opt-in because the Anki exporter and the admin previews want the
+ * authored text untouched.
  */
 export function renderRichText(
   text: string,
   category: string,
   packPath: string,
-  opts?: { imageSrc?: (url: string) => string; resolveAsset?: (src: string) => string | null },
+  opts?: {
+    imageSrc?: (url: string) => string;
+    resolveAsset?: (src: string) => string | null;
+    plainFallback?: boolean;
+  },
 ): string {
   const imageSrc = opts?.imageSrc;
   const resolve = opts?.resolveAsset ?? ((src: string) => resolveContentAsset(src, category, packPath));
   if (!text) return "";
   // Pull inline markdown and HTML images out first so the escaping pass doesn't mangle them.
   const imgTokens: string[] = [];
-  let src = text.replace(
+  let src = (opts?.plainFallback ? stripUnrenderedMarkup(text) : text).replace(
     /!\[([^\]]*)\]\(([^\s)]+)\)/g,
     (_full, alt: string, url: string) => {
       const checked = safeUrl(url);

@@ -1489,8 +1489,13 @@ html[data-wco="on"] .osler-wco-bar :is(
   top: 0;
   inset-inline-start: 0;
   width: 100%;
-  height: var(--osler-top-inset, 12px);
-  background: var(--osler-strip-bg, var(--background));
+  height: var(--osler-strip-height, 12px);
+  /* The colour of whatever surface is at the top, published to the root by that
+     surface itself (src/lib/osler/native/top-surface.ts). No rule here keys on a
+     surface's class or reaches for a token of its own: the strip paints what the
+     surface resolved to, and falls back to the page background only when nothing
+     has published. */
+  background: var(--osler-top-surface, var(--background));
   /* Below modality layers so dialogs, sheets, lightboxes and the walkthrough
      cover it; WebKit only needs a solid top-edge paint, not the topmost one. */
   z-index: 40;
@@ -1503,19 +1508,10 @@ html[data-wco="on"] .osler-wco-bar :is(
    rule on the same attribute set. */
 html[data-ios-pwa-blur-fix="on"] {
   --osler-top-inset: max(12px, env(safe-area-inset-top, 0px));
-}
-
-/* Match the immersive headers that bleed under the status bar. */
-html:has([data-walkthrough="qbank-session-bar"]) .osler-ios-pwa-blur-fix {
-  --osler-strip-bg: var(--primary);
-}
-
-html:has(.uworld-experience) .osler-ios-pwa-blur-fix {
-  --osler-strip-bg: var(--uworld-bar, #3a50a4);
-}
-
-html:has(.uworld-experience.dark) .osler-ios-pwa-blur-fix {
-  --osler-strip-bg: #1f2540;
+  /* The strip's height is its own variable: it covers the status-bar band, while
+     --osler-top-inset is what content pads by. They are the same length today
+     and no longer have to be — changing one used to shift the other. */
+  --osler-strip-height: max(12px, env(safe-area-inset-top, 0px));
 }
 
 @media (forced-colors: active) {
@@ -4909,4 +4905,24 @@ html[dir="rtl"] .osler-milkdown-article .milkdown .ProseMirror :is(h2, h3).osler
   max-width: 100%;
   height: auto;
   vertical-align: middle;
+}
+
+/* ── Math inside RTL text ─────────────────────────────────────────────────
+ * A formula is left-to-right by nature. In an Arabic paragraph the browser's
+ * bidi resolution reorders an equation's own run, so a derivation reads with
+ * its equals-chain reversed - the student sees "= 0.40 ... P1 =" instead of
+ * "P1 = ... = 0.40". KaTeX ships no direction or isolation of its own (checked
+ * in katex.min.css), so the surrounding paragraph decides.
+ *
+ * Isolate the math instead of forcing the paragraph: direction: ltr gives the
+ * equation its own order, unicode-bidi: isolate keeps that order from leaking
+ * into the sentence around it, and the sentence keeps flowing right-to-left.
+ * Inline math is isolated the same way, so a formula mid-sentence does not drag
+ * the words beside it. KaTeX output is generated at render time, so this is done
+ * in CSS where it covers every surface rather than on any one component.
+ */
+.katex,
+.katex-display {
+  direction: ltr;
+  unicode-bidi: isolate;
 }

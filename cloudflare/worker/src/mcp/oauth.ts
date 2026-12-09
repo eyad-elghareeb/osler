@@ -37,6 +37,7 @@
  *    state, and the PKCE challenge (public by design).
  */
 
+import type { RateLimitBucket } from "../rate-buckets";
 import type { McpEnv } from "./auth";
 
 const CODE_TTL_MS = 10 * 60 * 1000;
@@ -50,7 +51,7 @@ export interface McpOAuthEnv extends McpEnv {
 export interface McpOAuthHost {
   /** Verifies any signed-in session bearer and returns the user, or null. */
   requireWebSession(request: Request): Promise<{ id: string; username: string; displayName: string; role: string } | null>;
-  rateLimit(key: string, bucket: string): boolean;
+  rateLimit(key: string, bucket: RateLimitBucket): boolean;
   sha256(value: string): Promise<string>;
   auditLog(actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<void>;
   now(): number;

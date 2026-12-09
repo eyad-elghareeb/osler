@@ -23,6 +23,7 @@ import { useSwipeTabs } from "@/hooks/use-swipe-tabs";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useProximitySidebar } from "@/hooks/use-proximity-sidebar";
 import { haptic } from "@/lib/osler/native";
+import { useTopSurfaceColor } from "@/lib/osler/native/top-surface";
 import { MOTION_DURATION, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator } from "@/lib/osler/motion";
 import { gradeWithAI, createManualEvaluation } from "@/lib/osler/grading";
 import { hasGeminiAccess } from "@/lib/osler/gemini-transport";
@@ -628,6 +629,10 @@ export function QuizView({
   // Notes panel state — replaced sticky-note floating cards. Notes are
   // persisted in IndexedDB and shared across the profile page.
   const questionBodyRef = React.useRef<HTMLElement>(null);
+  // The session bar is the surface at the top of the screen, so it publishes the
+  // colour the iOS status-bar strip paints (globals.css).
+  const sessionBarRef = React.useRef<HTMLElement>(null);
+  useTopSurfaceColor(sessionBarRef, []);
 
   // Vertical snap navigation — handled by the reusable VerticalSnapGallery.
   // Works on touch (drag up/down) and desktop (wheel / trackpad), in both
@@ -1733,7 +1738,7 @@ export function QuizView({
         }
         case "qbank.notes": if (!isExamMode) { e.preventDefault(); onToggleNotes(); } break;
         case "qbank.notesNew": if (!isExamMode) { e.preventDefault(); onNewNote(); } break;
-        case "qbank.quizSettings": if (!isExamMode) { e.preventDefault(); onToggleQuizSettings(); } break;
+        case "qbank.quizSettings": e.preventDefault(); onToggleQuizSettings(); break;
         case "qbank.calculator": { e.preventDefault(); onToggleCalculator(); } break;
         case "qbank.labValues": { e.preventDefault(); onToggleLabValues(); } break;
         case "qbank.retry":
@@ -1848,6 +1853,7 @@ export function QuizView({
           aliases the overlay strip into env(safe-area-inset-top) and
           absorbing it would push the tools under the caption buttons. */}
       <header
+        ref={sessionBarRef}
         data-walkthrough="qbank-session-bar"
         className={cn(
           !preview && "osler-wco-bar osler-titlebar-safe-x",
@@ -1906,9 +1912,11 @@ export function QuizView({
           </div>
         </div>
 
-        {/* Quiz settings button — opens full settings panel. Hidden in exam
-            mode: timer/shuffle/pacing must not change mid-attempt. */}
-        {!isExamMode && !preview && (
+        {/* Quiz settings button — opens the full settings panel in every mode.
+            A running timed attempt locks the settings that would change it
+            mid-flight (see src/lib/osler/exam-settings.ts), so the button
+            itself no longer has to disappear. */}
+        {!preview && (
           <button
             data-walkthrough="qbank-settings"
             onClick={onToggleQuizSettings}

@@ -75,3 +75,5 @@ screenshots
 
 # Q-Bank Lite prototype artifacts
 lite/.verify/
+.pdf-inflate-cap-build/
+.epub-body-cap-build/
