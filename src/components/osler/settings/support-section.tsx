@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, LifeBuoy, MessageCircleReply, Plus, RefreshCw, Send } from "lucide-react";
+import { AlertCircle, ArrowLeft, LifeBuoy, MessageCircleReply, Plus, RefreshCw, Send } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -44,6 +44,9 @@ export function SupportSettingsSection() {
   const { t } = useI18n();
   const searchParams = useSearchParams();
   const [tickets, setTickets] = React.useState<SupportTicket[] | null>(null);
+  /** A failed load is not "you have no reports": keep it separate so the empty
+   *  state never stands in for a request that never came back. */
+  const [loadFailed, setLoadFailed] = React.useState(false);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [activeThreadId, setActiveThreadId] = React.useState<string | null>(null);
 
@@ -56,7 +59,17 @@ export function SupportSettingsSection() {
   }, [queryThread]);
 
   const refresh = React.useCallback(() => {
-    listMyTickets().then(setTickets).catch(() => setTickets([]));
+    setLoadFailed(false);
+    listMyTickets()
+      .then((rows) => {
+        setTickets(rows);
+      })
+      .catch(() => {
+        // Leave `tickets` null so the panel shows the error below, not the
+        // "no reports yet" empty state, and keeps the retry in reach.
+        setTickets(null);
+        setLoadFailed(true);
+      });
   }, []);
 
   React.useEffect(() => {
@@ -144,7 +157,21 @@ export function SupportSettingsSection() {
       </div>
 
       {threads === null ? (
-        <LoadingState />
+        loadFailed ? (
+          <EmptyState
+            icon={AlertCircle}
+            title={t("support.section.loadFailedTitle")}
+            description={t("support.section.loadFailedDesc")}
+            actions={
+              <Button variant="outline" onClick={() => { haptic("light"); refresh(); }}>
+                <RefreshCw className="size-4" />
+                {t("common.retry")}
+              </Button>
+            }
+          />
+        ) : (
+          <LoadingState />
+        )
       ) : activeThread ? (
         <ThreadView key={activeThread.id} thread={activeThread} onSent={refresh} />
       ) : (
