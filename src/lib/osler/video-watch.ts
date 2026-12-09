@@ -81,7 +81,11 @@ export const videoWatch = {
   async mark(id: string): Promise<boolean> {
     if (!isSafeImportKey(id) || videoWatch.isWatched(id)) return false;
     const cur = getCached<VideoWatchEntry>(VIDEO_WATCH_STORE, id);
-    const entry: VideoWatchEntry = { a: Date.now(), ...(cur?.d ? { d: cur.d } : {}) };
+    // Both counters are wall-clock stamps and an entry is live only when
+    // `a > d`, so a plain `Date.now()` loses a mark that lands in the same
+    // millisecond as the unmark it is meant to outrank (a double tap, or a
+    // scripted toggle). Keep each counter strictly ahead of the other one.
+    const entry: VideoWatchEntry = { a: Math.max(Date.now(), (cur?.d ?? 0) + 1), ...(cur?.d ? { d: cur.d } : {}) };
     setCached(VIDEO_WATCH_STORE, id, entry);
     await idbPut(VIDEO_WATCH_STORE, id, entry).catch(console.warn);
     dispatchChange(VIDEO_WATCH_EVENT);
@@ -92,7 +96,7 @@ export const videoWatch = {
   async unmark(id: string): Promise<boolean> {
     if (!isSafeImportKey(id) || !videoWatch.isWatched(id)) return false;
     const cur = getCached<VideoWatchEntry>(VIDEO_WATCH_STORE, id);
-    const entry: VideoWatchEntry = { a: cur?.a ?? 0, d: Date.now() };
+    const entry: VideoWatchEntry = { a: cur?.a ?? 0, d: Math.max(Date.now(), (cur?.a ?? 0) + 1) };
     setCached(VIDEO_WATCH_STORE, id, entry);
     await idbPut(VIDEO_WATCH_STORE, id, entry).catch(console.warn);
     dispatchChange(VIDEO_WATCH_EVENT);
