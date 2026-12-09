@@ -13,7 +13,8 @@ import { readCloudSession, getCloudAccount, updateCloudAccount, changeCloudPassw
 import { getConfig } from "@/lib/osler/config";
 import { dailyGoal } from "@/lib/osler/storage";
 import { downloadBlob } from "@/lib/osler/download";
-import { FormNotice } from "@/components/osler/ui-primitives";
+import { FormField, FormNotice } from "@/components/osler/ui-primitives";
+import { toast } from "@/hooks/use-toast";
 
 export function AccountSettingsSection() {
   const { t } = useI18n();
@@ -146,7 +147,14 @@ export function AccountSettingsSection() {
         haptic("error");
         return;
       }
-      setProfileMsg({ text: err instanceof CloudApiError ? err.message : t("login.cloud.error"), error: true });
+      // Everything else is a session-level failure (expired session, server
+      // down, offline): nothing the user can fix on a field, so it goes to a
+      // toast instead of growing a red paragraph under the form.
+      toast({
+        title: t("login.cloud.error"),
+        description: err instanceof CloudApiError ? err.message : undefined,
+        variant: "destructive",
+      });
       haptic("error");
     } finally {
       setProfileSaving(false);
@@ -169,7 +177,18 @@ export function AccountSettingsSection() {
       setPasswordMsg({ text: t("settings.account.passwordChanged") });
       haptic("success");
     } catch (err) {
-      setPasswordMsg({ text: err instanceof CloudApiError ? err.message : t("login.cloud.error"), error: true });
+      // A rejected password is a field-level problem the form can point at;
+      // a dead session or an unreachable Worker is not, so it goes to a toast.
+      const fieldLevel = err instanceof CloudApiError && err.status >= 400 && err.status < 500;
+      if (fieldLevel) {
+        setPasswordMsg({ text: (err as CloudApiError).message, error: true });
+      } else {
+        toast({
+          title: t("login.cloud.error"),
+          description: err instanceof CloudApiError ? err.message : undefined,
+          variant: "destructive",
+        });
+      }
       haptic("error");
     } finally {
       setPasswordSaving(false);
@@ -401,32 +420,38 @@ export function AccountSettingsSection() {
           {t("login.displayName")} & {t("login.email")}
         </h3>
         <form onSubmit={handleUpdateProfile} className="space-y-4">
-          <div>
-            <label className="text-xs font-medium text-muted-foreground">{t("settings.account.displayName")}</label>
+          <FormField htmlFor="account-display-name" label={t("settings.account.displayName")} required>
             <input
+              id="account-display-name"
               type="text"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               required
-              className="mt-1 w-full h-9 px-3 bg-background border border-border rounded-md text-sm outline-none focus:border-primary"
+              className="w-full h-9 px-3 bg-background border border-border rounded-md text-sm outline-none focus:border-primary"
             />
-          </div>
-          <div>
-            <label className="text-xs font-medium text-muted-foreground">{t("settings.account.email")}</label>
+          </FormField>
+          <FormField
+            htmlFor="account-email"
+            label={t("settings.account.email")}
+            description={t("login.emailOptional")}
+          >
             <input
+              id="account-email"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder={t("login.emailPlaceholder")}
-              className="mt-1 w-full h-9 px-3 bg-background border border-border rounded-md text-sm outline-none focus:border-primary"
+              className="w-full h-9 px-3 bg-background border border-border rounded-md text-sm outline-none focus:border-primary"
             />
-            <p className="text-2xs text-muted-foreground mt-1">{t("login.emailOptional")}</p>
-          </div>
+          </FormField>
           {passwordRequired && (
-            <div>
-              <label htmlFor="account-email-password" className="text-xs font-medium text-muted-foreground">
-                {t("settings.account.emailChangePassword")}
-              </label>
+            <FormField
+              htmlFor="account-email-password"
+              label={t("settings.account.emailChangePassword")}
+              required
+              error={profilePasswordError}
+              hint={t("settings.account.emailChangePasswordHint")}
+            >
               <input
                 id="account-email-password"
                 ref={profilePasswordRef}
@@ -439,22 +464,15 @@ export function AccountSettingsSection() {
                 required
                 autoComplete="current-password"
                 aria-invalid={profilePasswordError ? true : undefined}
-                aria-describedby={profilePasswordError ? "account-email-password-error" : "account-email-password-hint"}
+                aria-describedby={
+                  profilePasswordError ? "account-email-password-error" : "account-email-password-hint"
+                }
                 className={cn(
-                  "mt-1 w-full h-9 px-3 bg-background border rounded-md text-sm outline-none focus:border-primary",
+                  "w-full h-9 px-3 bg-background border rounded-md text-sm outline-none focus:border-primary",
                   profilePasswordError ? "border-destructive" : "border-border",
                 )}
               />
-              {profilePasswordError ? (
-                <p id="account-email-password-error" role="alert" className="text-xs text-destructive mt-1">
-                  {profilePasswordError}
-                </p>
-              ) : (
-                <p id="account-email-password-hint" className="text-2xs text-muted-foreground mt-1">
-                  {t("settings.account.emailChangePasswordHint")}
-                </p>
-              )}
-            </div>
+            </FormField>
           )}
           {profileMsg && (
             <p className={cn("text-xs", profileMsg.error ? "text-destructive" : "text-success")}>
@@ -497,8 +515,7 @@ export function AccountSettingsSection() {
 
           <form onSubmit={handleChangePassword} className="space-y-3 pt-2">
             {account.user.hasPassword && (
-              <div>
-                <label htmlFor="current-password" className="text-xs font-medium text-muted-foreground">{t("settings.account.currentPassword")}</label>
+              <FormField htmlFor="current-password" label={t("settings.account.currentPassword")} required>
                 <input
                   id="current-password"
                   name="current-password"
@@ -507,14 +524,15 @@ export function AccountSettingsSection() {
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
                   required
-                  className="mt-1 w-full h-9 px-3 bg-background border border-border rounded-md text-sm outline-none focus:border-primary"
+                  className="w-full h-9 px-3 bg-background border border-border rounded-md text-sm outline-none focus:border-primary"
                 />
-              </div>
+              </FormField>
             )}
-            <div>
-              <label htmlFor="new-password" className="text-xs font-medium text-muted-foreground">
-                {account.user.hasPassword ? t("settings.account.newPassword") : t("settings.account.setPassword")}
-              </label>
+            <FormField
+              htmlFor="new-password"
+              label={account.user.hasPassword ? t("settings.account.newPassword") : t("settings.account.setPassword")}
+              required
+            >
               <input
                 id="new-password"
                 name="new-password"
@@ -525,9 +543,9 @@ export function AccountSettingsSection() {
                 minLength={8}
                 required
                 placeholder={t("login.passwordSecurePlaceholder")}
-                className="mt-1 w-full h-9 px-3 bg-background border border-border rounded-md text-sm outline-none focus:border-primary"
+                className="w-full h-9 px-3 bg-background border border-border rounded-md text-sm outline-none focus:border-primary"
               />
-            </div>
+            </FormField>
             {passwordMsg && (
               <p className={cn("text-xs", passwordMsg.error ? "text-destructive" : "text-success")}>
                 {passwordMsg.text}

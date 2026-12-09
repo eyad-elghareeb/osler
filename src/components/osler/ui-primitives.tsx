@@ -748,9 +748,17 @@ export function FormField({
       {description && <p className="osler-form-field__description">{description}</p>}
       {children}
       {error ? (
-        <p className="osler-form-field__error">{error}</p>
+        <p
+          id={htmlFor ? `${htmlFor}-error` : undefined}
+          role="alert"
+          className="osler-form-field__error"
+        >
+          {error}
+        </p>
       ) : hint ? (
-        <p className="osler-form-field__hint">{hint}</p>
+        <p id={htmlFor ? `${htmlFor}-hint` : undefined} className="osler-form-field__hint">
+          {hint}
+        </p>
       ) : null}
     </div>
   );
