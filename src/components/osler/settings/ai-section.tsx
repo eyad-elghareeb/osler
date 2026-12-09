@@ -102,7 +102,9 @@ type CloudSyncResult = "ok" | "local-only" | "cloud-save-failed" | "cloud-clear-
  */
 async function syncAiFormToCloud(state: AiFormState): Promise<CloudSyncResult> {
   if (typeof window === "undefined") return "local-only";
-  let geminiApi: { save: (...a: unknown[]) => Promise<unknown>; clear: () => Promise<unknown> };
+  // Typed from the module itself: a hand-written shape is not assignable to
+  // the real client under strictFunctionTypes.
+  let geminiApi: typeof import("@/components/osler/admin/admin-api")["geminiApi"];
   try {
     const { cloudEnabled } = await import("@/lib/osler/cloud");
     if (!(await cloudEnabled())) return "local-only";
