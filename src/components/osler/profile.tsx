@@ -58,6 +58,7 @@ import { resilientImport } from "@/lib/osler/dynamic-import";
 // Split: the sync modal pulls PeerJS + MQTT (+QR) — ~160KB that has no
 // business parsing on profile open. Loads on first open instead; the open
 // animation covers the fetch, and the chunk stays cached afterwards.
+import { P2P_SYNC_ENABLED } from "@/lib/osler/sync/p2p-guard";
 const SyncModal = withChunkBoundary(dynamic(
   () => resilientImport(() => import("./sync/sync-modal").then((m) => ({ default: m.SyncModal }))),
   { ssr: false, loading: () => null },
@@ -284,6 +285,8 @@ export function Profile({
                   >
                     <User className="size-4" />
                   </button>
+                  {/* Its only content is the P2P panel, which is off (p2p-guard.ts). */}
+                  {P2P_SYNC_ENABLED && (
                   <button
                     onClick={() => setSyncOpen(true)}
                     className="osler-icon-btn shrink-0"
@@ -291,7 +294,8 @@ export function Profile({
                     title={t("sync.title")}
                   >
                     <Wifi className="size-4" />
-                  </button>
+                    </button>
+                  )}
                   <button
                     onClick={() => onViewChange("settings")}
                     className="osler-icon-btn shrink-0"
@@ -354,7 +358,7 @@ export function Profile({
         <AchievementsSection unlockedIds={unlockedIds} />
       </div>
 
-      {syncOpen && (
+      {P2P_SYNC_ENABLED && syncOpen && (
         <SyncModal
           open={syncOpen}
           onClose={() => setSyncOpen(false)}

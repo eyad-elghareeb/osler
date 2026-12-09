@@ -25,12 +25,20 @@ import {
 } from "@/lib/osler/sync";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { P2P_SYNC_ENABLED } from "@/lib/osler/sync/p2p-guard";
 import { PeerLinkQrPanel } from "./qr-sync-panel";
 import { NetworkInfoBadge } from "./network-info-badge";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 
 export function NetworkSyncPanel() {
+  // Inert while P2P is off (see p2p-guard.ts): no transport is constructed and
+  // nothing renders, so there is no entry point to half-work.
+  if (!P2P_SYNC_ENABLED) return null;
+  return <NetworkSyncPanelInner />;
+}
+
+function NetworkSyncPanelInner() {
   const { t } = useI18n();
   const [transport, setTransport] = React.useState<NetworkTransport | null>(null);
   const [devices, setDevices] = React.useState<DiscoveredDevice[]>([]);

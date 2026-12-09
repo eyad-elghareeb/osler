@@ -7,6 +7,7 @@ import type { Peer } from "peerjs";
 import type * as Paho from "paho-mqtt";
 import * as SyncProtocol from "./sync-protocol";
 import { buildExportPayload, mergePayloadIntoStorage } from "./sync-helpers";
+import { P2P_SYNC_ENABLED } from "./p2p-guard";
 
 /* ── Types ──────────────────────────────────────────────────────────── */
 
@@ -139,6 +140,7 @@ export class NetworkTransport {
   /* ── PeerJS + MQTT discovery ──────────────────────────────────────── */
 
   async start(): Promise<void> {
+    if (!P2P_SYNC_ENABLED) return;
     if (this.started) return;
     this.started = true;
 
@@ -253,6 +255,7 @@ export class NetworkTransport {
    *  code for discovery to find each other; data still requires explicit
    *  consent on the receiving side. */
   async joinRoom(code: string): Promise<void> {
+    if (!P2P_SYNC_ENABLED) return;
     const normalized = code.trim().toUpperCase();
     if (!/^[A-Z2-9]{4,10}$/.test(normalized)) {
       this.callbacks.onStatusChanged("error", "Invalid room code");
@@ -314,6 +317,7 @@ export class NetworkTransport {
   /* ── Connect to peer (by ID or discovered device) ──────────────────── */
 
   async connectTo(peerJsId: string, label?: string): Promise<void> {
+    if (!P2P_SYNC_ENABLED) return;
     if (!this.peer) {
       this.callbacks.onStatusChanged("error", "PeerJS not started");
       return;
@@ -322,6 +326,7 @@ export class NetworkTransport {
   }
 
   async connectToDevice(deviceId: string): Promise<void> {
+    if (!P2P_SYNC_ENABLED) return;
     const device = this.devices[deviceId];
     if (!device) {
       this.callbacks.onStatusChanged("error", "Device not found");
@@ -411,6 +416,7 @@ export class NetworkTransport {
   }
 
   private async handleIncomingData(conn: import("peerjs").DataConnection, raw: string): Promise<void> {
+    if (!P2P_SYNC_ENABLED) return;
     try {
       const payload = SyncProtocol.decode(raw);
       const summary = SyncProtocol.preview(raw);

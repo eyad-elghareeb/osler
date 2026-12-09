@@ -1,5 +1,6 @@
 import { storage, videoProgress, videoWatch } from "@/lib/osler/storage";
 import type { SyncPayload } from "./sync-protocol";
+import { assertSaneTimestamps } from "./p2p-guard";
 
 export async function buildExportPayload(): Promise<SyncPayload> {
   await storage.ensureCacheHydrated();
@@ -79,5 +80,7 @@ export async function buildExportPayload(): Promise<SyncPayload> {
 }
 
 export async function mergePayloadIntoStorage(payload: SyncPayload): Promise<void> {
+  // Refuse far-future stamps: they would win every later last-writer-wins merge.
+  assertSaneTimestamps(payload);
   await storage.importData(payload.data);
 }
