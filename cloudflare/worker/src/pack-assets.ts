@@ -34,7 +34,7 @@ export interface AssetCopyResult {
   /** True when the invocation budget stopped the walk before the last page. */
   truncated: boolean;
   /** Objects already present at the destination and left untouched. */
-  skipped: number;
+  skipped: string[];
 }
 
 /** The fields of a listed object this module reads. All of them come back from
@@ -124,7 +124,7 @@ export async function copyPackAssets(
   folders: readonly string[],
   log?: OpLedger,
 ): Promise<AssetCopyResult> {
-  const result: AssetCopyResult = { written: [], failed: [], scanned: 0, truncated: false, skipped: 0 };
+  const result: AssetCopyResult = { written: [], failed: [], scanned: 0, truncated: false, skipped: [] };
   const r2 = env.CONTENT as AssetBucket | undefined;
   if (!r2) {
     result.failed.push({ key: srcPrefix, reason: "content storage not configured" });
@@ -158,7 +158,7 @@ export async function copyPackAssets(
             const rel = String(item.key).slice(srcFolder.length);
             const dstKey = `${dstPrefix}${folder}/${rel}`;
             if (alreadyCopied(item, present.get(dstKey))) {
-              result.skipped += 1;
+              result.skipped.push(dstKey);
               return;
             }
             try {
@@ -216,4 +216,33 @@ export function missingReferencedAssets(
   const prefix = `${dstPrefix}${folder}/`;
   const have = new Set(written.filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)));
   return referencedAssetNames(body, folder).filter((name) => !have.has(name));
+}
+
+/**
+ * Fold body-referenced assets that did not reach the published folder into
+ * `failed`.
+ *
+ * What counts as "reached" is everything at the destination now: the files this
+ * copy wrote and the files it found already there. A republish skips the ones
+ * already in place, and treating those as missing reported a healthy pack as 16
+ * broken images.
+ */
+export function withMissingReferences(
+  result: AssetCopyResult,
+  body: string,
+  dstPrefix: string,
+  folders: readonly string[],
+): AssetCopyResult {
+  const present = [...result.written, ...result.skipped];
+  const missing: AssetCopyFailure[] = [];
+  for (const folder of folders) {
+    for (const name of missingReferencedAssets(body, present, dstPrefix, folder)) {
+      missing.push({
+        key: `${dstPrefix}${folder}/${name}`,
+        reason: "referenced by the pack body but not in the published folder",
+      });
+    }
+  }
+  if (!missing.length) return result;
+  return { ...result, failed: [...result.failed, ...missing] };
 }
