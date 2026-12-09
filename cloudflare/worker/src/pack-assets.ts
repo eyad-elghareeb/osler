@@ -33,12 +33,23 @@ export interface AssetCopyResult {
   scanned: number;
   /** True when the invocation budget stopped the walk before the last page. */
   truncated: boolean;
+  /** Objects already present at the destination and left untouched. */
+  skipped: number;
+}
+
+/** The fields of a listed object this module reads. All of them come back from
+ *  one list() call, so none of this costs an extra subrequest. */
+export interface AssetObject {
+  key: string;
+  size?: number;
+  etag?: string;
+  uploaded?: Date;
 }
 
 /** The slice of the R2 binding this module needs. */
 export interface AssetBucket {
   list(opts: { prefix: string; limit?: number; cursor?: string }): Promise<{
-    objects?: { key: string }[];
+    objects?: AssetObject[];
     truncated?: boolean;
     cursor?: string;
   } | null>;
@@ -47,6 +58,57 @@ export interface AssetBucket {
 }
 
 const CHUNK_SIZE = 8;
+
+/**
+ * What already sits at the destination, so a repeat publish knows what is left.
+ *
+ * One list() per folder, no per-key head(): the copy is budget-bound, and a
+ * copy that ran out of budget must be finishable by publishing again rather
+ * than by hand. A truncated destination listing only costs the skip
+ * optimization for the keys it did not reach; those are copied again.
+ */
+async function listDestination(
+  r2: AssetBucket,
+  prefix: string,
+  log: OpLedger | undefined,
+  reserve: number,
+): Promise<Map<string, AssetObject>> {
+  const present = new Map<string, AssetObject>();
+  let cursor: string | undefined = undefined;
+  for (let page = 0; page < (log ? listingPageCap(log, reserve) : 5); page++) {
+    if (log && log.used >= log.cap - reserve) break;
+    if (log) log.used += 1;
+    let listed: Awaited<ReturnType<AssetBucket["list"]>> = null;
+    try {
+      listed = await r2.list({ prefix, limit: 1000, cursor });
+    } catch {
+      break;
+    }
+    for (const o of listed?.objects || []) present.set(String(o.key), o);
+    if (!listed?.truncated) break;
+    cursor = listed.cursor;
+  }
+  return present;
+}
+
+/**
+ * True when the destination already holds this source's bytes.
+ *
+ * Same etag means same body, so a file the last publish already copied is left
+ * alone and the copy only does what is left; that is what makes a truncated
+ * copy finish on the next publish. Different etags mean different bytes, so a
+ * replaced image is copied again. When an etag is missing on either side the
+ * copy falls back to the upload times: a destination written at or after its
+ * source came from it.
+ */
+function alreadyCopied(src: AssetObject, dst: AssetObject | undefined): boolean {
+  if (!dst) return false;
+  if (src.etag && dst.etag) return src.etag === dst.etag;
+  const srcAt = src.uploaded instanceof Date ? src.uploaded.getTime() : NaN;
+  const dstAt = dst.uploaded instanceof Date ? dst.uploaded.getTime() : NaN;
+  if (!Number.isFinite(srcAt) || !Number.isFinite(dstAt)) return false;
+  return dstAt >= srcAt && (src.size ?? -1) === (dst.size ?? -2);
+}
 
 /**
  * Copy every object under `<srcPrefix><folder>/` to `<dstPrefix><folder>/`.
@@ -62,7 +124,7 @@ export async function copyPackAssets(
   folders: readonly string[],
   log?: OpLedger,
 ): Promise<AssetCopyResult> {
-  const result: AssetCopyResult = { written: [], failed: [], scanned: 0, truncated: false };
+  const result: AssetCopyResult = { written: [], failed: [], scanned: 0, truncated: false, skipped: 0 };
   const r2 = env.CONTENT as AssetBucket | undefined;
   if (!r2) {
     result.failed.push({ key: srcPrefix, reason: "content storage not configured" });
@@ -71,6 +133,7 @@ export async function copyPackAssets(
   const reserve = log ? opReserve(log.cap) : 0;
   for (const folder of folders) {
     const srcFolder = `${srcPrefix}${folder}/`;
+    const present = await listDestination(r2, `${dstPrefix}${folder}/`, log, reserve);
     let cursor: string | undefined = undefined;
     for (let page = 0; page < (log ? listingPageCap(log, reserve) : 5); page++) {
       if (log && log.used >= log.cap - reserve) {
@@ -94,6 +157,10 @@ export async function copyPackAssets(
           chunk.map(async (item) => {
             const rel = String(item.key).slice(srcFolder.length);
             const dstKey = `${dstPrefix}${folder}/${rel}`;
+            if (alreadyCopied(item, present.get(dstKey))) {
+              result.skipped += 1;
+              return;
+            }
             try {
               const src = await r2.get(item.key);
               if (!src || !src.body) {

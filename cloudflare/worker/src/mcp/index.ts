@@ -39,7 +39,7 @@ export interface McpHost {
     quota: { usedBytes: number; limitBytes: number };
   }>;
   validateContent(contentType: string, parsed: unknown): string[];
-  publishObject?(env: any, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }>;
+  publishObject?(env: any, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied?: number; assetsFailed?: number; assetsTruncated?: boolean; assetsSkipped?: number; assetsFailedKeys?: string[] }>;
   unpublishObject?(env: any, objectId: string, actorId: string): Promise<{ ok: boolean }>;
   deleteObject?(env: any, objectId: string, actorId: string): Promise<{ ok: boolean }>;
   updateManifestIncremental?(env: any, category: string, touchedPaths?: string[], ledger?: OpLedger): Promise<any>;
