@@ -1,0 +1,63 @@
+/**
+ * The UWorld runner's top bar must not absorb the status-bar inset twice.
+ *
+ * `.uworld-experience` is a fixed full-screen root that already pads by
+ * `--osler-top-inset`, and the bar inside it also carries `osler-titlebar-pt`
+ * (padding-top: the same inset) so its navy background bleeds under the status
+ * bar. With a bare `height: 52px` and border-box sizing, that padding came out
+ * of the bar's own row: on a notched iPhone (inset 47-59px) the 48px controls
+ * were crushed into a few pixels and the bar read as cut off. The exam-mode
+ * header in quiz-view.tsx already solves this by growing its height by the
+ * inset; the UWorld bar has to do the same.
+ *
+ * Run: npm run test:uworld-topbar
+ */
+import fs from "node:fs";
+
+let failures = 0;
+const check = (name, condition, detail) => {
+  if (condition) {
+    console.log(`  ok   ${name}`);
+    return;
+  }
+  failures++;
+  console.log(`  FAIL ${name}${detail ? " :: " + detail : ""}`);
+};
+
+const view = fs.readFileSync("src/components/osler/qbank/uworld/uworld-view.tsx", "utf8");
+const css = fs.readFileSync("src/components/osler/qbank/uworld/uworld.css", "utf8");
+const quiz = fs.readFileSync("src/components/osler/qbank/quiz-view.tsx", "utf8");
+
+// The bar element itself.
+const topBar = view.match(/className="rt-top[^"]*"/)?.[0] ?? "";
+check("uworld-view: the top bar carries osler-titlebar-pt", topBar.includes("osler-titlebar-pt"), topBar || "rt-top element not found");
+check("uworld-view: the top bar keeps the WCO drag and side reservation", topBar.includes("osler-wco-bar") && topBar.includes("osler-titlebar-safe-x"), topBar);
+
+// Its height rule: the row must stay 52px after the inset padding is taken out.
+const rule = css.match(/\.uworld-experience \.rt-top \{[^}]*\}/)?.[0] ?? "";
+check("uworld.css: the .rt-top rule was found", rule.length > 0);
+const height = rule.match(/height:\s*([^;]+);/)?.[1]?.trim() ?? "";
+check(
+  "uworld.css: .rt-top height includes the top inset",
+  height.includes("var(--osler-top-inset"),
+  height ? `height: ${height}` : "no height declaration",
+);
+check(
+  "uworld.css: .rt-top height is not a bare 52px",
+  height !== "52px",
+  height ? `height: ${height}` : "no height declaration",
+);
+check(
+  "uworld.css: .rt-top still reserves the 52px row",
+  height.includes("52px"),
+  height ? `height: ${height}` : "no height declaration",
+);
+
+// The exam-mode header is the pattern this follows; keep the two in step.
+check(
+  "quiz-view: the exam-mode header still grows by the inset",
+  /h-\[calc\(3rem\+var\(--osler-top-inset,0px\)\)\]/.test(quiz),
+);
+
+console.log(failures ? `\n${failures} failed` : "\nall passed");
+process.exit(failures ? 1 : 0);

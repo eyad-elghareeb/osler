@@ -527,8 +527,8 @@ export function QuizSettingsPanel({
               : cn(
                   // Docked root starts below the grown session header (3rem +
                   // top inset) so the two never overlap on inset devices.
-                  "fixed top-[calc(3rem+var(--osler-top-inset,0px))] bottom-0 z-50 border-l border-border bg-card shadow-e4 flex flex-col safe-pb",
-                  "start-0",
+                  "fixed top-[calc(3rem+var(--osler-top-inset,0px))] bottom-0 z-50 border-s border-border bg-card shadow-e4 flex flex-col safe-pb",
+                  "end-0",
                 )
           }
           style={

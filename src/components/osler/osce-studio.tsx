@@ -158,6 +158,11 @@ function OsceStudioInner({
   // transcript / case materials without ending the call.
   const [voiceOverlayOpen, setVoiceOverlayOpen] = React.useState(false);
   const [selectedPackUid, setSelectedPackUid] = React.useState<string | null>(null);
+  // Folder path of the pack the hub last opened through selectPack(). The
+  // browse entry (hub card -> station view) has no node in activeItem, so
+  // without this the station images resolve against an empty folder and 404
+  // as /v1/content/osce/images/<file>.
+  const [browsedPackPath, setBrowsedPackPath] = React.useState("");
   // True while a pack's stations.json is being fetched on demand after the
   // user clicks a card. With manifest-first loading, the lobby paints
   // immediately from the manifest; this spinner only covers the lazy content
@@ -346,8 +351,13 @@ function OsceStudioInner({
   const activeCase = stations[activeIdx] || null;
 
   /* Folder path of the active pack (relative, trailing slash) — used to
-     resolve `dataPresented.images[].src` against the pack's images/ folder. */
-  const activePackPath = activeItem?.path ?? "";
+     resolve `dataPresented.images[].src` against the pack's images/ folder.
+     Two entry paths reach the station view: a ?uid= deep link, whose manifest
+     node lands in selfPack (and so in activeItem), and the hub's pack cards,
+     which come through selectPack() and leave activeItem empty. Reading only
+     activeItem dropped the folder on the browse path, and every station image
+     in that flow 404'd as /v1/content/osce/images/<file>. */
+  const activePackPath = activeItem?.path || browsedPackPath;
 
   /* Professor-first auto-open: a data-interp examiner opens the examination
      themselves (greeting + first question) when the student enters with no
@@ -1159,6 +1169,7 @@ function OsceStudioInner({
     setStations(normalized);
     setActiveIdx(0);
     setSelectedPackUid(pack.node.uid);
+    setBrowsedPackPath(pack.node.path);
     setTranscript([]);
     setResult(null);
     setError(null);

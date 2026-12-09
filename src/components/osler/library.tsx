@@ -786,7 +786,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
               transition={MOTION_SPRING.soft}
               className={cn(
                 "absolute top-0 bottom-0 bg-sidebar flex flex-col safe-pt",
-                "end-0",
+                "start-0",
                 activeFile ? "w-80 max-w-[85vw]" : "w-full"
               )}
               onClick={(e) => e.stopPropagation()}

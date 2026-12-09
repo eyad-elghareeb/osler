@@ -61,6 +61,7 @@ const manifest = {
       type: "osce",
       path: PACK_PATH,
       files: ["stations.json"],
+      items: [],
     },
   ],
 };
@@ -119,6 +120,47 @@ log(/loadPackByUid\(\s*uid/.test(studio), "osce-studio opens the deep-linked pac
 log(
   !/nodeFromPack\(\s*\{[^}]*\bpath:\s*["'`]{2}/.test(studio),
   "osce-studio does not build a pack node with an empty path",
+);
+
+/* ── 3. The browse flow: hub card -> station view ────────────────────────
+ *
+ * The hub paints its cards from the manifest tree (loadCategoryTree +
+ * flattenTree) and selectPack() opens one of those nodes. Nothing in that
+ * flow goes through loadPackByUid(), so the pack folder has to come from the
+ * node the card carries. The station view used to read it from activeItem,
+ * which is empty on the browse path, so every station image 404'd as
+ * /v1/content/osce/images/<file>.
+ */
+
+let tree = null;
+try {
+  tree = await C.loadCategoryTree("osce");
+} catch (err) {
+  log(false, `loadCategoryTree() failed: ${err?.message ?? err}`);
+}
+const cards = tree ? C.flattenTree(tree).filter((n) => n.type === "osce") : [];
+const card = cards.find((n) => n.uid === PACK_UID) ?? cards[0];
+log(card?.uid === PACK_UID, `the hub's card list contains the pack (${card?.uid})`);
+log(card?.path === PACK_PATH, `the card carries the pack folder (path "${card?.path}")`);
+
+const browseResolved = R.resolveContentAsset(IMAGE, "osce", card?.path ?? "");
+log(browseResolved === expected, `browse flow: image resolves under the pack folder (${browseResolved})`);
+log(
+  !browseResolved.includes("/v1/content/osce/images/"),
+  "browse flow: the pack path is not dropped from the asset URL",
+);
+
+log(
+  /setBrowsedPackPath\(\s*pack\.node\.path\s*\)/.test(studio),
+  "selectPack() remembers the browsed pack's folder",
+);
+log(
+  /const activePackPath = activeItem\?\.path \|\| browsedPackPath/.test(studio),
+  "the station view resolves images against the browsed pack's folder too",
+);
+log(
+  !/const activePackPath = activeItem\?\.path \?\? ""/.test(studio),
+  "the station view no longer falls back to an empty folder",
 );
 
 fs.rmSync(BUILD_DIR, { recursive: true, force: true });
