@@ -1937,7 +1937,7 @@ function OsceStudioInner({
             title={t("osce.session.backToLobby")}
             aria-label={t("osce.session.backToLobby")}
           >
-            <ChevronLeft className="size-4" />
+            <ChevronLeft className="size-4 rtl-flip-x" />
           </button>
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold truncate">

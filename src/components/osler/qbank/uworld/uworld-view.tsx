@@ -659,7 +659,7 @@ export function UWorldQuizView(props: Props) {
             aria-label={t("uworld.back")}
             onClick={() => { haptic("selection"); onExitRequest(); }}
           >
-            <ArrowLeft className="size-4" />
+            <ArrowLeft className="size-4 rtl-flip-x" />
           </button>
           {session.questions.map(listItem)}
         </div>
@@ -678,7 +678,7 @@ export function UWorldQuizView(props: Props) {
               aria-label={t("uworld.back")}
               onClick={() => { haptic("selection"); onExitRequest(); }}
             >
-              <ArrowLeft className="size-5" />
+              <ArrowLeft className="size-5 rtl-flip-x" />
               <span>{t("uworld.back")}</span>
             </button>
           )}
