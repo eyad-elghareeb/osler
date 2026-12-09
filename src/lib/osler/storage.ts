@@ -48,6 +48,7 @@ import {
   resetMemoryCache,
 } from "./idb-cache";
 import type { BookmarkEntry } from "./article-bookmarks";
+import { folderContains } from "./folder-tree";
 
 
 /** Local account namespace for data that must never cross account boundaries. */
@@ -2500,17 +2501,6 @@ async function ensureFoldersCache(): Promise<NoteFolderRecord[]> {
 // Start hydrating immediately
 if (typeof window !== "undefined") {
   ensureFoldersCache().catch(console.warn);
-}
-
-/** True when `ancestorId` is an ancestor of (or equal to) `id` — guards the
- *  folder tree against move cycles. */
-function folderContains(folders: NoteFolderRecord[], id: string, ancestorId: string): boolean {
-  let cur: string | null = id;
-  while (cur) {
-    if (cur === ancestorId) return true;
-    cur = folders.find((f) => f.id === cur)?.parentId ?? null;
-  }
-  return false;
 }
 
 export const noteFolders = {
