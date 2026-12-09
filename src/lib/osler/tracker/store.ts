@@ -9,7 +9,7 @@
 
 import { storage, tracker } from "@/lib/osler/storage";
 import { useEffect, useState } from "react";
-import { applyStatusDrop, assignLane, laneOf, sortLaneItems, todoBlocks, type TodoBlock } from "./logic";
+import { applyStatusDrop, assignLane, laneKeyFor, sortLaneItems, todoBlocks, type TodoBlock } from "./logic";
 import { newBoard, newItem, singletonSubject } from "./defaults";
 import type { CurriculumLecture, CurriculumLink } from "@/lib/osler/config";
 import type {
@@ -170,7 +170,11 @@ export async function reorderLaneItem(
 ): Promise<void> {
   const it = tracker.record(itemId);
   if (!it || it.type !== "item") return;
-  const items = liveItems(readRecords()).filter((r) => r.boardId === boardId && laneOf(r, groupBy) === laneKey);
+  const board = tracker.record(boardId);
+  if (!board || board.type !== "board") return;
+  // Same lane resolution the kanban renders with, so a card whose subject or
+  // option was deleted on another device is part of the lane it appears in.
+  const items = liveItems(readRecords()).filter((r) => r.boardId === boardId && laneKeyFor(board, r, groupBy) === laneKey);
   const sorted = sortLaneItems([...items]);
   const at = sorted.findIndex((r) => r.id === itemId);
   if (at === -1) return;
