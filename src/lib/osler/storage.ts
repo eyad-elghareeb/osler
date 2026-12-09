@@ -3342,8 +3342,12 @@ export const streak = {
     // missing day (the restore window). The starting cursor is "today" —
     // if the user hasn't studied today the window covers that gap.
     let current = 0;
-    let graceUsed = !activeToday; // if not active today, grace is pre-consumed
+    let graceUsed = false;
     let cursorMs = new Date(today + "T00:00:00Z").getTime();
+    // A day that has not been studied *yet* is the gap the restore window is
+    // for, so step over it rather than letting the loop count it as a break.
+    // The single grace token below stays available for a gap inside the chain.
+    if (!activeToday) cursorMs -= 86_400_000;
 
     for (let i = 0; i < 366; i++) {
       const dayStr = toUtcDay(cursorMs);
