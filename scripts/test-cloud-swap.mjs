@@ -3,7 +3,11 @@
  * merge (quota, bad record) must leave local data exactly as it was, and a
  * successful swap must end identical to the old wipe-then-merge.
  *
- * Uses a fake in-memory store behind the swap's ports; it does not touch
+ * The backup here is the whole device (every store plus the wiped localStorage
+ * keys), matching what `storage.snapshotLocal()` returns; the scope of that
+ * backup is tested against the real storage layer in test-local-backup.mjs.
+ *
+ * Uses a fake in-memory device behind the swap's ports; it does not touch
  * IndexedDB. Run: npm run test:cloud-swap
  */
 import fs from "node:fs";
@@ -26,10 +30,15 @@ let failures = 0;
 const check = (n, c, d) => { if (c) console.log(`  ok   ${n}`); else { failures++; console.log(`  FAIL ${n}${d ? " :: " + d : ""}`); } };
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
+/** Everything the wipe removes: all stores (active session included) + wiped ls keys. */
 const LOCAL = () => ({
-  qbank: { records: { "u:1": { timestamp: 5 } } },
-  notes: { records: { n1: { id: "n1", text: "mine" } } },
-  settings: { records: { theme: "dark" } },
+  stores: {
+    sessions: [{ key: "session:__active__", value: { id: "__active__", answers: [{ qid: "q1" }] } }],
+    settings: [{ key: "osler-notifications-v1", value: { dismissedIds: ["a"] } }],
+    progress: [{ key: "u:1", value: { uid: "u", qid: "1", timestamp: 5 } }],
+    noteFolders: [{ id: "f1", name: "Folder" }],
+  },
+  ls: { "osler-article-bookmarks": "{\"/a\":{\"a\":1}}" },
 });
 const CLOUD = {
   qbank: { records: { "u:9": { timestamp: 9 } } },
@@ -37,24 +46,30 @@ const CLOUD = {
   settings: { records: { theme: "light" } },
 };
 
-function makeStore({ failMergeAtKind = null, failRestore = false, failWipe = false } = {}) {
-  const store = { data: LOCAL(), wipes: 0, merges: 0 };
-  let merging = 0;
+function makeStore({ failMergeAtKind = null, failRestore = false, failWipe = false, failCapture = false } = {}) {
+  const store = { data: LOCAL(), wipes: 0, merges: 0, restores: 0, captures: 0 };
   store.ports = {
-    capture: () => clone(store.data),
+    capture: () => {
+      store.captures++;
+      if (failCapture) throw new Error("capture failed");
+      return clone(store.data);
+    },
     wipe: async () => {
       store.wipes++;
-      if (failWipe && store.wipes === 1) { store.data = { qbank: { records: {} } }; throw new Error("wipe blocked"); }
-      store.data = {};
+      store.data = { stores: {}, ls: {} };
+      if (failWipe && store.wipes === 1) throw new Error("wipe blocked");
     },
     merge: async (snap) => {
       store.merges++;
-      const isRestore = store.merges > 1;
       for (const [kind, doc] of Object.entries(snap)) {
-        if (!isRestore && failMergeAtKind === kind) throw Object.assign(new Error("QuotaExceededError"), { name: "QuotaExceededError" });
-        if (isRestore && failRestore) throw new Error("restore quota");
-        store.data[kind] = clone(doc);
+        if (failMergeAtKind === kind) throw Object.assign(new Error("QuotaExceededError"), { name: "QuotaExceededError" });
+        store.data.stores[kind] = Object.entries(doc.records ?? {}).map(([k, v]) => ({ key: k, value: clone(v) }));
       }
+    },
+    restore: async (backup) => {
+      store.restores++;
+      if (failRestore) throw new Error("restore quota");
+      store.data = clone(backup);
     },
   };
   return store;
@@ -64,9 +79,10 @@ function makeStore({ failMergeAtKind = null, failRestore = false, failWipe = fal
 {
   const s = makeStore();
   await swapLocalWithCloud(clone(CLOUD), s.ports);
-  const legacy = {}; for (const [k, d] of Object.entries(CLOUD)) legacy[k] = clone(d);
+  const legacy = { stores: {}, ls: {} };
+  for (const [k, d] of Object.entries(CLOUD)) legacy.stores[k] = Object.entries(d.records).map(([key, value]) => ({ key, value }));
   check("success: end state identical to wipe-then-merge", JSON.stringify(s.data) === JSON.stringify(legacy), JSON.stringify(s.data));
-  check("success: wipe once, merge once, no restore", s.wipes === 1 && s.merges === 1);
+  check("success: wipe once, merge once, no restore", s.wipes === 1 && s.merges === 1 && s.restores === 0);
 }
 // 2. forced failure partway: local intact, error is typed and rolled back
 for (const kind of ["qbank", "notes", "settings"]) {
@@ -76,31 +92,51 @@ for (const kind of ["qbank", "notes", "settings"]) {
   try { await swapLocalWithCloud(clone(CLOUD), s.ports); } catch (e) { err = e; }
   check(`merge fails at ${kind}: error thrown`, err instanceof CloudSwapError && err.rolledBack === true);
   check(`merge fails at ${kind}: local data identical to before`, JSON.stringify(s.data) === before, JSON.stringify(s.data));
+  check(`merge fails at ${kind}: restored from the capture, once`, s.restores === 1);
   check(`merge fails at ${kind}: cause preserved`, err?.cause?.name === "QuotaExceededError");
 }
-// 3. wipe itself fails halfway
+// 3. the rollback keeps the active session and local-only state, not just synced kinds
+{
+  const s = makeStore({ failMergeAtKind: "notes" });
+  let err = null;
+  try { await swapLocalWithCloud(clone(CLOUD), s.ports); } catch (e) { err = e; }
+  check("rollback keeps the active session", s.data.stores.sessions?.some((r) => r.key === "session:__active__"));
+  check("rollback keeps the non-synced settings key", s.data.stores.settings?.some((r) => r.key === "osler-notifications-v1"));
+  check("rollback keeps local-only stores", s.data.stores.noteFolders?.some((r) => r.id === "f1"));
+  check("rollback restores the wiped localStorage keys", !!s.data.ls["osler-article-bookmarks"]);
+  check("rollback error copy says the device was put back", /put back/.test(err?.message ?? "") && !/left as it was/.test(err?.message ?? ""), err?.message);
+}
+// 4. wipe itself fails halfway
 {
   const s = makeStore({ failWipe: true });
   let err = null;
   try { await swapLocalWithCloud(clone(CLOUD), s.ports); } catch (e) { err = e; }
   check("wipe fails halfway: original restored", JSON.stringify(s.data) === JSON.stringify(LOCAL()) && err?.rolledBack === true, JSON.stringify(s.data));
 }
-// 4. malformed snapshot: nothing touched at all
+// 5. capture itself fails: nothing is wiped
+{
+  const s = makeStore({ failCapture: true });
+  let err = null;
+  try { await swapLocalWithCloud(clone(CLOUD), s.ports); } catch (e) { err = e; }
+  check("capture fails: nothing wiped, error says nothing changed",
+    err instanceof CloudSwapError && s.wipes === 0 && s.merges === 0 && /on this device was changed/.test(err.message), err?.message);
+}
+// 6. malformed snapshot: nothing touched at all
 for (const bad of [null, "x", [], { qbank: "nope" }, { notes: { records: 5 } }]) {
   const s = makeStore();
   let err = null;
   try { await swapLocalWithCloud(bad, s.ports); } catch (e) { err = e; }
-  check(`malformed ${JSON.stringify(bad)}: rejected, no wipe, data intact`,
-    err instanceof CloudSwapError && s.wipes === 0 && JSON.stringify(s.data) === JSON.stringify(LOCAL()));
+  check(`malformed ${JSON.stringify(bad)}: rejected, no wipe, no capture`,
+    err instanceof CloudSwapError && s.wipes === 0 && s.captures === 0 && JSON.stringify(s.data) === JSON.stringify(LOCAL()));
 }
-// 5. restore also fails: reported honestly, not as rolled back
+// 7. restore also fails: reported honestly, not as rolled back
 {
   const s = makeStore({ failMergeAtKind: "notes", failRestore: true });
   let err = null;
   try { await swapLocalWithCloud(clone(CLOUD), s.ports); } catch (e) { err = e; }
   check("restore fails: error says not rolled back", err instanceof CloudSwapError && err.rolledBack === false);
 }
-// 6. wiring: pullAllFromCloud goes through the swap
+// 8. wiring: pullAllFromCloud goes through the swap with a full-local backup
 {
   const src = fs.readFileSync("src/lib/osler/cloud.ts", "utf8");
   const fn = src.slice(src.indexOf("export async function pullAllFromCloud"), src.indexOf("export async function mergeNow"));
