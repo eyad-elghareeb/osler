@@ -772,10 +772,14 @@ export async function pullAllFromCloud(session: CloudSession): Promise<void> {
   // if the wipe or merge fails part-way (quota, bad record) the original
   // local data is restored and a CloudSwapError is thrown for the dialog.
   await storage.ensureCacheHydrated();
+  // The backup covers everything the wipe removes (all of IndexedDB, active
+  // session included, plus the osler-* localStorage keys), so a failed swap
+  // really does put this device back exactly as it was.
   await swapLocalWithCloud(remote, {
-    capture: () => storage.exportSyncSnapshot(),
+    capture: () => storage.snapshotLocal(),
     wipe: () => storage.wipeAllKeepSession(),
     merge: (snap) => storage.mergeCloudSnapshot(snap as Parameters<typeof storage.mergeCloudSnapshot>[0]),
+    restore: (backup) => storage.restoreLocal(backup),
   });
 }
 
