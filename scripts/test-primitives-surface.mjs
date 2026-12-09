@@ -87,8 +87,11 @@ for (const name of PUBLIC_NAMES) {
 }
 
 // 2. no orphaned module under ui-primitives/
+// Component modules (.tsx) must be reachable from the entry point. A plain .ts
+// sibling is an internal helper (e.g. loading-delay.ts) that components import
+// directly, so it is deliberately not re-exported.
 const moduleFiles = fs.existsSync(DIR)
-  ? fs.readdirSync(DIR).filter((f) => f.endsWith(".tsx") || f.endsWith(".ts"))
+  ? fs.readdirSync(DIR).filter((f) => f.endsWith(".tsx"))
   : [];
 for (const file of moduleFiles) {
   const spec = `./ui-primitives/${file.replace(/\.tsx?$/, "")}`;
