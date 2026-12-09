@@ -121,6 +121,7 @@ const SPLIT_MODULES = {
   "charts.tsx": ["MetricBar", "ChartCard"],
   "controls.tsx": ["SegmentedControl", "SegmentedOption", "SelectableCard", "Pill", "ToolButton"],
   "headings.tsx": ["PageHeader", "SectionHeading", "SectionLabel"],
+  "overlays.tsx": ["AnimatedDisclosure", "PackSheetHeader", "PackSheetFooter"],
   "sections.tsx": ["SectionList", "SectionItem"],
   "states.tsx": [
     "FormNotice",
