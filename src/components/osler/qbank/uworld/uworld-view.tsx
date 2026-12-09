@@ -33,7 +33,7 @@ import type { HighlightItem } from "@/lib/osler/storage";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { cn } from "@/lib/utils";
 import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
-import { UwCalculator, UwFlag, UwLabPanel, UwIco, UwModal } from "./uworld-ui";
+import { UwCalculator, UwFlag, UwLabPanel, UwIco, UwModal, UwMoreMenu } from "./uworld-ui";
 import "./uworld.css";
 
 type Props = React.ComponentProps<typeof QuizView>;
@@ -208,12 +208,21 @@ export function UWorldQuizView(props: Props) {
   const [showTimer, setShowTimer] = React.useState(prefs.showTimer ?? true);
   const [lab, setLab] = React.useState(false);
   const [calc, setCalc] = React.useState(false);
+  // Overflow menu for a bar too narrow to hold both tools. CSS owns the width
+  // decision (a container query on the bar); this is only the open state.
+  const [moreOpen, setMoreOpen] = React.useState(false);
+  const moreBtnRef = React.useRef<HTMLButtonElement>(null);
+  const closeMore = React.useCallback(() => setMoreOpen(false), []);
   const [reportOpen, setReportOpen] = React.useState(false);
   const [notesOpen, setNotesOpen] = React.useState(false);
   const [assistantOpen, setAssistantOpen] = React.useState(false);
   const [exhibits, setExhibits] = React.useState<UwExhibitItem[]>([]);
   const [exhibitId, setExhibitId] = React.useState<string | number | null>(null);
   const win = useUwWindowManager();
+  // The two tools that open their own window. The bar button (wide bars) and the
+  // overflow menu (narrow bars) call the same function, so they cannot drift.
+  const toggleLab = () => { haptic("selection"); win.setWindowOpen("labvalues", !lab); setLab((v) => !v); };
+  const toggleCalc = () => { haptic("selection"); win.setWindowOpen("calculator", !calc); setCalc((v) => !v); };
   const notesWin = useUwWindow({ id: "notes", manager: win, initial: { x: 0, y: 0, width: 600, height: 450 }, minWidth: 360, minHeight: 280 });
   const assistantWin = useUwWindow({ id: "assistant", manager: win, initial: { x: 0, y: 0, width: 620, height: 520 }, minWidth: 360, minHeight: 320 });
   const exhibitWin = useUwWindow({ id: "exhibit", manager: win, initial: { x: 0, y: 0, width: 750, height: 550 }, minWidth: 400, minHeight: 320 });
@@ -675,6 +684,22 @@ export function UWorldQuizView(props: Props) {
             <UwFlag on={flagged} />
             <span>{t("uworld.mark")}</span>
           </label>
+          {/* Narrow bars only (see the `uwbar` container query): the two tools
+              that open their own window live in this menu instead of the bar,
+              and every other label stays. Placed before the flexible spacer so a
+              bar that still has to scroll never puts this button out of reach. */}
+          <button
+            ref={moreBtnRef}
+            type="button"
+            className={cn("tb tb-more", moreOpen && "on")}
+            aria-label={t("uworld.more")}
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            onClick={() => { haptic("selection"); setMoreOpen((v) => !v); }}
+          >
+            <UwIco n="more" />
+            <span>{t("uworld.more")}</span>
+          </button>
           <div className="tb-sp" />
           <button className="tb" aria-label={t("uworld.previous")} disabled={idx === 0} onClick={onPrev}>
             <UwIco n="prev" /><span>{t("uworld.previous")}</span>
@@ -696,9 +721,9 @@ export function UWorldQuizView(props: Props) {
               <UwIco n="book" /><span>{t("qbank.exhibit.title")}</span>
             </button>
           )}
-          <button className={cn("tb", lab && "on")} aria-label={t("uworld.labValues")} aria-pressed={lab} onClick={() => { haptic("selection"); win.setWindowOpen("labvalues", !lab); setLab((v) => !v); }}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
+          <button className={cn("tb tb-lab", lab && "on")} aria-label={t("uworld.labValues")} aria-pressed={lab} onClick={toggleLab}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
           {!isExam && <button className="tb" aria-label={t("uworld.notes")} onClick={() => { haptic("selection"); win.setWindowOpen("notes", true); setNotesOpen(true); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>}
-          <button className={cn("tb", calc && "on")} aria-label={t("uworld.calculator")} aria-pressed={calc} onClick={() => { haptic("selection"); win.setWindowOpen("calculator", !calc); setCalc((v) => !v); }}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
+          <button className={cn("tb tb-calc", calc && "on")} aria-label={t("uworld.calculator")} aria-pressed={calc} onClick={toggleCalc}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
           <button className="tb" aria-label={t("uworld.reverseColor")} aria-pressed={rev} onClick={() => { haptic("selection"); setRev((v) => !v); }}><UwIco n="contrast" /><span>{t("uworld.reverseColor")}</span></button>
           <button className="tb zoom" aria-label={t("uworld.textZoom")} onClick={() => { haptic("selection"); setZoom(zoom % 3 + 1); }}>
             <span className="zz">
@@ -922,6 +947,17 @@ export function UWorldQuizView(props: Props) {
       </div>
 
       {calc && <UwCalculator onClose={() => { win.setWindowOpen("calculator", false); setCalc(false); }} />}
+      {moreOpen && (
+        <UwMoreMenu
+          anchor={moreBtnRef.current}
+          dark={dark}
+          onClose={closeMore}
+          items={[
+            { key: "labvalues", label: t("uworld.labValues"), icon: "flask", on: lab, onSelect: () => { closeMore(); toggleLab(); } },
+            { key: "calculator", label: t("uworld.calculator"), icon: "calc", on: calc, onSelect: () => { closeMore(); toggleCalc(); } },
+          ]}
+        />
+      )}
       <ReportTicketDialog open={reportOpen} onOpenChange={setReportOpen} source="qbank" context={reportContext} />
       <UwNotesSurface
         open={notesOpen}
