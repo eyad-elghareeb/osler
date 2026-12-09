@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const esbuild = (await import("esbuild")).default ?? (await import("esbuild"));
 const DIR = ".p2p-loopback-build";
+import { helpersStubSource } from "./lib/stub-source.mjs";
 const ROOT = process.cwd();
 
 // ---- in-memory network ------------------------------------------------
@@ -42,10 +43,7 @@ const stubs = {
       send(t,p){ for (const c of globalThis.__net.mqtt) if (c.topics.has(t)) setTimeout(()=>c.onMessageArrived({destinationName:t,payloadString:p}),0); }
       disconnect(){ globalThis.__net.mqtt.delete(this); } }
     module.exports = { Client };`,
-  helpers: `
-    const { assertSaneTimestamps } = require("${ROOT}/src/lib/osler/sync/p2p-guard.ts");
-    exports.buildExportPayload = async () => globalThis.__helpers.exportPayload();
-    exports.mergePayloadIntoStorage = async (p) => { assertSaneTimestamps(p); globalThis.__helpers.merged.push(p); };`,
+  helpers: helpersStubSource(ROOT),
 };
 const plugin = {
   name: "stubs",
