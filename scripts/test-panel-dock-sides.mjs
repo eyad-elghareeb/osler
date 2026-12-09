@@ -42,6 +42,30 @@ const sources = walk("src").filter((file) => file.endsWith(".tsx"));
 const FROM_START = /x: rtl \? \d+ : -\d+/;
 const FROM_END = /x: rtl \? -\d+ : \d+/;
 
+// A panel whose entrance is RTL-aware must not dock on a physical edge:
+// `fixed right-0` pins it to the right in both directions, so in RTL it slides
+// in from the left and lands on the right. The lab-values and AI-assistant
+// docks did exactly that until they were converted to `end-0` + `border-s`.
+// An explicit `rtl ? "left-0" : "right-0"` ternary is fine — the choice is
+// spelled out there — so this only rejects the unconditional class.
+for (const file of sources) {
+  const src = read(file);
+  if (FROM_END.test(src)) {
+    check(
+      `${file}: no physical right dock beside an RTL entrance`,
+      !src.includes("fixed right-0"),
+      "docks at `fixed right-0` while its animation enters from the inline-end edge",
+    );
+  }
+  if (FROM_START.test(src)) {
+    check(
+      `${file}: no physical left dock beside an RTL entrance`,
+      !src.includes("fixed left-0"),
+      "docks at `fixed left-0` while its animation enters from the inline-start edge",
+    );
+  }
+}
+
 for (const file of sources) {
   const src = read(file);
   const docksStart = src.includes('"start-0"');
