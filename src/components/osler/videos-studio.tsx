@@ -1888,7 +1888,7 @@ function VideoPlayerView({
               mounting the default player and swapping it a beat later. */}
           <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-black shadow-e3 border border-border shrink-0">
             {!prefsReady ? null : invidiousMode && videoId ? (
-              {/* frame-sandbox-exempt: third-party video player (Invidious host), not authored content; needs its own origin to play */}
+              /* frame-sandbox-exempt: third-party video player (Invidious host), not authored content; needs its own origin to play */
               <iframe
                 src={`https://${INVIDIOUS_HOST}/embed/${videoId}?autoplay=1${invidiousStart != null ? `&start=${invidiousStart}` : ""}${effectiveRate !== DEFAULT_SPEED ? `&speed=${effectiveRate}` : ""}`}
                 title={video.title}
