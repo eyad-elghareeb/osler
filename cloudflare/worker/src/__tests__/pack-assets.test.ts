@@ -25,6 +25,7 @@ import {
   copyPackAssets,
   missingReferencedAssets,
   referencedAssetNames,
+  withMissingReferences,
 } from "../pack-assets";
 import { refreshWorkerPlan, invalidateWorkerPlan } from "../worker-plan";
 import { ledgerFrom } from "../backfill-scope";
@@ -118,7 +119,7 @@ describe("copyPackAssets", () => {
     expect(result.scanned).toBe(5);
     expect(result.failed).toEqual([]);
     expect(result.truncated).toBe(false);
-    expect(result.skipped).toBe(0);
+    expect(result.skipped).toEqual([]);
     expect(result.written.sort()).toEqual(
       [
         "nose-septum-anatomy.jpg",
@@ -205,20 +206,20 @@ describe("copyPackAssets", () => {
 
     const first = await copyPackAssets({ CONTENT: bucket }, SRC, DST, ["images"], { used: 0, cap: 40 });
     expect(first.truncated).toBe(true);
-    expect(first.skipped).toBe(0);
+    expect(first.skipped).toEqual([]);
     expect(first.written.length).toBeLessThan(21);
 
     const second = await copyPackAssets({ CONTENT: bucket }, SRC, DST, ["images"], { used: 0, cap: 40 });
     expect(second.truncated).toBe(false);
     expect(second.failed).toEqual([]);
-    expect(second.skipped).toBe(first.written.length);
+    expect(second.skipped).toHaveLength(first.written.length);
     expect(second.written.length).toBe(21 - first.written.length);
     expect(first.written.length + second.written.length).toBe(21);
 
     // Nothing left to do on a third pass.
     const third = await copyPackAssets({ CONTENT: bucket }, SRC, DST, ["images"], { used: 0, cap: 40 });
     expect(third.written).toEqual([]);
-    expect(third.skipped).toBe(21);
+    expect(third.skipped).toHaveLength(21);
     expect(third.truncated).toBe(false);
   });
 
@@ -231,8 +232,42 @@ describe("copyPackAssets", () => {
     bucket.replace(`${SRC}images/img-02.jpg`, "replacement bytes");
     const second = await copyPackAssets({ CONTENT: bucket }, SRC, DST, ["images"], { used: 0, cap: 900 });
     expect(second.written).toEqual([`${DST}images/img-02.jpg`]);
-    expect(second.skipped).toBe(2);
+    expect(second.skipped).toHaveLength(2);
     expect(objects[`${DST}images/img-02.jpg`]).toBe("replacement bytes");
+  });
+
+  // The reported bug: a republish found 16 files already in place, copied the
+  // last 5, and the publish still listed 16 failures because the
+  // "referenced but not produced by this copy" check only looked at what this
+  // copy wrote. Files at the destination are present, whichever pass put them
+  // there.
+  it("counts files already in place as present, not as failures", async () => {
+    const objects = many(21);
+    const bucket = fakeBucket(objects);
+    const body = JSON.stringify({
+      stations: Object.keys(objects).map((key) => ({ images: [{ src: `images/${key.split("/").pop()}` }] })),
+    });
+
+    const first = await copyPackAssets({ CONTENT: bucket }, SRC, DST, ["images"], { used: 0, cap: 40 });
+    expect(first.truncated).toBe(true);
+    // A real gap is still a gap: the first pass did miss five files.
+    expect(withMissingReferences(first, body, DST, ["images"]).failed).toHaveLength(5);
+
+    const second = await copyPackAssets({ CONTENT: bucket }, SRC, DST, ["images"], { used: 0, cap: 40 });
+    expect(second.written).toHaveLength(5);
+    expect(second.skipped).toHaveLength(16);
+
+    const report = withMissingReferences(second, body, DST, ["images"]);
+    expect(report.failed).toEqual([]);
+    expect(report.truncated).toBe(false);
+  });
+
+  it("still reports a referenced image that is not in the store at all", async () => {
+    const bucket = fakeBucket(many(2));
+    const body = JSON.stringify({ images: [{ src: "images/img-01.jpg" }, { src: "images/ghost.jpg" }] });
+    const result = await copyPackAssets({ CONTENT: bucket }, SRC, DST, ["images"], { used: 0, cap: 900 });
+    const report = withMissingReferences(result, body, DST, ["images"]);
+    expect(report.failed.map((f) => f.key)).toEqual([`${DST}images/ghost.jpg`]);
   });
 
   it("copies a 21-image pack in one pass when the budget allows it", async () => {

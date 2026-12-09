@@ -69,7 +69,7 @@ import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPage
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
-import { copyPackAssets, missingReferencedAssets, type AssetCopyResult } from "./pack-assets";
+import { copyPackAssets, withMissingReferences, type AssetCopyResult } from "./pack-assets";
 import {
   contentWriteKeyError,
   planParts,
@@ -2949,7 +2949,7 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
       (obj as any).target_path = toStore;
     } catch {}
   }
-  if (!env.CONTENT) return { hybridKeys: [], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "", assets: { written: [], failed: [], scanned: 0, truncated: false, skipped: 0 } };
+  if (!env.CONTENT) return { hybridKeys: [], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "", assets: { written: [], failed: [], scanned: 0, truncated: false, skipped: [] } };
   // Move guard: publishing follows the target path, so a stale stored target
   // would silently relocate the student-facing file. Refuse unless the move
   // is explicit.
@@ -3011,7 +3011,7 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   // signal is a per-object record the response and the audit row can read. A
   // half-copied pack otherwise shows up much later as images randomly 404ing
   // in the student app.
-  let assetReport: AssetCopyResult = { written: [], failed: [], scanned: 0, truncated: false, skipped: 0 };
+  let assetReport: AssetCopyResult = { written: [], failed: [], scanned: 0, truncated: false, skipped: [] };
   // Asset listing + per-asset get/put draw from this one ledger, so a pack
   // with hundreds of images stops with headroom left for the DB writes and
   // manifest rebuild rather than dying on the invocation cap.
@@ -3052,21 +3052,13 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
     }
     // A body that points at an asset the copy never produced is a broken pack
     // even when every listed object copied, so fold those references into the
-    // same failure list.
-    for (const folder of assetFolders) {
-      const missing = missingReferencedAssets(body, assetReport.written, dstPrefix, folder);
-      if (!missing.length) continue;
-      console.error(`published body references ${folder} that were not copied:`, obj.id, missing.slice(0, 20));
-      assetReport = {
-        ...assetReport,
-        failed: [
-          ...assetReport.failed,
-          ...missing.map((name) => ({
-            key: `${dstPrefix}${folder}/${name}`,
-            reason: "referenced by the pack body but not in the published folder",
-          })),
-        ],
-      };
+    // same failure list. Files already at the destination count as produced:
+    // the republish path skips them, and counting them here reported a healthy
+    // pack as sixteen broken images.
+    const failedBefore = assetReport.failed.length;
+    assetReport = withMissingReferences(assetReport, body, dstPrefix, assetFolders);
+    if (assetReport.failed.length > failedBefore) {
+      console.error("published body references assets that are not in the published folder:", obj.id, assetReport.failed.slice(failedBefore, failedBefore + 20));
     }
   }
 
@@ -3130,7 +3122,7 @@ async function publishContentObject(env: Env, objectId: string, reviewerId: stri
   await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?")
     .bind(reviewerId, now(), now(), objectId)
     .run();
-  return { ok: true, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsCopied: pub.assets.written.length, assetsFailed: pub.assets.failed.length, assetsTruncated: pub.assets.truncated, assetsSkipped: pub.assets.skipped, assetsFailedKeys: pub.assets.failed.map((f) => f.key) };
+  return { ok: true, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsCopied: pub.assets.written.length, assetsFailed: pub.assets.failed.length, assetsTruncated: pub.assets.truncated, assetsSkipped: pub.assets.skipped.length, assetsFailedKeys: pub.assets.failed.map((f) => f.key) };
 }
 
 /** Helper for unpublishing a content object from MCP or API. */
@@ -9333,7 +9325,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const assetReport = lastAssetCopyReports.get(objectId);
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
-        const assetsSkipped = assetReport?.skipped ?? 0;
+        const assetsSkipped = assetReport?.skipped.length ?? 0;
         await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, assetsTruncated, assetsFailed, assetsSkipped, silent }, log);
         return json({ ok: true, status: "published", hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsTruncated, assetsFailed, assetsSkipped, updatedAt: publishStamp }, 200, origin, log);
       }
@@ -9363,7 +9355,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const assetReport = lastAssetCopyReports.get(objectId);
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
-        const assetsSkipped = assetReport?.skipped ?? 0;
+        const assetsSkipped = assetReport?.skipped.length ?? 0;
         await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated, assetsFailed, assetsSkipped, silent }, log);
         return json({ ok: true, status: "published", hybridKeys, moved, previousKey, publishedKey, assetsTruncated, assetsFailed, assetsSkipped }, 200, origin, log);
       }
