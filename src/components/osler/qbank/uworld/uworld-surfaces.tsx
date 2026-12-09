@@ -14,6 +14,7 @@ import type { ExhibitType } from "@/lib/osler/types";
 import { resolveContentAsset } from "@/lib/osler/richtext";
 import { MarkdownContent } from "../markdown-content";
 import { haptic } from "@/lib/osler/native";
+import { AUTHORED_FRAME_SANDBOX } from "@/lib/osler/frame-sandbox";
 
 const NotesPanel = React.lazy(() =>
   import("@/components/osler/notes-panel").then((m) => ({ default: m.NotesPanel })),
@@ -243,7 +244,13 @@ export function UwExhibitSurface({
       )}
       <div className="uw-world-window-body uw-exhibit">
         {current.type === "iframe" && current.src ? (
-          <iframe src={current.src} title={current.title} style={{ border: 0, width: "100%", height: "100%" }} />
+          <iframe
+            src={current.src}
+            title={current.title}
+            sandbox={AUTHORED_FRAME_SANDBOX}
+            referrerPolicy="no-referrer"
+            style={{ border: 0, width: "100%", height: "100%" }}
+          />
         ) : current.type === "audio" && current.src ? (
           <audio controls src={current.src} />
         ) : current.type === "video" && current.src ? (
