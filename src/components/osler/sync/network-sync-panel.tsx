@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   NetworkTransport,
+  QRSync,
   type ConnectionInfo,
   type ConnectionStatus,
   type DiscoveredDevice,
@@ -26,7 +27,6 @@ import {
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { P2P_SYNC_ENABLED } from "@/lib/osler/sync/p2p-guard";
-import { PeerLinkQrPanel } from "./qr-sync-panel";
 import { NetworkInfoBadge } from "./network-info-badge";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -44,11 +44,11 @@ function NetworkSyncPanelInner() {
   const [devices, setDevices] = React.useState<DiscoveredDevice[]>([]);
   const [status, setStatus] = React.useState<ConnectionStatus>("idle");
   const [statusMsg, setStatusMsg] = React.useState("");
-  const [roomId, setRoomId] = React.useState("");
+  const [pairingCode, setPairingCode] = React.useState<string | null>(null);
+  const [qrUrl, setQrUrl] = React.useState("");
   const [connections, setConnections] = React.useState<ConnectionInfo[]>([]);
   const [peerId, setPeerId] = React.useState("");
-  const [manualId, setManualId] = React.useState("");
-  const [roomInput, setRoomInput] = React.useState("");
+  const [codeInput, setCodeInput] = React.useState("");
   const [incoming, setIncoming] = React.useState<IncomingSyncRequest[]>([]);
 
   React.useEffect(() => {
@@ -65,7 +65,8 @@ function NetworkSyncPanelInner() {
       onPeerId: (id) => setPeerId(id),
       onConnectionsChanged: (c) => setConnections([...c]),
       onDevicesChanged: (d) => setDevices([...d]),
-      onRoomId: (id) => setRoomId(id),
+      onRoomId: () => {},
+      onPairingChanged: (secret) => setPairingCode(secret),
       onIncomingRequest: (req) => {
         haptic("warning");
         setIncoming((prev) => {
@@ -82,6 +83,39 @@ function NetworkSyncPanelInner() {
     };
   }, []);
 
+  React.useEffect(() => {
+    let cancelled = false;
+    if (!pairingCode) {
+      setQrUrl("");
+      return;
+    }
+    QRSync.generateQrDataUrl(`osler-pair:${pairingCode}`, { width: 220, margin: 1 })
+      .then((url) => { if (!cancelled) setQrUrl(url); })
+      .catch(() => { if (!cancelled) setQrUrl(""); });
+    return () => { cancelled = true; };
+  }, [pairingCode]);
+
+  const handleCreatePairing = () => {
+    if (transport) {
+      haptic("medium");
+      void transport.createPairing();
+    }
+  };
+
+  const handleUnpair = () => {
+    if (transport) {
+      haptic("warning");
+      transport.unpair();
+    }
+  };
+
+  const handleSend = (peer: string) => {
+    if (transport) {
+      haptic("light");
+      void transport.sendTo(peer);
+    }
+  };
+
   const handleStart = () => {
     if (transport) {
       haptic("medium");
@@ -96,12 +130,12 @@ function NetworkSyncPanelInner() {
     }
   };
 
-  const handleJoinRoom = () => {
-    const code = roomInput.trim();
+  const handleEnterCode = () => {
+    const code = codeInput.trim();
     if (transport && code) {
       haptic("light");
-      void transport.joinRoom(code);
-      setRoomInput("");
+      void transport.enterPairing(code);
+      setCodeInput("");
     }
   };
 
@@ -109,15 +143,6 @@ function NetworkSyncPanelInner() {
     if (transport) {
       haptic("light");
       transport.connectToDevice(deviceId);
-    }
-  };
-
-  const handleManualConnect = () => {
-    const id = manualId.trim();
-    if (transport && id) {
-      haptic("light");
-      transport.connectTo(id);
-      setManualId("");
     }
   };
 
@@ -174,16 +199,6 @@ function NetworkSyncPanelInner() {
             <div className="mb-3">
               <NetworkInfoBadge />
             </div>
-
-            {(roomId || peerId) && (
-              <div className="text-2xs text-muted-foreground mb-3 font-mono break-all">
-                {peerId && <>{t("sync.network.peerId", { id: peerId })}</>}
-                {roomId && <> · {t("sync.network.room", { id: roomId })}</>}
-                {transport?.deviceName && (
-                  <> · {t("sync.network.device", { name: transport.deviceName })}</>
-                )}
-              </div>
-            )}
 
             <div className="flex gap-2">
               {status === "idle" || status === "error" ? (
@@ -272,51 +287,58 @@ function NetworkSyncPanelInner() {
         ))}
       </AnimatePresence>
 
-      {/* Room code - discovery is opt-in per session; both sides must enter
-          the same code to see each other. */}
+      {/* Pairing: a 160-bit secret generated on one device, entered on the other.
+          The broker topic and the encryption key are derived from it. */}
       <Card className="p-4">
         <div className="flex items-center gap-2 mb-2">
           <Radio className="size-3.5 text-primary" />
-          <span className="text-xs font-semibold">{t("sync.network.roomCode")}</span>
+          <span className="text-xs font-semibold">{t("sync.network.pair.title")}</span>
         </div>
-        {roomId ? (
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-[var(--font-code)] text-lg font-bold tracking-widest text-primary select-all">{roomId}</span>
-            <span className="text-2xs text-muted-foreground hidden sm:block">{t("sync.network.roomHint")}</span>
+        {pairingCode ? (
+          <div className="space-y-3">
+            <p className="text-2xs text-muted-foreground">{t("sync.network.pair.hint")}</p>
+            <div className="flex items-center gap-4">
+              {qrUrl && (
+                <img src={qrUrl} alt={t("sync.network.pair.qrAlt")} className="size-28 rounded bg-white p-1" />
+              )}
+              <span className="font-[var(--font-code)] text-sm font-bold tracking-widest text-primary select-all break-all">
+                {pairingCode.match(/.{1,4}/g)?.join(" ")}
+              </span>
+            </div>
+            <Button size="sm" variant="outline" className="h-8 text-xs" onClick={handleUnpair}>
+              {t("sync.network.pair.unpair")}
+            </Button>
           </div>
         ) : (
-          <p className="text-xs text-muted-foreground">{t("sync.network.roomStartHint")}</p>
+          <div className="space-y-3">
+            <p className="text-xs text-muted-foreground">{t("sync.network.pair.startHint")}</p>
+            <Button size="sm" variant="default" className="h-8 text-xs" onClick={handleCreatePairing}>
+              {t("sync.network.pair.create")}
+            </Button>
+            <div className="flex gap-2">
+              <Input
+                placeholder={t("sync.network.pair.placeholder")}
+                value={codeInput}
+                onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
+                className="h-9 text-xs font-[var(--font-code)] uppercase"
+                maxLength={40}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleEnterCode();
+                }}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-9 text-xs shrink-0"
+                onClick={handleEnterCode}
+                disabled={!codeInput.trim() || status === "connecting"}
+              >
+                {t("sync.network.pair.enter")}
+              </Button>
+            </div>
+          </div>
         )}
-        <div className="flex gap-2 mt-3">
-          <Input
-            placeholder={t("sync.network.roomPlaceholder")}
-            value={roomInput}
-            onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
-            className="h-9 text-xs font-[var(--font-code)] uppercase"
-            maxLength={10}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") handleJoinRoom();
-            }}
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-9 text-xs shrink-0"
-            onClick={handleJoinRoom}
-            disabled={!roomInput.trim() || status === "connecting"}
-          >
-            {t("sync.network.joinRoom")}
-          </Button>
-        </div>
       </Card>
-
-      {/* Peer-link QR - always visible so the user can scan-and-connect even
-          before MQTT discovery finds anyone (e.g. across VLANs / VPNs). */}
-      <PeerLinkQrPanel
-        transport={transport}
-        peerId={peerId}
-        deviceName={transport?.deviceName ?? ""}
-      />
 
       {/* Device list — discovered via MQTT */}
       {devices.length > 0 && (
@@ -397,6 +419,15 @@ function NetworkSyncPanelInner() {
                     <div className="text-2xs text-muted-foreground">{c.status}</div>
                   </div>
                 </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-xs shrink-0"
+                  disabled={c.status !== "connected"}
+                  onClick={() => handleSend(c.peerId)}
+                >
+                  {t("sync.network.pair.send")}
+                </Button>
               </div>
             ))}
           </div>
@@ -412,27 +443,6 @@ function NetworkSyncPanelInner() {
             <p className="text-xs mt-1">{t("sync.network.scanning")}</p>
           </div>
 
-          {/* Manual connect */}
-          <div className="flex gap-2 mt-4 max-w-sm mx-auto">
-            <Input
-              placeholder={t("sync.network.manualPlaceholder")}
-              value={manualId}
-              onChange={(e) => setManualId(e.target.value)}
-              className="h-9 text-xs"
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleManualConnect();
-              }}
-            />
-            <Button
-              size="sm"
-              variant="default"
-              className="h-9 text-xs shrink-0"
-              onClick={handleManualConnect}
-              disabled={!manualId.trim() || status === "connecting"}
-            >
-              <ArrowRight className="size-3 me-1.5" /> {t("sync.network.connect")}
-            </Button>
-          </div>
         </Card>
       )}
     </div>

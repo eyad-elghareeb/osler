@@ -42,11 +42,12 @@ if (guard) {
 }
 
 const transport = read("src/lib/osler/sync/network-transport.ts");
-for (const fn of ["async start()", "async joinRoom(", "async connectTo(", "async connectToDevice(", "private async handleIncomingData("]) {
+for (const fn of ["async start()", "async enterPairing(", "async sendTo(", "async connectTo(", "async connectToDevice(", "private async handleIncomingData("]) {
   const i = transport.indexOf(fn);
   const body = i < 0 ? "" : transport.slice(i, i + 420);
   check(`transport ${fn.trim()} is gated on the flag`, /if \(!P2P_SYNC_ENABLED\) return;/.test(body), i < 0 ? "not found" : "");
 }
+check("transport createPairing refuses while the flag is off", /async createPairing\(\)[^]{0,120}if \(!P2P_SYNC_ENABLED\) throw/.test(transport));
 check("the panel renders nothing while the flag is off", /if \(!P2P_SYNC_ENABLED\) return null;/.test(read("src/components/osler/sync/network-sync-panel.tsx")));
 const profile = read("src/components/osler/profile.tsx");
 check("the profile Wifi entry point is gated", /P2P_SYNC_ENABLED && \(\s*<button[^]*?setSyncOpen\(true\)/.test(profile));
