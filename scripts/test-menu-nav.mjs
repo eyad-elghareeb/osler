@@ -45,14 +45,23 @@ eq(menuNavTarget("Escape", 1, 3), null, "Escape is handled by the close listener
 eq(menuNavTarget("ArrowDown", 0, 0), null, "an empty menu has nowhere to move");
 
 const src = readFileSync("src/components/osler/content-context-menu.tsx", "utf8");
-const has = (needle, label) => {
-  if (!src.includes(needle)) failures.push(label);
+const uw = readFileSync("src/components/osler/qbank/uworld/uworld-ui.tsx", "utf8");
+const has = (needle, label, haystack = src) => {
+  if (!haystack.includes(needle)) failures.push(label);
 };
 has('import { menuNavTarget } from "@/lib/osler/menu-nav";', "the menu must use the shared navigation helper");
 has("onKeyDown={onMenuKeyDown}", "the menu container must handle keys");
 has('querySelector<HTMLElement>(\'[role="menuitem"]\')?.focus({ preventScroll: true })', "opening must focus the first item");
 has("if (back?.isConnected) back.focus({ preventScroll: true })", "closing must hand focus back");
 has("returnFocusRef.current =\n      document.activeElement instanceof HTMLElement", "the element to hand focus back to must be captured before opening");
+
+// The UWorld bar's overflow menu is the second custom role="menu" in the app.
+// It already took and returned focus and closed on Escape/Tab; the arrows did
+// nothing. Same helper, same contract.
+has("import { menuNavTarget } from \"@/lib/osler/menu-nav\";", "the UWorld more-menu must use the shared navigation helper", uw);
+has("onKeyDown={onMenuKeyDown}", "the UWorld more-menu container must handle keys", uw);
+has('querySelectorAll<HTMLElement>(\'[role^="menuitem"]\')', "the UWorld more-menu must walk its menuitemcheckbox items", uw);
+has("items[next]?.focus({ preventScroll: true })", "the UWorld more-menu must move focus with the arrows", uw);
 
 if (failures.length) {
   console.error(`FAIL - ${failures.length} menu keyboard problem(s):`);
