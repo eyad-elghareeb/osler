@@ -70,7 +70,7 @@ function reexportedNames(text) {
   const out = [];
   for (const m of text.matchAll(REEXPORT)) {
     for (const raw of m[1].split(",")) {
-      const name = raw.trim().split(/\s+as\s+/).pop()?.trim();
+      const name = raw.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop()?.trim();
       if (name) out.push(name);
     }
   }
@@ -110,6 +110,20 @@ if (fs.existsSync(sheetsPath)) {
   }
   for (const name of sheetsExports) {
     if (!expected.includes(name)) failures.push(`sheets.tsx exports an unexpected name: ${name}`);
+  }
+}
+
+// 4. the cards module owns the stat/card primitives
+// The move is only done if the entry point stops declaring them itself; a
+// leftover local definition would shadow the re-export and drift silently.
+const cardsPath = path.join(DIR, "cards.tsx");
+if (fs.existsSync(cardsPath)) {
+  const cardsExports = declaredNames(fs.readFileSync(cardsPath, "utf8"));
+  for (const name of ["StatTile", "StatTileProps", "OslerCard", "InteractiveCard"]) {
+    if (!cardsExports.includes(name)) failures.push(`cards.tsx no longer exports ${name}`);
+    if (declaredNames(barrelText).includes(name)) {
+      failures.push(`${name} is declared in both the entry point and cards.tsx`);
+    }
   }
 }
 
