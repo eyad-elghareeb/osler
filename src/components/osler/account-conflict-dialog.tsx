@@ -9,6 +9,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { FormNotice } from "@/components/osler/ui-primitives";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 
 /**
  * AccountConflictDialog — surfaces when the session context detects that a
@@ -32,6 +33,10 @@ export function AccountConflictDialog() {
   const { t } = useI18n();
   const [busy, setBusy] = React.useState<ConflictResolution | null>(null);
   const [error, setError] = React.useState("");
+  // This dialog blocks on a data-loss decision, so the keyboard has to stay in
+  // it: without a trap, Tab walked into the page behind while the user was
+  // still choosing. See `useModalFocus`.
+  const dialogRef = useModalFocus<HTMLDivElement>(Boolean(pendingConflict));
 
   const handleResolve = React.useCallback(
     async (resolution: ConflictResolution) => {
@@ -69,8 +74,11 @@ export function AccountConflictDialog() {
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
             transition={MOTION_TRANSITION.fast}
             className="bg-card border border-border rounded-xl p-6 max-w-lg w-full shadow-e4 space-y-4 max-h-[90dvh] overflow-y-auto osler-scroll"
+            ref={dialogRef}
             role="dialog"
+            aria-modal="true"
             aria-labelledby="account-conflict-title"
+            tabIndex={-1}
           >
             <div className="flex items-start gap-3">
               <div className="size-10 rounded-lg flex items-center justify-center shrink-0 bg-warning/15 text-warning">
