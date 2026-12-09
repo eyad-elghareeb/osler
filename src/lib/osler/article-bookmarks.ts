@@ -25,13 +25,18 @@ export function readBookmarkState(): Record<string, BookmarkEntry> {
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      // Legacy: bare array of live paths.
-      return Object.fromEntries(parsed.filter((p) => typeof p === "string").map((p) => [p, { a: 0 }]));
+      // Legacy: bare array of live paths. They are live by construction, so the
+      // counter has to be non-zero: a: 0 reads as never-added, which hid every
+      // bookmark a device still holding the old format had. A low counter keeps
+      // them live while any real removal (d = a timestamp) still outranks them.
+      return Object.fromEntries(parsed.filter((p) => typeof p === "string").map((p) => [p, { a: 1 }]));
     }
     const out: Record<string, BookmarkEntry> = {};
     for (const [k, v] of Object.entries(parsed)) {
       if (typeof k !== "string" || !v) continue;
-      if (typeof v === "number" || typeof v === "boolean") out[k] = { a: 0 };
+      // A truthy scalar from an even older shape also meant "bookmarked"; same
+      // reasoning as the bare array above.
+      if (typeof v === "number" || typeof v === "boolean") out[k] = { a: 1 };
       else if (typeof v === "object" && typeof (v as BookmarkEntry).a === "number") {
         out[k] = { a: (v as BookmarkEntry).a, ...((v as BookmarkEntry).d ? { d: (v as BookmarkEntry).d } : {}) };
       }
