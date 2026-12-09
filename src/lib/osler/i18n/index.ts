@@ -84,7 +84,9 @@ export type StringTable = Record<string, string | string[]>;
 // The admin.* namespace is typed from its own file but NEVER statically
 // imported — a type-only `typeof import(...)` costs nothing at runtime.
 type AdminDict = (typeof import("./en-admin"))["enAdmin"];
-export type StringKey = keyof typeof en | keyof AdminDict;
+// Same trick for every namespace split out of the eager dictionary.
+type WalkthroughDict = (typeof import("./en-walkthrough"))["enWalkthrough"];
+export type StringKey = keyof typeof en | keyof AdminDict | keyof WalkthroughDict;
 
 /* ─────────── On-demand dictionary loading (see ensureUiLang) ─────────── */
 
@@ -188,6 +190,55 @@ export function ensureAdminStrings(lang: UiLang): Promise<void> {
         throw err;
       });
     PENDING_ADMIN.set(lang, pending);
+  }
+  return pending;
+}
+
+/* ────────── On-demand WALKTHROUGH namespace (see ensureWalkthroughStrings) ────────── */
+
+/**
+ * The `walkthrough.*` strings (142 keys per language) are read by one
+ * component, the spotlight tour overlay, and by nothing else. Loading them
+ * there keeps them out of every session's boot graph, the same arrangement the
+ * admin namespace uses. The overlay renders nothing until the merge lands, so
+ * a raw key can never reach the screen.
+ */
+const PENDING_WALKTHROUGH = new Map<"en" | Exclude<UiLang, "en">, Promise<void>>();
+
+export function walkthroughStringsReady(lang: UiLang): boolean {
+  return STRING_TABLES[lang]?.["walkthrough.skip"] !== undefined;
+}
+
+export function ensureWalkthroughStrings(lang: UiLang): Promise<void> {
+  if (walkthroughStringsReady(lang)) return Promise.resolve();
+  let pending = PENDING_WALKTHROUGH.get(lang);
+  if (!pending) {
+    // Chain through ensureUiLang first: for non-English languages the base
+    // dictionary may still be in flight, and the merge must land ON it.
+    pending = ensureUiLang(lang)
+      .catch(() => {})
+      .then(() =>
+        Promise.all([import("./en-walkthrough"), lang === "ar" ? import("./ar-walkthrough") : null]),
+      )
+      .then(([enWalk, arWalk]) => {
+        const table = lang === "en" ? STRING_TABLES.en : STRING_TABLES[lang];
+        if (table) {
+          // English first, then the active language over it, exactly like the
+          // admin merge: an untranslated key falls back to English instead of
+          // rendering its own name.
+          Object.assign(table, enWalk.enWalkthrough as unknown as StringTable);
+          if (arWalk) Object.assign(table, arWalk.arWalkthrough as unknown as StringTable);
+        }
+        notifyStringsLoaded();
+      })
+      // Same single-flight rule as the other loaders: a failed load (offline
+      // first launch, deploy race) must retry on the next mount, not re-await
+      // a rejected promise forever.
+      .catch((err) => {
+        PENDING_WALKTHROUGH.delete(lang);
+        throw err;
+      });
+    PENDING_WALKTHROUGH.set(lang, pending);
   }
   return pending;
 }
