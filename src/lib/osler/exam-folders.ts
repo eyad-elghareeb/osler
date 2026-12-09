@@ -17,8 +17,13 @@ export function folderSubtreeIds(folders: ExamFolderInfo[], rootId: string): str
     byParent.set(f.parentId, list);
   }
   const ids: string[] = [];
+  // A folder graph that points back at itself — two admins moving X under Y and
+  // Y under X, or a merge of both — would recurse here until the stack gives out.
+  const seen = new Set<string>([rootId]);
   const walk = (parentId: string) => {
     for (const child of byParent.get(parentId) ?? []) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
       ids.push(child.id);
       walk(child.id);
     }
@@ -39,10 +44,15 @@ export function folderPath(folders: ExamFolderInfo[], folderId: string | null): 
   if (!folderId) return [];
   const byId = new Map(folders.map((f) => [f.id, f]));
   const chain: ExamFolderInfo[] = [];
+  const seen = new Set<string>();
   let cursor: string | null = folderId;
   while (cursor != null) {
     const node = byId.get(cursor);
     if (!node) return [];
+    // A cyclic graph would spin here forever; stop at the repeat and render the
+    // part of the path that is real.
+    if (seen.has(node.id)) break;
+    seen.add(node.id);
     chain.unshift(node);
     cursor = node.parentId;
   }
