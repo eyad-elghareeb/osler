@@ -38,6 +38,7 @@ import { useI18n } from "./i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { useContentCache } from "@/hooks/use-content-cache";
 import { cn } from "@/lib/utils";
+import { menuNavTarget } from "@/lib/osler/menu-nav";
 import type { StringKey } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import { getArticleViewContext } from "@/lib/osler/article-view-registry";
@@ -104,6 +105,8 @@ export function ContentContextMenu() {
   const resolveRef = React.useRef(0);
   const { precache, swReady } = useContentCache();
   const menuRef = React.useRef<HTMLDivElement | null>(null);
+  /** Focused element before the menu opened, so closing can hand focus back. */
+  const returnFocusRef = React.useRef<HTMLElement | null>(null);
 
   const close = React.useCallback(() => setOpen(false), []);
 
@@ -112,6 +115,10 @@ export function ContentContextMenu() {
     const selectionText = sel && !sel.isCollapsed ? sel.toString().trim() : "";
 
     haptic("selection");
+    returnFocusRef.current =
+      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
     setHasSelection(!!selectionText);
     setContentLink(resolveContentLink(target));
     const uid = (target as HTMLElement | null)?.closest?.("[data-ctx-export]")?.getAttribute("data-ctx-export") ?? null;
@@ -218,6 +225,35 @@ export function ContentContextMenu() {
       document.removeEventListener("touchcancel", onTouchEnd);
     };
   }, [openAt]);
+
+  // Keyboard contract of `role="menu"`: focus enters the menu, the arrow keys
+  // and Home/End walk the items, and closing hands focus back where it was.
+  React.useEffect(() => {
+    if (!open) return;
+    const raf = requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      const back = returnFocusRef.current;
+      returnFocusRef.current = null;
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    };
+  }, [open]);
+
+  const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Tab") {
+      // Tab is not a menu key: let it move on, and take the menu with it.
+      close();
+      return;
+    }
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    const next = menuNavTarget(e.key, current, items.length);
+    if (next === null) return;
+    e.preventDefault();
+    items[next]?.focus({ preventScroll: true });
+  };
 
   // Close on click-away, Escape, scroll, or resize.
   React.useEffect(() => {
@@ -365,6 +401,7 @@ export function ContentContextMenu() {
           style={{ left: pos.x, top: pos.y, transformOrigin: rtl ? "top right" : "top left" }}
           role="menu"
           aria-label={t("contextMenu.label")}
+          onKeyDown={onMenuKeyDown}
           onContextMenu={(e) => e.preventDefault()}
         >
           {visibleItems.map((item) => (
