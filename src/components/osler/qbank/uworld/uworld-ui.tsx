@@ -279,16 +279,29 @@ export function UwMoreMenu({
     // The panel has no size until it paints; place it again once it does.
     const raf = requestAnimationFrame(place);
     const onKey = (e: KeyboardEvent) => {
+      // Tab (either direction) closes the menu rather than leaving it open
+      // behind focus; the default Tab move then continues from the trigger.
+      if (e.key === "Tab") { onClose(); return; }
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
       onClose();
     };
+    // The bar's container query hides the trigger above 860px. A hidden
+    // trigger has no client rects; close instead of leaving the panel mounted.
+    const closeIfTriggerGone = () => {
+      if (anchor && (!anchor.isConnected || anchor.getClientRects().length === 0)) onClose();
+    };
+    const ro = typeof ResizeObserver !== "undefined" && anchor ? new ResizeObserver(closeIfTriggerGone) : null;
+    if (ro && anchor) ro.observe(anchor);
+    window.addEventListener("resize", closeIfTriggerGone);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", onClose, true);
     window.addEventListener("keydown", onKey, true);
     return () => {
       cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener("resize", closeIfTriggerGone);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onClose, true);
       window.removeEventListener("keydown", onKey, true);
@@ -296,10 +309,15 @@ export function UwMoreMenu({
   }, [anchor, onClose]);
 
   // Focus enters the menu and returns to the trigger, like the modal does.
+  // The panel is visibility:hidden until it has been placed, and a hidden
+  // element cannot take focus, so focus waits for the first placement.
+  const focusedRef = React.useRef(false);
   React.useEffect(() => {
+    if (!pos || focusedRef.current) return;
+    focusedRef.current = true;
     boxRef.current?.querySelector<HTMLElement>("[role=menuitemcheckbox]")?.focus({ preventScroll: true });
-    return () => anchor?.focus({ preventScroll: true });
-  }, [anchor]);
+  }, [pos]);
+  React.useEffect(() => () => anchor?.focus({ preventScroll: true }), [anchor]);
 
   return createPortal(
     <div className={dark ? "uw-more-portal dark" : "uw-more-portal"}>
