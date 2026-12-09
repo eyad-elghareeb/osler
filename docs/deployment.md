@@ -123,10 +123,201 @@ Run through this checklist **every** time you deploy, whether it's the first dep
 
 ### Backup & rollback plan
 
-- [ ] **Before** the deploy: D1 database exported (`npx wrangler d1 export osler-cloud --remote --output=backup-YYYY-MM-DD.sql`)
+- [ ] **Before any production migration:** record each D1 current bookmark and UTC timestamp in the release record; take both portable logical backups and prove their manifests/checksums are readable
+- [ ] Run each migration manually in the lowest-traffic window, only after the account and exact database target have been printed and the owner has confirmed that command
+- [ ] After migration, run the health, default-cohort exam catalogue, attempt-save, and attempt-submit smoke checks in [Database backup and recovery](#database-backup-and-recovery)
 - [ ] If self-hosted: `out/` from the previous working build is preserved (e.g. `/opt/osler.prev`)
 - [ ] Previous deploy's git SHA recorded so you can roll back via `git reset --hard <sha>` if needed
 - [ ] Maintenance communication plan ready (status page, Discord/Slack announcement) if this is a high-risk change
+
+### Database backup and recovery
+
+Osler uses two D1 databases: the core database (`DB`) and the exams database
+(`EXAMS_DB`). Back them up and recover them as a pair. Their recovery points are
+recorded independently; neither D1 Time Travel nor a single-database export
+creates an atomic cross-database snapshot. Preserve each database name, UTC
+timestamp, bookmark (where applicable), migration version, and backup artifact
+checksum in the same incident/deploy record.
+
+Use both mechanisms below because they cover different recovery needs:
+
+1. **D1 Time Travel** is the fast in-place point-in-time recovery path. It is
+   available for 7 days on Workers Free and 30 days on Workers Paid. Restore is
+   destructive: it overwrites the selected database in place, cancels in-flight
+   queries, and is not a clone or a cross-database transaction. Capture the
+   current bookmark for each database before a restore, then restore core and
+   exams separately to their recorded recovery points and reconcile them before
+   reopening traffic. Follow Cloudflare's [Time Travel and backups guide](https://developers.cloudflare.com/d1/reference/time-travel/).
+2. **Portable logical backups** are the route for an isolated restore, migration
+   rehearsal, or recovery outside the Time Travel retention window. Rebuild the
+   schema by applying the repository's committed migrations to empty D1
+   databases, export each authoritative table as data-only SQL in one export
+   snapshot per database, load that snapshot, then rebuild derived indexes.
+   The script below discovers and dependency-orders tables, selects each with
+   its own `--table` option in one Wrangler export invocation, and records the
+   selected table names and snapshot checksum in a manifest. In core,
+   `content_fts` is the FTS5 index derived from
+   `content_objects`; after loading the authoritative rows, rebuild it with:
+
+   ```sql
+   DELETE FROM content_fts;
+   INSERT INTO content_fts (rowid, content_id, title, body)
+   SELECT rowid, id, title, '' FROM content_objects;
+   ```
+
+   Keep FTS virtual tables and their shadow tables out of the authoritative
+   data dumps; they are reconstructed from `content_objects`. Apply table data
+   in dependency order where foreign keys require it. Validate and
+   checksum the logical data exports, and retain them separately from the
+   database account. **Never drop production FTS tables to make an export
+   succeed.** Since 12 November 2026, `wrangler d1 export --remote
+   --compatibility sqlite3_cli_only` can include virtual tables such as FTS5,
+   but that output targets the SQLite CLI and cannot be imported into D1. Treat
+   it only as an offline inspection/archive artifact, not as a portable D1
+   recovery copy. See Cloudflare's [D1 export documentation](https://developers.cloudflare.com/workers/wrangler/commands/#d1-export)
+   and [12 November 2026 export announcement](https://developers.cloudflare.com/changelog/product/d1/).
+
+#### Local logical-backup verification
+
+Run the synthetic end-to-end test without Cloudflare access:
+
+```bash
+node scripts/d1-logical-backup.mjs self-test
+```
+
+It creates isolated local D1 namespaces, applies the committed core and exams
+migration chains, inserts synthetic content and an in-progress attempt, writes
+one data-only snapshot per database with each authoritative table selected,
+and records manifests/checksums. It restores into fresh local namespaces
+from migrations plus those exports, rebuilds `content_fts`, and asserts that a
+representative search and the attempt status, answers, and deadline survive.
+It removes its temporary local files at the end. This validates the logical
+backup format and restore procedure locally; it does not validate a Cloudflare
+production restore.
+
+#### Production pre-migration checklist
+
+Use the account's narrowly scoped Cloudflare API token for D1 operations (and
+Worker permissions only when separately required). Do not use a global API key
+or a token with DNS, route, or account-settings permissions. Before every
+remote command, print the account name and exact D1/Worker target, then stop for
+the owner's explicit confirmation. Bookmark capture is read-only and acts on
+remote D1; show its target and obtain the same confirmation before running it.
+
+0. Verify the required Worker encryption secret before planning deployment.
+   Print the account and exact Worker target and get the owner's confirmation,
+   then run this gate. It exits nonzero if the secret is absent or Wrangler
+   cannot verify it; deployment must stop in either case:
+
+   ```bash
+   node scripts/verify-gemini-encryption-secret.mjs
+   ```
+
+1. Record a UTC capture time, then run each read-only command separately:
+
+   ```bash
+   npx wrangler d1 time-travel info osler-cloud --json
+   npx wrangler d1 time-travel info osler-exams --json
+   ```
+
+   Copy the `bookmark` property from each JSON response, the full command
+   output, and its UTC start/end time into the release record below. `wrangler
+   d1 info` reports database metadata, not a Time Travel bookmark. Run the two
+   commands back-to-back before any
+   migration. Record each command's own UTC start time. If a strictly aligned
+   cross-database snapshot is required, briefly pause application writes while
+   capturing both; D1 does not provide a cross-database atomic bookmark.
+   Never use a bookmark from one database for the other.
+2. Take the portable backup of each database. The script asks for the account
+   name and exact database confirmation before every remote Wrangler operation:
+
+   ```bash
+   node scripts/d1-logical-backup.mjs backup --database osler-cloud --migrations cloudflare/worker/migrations --output backups/pre-migration/CORE_TIMESTAMP --remote --account-name "ACCOUNT_NAME"
+   node scripts/d1-logical-backup.mjs backup --database osler-exams --migrations cloudflare/worker/migrations-exams --output backups/pre-migration/EXAMS_TIMESTAMP --remote --account-name "ACCOUNT_NAME"
+   ```
+
+   Replace `ACCOUNT_NAME` with the verified Cloudflare account name and each
+   timestamp label with a unique UTC value such as `20261207T193000Z`.
+   Confirm that each `manifest.json` exists, all listed table files have
+   matching SHA-256 checksums, and the manifest migration hashes match the
+   current committed migration chain. Review its `tableRowCounts` and
+   `observedSchemaSha256`; the backup refuses to continue if core `users` or
+   exams `exams` has zero rows. Keep the artifacts outside the database
+   account. Do not proceed if an export or verification fails.
+3. In the lowest-traffic window, after printing the account and exact target and
+   receiving the owner's confirmation for each command, apply migrations
+   manually in this order. These commands are intentionally not hidden in an
+   automatic deploy step:
+
+   ```bash
+   npx wrangler d1 migrations apply osler-cloud --remote
+   npx wrangler d1 migrations apply osler-exams --remote
+   ```
+
+4. Deploy the Worker separately only after the owner confirms its exact name
+   and the migration outputs are reviewed. This checklist does not automate
+   deployment.
+5. Run post-migration smoke checks and record the outputs:
+   - `GET /v1/health` returns `{"ok":true,...}`.
+   - A student assigned to the default cohort can list and see an assigned
+     exam from `GET /v1/exams`.
+   - Start an exam attempt and save an answer; verify the save response and
+     read-back.
+   - Submit that attempt; verify the submitted status/result and read-back.
+
+##### Release record — complete before migration
+
+| Database | Exact target | UTC captured at | Current bookmark | Info output recorded | Logical backup path | Manifest/checksums verified |
+|---|---|---|---|---|---|---|
+| Core | `osler-cloud` | 2026-12-07 19:43:58.758 UTC | `00002de2-0000004e-0000513a-fb90d605e8b1712416a4f3c1772a67f4` | `wrangler d1 time-travel info osler-cloud --json` |  |  |
+| Exams | `osler-exams` | 2026-12-07 19:44:02.347 UTC | `00001b31-00000000-0000513a-1e0a8a3998b3d32e39a0c3a5ed0803e7` | `wrangler d1 time-travel info osler-exams --json` |  |  |
+
+If either captured-at value is more than 7 days older than the release (30 days on Workers Paid), both bookmarks must be re-read with the two `time-travel info` commands in step 1 and this table updated before migrating.
+
+Record the account name, branch/commit, migration version before and after,
+operator confirmation, lowest-traffic window, migration output, smoke-test
+output, and elapsed times in the same release record.
+
+#### Rollback procedure
+
+Choose only the pre-migration bookmarks recorded in the release record above.
+Print and confirm the Cloudflare account and exact target before each restore.
+Re-read both bookmarks first if either captured-at value is more than 7 days
+older than the restore (30 days on Workers Paid): D1 keeps Time Travel points for
+7 days on Workers Free and 30 on Workers Paid, so an older bookmark is already
+gone and the restore fails or lands somewhere that is not the pre-migration
+state. Time Travel restore acts on the remote database even though the command has no
+`--remote` flag. The recorded value is the `bookmark` field returned by
+`wrangler d1 time-travel info <database> --json`. Restore both databases to their respective bookmarks captured
+back-to-back before the migration; restoring one without the other can leave
+users, exam assignments, deletion intents, and attempts inconsistent.
+
+Captured for this release:
+
+| Database | Captured at (UTC) | Bookmark |
+|---|---|---|
+| `osler-cloud` | 2026-12-07 19:43:58.758 UTC | `00002de2-0000004e-0000513a-fb90d605e8b1712416a4f3c1772a67f4` |
+| `osler-exams` | 2026-12-07 19:44:02.347 UTC | `00001b31-00000000-0000513a-1e0a8a3998b3d32e39a0c3a5ed0803e7` |
+
+If either captured-at value is more than 7 days older than the restore (30 days on Workers Paid), both bookmarks must be re-read with the commands in step 1 and this table updated before restoring.
+
+```bash
+npx wrangler d1 time-travel restore osler-cloud --bookmark="00002de2-0000004e-0000513a-fb90d605e8b1712416a4f3c1772a67f4"
+npx wrangler d1 time-travel restore osler-exams --bookmark="00001b31-00000000-0000513a-1e0a8a3998b3d32e39a0c3a5ed0803e7"
+```
+
+Each restore overwrites that entire database in place and cancels its in-flight
+queries and transactions; all database changes made after the selected
+bookmark are lost for that database. It is destructive, not a clone, and there
+is no atomic two-database restore. Keep writes paused until both commands
+complete, cross-database consistency is checked, and the smoke checks pass.
+Cloudflare does not publish an elapsed-time guarantee for a restore; measure
+and record the actual start/end time for each database during the incident. No
+production restore has been run for this instance, so its recovery duration is
+not yet measured. The restore response's previous bookmark can be used to undo
+that individual restore if the chosen point was wrong. See [Cloudflare Time
+Travel](https://developers.cloudflare.com/d1/reference/time-travel/) for the
+restore semantics.
 
 ---
 
@@ -145,11 +336,29 @@ npm install
 
 # 2. Create the D1 database
 npx wrangler d1 create osler-cloud
-# → Copy the returned database_id into wrangler.toml → [[d1_databases]]
+# → Record the returned ID; fill it into the DB binding in Step 0
 
 # 3. (Optional) Create the R2 bucket for admin content management
 npx wrangler r2 bucket create osler-content
 ```
+
+Step 0 is the first deploy-day action after provisioning: configure both D1
+IDs before running any remote migration or deployment command.
+
+### Step 0: Configure the target environment's D1 IDs
+
+The tracked Worker template intentionally has no account-specific D1 IDs. In
+Cloudflare Dashboard, open **Workers & Pages → D1 SQL Databases**, select the
+core database (default name `osler-cloud`) and copy its UUID into
+`cloudflare/worker/wrangler.toml` in the `[[d1_databases]]` block whose
+`binding` is `DB`, as `database_id = "<core database UUID>"`. Repeat for the
+exams database (default name `osler-exams`) in the block whose `binding` is
+`EXAMS_DB`. For a separate production/staging config, fill both IDs from that
+same environment; never pair a production core DB with another environment's
+exams DB. The local test-only `wrangler.vitest.toml` IDs are fixed local
+namespaces and must not be copied to a remote deployment. Alternatively,
+`npm run cloudflare:init -- --origin https://your-site.example` can provision
+the databases and insert their IDs into the local Worker config.
 
 ### Step 2: Set Worker secrets
 
@@ -175,9 +384,58 @@ npx wrangler secret put TURNSTILE_SECRET_KEY
 ### Step 3: Apply D1 migrations
 
 ```bash
-npm run db:migrate
+npm run db:migrate --prefix cloudflare/worker
 # → Applies the consolidated schema (cloudflare/worker/migrations/0001_schema.sql)
+npm run db:migrate:exams --prefix cloudflare/worker
+# → Applies migrations-exams/ to the separate osler-exams D1
 ```
+
+#### Cohort and refresh-token rollout order
+
+The core and exams databases migrate independently. Before deploying a Worker
+that reads cohort fields or refresh-token idle timestamps, apply migrations to
+both databases while the old Worker is still serving:
+
+Before running remote commands, complete Step 0 for the target environment.
+Wrangler cannot target remote databases until both real IDs are configured.
+Keep the core and exams IDs paired with the same deployment environment.
+
+1. Core: `npm run db:migrate --prefix cloudflare/worker` applies
+   `0019_user_cohort_id.sql`, `0020_refresh_token_idle_expiry.sql`, then
+   `0021_default_cohort_backfill.sql` and `0022_account_deletion_intents.sql`.
+2. Exams: `npm run db:migrate:exams --prefix cloudflare/worker` applies
+   `0003_exam_cohort_id.sql`, then `0004_default_cohort_backfill.sql`.
+3. Only after both explicitly confirmed migration commands succeed, deploy with
+   `npm run deploy:worker` or `npm run deploy --prefix cloudflare/worker`. Both
+   deployment paths check `wrangler secret list` and refuse to deploy if
+   `GEMINI_ENCRYPTION_KEY` is absent. Deployment never applies migrations.
+
+Migration `0022_account_deletion_intents.sql` is core-only and must be applied
+before deploying the Worker that records and reconciles account deletions. It
+preserves the existing audit rows and hash-chain order while removing the
+actor-to-user foreign key, so a self-delete cannot cascade away its own audit
+record. The old Worker ignores the new intent table and continues to use the
+same `admin_audit` columns.
+
+The schema additions, indexes, and cohort backfills are compatible with the
+old Worker: it ignores the added columns, and backfills only update cohort
+metadata. The refresh migration adds `last_used_at`, initializes old rows to
+migration time, and caps existing token expiry at 30 days from that time. The
+old Worker continues to use `expires_at` and can serve traffic during rollout.
+If the new Worker ships before core migration `0020`, refresh attempts can
+fail because its code expects `last_used_at`; before core migration `0019`,
+admin cohort writes can fail because `users.cohort_id` does not exist. If it
+ships before exams migration `0003`, cohort queries may fail until exam schema
+self-healing runs. Do not deploy the new Worker until both migration commands
+have completed successfully.
+
+The cohort backfills update only `users.cohort_id` and `exams.cohort_id`.
+They do not touch `exam_attempts`; an `in_progress` attempt retains its status,
+answers, and deadline. NULL means `default`, not visible-to-all: a legacy exam
+becomes a default-cohort exam, so students already assigned to a named cohort
+stop seeing it until an operator reassigns that exam to their cohort. An old
+Worker can write NULL cohort values during the migration-to-deploy interval;
+the new Worker treats those values as `default`.
 
 Optional but recommended as data grows: shard D1 into up to eight databases — core, a six-shard sync pool (user-partitioned, ~2.5 GB usable), and telemetry — each with its own 500 MB free-tier ceiling —
 `npm run db:shard` (see the worker README's "D1 sharding"). Read/write row
@@ -219,12 +477,23 @@ bucket_name   = "osler-content"
 crons = ["0 * * * *"]   # hourly cleanup of expired sessions/tokens/audit logs
 ```
 
-### Step 5: Deploy the Worker
+### Step 5: Bootstrap and deploy the Worker
 
 ```bash
+cd cloudflare/worker
+npx wrangler deploy
+# First deployment only: creates the Worker so Wrangler can inspect and set secrets.
+npx wrangler secret put JWT_SECRET
+npx wrangler secret put GEMINI_ENCRYPTION_KEY
 npm run deploy
-# → Wrangler uploads the worker; prints https://osler-cloud.<your-subdomain>.workers.dev
+# Later deployments: run npm run deploy; its secret gate checks GEMINI_ENCRYPTION_KEY first.
 ```
+
+The one-time plain `npx wrangler deploy` is required on a fresh instance because
+`wrangler secret list` cannot inspect a Worker that does not exist yet. The bootstrap Worker
+returns HTTP 503 for every request, including health and login, until `GEMINI_ENCRYPTION_KEY`
+is set. The subsequent `npm run deploy` verifies that secret before deploying. Apply database
+migrations separately using the confirmed sequence above before enabling the instance for students.
 
 Verify:
 
@@ -249,10 +518,23 @@ npm install
 npm run build
 # → node scripts/build-sw.js && next build
 # → Output: out/  (Next.js static export)
-npm run deploy:pages
-# → wrangler pages deploy out --project-name osler
-# → prints https://osler-web.<your-subdomain>.pages.dev
+CF_PAGES_PROJECT=osler-mu61 npm run deploy:pages
+# → Wrangler deploys to the project selected by CF_PAGES_PROJECT
 ```
+
+Set the canonical site origin before building so social image URLs match this
+instance. The build uses `site.url` in `public/osler.config.json` first, then
+`NEXT_PUBLIC_SITE_URL`, then Cloudflare Pages' `CF_PAGES_URL`. For local
+development only, it falls back to `http://localhost:3000`. A production build
+fails if none of those production origins is configured; it will not silently
+publish localhost metadata. A fork using the GitHub Actions example below must
+set the `NEXT_PUBLIC_SITE_URL` repository variable to its public site origin.
+
+The Pages project is deployment configuration, not app identity. Set
+`CF_PAGES_PROJECT` to the exact project name for the deployment environment.
+For example, this instance currently uses `osler-mu61`; forks should use their
+own project name. The deploy script fails with a clear message when the
+variable is missing or malformed.
 
 To preview locally:
 
@@ -1121,11 +1403,13 @@ sudo systemctl start osler
 curl -I https://your-domain.com    # verify
 ```
 
-If you also need to roll back the database (rare; only for broken migrations), restore from the pre-deploy D1 backup:
-
-```bash
-npx wrangler d1 execute osler-cloud --remote --file=backup-YYYY-MM-DD.sql
-```
+Database recovery is separate from application rollback. Do not feed a
+`sqlite3_cli_only` dump to `wrangler d1 execute`; it is not importable into D1.
+For point-in-time recovery, use the documented Time Travel procedure above on
+the intended database, understanding that it overwrites that database. For an
+isolated or portable restore, use the logical backup procedure and rebuild
+derived indexes after loading authoritative data. Always restore and validate
+core and exams as a pair before resuming service.
 
 ### Docker / Kubernetes
 
@@ -1176,6 +1460,8 @@ The workflow below is a reference example you can save as `.github/workflows/dep
 | `CF_JWT_SECRET` | Backend Worker HMAC signing secret (`openssl rand -base64 48`) |
 | `CF_WORKER_URL` | Backend Worker URL, e.g. `https://osler-cloud.<sub>.workers.dev` — also baked as `NEXT_PUBLIC_CLOUD_API_URL` |
 | `CF_ALLOWED_ORIGIN` | Frontend origin, e.g. `https://osler-web.<sub>.pages.dev` |
+| `CF_PAGES_PROJECT` (repository variable) | Target Cloudflare Pages project name |
+| `NEXT_PUBLIC_SITE_URL` (repository variable) | Canonical public origin baked into static social metadata |
 
 Reference shape:
 
@@ -1198,11 +1484,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npm run db:migrate
+      # Migrations are a separately confirmed release step; do not run them in this workflow.
+      - run: node ../../scripts/verify-gemini-encryption-secret.mjs
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      - run: npx wrangler deploy --var ALLOWED_ORIGIN:${{ secrets.CF_ALLOWED_ORIGIN }} --var WORKER_URL:${{ secrets.CF_WORKER_URL }}
+      - run: npx wrangler deploy --var "ALLOWED_ORIGIN:${{ secrets.CF_ALLOWED_ORIGIN }}" --var "WORKER_URL:${{ secrets.CF_WORKER_URL }}"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -1219,10 +1506,12 @@ jobs:
       - run: npm run build
         env:
           NEXT_PUBLIC_CLOUD_API_URL: ${{ secrets.CF_WORKER_URL }}
-      - run: npx wrangler pages deploy out --project-name osler
+          NEXT_PUBLIC_SITE_URL: ${{ vars.NEXT_PUBLIC_SITE_URL }}
+      - run: npm run deploy:pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_PAGES_PROJECT: ${{ vars.CF_PAGES_PROJECT }}
 ```
 
 ### Vercel — `.github/workflows/deploy-vercel.yml`

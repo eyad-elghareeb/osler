@@ -110,7 +110,7 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
           {item.dueDate && <DueChip due={item.dueDate} />}
           {item.sourceLectureLabel && (
             <span
-              className="inline-flex max-w-full items-center gap-1 rounded-md bg-muted px-1.5 py-px text-[11px] font-medium text-muted-foreground"
+              className="inline-flex max-w-full items-center gap-1 rounded-md bg-muted px-1.5 py-px text-2xs font-medium text-muted-foreground"
               title={t("studyTracker.editor.fromCurriculum")}
             >
               <GraduationCap className="size-3 shrink-0 text-primary" aria-hidden />
@@ -148,7 +148,7 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
             </li>
           ))}
           {quickRows.length > QUICK_TODO_SHOW && (
-            <li className="text-[11px] text-muted-foreground">
+            <li className="text-2xs text-muted-foreground">
               +{quickRows.length - QUICK_TODO_SHOW}
             </li>
           )}
@@ -166,7 +166,7 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
               <LinkChip key={`${link.kind}-${link.uid ?? link.url ?? ""}-${idx}`} link={link} />
             ))}
           {item.links.length > 3 && (
-            <span className="text-[11px] text-muted-foreground">+{item.links.length - 3}</span>
+            <span className="text-2xs text-muted-foreground">+{item.links.length - 3}</span>
           )}
         </div>
       )}
@@ -179,7 +179,7 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
               style={{ width: `${Math.round((progress.done / progress.total) * 100)}%` }}
             />
           </div>
-          <span className="tabular-nums text-[11px] text-muted-foreground">
+          <span className="tabular-nums text-2xs text-muted-foreground">
             {progress.done}/{progress.total}
           </span>
         </div>
@@ -225,7 +225,7 @@ export function LinkChip({ link, small }: { link: TrackerLink; small?: boolean }
       }}
       onPointerDown={(e) => e.stopPropagation()}
       className={cn(
-        "inline-flex max-w-[190px] items-center gap-1 rounded-md px-1.5 py-px text-[11px] font-medium text-muted-foreground no-underline transition-colors hover:text-foreground",
+        "inline-flex max-w-[190px] items-center gap-1 rounded-md px-1.5 py-px text-2xs font-medium text-muted-foreground no-underline transition-colors hover:text-foreground",
         small && "ms-1",
       )}
       style={{ backgroundColor: "var(--muted)" }}

@@ -786,20 +786,20 @@ export function VideosStudio({
                 </div>
                 {/* Duration badge */}
                 {video.duration != null && (
-                  <div className="absolute bottom-2 end-2 px-1.5 py-0.5 rounded text-[11px] font-medium tabular-nums bg-black/70 text-white">
+                  <div className="absolute bottom-2 end-2 px-1.5 py-0.5 rounded text-2xs font-medium tabular-nums bg-black/70 text-white">
                     {formatDuration(video.duration)}
                   </div>
                 )}
                 {/* Specialty badge */}
                 {video.specialty && (
-                  <div className="absolute top-2 start-2 px-2 py-0.5 rounded-full text-[11px] font-medium bg-black/60 text-white backdrop-blur-sm">
+                  <div className="absolute top-2 start-2 px-2 py-0.5 rounded-full text-2xs font-medium bg-black/60 text-white backdrop-blur-sm">
                     {video.specialty}
                   </div>
                 )}
                 {/* Watched badge — state-only (the card root is already a
                     button, so this must not be interactive). */}
                 {isVideoWatched(watchedIds, video) && (
-                  <div className="absolute top-2 end-2 flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-black/60 text-white backdrop-blur-sm">
+                  <div className="absolute top-2 end-2 flex items-center gap-1 px-2 py-0.5 rounded-full text-2xs font-medium bg-black/60 text-white backdrop-blur-sm">
                     <CheckCircle2 className="size-3" />
                     {t("videos.watched")}
                   </div>
@@ -821,7 +821,7 @@ export function VideosStudio({
                     {video.tags.slice(0, 3).map((tag) => (
                       <span
                         key={tag}
-                        className="inline-flex items-center gap-0.5 text-[11px] font-medium px-1.5 py-0.5 rounded-full bg-muted/60 text-muted-foreground border border-border"
+                        className="inline-flex items-center gap-0.5 text-2xs font-medium px-1.5 py-0.5 rounded-full bg-muted/60 text-muted-foreground border border-border"
                       >
                         <Tag className="size-2" />
                         {tag}
@@ -1888,8 +1888,10 @@ function VideoPlayerView({
               mounting the default player and swapping it a beat later. */}
           <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-black shadow-e3 border border-border shrink-0">
             {!prefsReady ? null : invidiousMode && videoId ? (
+              /* frame-sandbox-exempt: third-party video player (Invidious host), not authored content; needs its own origin to play */
               <iframe
                 src={`https://${INVIDIOUS_HOST}/embed/${videoId}?autoplay=1${invidiousStart != null ? `&start=${invidiousStart}` : ""}${effectiveRate !== DEFAULT_SPEED ? `&speed=${effectiveRate}` : ""}`}
+                title={video.title}
                 className="absolute inset-0 w-full h-full"
                 style={{ border: "none" }}
                 allow="autoplay; encrypted-media; fullscreen"
@@ -1953,11 +1955,11 @@ function VideoPlayerView({
                     <button
                       key={i}
                       onClick={() => handleJumpToSection(ch.time)}
-                      className="px-2.5 py-1 rounded-full text-xs font-medium bg-muted/80 hover:bg-primary/15 hover:text-primary border border-border transition-colors shrink-0 flex items-center gap-1.5"
+                      className="px-2.5 py-1 rounded-full text-xs font-medium bg-muted/80 hover:bg-primary/15 hover:text-primary-bright border border-border transition-colors shrink-0 flex items-center gap-1.5"
                     >
                       <Clock className="size-3 text-muted-foreground" />
                       <span>{ch.title}</span>
-                      <span className="text-[11px] opacity-70 tabular-nums font-mono">
+                      <span className="text-2xs opacity-70 tabular-nums font-mono">
                         ({fmtTime(ch.time)})
                       </span>
                     </button>
@@ -2001,7 +2003,7 @@ function VideoPlayerView({
                     <button
                       key={id}
                       onClick={() => onOpenArticle(id)}
-                      className="px-2.5 py-1 rounded-md bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 transition-colors inline-flex items-center gap-1.5"
+                      className="px-2.5 py-1 rounded-md bg-primary/10 text-primary-bright text-xs font-semibold hover:bg-primary/20 transition-colors inline-flex items-center gap-1.5"
                     >
                       <BookOpen className="size-3.5" />
                       <span>{id.replace(/\.md$/, "").replace(/-/g, " ")}</span>
@@ -2092,7 +2094,7 @@ function VideoPlayerView({
                         <Play className="size-5 text-white fill-white" />
                       </div>
                     ) : v.duration != null ? (
-                      <div className="absolute bottom-1 end-1 px-1 py-0.5 rounded text-[11px] font-mono font-medium bg-black/75 text-white">
+                      <div className="absolute bottom-1 end-1 px-1 py-0.5 rounded text-2xs font-mono font-medium bg-black/75 text-white">
                         {formatDuration(v.duration)}
                       </div>
                     ) : null}
@@ -2104,12 +2106,12 @@ function VideoPlayerView({
                       {v.title}
                     </h4>
                     {v.instructor && (
-                      <p className="text-[11px] text-muted-foreground mt-1 truncate">
+                      <p className="text-2xs text-muted-foreground mt-1 truncate">
                         {v.instructor}
                       </p>
                     )}
                     {v.specialty && (
-                      <span className="inline-block mt-1 text-[11px] font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                      <span className="inline-block mt-1 text-2xs font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
                         {v.specialty}
                       </span>
                     )}
@@ -2186,7 +2188,7 @@ function PlayerAutoplayToggle({
       className={cn(
         "px-2.5 h-8 rounded-md text-xs font-medium flex items-center gap-1.5 transition-colors border",
         autoplay
-          ? "bg-primary/10 text-primary border-primary/30"
+          ? "bg-primary/10 text-primary-bright border-primary/30"
           : "text-muted-foreground hover:text-foreground hover:bg-muted/60 border-border",
         className,
       )}

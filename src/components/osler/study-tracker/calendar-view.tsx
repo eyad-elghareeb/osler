@@ -166,7 +166,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
               <button
                 type="button"
                 onClick={goToday}
-                className="rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-accent hover:text-foreground"
+                className="rounded-full border border-border px-2 py-0.5 text-2xs font-medium text-primary transition-colors hover:bg-accent hover:text-foreground"
               >
                 {t("studyTracker.calendar.today")}
               </button>
@@ -174,7 +174,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
           </div>
           <button type="button" onClick={() => shiftMonth(1)} className="size-8 rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" aria-label={t("studyTracker.calendar.next")}><ChevronRight className="size-4 rtl-flip-x" /></button>
         </div>
-        <div className="grid grid-cols-7 gap-px pb-1 text-center text-[11px] font-medium uppercase text-muted-foreground">
+        <div className="grid grid-cols-7 gap-px pb-1 text-center text-2xs font-medium uppercase text-muted-foreground">
           {dowLabels.map((d, i) => <span key={i}>{d}</span>)}
         </div>
         <div className="grid auto-rows-[minmax(72px,1fr)] grid-cols-7 gap-1 rounded-lg sm:auto-rows-[minmax(84px,1fr)] lg:auto-rows-[minmax(7rem,1fr)]">
@@ -194,7 +194,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
                   iso === today && "border-primary/50",
                 )}
               >
-                <span className={cn("block text-start text-[11px] tabular-nums leading-none", isToday && "font-bold text-primary-bright")}>
+                <span className={cn("block text-start text-2xs tabular-nums leading-none", isToday && "font-bold text-primary-bright")}>
                   {parseDueDate(iso).getDate()}
                 </span>
                 <div className="flex flex-col gap-0.5">
@@ -213,7 +213,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onDayOpen(iso); }}
-                    className="-mt-0.5 w-fit rounded px-1 text-[11px] font-medium text-primary hover:bg-accent"
+                    className="-mt-0.5 w-fit rounded px-1 text-2xs font-medium text-primary hover:bg-accent"
                   >
                     +{dayItems.length - CHIP_CAP} {t("studyTracker.calendar.more")}
                   </button>
@@ -254,7 +254,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
             </button>
           ))}
         </div>
-        <p className="mt-2 text-[11px] leading-snug text-muted-foreground">{t("studyTracker.calendar.hint")}</p>
+        <p className="mt-2 text-2xs leading-snug text-muted-foreground">{t("studyTracker.calendar.hint")}</p>
       </aside>
 
       {/* "+N more" day sheet: full list for a crowded day. */}
@@ -324,7 +324,7 @@ function CalendarChip({
         if (!dragged) onOpen();
       }}
       className={cn(
-        "flex items-center gap-1 truncate rounded px-1 py-0.5 text-start text-[11px] font-medium text-foreground transition-opacity hover:opacity-80",
+        "flex items-center gap-1 truncate rounded px-1 py-0.5 text-start text-2xs font-medium text-foreground transition-opacity hover:opacity-80",
         dragged && "opacity-40",
         done && "line-through opacity-60",
       )}

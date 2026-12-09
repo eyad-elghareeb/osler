@@ -183,7 +183,7 @@ export function SourcePicker({
       {selectedSources.length > 0 && (
         <div className="mt-3 space-y-1.5">
           {!single && (
-            <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            <p className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
               {t("admin.export.sources.bookletOrder", { n: String(selectedSources.length) })}
             </p>
           )}
@@ -199,7 +199,7 @@ export function SourcePicker({
                 )}
               >
                 {!single && (
-                  <span className="w-5 shrink-0 text-center text-[11px] font-medium tabular-nums text-muted-foreground">
+                  <span className="w-5 shrink-0 text-center text-2xs font-medium tabular-nums text-muted-foreground">
                     {index + 1}
                   </span>
                 )}

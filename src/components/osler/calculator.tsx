@@ -537,8 +537,8 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
         </div>
       </div>
       <div className="p-2.5">
-        <div className="bg-muted rounded-lg p-2 mb-2 text-right">
-          <div className="text-[11px] text-muted-foreground h-3 tabular-nums truncate">
+        <div className="bg-muted rounded-lg p-2 mb-2 text-end">
+          <div className="text-2xs text-muted-foreground h-3 tabular-nums truncate">
             {equation || "\u00A0"}
           </div>
           <div className="text-xl font-semibold tabular-nums truncate" dir="ltr">
@@ -549,11 +549,11 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
         {tapeOpen && (
           <div className="mb-2 rounded-lg border border-border overflow-hidden">
             <div className="flex items-center justify-between px-2 py-1 border-b border-border bg-muted/40">
-              <span className="text-[11px] font-semibold text-muted-foreground">{t("calculator.history")}</span>
+              <span className="text-2xs font-semibold text-muted-foreground">{t("calculator.history")}</span>
               {history.length > 0 && (
                 <button
                   onClick={clearHistory}
-                  className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-destructive transition-colors"
+                  className="flex items-center gap-1 text-2xs text-muted-foreground hover:text-destructive transition-colors"
                   aria-label={t("calculator.clearHistory")}
                 >
                   <Trash2 className="size-3" />
@@ -563,7 +563,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
             </div>
             <div className="max-h-28 overflow-y-auto osler-scroll">
               {history.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground text-center py-3 px-2">
+                <p className="text-2xs text-muted-foreground text-center py-3 px-2">
                   {t("calculator.emptyHistory")}
                 </p>
               ) : (
@@ -575,7 +575,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
                     className="w-full text-end px-2 py-1.5 hover:bg-muted/60 transition-colors border-b border-border/50 last:border-0"
                     title={h.expr}
                   >
-                    <div className="text-[11px] text-muted-foreground tabular-nums truncate" dir="ltr">{h.expr}</div>
+                    <div className="text-2xs text-muted-foreground tabular-nums truncate" dir="ltr">{h.expr}</div>
                     <div className="text-xs font-semibold tabular-nums truncate" dir="ltr">= {h.result}</div>
                   </button>
                 ))
@@ -593,9 +593,9 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
               onClick={() => press(b)}
               disabled={b === "MR" && memory == null}
               aria-label={t(b === "Ans" ? "calculator.lastAnswer" : b === "M+" ? "calculator.memoryAdd" : b === "MR" ? "calculator.memoryRecall" : "calculator.memoryClear")}
-              className={`flex-1 h-7 rounded-md text-[11px] font-semibold transition-colors disabled:opacity-40 disabled:cursor-default ${
+              className={`flex-1 h-7 rounded-md text-2xs font-semibold transition-colors disabled:opacity-40 disabled:cursor-default ${
                 b === "Ans"
-                  ? "bg-primary/10 text-primary hover:bg-primary/15"
+                  ? "bg-primary/10 text-primary-bright hover:bg-primary/15"
                   : "bg-muted hover:bg-muted/70 text-foreground"
               }`}
             >
@@ -615,10 +615,10 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
                 data-key={b}
                 onClick={() => press(b)}
                 aria-label={isAngle ? t(angle === "deg" ? "calculator.angleDeg" : "calculator.angleRad") : undefined}
-                className={`h-8 rounded-lg text-[11px] font-semibold tabular-nums transition-colors ${
+                className={`h-8 rounded-lg text-2xs font-semibold tabular-nums transition-colors ${
                   isAngle
                     ? angle === "deg"
-                      ? "bg-primary/10 text-primary"
+                      ? "bg-primary/10 text-primary-bright"
                       : "bg-muted text-muted-foreground hover:text-foreground"
                     : "bg-secondary text-secondary-foreground hover:bg-secondary/80"
                 }`}

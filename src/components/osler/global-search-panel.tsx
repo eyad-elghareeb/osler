@@ -267,7 +267,7 @@ export function GlobalSearchPanel({
               <X className="size-3" />
             </button>
           ) : (
-            <kbd className="text-[11px] px-1.5 py-0.5 rounded border border-border text-muted-foreground shrink-0 hidden sm:inline-block">
+            <kbd className="text-2xs px-1.5 py-0.5 rounded border border-border text-muted-foreground shrink-0 hidden sm:inline-block">
               ESC
             </kbd>
           )}
@@ -301,13 +301,13 @@ export function GlobalSearchPanel({
             {recent.length > 0 && (
               <div>
                 <div className="flex items-center justify-between px-2 mb-2">
-                  <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
+                  <span className="text-2xs uppercase tracking-wider text-muted-foreground font-medium">
                     {t("search.recent")}
                   </span>
                   <button
                     type="button"
                     onClick={clearRecent}
-                    className="text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+                    className="text-2xs text-muted-foreground hover:text-foreground transition-colors"
                   >
                     {t("search.clear")}
                   </button>
@@ -351,7 +351,7 @@ export function GlobalSearchPanel({
               </div>
             )}
             <div>
-              <div className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium px-2 mb-2">
+              <div className="text-2xs uppercase tracking-wider text-muted-foreground font-medium px-2 mb-2">
                 {t("search.browse")}
               </div>
               <div className={cn("grid gap-2", isSheet ? "grid-cols-2" : "grid-cols-2")}>
@@ -397,7 +397,7 @@ export function GlobalSearchPanel({
                     animate={{ opacity: 1, y: 0 }}
                     transition={MOTION_TRANSITION.fast}
                   >
-                    <div className="text-[11px] uppercase tracking-wider text-muted-foreground px-2 py-1.5 flex items-center gap-1.5">
+                    <div className="text-2xs uppercase tracking-wider text-muted-foreground px-2 py-1.5 flex items-center gap-1.5">
                       <Icon className="size-3" />
                       {t(SEARCH_GROUP_LABEL_KEY[group.kind])}
                     </div>
@@ -450,7 +450,7 @@ export function GlobalSearchPanel({
                         );
                       })}
                       {group.hidden > 0 && (
-                        <div className="px-2 py-1 text-[11px] text-muted-foreground">
+                        <div className="px-2 py-1 text-2xs text-muted-foreground">
                           {t("search.moreInGroup", { n: group.hidden })}
                         </div>
                       )}
@@ -466,7 +466,7 @@ export function GlobalSearchPanel({
           reflects total matches across groups, which can exceed the capped
           rows rendered above. */}
       {flat.length > 0 && !isSheet && (
-        <div className="border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground flex items-center gap-3">
+        <div className="border-t border-border px-3 py-1.5 text-2xs text-muted-foreground flex items-center gap-3">
           <span className="flex items-center gap-1">
             <kbd className="px-1 py-0.5 rounded border border-border">↑</kbd>
             <kbd className="px-1 py-0.5 rounded border border-border">↓</kbd>

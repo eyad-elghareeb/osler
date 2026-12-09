@@ -327,7 +327,7 @@ export function AuditLogTable() {
             label: t("admin.audit.col.action"),
             render: (entry) => (
               <span className={cn(
-                "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium font-mono",
+                "inline-flex items-center rounded-full border px-2 py-0.5 text-2xs font-medium font-mono",
                 ACTION_COLORS[entry.action] ?? "bg-muted text-muted-foreground border-border",
               )}>
                 {/* The filter dropdown above already translates these; the

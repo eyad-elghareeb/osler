@@ -104,6 +104,7 @@ import {
   type ContentObject,
 } from "@/components/osler/admin/admin-api";
 import { folderChildren, examsInSubtree, folderExamCounts, folderPath, folderSubtreeIds } from "@/lib/osler/exam-folders";
+import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 
 import { LETTERS, fmtDate, fmtMinutes, downloadCsv } from "./utils";
 
@@ -112,7 +113,7 @@ import { AttemptDetailDialog } from "./attempt-detail";
 
 export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () => void }) {
   const { t, lang } = useI18n();
-  const locale = lang === "ar" ? "ar" : "en";
+  const locale = lang === "ar" ? AR_DATE_LOCALE : "en";
   const [data, setData] = React.useState<AdminExamScores | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [busyAction, setBusyAction] = React.useState<string | null>(null);
@@ -361,7 +362,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium">{row.name}</p>
-                        <p className="text-[11px] text-muted-foreground">{t("admin.exams.rank", { n: String(index + 1) })}</p>
+                        <p className="text-2xs text-muted-foreground">{t("admin.exams.rank", { n: String(index + 1) })}</p>
                       </div>
                       <span className="text-sm font-bold tabular-nums text-success">{Math.round(row.score)}%</span>
                     </div>
@@ -384,7 +385,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
                       render: (a) => (
                         <div className="min-w-0">
                           <div className="truncate text-sm font-medium">{a.displayName || a.username || a.userId}</div>
-                          <div className="text-[11px] text-muted-foreground">@{a.username ?? "—"} · #{a.attemptNumber}</div>
+                          <div className="text-2xs text-muted-foreground">@{a.username ?? "—"} · #{a.attemptNumber}</div>
                         </div>
                       ),
                     },

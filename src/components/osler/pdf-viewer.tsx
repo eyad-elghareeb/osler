@@ -80,6 +80,7 @@ export function PdfViewer({ url, title }: { url: string; title: string }) {
           </a>
         </div>
       </div>
+      {/* frame-sandbox-exempt: the browser's built-in PDF viewer does not render inside a sandboxed frame; url is a PDF, not authored HTML */}
       <iframe
         src={url}
         className="w-full flex-1 border-0 bg-background"

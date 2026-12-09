@@ -143,7 +143,7 @@ export default function AdminSettingsPage() {
             rtl={rtl}
             home={
               <div className="max-w-2xl mx-auto px-4 py-3">
-                <div className="text-[11px] uppercase tracking-wider text-muted-foreground px-1 mb-2">
+                <div className="text-2xs uppercase tracking-wider text-muted-foreground px-1 mb-2">
                   {t("admin.settings.mobileHomeSubtitle")}
                 </div>
                 <div className="rounded-xl border border-border overflow-hidden bg-card">
@@ -163,7 +163,7 @@ export default function AdminSettingsPage() {
                         </span>
                         <span className="flex-1 min-w-0">
                           <span className="block text-sm font-medium truncate">{t(s.labelKey as any)}</span>
-                          <span className="block text-[11px] text-muted-foreground truncate">{t(s.descriptionKey as any)}</span>
+                          <span className="block text-2xs text-muted-foreground truncate">{t(s.descriptionKey as any)}</span>
                         </span>
                         <ChevronRight className={cn("size-4 text-muted-foreground shrink-0", rtl && "rtl-flip-x")} />
                       </button>
@@ -319,7 +319,7 @@ function BehaviorSettingsSection() {
                 ))}
               </SelectContent>
             </Select>
-            <p className="mt-1 text-[11px] text-muted-foreground">{t("admin.settings.behavior.pageSizeHint")}</p>
+            <p className="mt-1 text-2xs text-muted-foreground">{t("admin.settings.behavior.pageSizeHint")}</p>
           </div>
           <div>
             <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -428,7 +428,7 @@ function SettingsCard({
             "size-9 rounded-lg flex items-center justify-center shrink-0",
             tone === "destructive"
               ? "bg-destructive/10 text-destructive"
-              : "bg-primary/10 text-primary",
+              : "bg-primary/10 text-primary-bright",
           )}
         >
           <Icon className="size-4" />

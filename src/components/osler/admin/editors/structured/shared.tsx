@@ -110,10 +110,10 @@ export function Field({
   return (
     <div className="space-y-1">
       <div className="flex items-baseline gap-2">
-        <label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <label className="text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
           {label}
         </label>
-        {hint && <span className="text-[11px] text-muted-foreground/70">{hint}</span>}
+        {hint && <span className="text-2xs text-muted-foreground/70">{hint}</span>}
       </div>
       {children}
     </div>
@@ -122,7 +122,7 @@ export function Field({
 
 export function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="mt-1 mb-1 text-[11px] font-bold uppercase tracking-wider text-primary/70 border-b border-primary/15 pb-1">
+    <div className="mt-1 mb-1 text-2xs font-bold uppercase tracking-wider text-primary/70 border-b border-primary/15 pb-1">
       {children}
     </div>
   );
@@ -434,7 +434,7 @@ export const OptionsPreview = React.memo(function OptionsPreview({ item }: { ite
           <li
             key={i}
             className={cn(
-              "flex items-baseline gap-1.5 text-[11px] leading-tight",
+              "flex items-baseline gap-1.5 text-2xs leading-tight",
               isCorrect ? "font-medium text-success" : "text-muted-foreground",
             )}
           >
@@ -484,7 +484,7 @@ export const ListToolbar = React.memo(function ListToolbar({
             aria-label={t("admin.structured.collapseAll")}
           >
             <ChevronsDown className="size-3 me-0.5" />
-            <span className="text-[11px]">{t("admin.structured.collapse")}</span>
+            <span className="text-2xs">{t("admin.structured.collapse")}</span>
           </Button>
           <Button
             size="xs"
@@ -494,7 +494,7 @@ export const ListToolbar = React.memo(function ListToolbar({
             aria-label={t("admin.structured.expandAll")}
           >
             <ChevronsUp className="size-3 me-0.5" />
-            <span className="text-[11px]">{t("admin.structured.expand")}</span>
+            <span className="text-2xs">{t("admin.structured.expand")}</span>
           </Button>
         </div>
       )}
@@ -508,7 +508,7 @@ export const ListToolbar = React.memo(function ListToolbar({
             title={canPaste ? t("admin.structured.pasteInto") : t("admin.structured.nothingToPasteHint")}
           >
             <ClipboardPaste className="size-3 me-1" />
-            <span className="text-[11px]">{t("admin.structured.paste")}</span>
+            <span className="text-2xs">{t("admin.structured.paste")}</span>
           </Button>
         )}
         {!readOnly && (
@@ -738,8 +738,8 @@ export const ItemRow = React.memo(function ItemRow({
         <Badge
           variant="outline"
           className={cn(
-            "max-w-full truncate font-mono text-[11px] px-1.5 py-0",
-            collapsible && "cursor-pointer hover:bg-primary/10 hover:text-primary active:bg-primary/20",
+            "max-w-full truncate font-mono text-2xs px-1.5 py-0",
+            collapsible && "cursor-pointer hover:bg-primary/10 hover:text-primary-bright active:bg-primary/20",
           )}
           onClick={collapsible ? toggleCollapse : undefined}
           title={title}
@@ -1136,7 +1136,7 @@ export function TagListField({
         {tags.map((tag, i) => (
           <span
             key={`${tag}-${i}`}
-            className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary border border-primary/30 px-2 py-0.5 text-xs"
+            className="inline-flex items-center gap-1 rounded-full bg-primary/10 text-primary-bright border border-primary/30 px-2 py-0.5 text-xs"
           >
             {tag}
             {!readOnly && (
@@ -1241,7 +1241,7 @@ export function ArticleMetaForm({
   const { t } = useI18n();
   return (
     <AnimatedDisclosure icon={Tags} label={t("admin.content.editor.metaTitle")} defaultOpen={defaultOpen}>
-      <p className="text-[11px] text-muted-foreground leading-relaxed">
+      <p className="text-2xs text-muted-foreground leading-relaxed">
         {t("admin.content.editor.metaHint")}
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-3 gap-y-2.5">
@@ -1293,7 +1293,7 @@ export function ArticleMetaForm({
                 className={cn(
                   "px-3 h-8 rounded-lg text-xs font-medium transition-colors border",
                   draft.lang === lg
-                    ? "bg-primary/10 text-primary border-primary/30"
+                    ? "bg-primary/10 text-primary-bright border-primary/30"
                     : "text-muted-foreground border-border hover:text-foreground hover:bg-muted/60",
                   lg === "ar" && "font-[var(--font-cairo)]",
                 )}
@@ -1484,6 +1484,7 @@ export function ImageListField({
                 variant="ghost"
                 className="text-destructive hover:text-destructive hover:bg-destructive/10"
                 onClick={() => commit(arr.filter((_, idx) => idx !== i))}
+                aria-label={t("admin.structured.removeItem")}
               >
                 <Trash2 className="size-3.5" />
               </Button>
@@ -1540,7 +1541,7 @@ export function ImageListField({
                     : <ImagePlus className="size-3 me-1" />}
                   {t("admin.structured.uploadImage")}
                 </Button>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   {t("admin.structured.dropOrPasteHint")}
                 </span>
                 <input
@@ -1564,7 +1565,7 @@ export function ImageListField({
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-primary/10 border-2 border-dashed border-primary/60 rounded pointer-events-none">
             <div className="flex flex-col items-center gap-1 text-primary">
               <ImagePlus className="size-5" />
-              <span className="text-[11px] font-medium">{t("admin.markdown.dropToUpload")}</span>
+              <span className="text-2xs font-medium">{t("admin.markdown.dropToUpload")}</span>
             </div>
           </div>
         )}
@@ -1600,6 +1601,7 @@ export function StringListField({
   placeholder?: string;
   hint?: string;
 }) {
+  const { t } = useI18n();
   return (
     <Field label={label} hint={hint}>
       <div className="space-y-1.5">
@@ -1617,6 +1619,7 @@ export function StringListField({
                 variant="ghost"
                 className="text-destructive hover:text-destructive hover:bg-destructive/10"
                 onClick={() => onChange(items.filter((_, idx) => idx !== i))}
+                aria-label={t("admin.structured.removeItem")}
               >
                 <Trash2 className="size-3.5" />
               </Button>
@@ -1730,7 +1733,7 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
               className="text-muted-foreground"
             >
               <Trash2 className="size-3 me-1" />
-              <span className="text-[11px]">
+              <span className="text-2xs">
                 {clearArmed ? t("admin.structured.clearChaptersConfirm") : t("admin.structured.clearChapters")}
               </span>
             </Button>
@@ -1947,7 +1950,7 @@ export function ExhibitsEditor({
               </SelectContent>
             </Select>
             {!readOnly && (
-              <Button type="button" size="iconSm" variant="ghost" onClick={() => onChange(items.filter((_, idx) => idx !== i))}>
+              <Button type="button" size="iconSm" variant="ghost" onClick={() => onChange(items.filter((_, idx) => idx !== i))} aria-label={t("admin.structured.removeItem")}>
                 <Trash2 className="size-3.5" />
               </Button>
             )}

@@ -203,7 +203,7 @@ export function ReviewPreview({
       {/* Staged group file selector */}
       {group && (
         <div className="shrink-0 border-b border-border p-3">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <div className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
             <FolderOpen className="size-3 shrink-0" />
             <span className="min-w-0 break-all font-mono" title={group.dir || undefined}>{group.dir || t("admin.review.stagedRoot")}</span>
           </div>
@@ -214,9 +214,9 @@ export function ReviewPreview({
                 type="button"
                 onClick={() => onSelectFile?.(group, f.key)}
                 className={cn(
-                  "max-w-full truncate rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors",
+                  "max-w-full truncate rounded border px-1.5 py-0.5 font-mono text-2xs transition-colors",
                   f.key === fileKey
-                    ? "border-primary/30 bg-primary/10 text-primary"
+                    ? "border-primary/30 bg-primary/10 text-primary-bright"
                     : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -299,11 +299,11 @@ export function ReviewPreview({
             />
           </button>
         ) : truncated ? (
-          <div className="py-8 text-center text-[11px] text-muted-foreground">
+          <div className="py-8 text-center text-2xs text-muted-foreground">
             {t("admin.studio.preview.tooLarge")}
           </div>
         ) : body == null ? (
-          <div className="py-8 text-center text-[11px] text-muted-foreground">
+          <div className="py-8 text-center text-2xs text-muted-foreground">
             {t("admin.content.previewUnavailableR2")}
           </div>
         ) : renderable && body ? (
@@ -313,7 +313,7 @@ export function ReviewPreview({
               ? <RenderedContentPreview node={node!} contentType={contentType} parsed={parsed} />
               : null
         ) : (
-          <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-foreground/90">
+          <pre className="whitespace-pre-wrap break-words font-mono text-2xs text-foreground/90">
             {body}
           </pre>
         )}

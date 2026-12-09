@@ -427,3 +427,30 @@ pub fn format_epoch(secs: u64) -> String {
     let y = if m <= 2 { y + 1 } else { y };
     format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", y, m, d, hour, minute)
 }
+
+#[cfg(test)]
+mod rollback_tests {
+    use super::rollback_instance_patch_sync;
+
+    #[test]
+    fn restores_nested_backup_files_into_the_instance() {
+        let root = std::env::temp_dir().join(format!("osler-rollback-{}", uuid_for_test()));
+        let backup_file = root.join(".osler-backup/backup-123/public/osler.config.json");
+        let target_file = root.join("public/osler.config.json");
+        std::fs::create_dir_all(backup_file.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(target_file.parent().unwrap()).unwrap();
+        std::fs::write(&backup_file, "{\"site\":\"backup\"}").unwrap();
+        std::fs::write(&target_file, "{\"site\":\"current\"}").unwrap();
+
+        let result = rollback_instance_patch_sync("backup-123".into(), root.clone()).unwrap();
+
+        assert_eq!(result["success"], true);
+        assert_eq!(result["restoredCount"], 1);
+        assert_eq!(std::fs::read_to_string(target_file).unwrap(), "{\"site\":\"backup\"}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn uuid_for_test() -> String {
+        format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())
+    }
+}

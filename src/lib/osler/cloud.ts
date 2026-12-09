@@ -1,4 +1,10 @@
+import { swapLocalWithCloud } from "./cloud-swap";
 import { getConfig, loadConfig } from "@/lib/osler/config";
+import {
+  fetchTextWithTimeout,
+  RequestTimeoutError,
+  type TimedTextResponse,
+} from "@/lib/osler/fetch-with-timeout";
 import {
   storage,
   tracker,
@@ -23,6 +29,12 @@ export const SESSION_EXPIRED_FLAG = "osler-cloud-session-expired";
 const DIRTY_KINDS_STORAGE_KEY = "osler-dirty-sync-kinds";
 const SYNC_DEBOUNCE_MS = 4_000;
 const MIN_SYNC_INTERVAL_MS = 20_000;
+/** A first sync of a large library on a slow link legitimately takes longer
+ *  than a UI call, so the sync PUTs get their own, longer deadline instead of
+ *  being aborted by the default one. They are still bounded: an unbounded
+ *  request is the failure mode that leaves the loop waiting with nothing to
+ *  retry on. */
+const SYNC_PUSH_TIMEOUT_MS = 180_000;
 // Foreground (visibility) pulls are a backstop for pokes missed while the
 // socket was closed — a tab that flip-flops between apps must not burn a
 // reconcile request per switch. Poke pulls and pushes stay instant.
@@ -72,19 +84,16 @@ export interface CloudSession {
   user: CloudUser;
 }
 
-/** What the sign-in endpoints return: a short-lived session plus the
- *  device's long-lived opaque refresh token (see `issueSessionWithRefresh`
- *  server-side). The refresh token lives in localStorage only and lets the
- *  client silently mint fresh sessions for up to a year without bothering
- *  the user — the "never log in again" behavior. */
+/** What sign-in endpoints return: a short-lived session plus an opaque refresh
+ *  token. The token stays in localStorage and expires after 30 days without
+ *  activity; access bearers are kept only in per-tab sessionStorage. */
 export interface AuthResponse extends CloudSession {
   refreshToken?: string;
   refreshExpiresAt?: number;
 }
 
-/** localStorage-only: the refresh token must survive tab closes and browser
- *  restarts (a sessionStorage copy would defeat the whole "remember me"
- *  purpose). Same-origin JS-readable like the session itself. */
+/** The opaque refresh token survives tab closes and browser restarts; access
+ *  bearers remain per-tab in sessionStorage. */
 const REFRESH_TOKEN_KEY = "osler-cloud-refresh-v1";
 
 export class CloudApiError extends Error {
@@ -115,7 +124,7 @@ async function maybeGzipBody(body: string): Promise<{ body: BodyInit; encoding: 
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}, token?: string, extraHeaders?: Record<string, string>): Promise<T> {
+async function request<T>(path: string, init: RequestInit & { timeoutMs?: number } = {}, token?: string, extraHeaders?: Record<string, string>): Promise<T> {
   const config = await cloudConfig();
   if (!config) throw new CloudApiError(503, "Cloud accounts are unavailable");
   let body = init.body;
@@ -125,22 +134,37 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
     body = gzipped.body;
     encoding = gzipped.encoding;
   }
-  const response = await fetch(`${config.apiUrl.replace(/\/$/, "")}${path}`, {
-    ...init,
-    body,
-    headers: {
-      "content-type": "application/json",
-      ...(encoding ? { "content-encoding": encoding } : {}),
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...extraHeaders,
-      ...init.headers,
-    },
-  });
+  // A hung request must become an error the caller can act on. Without this
+  // deadline a stalled connection leaves the exam autosave, the submit and
+  // every sync pass waiting forever, with no rejection to retry on.
+  let timed: TimedTextResponse;
+  try {
+    timed = await fetchTextWithTimeout(fetch, `${config.apiUrl.replace(/\/$/, "")}${path}`, {
+      ...init,
+      body,
+      headers: {
+        "content-type": "application/json",
+        ...(encoding ? { "content-encoding": encoding } : {}),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...extraHeaders,
+        ...init.headers,
+      },
+    });
+  } catch (error) {
+    if (error instanceof RequestTimeoutError) {
+      // 504: the request went out and nothing came back. Callers already treat
+      // a 5xx as a retryable, session-level failure, and never as a closed
+      // exam attempt (which is 409/410 only).
+      throw new CloudApiError(504, "Cloud request timed out", "timeout");
+    }
+    throw error;
+  }
+  const { ok, status, headers } = timed;
   // Read the body once, as text: a 2xx whose body cannot be parsed is a
   // FAILURE, never an empty result. `response.json().catch(() => ({}))` used to
   // turn an unreadable payload into "{}", so the sync loop merged nothing and
   // still reported "Synced" — the exact shape of the double-compressed-pull bug.
-  const raw = await response.text();
+  const raw = timed.text;
   let bodyJson: (T & { error?: string; code?: string }) | null = null;
   let unreadable = false;
   if (raw) {
@@ -150,17 +174,17 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
       unreadable = true;
     }
   }
-  if (!response.ok) {
+  if (!ok) {
     // Honor the server's Retry-After (sync/content 429s carry one): without
     // it every throttled client retries on its own guess and re-hammers the
     // same window. Seconds per spec, clamped to sane bounds.
     let retryAfterMs: number | undefined;
-    const retryAfterRaw = response.headers.get("retry-after");
+    const retryAfterRaw = headers.get("retry-after");
     if (retryAfterRaw != null) {
       const secs = Number(retryAfterRaw);
       if (Number.isFinite(secs) && secs >= 0) retryAfterMs = Math.min(secs * 1000, 120_000);
     }
-    throw new CloudApiError(response.status, bodyJson?.error || "Cloud request failed", bodyJson?.code, retryAfterMs);
+    throw new CloudApiError(status, bodyJson?.error || "Cloud request failed", bodyJson?.code, retryAfterMs);
   }
   if (unreadable) throw new CloudApiError(502, "Cloud sent a response this device could not read", "unreadableResponse");
   return (bodyJson ?? {}) as T;
@@ -220,55 +244,23 @@ function parseCloudSession(raw: string | null): CloudSession | null {
   }
 }
 
-/**
- * Read the persisted cloud session from either storage tier. `sessionStorage`
- * is the per-tab fast path; `localStorage` is a cross-tab / cross-restart
- * mirror that keeps the account signed in across tabs and browser sessions.
- *
- * When both copies exist they are reconciled to the one with the later
- * `expiresAt` (a rotated token supersedes an older one) and the loser copy is
- * re-synced so the two mirrors never diverge.
- */
+/** Read this tab's access session, migrating a legacy mirror only when it is
+ * the sole credential. A refresh token takes the silent-rotation path below. */
 export function readStoredCloudSession(): CloudSession | null {
   if (typeof window === "undefined") return null;
-  let fromStorage: CloudSession | null = null;
-  let fromLocal: CloudSession | null = null;
-  let localReadable = true;
-  try { fromStorage = parseCloudSession(sessionStorage.getItem(SESSION_STORAGE_KEY)); } catch {}
-  try { fromLocal = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY)); } catch { localReadable = false; }
   let session: CloudSession | null = null;
-  if (fromStorage && fromLocal) {
-    session = fromStorage.expiresAt >= fromLocal.expiresAt ? fromStorage : fromLocal;
-  } else if (localReadable && fromStorage && !fromLocal && !readRefreshToken()) {
-    // Another tab explicitly logged out: BOTH the shared mirror and the
-    // device's refresh token are gone. A merely missing mirror is not enough —
-    // localStorage writes can fail in private mode while sessionStorage works.
-    try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
-    return null;
-  } else {
-    session = fromStorage ?? fromLocal;
+  try { session = parseCloudSession(sessionStorage.getItem(SESSION_STORAGE_KEY)); } catch {}
+  if (!session && !readRefreshToken()) {
+    try {
+      const legacy = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY));
+      if (legacy && legacy.expiresAt > Date.now()) {
+        sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(legacy));
+        session = legacy;
+      }
+    } catch {}
   }
-  if (!session) return null;
-  // Re-sync both mirrors so they agree on the winning session.
-  try { sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session)); } catch {}
-  try { localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session)); } catch {}
+  try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
   return session;
-}
-
-/** Read only the shared cross-tab mirror. When another tab logs in, its
- *  localStorage copy is authoritative — this tab's sessionStorage may hold a
- *  stale (or different-account) session with a later expiry. */
-export function readCloudSessionFromMirror(): CloudSession | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const mirrored = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY));
-    if (!mirrored) return null;
-    // Adopt the mirror into this tab's fast path so subsequent reads agree.
-    try { sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(mirrored)); } catch {}
-    return mirrored;
-  } catch {
-    return null;
-  }
 }
 
 export function readCloudSession(): CloudSession | null {
@@ -282,12 +274,9 @@ export function readCloudSession(): CloudSession | null {
 }
 
 /**
- * Save the cloud session to `sessionStorage` (per-tab fast path) AND mirror
- * it to `localStorage` so the account stays signed in across new tabs and
- * browser restarts. A redacted username hint is also written for the login
- * form pre-fill. The bearer token is HMAC-signed, validated server-side
- * against D1 (revocable), and readable by same-origin JS regardless of which
- * storage tier holds it — localStorage just gives the session a longer life.
+ * Save the access bearer in this tab's `sessionStorage`. The opaque refresh
+ * token remains shared in `localStorage` so another tab or browser restart
+ * can mint a fresh per-tab session.
  *
  * NOTE: There is no longer an httpOnly cookie issued by a Next.js server
  * route — the static export has no server. Route gating is enforced purely
@@ -297,13 +286,20 @@ export function saveCloudSession(session: CloudSession | AuthResponse, opts?: { 
   if (typeof window === "undefined") return;
   const { refreshToken, refreshExpiresAt, ...pure } = session as AuthResponse;
   try { sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(pure)); } catch {}
-  try { localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(pure)); } catch {}
+  try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
   // A fresh refresh token supersedes the stored one (rotation). When the
   // response carries none (plain access-token rotation), the stored token
   // stays untouched — it is still the device's valid re-auth path.
   if (typeof refreshToken === "string" && refreshToken.length >= 32) {
     try {
       localStorage.setItem(REFRESH_TOKEN_KEY, JSON.stringify({ token: refreshToken, expiresAt: refreshExpiresAt ?? 0 }));
+    } catch {}
+  } else if (typeof refreshExpiresAt === "number") {
+    try {
+      const stored = JSON.parse(localStorage.getItem(REFRESH_TOKEN_KEY) ?? "null");
+      if (typeof stored?.token === "string") {
+        localStorage.setItem(REFRESH_TOKEN_KEY, JSON.stringify({ token: stored.token, expiresAt: refreshExpiresAt }));
+      }
     } catch {}
   }
   // Silent saves (background token rotation) must not broadcast "login" to
@@ -754,6 +750,7 @@ export async function pushAllToCloud(session: CloudSession): Promise<void> {
     method: "PUT",
     headers,
     body: JSON.stringify(payload),
+    timeoutMs: SYNC_PUSH_TIMEOUT_MS,
   }, session.token);
 }
 
@@ -771,12 +768,19 @@ export async function pullAllFromCloud(session: CloudSession): Promise<void> {
     {},
     session.token,
   );
-  // Wipe local (session preserved) and merge the snapshot in. Order matters:
-  // storage.mergeCloudSnapshot expects a clean cache to receive records in,
-  // otherwise the per-kind unions would resurrect records the user just
-  // chose to discard.
-  await storage.wipeAllKeepSession();
-  await storage.mergeCloudSnapshot(remote);
+  // Wipe local (session preserved) and merge the snapshot in, as one unit:
+  // if the wipe or merge fails part-way (quota, bad record) the original
+  // local data is restored and a CloudSwapError is thrown for the dialog.
+  await storage.ensureCacheHydrated();
+  // The backup covers everything the wipe removes (all of IndexedDB, active
+  // session included, plus the osler-* localStorage keys), so a failed swap
+  // really does put this device back exactly as it was.
+  await swapLocalWithCloud(remote, {
+    capture: () => storage.snapshotLocal(),
+    wipe: () => storage.wipeAllKeepSession(),
+    merge: (snap) => storage.mergeCloudSnapshot(snap as Parameters<typeof storage.mergeCloudSnapshot>[0]),
+    restore: (backup) => storage.restoreLocal(backup),
+  });
 }
 
 /**
@@ -828,6 +832,7 @@ export async function mergeNow(session: CloudSession): Promise<void> {
     method: "PUT",
     headers,
     body: JSON.stringify(payload),
+    timeoutMs: SYNC_PUSH_TIMEOUT_MS,
   }, session.token);
 }
 
@@ -850,7 +855,8 @@ function pullableKind(kind: SyncKind): boolean {
 }
 
 /** Helper: resolve the cloud API URL the same way admin-api.ts does. */
-function resolvedApiUrl(): string | null {
+// Exported for the Gemini transport: the proxy lives on the same API base.
+export function resolvedApiUrl(): string | null {
   if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_CLOUD_API_URL) {
     return process.env.NEXT_PUBLIC_CLOUD_API_URL.replace(/\/$/, "");
   }
@@ -880,7 +886,10 @@ export async function getCloudAccount(session: CloudSession): Promise<CloudAccou
   return request<CloudAccount>("/v1/auth/me", { method: "GET" }, session.token);
 }
 
-export async function updateCloudAccount(session: CloudSession, input: { displayName: string; email: string | null }): Promise<CloudAccount> {
+export async function updateCloudAccount(session: CloudSession, input: { displayName: string; email: string | null; currentPassword?: string }): Promise<CloudAccount> {
+  // `currentPassword` is only sent when the address changes on an account that
+  // has a password: the Worker answers 401 without it, and an account without
+  // one (Google/OTP sign-in) must not be asked for it at all.
   return request<CloudAccount>("/v1/account", { method: "PATCH", body: JSON.stringify(input) }, session.token);
 }
 
@@ -1299,6 +1308,9 @@ export async function submitSupportTicket(input: {
   message: string;
   context?: Record<string, unknown>;
   accessToken?: string;
+  /** Guest follow-ups: the root thread's token, so the Worker can verify the
+   *  caller may append to the thread named in context.threadId. */
+  threadAccessToken?: string;
 }): Promise<{ accessToken?: string }> {
   const session = readCloudSession();
   return request<{ accessToken?: string }>("/v1/support/tickets", { method: "POST", body: JSON.stringify(input) }, session?.token);
@@ -1689,6 +1701,7 @@ export function startCloudSync(session: CloudSession): () => void {
             const pushedResult = await request<Record<string, { records: Record<string, unknown>; updatedAt: number }> & { quota?: { usedBytes: number; limitBytes: number }; errors?: Record<string, string> }>("/v1/sync", {
               method: "PUT",
               headers,
+              timeoutMs: SYNC_PUSH_TIMEOUT_MS,
               body: JSON.stringify(payload),
             }, currentSession.token);
 

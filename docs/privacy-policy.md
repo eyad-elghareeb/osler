@@ -19,7 +19,7 @@ This policy is written for both students using the study app and administrators 
 Study progress and app state are stored in your browser's **IndexedDB** through the platform's storage layer. This includes:
 
 - Study progress — questions answered, scores, and spaced-repetition schedules
-- Session state and authentication tokens (mirrored in `sessionStorage` / `localStorage` so an active session survives a reload or a new tab)
+- Per-tab access session state in `sessionStorage`; an opaque refresh token in `localStorage` lets a new tab or browser session obtain a fresh access token and expires after 30 days without use
 - App preferences — theme, language, quiz settings, keyboard shortcuts, toggles
 - Notes, study plans, and locally imported content
 - Offline content caches downloaded for use without a network connection
@@ -36,7 +36,7 @@ If you sign in and use cloud mode, we store:
 - **Google account identifier** — only if you choose "Sign in with Google"; we receive a stable identifier and basic profile information from Google
 - **Study progress and preferences** — synced to our servers to enable cross-device access
 - **AI configuration** — your Gemini model choice and, where cloud sync of settings is enabled, your API key (see §2.6)
-- **Audit logs** — records of administrative actions (admin accounts only), including action type, target, and timestamp
+- **Audit logs** — records of administrative actions (admin accounts only), including action type, target, and timestamp. An admin-initiated account deletion leaves its audit record in place for security and accountability.
 
 ### 2.3 Support tickets
 
@@ -114,12 +114,12 @@ We do not share your personal data with third parties except in these limited ca
 ## 6. Data Retention
 
 - **Local data:** remains on your device until you clear it in Settings → Data or clear your browser storage. An offline cache stays until you remove it.
-- **Account data:** retained while your account is active. You may request deletion at any time.
+- **Account data:** retained while your account is active. You may request deletion at any time. Account deletion removes cloud sync data and exam attempts from the instance's separate exams database.
 - **Sync data:** retained while cloud sync is enabled so it can reach your other devices; removing your account removes the synced copy.
 - **Analytics:** retained in aggregate for operational dashboards. Identifiers are short-lived and rotate every 30 minutes; presence heartbeats are stored compactly and aged out automatically.
 - **Turnstile verification results:** retained briefly for abuse prevention.
 - **Support tickets:** retained until you or an administrator delete them. Resolved tickets are soft-deleted rather than expiring automatically.
-- **Audit logs:** retained for 12 months (365 days) for security purposes, then pruned automatically.
+- **Admin audit logs:** retained for 12 months (365 days) for security and accountability, then pruned automatically. Admin deletion records remain after the target account and its exam attempts are removed.
 - **Email delivery logs:** recipients, subjects and outcomes are retained for operational troubleshooting; message bodies and links are not stored.
 
 ## 7. Your Rights
@@ -151,7 +151,7 @@ No system is perfectly secure, and we cannot guarantee absolute security. Please
 
 Osler uses:
 
-- **`sessionStorage` / `localStorage`** — for authentication tokens, session state, and privacy preferences (including your analytics opt-out)
+- **`sessionStorage`** — for the per-tab access session; **`localStorage`** — for the opaque 30-day idle-expiring refresh token and privacy preferences (including your analytics opt-out)
 - **IndexedDB** — for study progress, notes, and app data
 - **No third-party or advertising cookies**
 

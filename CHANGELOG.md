@@ -7,6 +7,165 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Accessibility and UI polish
+
+A batch-by-batch pass over the merged audit's UI/UX, accessibility and RTL
+findings. Each batch is one coherent area and landed with its own verification
+(`tsc --noEmit`, `eslint` on the touched files, the repo audit scripts).
+
+- **Batch 1 — colour and contrast (DS-01, DS-02, DS-05).** The active-chip
+  idiom `bg-primary/10 text-primary` labelled small text with a *fill* token:
+  3.43:1 in the default dark theme and below 4.5:1 in three palettes. Every
+  label on a primary tint now reads `text-primary-bright` (82 class strings
+  across 42 files; icon-only tiles keep `--primary`, where the glyph owes 3:1).
+  `crimson-ed`, `midnight`, `warm-sand` and `sky-blue-light` gained or raised a
+  `primaryBright` so the label token clears 4.5:1 on its own tint in all 16
+  themes, `audit:colors` now *asserts* that pair (672 checks, 0 failures)
+  instead of only reporting it, the active bottom-tab label uses the same
+  token, and the UWorld time-up header paints `var(--destructive)` instead of
+  the literal `#ee5766`.
+- **Batch 2 — answer choices (A11Y-01, A11Y-18).** The core interaction of the
+  question bank was a row of anonymous buttons: no radio semantics, and
+  correctness conveyed only by colour and an icon. The choices are now a
+  `role="radiogroup"` named by the "Select one answer" caption, each option a
+  `role="radio"` with `aria-checked`, each revealing Correct answer / Your
+  answer, incorrect / Not selected in `sr-only` text after submit, with the
+  result announced once through `role="status"`. Up/Down move between choices;
+  Left/Right stay previous/next question. Eliminating an option was mouse- and
+  long-press-only: a new `qbank.strike` binding (default `X`) strikes the
+  focused choice and appears in the shortcuts sheet and Settings → Keyboard.
+- **Batch 3 — accessible names (A11Y-02).** Sixteen icon-only buttons had no
+  accessible name (AI send, camera close/capture/switch, the shortcuts-sheet
+  close, five structured-editor remove buttons, the notes tag remove, two OSCE
+  image thumbnails). All are labelled in English and Arabic, and a new
+  `npm run audit:icon-buttons` gate (wired into `prebuild`) fails on any
+  icon-only button without `aria-label`/`aria-labelledby`/`title`/`sr-only`.
+- **Batch 4 — dialogs (A11Y-03, A11Y-04).** The camera capture overlay was a
+  bare `div`: focus stayed behind it and Tab walked into the page underneath.
+  It is now `role="dialog"` + `aria-modal`, named by its heading, takes focus on
+  open, traps Tab, closes on Escape and restores focus. The admin image
+  lightbox — the only `DialogContent` in the app with no title — gains a
+  `sr-only` `DialogTitle` and named zoom buttons.
+- **Batch 5 — shell navigation (A11Y-17, A11Y-07).** A focus-visible "Skip to
+  main content" link is the shell's first focusable element, and a view change
+  moves focus to `<main>` so a screen reader lands on the new screen instead of
+  staying on the nav button.
+- **Batch 8 — navigation semantics (A11Y-05, A11Y-06).** The mobile tab bar
+  declared `role="tablist"`/`role="tab"`/`aria-selected` on four route changes
+  with no tabpanel, no `aria-controls` and no arrow-key model, so screen readers
+  announced "tab 1 of 4" and invited keys that do nothing; it is a plain `<nav>`
+  with `aria-current="page"` on the active item. The desktop nav items were
+  `<button onClick={navigate}>`: they are `<Link>`s now, with `aria-current`
+  and the click still routed through `navigate()` so the view transition runs,
+  which restores open-in-new-tab, copy-link and hover-to-see-URL.
+- **Batch 7 — forms (A11Y-09, A11Y-10, A11Y-14, A11Y-16).** The
+  change-password fields gain `id`/`htmlFor`, `name` and the `autoComplete`
+  values password managers look for; the reset-all confirmation input gets a
+  real label association and a described-by hint; the AI and OSCE composers are
+  named by `aria-label` instead of a placeholder that vanishes on typing; and
+  the login form keeps one `autoFocus` per view, so registering lands on the
+  email field rather than the username field it used to lose to.
+- **Batch 6 — states (UX-05).** A failed article fetch in the Library collapsed
+  to an empty reader with no message and no retry. It now renders the shared
+  `ContentUnavailableState` with a working retry on both the desktop pane and
+  the mobile subpage.
+
+### Accessibility and UI polish, round 2
+
+The same batched loop run again against the merged tree (the reviewed patches,
+the AUTH-03 work and the PDF-import feature). Same rules: one coherent area per
+batch, verified before the next one, `tsc --noEmit`, `eslint` on the touched
+files and the repo audit scripts.
+
+- **Batch 1 — document language and direction (A11Y-08, RTL-01).** For a static
+  export the shipped HTML says `lang="en"` and carries no direction at all, so
+  the attribute only existed once JavaScript had run. `<html>` now ships
+  `dir="ltr"`, and the boot gate reads `localStorage` for the UI language and
+  sets `lang`, `dir` and the `osler-ar` class before it paints — so a user whose
+  bundle never loads no longer meets Arabic copy laid out left-to-right inside a
+  document that claims to be English.
+- **Batch 2 — touch targets (A11Y-11, A11Y-15).** The Notes folder menu (the
+  only way to rename, move or delete a folder) and the Mermaid block's delete
+  button were `opacity-0` until hover: on a phone they were invisible but still
+  tappable. A new `.osler-hover-reveal` pair shows them at rest under
+  `@media (hover: none)` and gives them a 2.25rem hit area. The image lightbox's
+  three zoom buttons went from 24px with 2px gaps to 36px with 8px gaps, which
+  is what WCAG 2.5.8 asks for when targets sit that close together.
+- **Batch 3 — HTML article direction (RTL-02).** A standalone HTML article goes
+  into `<iframe srcDoc>`, and the iframe element's own `dir`/`lang` do not reach
+  the document inside it, so its direction came from the file. The root element
+  inside `srcDoc` now carries `lang` and `dir`: the document's own attributes win
+  (they describe the body), the article's metadata fills the gaps, and a bare
+  fragment is left untouched. `.html` articles also stopped hardcoding `lang:
+  "en"` and take the content node's language, and the new-article template in the
+  admin editor emits `<html lang="ar" dir="rtl">` when the article is Arabic.
+- **Batch 4 — bidi isolation (RTL-03).** A Latin filename or a number dropped
+  into an Arabic sentence can reorder the punctuation around it. `translate()`
+  gained an `isolate` option that wraps each substituted value in U+2068/U+2069
+  — the character-level form of `<bdi>` — and the on-screen `t()` turns it on.
+  It is deliberately off inside `translate()` itself, because PDF text binds to
+  it directly and the embedded font has no glyph for the isolate characters.
+  Three places that rendered a note attachment's filename as a bare text node
+  now wrap it in `<bdi>`.
+- **Batch 5 — sign-in validation (UX-01).** The form relied on native
+  `required`/`minLength`, so an Arabic-UI user who submitted an empty form got a
+  browser-chrome bubble in the browser's language. It is `noValidate` now and
+  validates in the app: username, email (format-checked), password (with the
+  existing strength rule) and confirm-password each report under their own field
+  with `role="alert"`, `aria-invalid` and `aria-describedby`, and focus moves to
+  the first offending control. The two checks that used to raise a form-level
+  error moved into those messages, so nothing is said twice.
+- **Batch 6 — type floor (DS-03).** 11px was the size for metadata, badges,
+  timestamps and status text — 605 sites, 8.25pt, and smaller still in Arabic,
+  where Cairo's x-height sits below the Latin faces. A new `--text-2xs` token
+  (0.75rem) replaces every one of them, plus the three hand-written `font-size:
+  11px` rules. Sub-11px now survives only in four decorative spots. The token is
+  the single revert point.
+
+### Accessibility and UI polish, round 3
+
+Run against the round-2 output, so the tree stays linear.
+
+- **Batch 1 - Space and a missing title (A11Y-12, A11Y-13).** The folder
+  rename-confirm control answered Enter but not Space, which a native button
+  honours; it answers both now. (It stays a span on purpose: its click target is
+  the row wrapper, and a button inside a button is not valid HTML, so making it a
+  real button means moving the row's handler off the wrapper.) The Invidious
+  embed was the only one of the app's iframes without a `title`; it now carries
+  the video's.
+- **Batch 2 - the answer grid's device floor (UX-08).** Two-column choices were
+  decided by canvas text measurement alone, which can say "two columns fit" on a
+  360px phone where each option gets about 150px: enough for "Norwegian", not for
+  "Left circumflex artery", and the measurement stack is not always the stack
+  that renders. Below 380px the grid is single column whatever the measurement
+  says.
+- **Batch 3 - the clear-progress confirmation (UX-13).** The trigger was
+  replaced in place by a confirm/cancel pair, so focus fell back to `<body>`,
+  Escape did nothing and nothing announced the confirmation. Focus now moves to
+  the confirm button (described by the question), Escape cancels, and focus
+  returns to the trigger on cancel.
+- **Batch 4 - ending an OSCE station (UX-11).** The station action sat below the
+  composer, which is the first thing the on-screen keyboard pushes off a phone.
+  It moved into the station header, which never scrolls and is never covered.
+- **Batch 5 - digits (RTL-04).** Counters, timers and scores were already
+  Western; Arabic dates were not, because `toLocaleDateString("ar")` renders
+  Eastern Arabic digits. Arabic dates now use `ar-EG-u-nu-latn`
+  (`AR_DATE_LOCALE`), so a date reads like the badge next to it and like the PDF
+  exporter. The decision is written down in `docs/numerals.md`, including what to
+  change if it is ever reversed.
+- **Batch 6 - one toast system (DS-04).** `src/components/ui/sonner.tsx` was a
+  second toast stack that nothing imported, next to the Radix toaster 60 files
+  use. The wrapper and the `sonner` dependency are gone. `package-lock.json`
+  changes only by that removal plus one nested `nanoid` entry npm normalised.
+- **Batch 7 - the local profile is not a demo (UX-02, UX-10).** The sign-in note
+  called a real local account "demo mode", which reads as "your data is
+  temporary"; it now says the progress is stored on this device only, and the
+  password placeholder says "local mode". The first flashcard of a session
+  teaches its keys on the hint strip (desktop only - a phone has no Space bar).
+- **Batch 8 - the simulated patient (UX-12).** Nothing outside the roleplay said
+  the patient is a model. The station brief now carries one line: the patient is
+  simulated by AI, the content is training material, not clinical advice.
+
 ### Fixed
 
 - **Safari ≤ 17.x: blank hub content ("content does not show") on every folder-driven surface** — a third, independent WebKit-only failure mode, in the CSS layout rather than the cache or the parser. The app shell sized its content column with a `height: 100%` chain: `.osler-vt-content` (`h-full`) → each studio root (`h-full`) → `NavigationStack` (`h-full`). Older WebKit treats a flex item's *flexed* height as indefinite when resolving a percentage child, so that three-deep chain collapsed to 0 and every `absolute inset-0` layer beneath it — the folder surfaces of Videos, Flashcards, QBank Content, OSCE, Library (mobile) and Settings — rendered at zero height under a live shell. Pure flex sizing is immune, so the chain is now `flex-1 min-h-0` end to end: `.osler-vt-content`, the studio roots, `NavigationStack` (which now carries `flex flex-col` itself), and the QBank tab panes. The mobile Library wrapper had to become a flex column too — `flex-1` only computes a height inside a flex container, so leaving it a plain `h-full` block dropped the stack to `auto` and reproduced the same blank hub the change set out to remove.

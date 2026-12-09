@@ -163,7 +163,7 @@ export function ConvertExamDialog({
               placeholder="exams/cardiology-midterm"
               className="font-mono text-xs"
             />
-            <p className="text-[11px] text-muted-foreground">{t("admin.exams.convertPathHint")}</p>
+            <p className="text-2xs text-muted-foreground">{t("admin.exams.convertPathHint")}</p>
           </div>
           <div className="rounded-lg bg-muted/40 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
             {t("admin.exams.convertNote")}

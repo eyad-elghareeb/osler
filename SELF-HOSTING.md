@@ -43,14 +43,14 @@ The `upstream` remote lets you pull updates from the canonical repo while keepin
 
 Every white-label decision lives in **`public/osler.config.json`** (schema: [`src/lib/osler/config.ts`](src/lib/osler/config.ts); the loader merges your file over defaults, so a partial config always boots):
 
-> **This file is public.** It is served from the web root and read by the browser, so `GET /osler.config.json` returns it to anyone — and every value in it is already visible in the shipped JS bundle. Keep it to branding and toggles. Real secrets (API tokens, `JWT_SECRET`, `GEMINI_ENCRYPTION_KEY`, `AUDIT_HMAC_KEY`, OAuth secrets, Turnstile's secret key) go in the Worker's environment via `wrangler secret put` — see [Step 4](#step-4--set-the-worker-secrets). Embedding this file at build time would only relocate the values, not hide them, and would cost you the edit-and-reload workflow. Details: [`docs/environment.md` §4.0](docs/environment.md#40-it-is-public-by-necessity--do-not-put-secrets-here).
+> **This file is public.** It is served from the web root and read by the browser, so `GET /osler.config.json` returns it to anyone — and every value in it is already visible in the shipped JS bundle. Keep it to branding and toggles. Real secrets (API tokens, `JWT_SECRET`, `GEMINI_ENCRYPTION_KEY`, `AUDIT_HMAC_KEY`, OAuth secrets, Turnstile's secret key) go in the Worker's environment via `wrangler secret put` — see [Step 6](#step-6--set-required-secrets-and-deploy-the-worker). Embedding this file at build time would only relocate the values, not hide them, and would cost you the edit-and-reload workflow. Details: [`docs/environment.md` §4.0](docs/environment.md#40-it-is-public-by-necessity--do-not-put-secrets-here).
 
 | Section | Drives |
 |---|---|
 | `site.{name,shortName,tagline,githubRepo,organisation,supportEmail,url}` | `<title>`, PWA manifest, brand mark, About section, social previews (`site.url` = your final https origin) |
 | `engines.<id>.{enabled,label,singular,color,icon}` | **Plugin system** — toggle each of the 7 engines; per-engine overrides |
 | `themes.{default,custom[]}` | Default theme + custom oklch palettes (all design tokens) |
-| `cloud.{enabled,apiUrl,turnstileSiteKey,syncQbank,syncFlashcards}` | Cloud backend + cross-device sync — `cloud.apiUrl` is your Worker URL (set it in Step 6 below) |
+| `cloud.{enabled,apiUrl,turnstileSiteKey,syncQbank,syncFlashcards}` | Cloud backend + cross-device sync — `cloud.apiUrl` is your Worker URL (set it in Step 7 below) |
 | `defaults.{view,language,quiz,ai,sync}` | Defaults applied on first use |
 | `contentOrder` | Manual folder/pack ordering written by the Content Studio |
 
@@ -93,7 +93,7 @@ npx wrangler login         # opens the browser; authorize your Cloudflare accoun
 
 Choose:
 - **Pages project name** → your frontend URL becomes `https://<name>.pages.dev` (used in step 3 and step 8).
-- The Worker name defaults to `osler-cloud` (`cloudflare/worker/wrangler.toml` → `name`) — rename it here if you deploy multiple instances; your backend URL becomes `https://<worker-name>.<account-subdomain>.workers.dev` (the subdomain is shown after the first deploy in step 5).
+- The Worker name defaults to `osler-cloud` (`cloudflare/worker/wrangler.toml` → `name`) — rename it here if you deploy multiple instances; your backend URL becomes `https://<worker-name>.<account-subdomain>.workers.dev` (the subdomain is shown after the first deploy in Step 4).
 
 ### Step 2 — Create the core database
 
@@ -126,13 +126,48 @@ WORKER_URL      = "https://osler-cloud.<account-subdomain>.workers.dev"
 
 `ALLOWED_ORIGIN` is enforced for CORS — a mismatch means every browser request fails. `WORKER_URL` backs Google OAuth callbacks and transactional email; set it now and correct the subdomain after the first deploy if needed.
 
-### Step 4 — Set the Worker secrets
+### Step 4 — Bootstrap the Worker on a fresh instance
 
 ```bash
-npx wrangler secret put JWT_SECRET        # REQUIRED — openssl rand -base64 32
+npx wrangler deploy     # one-time bootstrap: creates the Worker before the secret gate can inspect it
 ```
 
-Optional secrets (set later, each documented in [`docs/environment.md`](docs/environment.md)): `AUDIT_HMAC_KEY` (tamper-evident audit chain), `TURNSTILE_SECRET_KEY` (bot protection — then set `TURNSTILE_ENABLED = "true"` in `[vars]`), `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (Google Sign-In — the Tauri wizard can configure these for you), `GEMINI_ENCRYPTION_KEY` (encrypts users' stored Gemini keys), `CF_ANALYTICS_TOKEN` (live quota panel; add **D1 → Read** to that token for measured storage numbers).
+The first plain deploy creates the Worker so Wrangler can list and set its secrets. Until
+`GEMINI_ENCRYPTION_KEY` is configured, every request returns HTTP 503, including health and
+login. This is only the first-deploy bootstrap; use the gated command in Step 6 for later deploys.
+
+### Step 5 — Apply the database migrations
+
+```bash
+npm run db:migrate          # core database: accounts, sessions, sync metadata, audit
+npm run db:migrate:exams    # exams database (skip only if you left EXAMS_DB unbound)
+```
+
+A fresh instance has no tables at all, so the Worker cannot serve a single request
+until these run: the first login or admin `UPDATE users` fails on a missing table.
+Run both from `cloudflare/worker/` (where the scripts live), core first, and run
+them again for every later release **before** redeploying the Worker.
+
+**Verify:** `npx wrangler d1 migrations list osler-cloud --remote` lists every
+migration as applied.
+
+### Step 6 — Set required secrets and deploy the Worker
+
+```bash
+npx wrangler secret put JWT_SECRET              # REQUIRED — openssl rand -base64 32
+npx wrangler secret put GEMINI_ENCRYPTION_KEY    # REQUIRED — 32 random bytes, base64url
+npm run deploy                                  # checks GEMINI_ENCRYPTION_KEY exists, then deploys
+```
+
+**Verify:** `curl https://<worker-url>/v1/health` → `{"ok":true,...}`.
+
+Generate `GEMINI_ENCRYPTION_KEY` as 32 random bytes encoded as base64url (for example,
+`node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`) and never
+commit its value. For every later release, run `npm run deploy`; it refuses to deploy if the
+required secret is missing. Apply database migrations separately using the confirmed sequence
+in [`docs/deployment.md`](docs/deployment.md) before enabling the instance for students.
+
+Optional secrets (set later, each documented in [`docs/environment.md`](docs/environment.md)): `AUDIT_HMAC_KEY` (tamper-evident audit chain), `TURNSTILE_SECRET_KEY` (bot protection — then set `TURNSTILE_ENABLED = "true"` in `[vars]`), `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (Google Sign-In — the Tauri wizard can configure these for you), `CF_ANALYTICS_TOKEN` (live quota panel; add **D1 → Read** to that token for measured storage numbers).
 
 **Transaction email (password-reset / verification)** needs one of two providers:
 
@@ -141,16 +176,7 @@ Optional secrets (set later, each documented in [`docs/environment.md`](docs/env
 
 With neither configured, the app works but reset/verification emails are not sent.
 
-### Step 5 — Apply migrations and deploy the Worker
-
-```bash
-npm run db:migrate      # applies migrations/*.sql to the core D1 database
-npm run deploy          # deploys the Worker; prints its URL
-```
-
-**Verify:** `curl https://<worker-url>/v1/health` → `{"ok":true,...}`.
-
-### Step 6 — Point the frontend at the Worker
+### Step 7 — Point the frontend at the Worker
 
 In `public/osler.config.json`:
 
@@ -165,7 +191,7 @@ In `public/osler.config.json`:
 
 `cloud.apiUrl` is the recommended way to set the backend URL (it wins over the `NEXT_PUBLIC_CLOUD_API_URL` env var and can be changed post-build via the Tauri admin without rebuilding).
 
-### Step 7 — Build and deploy the frontend
+### Step 8 — Build and deploy the frontend
 
 ```bash
 npm run generate-manifests     # only needed after adding/removing content packs
@@ -177,7 +203,7 @@ npx wrangler pages deploy out --project-name <name>
 
 **Verify:** open `https://<name>.pages.dev` — the app loads, and Settings → Sync shows the cloud backend as available.
 
-### Step 8 — Create the first admin
+### Step 9 — Create the first admin
 
 Admin is **not** granted at registration. Register through the app (`/login` → create account), then promote yourself:
 
@@ -188,14 +214,14 @@ npx wrangler d1 execute osler-cloud --remote \
 
 **Verify:** reload the app — the admin panel appears in the navigation.
 
-### Step 9 — Verify the whole stack
+### Step 10 — Verify the whole stack
 
 - [ ] `GET /v1/health` returns `ok`
 - [ ] Register + login works (password reset email needs the optional Resend setup)
 - [ ] Answer a quiz question with two devices / browsers signed into the same account — progress syncs (the second device pulls within seconds via the realtime hub)
 - [ ] Admin → Analytics renders; the **Cloudflare Free Tier** panel shows your quotas
 
-### Step 10 — Optional scale-out and integrations
+### Step 11 — Optional scale-out and integrations
 
 - **D1 sharding (~2.5 GB sync pool)** — when sync data grows: `npm run db:shard` creates six sync shard databases + a telemetry database, migrates every user's rows into their shard, and activates the bindings; deploy again, then `npm run db:shard -- --prune`. Details: [`cloudflare/worker/README.md`](cloudflare/worker/README.md) → "D1 sharding". Uses 8 of the 10 free-tier database slots.
 - **Turnstile, Google Sign-In, email, live quota panel** — each is a secret + a config flip; exact steps in [`docs/environment.md`](docs/environment.md) and [`docs/cloudflare-backend.md`](docs/cloudflare-backend.md).

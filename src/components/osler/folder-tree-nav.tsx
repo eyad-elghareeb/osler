@@ -140,7 +140,7 @@ function TreeNodeItem({
         <span className="truncate" title={node.title}>{node.title}</span>
         {renderExtra?.(node)}
         {isBranch && !expanded && node.items.length > 0 && (
-          <span className="ms-auto text-[11px] text-muted-foreground/50 tabular-nums">
+          <span className="ms-auto text-2xs text-muted-foreground/50 tabular-nums">
             {node.items.length}
           </span>
         )}

@@ -26,13 +26,13 @@ import {
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { GEMINI_CLOUD_SYNCED_FLAG } from "@/lib/osler/cloud";
 import { randomId } from "@/lib/osler/random";
-import { Combobox } from "@/components/osler/ui-primitives";
+import { Combobox } from "@/components/osler/combobox";
 import { ThinkingStatus } from "@/components/osler/thinking-status";
 import { StreamingMarkdown } from "@/components/osler/streaming-markdown";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 
 import { GEMINI_MODELS as MODELS, DEFAULT_GEMINI_MODEL } from "@/lib/osler/gemini-models";
-import { geminiApiBase } from "@/lib/osler/gemini-url";
+import { geminiRequest, hasGeminiAccess } from "@/lib/osler/gemini-transport";
 
 const STORAGE_KEYS = {
   apiKey: "osler_gemini_api_key",
@@ -233,7 +233,9 @@ export function AiAssistant({
   const send = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || loading) return;
-    if (!apiKey) {
+    // A signed-in user's key lives on their account and is used server-side, so
+    // "no key in localStorage" no longer means "cannot ask".
+    if (!hasGeminiAccess(apiKey)) {
       setError(t("ai.error.noKey"));
       setShowSettings(true);
       return;
@@ -290,19 +292,17 @@ export function AiAssistant({
         timeoutId = setTimeout(() => controller.abort(), timeoutMs);
       };
 
-      const res = await fetch(
-        `${geminiApiBase()}/models/${model}:streamGenerateContent?alt=sse&key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
-            contents: chatMessages,
-            generationConfig: { temperature: 0.3, maxOutputTokens: 1024 },
-          }),
-          signal: controller.signal,
-        }
-      );
+      const res = await geminiRequest({
+        endpoint: "streamGenerateContent",
+        model,
+        localKey: apiKey,
+        signal: controller.signal,
+        body: {
+          systemInstruction: { parts: [{ text: buildSystemPrompt() }] },
+          contents: chatMessages,
+          generationConfig: { temperature: 0.3, maxOutputTokens: 1024 },
+        },
+      });
 
       if (!res.ok) {
         clearTimeout(timeoutId);
@@ -402,7 +402,7 @@ export function AiAssistant({
         </div>
         <div className="flex-1 min-w-0">
           <h3 className="text-sm font-semibold leading-tight truncate">{t("ai.title")}</h3>
-          <p className="text-[11px] text-muted-foreground leading-tight truncate">
+          <p className="text-2xs text-muted-foreground leading-tight truncate">
             {questionContext
               ? t("ai.subtitle.context", { engine: questionContext.engine })
               : t("ai.subtitle.general")}
@@ -412,7 +412,7 @@ export function AiAssistant({
           <button
             onClick={() => setShowSettings(!showSettings)}
             className={`size-7 rounded-lg flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95 ${
-              showSettings ? "bg-primary/15 text-primary" : "hover:bg-muted active:bg-muted/80 text-muted-foreground"
+              showSettings ? "bg-primary/15 text-primary-bright" : "hover:bg-muted active:bg-muted/80 text-muted-foreground"
             }`}
             title={t("ai.settings")}
             aria-label={t("ai.settings")}
@@ -459,7 +459,7 @@ export function AiAssistant({
                     className="flex-1 h-8 rounded-lg border border-border bg-card px-3 text-xs outline-none focus:border-primary"
                   />
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-2xs text-muted-foreground">
                   {t("ai.apiKeyHint")}{" "}
                   <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" className="text-primary underline">
                     AI Studio
@@ -585,6 +585,7 @@ export function AiAssistant({
                 send(input);
               }
             }}
+            aria-label={t("ai.inputLabel")}
             placeholder={t("ai.inputPlaceholder")}
             rows={1}
             enterKeyHint="send"
@@ -596,18 +597,19 @@ export function AiAssistant({
             disabled={!input.trim() || loading}
             size="icon"
             className="size-10 shrink-0"
+            aria-label={t("ai.send")}
           >
             <Send className="size-4" />
           </Button>
         </div>
         <div className="flex items-center justify-between mt-1.5">
-          <p className="text-[11px] text-muted-foreground hidden sm:block">
+          <p className="text-2xs text-muted-foreground hidden sm:block">
             {t("ai.enterHint")}
           </p>
           <button
             type="button"
             onClick={clear}
-            className="text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+            className="text-2xs text-muted-foreground hover:text-foreground transition-colors"
           >
             {t("ai.clearChat")}
           </button>
@@ -678,7 +680,7 @@ function EmptyState({ onSuggestion }: { onSuggestion: (s: string) => void }) {
             key={s}
             type="button"
             onClick={() => onSuggestion(s)}
-            className="text-left text-xs px-3 py-2.5 rounded-md border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors"
+            className="text-start text-xs px-3 py-2.5 rounded-md border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors"
           >
             {s}
           </button>
@@ -717,7 +719,7 @@ const ChatBubble = React.memo(function ChatBubble({ msg, isStreaming }: { msg: M
       {/* Speaker label — mirrors the OSCE conversation bubbles */}
       <div
         className={cn(
-          "text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1",
+          "text-2xs font-semibold uppercase tracking-wider flex items-center gap-1",
           isUser ? "text-muted-foreground" : "text-primary/70"
         )}
       >

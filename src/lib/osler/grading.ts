@@ -5,7 +5,7 @@
 
 import type { WrittenEvaluation } from "./storage";
 import { rubricText } from "./qbank-pool";
-import { geminiApiBase } from "./gemini-url";
+import { geminiRequest, hasGeminiAccess } from "./gemini-transport";
 
 // Resolve at CALL time: config may load after this module is evaluated.
 export const WRITTEN_PASSING_PERCENT = 50;
@@ -169,7 +169,7 @@ export interface GradeOptions {
 
 export async function gradeWithAI(options: GradeOptions): Promise<WrittenEvaluation> {
   const apiKey = getApiKey();
-  if (!apiKey) throw new Error("No Gemini API key saved.");
+  if (!hasGeminiAccess(apiKey)) throw new Error("No Gemini API key saved.");
   const model = getSelectedModel();
 
   const userPrompt = buildUserPrompt(
@@ -242,15 +242,13 @@ async function callGemini(
     : controller.signal;
 
   try {
-    const response = await fetch(
-      `${geminiApiBase()}/models/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify(body),
-        signal: combinedSignal,
-      },
-    );
+    const response = await geminiRequest({
+      endpoint: "generateContent",
+      model,
+      localKey: apiKey,
+      body,
+      signal: combinedSignal,
+    });
 
     const text = await response.text();
     let payload: Record<string, unknown> | null = null;
@@ -333,7 +331,7 @@ export interface TranscribeOptions {
 
 export async function transcribePhoto(options: TranscribeOptions): Promise<string> {
   const apiKey = getApiKey();
-  if (!apiKey) throw new Error("No Gemini API key saved.");
+  if (!hasGeminiAccess(apiKey)) throw new Error("No Gemini API key saved.");
   const model = getSelectedModel();
 
   const attempts = [model, DEFAULT_GEMINI_MODEL];
@@ -361,15 +359,13 @@ export async function transcribePhoto(options: TranscribeOptions): Promise<strin
         : controller.signal;
 
       try {
-        const response = await fetch(
-          `${geminiApiBase()}/models/${encodeURIComponent(m)}:generateContent`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-            body: JSON.stringify(body),
-            signal: combinedSignal,
-          },
-        );
+        const response = await geminiRequest({
+          endpoint: "generateContent",
+          model: m,
+          localKey: apiKey,
+          body,
+          signal: combinedSignal,
+        });
         const text = await response.text();
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         let payload: Record<string, unknown> | null = null;

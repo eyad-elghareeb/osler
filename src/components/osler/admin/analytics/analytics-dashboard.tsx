@@ -269,7 +269,7 @@ export function AnalyticsDashboard() {
   const cfStatus = data.cfLimits?.status ?? "healthy";
   const cfBadge = data.cfLimits ? (
     <Badge variant="outline" className={cn(
-      "text-[11px] font-medium border gap-1",
+      "text-2xs font-medium border gap-1",
       cfStatus === "healthy" && "bg-success-soft text-success border-success/30",
       cfStatus === "warning" && "bg-warning-soft text-warning border-warning/30",
       (cfStatus === "critical" || cfStatus === "exceeded") && "bg-destructive-soft text-destructive border-destructive/30",

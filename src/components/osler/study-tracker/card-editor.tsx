@@ -109,7 +109,7 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
               aria-label={t("studyTracker.editor.title")}
             />
             {item.sourceLectureLabel && (
-              <p className="inline-flex w-fit items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+              <p className="inline-flex w-fit items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-2xs font-medium text-muted-foreground">
                 <GraduationCap className="size-3.5 shrink-0 text-primary" aria-hidden />
                 <span className="truncate">{t("studyTracker.editor.fromCurriculum")}: {item.sourceLectureLabel}</span>
               </p>

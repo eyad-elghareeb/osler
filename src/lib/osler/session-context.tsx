@@ -15,7 +15,7 @@ import {
   pushAllToCloud,
   readCloudSession,
   readStoredCloudSession,
-  readCloudSessionFromMirror,
+  readRefreshToken,
   restoreCloudSession,
   SESSION_EXPIRED_FLAG,
   sessionNeedsRefresh,
@@ -234,13 +234,13 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
             return;
           }
 
-          // 2. Expired/expiring persisted session — silent re-authentication:
-          //    short-lived rotation first, then the year-long refresh token.
+          // 2. Expired/expiring session, or a new tab with only its refresh
+          //    token — silently mint a fresh per-tab access session.
           //    Only a genuinely dead credential (revoked everywhere, password
           //    change, year-old abandoned token) falls through to /login — we
           //    never show a "logged in" shell without a usable token.
           const stored = readStoredCloudSession();
-          if (!cancelled && stored) {
+          if (!cancelled && (stored || readRefreshToken())) {
             // A wedged radio / captive portal can leave a rotation fetch
             // hanging forever. Bound boot restoration; a timeout is transient,
             // not an expired credential, so don't flag SESSION_EXPIRED_FLAG.
@@ -685,22 +685,17 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
           }
         });
       } else if (kind === "login" && name) {
-        // Another tab logged in — adopt its session into this tab too. The
-        // shared localStorage mirror holds the winning token; this tab's
-        // sessionStorage copy may be an older account or a guest, so read the
-        // mirror explicitly rather than trusting the stale per-tab copy.
-        const adopted = readCloudSessionFromMirror();
-        if (adopted && adopted.expiresAt > Date.now()) {
-          // readCloudSessionFromMirror already replaced this tab's stale
-          // sessionStorage copy with the mirror's winning session. Do NOT call
-          // clearCloudSession here — that would wipe the shared localStorage
-          // mirror AND the persistent refresh token for every tab.
-          setCloudSession(adopted);
-          setUsername(adopted.user.displayName);
-        } else {
-          persistLocalUsername(null);
-          setUsername(name);
-        }
+        // Another tab logged in. Its refresh token is shared, while its access
+        // bearer stays in its own sessionStorage; mint a fresh bearer here.
+        void restoreCloudSession(null).then((adopted) => {
+          if (adopted && adopted.expiresAt > Date.now()) {
+            setCloudSession(adopted);
+            setUsername(adopted.user.displayName);
+          } else {
+            persistLocalUsername(null);
+            setUsername(name);
+          }
+        });
       }
     });
     return unsub;

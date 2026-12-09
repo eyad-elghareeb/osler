@@ -144,7 +144,7 @@ function directionFor(from: OslerView, to: OslerView): ViewTransitionDirection {
 
 import { useOslerSession } from "@/lib/osler/session-context";
 import { useNotifications } from "@/hooks/use-notifications";
-import { useCurrentView, useOslerRouter } from "@/lib/osler/navigation";
+import { routeFor, useCurrentView, useOslerRouter } from "@/lib/osler/navigation";
 import { linkToRoute } from "@/lib/osler/deep-link";
 import { startContentVersionSync } from "@/lib/osler/content-version";
 import { AutoResumeSessionDialog, warmLazySurfaces, withChunkBoundary } from "./lazy-tools";
@@ -382,6 +382,17 @@ export function AppShell({ children }: AppShellProps) {
     el.classList.add("osler-view-enter");
   }, [view]);
 
+  // A client-rendered route change moves nothing and says nothing: focus stays
+  // on the nav button and the screen reader is silent. Move focus to the new
+  // screen's main region (not the first paint, which is not a navigation).
+  const mainRef = React.useRef<HTMLElement>(null);
+  const announcedViewRef = React.useRef(view);
+  React.useEffect(() => {
+    if (announcedViewRef.current === view) return;
+    announcedViewRef.current = view;
+    mainRef.current?.focus({ preventScroll: true });
+  }, [view]);
+
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") setSearchOpen(false);
@@ -481,6 +492,12 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <div className="osler-shell-height h-screen supports-[height:100dvh]:h-[100dvh] flex flex-col bg-background overflow-hidden">
+      {/* Keyboard users otherwise tab through the whole header (search,
+          notifications, install, theme, avatar, nav) on every screen before
+          reaching content. */}
+      <a href="#main" className="osler-skip-link">
+        {t("a11y.skipToContent")}
+      </a>
       {/* Top bar — desktop only on mobile. The mobile layout uses the
           scroll-away top bar (logo + search + user menu) plus the 4-tab
           bottom bar, so this header is hidden to reclaim screen space.
@@ -511,7 +528,7 @@ export function AppShell({ children }: AppShellProps) {
             (split below), reserving the caption-controls column exactly
             once. On the header it would stack with the row's padding and
             push the tools a whole cluster-width from the buttons. */}
-        <div className="osler-titlebar-safe-x h-full w-full pl-3 sm:pl-4 pr-3 sm:pr-4 flex items-center gap-2 sm:gap-3">
+        <div className="osler-titlebar-safe-x h-full w-full ps-3 sm:ps-4 pe-3 sm:pe-4 flex items-center gap-2 sm:gap-3">
           {/* Left section: logo + desktop nav */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
@@ -524,7 +541,7 @@ export function AppShell({ children }: AppShellProps) {
               <OslerMark variant="line" className="size-6 text-primary shrink-0" />
               <div className="hidden lg:block leading-tight text-start">
                 <div className="text-sm font-semibold">{t("app.name")}</div>
-                <div className="text-[11px] text-muted-foreground">
+                <div className="text-2xs text-muted-foreground">
                   {t("app.tagline")}
                 </div>
               </div>
@@ -533,6 +550,7 @@ export function AppShell({ children }: AppShellProps) {
             <nav className="flex items-center gap-1">
               <NavButton
                 active={isDashboard}
+                href={routeFor("dashboard")}
                 onClick={() => handleViewChange("dashboard")}
                 onPrefetch={() => prefetch("dashboard")}
                 icon={LayoutDashboard}
@@ -541,6 +559,7 @@ export function AppShell({ children }: AppShellProps) {
               />
               <NavButton
                 active={isQbank}
+                href={routeFor("qbank")}
                 onClick={() => handleViewChange("qbank")}
                 onPrefetch={() => prefetch("qbank")}
                 icon={ListChecks}
@@ -549,6 +568,7 @@ export function AppShell({ children }: AppShellProps) {
               />
               <NavButton
                 active={isLearnActive}
+                href={routeFor("learn")}
                 onClick={() => handleViewChange("learn")}
                 onPrefetch={() => prefetch("learn")}
                 icon={GraduationCap}
@@ -567,7 +587,7 @@ export function AppShell({ children }: AppShellProps) {
                   <span className="flex-1 text-start truncate min-w-0">
                     {searchPlaceholder}
                   </span>
-                  <kbd className="hidden xl:inline-flex items-center gap-0.5 text-[11px] px-1.5 py-0.5 rounded border border-border bg-background/60 font-mono shrink-0">
+                  <kbd className="hidden xl:inline-flex items-center gap-0.5 text-2xs px-1.5 py-0.5 rounded border border-border bg-background/60 font-mono shrink-0">
                     Ctrl+K
                   </kbd>
                 </button>
@@ -668,7 +688,12 @@ export function AppShell({ children }: AppShellProps) {
           md+ the desktop header owns the inset itself — a second pad here
           left a dead notch-sized strip under the header on every view on
           inset tablets (iPad PWA). */}
-      <main className="flex-1 min-h-0 relative overflow-hidden flex flex-col pt-[var(--osler-top-inset,0px)] md:pt-0">
+      <main
+        id="main"
+        tabIndex={-1}
+        ref={mainRef}
+        className="flex-1 min-h-0 relative overflow-hidden flex flex-col pt-[var(--osler-top-inset,0px)] md:pt-0 outline-none"
+      >
         {/* Mobile scroll-away top bar — a slim bar with the centered site name
             + search icon that hides when the user scrolls down and reappears
             on scroll up. Instagram-style collapse. Desktop uses the full top
@@ -757,6 +782,7 @@ function ShortcutSequenceHint() {
 
 function NavButton({
   active,
+  href,
   onClick,
   onPrefetch,
   icon: Icon,
@@ -764,6 +790,7 @@ function NavButton({
   layoutId,
 }: {
   active: boolean;
+  href: string;
   onClick: () => void;
   onPrefetch?: () => void;
   icon: React.ComponentType<{ className?: string }>;
@@ -771,8 +798,17 @@ function NavButton({
   layoutId: string;
 }) {
   return (
-    <button
-      onClick={onClick}
+    // A real link, not a button: middle-click, copy-link and hover-to-see-URL
+    // work, and the current page is announced. The click is intercepted so the
+    // view still changes through navigate() and its view transition.
+    <Link
+      href={href}
+      aria-current={active ? "page" : undefined}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button === 1) return;
+        e.preventDefault();
+        onClick();
+      }}
       onPointerEnter={onPrefetch}
       onTouchStart={onPrefetch}
       onFocus={onPrefetch}
@@ -792,7 +828,7 @@ function NavButton({
           transition={MOTION_SPRING.push}
         />
       )}
-    </button>
+    </Link>
   );
 }
 
@@ -835,7 +871,7 @@ function UserMenu({
           {unread > 0 && (
             <span
               aria-hidden="true"
-              className="absolute top-0 end-0 min-w-5 h-5 px-1 rounded-full bg-destructive text-destructive-foreground text-[11px] font-semibold tabular-nums flex items-center justify-center"
+              className="absolute top-0 end-0 min-w-5 h-5 px-1 rounded-full bg-destructive text-destructive-foreground text-2xs font-semibold tabular-nums flex items-center justify-center"
             >
               {unread > 99 ? "99+" : unread}
             </span>
@@ -860,7 +896,7 @@ function UserMenu({
           <Bell className="size-4 me-2" />
           <span className="flex-1">{t("nav.notifications")}</span>
           {unread > 0 && (
-            <span className="min-w-5 h-5 px-1 rounded-full bg-destructive text-destructive-foreground text-[11px] font-semibold tabular-nums flex items-center justify-center">
+            <span className="min-w-5 h-5 px-1 rounded-full bg-destructive text-destructive-foreground text-2xs font-semibold tabular-nums flex items-center justify-center">
               {unread > 99 ? "99+" : unread}
             </span>
           )}
@@ -979,7 +1015,7 @@ function MobileScrollAwayBar({
           <OslerMark variant="line" className="size-6 text-primary shrink-0" />
           <div className="hidden sm:block leading-tight text-start min-w-0">
             <div className="text-sm font-semibold truncate">{t("app.name")}</div>
-            <div className="text-[11px] text-muted-foreground truncate">
+            <div className="text-2xs text-muted-foreground truncate">
               {t("app.tagline")}
             </div>
           </div>

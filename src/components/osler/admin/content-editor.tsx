@@ -2251,7 +2251,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 {adopting ? <Loader2 className="me-1.5 size-3.5 animate-spin" /> : <PackagePlus className="me-1.5 size-3.5" />}
                 {t("admin.content.editor.promote")}
               </Button>
-              <p className="text-[11px] text-muted-foreground mt-1.5 leading-relaxed">
+              <p className="text-2xs text-muted-foreground mt-1.5 leading-relaxed">
                 {t("admin.content.editor.promoteHint")}
               </p>
             </div>
@@ -2535,7 +2535,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                     <li key={question.qid} className="flex items-start gap-2 text-xs text-muted-foreground">
                       <span className="mt-1.5 size-1 shrink-0 rounded-full bg-warning" />
                       <span className="min-w-0 flex-1 truncate" dir="auto" title={question.stem}>{question.stem}</span>
-                      <span className="shrink-0 font-mono text-[11px]">{question.qid}</span>
+                      <span className="shrink-0 font-mono text-2xs">{question.qid}</span>
                     </li>
                   ))}
                 </ul>

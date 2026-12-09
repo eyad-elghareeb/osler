@@ -6,7 +6,14 @@ import { resilientImport } from "@/lib/osler/dynamic-import";
 import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import { BookOpen, X, Clock, ChevronRight, Bookmark, BookmarkCheck } from "lucide-react";
-import { loadArticleContent, listAllArticles, articleDirOf, type Article, type ArticleMeta } from "@/lib/osler/articles";
+import {
+  loadArticleContent,
+  listAllArticles,
+  articleDirOf,
+  withHtmlDocumentDirection,
+  type Article,
+  type ArticleMeta,
+} from "@/lib/osler/articles";
 import { cn } from "@/lib/utils";
 import { useArticleHighlighter } from "@/hooks/use-article-highlighter";
 // Split with the library reader (see library.tsx) — shares the same chunk.
@@ -39,6 +46,7 @@ import { HighlighterToolbar } from "./highlighter-toolbar";
 import { usePlatform } from "@/hooks/use-platform";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
+import { AUTHORED_FRAME_SANDBOX } from "@/lib/osler/frame-sandbox";
 
 
 interface FloatingArticleModalProps {
@@ -328,7 +336,7 @@ export function FloatingArticleModal({
                   className={cn(
                     "size-8 rounded-lg flex items-center justify-center transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95",
                     activeId && bookmarks.has(activeId)
-                      ? "text-primary bg-primary/10 hover:bg-primary/15"
+                      ? "text-primary-bright bg-primary/10 hover:bg-primary/15"
                       : "text-muted-foreground hover:bg-muted active:bg-muted/80"
                   )}
                   title={activeId && bookmarks.has(activeId) ? t("article.bookmarkRemove") : t("article.bookmarkAdd")}
@@ -360,7 +368,7 @@ export function FloatingArticleModal({
                     animate={{ width: 280, opacity: 1 }}
                     exit={{ width: 0, opacity: 0 }}
                     transition={MOTION_TRANSITION.quick}
-                    className="border-r border-border bg-sidebar overflow-hidden flex flex-col"
+                    className="border-e border-border bg-sidebar overflow-hidden flex flex-col"
                   >
                     <div className="flex-1 overflow-y-auto osler-scroll p-2 space-y-0.5">
                       {allArticles.map((a) => (
@@ -369,14 +377,14 @@ export function FloatingArticleModal({
                           onClick={() => handleOpen(a.file)}
                           className={`w-full text-left px-2 py-2 rounded-md text-xs transition-colors flex items-start gap-2 ${
                             a.file === activeId
-                              ? "bg-primary/10 text-primary font-medium"
+                              ? "bg-primary/10 text-primary-bright font-medium"
                               : "hover:bg-muted/60 text-foreground"
                           }`}
                         >
                           <BookOpen className="size-3.5 text-muted-foreground shrink-0 mt-0.5" />
                           <div className="flex-1 min-w-0">
                             <div className="truncate">{a.title}</div>
-                            <div className="text-[11px] text-muted-foreground">
+                            <div className="text-2xs text-muted-foreground">
                               {a.specialty} · {a.readTimeMin} min
                             </div>
                           </div>
@@ -412,8 +420,8 @@ export function FloatingArticleModal({
                     </div>
                   ) : article.contentType === "html" ? (
                     <iframe
-                      srcDoc={article.content}
-                      sandbox="allow-scripts allow-same-origin allow-modals allow-popups"
+                      srcDoc={withHtmlDocumentDirection(article.content, article.lang)}
+                      sandbox={AUTHORED_FRAME_SANDBOX}
                       className="w-full h-full border-0 bg-background"
                       title={article.title}
                     />

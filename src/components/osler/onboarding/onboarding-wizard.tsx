@@ -141,7 +141,7 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
               role="group"
               aria-label={t("onboarding.progress", { current: index + 1, total })}
             >
-              <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+              <span className="text-2xs text-muted-foreground tabular-nums shrink-0">
                 {t("onboarding.progress", { current: index + 1, total })}
               </span>
               <div className="flex-1 flex items-center gap-1.5 justify-end">

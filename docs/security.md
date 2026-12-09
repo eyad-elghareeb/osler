@@ -33,7 +33,7 @@ Osler is a medical education platform. The assets we protect:
 | --- | --- | --- |
 | Student progress (QBank answers, flashcard schedules) | Low–medium | IndexedDB (local) + D1 (cloud sync, optional) |
 | Account credentials (password hash, OAuth tokens) | High | D1 (never plaintext) |
-| Session tokens | High | D1 (hash) + sessionStorage mirrored to localStorage (browser) — no cookies |
+| Session tokens | High | D1 (hash) + per-tab sessionStorage; an opaque refresh token is stored in localStorage |
 | Content (quizzes, articles) | Low | Public folder (static) + R2 (admin-managed) |
 | Admin audit log | Medium | D1 (`admin_audit` table) |
 | Email addresses | Medium | D1 (`users.email`) |
@@ -55,11 +55,15 @@ Osler is a medical education platform. The assets we protect:
 - **Physical device compromise** — if an attacker has the user's unlocked device, they have the session token. Mitigation: biometric unlock (WebAuthn) is supported but optional.
 - **Server-side compromise** — if an attacker gains Worker secret access (e.g., `JWT_SECRET`), all sessions are forgeable. Mitigation: rotate `JWT_SECRET` immediately on suspicion; this revokes all sessions.
 - **D1 leak** — password hashes are safe (PBKDF2 310k iterations would take decades to crack one hash), but email addresses and progress data would be exposed. Mitigation: encrypt sensitive D1 columns at the application layer if your jurisdiction requires it (not built-in).
-- **Malicious content_admin** — a `content_admin` can submit arbitrary JSON to R2. If the frontend renders it as HTML (it doesn't — only React-rendered Markdown), XSS could result. Mitigation: all content rendering uses React's default escaping; `dangerouslySetInnerHTML` is never used.
+- **Malicious content_admin**: a `content_admin` can submit arbitrary JSON to R2, and the app does render authored bodies as HTML, so a render path that skips sanitizing would turn a hostile pack into stored XSS for every student. Mitigation: all authored HTML goes through one of two sanitizing paths. Full markdown (`src/lib/osler/markdown-render.ts`) runs remark, then `rehype-raw`, then `rehype-sanitize` with the default schema, and only its output reaches `dangerouslySetInnerHTML`. The fast first-paint renderer (`src/lib/osler/richtext.ts`) escapes `<`, `>` and the quote characters first and only then re-inserts its own `<img>` and `<a>` markup, with attribute-escaped, scheme-checked URLs. KaTeX runs after sanitization on the code leaves it produced and is never called with `trust: true`. `dangerouslySetInnerHTML` is used in roughly two dozen components, so the control is the pipeline, not the absence of the API: a new surface that injects authored HTML without one of those two paths is the thing to catch in review.
 
 ---
 
 ## 2. Authentication & sessions
+
+### Desktop GitHub OAuth
+
+The Tauri admin app uses the authorization-code flow with PKCE (`S256`) and a public client ID. The release workflow and `build.rs` do not accept or inject a GitHub client secret. GitHub's OAuth token endpoint still requires a client secret for OAuth Apps, so an operator may enter it at runtime in the admin app; it is stored in the user's OS config directory and is not protected from that user's local account. Any previously distributed build containing a client secret must be treated as exposed. The project owner must rotate that credential in GitHub manually; this change does not perform rotation.
 
 ### Session token format
 
@@ -81,13 +85,12 @@ A session token is `<base64url(payload)>.<base64url(hmac-sha256(payload, JWT_SEC
 
 ### Session storage (client)
 
-Sessions are stored in `sessionStorage` **mirrored to `localStorage`** (never cookies). The `sessionStorage` copy is the per-tab fast path; the `localStorage` mirror keeps the account signed in across new tabs and browser restarts. Rationale:
+Access session bearers are stored in per-tab `sessionStorage` and are not mirrored to `localStorage`. A separate opaque refresh token is stored in `localStorage` so a new tab or browser restart can obtain a fresh per-tab access session. It expires after 30 days without use; a successful session refresh extends that idle window. Rationale:
 
 - ✅ Not sent automatically with every request (no CSRF risk from cookies).
-- ✅ Isolated per-tab sessions can still be shared via the localStorage mirror (`readStoredCloudSession()` reconciles both copies to the one with the later `expiresAt`).
-- ✅ Survives tab close + browser restart — the account no longer silently degrades to a local-only session on a new tab.
-- ✅ Revocable server-side: a rotated/revoked token dies immediately even though a copy persists locally.
-- ⚠️ localStorage persists after the browser closes, so a signed-in shared computer holds the token until sign-out. This is an accepted trade-off: the same-origin JS can read `sessionStorage` just as easily, and the app already stores the Gemini API key in `localStorage`. Sign out on shared machines.
+- ✅ Access bearers remain isolated per tab; sibling tabs obtain their own access session through the shared refresh token.
+- ✅ The refresh token survives tab close + browser restart, with a 30-day idle expiry and server-side revocation.
+- ⚠️ Same-origin JavaScript can read the refresh token in localStorage. Sign out on shared machines; moving it to an httpOnly cookie remains future work.
 
 Token lifetime is sliding — see [`POST /v1/auth/refresh`](#session-lifecycle) below.
 
@@ -95,7 +98,7 @@ Token lifetime is sliding — see [`POST /v1/auth/refresh`](#session-lifecycle) 
 
 Osler is a **static export** (`output: "export"`) — there is no server runtime, so there is no Next.js middleware and no `osler-session` cookie. Route gating is enforced client-side by `RouteGuard` (`src/components/osler/route-guard.tsx`):
 
-- It uses the session state from `OslerSessionProvider` (bearer token in `sessionStorage` + `localStorage`) to decide whether a route is protected.
+- It uses the current tab's bearer token from `OslerSessionProvider` (`sessionStorage`) to decide whether a route is protected.
 - Unauthenticated requests on protected routes are redirected to `/login?next=<path>`; the `next` param is validated with `isSafeLocalPath()` to prevent open redirect.
 - A user navigating directly to a protected URL may briefly see the page chrome render before the redirect fires, but **no actual content is exposed** — every Worker API call requires the bearer `Authorization` header, so unauthenticated requests get 401 from the Worker.
 - Cross-tab logins/logouts sync via `BroadcastChannel` so a logout on one tab clears the UI on all tabs.
@@ -329,9 +332,11 @@ The 310,000-iteration PBKDF2 takes ~50–100ms per hash on a Worker. This is int
 | User profile (username, email, display name) | — | ✅ | — |
 | Password hash + salt | — | ✅ | — |
 | OAuth identity links | — | ✅ | — |
-| Session tokens | sessionStorage + localStorage mirror (no cookie) | ✅ (hash only) | — |
+| Access session | Per-tab sessionStorage (no cookie) | ✅ (hash only) | — |
+| Refresh token | localStorage (30-day idle expiry) | ✅ (hash only) | — |
 | Content objects (quiz/article/flashcard JSON) | ✅ (cached) | — | ✅ (admin-managed) |
 | Admin audit log | — | ✅ | — |
+| Exam attempts | — | ✅ (dedicated exams database) | — |
 
 ### Data export
 
@@ -349,7 +354,7 @@ This is the GDPR "right to data portability" — users can take their data with 
 
 ### Data deletion
 
-Users can self-delete via `DELETE /v1/account` (requires `confirm: "DELETE"` and password verification). Admins can delete via `DELETE /v1/admin/users/:id`. Both delete all user data including sessions, progress, OAuth links, password reset tokens, and (for self-delete) content objects. Admin-driven deletes **reassign** content objects to the acting admin so published content stays live.
+Users can self-delete via `DELETE /v1/account` (requires `confirm: "DELETE"` and password verification). Admins can delete a user's data via `DELETE /v1/admin/users/:id`; this action is recorded in `admin_audit`. Both paths delete the user's exam attempts from the dedicated exams database, along with sessions, progress, OAuth links, password reset tokens, and (for self-delete) content objects. Admin-driven deletes **reassign** content objects to the acting admin so published content stays live. The admin audit record is retained for the normal 365-day audit period after the target account is removed.
 
 ### Data retention
 
@@ -473,7 +478,7 @@ These are conscious trade-offs or items on the roadmap:
 - **No per-content ACLs**: All `content_admin` users see all published content. For per-content ACLs, you'd need to extend the schema with a `content_acl` table.
 - **In-memory rate limiting**: Best-effort, not durable across isolate restarts. Front with Cloudflare Rate Limiting Rules for hard guarantees.
 - **No field-level encryption**: D1 columns are stored in plaintext (except password hashes). For sensitive data (e.g., student PII beyond email), encrypt at the application layer.
-- **No nonce-based CSP**: The frontend doesn't ship a CSP. Adding one requires configuring Next.js's nonce generation per request.
+- **CSP is static, not nonce-based**: the Cloudflare Pages deployment does ship a Content-Security-Policy, as a static header in [`public/_headers`](../public/_headers), so this is not an unprotected surface. It cannot carry a per-request nonce because the frontend is a static export with no runtime to generate one, and `script-src` therefore allows `'self' 'unsafe-inline' 'unsafe-eval'` alongside the Turnstile and YouTube hosts. Tightening that means serving pages from something that can mint a nonce per request. The self-hosted Caddyfile does not send a CSP at all, so an operator running the frontend behind Caddy should mirror the `public/_headers` policy in their own server config.
 - **Audit log is not tamper-evident**: A malicious DB admin could edit rows. Stream to an external append-only store if you need tamper evidence.
 
 If any of these limitations are deal-breakers for your deployment, open an issue to discuss — most are within reach of a focused PR.

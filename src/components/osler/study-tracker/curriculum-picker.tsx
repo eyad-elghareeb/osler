@@ -149,7 +149,7 @@ export function CurriculumPicker({ boardId, open, onOpenChange }: CurriculumPick
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">{root.name}</span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-2xs text-muted-foreground">
                       {t("studyTracker.curriculum.lectureCount", { count })}
                     </span>
                   </span>
@@ -240,7 +240,7 @@ function PickerRows(props: {
                 >
                   {open ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground rtl-flip-x" />}
                   <span className="truncate text-[13px] font-medium">{node.name}</span>
-                  <span className="ms-1 shrink-0 tabular-nums text-[11px] text-muted-foreground">{count}</span>
+                  <span className="ms-1 shrink-0 tabular-nums text-2xs text-muted-foreground">{count}</span>
                 </button>
                 <Button
                   variant="ghost"
@@ -278,7 +278,7 @@ function LectureRow(props: { node: Extract<CurriculumNode, { type: "lecture" }>;
           {(props.node.date || links.length > 0) && (
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
               {props.node.date && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
                   <CalendarDays className="size-3" aria-hidden />
                   <span className="tabular-nums">
                     {parseDueDate(props.node.date).toLocaleDateString(uiLocale(), { month: "short", day: "numeric" })}
@@ -288,12 +288,12 @@ function LectureRow(props: { node: Extract<CurriculumNode, { type: "lecture" }>;
               {links.slice(0, 3).map((link, idx) => (
                 <LinkChip key={`${props.node.id}-${link.kind}-${idx}`} link={link} />
               ))}
-              {links.length > 3 && <span className="text-[11px] text-muted-foreground">+{links.length - 3}</span>}
+              {links.length > 3 && <span className="text-2xs text-muted-foreground">+{links.length - 3}</span>}
             </div>
           )}
         </div>
         {props.imported ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-2xs font-medium text-success">
             <Check className="size-3" strokeWidth={3} />
             {t("studyTracker.curriculum.imported")}
           </span>

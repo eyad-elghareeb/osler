@@ -159,12 +159,12 @@ export function OsceStreamBubble({
       transition={MOTION_TRANSITION.quick}
       className="flex flex-col gap-1 max-w-[80%] md:max-w-[640px] self-start"
     >
-      <div className="text-[11px] font-semibold uppercase tracking-wider text-primary/70 flex items-center gap-1">
+      <div className="text-2xs font-semibold uppercase tracking-wider text-primary/70 flex items-center gap-1">
         <Stethoscope className="size-2.5" />
         {label}
       </div>
       <div
-        className="px-3.5 py-2.5 rounded-2xl rounded-tl-sm bg-card border border-border text-sm leading-relaxed shadow-e1"
+        className="px-3.5 py-2.5 rounded-2xl rounded-ss-sm bg-card border border-border text-sm leading-relaxed shadow-e1"
       >
         <AiMarkdown text={shown} writing={shown.length < text.length} />
       </div>

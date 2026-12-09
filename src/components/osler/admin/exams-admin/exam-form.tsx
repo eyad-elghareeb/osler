@@ -181,8 +181,8 @@ export function ExamFormFields({
               )}
             </SelectContent>
           </Select>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">{t("admin.exams.fieldPackHint")}</p>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">{t("admin.exams.packHint")}</p>
+          <p className="text-2xs leading-relaxed text-muted-foreground">{t("admin.exams.fieldPackHint")}</p>
+          <p className="text-2xs leading-relaxed text-muted-foreground">{t("admin.exams.packHint")}</p>
         </div>
       )}
 
@@ -293,7 +293,7 @@ export function ExamFormFields({
             onChange={(e) => setForm((d) => ({ ...d, releaseAt: e.target.value }))}
             className="text-xs"
           />
-          <p className="text-[11px] leading-relaxed text-muted-foreground">{t("admin.exams.fieldReleaseAtHint")}</p>
+          <p className="text-2xs leading-relaxed text-muted-foreground">{t("admin.exams.fieldReleaseAtHint")}</p>
         </div>
       )}
 
@@ -302,7 +302,7 @@ export function ExamFormFields({
           <Mail className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
           <div>
             <div className="text-xs font-medium">{t("admin.exams.fieldNotifyEmail")}</div>
-            <div className="text-[11px] text-muted-foreground">{t("admin.exams.fieldNotifyEmailHint")}</div>
+            <div className="text-2xs text-muted-foreground">{t("admin.exams.fieldNotifyEmailHint")}</div>
           </div>
         </div>
         <Switch checked={form.notifyEmail} onCheckedChange={(v) => setForm((d) => ({ ...d, notifyEmail: v }))} />
@@ -328,7 +328,7 @@ export function ExamFormFields({
       <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2.5">
         <div>
           <div className="text-xs font-medium">{t("admin.exams.fieldShuffle")}</div>
-          <div className="text-[11px] text-muted-foreground">{t("admin.exams.fieldShuffleHint")}</div>
+          <div className="text-2xs text-muted-foreground">{t("admin.exams.fieldShuffleHint")}</div>
         </div>
         <Switch checked={form.shuffleQuestions} onCheckedChange={(v) => setForm((d) => ({ ...d, shuffleQuestions: v }))} />
       </div>
@@ -336,7 +336,7 @@ export function ExamFormFields({
       <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2.5">
         <div>
           <div className="text-xs font-medium">{t("admin.exams.fieldShuffleChoices")}</div>
-          <div className="text-[11px] text-muted-foreground">{t("admin.exams.fieldShuffleChoicesHint")}</div>
+          <div className="text-2xs text-muted-foreground">{t("admin.exams.fieldShuffleChoicesHint")}</div>
         </div>
         <Switch checked={form.shuffleChoices} onCheckedChange={(v) => setForm((d) => ({ ...d, shuffleChoices: v }))} />
       </div>
@@ -451,7 +451,7 @@ export function CreateExamDialog({
         </DialogHeader>
         <ExamFormFields form={form} setForm={patch} showContentPicker examPacks={packs} loadingPacks={loadingPacks} folders={folders} />
         {selected && (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             {t("admin.exams.packIsDraft", { status: t(`admin.exams.packStatus.${selected.status ?? "draft"}` as StringKey) })}
           </p>
         )}

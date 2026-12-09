@@ -27,6 +27,7 @@ export function UwIco({ n, s = 26 }: { n: string; s?: number }) {
     contrast: <><circle cx="16" cy="16" r="12" fill="#fff" /><path d="M16 4a12 12 0 000 24z" fill="#000" stroke="none" /></>,
     gear: <><circle cx="16" cy="16" r="4" /><path d="M16 3v4M16 25v4M3 16h4M25 16h4M7 7l3 3M22 22l3 3M7 25l3-3M22 10l3-3" /></>,
     menu: <path d="M5 8h22M5 16h22M5 24h22" strokeWidth="3" />,
+    more: <><circle cx="8" cy="16" r="2.5" fill="#fff" /><circle cx="16" cy="16" r="2.5" fill="#fff" /><circle cx="24" cy="16" r="2.5" fill="#fff" /></>,
     book: <><rect x="8" y="4" width="16" height="24" rx="1" /><path d="M12 10h8M12 15h8M12 20h5" /></>,
     bolt: <path d="M18 3L8 18h7l-2 11 11-16h-8z" fill="#fff" />,
     chat: <path d="M4 6h24v16H15l-7 6v-6H4z" />,
@@ -225,6 +226,121 @@ export function UwModal({
           <div className="mo-b">{children}</div>
           <div className="mo-f">{actions}</div>
         </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+/**
+ * The bar's overflow menu, for bars too narrow to hold the two tools that open
+ * their own window (see the `uwbar` container query in uworld.css).
+ *
+ * Portalled to the body because the bar is a scroll container and would clip a
+ * child panel, and placed by measurement rather than CSS so it can flip in RTL
+ * and stay on screen near an edge. A transparent backdrop catches a touch
+ * outside the menu; Escape and any scroll close it too, since the trigger moves
+ * with the bar.
+ */
+export function UwMoreMenu({
+  anchor,
+  dark,
+  items,
+  onClose,
+}: {
+  anchor: HTMLElement | null;
+  dark: boolean;
+  items: Array<{ key: string; label: string; icon: string; on: boolean; onSelect: () => void }>;
+  onClose: () => void;
+}) {
+  const boxRef = React.useRef<HTMLDivElement>(null);
+  const [pos, setPos] = React.useState<{ top: number; left: number } | null>(null);
+
+  React.useEffect(() => {
+    const place = () => {
+      const el = anchor;
+      const box = boxRef.current;
+      if (!el || !box) return;
+      const rect = el.getBoundingClientRect();
+      const width = box.offsetWidth;
+      const height = box.offsetHeight;
+      const rtl = getComputedStyle(el).direction === "rtl";
+      const left = Math.min(
+        Math.max(8, rtl ? rect.left : rect.right - width),
+        Math.max(8, window.innerWidth - width - 8),
+      );
+      const below = rect.bottom + 4;
+      const top = height && below + height > window.innerHeight - 8
+        ? Math.max(8, rect.top - height - 4)
+        : below;
+      setPos({ top, left });
+    };
+    place();
+    // The panel has no size until it paints; place it again once it does.
+    const raf = requestAnimationFrame(place);
+    const onKey = (e: KeyboardEvent) => {
+      // Tab (either direction) closes the menu rather than leaving it open
+      // behind focus; the default Tab move then continues from the trigger.
+      if (e.key === "Tab") { onClose(); return; }
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    };
+    // The bar's container query hides the trigger above 860px. A hidden
+    // trigger has no client rects; close instead of leaving the panel mounted.
+    const closeIfTriggerGone = () => {
+      if (anchor && (!anchor.isConnected || anchor.getClientRects().length === 0)) onClose();
+    };
+    const ro = typeof ResizeObserver !== "undefined" && anchor ? new ResizeObserver(closeIfTriggerGone) : null;
+    if (ro && anchor) ro.observe(anchor);
+    window.addEventListener("resize", closeIfTriggerGone);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", onClose, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener("resize", closeIfTriggerGone);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", onClose, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [anchor, onClose]);
+
+  // Focus enters the menu and returns to the trigger, like the modal does.
+  // The panel is visibility:hidden until it has been placed, and a hidden
+  // element cannot take focus, so focus waits for the first placement.
+  const focusedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!pos || focusedRef.current) return;
+    focusedRef.current = true;
+    boxRef.current?.querySelector<HTMLElement>("[role=menuitemcheckbox]")?.focus({ preventScroll: true });
+  }, [pos]);
+  React.useEffect(() => () => anchor?.focus({ preventScroll: true }), [anchor]);
+
+  return createPortal(
+    <div className={dark ? "uw-more-portal dark" : "uw-more-portal"}>
+      <div className="uw-more-bd" aria-hidden="true" onPointerDown={onClose} />
+      <div
+        ref={boxRef}
+        className="uw-more"
+        role="menu"
+        style={pos ? { top: pos.top, left: pos.left } : { visibility: "hidden" }}
+      >
+        {items.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={item.on}
+            className={item.on ? "uw-more-item on" : "uw-more-item"}
+            onClick={item.onSelect}
+          >
+            <UwIco n={item.icon} s={20} />
+            <span>{item.label}</span>
+          </button>
+        ))}
       </div>
     </div>,
     document.body,

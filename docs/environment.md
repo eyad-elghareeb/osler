@@ -125,6 +125,20 @@ Common pitfalls:
 | **Example** | `WORKER_URL = "https://osler-cloud.example.workers.dev"` |
 | **Where to set** | `[vars]` block in `wrangler.toml`. |
 
+#### 2.1.4 `GEMINI_ENCRYPTION_KEY`
+
+| | |
+| --- | --- |
+| **Required** | **Yes** outside loopback local development |
+| **Default** | _(none — deployed Worker returns HTTP 503 for every request without it, including `/v1/health` and login)_ |
+| **Description** | 32 random bytes encoded as base64url. Encrypts users' saved Gemini API keys at rest. |
+| **Example** | Secret value generated with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` |
+| **Where to set** | **Secret** (never in `wrangler.toml`): `npx wrangler secret put GEMINI_ENCRYPTION_KEY`; local loopback development may use `.dev.vars`. |
+
+Every Worker deployment must pass the repository deploy gate, which runs
+`wrangler secret list --name osler-cloud --format json` and refuses deployment
+unless the `GEMINI_ENCRYPTION_KEY` name is present. The value is never printed.
+
 > This must match the URL Google Cloud Console has registered as an authorized redirect URI, character-for-character. A mismatch causes an `invalid_redirect_uri` error from Google.
 
 ### 2.2 Optional variables
@@ -242,6 +256,7 @@ In Google Cloud Console, configure:
 | `JWT_SECRET` | Yes | Secret | _(none — must generate)_ |
 | `ALLOWED_ORIGIN` | Yes | `[vars]` | `http://localhost:3000` |
 | `WORKER_URL` | Yes (for Google OAuth) | `[vars]` | `http://localhost:8787` |
+| `GEMINI_ENCRYPTION_KEY` | Yes outside loopback local development | Secret | _(none — Worker returns 503 to every request when absent)_ |
 | `TURNSTILE_ENABLED` | No | `[vars]` | `"false"` |
 | `TURNSTILE_SECRET_KEY` | If Turnstile on | Secret | _(none)_ |
 | `RESEND_API_KEY` | For password reset (Resend provider) | Secret | _(none)_ |

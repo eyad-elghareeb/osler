@@ -358,26 +358,64 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const pwClassCount = pwClasses.slice(1).filter((r) => r.met).length;
   const pwAllMet = pwClasses[0].met && pwClassCount >= 2;
 
+  // The form is `noValidate`, so these are the checks the browser used to run
+  // and report in its own chrome language. Each one reports under its field.
+  const [fieldErrors, setFieldErrors] = React.useState<Record<string, string | undefined>>({});
+  React.useEffect(() => {
+    setFieldErrors({});
+  }, [cloudMode, resetToken]);
+
+  /** Field-level messages for the current mode, plus the id of the first
+   *  offending control so focus can follow the message. */
+  const validateFields = (): { errors: Record<string, string | undefined>; firstId: string | null } => {
+    const errors: Record<string, string | undefined> = {};
+    const emailShown = (cloudMode === "reset" || cloudMode === "verify") && !resetToken;
+    const passwordShown = cloudMode !== "verify" && (cloudMode !== "reset" || !!resetToken);
+    if (emailShown) {
+      if (!email.trim()) errors.email = t("login.fieldRequired");
+      else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errors.email = t("login.emailInvalid");
+    }
+    if (cloudMode === "login" || cloudMode === "register") {
+      if (!username.trim()) errors.username = t("login.fieldRequired");
+    }
+    if (passwordShown) {
+      if (!password) errors.password = t("login.fieldRequired");
+      else if ((cloudMode === "register" || (cloudMode === "reset" && !!resetToken)) && (!pwAllMet || password.length > 200)) {
+        errors.password = t("login.passwordWeak");
+      }
+    }
+    if (cloudMode === "register") {
+      if (!passwordConfirm) errors.passwordConfirm = t("login.fieldRequired");
+      else if (passwordConfirm !== password) errors.passwordConfirm = t("login.passwordMismatch");
+    }
+    // Field key -> the control's id, in the order the fields appear.
+    const order: Array<[string, string]> = [
+      ["email", "email"],
+      ["username", "username"],
+      ["password", "password"],
+      ["passwordConfirm", "password-confirm"],
+    ];
+    const first = order.find(([key]) => errors[key])?.[1] ?? null;
+    return { errors, firstId: first };
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (coolingLink) return;
     if (cloudActive) {
+      const { errors, firstId } = validateFields();
+      if (firstId) {
+        setFieldErrors(errors);
+        haptic("error");
+        document.getElementById(firstId)?.focus();
+        return;
+      }
+      setFieldErrors({});
       setCloudBusy(true);
       setCloudError("");
       setUnverified(false);
-      if ((cloudMode === "register" || (cloudMode === "reset" && !!resetToken)) && (!pwAllMet || password.length > 200)) {
-        setCloudError(t("login.passwordWeak"));
-        haptic("error");
-        setCloudBusy(false);
-        return;
-      }
       try {
         if (cloudMode === "register") {
-          if (password !== passwordConfirm) {
-            setCloudError(t("login.passwordMismatch"));
-            haptic("error");
-            return;
-          }
           const res = await registerCloudAccount({
             username: username.trim(),
             email: email.trim() || undefined,
@@ -539,6 +577,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
         </Motion.div>
 
         <form
+          noValidate
           onSubmit={submit}
           className="bg-card border border-border rounded-xl p-6 space-y-4 shadow-e1"
         >
@@ -590,9 +629,17 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
-              autoFocus
-              className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
+              // One autoFocus per view: in register / reset / verify the email
+              // field below is the first field, so it owns the focus there.
+              autoFocus={!cloudActive || cloudMode === "login"}
+              required
+              aria-invalid={fieldErrors.username ? true : undefined}
+              aria-describedby={fieldErrors.username ? "username-error" : undefined}
+              className={cn("w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20", fieldErrors.username && "border-destructive")}
             />
+            {fieldErrors.username && (
+              <p id="username-error" role="alert" className="text-xs text-destructive mt-1">{fieldErrors.username}</p>
+            )}
             {cloudActive && cloudMode === "register" && usernameStatus !== "idle" && (
               <p className={cn("text-xs mt-1", usernameStatus === "available" ? "text-success" : usernameStatus === "taken" ? "text-destructive" : "text-muted-foreground")}>
                 {usernameStatus === "checking" ? t("login.usernameChecking") : usernameStatus === "available" ? t("login.usernameAvailable") : t("login.usernameTaken")}
@@ -615,8 +662,13 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 autoComplete="email"
                 autoFocus
                 required={cloudMode === "reset" || cloudMode === "verify"}
-                className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
+                aria-invalid={fieldErrors.email ? true : undefined}
+                aria-describedby={fieldErrors.email ? "email-error" : undefined}
+                className={cn("w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20", fieldErrors.email && "border-destructive")}
               />
+              {fieldErrors.email && (
+                <p id="email-error" role="alert" className="text-xs text-destructive mt-1">{fieldErrors.email}</p>
+              )}
               {cloudMode === "register" && (
                 <p className="text-xs text-muted-foreground mt-1">
                   {email.trim() ? t("login.emailOptional") : t("login.noEmailWarning")}
@@ -646,7 +698,9 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
-                  className="w-full h-10 ps-3 pe-10 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  aria-invalid={fieldErrors.password ? true : undefined}
+                  aria-describedby={fieldErrors.password ? "password-error" : undefined}
+                  className={cn("w-full h-10 ps-3 pe-10 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20", fieldErrors.password && "border-destructive")}
                 />
                 <button
                   type="button"
@@ -660,7 +714,10 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                   {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                 </button>
               </div>
-              {!cloudActive && <p className="text-[11px] text-muted-foreground mt-1">{t("login.demoNote")}</p>}
+              {fieldErrors.password && (
+                <p id="password-error" role="alert" className="text-xs text-destructive mt-1">{fieldErrors.password}</p>
+              )}
+              {!cloudActive && <p className="text-2xs text-muted-foreground mt-1">{t("login.demoNote")}</p>}
             </div>
           ) : null}
 
@@ -701,7 +758,9 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                   autoComplete="new-password"
                   minLength={8}
                   required
-                  className="w-full h-10 ps-3 pe-10 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  aria-invalid={fieldErrors.passwordConfirm ? true : undefined}
+                  aria-describedby={fieldErrors.passwordConfirm ? "password-confirm-error" : undefined}
+                  className={cn("w-full h-10 ps-3 pe-10 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20", fieldErrors.passwordConfirm && "border-destructive")}
                 />
                 <button
                   type="button"
@@ -715,6 +774,9 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                   {showPasswordConfirm ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                 </button>
               </div>
+              {fieldErrors.passwordConfirm && (
+                <p id="password-confirm-error" role="alert" className="text-xs text-destructive mt-1">{fieldErrors.passwordConfirm}</p>
+              )}
             </div>
           )}
 
@@ -858,7 +920,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
               <div>
                 <label
                   htmlFor="guest-name"
-                  className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground"
+                  className="text-2xs font-medium uppercase tracking-wider text-muted-foreground"
                 >
                   {t("login.displayName")}
                 </label>
@@ -915,7 +977,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
         </Dialog>
         )}
 
-        <p className="text-center text-[11px] text-muted-foreground mt-6">
+        <p className="text-center text-2xs text-muted-foreground mt-6">
           {t("login.footer")}
         </p>
       </Motion.div>

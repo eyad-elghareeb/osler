@@ -59,6 +59,8 @@ import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, type ExamRouteCtx } from "./exams";
+import { ensureExamSchema, examDb } from "./exams";
+import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionIntentAuditDetail, completeAccountDeletion, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
@@ -74,13 +76,14 @@ import {
   completePartsError,
   manifestPropagationForKey,
   MAX_UPLOAD_BYTES,
-  MAX_INFLIGHT_UPLOADS,
   UPLOAD_EXPIRY_MS,
   MULTIPART_DEFAULT_PART_BYTES,
   MULTIPART_MAX_PART_BYTES,
   MULTIPART_MAX_PARTS,
   MULTIPART_MIN_PART_BYTES,
 } from "./upload-multipart";
+import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
+import { RATE_LIMIT_MAX, type RateLimitBucket } from "./rate-buckets";
 import {
   isStagedKey,
   dedupeStagedKeys,
@@ -110,19 +113,31 @@ export { UserSyncHub };
 const PASSWORD_ITERATIONS = 100_000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // After a session token's JWT `exp` passes, it may still be rotated through
+/** Live/voice models the app offers (mirrors src/lib/osler/gemini-models.ts). */
+const LIVE_VOICE_MODELS = new Set([
+  "gemini-4-live",
+  "gemini-4-live-translate",
+  "gemini-3.8-live",
+  "gemini-3.8-live-extended-thinking",
+  "gemini-3.1-flash-live-preview",
+  "gemini-2.5-flash-native-audio-preview-12-2025",
+]);
+
+/** True when `model` is a Live/voice model this app ships. Exported so the
+ *  allowlist can be tested without standing up an authenticated session. */
+export function isSupportedLiveModel(model: string): boolean {
+  return LIVE_VOICE_MODELS.has(model);
+}
+
 // /v1/auth/refresh as long as the D1 session row is no older than this grace
 // window. Every successful refresh issues a brand-new 7-day session, so an
 // active user is never forced to re-enter their password; an abandoned
 // session dies out naturally ~GRACE after its last refresh. Kept short: a
 // stolen token that expires must not remain a live credential for weeks.
 const SESSION_REFRESH_GRACE_MS = 48 * 60 * 60 * 1000;
-// Long-lived "remember me" credential: an opaque per-device token minted at
-// every sign-in. The client silently swaps it (with rotation) for a fresh
-// session whenever the session lapses — even months later — so returning
-// users stay signed in like Facebook/Google. Sliding: every rotation issues
-// a new token with a full TTL, so a device in regular use never expires;
-// an abandoned device's token dies a year after its last successful rotation.
-const REFRESH_TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+// Opaque per-device credential. Access-session refreshes extend its idle
+// expiry; an inactive device must sign in again after 30 days.
+const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const RESET_TTL_MS = 30 * 60 * 1000;
 // MAX_DOCUMENT_BYTES / MAX_STORED_PAYLOAD_BYTES live in ./sync-docs (shared
 // with the segment orchestrator): a segmented kind spreads its merged doc
@@ -141,119 +156,6 @@ const GOOGLE_CLOCK_SKEW_MS = 60 * 1000;
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_BUCKETS = new Map<string, { count: number; expiresAt: number }>();
-const RATE_LIMIT_MAX: Record<string, number> = {
-  "auth:login": 12,
-  "auth:register": 6,
-  "auth:reset": 6,
-  "auth:google:start": 10,
-  "auth:google:consume": 12,
-  "auth:refresh": 30,
-  "guest": 12,
-  // Per-IP ceiling across every bucket. This is a CRIME backstop, not a
-  // capacity control: it exists so one client cannot fan out across all
-  // buckets at once and bypass each individual limit. Sized for the shared-NAT
-  // case — a university or hospital where an entire 200-student cohort leaves
-  // through ONE egress IP. At the old 600/min a 200-seat room was 429'd
-  // wholesale roughly 3 requests per student per minute, so the limiter was
-  // the thing failing under load rather than protecting against it. 6000/min
-  // still caps a single hostile client (the real protection is the per-bucket
-  // limits, the D1 login lockout, and Turnstile) while letting a full
-  // lecture-hall-sized room work normally.
-  "ip:global": 6000,
-  "content": 240,
-  // The publish-time edit-event poll. Separated from `content` because it runs
-  // on a client timer and would otherwise compete with the manifest/asset
-  // fetches that actually paint the page.
-  "content:edits": 600,
-  // Media Range requests (video seeking). Deliberately separate from
-  // `content` and far more generous: one lecture issues dozens of ranges
-  // (initial probe + one per seek + re-probes after every stall), and an
-  // exam cohort on one campus NAT shares the IP bucket, so sharing the 240/min
-  // `content` budget made students 429 each other's video mid-playback. Ranges
-  // are bounded byte reads off a key already in flight, not cold metadata
-  // lookups, so the ceiling here is sized to stop a seek loop, not to ration
-  // normal playback. 1200/min covers ~4 concurrent 4K streams per student in
-  // a 200-seat room and still caps a deliberate hammering loop.
-  "media": 1200,
-  "admin": 600,
-  // Bulk admin routes get their OWN bucket. They are inherently many requests
-  // (an auto-looper re-invokes a budget-bounded run until it reports complete —
-  // 200+ for a large folder on a free plan), and sharing `admin` meant a long
-  // import ate the interactive admin's budget, so an operator's own clicks and
-  // page loads started 429ing while a background job ran. Separating them keeps
-  // each honest; the shared `ip:global` ceiling still bounds a single client.
-  "admin:bulk": 3000,
-  // The `admin:bulk` bucket covers only loop routes and is admin-gated, but a
-  // stolen admin token can still drive hundreds of calls a minute through it.
-  // It therefore draws on a SHARED allowance rather than only `ip:global`, so a
-  // scripted bulk import degrades (429, which every auto-looper retries) instead
-  // of fully displacing the auth buckets on the same egress IP.
-  "ip:bulk": 2000,
-  // Sync steady-state is one HEAD per reconcile plus occasional pushes — a
-  // per-IP bucket starves an exam hall behind one NAT (30/min shared by the
-  // whole room), while barely slowing a distributed attacker (per-isolate
-  // buckets). So sync is keyed BOTH ways: a generous per-USER budget for
-  // legitimate devices, plus a loose per-IP ceiling for abuse. See the
-  // GET/PUT /v1/sync handlers.
-  "sync_user": 60,
-  "sync_ip": 600,
-  // Realtime sync pokes: one ticket mint per (re)connect plus the upgrade
-  // itself, so steady state is ~2 requests per reconnect. The old 30/min
-  // comment claimed a classroom was covered, but it is per-IP: when a Wi-Fi
-  // blip or an AP reboot drops a 200-student room's sockets at once, every
-  // client reconnects inside the same few seconds and the 31st onward was
-  // 429'd — so a shared-NAT blip turned into a room-wide sync outage that had
-  // to be waited out, with the socket upgrade being the one route that cannot
-  // gracefully degrade (the client falls back to polling, but the ticket mint
-  // it needs to even try is what got refused). 600/min covers a full-room
-  // simultaneous reconnect storm with headroom and still caps a connect loop.
-  "realtime": 600,
-  // Exam mode student traffic: list pulls (~2/min while the exams hub is
-  // open), a progress autosave every ~20s during an attempt, and one
-  // start/submit per attempt. 240/min is sized for an exam hall sharing one
-  // isolate — the per-USER key means one student can never crowd out another.
-  "exam_user": 240,
-  "search": 30,
-  // Per-MCP-token budget, checked in addition to the shared per-IP "admin"
-  // bucket below. The IP bucket alone means every agent token that happens
-  // to call out from the same egress IP (a hosted agent platform, a shared
-  // office NAT, etc.) draws from one pool — a single busy token can starve
-  // both the human admin panel and every other token on that IP. Keying a
-  // second check by token id contains a noisy/misbehaving token to its own
-  // budget without touching anyone else's. 240/min comfortably covers a
-  // large create_content_pack batch import loop while still bounding worst
-  // case D1/R2 load from a single credential.
-  "mcp_token": 240,
-  // Analytics: 12 batches/min per IP. At 20 events/batch that's 240 writes/min
-  // = 345K/day worst case — still over the daily cap, but the global cap
-  // (ANALYTICS_DAILY_WRITE_CAP) catches it. 12/min is plenty for real user
-  // sessions (which flush every 20s = 3 batches/min).
-  "analytics": 12,
-  // Per-user analytics limit (same as per-IP). Prevents a single user from
-  // rotating IPs to bypass the per-IP limit. Uses a separate bucket name
-  // so the rateLimit() function doesn't double-count against ip:global.
-  "analytics_user": 12,
-  // QBank choice stats: reports are one POST per finished session, reads are
-  // one GET per review view (cached client-side). Generous read budget since
-  // the response is served from a single indexed query.
-  "qstats": 10,
-  "qstats_user": 10,
-  "qstats_read": 120,
-  // Support tickets: filing is a deliberate user action (a form submit), not a
-  // background loop — a handful per minute is far above legitimate usage.
-  "ticket": 5,
-  "ticket_user": 5,
-  // Ticket READS are a different shape from writes and previously shared the
-  // 5/min `ticket` bucket. That made a background poll expensive and
-  // shared-NAT hostile: `listMyTickets()` runs on every notifications refresh
-  // (5-minute interval, every focus/visibility change, and every content
-  // publish), so a student alt-tabbing between a pack and a PDF burned the
-  // filing budget, and on a campus NAT one student's polling could 429
-  // another's ticket history. Reads are one indexed page query per poll, so
-  // they get their own generous bucket while `ticket` stays a tight cap on
-  // the write path where abuse actually costs money (a support-queue flood).
-  "ticket_read": 120,
-};
 
 const MAX_SESSIONS_PER_USER = 12;
 const AUDIT_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
@@ -529,6 +431,12 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, kind)
 )`,
+    `CREATE TABLE IF NOT EXISTS sync_document_snapshots (
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, kind)
+) WITHOUT ROWID`,
   ],
   telemetry: [
     `CREATE TABLE IF NOT EXISTS analytics_events (
@@ -699,6 +607,7 @@ interface UserRow {
   gemini_model?: string | null;
   gemini_max_wait?: number | null;
   email_verified_at?: number | null;
+  cohort_id?: string | null;
   /** Which sync shard owns this user's progress_documents (1-based).
    *  NULL until `npm run db:shard` assigns it — treated as shard 1. */
   sync_shard?: number | null;
@@ -798,8 +707,8 @@ async function deriveFieldKey(rawKey: string, salt: Uint8Array): Promise<CryptoK
   );
 }
 
-async function encryptField(plaintext: string, encryptionKey?: string): Promise<string> {
-  if (!encryptionKey) return plaintext;
+export async function encryptField(plaintext: string, encryptionKey?: string): Promise<string> {
+  if (!encryptionKey) throw new Error("GEMINI_ENCRYPTION_KEY is required to encrypt sensitive fields");
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveFieldKey(encryptionKey, salt);
@@ -1115,6 +1024,33 @@ function requestOrigin(request: Request, env: Env): string {
   return "";
 }
 
+/**
+ * A public origin served over plain http is a misconfiguration: the session
+ * bearer and the refresh token ride on every request. Refuse to serve until the
+ * operator sets an https ALLOWED_ORIGIN. localhost is exempt so `wrangler dev`
+ * keeps working.
+ */
+function originConfigError(env: Env, request: Request): string | null {
+  const allowed = (env.ALLOWED_ORIGIN || "").trim();
+  if (!allowed) return "ALLOWED_ORIGIN is not set";
+  let parsed: URL;
+  try { parsed = new URL(allowed); } catch { return "ALLOWED_ORIGIN is not a valid URL"; }
+  const host = parsed.hostname;
+  const local = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".localhost");
+  if (parsed.protocol !== "https:" && !local) return "ALLOWED_ORIGIN must use https for a public host";
+  const requestHost = new URL(request.url).hostname;
+  const loopbackRequest = requestHost === "localhost" || requestHost === "127.0.0.1" || requestHost === "::1" || requestHost === "[::1]" || requestHost.endsWith(".localhost");
+  if (!env.GEMINI_ENCRYPTION_KEY && !loopbackRequest) return "GEMINI_ENCRYPTION_KEY is required outside local development";
+  if (env.GEMINI_ENCRYPTION_KEY) {
+    try {
+      if (unb64url(env.GEMINI_ENCRYPTION_KEY).length < 32) return "GEMINI_ENCRYPTION_KEY must decode to at least 32 bytes";
+    } catch {
+      return "GEMINI_ENCRYPTION_KEY must be valid base64url";
+    }
+  }
+  return null;
+}
+
 function clientIp(request: Request): string {
   return request.headers.get("CF-Connecting-IP")
     || request.headers.get("X-Real-IP")
@@ -1162,7 +1098,7 @@ export function adminRateBucket(path: string): "admin" | "admin:bulk" {
     : "admin";
 }
 
-function rateLimit(ip: string, bucket: string): boolean {
+function rateLimit(ip: string, bucket: RateLimitBucket): boolean {
   const ipKey = `ip:global:${ip}`;
   const bucketKey = `${bucket}:${ip}`;
   const t = now();
@@ -1176,14 +1112,14 @@ function rateLimit(ip: string, bucket: string): boolean {
   entry.count += 1;
   RATE_LIMIT_BUCKETS.set(bucketKey, entry);
   if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
-  return entry.count <= (RATE_LIMIT_MAX[bucket] ?? 60);
+  return entry.count <= RATE_LIMIT_MAX[bucket];
 }
 
 /** Per-USER rate limit for authenticated routes. Same window/prune as
  *  rateLimit, but keyed on the user id so a NAT-shared exam hall can't
  *  starve itself: one student's burst never consumes another's budget.
  *  The caller should still apply a loose per-IP check for abuse. */
-function rateLimitUser(userId: string, bucket: string): boolean {
+function rateLimitUser(userId: string, bucket: RateLimitBucket): boolean {
   const key = `user:${bucket}:${userId}`;
   const t = now();
   let entry = RATE_LIMIT_BUCKETS.get(key);
@@ -1191,7 +1127,7 @@ function rateLimitUser(userId: string, bucket: string): boolean {
   entry.count += 1;
   RATE_LIMIT_BUCKETS.set(key, entry);
   if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
-  return entry.count <= (RATE_LIMIT_MAX[bucket] ?? 60);
+  return entry.count <= RATE_LIMIT_MAX[bucket];
 }
 
 /** Entry ceiling for the in-memory rate-limit table, plus the cheap bounded
@@ -1528,7 +1464,16 @@ async function refreshSession(request: Request, env: Env): Promise<{ token: stri
     .bind(spentAt, claims.sid).run();
   if ((spent.meta?.changes ?? 0) < 1) return null;
   try {
-    return await issueSession(user, env, request.headers.get("user-agent"));
+    const refreshed = await issueSession(user, env, request.headers.get("user-agent"));
+    const refreshedClaims = JSON.parse(decoder.decode(unb64url(refreshed.token.split(".")[0]))) as { sid?: string };
+    const refreshExpiresAt = now() + REFRESH_TOKEN_TTL_MS;
+    let refreshTokenExtended = false;
+    if (refreshedClaims.sid) {
+      const extended = await env.DB.prepare("UPDATE refresh_tokens SET session_id = ?, last_used_at = ?, expires_at = ? WHERE session_id = ? AND revoked_at IS NULL AND expires_at > ?")
+        .bind(refreshedClaims.sid, now(), refreshExpiresAt, claims.sid, now()).run();
+      refreshTokenExtended = Number(extended.meta?.changes ?? 0) > 0;
+    }
+    return { ...refreshed, ...(refreshTokenExtended ? { refreshExpiresAt } : {}) };
   } catch (err) {
     // Compensation: don't strand the user with no usable session if issuance
     // fails after the CAS spend.
@@ -1564,8 +1509,8 @@ async function issueRefreshToken(env: Env, userId: string, sessionId: string | n
   }
   batch.push(
     env.DB.prepare(
-      "INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)"
-    ).bind(id(), userId, await sha256(refreshToken), sessionId, refreshExpiresAt, now(), ua)
+      "INSERT INTO refresh_tokens (id, user_id, token_hash, session_id, expires_at, created_at, revoked_at, user_agent, last_used_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)"
+    ).bind(id(), userId, await sha256(refreshToken), sessionId, refreshExpiresAt, now(), ua, now())
   );
   await env.DB.batch(batch);
   return { refreshToken, refreshExpiresAt };
@@ -1575,7 +1520,7 @@ async function issueRefreshToken(env: Env, userId: string, sessionId: string | n
  * Sign-in payload: a short-lived session PLUS the device's refresh token.
  * Every place that creates a session for a device (register, login, Google
  * consume, password change) returns through here so the client can silently
- * re-authenticate months later without another password prompt.
+ * re-authenticate within the 30-day refresh-token idle window.
  */
 async function issueSessionWithRefresh(user: UserRow, env: Env, userAgent?: string | null) {
   const session = await issueSession(user, env, userAgent);
@@ -1603,6 +1548,8 @@ async function issueSessionWithRefresh(user: UserRow, env: Env, userAgent?: stri
  * opaque token, revoke it (single-use rotation — a replayed token 401s, so
  * token theft surfaces as a login prompt on the victim's device instead of
  * a silent takeover), and return a brand-new session + refresh token pair.
+ * Refresh tokens expire after 30 days without use; successful access-session
+ * refreshes extend that idle window.
  * Returns null when the token is unknown, revoked, or past its TTL — the
  * client must then send the user to the login screen for real.
  */
@@ -1612,8 +1559,8 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
   // (the driver's object keeps only one), which would revoke nothing and
   // 401 every rotation. Caught by the local lifecycle test.
   const row = await env.DB.prepare(
-    "SELECT rt.id AS token_id, u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ?"
-  ).bind(await sha256(refreshToken), now()).first<Record<string, unknown> & { token_id: string }>();
+    "SELECT rt.id AS token_id, u.* FROM refresh_tokens rt JOIN users u ON u.id = rt.user_id WHERE rt.token_hash = ? AND rt.revoked_at IS NULL AND rt.expires_at > ? AND rt.last_used_at > ?"
+  ).bind(await sha256(refreshToken), now(), now() - REFRESH_TOKEN_TTL_MS).first<Record<string, unknown> & { token_id: string }>();
   if (!row) return null;
   const { token_id: tokenId, ...userFields } = row;
   // Conditional revoke (compare-and-swap): two tabs racing the same token
@@ -1865,7 +1812,7 @@ export async function applySyncPush(
 ): Promise<{ response: Record<string, any>; quota: { usedBytes: number; limitBytes: number } }> {
   const syncShard = userSyncShard(user);
   await ensureShardSchema(env, "sync", syncShard);
-  const statements: any[] = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
+  const statements: any[] = []; const snapshotStatements: D1PreparedStatement[] = []; const snapshotClaims: Array<{ resultIndex: number; kind: string; updatedAt: number; currentUpdatedAt: number }> = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
   const { pushKinds, kindErrors } = splitValidPushKinds(body);
   // Retired kinds (RETIRED_SYNC_KINDS): legacy per-kind docs are dead
   // weight now that session-bound data rides inside the sessions doc.
@@ -1962,7 +1909,7 @@ export async function applySyncPush(
     // the updatedAt snapshot the client saw for THAT kind, so a qbank
     // change doesn't spuriously 409 the flashcards write (and vice versa).
     const since = opts.sinceByKind?.[kind];
-    if (since != null && Number.isFinite(since) && current.updatedAt > since) throw new SyncPushError(409, { error: "Conflict: data has been modified since last fetch", conflict: true, serverUpdatedAt: current.updatedAt, kind });
+    if (since != null && Number.isFinite(since) && current.updatedAt !== since) throw new SyncPushError(409, { error: "Conflict: data has been modified since last fetch", conflict: true, serverUpdatedAt: current.updatedAt, kind });
     const merged = mergeKind(current.records, local, kind);
     // Skip the write entirely when nothing changed — avoids burning a D1
     // write (and bumping updated_at) on every no-op push.
@@ -1975,7 +1922,14 @@ export async function applySyncPush(
       response[kind] = { records: current.records, updatedAt: current.updatedAt };
       continue;
     }
-    const updatedAt = now();
+    // Keep snapshots strictly increasing even when two writes land in the
+    // same millisecond; the winning transaction's claim then fences the loser.
+    const updatedAt = Math.max(now(), current.updatedAt + 1);
+    const expectedUpdatedAt = since != null && Number.isFinite(since) ? since : current.updatedAt;
+    snapshotStatements.push(syncDb(env, syncShard).prepare("INSERT INTO sync_document_snapshots (user_id, kind, updated_at) VALUES (?, ?, ?) ON CONFLICT(user_id, kind) DO NOTHING").bind(user.id, kind, expectedUpdatedAt));
+    const resultIndex = snapshotStatements.length;
+    snapshotStatements.push(syncDb(env, syncShard).prepare("UPDATE sync_document_snapshots SET updated_at = ? WHERE user_id = ? AND kind = ? AND updated_at = ?").bind(updatedAt, user.id, kind, expectedUpdatedAt));
+    snapshotClaims.push({ resultIndex, kind, updatedAt, currentUpdatedAt: current.updatedAt });
     response[kind] = { records: merged.records, updatedAt };
     // One poke per LOGICAL kind — segmentation is invisible to the
     // realtime hub, so a multi-segment push never multiplies pokes.
@@ -1996,10 +1950,10 @@ export async function applySyncPush(
       // binding 100k/day WRITE budget.
       const unchanged = unchangedSegmentKinds(segments, storedJson);
       for (const stale of deleteKinds) {
-        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(user.id, stale));
+        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ? AND EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, stale, user.id, kind, updatedAt));
       }
       if (hasLegacyPlain) {
-        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(user.id, kind));
+        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ? AND EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, kind, user.id, kind, updatedAt));
       }
       // Every segment's byte count feeds the quota projection whether it
       // is written or skipped. Changed segments encode immediately but
@@ -2039,7 +1993,7 @@ export async function applySyncPush(
         const compressedB64 = compressed[i];
         if (compressedB64 === null) continue;
         if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) throw new SyncPushError(400, { error: "Progress document is too large to store" });
-        statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(user.id, segments[i].kind, compressedB64, segmentBytes[i], Object.keys(segments[i].records).length, pending.updatedAt));
+        statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) SELECT ?, ?, ?, 1, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, segments[i].kind, compressedB64, segmentBytes[i], Object.keys(segments[i].records).length, pending.updatedAt, user.id, pending.kind, pending.updatedAt, user.id, pending.kind, pending.updatedAt));
       }
     } else {
       const plainInfo = pending.plain!;
@@ -2049,7 +2003,7 @@ export async function applySyncPush(
       // check guarantees it even for incompressible (e.g. already-encoded)
       // content that gzip can't shrink.
       if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) throw new SyncPushError(400, { error: "Progress document is too large to store" });
-      statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(user.id, pending.kind, compressedB64, plainInfo.mergedBytes, plainInfo.recordCount, pending.updatedAt));
+      statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) SELECT ?, ?, ?, 1, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, pending.kind, compressedB64, plainInfo.mergedBytes, plainInfo.recordCount, pending.updatedAt, user.id, pending.kind, pending.updatedAt, user.id, pending.kind, pending.updatedAt));
     }
   }
   // One authoritative total, computed AFTER every kind is known — the
@@ -2064,8 +2018,13 @@ export async function applySyncPush(
     changedKindBytes,
   });
   if (projectedBytes > MAX_USER_STORAGE_BYTES) throw new SyncPushError(413, { error: "Sync storage limit exceeded (25MB per user). Remove old progress to free space.", limit: MAX_USER_STORAGE_BYTES });
-  if (statements.length || retiredCleanup.length) {
-    await syncDb(env, syncShard).batch([...statements, ...retiredCleanup]);
+  if (snapshotStatements.length || statements.length || retiredCleanup.length) {
+    const results = await syncDb(env, syncShard).batch([...snapshotStatements, ...statements, ...retiredCleanup]);
+    for (const claim of snapshotClaims) {
+      if ((results[claim.resultIndex]?.meta?.changes ?? 0) === 1) continue;
+      const latest = await syncDb(env, syncShard).prepare("SELECT updated_at FROM sync_document_snapshots WHERE user_id = ? AND kind = ?").bind(user.id, claim.kind).first<{ updated_at: number }>();
+      throw new SyncPushError(409, { error: "Conflict: data has been modified since last fetch", conflict: true, serverUpdatedAt: Number(latest?.updated_at) || claim.currentUpdatedAt, kind: claim.kind });
+    }
     // Fire-and-forget poke: the user's other connected devices pull
     // immediately over the realtime hub (clients no longer idle-poll).
     // The pushing
@@ -2211,7 +2170,7 @@ async function googleUser(env: Env, claims: any): Promise<UserRow | null> {
     try {
       // Google proved ownership of this address — stamp it verified so a
       // later password login isn't gated by the anti-spam check.
-      await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)")
+      await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, email_verified_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'default')")
         .bind(userId, await availableGoogleUsername(env, claims.email), claims.email.toLowerCase(), String(claims.name || claims.email.split("@")[0]).slice(0, 80), generatedPassword.hash, generatedPassword.salt, syncShardForUserId(userId), now(), now(), now()).run();
     } catch {
       // Lost the race: a concurrent Google callback just created the
@@ -2255,26 +2214,175 @@ async function accountPayload(env: Env, user: UserRow): Promise<{ user: any; pro
 
 // ─── M6: HMAC-augmented audit logging ────────────────────────────────────────
 
+interface AuditEntry {
+  id: string;
+  actorId: string;
+  action: string;
+  targetId: string | null;
+  detailJson: string | null;
+  prevHash: string;
+  rowHash: string;
+  createdAt: number;
+}
+
+async function makeAuditEntry(env: Env, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<AuditEntry> {
+  const auditKey = env.AUDIT_HMAC_KEY || env.JWT_SECRET;
+  const detailJson = detail ? JSON.stringify(detail) : null;
+  // Order by rowid (strict insert order), not created_at — two entries in
+  // the same millisecond would otherwise fork the hash chain and trip a
+  // false "chain broken" in verifyAuditChain.
+  const prev = await env.DB.prepare("SELECT row_hash FROM admin_audit ORDER BY rowid DESC LIMIT 1").first<{ row_hash: string }>();
+  const prevHash = prev?.row_hash || "";
+  const createdAt = now();
+  const rowHash = await hmac(prevHash + action + (targetId || "") + (detailJson || "") + String(createdAt), auditKey);
+  return { id: id(), actorId, action, targetId, detailJson, prevHash, rowHash, createdAt };
+}
+
+function auditInsert(env: Env, entry: AuditEntry) {
+  return env.DB.prepare("INSERT INTO admin_audit (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .bind(entry.id, entry.actorId, entry.action, entry.targetId, entry.detailJson, entry.prevHash, entry.rowHash, entry.createdAt);
+}
+
 async function auditLog(env: Env, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null, _log?: Logger): Promise<void> {
   try {
-    const auditKey = env.AUDIT_HMAC_KEY || env.JWT_SECRET;
-    const auditId = id();
-    const detailJson = detail ? JSON.stringify(detail) : null;
-    // Order by rowid (strict insert order), not created_at — two entries in
-    // the same millisecond would otherwise fork the hash chain and trip a
-    // false "chain broken" in verifyAuditChain.
-    const prev = await env.DB.prepare("SELECT row_hash FROM admin_audit ORDER BY rowid DESC LIMIT 1").first<{ row_hash: string }>();
-    const prevHash = prev?.row_hash || "";
-    // One timestamp for both the hash input and the stored row — a second
-    // now() after the awaited HMAC could cross a millisecond and break verify.
-    const createdAt = now();
-    const chainInput = prevHash + action + (targetId || "") + (detailJson || "") + String(createdAt);
-    const rowHash = await hmac(chainInput, auditKey);
-    await env.DB.prepare("INSERT INTO admin_audit (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(auditId, actorId, action, targetId ?? null, detailJson, prevHash, rowHash, createdAt).run();
+    await auditInsert(env, await makeAuditEntry(env, actorId, action, targetId, detail)).run();
   } catch (error: any) {
     const logger = _log || createLogger();
     logger.error("auditLog write failed", { error: error.message, actorId, action, targetId });
+  }
+}
+
+async function findAccountDeletionIntent(env: Env, userId: string): Promise<AccountDeletionIntent | null> {
+  return env.DB.prepare("SELECT * FROM account_deletion_intents WHERE user_id = ?").bind(userId).first<AccountDeletionIntent>();
+}
+
+async function beginAccountDeletion(env: Env, user: UserRow, actorId: string, mode: AccountDeletionMode): Promise<AccountDeletionIntent> {
+  const existing = await findAccountDeletionIntent(env, user.id);
+  if (existing) return existing;
+
+  const intentId = id();
+  const requestedAt = now();
+  const syncShard = userSyncShard(user);
+  const audit = await makeAuditEntry(env, actorId, mode === "admin" ? "delete_user" : "self_delete_account", user.id, {
+    ...accountDeletionIntentAuditDetail({
+      intentId,
+      mode,
+      requestedAt,
+      actorId,
+      username: user.username,
+      examDatabaseBound: Boolean(env.EXAMS_DB),
+    }),
+  });
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO account_deletion_intents
+      (id, user_id, requested_at, actor_id, mode, state, username, email, sync_shard)
+      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+      ON CONFLICT(user_id) DO NOTHING`)
+      .bind(intentId, user.id, requestedAt, actorId, mode, user.username, user.email ?? null, syncShard),
+    env.DB.prepare(`INSERT OR IGNORE INTO admin_audit
+      (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?
+      WHERE EXISTS (SELECT 1 FROM account_deletion_intents WHERE id = ? AND user_id = ?)`)
+      .bind(audit.id, audit.actorId, audit.action, audit.targetId, audit.detailJson, audit.prevHash, audit.rowHash, audit.createdAt, intentId, user.id),
+  ]);
+  const intent = await findAccountDeletionIntent(env, user.id);
+  if (!intent) throw new Error("Could not persist account deletion intent");
+  return intent;
+}
+
+async function accountRowExists(env: Env, userId: string): Promise<boolean> {
+  const row = await env.DB.prepare("SELECT 1 AS present FROM users WHERE id = ?").bind(userId).first<{ present: number }>();
+  return Boolean(row?.present);
+}
+
+async function completePersistedAccountDeletion(env: Env, intent: AccountDeletionIntent): Promise<void> {
+  try {
+    await completePersistedAccountDeletionSteps(env, intent);
+  } catch (error) {
+    // Everything left once the users row is gone is retryable bookkeeping the
+    // reconciler will pick up. The account the caller asked to delete is
+    // already deleted, so that must not surface as a 500.
+    if (await accountRowExists(env, intent.user_id)) throw error;
+    console.error("account deletion bookkeeping failed after the account was deleted", { intentId: intent.id, error: String(error) });
+  }
+}
+
+async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDeletionIntent): Promise<void> {
+  await completeAccountDeletion(intent, {
+    ...(env.EXAMS_DB ? { deleteExamAttempts: async ({ user_id }: AccountDeletionIntent) => {
+      // Count before deleting: the count is what the intent records as
+      // exam_attempts_removed, and a retry that finds nothing left must not
+      // overwrite a recorded number with 0.
+      const count = await examDb(env).prepare("SELECT COUNT(*) AS count FROM exam_attempts WHERE user_id = ?").bind(user_id).first<{ count: number }>();
+      await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(user_id).run();
+      return Number(count?.count ?? 0);
+    } } : {}),
+    markAttemptsDeleted: async ({ id }, checkpoint) => {
+      await env.DB.prepare(ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL)
+        .bind(checkpoint.examStepRan ? 1 : 0, checkpoint.examAttemptsRemoved, id)
+        .run();
+    },
+    deleteAccountAndMark: async (deletion) => {
+      const userId = deletion.user_id;
+      const actorId = deletion.actor_id;
+      const statements = deletion.mode === "admin"
+        ? [
+            env.DB.prepare("UPDATE content_objects SET created_by = ? WHERE created_by = ?").bind(actorId, userId),
+            env.DB.prepare("UPDATE webhooks SET created_by = ? WHERE created_by = ?").bind(actorId, userId),
+          ]
+        : [
+            env.DB.prepare("DELETE FROM webhooks WHERE created_by = ?").bind(userId),
+            env.DB.prepare("DELETE FROM content_objects WHERE created_by = ?").bind(userId),
+          ];
+      statements.push(...[
+        env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM api_tokens WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM login_failures WHERE identifier = ? OR identifier = ?").bind(deletion.username.toLowerCase(), String(deletion.email ?? "").toLowerCase()),
+        env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(userId),
+        env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", now(), userId),
+        env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", now(), userId),
+        env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(deletion.email ?? "").toLowerCase()),
+        env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(userId),
+        env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId),
+        env.DB.prepare("UPDATE account_deletion_intents SET state = 'account_deleted' WHERE id = ? AND state = 'attempts_deleted'").bind(deletion.id),
+      ]);
+      await env.DB.batch(statements);
+    },
+    deleteSyncData: async ({ user_id, sync_shard }) => {
+      await ensureShardSchema(env, "sync", sync_shard);
+      await syncDb(env, sync_shard).batch([
+        syncDb(env, sync_shard).prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(user_id),
+        syncDb(env, sync_shard).prepare("DELETE FROM sync_document_snapshots WHERE user_id = ?").bind(user_id),
+      ]);
+    },
+    markDone: async (deletion, outcome) => {
+      // The actor's users row is already gone on a self-deletion, so the
+      // outcome goes on the intent row (no foreign key, survives the delete)
+      // in the same batch as the terminal state, never into admin_audit,
+      // where actor_id's ON DELETE CASCADE would fail the insert and wedge
+      // every retry (migration 0023).
+      const columns = accountDeletionCompletionColumns(outcome, now());
+      await env.DB.batch([
+        env.DB.prepare(ACCOUNT_DELETION_DONE_SQL)
+          .bind(columns.completed_at, columns.outcome, columns.exam_step_ran, columns.exam_attempts_removed, deletion.id),
+      ]);
+    },
+  });
+}
+
+async function reconcileAccountDeletions(env: Env): Promise<void> {
+  if (env.EXAMS_DB) await ensureExamSchema(env);
+  const pending = await env.DB.prepare(PENDING_ACCOUNT_DELETION_SQL).all<AccountDeletionIntent>();
+  for (const intent of pending.results ?? []) {
+    try {
+      await completePersistedAccountDeletion(env, intent);
+    } catch (error) {
+      console.error("account deletion reconciliation failed", { intentId: intent.id, error: String(error) });
+    }
   }
 }
 
@@ -2443,8 +2551,12 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
   try {
     const cutoff = now() - AUDIT_RETENTION_MS;
     const analyticsCutoff = now() - ANALYTICS_RETENTION_MS;
+    // No `PRAGMA foreign_keys = ON` statement: D1 enforces declared foreign
+    // keys by default, and a PRAGMA inside a batch is transaction-local, so it
+    // was a no-op. Leaving it out also removes the one statement that could
+    // abort the whole sweep (a failed statement fails the batch, and the catch
+    // below only logs — see JOB-01).
     await env.DB.batch([
-      env.DB.prepare("PRAGMA foreign_keys = ON;"),
       env.DB.prepare("DELETE FROM oauth_states WHERE expires_at < ?").bind(now()),
       env.DB.prepare("DELETE FROM auth_handoffs WHERE expires_at < ?").bind(now()),
       env.DB.prepare("DELETE FROM password_reset_tokens WHERE expires_at < ?").bind(now()),
@@ -2633,7 +2745,7 @@ function isAdmin(session: SessionRow | null): boolean { return session?.user?.ro
 function isAdminOrContent(session: SessionRow | null): boolean { return ADMIN_ROLES.has(session?.user?.role ?? ""); }
 
 function adminPublicUser(user: UserRow) {
-  return { id: user.id, username: user.username, displayName: user.display_name, role: user.role, email: user.email ?? null, createdAt: user.created_at, updatedAt: user.updated_at ?? user.created_at };
+  return { id: user.id, username: user.username, displayName: user.display_name, role: user.role, email: user.email ?? null, cohortId: user.cohort_id ?? null, createdAt: user.created_at, updatedAt: user.updated_at ?? user.created_at };
 }
 
 /* R2 key helpers */
@@ -6573,6 +6685,24 @@ function mapSupportMessageRow(r: any) {
   };
 }
 
+/** Which thread a filed ticket lands in.
+ *
+ *  A follow-up names the thread it belongs to, and that id decides where the
+ *  message row is written — so the id is a LINK, never a write grant. When the
+ *  caller cannot already read the named thread (it is not theirs and they hold
+ *  no access token for it), the ticket starts its own thread instead of
+ *  appending to a stranger's conversation, which the admin would otherwise read
+ *  as that student's own words. */
+export function ticketThreadIdFor(input: {
+  ticketId: string;
+  requestedThreadId: string | null;
+  callerCanReadThread: boolean;
+}): string {
+  const { ticketId, requestedThreadId, callerCanReadThread } = input;
+  if (!requestedThreadId || requestedThreadId === ticketId) return ticketId;
+  return callerCanReadThread ? requestedThreadId : ticketId;
+}
+
 async function supportThreadAccess(env: Env, threadId: string, session: Session | null, accessToken?: string): Promise<any | null> {
   const row = await env.DB.prepare("SELECT * FROM support_threads WHERE id = ? AND deleted_at IS NULL").bind(threadId).first<any>();
   if (!row) return null;
@@ -6687,7 +6817,16 @@ async function handleSupportTicketCreate(request: Request, env: Env, session: Se
     try { context = JSON.stringify(body.context).slice(0, 16_000); } catch { context = null; }
   }
   const t = now();
-  const threadId = typeof body.context?.threadId === "string" && body.context.threadId.length <= 64 ? body.context.threadId : tid;
+  // A follow-up names its thread; see ticketThreadIdFor. The token is the one
+  // the guest already holds for that thread (signed-in callers need none).
+  const requestedThreadId = typeof body.context?.threadId === "string" && body.context.threadId.length <= 64 ? body.context.threadId : null;
+  const threadAccessToken = typeof body.threadAccessToken === "string" && body.threadAccessToken.length >= 32 && body.threadAccessToken.length <= 256
+    ? body.threadAccessToken
+    : undefined;
+  const callerCanReadThread = requestedThreadId == null || requestedThreadId === tid
+    ? true
+    : (await supportThreadAccess(env, requestedThreadId, session, threadAccessToken)) != null;
+  const threadId = ticketThreadIdFor({ ticketId: tid, requestedThreadId, callerCanReadThread });
   const accessToken = typeof body.accessToken === "string" && body.accessToken.length >= 32 && body.accessToken.length <= 256
     ? body.accessToken
     : session ? null : b64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -7349,43 +7488,27 @@ function parseAuditDetail(raw: unknown): unknown {
         if (targetId === session.user.id && body.role && body.role !== "admin") return json({ error: "You cannot demote yourself" }, 400, origin, log);
         const newRole = body.role && validRoles.has(body.role) ? body.role : user.role;
         const newName = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 80) || user.display_name : user.display_name;
-        await env.DB.prepare("UPDATE users SET role = ?, display_name = ?, updated_at = ? WHERE id = ?").bind(newRole, newName, now(), targetId).run();
-        await auditLog(env, session.user.id, "change_role", targetId, { from: user.role, to: newRole, displayName: newName }, log);
+        let cohortId = user.cohort_id?.trim() || "default";
+        if (body.cohortId !== undefined) {
+          if (body.cohortId === null) cohortId = "default";
+          else if (typeof body.cohortId === "string" && body.cohortId.trim().length > 0 && body.cohortId.trim().length <= 80) cohortId = body.cohortId.trim();
+          else return json({ error: "cohortId must be null or contain 1–80 characters" }, 400, origin, log);
+        }
+        await env.DB.prepare("UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ?").bind(newRole, newName, cohortId, now(), targetId).run();
+        await auditLog(env, session.user.id, "change_role", targetId, { from: user.role, to: newRole, displayName: newName, cohortId }, log);
         const updated = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
         return json(adminPublicUser(updated), 200, origin, log);
       }
       if (request.method === "DELETE") {
         if (targetId === session.user.id) return json({ error: "Cannot delete your own account" }, 400, origin, log);
-        const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
-        if (!user) return json({ error: "User not found" }, 404, origin, log);
-        await env.DB.batch([
-          env.DB.prepare("PRAGMA foreign_keys = ON;"),
-          env.DB.prepare("UPDATE content_objects SET created_by = ? WHERE created_by = ?").bind(session.user.id, targetId),
-          env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(targetId),
-          env.DB.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(targetId),
-          env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(targetId),
-          env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(targetId),
-          env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(targetId),
-          // Support/email PII is not covered by the user FK — scrub it before
-          // the user row disappears, while keeping the admin audit trail.
-          env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(targetId),
-          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), targetId),
-          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), targetId),
-          env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(user.email ?? "").toLowerCase()),
-          // D1 does not enforce FKs, so declared ON DELETE CASCADE is inert —
-          // delete these PII-bearing rows explicitly before the user row goes.
-          env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(targetId),
-          env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId),
-        ]);
-        // progress_documents may live on any sync shard, where the users FK
-        // cannot cascade across databases — delete it explicitly from the
-        // user's own shard, after the core removal succeeded (an orphaned
-        // progress row is inert; a deleted user who still owns one is a
-        // storage leak).
-        const targetShard = userSyncShard(user);
-        await ensureShardSchema(env, "sync", targetShard);
-        await syncDb(env, targetShard).prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(targetId).run();
-        await auditLog(env, session.user.id, "delete_user", targetId, { username: user.username, contentReassignedTo: session.user.id }, log);
+        if (env.EXAMS_DB) await ensureExamSchema(env);
+        let intent = await findAccountDeletionIntent(env, targetId);
+        if (!intent) {
+          const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<UserRow>();
+          if (!user) return json({ error: "User not found" }, 404, origin, log);
+          intent = await beginAccountDeletion(env, user, session.user.id, "admin");
+        }
+        await completePersistedAccountDeletion(env, intent);
         return json({ ok: true }, 200, origin, log);
       }
     }
@@ -7507,25 +7630,31 @@ function parseAuditDetail(raw: unknown): unknown {
         // admin bucket is generous, so without this a looping client mints
         // unbounded R2 multipart uploads, each billing staged parts until
         // aborted.
-        const inflight = await env.DB.prepare(
-          "SELECT COUNT(*) AS n FROM content_uploads WHERE admin_user_id = ?"
-        ).bind(session.user.id).first<{ n: number }>().catch(() => null);
-        if (inflight && inflight.n >= MAX_INFLIGHT_UPLOADS) {
-          return json({ error: "too many in-flight uploads" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        }
         const created = await env.CONTENT.createMultipartUpload(key, {
           httpMetadata: { contentType: guessImageContentType(key) },
         });
+        let claimed: boolean;
         try {
-          await env.DB.prepare(
-            "INSERT INTO content_uploads (upload_id, r2_key, admin_user_id, declared_size, created_at, touched_at) VALUES (?, ?, ?, ?, ?, ?)"
-          ).bind(created.uploadId, key, session.user.id, Number.isFinite(size) ? Math.floor(size) : 0, now(), now()).run();
+          claimed = await claimUploadSlot(env.DB, {
+            uploadId: created.uploadId,
+            key,
+            adminUserId: session.user.id,
+            declaredSize: Number.isFinite(size) ? Math.floor(size) : 0,
+            now: now(),
+          });
         } catch {
           // Fail closed: an upload we cannot track is an upload whose parts
           // we can never sweep. Release the MPU rather than staging into it
           // blind (covers a missing migration as well as a D1 outage).
           try { await env.CONTENT.resumeMultipartUpload(key, created.uploadId).abort(); } catch { }
           return json({ error: "upload tracking unavailable" }, 503, origin, log);
+        }
+        if (!claimed) {
+          // The cap is enforced inside the insert, so two init calls racing for
+          // the last slot cannot both win. Release the MPU the loser just
+          // minted instead of leaving it billing staged parts.
+          try { await env.CONTENT.resumeMultipartUpload(key, created.uploadId).abort(); } catch { }
+          return json({ error: "too many in-flight uploads" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
         return json({ ok: true, key, uploadId: created.uploadId, partBytes: MULTIPART_DEFAULT_PART_BYTES, minPartBytes: MULTIPART_MIN_PART_BYTES, maxParts: MULTIPART_MAX_PARTS }, 200, origin, log);
       }
@@ -7547,9 +7676,7 @@ function parseAuditDetail(raw: unknown): unknown {
         // used to fall through to R2 and surface as a 500. The row also binds
         // the upload to its key, so staging under one key and completing under
         // another fails here instead of deep inside R2.
-        const tracked = await env.DB.prepare(
-          "SELECT r2_key FROM content_uploads WHERE upload_id = ?"
-        ).bind(uploadId).first<{ r2_key: string }>().catch(() => null);
+        const tracked = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
         if (!tracked) return json({ error: "unknown upload" }, 404, origin, log);
         if (tracked.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
         let bytes: Uint8Array;
@@ -7598,9 +7725,7 @@ function parseAuditDetail(raw: unknown): unknown {
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
-        const tracked = await env.DB.prepare(
-          "SELECT r2_key, declared_size, touched_at FROM content_uploads WHERE upload_id = ?"
-        ).bind(uploadId).first<{ r2_key: string; declared_size: number; touched_at: number }>().catch(() => null);
+        const tracked = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
         if (!tracked) return json({ error: "unknown upload" }, 404, origin, log);
         if (tracked.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
         const parts = await env.DB.prepare(
@@ -7637,9 +7762,7 @@ function parseAuditDetail(raw: unknown): unknown {
         if (normalized.some((p: any) => !Number.isInteger(p.partNumber) || p.partNumber < 1 || !p.etag)) {
           return json({ error: "invalid parts payload" }, 400, origin, log);
         }
-        const trackedComplete = await env.DB.prepare(
-          "SELECT r2_key FROM content_uploads WHERE upload_id = ?"
-        ).bind(uploadId).first<{ r2_key: string }>().catch(() => null);
+        const trackedComplete = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
         if (!trackedComplete) return json({ error: "unknown upload" }, 404, origin, log);
         if (trackedComplete.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
         const stagedRows = await env.DB.prepare(
@@ -7683,16 +7806,25 @@ function parseAuditDetail(raw: unknown): unknown {
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
-        // Forget the tracking alongside the R2 abort: an aborted upload must
-        // not count against the per-admin in-flight cap, and must not be
-        // completable afterwards.
-        await env.DB.batch([
-          env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(uploadId),
-          env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ?").bind(uploadId),
-        ]).catch(() => {});
-        // Aborting is best-effort: the point is to release the staged parts, and
-        // a failure here must not mask the original upload error.
-        try { await env.CONTENT.resumeMultipartUpload(key, uploadId).abort(); } catch { }
+        // Only the admin who minted the upload may drop its tracking. Abort
+        // stays idempotent (an upload that is already gone answers ok), but an
+        // id that belongs to another admin is a no-op: deleting their row would
+        // orphan parts the cron sweep can no longer find, so they would bill
+        // until R2's own lifecycle, and it would quietly free a slot the other
+        // admin is still using.
+        const trackedAbort = await findUploadForAdmin(env.DB, uploadId, session.user.id).catch(() => null);
+        if (trackedAbort) {
+          // Forget the tracking alongside the R2 abort: an aborted upload must
+          // not count against the per-admin in-flight cap, and must not be
+          // completable afterwards.
+          await env.DB.batch([
+            env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(uploadId),
+            env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ? AND admin_user_id = ?").bind(uploadId, session.user.id),
+          ]).catch(() => {});
+          // Aborting is best-effort: the point is to release the staged parts,
+          // and a failure here must not mask the original upload error.
+          try { await env.CONTENT.resumeMultipartUpload(key, uploadId).abort(); } catch { }
+        }
         return json({ ok: true }, 200, origin, log);
       }
 
@@ -9330,7 +9462,12 @@ function parseAuditDetail(raw: unknown): unknown {
   if (path === "/v1/admin/webhooks") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET") {
-      const rows = await env.DB.prepare("SELECT * FROM webhooks ORDER BY created_at DESC").all();
+      // `secret` is the HMAC key behind every outbound webhook signature. The
+      // caller supplies it at creation and never needs to read it back, so it
+      // must not ride a list response: one XSS, one leaked bearer or one admin
+      // screen-share would hand out the instance's signing key. Enumerate the
+      // columns instead of SELECT *.
+      const rows = await env.DB.prepare("SELECT id, url, events, enabled, created_by, created_at FROM webhooks ORDER BY created_at DESC").all();
       return json({ webhooks: rows.results || [] }, 200, origin, log);
     }
     if (request.method === "POST") {
@@ -9486,6 +9623,7 @@ export default {
       return;
     }
     ctx.waitUntil(cleanupStale(env));
+    ctx.waitUntil(reconcileAccountDeletions(env));
     ctx.waitUntil(processScheduledContent(env));
     // Exam mode: grade in-progress attempts whose deadline passed without
     // an explicit submit (their last autosaved answers become the verdict).
@@ -9519,6 +9657,10 @@ export default {
     if (!origin) return json({ error: "Origin is not allowed" }, 403, "", { requestId: "blocked" });
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
     if (!env.DB || !env.JWT_SECRET) return json({ error: "Worker is not configured" }, 503, origin, { requestId: "unconfigured" });
+    // Development defaults must not survive into a public deployment. The 503
+    // body names the problem, so a monitor sees why the instance is refusing.
+    const cfgError = originConfigError(env, request);
+    if (cfgError) return json({ error: cfgError }, 503, origin, { requestId: "misconfigured" });
 
     const url = new URL(request.url);
     const ip = clientIp(request);
@@ -10180,7 +10322,7 @@ export default {
         if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         const userId = id(); const password = await passwordHash(body.password);
         try {
-          await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now()).run();
+          await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'default')").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now()).run();
         } catch { return json({ error: "That username or email is already in use" }, 409, origin, log); }
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<any>();
         // Email signups verify before their first session: the account is
@@ -10973,7 +11115,7 @@ export default {
         return json({ items: await listApiTokens(env, session.user.id) }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/account/mcp-tokens") {
-        if (!rateLimitUser(session.user.id, "mcp-token")) return json({ error: "Too many token requests — try again in a minute" }, 429, origin, log);
+        if (!rateLimitUser(session.user.id, "mcp_token_mint")) return json({ error: "Too many token requests — try again in a minute" }, 429, origin, log);
         let body: any;
         try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
         const name = typeof body.name === "string" ? body.name.trim() : "";
@@ -11001,6 +11143,17 @@ export default {
         // issued for the old address must not validate the new one (the new
         // address could belong to someone else and become a Google-link anchor).
         const emailChanged = email !== session.user.email;
+        // A stolen session must not be able to move the account onto an address
+        // the attacker controls: that turns session theft into a permanent
+        // takeover (change the email, then use "forgot password"). Require the
+        // current password, the same rule the self-delete and password-change
+        // routes already apply. OAuth-only accounts (has_password = 0) keep
+        // working — they have no password to ask for.
+        if (emailChanged && Number(session.user.has_password ?? 1) === 1) {
+          if (!await passwordMatches(String(body.currentPassword || body.password || ""), session.user.password_salt, session.user.password_hash)) {
+            return json({ error: "Current password is incorrect" }, 401, origin, log);
+          }
+        }
         try { await env.DB.prepare("UPDATE users SET display_name = ?, email = ?, email_verified_at = ?, updated_at = ? WHERE id = ?").bind(displayName, email, emailChanged ? null : session.user.email_verified_at ?? null, now(), session.user.id).run(); } catch { return json({ error: "That email is already in use" }, 409, origin, log); }
         // A changed address must be re-verified before the next password
         // login — send the link now so the user isn't locked out without one.
@@ -11057,36 +11210,20 @@ export default {
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         if (body.confirm !== "DELETE") return json({ error: "Type DELETE to confirm account deletion" }, 400, origin, log);
         if (Number(session.user.has_password ?? 1) === 1 && !await passwordMatches(String(body.password || ""), session.user.password_salt, session.user.password_hash)) return json({ error: "Current password is incorrect" }, 401, origin, log);
-        await env.DB.batch([
-          env.DB.prepare("PRAGMA foreign_keys = ON;"),
-          env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(session.user.id),
-          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), session.user.id),
-          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), session.user.id),
-          env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(session.user.email ?? "").toLowerCase()),
-          // D1 does not enforce FKs — declared cascades are inert. Delete the
-          // PII-bearing token rows and owned content explicitly (the API docs
-          // promise self-delete cascades the user's content objects).
-          env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM content_objects WHERE created_by = ?").bind(session.user.id),
-          env.DB.prepare("DELETE FROM users WHERE id = ?").bind(session.user.id),
-        ]);
-        // Sync shard: no FK cascade across databases (see admin user delete).
-        const syncShard = userSyncShard(session.user);
-        await ensureShardSchema(env, "sync", syncShard);
-        await syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ?").bind(session.user.id).run();
+        if (env.EXAMS_DB) await ensureExamSchema(env);
+        const intent = await beginAccountDeletion(env, session.user, session.user.id, "self");
+        await completePersistedAccountDeletion(env, intent);
         return json({ ok: true }, 200, origin, log);
       }
 
       // ── Gemini API key management ──
       if (request.method === "GET" && url.pathname === "/v1/account/gemini-key") {
-        const row = await env.DB.prepare("SELECT gemini_api_key, gemini_model, gemini_max_wait FROM users WHERE id = ?").bind(session.user.id).first<any>();
-        const key = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
-        return json({ apiKey: key, model: row?.gemini_model ?? null, maxWait: row?.gemini_max_wait ?? null, hasKey: !!key }, 200, origin, log);
+        // Metadata only. The account key is used server-side by the proxy and
+        // the Live token endpoint; it is never returned to a browser. The
+        // response shape is unchanged (apiKey is always null) so existing
+        // clients keep working — they just stop receiving a secret.
+        const row = await env.DB.prepare("SELECT gemini_model, gemini_max_wait, (gemini_api_key IS NOT NULL) AS has_key FROM users WHERE id = ?").bind(session.user.id).first<any>();
+        return json({ apiKey: null, model: row?.gemini_model ?? null, maxWait: row?.gemini_max_wait ?? null, hasKey: !!row?.has_key }, 200, origin, log);
       }
       if (request.method === "PUT" && url.pathname === "/v1/account/gemini-key") {
         const body = await readBodyOrNull(request);
@@ -11109,7 +11246,12 @@ export default {
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/account/gemini/proxy") {
-        const row = await env.DB.prepare("SELECT gemini_api_key, gemini_model FROM users WHERE id = ?").bind(session.user.id).first<any>();
+        // Every call spends the user's own quota and holds this invocation open
+        // for the upstream round trip, so cap it per user and per IP.
+        if (!rateLimit(`user:${session.user.id}`, "gemini:proxy") || !rateLimit(ip, "gemini:proxy:ip")) {
+          return json({ error: "Too many AI requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
+        const row = await env.DB.prepare("SELECT gemini_api_key, gemini_model, gemini_max_wait FROM users WHERE id = ?").bind(session.user.id).first<any>();
         const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
         if (!decryptedKey) return json({ error: "No Gemini API key saved" }, 400, origin, log);
         const body = await readBodyOrNull(request);
@@ -11125,13 +11267,92 @@ export default {
         const gatewayBase = typeof rawGateway === "string" && rawGateway.trim()
           ? rawGateway.trim().replace(/\/+$/, "")
           : "https://generativelanguage.googleapis.com/v1beta";
+        // The base URL is instance config (admin-editable), and the user's key
+        // is concatenated into it: require https before that happens.
+        try {
+          if (new URL(gatewayBase).protocol !== "https:") throw new Error("not https");
+        } catch {
+          return json({ error: "The configured AI gateway URL must be an https URL" }, 500, origin, log);
+        }
+        // The user's max-wait setting is an IDLE timeout on the client, so the
+        // server's ceiling has to be much longer than it or a healthy long
+        // answer gets cut mid-stream: 4x the idle window, floored at 60s and
+        // capped at 240s so a stalled upstream cannot hang the invocation.
+        const waitSec = Math.min(120, Math.max(5, Number(row.gemini_max_wait) || 30));
+        const hardTimeoutMs = Math.min(240_000, Math.max(60_000, waitSec * 4000));
+        const upstream = async (target: string, init: RequestInit) => {
+          try {
+            return await fetch(target, { ...init, signal: AbortSignal.timeout(hardTimeoutMs) });
+          } catch {
+            return null;
+          }
+        };
+        // Streaming call sites parse `data:` lines, and Google's default for
+        // streamGenerateContent is a JSON array, so ask for SSE explicitly.
+        const streamQuery = endpoint === "streamGenerateContent" ? "?alt=sse" : "";
+        const upstreamHeaders = {
+          "content-type": "application/json",
+          "x-goog-api-key": decryptedKey,
+        };
         if (!/^(generateContent|streamGenerateContent|countTokens)$/.test(endpoint)) {
-          const r = await fetch(`${gatewayBase}/models?key=${encodeURIComponent(decryptedKey)}`, { method: "GET", headers: { "content-type": "application/json" } });
+          const r = await upstream(`${gatewayBase}/models`, { method: "GET", headers: upstreamHeaders });
+          if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
           return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
         }
-        const url2 = `${gatewayBase}/models/${model}:${endpoint}?key=${encodeURIComponent(decryptedKey)}`;
-        const r = await fetch(url2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body.body ?? {}) });
+        const url2 = `${gatewayBase}/models/${model}:${endpoint}${streamQuery}`;
+        const r = await upstream(url2, { method: "POST", headers: upstreamHeaders, body: JSON.stringify(body.body ?? {}) });
+        if (!r) return json({ error: "Gemini request timed out" }, 504, origin, log);
         return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
+      }
+      // ── Gemini Live ephemeral token ──
+      // The Live API is a WebSocket, and a browser cannot set an Authorization
+      // header on `new WebSocket()`: without this the account key would have to
+      // travel in a client-visible query string. Mint Google's documented
+      // short-lived, single-use token instead, so the key stays in the Worker.
+      if (request.method === "POST" && url.pathname === "/v1/account/gemini/live-token") {
+        // Which Live models the app offers (mirrors src/lib/osler/gemini-models.ts).
+        // Minting is not model-bound — the model is chosen in the socket's setup
+        // message — so this is a guard against a client asking for a voice model
+        // the app does not ship, not a binding on the token itself.
+        let requestedModel = "";
+        try {
+          const body = (await request.json()) as { model?: unknown } | null;
+          if (body && typeof body.model === "string") requestedModel = body.model.trim();
+        } catch {
+          // No body: the client wants the default model.
+        }
+        if (requestedModel && !isSupportedLiveModel(requestedModel)) {
+          return json({ error: "Unsupported Live model" }, 400, origin, log);
+        }
+        if (!rateLimit(`user:${session.user.id}`, "gemini:live") || !rateLimit(ip, "gemini:live:ip")) {
+          return json({ error: "Too many voice sessions" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
+        const row = await env.DB.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(session.user.id).first<any>();
+        const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
+        if (!decryptedKey) return json({ error: "No Gemini API key saved" }, 400, origin, log);
+        // 30 minutes of messages, 5 minutes to open the socket (the browser
+        // prompts for mic permission first), one session. The client mints a
+        // fresh token per voice session, so one use is enough.
+        const expireTime = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+        const newSessionExpireTime = new Date(Date.now() + 5 * 60 * 1000).toISOString();
+        let tokenRes: Response | null = null;
+        try {
+          tokenRes = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-goog-api-key": decryptedKey },
+            body: JSON.stringify({ uses: 1, expireTime, newSessionExpireTime }),
+            signal: AbortSignal.timeout(10_000),
+          });
+        } catch {
+          return json({ error: "Could not reach the Gemini token service" }, 502, origin, log);
+        }
+        if (!tokenRes.ok) {
+          const detail = await tokenRes.text().catch(() => "");
+          return json({ error: "Gemini token service refused the request", status: tokenRes.status, detail: detail.slice(0, 200) }, 502, origin, log);
+        }
+        const minted = await tokenRes.json<any>().catch(() => null);
+        if (!minted?.name) return json({ error: "Gemini returned no ephemeral token" }, 502, origin, log);
+        return json({ token: minted.name, expiresAt: expireTime }, 200, origin, log);
       }
 
       // ── Sync ──

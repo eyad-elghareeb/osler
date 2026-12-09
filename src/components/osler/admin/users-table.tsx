@@ -48,7 +48,7 @@ function RoleBadge({ role }: { role: string }) {
   const { t } = useI18n();
   const label = t(`admin.users.roles.${role}` as any) ?? role;
   return (
-    <span className={cn("inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium", ROLE_COLOR[role as Role] ?? ROLE_COLOR.student)}>
+    <span className={cn("inline-flex items-center rounded-full border px-2 py-0.5 text-2xs font-medium", ROLE_COLOR[role as Role] ?? ROLE_COLOR.student)}>
       {label}
     </span>
   );
@@ -71,7 +71,7 @@ function FilterSelect({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <Label htmlFor={id} className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+      <Label htmlFor={id} className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
         {label}
       </Label>
       <Select value={value} onValueChange={onChange}>
@@ -314,7 +314,7 @@ export function UsersTable() {
             <Filter className="size-3.5" />
             {t("admin.users.filters.title")}
             {activeFilterCount > 0 && (
-              <span className="rounded-full bg-primary-soft px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+              <span className="rounded-full bg-primary-soft px-1.5 py-0.5 text-2xs font-medium text-foreground">
                 {activeFilterCount}
               </span>
             )}
@@ -556,7 +556,7 @@ export function UsersTable() {
                       {t("admin.users.answeredCount", { n: String(guest.answers) })}
                     </div>
                   </div>
-                  <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium bg-info-soft text-info border-info/30 shrink-0">
+                  <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-2xs font-medium bg-info-soft text-info border-info/30 shrink-0">
                     {t("admin.users.guestBadge")}
                   </span>
                 </div>

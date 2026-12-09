@@ -188,7 +188,7 @@ export function StatsOverview() {
           onClick={() => go(tile.href)}
           footer={
             tile.footerNote ? (
-              <p className="text-[11px] text-muted-foreground mt-1.5 tabular-nums">{tile.footerNote}</p>
+              <p className="text-2xs text-muted-foreground mt-1.5 tabular-nums">{tile.footerNote}</p>
             ) : undefined
           }
         />

@@ -334,6 +334,7 @@ const EmqOptionsEditor = React.memo(function EmqOptionsEditor({
                   variant="ghost"
                   className="text-destructive hover:text-destructive hover:bg-destructive/10"
                   onClick={() => removeOption(i)}
+                  aria-label={t("admin.structured.removeOption")}
                 >
                   <Trash2 className="size-3.5" />
                 </Button>
@@ -543,7 +544,7 @@ export const StemRow = React.memo(function StemRow({
                 >
                   <span
                     className={cn(
-                      "size-6 rounded-full border flex items-center justify-center shrink-0 text-[11px] font-bold",
+                      "size-6 rounded-full border flex items-center justify-center shrink-0 text-2xs font-bold",
                       st.correct === oi
                         ? "bg-success border-success text-success-foreground"
                         : "border-border text-muted-foreground",

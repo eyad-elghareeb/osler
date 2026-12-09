@@ -11,6 +11,7 @@ import {
   parseOptionOrder,
   displayOptions,
   toDisplayIndex,
+  hasExamCohortAccess,
   normalizeGradingImport,
   type ExamItem,
   type ExamVerdictItem,
@@ -58,6 +59,19 @@ const MIXED_PACK_BODY = JSON.stringify({
 });
 
 const MIXED_PACK = parseExamPack(MIXED_PACK_BODY)!;
+
+describe("exam cohort access", () => {
+  it("keeps legacy null users and exams together in the default cohort", () => {
+    expect(hasExamCohortAccess({ cohort_id: null }, { cohort_id: null })).toBe(true);
+    expect(hasExamCohortAccess({ cohort_id: "" }, { cohort_id: undefined })).toBe(true);
+  });
+
+  it("does not show a legacy null-cohort exam to a named-cohort student", () => {
+    expect(hasExamCohortAccess({ cohort_id: null }, { cohort_id: "cohort-a" })).toBe(false);
+    expect(hasExamCohortAccess({ cohort_id: "cohort-a" }, { cohort_id: null })).toBe(false);
+    expect(hasExamCohortAccess({ cohort_id: "cohort-a" }, { cohort_id: "cohort-a" })).toBe(true);
+  });
+});
 
 describe("exam pack parsing (mixed types)", () => {
   it("flattens MCQs, EMQ stems, passage questions and written prompts", () => {

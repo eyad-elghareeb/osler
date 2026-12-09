@@ -285,8 +285,8 @@ function injectCustomThemeStyles(customThemes: CustomThemeConfig[]) {
     if (t.border) {
       vars.push(
         t.variant === "light"
-          ? `--border-strong: ${rel(t.border, "var(--border)", "calc(l * 0.9) c h")};`
-          : `--border-strong: ${rel(t.border, "var(--border)", "l c h", 0.16)};`,
+          ? `--border-strong: ${rel(t.border, "var(--border)", "calc(l - 0.29) c h")};`
+          : `--border-strong: ${rel(t.border, "var(--border)", "l c h", 0.42)};`,
       );
     }
     // chart-1..5: engine accent colors used in pack cards, charts, and engine

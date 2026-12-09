@@ -56,7 +56,7 @@ export function GoalStep() {
           </div>
           <div>
             <h3 className="text-xs font-semibold text-foreground">{t("onboarding.goal.streakCardTitle")}</h3>
-            <p className="text-[11px] text-muted-foreground mt-1 leading-relaxed">
+            <p className="text-2xs text-muted-foreground mt-1 leading-relaxed">
               {t("onboarding.goal.streakCardDesc")}
             </p>
           </div>
@@ -68,7 +68,7 @@ export function GoalStep() {
           </div>
           <div>
             <h3 className="text-xs font-semibold text-foreground">{t("onboarding.goal.ringsCardTitle")}</h3>
-            <p className="text-[11px] text-muted-foreground mt-1 leading-relaxed">
+            <p className="text-2xs text-muted-foreground mt-1 leading-relaxed">
               {t("onboarding.goal.ringsCardDesc")}
             </p>
           </div>
@@ -97,7 +97,7 @@ export function GoalStep() {
                 className={cn(
                   "p-3 rounded-xl border text-start transition-[color,background-color,border-color,box-shadow,transform] flex flex-col justify-between h-20",
                   active
-                    ? "border-primary bg-primary/10 text-primary shadow-sm"
+                    ? "border-primary bg-primary/10 text-primary-bright shadow-sm"
                     : "border-border bg-card hover:border-border/80 text-foreground"
                 )}
               >
@@ -105,7 +105,7 @@ export function GoalStep() {
                   <span className="text-lg font-bold tabular-nums">{preset.value}</span>
                   {active && <CheckCircle2 className="size-3.5 text-primary shrink-0" />}
                 </div>
-                <span className="text-[11px] font-medium text-muted-foreground leading-tight">
+                <span className="text-2xs font-medium text-muted-foreground leading-tight">
                   {t(preset.labelKey)}
                 </span>
               </button>
@@ -145,7 +145,7 @@ export function GoalStep() {
           )}
         </div>
 
-        <p className="text-[11px] text-muted-foreground italic text-center pt-1">
+        <p className="text-2xs text-muted-foreground italic text-center pt-1">
           {t("onboarding.goal.changeLater")}
         </p>
       </div>

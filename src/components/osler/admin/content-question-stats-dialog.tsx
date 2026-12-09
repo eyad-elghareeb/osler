@@ -242,7 +242,7 @@ export function ContentQuestionStatsDialog({
                     <div className="flex items-start gap-2">
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium" dir="auto">{row.stem || row.id}</p>
-                        <p className="font-mono text-[11px] text-muted-foreground">
+                        <p className="font-mono text-2xs text-muted-foreground">
                           {row.id} · {t("admin.content.qstats.responses", { n: String(row.responses) })}
                         </p>
                       </div>

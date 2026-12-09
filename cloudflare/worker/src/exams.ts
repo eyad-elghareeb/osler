@@ -78,6 +78,7 @@
 import { gzipString, gunzipString } from "./sync-docs";
 import { sendEmailBatch, emailProviderReady, examResultsReleasedEmail, type EmailEnv } from "./email";
 import type { UserSyncHub } from "./realtime-hub";
+import type { RateLimitBucket } from "./rate-buckets";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
 
@@ -98,7 +99,7 @@ export interface ExamEnv extends EmailEnv {
 
 /** Structural slice of an authenticated session (see requireUser in index.ts). */
 export interface ExamSession {
-  user: { id: string; role: string };
+  user: { id: string; role: string; cohort_id?: string | null };
   sessionId: string;
 }
 
@@ -124,7 +125,7 @@ export interface ExamRouteCtx {
   auditLog: (env: any, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null, log?: any) => Promise<void>;
   id: () => string;
   now: () => number;
-  rateLimitUser: (userId: string, bucket: string) => boolean;
+  rateLimitUser: (userId: string, bucket: RateLimitBucket) => boolean;
   /** Keeps post-response work (release emails) alive past the response.
    *  Absent on the cron path — there the outer waitUntil(sweep) owns it. */
   waitUntil?: (promise: Promise<unknown>) => void;
@@ -140,7 +141,7 @@ const SUBMIT_GRACE_MS = 120_000;
  *  cannot outlast it by much (duration + 10 min headroom). */
 export const EXAM_ASSET_TICKET_MS = 6 * 60 * 60 * 1000;
 /** Exam progress autosave + list pulls: burst-tolerant, hall-tolerant. */
-export const EXAM_RATE_BUCKET = "exam_user";
+export const EXAM_RATE_BUCKET: RateLimitBucket = "exam_user";
 /** Written answers are free text: hard server-side cap per answer. */
 export const EXAM_WRITTEN_MAX_CHARS = 20_000;
 /** Choice indexes (MCQ / EMQ stem / passage question). EMQ sets can carry
@@ -910,6 +911,20 @@ function examPublic(row: any, my: { attempts: number; active: any | null; best: 
   };
 }
 
+export function hasExamCohortAccess(exam: { cohort_id?: string | null }, user: { cohort_id?: string | null }): boolean {
+  const userCohort = user.cohort_id?.trim() || "default";
+  const examCohort = exam.cohort_id?.trim() || "default";
+  return examCohort === userCohort;
+}
+
+function parseCohortId(value: unknown): { ok: true; value: string } | { ok: false; error: string } {
+  if (value === null || value === undefined) return { ok: true, value: "default" };
+  if (typeof value !== "string") return { ok: false, error: "cohortId must be a string or null" };
+  const cohortId = value.trim();
+  if (!cohortId || cohortId.length > 80) return { ok: false, error: "cohortId must contain 1–80 characters" };
+  return { ok: true, value: cohortId };
+}
+
 function attemptPublic(row: any) {
   return {
     id: row.id,
@@ -1085,6 +1100,10 @@ export function ensureExamSchema(env: ExamEnv): Promise<void> {
       if (!examColumnNames.includes("shuffle_choices")) {
         await db.prepare("ALTER TABLE exams ADD COLUMN shuffle_choices INTEGER NOT NULL DEFAULT 0").run();
       }
+      if (!examColumnNames.includes("cohort_id")) {
+        await db.prepare("ALTER TABLE exams ADD COLUMN cohort_id TEXT").run();
+      }
+      await db.prepare("CREATE INDEX IF NOT EXISTS exams_cohort_status ON exams(cohort_id, status)").run();
       const attemptCols = await db.prepare(EXAM_ATTEMPT_COLUMNS).all<any>();
       if (!(attemptCols.results ?? []).some((c) => c.name === "option_order")) {
         await db.prepare("ALTER TABLE exam_attempts ADD COLUMN option_order TEXT").run();
@@ -1369,8 +1388,8 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
    *  exams remain listed so released results stay reviewable. */
   if (request.method === "GET" && path === "/v1/exams") {
     const rows = await examDb(env).prepare(
-      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE e.status IN ('active','closed') ORDER BY e.created_at DESC LIMIT 200"
-    ).all<any>();
+      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE e.status IN ('active','closed') AND COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ? ORDER BY e.created_at DESC LIMIT 200"
+    ).bind(session.user.cohort_id?.trim() || "default").all<any>();
     const exams = rows.results ?? [];
     let mine: any[] = [];
     if (exams.length > 0) {
@@ -1449,7 +1468,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   const startMatch = path.match(/^\/v1\/exams\/([^/]+)\/start$/);
   if (request.method === "POST" && startMatch) {
     const exam = await getExam(ctx, startMatch[1]);
-    if (!exam) return json({ error: "Exam not found" }, 404, origin, log);
+    if (!exam || !hasExamCohortAccess(exam, session.user)) return json({ error: "Exam not found" }, 404, origin, log);
     const t = ctx.now();
     const loaded = await loadExamPack(ctx, exam);
     if (!loaded) return json({ error: "The exam pack is unavailable or invalid" }, 503, origin, log);
@@ -1513,7 +1532,16 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     return json(await attemptStartPayload(ctx, exam, obj, pack, attempt), 201, origin, log);
   }
 
-  /* GET /v1/exams/:id/attempts/:attemptId — resume state after a reload. */
+  /* GET /v1/exams/:id/attempts/:attemptId — resume state after a reload.
+   *
+   * This is the only route that hands the LIVE pack to a student, so the
+   * attempt id must stop working the moment the attempt does. Without the two
+   * guards below an attempt row is a permanent reader for whatever the exam's
+   * pack holds today: a student whose attempt was submitted (or graded by the
+   * sweep) keeps fetching the current questions, and an exam that is later
+   * re-cohorted, re-opened or edited for the next group leaks to everyone who
+   * ever started it. After the bell the release-gated result route is the read
+   * path. */
   const attemptMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)$/);
   if (request.method === "GET" && attemptMatch && !path.endsWith("/result")) {
     const exam = await getExam(ctx, attemptMatch[1]);
@@ -1521,6 +1549,15 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND user_id = ? AND exam_id = ?")
       .bind(attemptMatch[2], session.user.id, exam.id).first<any>();
     if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
+    if (attempt.status !== "in_progress") {
+      return json({ error: "This attempt is already submitted", code: "not_in_progress" }, 409, origin, log);
+    }
+    if (ctx.now() > Number(attempt.deadline_at) + SUBMIT_GRACE_MS) {
+      // Same rule /start applies to a stale in-progress attempt: grade what was
+      // autosaved instead of serving a pack the student can no longer answer.
+      await finalizeAttemptFromProgress(ctx, exam, attempt, true);
+      return json({ error: "The attempt deadline has passed — your saved answers were submitted", code: "deadline_passed" }, 410, origin, log);
+    }
     const loaded = await loadExamPack(ctx, exam);
     if (!loaded) return json({ error: "The exam pack is unavailable" }, 503, origin, log);
     return json(await attemptStartPayload(ctx, exam, loaded.obj, loaded.pack, attempt), 200, origin, log);
@@ -1551,6 +1588,8 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND user_id = ? AND exam_id = ?")
       .bind(progressMatch[2], session.user.id, progressMatch[1]).first<any>();
     if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
+    const exam = await getExam(ctx, attempt.exam_id);
+    if (!exam) return json({ error: "Attempt not found" }, 404, origin, log);
     if (attempt.status !== "in_progress") return json({ error: "Attempt is no longer in progress", code: "not_in_progress" }, 409, origin, log);
     return json({ error: "Attempt deadline has passed", code: "deadline_passed" }, 410, origin, log);
   }
@@ -1559,19 +1598,20 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   const submitMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)\/submit$/);
   if (request.method === "POST" && submitMatch) {
     const body = await ctx.readJson(request).catch(() => ({}));
+    const exam = await getExam(ctx, submitMatch[1]);
+    if (!exam) return json({ error: "Attempt not found" }, 404, origin, log);
     const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND user_id = ? AND exam_id = ?")
       .bind(submitMatch[2], session.user.id, submitMatch[1]).first<any>();
     if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
     if (attempt.status === "submitted" || attempt.status === "expired") {
       // Idempotent re-submit: return the current verdict (score only if released).
-      const exam = await getExam(ctx, attempt.exam_id);
       const released = exam?.released_at != null;
       return json({ ok: true, attempt: attemptPublicScoped(attempt, released), released }, 200, origin, log);
     }
     if (attempt.status !== "in_progress") return json({ error: "Attempt is not submittable", code: "not_in_progress" }, 409, origin, log);
     const late = ctx.now() > Number(attempt.deadline_at) + SUBMIT_GRACE_MS;
     if (late) {
-      await finalizeAttemptFromProgress(ctx, await getExam(ctx, attempt.exam_id), attempt, true);
+      await finalizeAttemptFromProgress(ctx, exam, attempt, true);
       return json({ error: "Attempt deadline has passed — your last saved answers were submitted", code: "deadline_passed" }, 410, origin, log);
     }
     // Explicit submit answers win; anything missing falls back to autosaved.
@@ -1579,7 +1619,6 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const saved = (await decodeBlob(attempt.answers, attempt.answers_compressed)) ?? {};
     const merged = { ...saved, ...incoming };
     const verdict = await gradeAndStore(ctx, attempt, merged, false);
-    const exam = await getExam(ctx, attempt.exam_id);
     const released = exam?.released_at != null;
     await ctx.auditLog(ctx.env, session.user.id, "exam_attempt_submit", attempt.exam_id, { attemptId: attempt.id, scorePercent: verdict.scorePercent, auto: false, gradingStatus: verdict.writtenPending > 0 ? "pending" : "auto" }, log);
     return json({
@@ -2339,6 +2378,7 @@ function adminExamPublic(row: any, agg: any) {
     notifyEmail: Number(row.notify_email ?? 1) === 1,
     folderId: row.folder_id ?? null,
     folderName: row.folder_name ?? null,
+    cohortId: row.cohort_id ?? null,
     closedAt: row.closed_at == null ? null : Number(row.closed_at),
     convertedAt: row.converted_at == null ? null : Number(row.converted_at),
     createdAt: Number(row.created_at),
@@ -2475,10 +2515,12 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const title = (typeof body.title === "string" && body.title.trim()) ? body.title.trim().slice(0, 200) : (obj.title ?? "Untitled exam").slice(0, 200);
     const t = ctx.now();
     const examId = ctx.id();
+    const cohort = parseCohortId(body.cohortId);
+    if (!cohort.ok) return json({ error: cohort.error }, 400, origin, log);
     await examDb(env).prepare(
       `INSERT INTO exams (id, content_id, title, duration_minutes, attempts_policy, max_attempts, available_from, available_until,
-        release_policy, release_at, notify_email, show_answers, passing_percent, shuffle_questions, shuffle_choices, question_count, language, folder_id, status, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`
+        release_policy, release_at, notify_email, show_answers, passing_percent, shuffle_questions, shuffle_choices, question_count, language, folder_id, cohort_id, status, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`
     ).bind(
       examId, contentId, title,
       config.values.durationMinutes, config.values.attemptsPolicy, config.values.maxAttempts,
@@ -2486,10 +2528,10 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       config.values.releasePolicy, config.values.releaseAt, config.values.notifyEmail,
       config.values.showAnswers, config.values.passingPercent,
       config.values.shuffleQuestions, config.values.shuffleChoices,
-      pack.length, obj.language ?? "en", folder.id,
+      pack.length, obj.language ?? "en", folder.id, cohort.value,
       session.user.id, t, t,
     ).run();
-    await ctx.auditLog(env, session.user.id, "exam_create", examId, { title, contentId, attemptsPolicy: config.values.attemptsPolicy, durationMinutes: config.values.durationMinutes, releaseAt: config.values.releaseAt, folderId: folder.id }, log);
+    await ctx.auditLog(env, session.user.id, "exam_create", examId, { title, contentId, attemptsPolicy: config.values.attemptsPolicy, durationMinutes: config.values.durationMinutes, releaseAt: config.values.releaseAt, folderId: folder.id, cohortId: cohort.value }, log);
     const exam = await getExam(ctx, examId);
     return json({ exam: adminExamPublic(exam, { attempts: 0, users: 0, submitted: 0, in_progress: 0, pending_grading: 0, avg_score: null }) }, 201, origin, log);
   }
@@ -2784,6 +2826,8 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     // folderId moves are independent of the schedule config: a bare
     // re-filing PATCH must not re-dirty the exam's config columns.
     const onlyFolder = body.folderId !== undefined && Object.keys(body).every((k) => k === "folderId");
+    const cohort = body.cohortId === undefined ? { ok: true as const, value: exam.cohort_id?.trim() || "default" } : parseCohortId(body.cohortId);
+    if (!cohort.ok) return json({ error: cohort.error }, 400, origin, log);
     let folderId: string | null = null;
     if (body.folderId !== undefined) {
       const folder = await examFolderIdOf(env, body.folderId);
@@ -2793,19 +2837,19 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     if (!onlyFolder) {
       await examDb(env).prepare(
         `UPDATE exams SET title = ?, duration_minutes = ?, attempts_policy = ?, max_attempts = ?, available_from = ?, available_until = ?,
-         release_policy = ?, release_at = ?, notify_email = ?, show_answers = ?, passing_percent = ?, shuffle_questions = ?, shuffle_choices = ?, question_count = ?, updated_at = ? WHERE id = ?`
+         release_policy = ?, release_at = ?, notify_email = ?, show_answers = ?, passing_percent = ?, shuffle_questions = ?, shuffle_choices = ?, question_count = ?, cohort_id = ?, updated_at = ? WHERE id = ?`
       ).bind(
         title, config.values.durationMinutes, config.values.attemptsPolicy, config.values.maxAttempts,
         config.values.availableFrom, config.values.availableUntil, config.values.releasePolicy,
         config.values.releaseAt, config.values.notifyEmail, config.values.showAnswers,
         config.values.passingPercent, config.values.shuffleQuestions, config.values.shuffleChoices,
-        questionCount, ctx.now(), examId,
+        questionCount, cohort.value, ctx.now(), examId,
       ).run();
     }
     if (body.folderId !== undefined) {
       await examDb(env).prepare("UPDATE exams SET folder_id = ?, updated_at = ? WHERE id = ?").bind(folderId, ctx.now(), examId).run();
     }
-    await ctx.auditLog(env, session.user.id, "exam_update", examId, { title, releaseAt: config.values.releaseAt, notifyEmail: config.values.notifyEmail, folderId: body.folderId !== undefined ? folderId : undefined }, log);
+    await ctx.auditLog(env, session.user.id, "exam_update", examId, { title, releaseAt: config.values.releaseAt, notifyEmail: config.values.notifyEmail, folderId: body.folderId !== undefined ? folderId : undefined, cohortId: body.cohortId !== undefined ? cohort.value : undefined }, log);
     const updated = await getExam(ctx, examId);
     return json({ exam: adminExamPublic(updated, null) }, 200, origin, log);
   }
@@ -3069,7 +3113,7 @@ export async function handleExamAssetRequest(
   request: Request,
   url: URL,
   origin: string,
-  rateLimit: (ip: string, bucket: string) => boolean,
+  rateLimit: (ip: string, bucket: RateLimitBucket) => boolean,
   clientIpOf: (request: Request) => string,
 ): Promise<Response | null> {
   const match = url.pathname.match(/^\/v1\/exams\/([^/]+)\/assets\/(.+)$/);

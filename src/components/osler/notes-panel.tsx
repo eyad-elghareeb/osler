@@ -460,10 +460,14 @@ export function NotesPanel({
     updateActive({ tags: activeNote.tags.filter((tt) => tt !== tag) });
   };
 
-  // Subtitle text for the header
+  // Subtitle text for the header. The no-title case is its own key: deriving
+  // it by splitting the translated sentence on ":" made the copy depend on a
+  // character that any translation is free to drop or move.
   const subtitleText = view === "list"
     ? packUid && !showAllPacks
-      ? t("qbank.notes.subtitle.thisPack", { name: packTitle ?? t("qbank.notes.subtitle.thisPack").split(":")[0].trim() })
+      ? packTitle
+        ? t("qbank.notes.subtitle.thisPack", { name: packTitle })
+        : t("qbank.notes.subtitle.thisPackNoName")
       : t("qbank.notes.subtitle.all")
     : t("qbank.notes.editing");
 
@@ -478,14 +482,14 @@ export function NotesPanel({
         </div>
         <div className="flex-1 min-w-0">
           <h3 className="text-sm font-semibold">{t("qbank.notes.title")}</h3>
-          <p className="text-[11px] text-muted-foreground truncate">{subtitleText}</p>
+          <p className="text-2xs text-muted-foreground truncate">{subtitleText}</p>
         </div>
         {view === "editor" && activeNote && (
           <>
             {saving ? (
-              <span className="text-[11px] text-muted-foreground shrink-0">{t("qbank.notes.editor.saving")}</span>
+              <span className="text-2xs text-muted-foreground shrink-0">{t("qbank.notes.editor.saving")}</span>
             ) : (
-              <span className="text-[11px] text-success flex items-center gap-1 shrink-0">
+              <span className="text-2xs text-success flex items-center gap-1 shrink-0">
                 <Check className="size-3" />
                 {t("qbank.notes.editor.saved")}
               </span>
@@ -494,7 +498,7 @@ export function NotesPanel({
               variant="outline"
               size="sm"
               onClick={backToList}
-              className="h-7 px-2 text-[11px] rounded-md shrink-0"
+              className="h-7 px-2 text-2xs rounded-md shrink-0"
               title={t("qbank.notes.editor.doneHint")}
             >
               <CheckCheck className="size-3.5 me-1" />
@@ -849,7 +853,7 @@ function ListView({
             <Plus className="size-3.5 me-1" />
             <span className="hidden sm:inline">{t("qbank.notes.new")}</span>
           </Button>
-          <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+          <span className="text-2xs text-muted-foreground tabular-nums shrink-0">
             {t("qbank.notes.count", { n: notes.length })}
           </span>
           <div className="ms-auto flex items-center gap-1 shrink-0">
@@ -859,7 +863,7 @@ function ListView({
               className={cn(
                 "size-8 rounded-lg flex items-center justify-center transition-colors",
                 selectMode
-                  ? "bg-primary/15 text-primary"
+                  ? "bg-primary/15 text-primary-bright"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
               )}
               title={t("qbank.notes.select")}
@@ -879,7 +883,7 @@ function ListView({
             {onOpenInProfile && (
               <button
                 onClick={onOpenInProfile}
-                className="px-2 py-1 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
+                className="px-2 py-1 rounded-md text-2xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
                 title={t("qbank.notes.openInProfile")}
               >
                 <ExternalLink className="size-3" />
@@ -888,7 +892,7 @@ function ListView({
             )}
             <Select value={sortMode} onValueChange={(v) => onSortChange(v as SortMode)}>
               <SelectTrigger
-                className="h-8 w-[110px] text-[11px] rounded-lg"
+                className="h-8 w-[110px] text-2xs rounded-lg"
                 aria-label={t("qbank.notes.sort.label")}
               >
                 <SelectValue />
@@ -918,12 +922,12 @@ function ListView({
         )}
 
         {/* Folder breadcrumb + new folder */}
-        <div className="flex items-center gap-1 text-[11px] flex-wrap">
+        <div className="flex items-center gap-1 text-2xs flex-wrap">
           <button
             onClick={() => onSelectFolder(null)}
             className={cn(
               "px-2 py-1 rounded-md font-medium transition-colors flex items-center gap-1",
-              selectedFolderId == null ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted",
+              selectedFolderId == null ? "bg-primary/15 text-primary-bright" : "text-muted-foreground hover:bg-muted",
             )}
           >
             <Folder className="size-3" />
@@ -936,10 +940,10 @@ function ListView({
                 onClick={() => onSelectFolder(f.id)}
                 className={cn(
                   "px-2 py-1 rounded-md font-medium transition-colors max-w-32 truncate",
-                  f.id === selectedFolderId ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted",
+                  f.id === selectedFolderId ? "bg-primary/15 text-primary-bright" : "text-muted-foreground hover:bg-muted",
                 )}
               >
-                {f.name}
+                <bdi>{f.name}</bdi>
               </button>
             </React.Fragment>
           ))}
@@ -963,9 +967,9 @@ function ListView({
                   key={tag}
                   onClick={() => onTagFilterChange(active ? null : tag)}
                   className={cn(
-                    "px-2 py-0.5 rounded-full text-[11px] font-medium border transition-colors",
+                    "px-2 py-0.5 rounded-full text-2xs font-medium border transition-colors",
                     active
-                      ? "bg-primary/15 text-primary border-primary/30"
+                      ? "bg-primary/15 text-primary-bright border-primary/30"
                       : "text-muted-foreground border-border hover:text-foreground hover:bg-muted",
                   )}
                 >
@@ -978,12 +982,12 @@ function ListView({
 
         {/* Pack scope toggle */}
         {hasPack && (
-          <div className="flex items-center gap-1 text-[11px]">
+          <div className="flex items-center gap-1 text-2xs">
             <button
               onClick={onToggleScope}
               className={cn(
                 "px-2 py-1 rounded-md font-medium transition-colors",
-                !showAllPacks ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted",
+                !showAllPacks ? "bg-primary/15 text-primary-bright" : "text-muted-foreground hover:bg-muted",
               )}
             >
               {t("qbank.notes.scope.thisPack")}
@@ -992,7 +996,7 @@ function ListView({
               onClick={onToggleScope}
               className={cn(
                 "px-2 py-1 rounded-md font-medium transition-colors",
-                showAllPacks ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted",
+                showAllPacks ? "bg-primary/15 text-primary-bright" : "text-muted-foreground hover:bg-muted",
               )}
             >
               {t("qbank.notes.scope.all")}
@@ -1149,13 +1153,13 @@ function FolderRow({
         </p>
         <button
           onClick={onCommitDelete}
-          className="px-2 py-1 rounded-md text-[11px] font-medium bg-destructive/10 text-destructive hover:bg-destructive/20 transition-colors shrink-0"
+          className="px-2 py-1 rounded-md text-2xs font-medium bg-destructive/10 text-destructive hover:bg-destructive/20 transition-colors shrink-0"
         >
           {t("qbank.notes.folders.confirmYes")}
         </button>
         <button
           onClick={onCancelDelete}
-          className="px-2 py-1 rounded-md text-[11px] text-muted-foreground hover:bg-muted transition-colors shrink-0"
+          className="px-2 py-1 rounded-md text-2xs text-muted-foreground hover:bg-muted transition-colors shrink-0"
         >
           {t("qbank.notes.folders.keep")}
         </button>
@@ -1199,7 +1203,15 @@ function FolderRow({
               role="button"
               tabIndex={0}
               onClick={(e) => { e.stopPropagation(); onCommitRename(); }}
-              onKeyDown={(e) => { if (e.key === "Enter") onCommitRename(); }}
+              onKeyDown={(e) => {
+                // Space is what a native button answers to; this row's own
+                // click target is the wrapper, so the control stays a span
+                // rather than a button nested inside a button.
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onCommitRename();
+                }
+              }}
               className="size-6 rounded-md bg-primary/15 text-primary hover:bg-primary/25 flex items-center justify-center shrink-0"
               aria-label={t("qbank.notes.folders.rename")}
             >
@@ -1209,7 +1221,7 @@ function FolderRow({
         ) : (
           <span className="flex-1 min-w-0">
             <span className="block text-sm font-semibold truncate">{folder.name}</span>
-            <span className="block text-[11px] text-muted-foreground tabular-nums">
+            <span className="block text-2xs text-muted-foreground tabular-nums">
               {t("qbank.notes.count", { n: noteCount })}
             </span>
           </span>
@@ -1220,7 +1232,7 @@ function FolderRow({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
-              className="size-7 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              className="osler-hover-reveal osler-hover-reveal--tap size-7 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
               aria-label={t("qbank.notes.folders.menu")}
             >
               <MoreHorizontal className="size-4" />

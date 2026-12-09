@@ -8,6 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { settings } from "@/lib/osler/storage";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { splitOnPlaceholder } from "@/lib/osler/i18n/placeholder-split";
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -21,6 +22,29 @@ function isIos() {
     /iP(hone|ad|od)/.test(ua) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   return iosDevice && !("MSStream" in window);
+}
+
+/**
+ * Render a hint with the icon dropped into its `{icon}` slot.
+ *
+ * The slot is part of the translation: Arabic places the icon-bearing phrase
+ * where its own grammar wants it. The previous code stripped the token with
+ * `.replace("{icon}", "")` and then appended the icon plus the phrase again at
+ * the end of the sentence, which rendered the tail twice in both languages
+ * ("... then Add to Home Screen." followed by another "Add to Home Screen.").
+ * If a translation ever loses the token, the plain text still renders instead
+ * of a literal "{icon}" or a dropped sentence.
+ */
+function HintWithIcon({ text, icon }: { text: string; icon: React.ReactNode }) {
+  const parts = splitOnPlaceholder(text, "{icon}");
+  if (!parts) return <>{text}</>;
+  return (
+    <>
+      {parts.before}
+      {icon}
+      {parts.after}
+    </>
+  );
 }
 
 /**
@@ -143,7 +167,7 @@ export function PwaInstallButton({ className }: { className?: string }) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.96 }}
             transition={MOTION_TRANSITION.quick}
-            className="absolute right-0 top-11 z-50 w-64 rounded-lg border border-border bg-popover p-3 text-xs shadow-e3"
+            className="absolute end-0 top-11 z-50 w-64 rounded-lg border border-border bg-popover p-3 text-xs shadow-e3"
           >
             <div className="mb-2 flex items-center justify-between">
               <span className="font-medium">{t("pwa.installOsler")}</span>
@@ -157,9 +181,10 @@ export function PwaInstallButton({ className }: { className?: string }) {
             </div>
             {showIos ? (
               <p className="text-muted-foreground leading-relaxed">
-                {t("pwa.iosHint").replace("{icon}", "")}
-                <Share className="size-3.5 inline-block align-text-bottom mx-0.5" />
-                <span className="text-foreground">{t("pwa.addToHomeScreen")}</span>.
+                <HintWithIcon
+                  text={t("pwa.iosHint")}
+                  icon={<Share className="size-3.5 inline-block align-text-bottom mx-0.5" />}
+                />
               </p>
             ) : !isSecure ? (
               <p className="text-muted-foreground leading-relaxed">
@@ -169,10 +194,10 @@ export function PwaInstallButton({ className }: { className?: string }) {
               </p>
             ) : (
               <p className="text-muted-foreground leading-relaxed">
-                {t("pwa.browserHint").replace("{icon}", "")}
-                <MoreVertical className="size-3.5 inline-block align-text-bottom mx-0.5" />
-                 <span className="text-foreground">{t("pwa.installApp")}</span> /{" "}
-                 <span className="text-foreground">{t("pwa.addToHomeScreen")}</span>.
+                <HintWithIcon
+                  text={t("pwa.browserHint")}
+                  icon={<MoreVertical className="size-3.5 inline-block align-text-bottom mx-0.5" />}
+                />
               </p>
             )}
             <label className="mt-3 flex items-center gap-1.5 cursor-pointer border-t border-border pt-2">

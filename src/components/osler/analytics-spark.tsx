@@ -227,7 +227,7 @@ export const SparkTrend = React.memo(function SparkTrend({
       </svg>
       {showDelta && (
         <span
-          className="text-[11px] font-medium tabular-nums shrink-0"
+          className="text-2xs font-medium tabular-nums shrink-0"
           style={{ color }}
         >
           {deltaFormatter(first, last)}

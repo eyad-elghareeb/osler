@@ -260,7 +260,7 @@ Revoked sessions are not deleted immediately — they are kept until the next cr
 
 ### Token storage on the client
 
-The frontend stores session tokens in `sessionStorage` (per-tab fast path) **mirrored to `localStorage`** (cross-tab / cross-restart persistence). This keeps an active account signed in across new tabs and browser restarts instead of silently degrading to a local-only session. Session lifetime is sliding: the client rotates the token via `POST /v1/auth/refresh` before expiry and on 401. See [`security.md`](./security.md#session-storage-client) for the full rationale and trade-offs.
+The frontend stores access session tokens only in per-tab `sessionStorage`. An opaque refresh token in `localStorage` lets a new tab or browser restart obtain its own access token; the refresh token expires after 30 days without use and successful access-token refreshes extend that idle window. See [`security.md`](./security.md#session-storage-client) for the storage model and trade-offs.
 
 Separately, route gating is enforced client-side by `RouteGuard` (see [`security.md`](./security.md#route-gating-client-side-no-middleware)) — there is no httpOnly cookie and no `/api/auth/session` route, since the frontend is a static export with no server runtime.
 
@@ -981,8 +981,14 @@ Update the current user's display name and/or email.
 | --- | --- | --- | --- |
 | `displayName` | string | no | Trimmed and truncated to 80 chars; must be non-empty if present |
 | `email` | string \| null | no | Must pass email regex if non-null; pass `null` or `""` to clear the email; stored lowercased |
+| `currentPassword` | string | conditional | Required if and only if this request changes the stored email address and the account has a password (`has_password = 1`). Verified against the stored PBKDF2 hash. Ignored for accounts with no password, whose sign-in is the provider session. |
 
 Both fields are optional. Omitting a field leaves it unchanged.
+
+Changing the email address is the one edit that needs the account's own password: a
+stolen session could otherwise move the account onto an address the attacker
+controls and then take it over through the reset flow. A request that leaves the
+address alone never needs `currentPassword`.
 
 #### Example request
 
@@ -1024,6 +1030,13 @@ Email already in use by another account — `409`:
 
 ```json
 { "error": "That email is already in use" }
+```
+
+Wrong current password, or an address change on a password account with
+`currentPassword` missing (`401`):
+
+```json
+{ "error": "Current password is incorrect" }
 ```
 
 Missing or invalid token — `401`:
@@ -1414,6 +1427,10 @@ The `records` field inside each document must be a plain object (not an array, n
 **Flashcards**: same as QBank, but the comparison key is `lastReviewed` instead of `timestamp`.
 
 Both comparisons use `Number(value) >= Number(other)` with `0` as the default if a timestamp is missing. Ties go to the local (incoming) value, which means re-submitting the same record is idempotent.
+
+#### Snapshot concurrency
+
+Clients send the last server `updatedAt` snapshot for each pushed kind in `x-sync-since-<kind>` (for example, `x-sync-since-tracker: 1735000100000`). The legacy `If-Unmodified-Since` header is used for kinds without a per-kind header. The Worker claims each changed kind's snapshot in the same D1 batch as its document writes. If another device claimed that snapshot first, the losing write is skipped and the Worker returns `409 Conflict` with `{ "error": "Conflict: data has been modified since last fetch", "conflict": true, "serverUpdatedAt": 1735000200000, "kind": "tracker" }`. Re-fetch the server snapshot, merge it with the still-local records, and retry. The client does this automatically.
 
 #### Size limits
 
@@ -1933,6 +1950,7 @@ Update a user's role or display name.
 | --- | --- | --- | --- |
 | `role` | string | no | One of `student`, `content_admin`, `admin`. Invalid values are silently ignored (the existing role is kept). |
 | `displayName` | string | no | Trimmed and truncated to 80 chars; empty string after trimming falls back to the existing value |
+| `cohortId` | string or null | no | Trimmed cohort identifier (1–80 characters). `null` assigns the shared `default` cohort. |
 
 **Cannot demote self**: if the acting admin tries to set their own role to anything other than `admin`, the response is `400`. This prevents accidental self-lockout — ask another admin to demote you.
 
@@ -1944,7 +1962,8 @@ curl -s -X PATCH https://osler-cloud.example.workers.dev/v1/admin/users/9c7e2f1a
   -H "content-type: application/json" \
   -d '{
     "role": "content_admin",
-    "displayName": "Alice (Content Editor)"
+    "displayName": "Alice (Content Editor)",
+    "cohortId": "cardiology-2027"
   }'
 ```
 
@@ -1956,12 +1975,17 @@ curl -s -X PATCH https://osler-cloud.example.workers.dev/v1/admin/users/9c7e2f1a
   "username": "medstudent2025",
   "displayName": "Alice (Content Editor)",
   "role": "content_admin",
+  "cohortId": "cardiology-2027",
   "email": "alice@medschool.edu",
   "createdAt": 1734000000000
 }
 ```
 
-An audit log entry of action `change_role` is written with the old and new role, and the new display name.
+An audit log entry of action `change_role` is written with the old and new role, display name, and cohort assignment.
+
+### Exam cohort access
+
+Scheduled exams are assigned with the `cohortId` field on `POST /v1/admin/exams` and `PATCH /v1/admin/exams/:id`. The operator flow is: choose a stable cohort ID (for example `cardiology-2027`), call `PATCH /v1/admin/users/:id` with `{"cohortId":"cardiology-2027"}` for each student, then create or update each exam with the same `cohortId`. These REST endpoints are sufficient for current cohort management; no admin UI is required. Sending `null` assigns the shared `default` cohort. Core migration `0021_default_cohort_backfill.sql` and exams migration `0004_default_cohort_backfill.sql` backfill legacy NULL/blank values to `default`. Therefore, **every legacy exam with a NULL/blank cohort becomes a default-cohort exam; a student assigned to any named cohort will stop seeing that exam unless an operator assigns the exam to the student's named cohort.** NULL does not mean visible to all cohorts. The Worker also treats NULL/blank values written by an older Worker during rollout as `default`. `GET /v1/exams`, exam starts, attempt saves, submissions, and results remain available to a legacy/unassigned student in `default`. Named cohorts remain isolated from `default` and from other named cohorts. The fields are added by core migration `0019_user_cohort_id.sql` and exams migration `0003_exam_cohort_id.sql`.
 
 > **Note on existing sessions**: the user's currently-issued session tokens still carry their old role in the JWT payload. Role changes take effect on the next `requireUser` call because the role is looked up from the `users` table at validation time, not from the token. So role changes are effective immediately for authorization, but the `role` field in `/v1/auth/me` responses reflects the current DB state.
 
@@ -3379,14 +3403,14 @@ The `exp` field inside the JWT payload is in seconds — this is the OAuth/JWT s
 
 ### Conflict resolution in sync
 
-Sync conflicts are resolved entirely by timestamp. There is no server-side conflict detection, no versioning, no diff API for sync — the merge rules are:
+Sync uses per-kind server snapshots to reject concurrent stale writes, then merges records by their timestamps:
 
 - **QBank**: newer `timestamp` wins (ties go to local).
 - **Flashcards**: newer `lastReviewed` wins (ties go to local).
 
-This means if two devices edit the same QBank question offline and then sync, the one with the newer timestamp overwrites the older one — no merge, no three-way diff. For Osler's use case (per-question answer history) this is correct because each question's record is an atomic snapshot, not a partial update.
+If two devices edit different records offline, the client re-pulls and retries so both records converge. If both edit the same QBank question, the record with the newer timestamp wins; there is no three-way field-level diff. For Osler's use case (per-question answer history) each question's record is an atomic snapshot, not a partial update.
 
-If a user reports "my progress was lost", the most common cause is that they had an older device with stale data sync after a newer device had already synced. There is no recovery — the older device's data was correctly discarded by the merge rule. The fix is to ensure devices sync regularly so timestamps stay current.
+If a user reports "my progress was lost", check whether the same record was edited on multiple devices and compare its record timestamp. A 409 keeps the losing device's local changes available for re-pull and retry; same-record edits still resolve by the merge rules above.
 
 ---
 

@@ -72,8 +72,11 @@ export default function GlobalError({ error }: { error: Error & { digest?: strin
           padding: "1.5rem",
           background: "var(--background, #050911)",
           color: "var(--foreground, #f9fcff)",
+          // Cairo first: this screen renders Arabic copy too, and Geist is a
+          // Latin-only face. With Geist first the Arabic fell through to the
+          // system face while the Latin text stayed on Geist.
           fontFamily:
-            "var(--font-geist-sans), system-ui, -apple-system, 'Segoe UI', sans-serif",
+            "var(--font-cairo), var(--font-geist-sans), system-ui, -apple-system, 'Segoe UI', sans-serif",
         }}
       >
         <div style={{ maxWidth: "24rem", textAlign: "center" }}>

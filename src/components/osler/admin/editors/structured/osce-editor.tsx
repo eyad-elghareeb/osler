@@ -742,6 +742,7 @@ export const DataTableBlock = React.memo(function DataTableBlock({
             variant="ghost"
             className="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0"
             onClick={handleRemove}
+            aria-label={t("admin.structured.removeTable")}
           >
             <Trash2 className="size-3.5" />
           </Button>
@@ -791,6 +792,7 @@ export const DataTableDataRow = React.memo(function DataTableDataRow({
   onPatchCell: (ti: number, ri: number, ci: number, v: string) => void;
   onRemoveRow: (ti: number, ri: number) => void;
 }) {
+  const { t } = useI18n();
   const handleRemove = React.useCallback(() => onRemoveRow(ti, ri), [onRemoveRow, ti, ri]);
   return (
     <div className="flex items-center gap-1.5">
@@ -809,6 +811,7 @@ export const DataTableDataRow = React.memo(function DataTableDataRow({
           variant="ghost"
           className="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0"
           onClick={handleRemove}
+          aria-label={t("admin.structured.removeRow")}
         >
           <X className="size-3.5" />
         </Button>
@@ -1003,7 +1006,7 @@ export function DataImagesField({
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-primary/10 border-2 border-dashed border-primary/60 rounded pointer-events-none">
             <div className="flex flex-col items-center gap-1 text-primary">
               <ImagePlus className="size-5" />
-              <span className="text-[11px] font-medium">{t("admin.markdown.dropToUpload")}</span>
+              <span className="text-2xs font-medium">{t("admin.markdown.dropToUpload")}</span>
             </div>
           </div>
         )}
@@ -1070,6 +1073,7 @@ export const DataImageRow = React.memo(function DataImageRow({
           variant="ghost"
           className="text-destructive hover:text-destructive hover:bg-destructive/10"
           onClick={handleRemove}
+          aria-label={t("admin.structured.removeImage")}
         >
           <Trash2 className="size-3.5" />
         </Button>

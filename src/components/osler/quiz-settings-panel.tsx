@@ -1,5 +1,6 @@
 "use client";
 
+import { settingLockedDuringExam } from "@/lib/osler/exam-settings";
 import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import { springSoft } from "@/lib/osler/motion";
@@ -65,6 +66,9 @@ const ALIGN_OPTIONS: Array<{
 interface QuizSettingsPanelProps {
   open: boolean;
   onClose: () => void;
+  /** A timed attempt is running: lock the settings that would change it
+   *  mid-flight (see src/lib/osler/exam-settings.ts). */
+  examMode?: boolean;
   /** Tone: "header" when invoked from the navy QBank header bar, "surface" otherwise */
   tone?: "header" | "surface";
 }
@@ -73,12 +77,15 @@ export function QuizSettingsPanel({
   open,
   onClose,
   tone = "header",
+  examMode = false,
 }: QuizSettingsPanelProps) {
   const platform = usePlatform();
   const { t, rtl } = useI18n();
   const { isDark, setVariant } = useOslerTheme();
   const { settings, update, reset } = useQuizSettings();
   const isPhone = platform.isPhone;
+  // One list decides what an exam attempt locks (src/lib/osler/exam-settings.ts).
+  const locked = (key: string) => examMode && settingLockedDuringExam(key);
 
   const resizable = useResizableSidebar({
     storageKey: "osler-quiz-settings-width",
@@ -118,7 +125,7 @@ export function QuizSettingsPanel({
             "size-9 rounded-full flex items-center justify-center",
             tone === "header"
               ? "bg-primary-foreground/15"
-              : "bg-primary/15 text-primary"
+              : "bg-primary/15 text-primary-bright"
           )}
         >
           <Sliders className="size-4" />
@@ -127,7 +134,7 @@ export function QuizSettingsPanel({
           <h3 className="text-sm font-semibold">{t("qbank.settings.title")}</h3>
           <p
             className={cn(
-              "text-[11px]",
+              "text-2xs",
               tone === "header" ? "text-primary-foreground/70" : "text-muted-foreground"
             )}
           >
@@ -187,7 +194,9 @@ export function QuizSettingsPanel({
           </Section>
         </div>
 
-        {/* Test interface: standard Osler view or the UWorld-style runner */}
+        {/* Test interface: standard Osler view or the UWorld-style runner.
+            Locked during a timed attempt: it swaps the mounted runner. */}
+        {!locked("interfaceMode") && (
         <div data-walkthrough="quiz-settings-interface">
           <Section
             icon={LayoutTemplate}
@@ -212,6 +221,7 @@ export function QuizSettingsPanel({
             </div>
           </Section>
         </div>
+        )}
 
         {/* Typography */}
         <div data-walkthrough="quiz-settings-typography">
@@ -276,6 +286,7 @@ export function QuizSettingsPanel({
             title={t("qbank.settings.section.behavior")}
             description={t("qbank.settings.section.behavior.desc")}
           >
+            {!locked("autoSubmit") && (
             <Field
               label={t("qbank.settings.autoSubmit")}
               description={t("qbank.settings.autoSubmit.desc")}
@@ -286,7 +297,9 @@ export function QuizSettingsPanel({
                 onCheckedChange={(v) => update({ autoSubmit: v })}
               />
             </Field>
+            )}
 
+            {!locked("autoAdvance") && (
             <Field
               label={t("qbank.settings.autoAdvance")}
               description={t("qbank.settings.autoAdvance.desc")}
@@ -297,7 +310,9 @@ export function QuizSettingsPanel({
                 onCheckedChange={(v) => update({ autoAdvance: v })}
               />
             </Field>
+            )}
 
+            {!locked("allowRetry") && (
             <Field
               label={t("qbank.settings.allowRetry")}
               description={t("qbank.settings.allowRetry.desc")}
@@ -308,7 +323,9 @@ export function QuizSettingsPanel({
                 onCheckedChange={(v) => update({ allowRetry: v })}
               />
             </Field>
+            )}
 
+            {!locked("confirmFinish") && (
             <Field
               label={t("qbank.settings.confirmFinish")}
               description={t("qbank.settings.confirmFinish.desc")}
@@ -319,6 +336,7 @@ export function QuizSettingsPanel({
                 onCheckedChange={(v) => update({ confirmFinish: v })}
               />
             </Field>
+            )}
 
             <Field
               label={t("qbank.settings.scrolling")}
@@ -331,6 +349,7 @@ export function QuizSettingsPanel({
               />
             </Field>
 
+            {!locked("timerWarnSec") && (
             <Field
               label={t("qbank.settings.timerWarn")}
               description={t("qbank.settings.timerWarn.desc")}
@@ -353,6 +372,7 @@ export function QuizSettingsPanel({
                 ))}
               </div>
             </Field>
+            )}
 
             <Field
               label={t("qbank.settings.explanationLayout")}
@@ -391,7 +411,7 @@ export function QuizSettingsPanel({
                       <span className={cn("block text-xs font-medium", settings.proximitySidebar && "text-primary")}>
                         {t("qbank.settings.proximitySidebar")}
                       </span>
-                      <span className="block text-[11px] text-muted-foreground">
+                      <span className="block text-2xs text-muted-foreground">
                         {t("qbank.settings.proximitySidebar.desc")}
                       </span>
                     </span>
@@ -467,7 +487,7 @@ export function QuizSettingsPanel({
                     )}
                   >
                     <Icon className="size-4" />
-                    <span className="text-[11px] font-medium">{t(opt.key as StringKey)}</span>
+                    <span className="text-2xs font-medium">{t(opt.key as StringKey)}</span>
                   </button>
                 );
               })}
@@ -481,7 +501,7 @@ export function QuizSettingsPanel({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => reset()}
+            onClick={() => reset(examMode)}
             className="w-full h-9 rounded-lg"
           >
             <RotateCcw className="size-3.5 me-1.5" />
@@ -508,7 +528,7 @@ export function QuizSettingsPanel({
                   // Docked root starts below the grown session header (3rem +
                   // top inset) so the two never overlap on inset devices.
                   "fixed top-[calc(3rem+var(--osler-top-inset,0px))] bottom-0 z-50 border-l border-border bg-card shadow-e4 flex flex-col safe-pb",
-                  rtl ? "left-0" : "right-0",
+                  "start-0",
                 )
           }
           style={
@@ -563,7 +583,7 @@ function LayoutOption({
       <Icon className="size-4" />
       <div>
         <div className="text-xs font-semibold text-foreground">{label}</div>
-        <div className="text-[11px] text-muted-foreground">{description}</div>
+        <div className="text-2xs text-muted-foreground">{description}</div>
       </div>
     </button>
   );

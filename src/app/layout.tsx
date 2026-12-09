@@ -8,7 +8,7 @@ import { OslerI18nProvider } from "@/components/osler/i18n-provider";
 import { AnimationsProvider } from "@/components/osler/animations-provider";
 import { SerwistProvider } from "@/components/osler/serwist-provider";
 import { AnalyticsProvider } from "@/components/osler/analytics-provider";
-import { LANG_INIT_SCRIPT } from "@/lib/osler/i18n";
+import { LANG_INIT_SCRIPT, UI_LANG_STORAGE_KEY } from "@/lib/osler/i18n";
 import { getBuildTimeSiteConfig } from "@/lib/osler/config.server";
 
 /**
@@ -33,6 +33,9 @@ const geistMono = localFont({
   variable: "--font-geist-mono",
   weight: "100 900",
   display: "swap",
+  // Not on the first paint of any route: preloading it only competes
+  // with the JS the shell actually needs.
+  preload: false,
 });
 
 // English UI face. LTR only: Arabic stays on Cairo (see globals.css).
@@ -91,6 +94,9 @@ const cairoArabic = localFont({
   variable: "--font-cairo-arabic",
   weight: "200 1000",
   display: "swap",
+  // Arabic-only face: 31 KB that an English-UI student never uses on a
+  // cold load. Fetched on the first Arabic string instead.
+  preload: false,
   // next/font would otherwise inject a no-unicode-range Arial fallback face
   // between the two subsets, shadowing Cairo's own Latin glyphs.
   adjustFontFallback: false,
@@ -101,6 +107,8 @@ const cairoLatin = localFont({
   variable: "--font-cairo-latin",
   weight: "200 1000",
   display: "swap",
+  // Latin subset of the Arabic face: same reasoning as --font-cairo-arabic.
+  preload: false,
   adjustFontFallback: false,
 });
 
@@ -133,7 +141,7 @@ const WCO_INIT_SCRIPT = `(function(){try{var o=window.navigator.windowControlsOv
  * the gate must be legible in all 16 themes without knowing which is active.
  */
 const BOOT_GATE_CSS = `
-#osler-boot-gate{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:1.5rem;background:var(--background);color:var(--foreground);font-family:var(--font-geist-sans),system-ui,-apple-system,sans-serif}
+#osler-boot-gate{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:1.5rem;background:var(--background);color:var(--foreground);font-family:var(--font-cairo),var(--font-geist-sans),system-ui,-apple-system,sans-serif}
 #osler-boot-gate[hidden]{display:none}
 .osler-boot-gate__card{max-width:24rem;text-align:center}
 .osler-boot-gate__title{font-size:1rem;font-weight:600;margin:0 0 .5rem}
@@ -159,7 +167,7 @@ html[lang="ar"] #osler-boot-gate [lang="ar"]{display:inline}
  * the "every navigation shows an error, reload fixes it" report. A node React
  * never rendered is invisible to the reconciler, so native removal is safe.
  */
-const BOOT_GATE_SCRIPT = `(function(){var t=${BOOT_GATE_MS};var HTML='<div class="osler-boot-gate__card"><p class="osler-boot-gate__title"><span lang="en">Still loading…</span><span lang="ar">\\u0644\\u0627 \\u064a\\u0632\\u0627\\u0644 \\u0627\\u0644\\u062a\\u062d\\u0645\\u064a\\u0644 \\u062c\\u0627\\u0631\\u064a\\u064b\\u0627\\u2026</span></p><p class="osler-boot-gate__body"><span lang="en">This page is taking longer than usual. It may need a connection to finish loading.</span><span lang="ar">\\u062a\\u0633\\u062a\\u063a\\u0631\\u0642 \\u0647\\u0630\\u0647 \\u0627\\u0644\\u0635\\u0641\\u062d\\u0629 \\u0648\\u0642\\u062a\\u064b\\u0627 \\u0623\\u0637\\u0648\\u0644 \\u0645\\u0646 \\u0627\\u0644\\u0645\\u0639\\u062a\\u0627\\u062f. \\u0642\\u062f \\u062a\\u062d\\u062a\\u0627\\u062c \\u0625\\u0644\\u0649 \\u0627\\u062a\\u0635\\u0627\\u0644 \\u0644\\u0625\\u0643\\u0645\\u0627\\u0644 \\u0627\\u0644\\u062a\\u062d\\u0645\\u064a\\u0644.</span></p><button type="button" class="osler-boot-gate__btn" data-retry="1"><span lang="en">Reload</span><span lang="ar">\\u0625\\u0639\\u0627\\u062f\\u0629 \\u0627\\u0644\\u062a\\u062d\\u0645\\u064a\\u0644</span></button></div>';function ready(){return window.__OSLER_ROUTE_READY__===true}function ensure(){try{if(ready())return null;var el=document.getElementById("osler-boot-gate");if(!el){el=document.createElement("div");el.id="osler-boot-gate";el.setAttribute("hidden","");el.innerHTML=HTML;var b=el.querySelector("[data-retry]");if(b)b.addEventListener("click",function(){location.reload()});(document.body||document.documentElement).appendChild(el)}return el}catch(e){return null}}function gate(){var el=ensure();if(el){try{el.removeAttribute("hidden")}catch(e){}}}document.addEventListener("DOMContentLoaded",ensure);setTimeout(gate,t);window.addEventListener("load",function(){setTimeout(gate,t)});document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")setTimeout(gate,1500)});window.addEventListener("online",function(){setTimeout(gate,1500)})})();`;
+const BOOT_GATE_SCRIPT = `(function(){var t=${BOOT_GATE_MS};var LK='${UI_LANG_STORAGE_KEY}';function syncLang(){try{var v=localStorage.getItem(LK);var l=(v==='ar'||v==='en')?v:'en';var h=document.documentElement;h.setAttribute('lang',l);h.setAttribute('dir',l==='ar'?'rtl':'ltr');if(l==='ar'){h.classList.add('osler-ar')}else{h.classList.remove('osler-ar')}}catch(e){}}var HTML='<div class="osler-boot-gate__card"><p class="osler-boot-gate__title"><span lang="en">Still loading…</span><span lang="ar">\\u0644\\u0627 \\u064a\\u0632\\u0627\\u0644 \\u0627\\u0644\\u062a\\u062d\\u0645\\u064a\\u0644 \\u062c\\u0627\\u0631\\u064a\\u064b\\u0627\\u2026</span></p><p class="osler-boot-gate__body"><span lang="en">This page is taking longer than usual to start. Reloading usually fixes it.</span><span lang="ar">\\u064a\\u0633\\u062a\\u063a\\u0631\\u0642 \\u0628\\u062f\\u0621 \\u0647\\u0630\\u0647 \\u0627\\u0644\\u0635\\u0641\\u062d\\u0629 \\u0648\\u0642\\u062a\\u064b\\u0627 \\u0623\\u0637\\u0648\\u0644 \\u0645\\u0646 \\u0627\\u0644\\u0645\\u0639\\u062a\\u0627\\u062f\\u002e \\u063a\\u0627\\u0644\\u0628\\u064b\\u0627 \\u0645\\u0627 \\u062a\\u062d\\u0644 \\u0625\\u0639\\u0627\\u062f\\u0629 \\u0627\\u0644\\u062a\\u062d\\u0645\\u064a\\u0644 \\u0627\\u0644\\u0645\\u0634\\u0643\\u0644\\u0629\\u002e</span></p><button type="button" class="osler-boot-gate__btn" data-retry="1"><span lang="en">Reload</span><span lang="ar">\\u0625\\u0639\\u0627\\u062f\\u0629 \\u0627\\u0644\\u062a\\u062d\\u0645\\u064a\\u0644</span></button></div>';function ready(){return window.__OSLER_ROUTE_READY__===true}function ensure(){try{if(ready())return null;var el=document.getElementById("osler-boot-gate");if(!el){el=document.createElement("div");el.id="osler-boot-gate";el.setAttribute("hidden","");el.innerHTML=HTML;var b=el.querySelector("[data-retry]");if(b)b.addEventListener("click",function(){location.reload()});(document.body||document.documentElement).appendChild(el)}return el}catch(e){return null}}function gate(){syncLang();var el=ensure();if(el){try{el.removeAttribute("hidden")}catch(e){}}}document.addEventListener("DOMContentLoaded",ensure);setTimeout(gate,t);window.addEventListener("load",function(){setTimeout(gate,t)});document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")setTimeout(gate,1500)});window.addEventListener("online",function(){setTimeout(gate,1500)})})();`;
 
 /**
  * iOS 27 installed-PWA top blur workaround. `navigator.standalone` exists on
@@ -183,11 +191,16 @@ const IOS_PWA_BLUR_FIX_SCRIPT = `(function(){try{if(!navigator.standalone)return
  * other devices. Prefer the configured canonical origin, falling back to
  * the Cloudflare Pages build URL when deploying there.
  */
-const siteUrl = siteConfig.url ?? process.env.CF_PAGES_URL;
-const metadataBase = siteUrl ? new URL(siteUrl) : undefined;
+const siteUrl = siteConfig.url?.trim()
+  || process.env.NEXT_PUBLIC_SITE_URL?.trim()
+  || process.env.CF_PAGES_URL?.trim();
+if (!siteUrl && process.env.NODE_ENV === "production") {
+  throw new Error("Set site.url in public/osler.config.json or NEXT_PUBLIC_SITE_URL before a production build.");
+}
+const metadataBase = new URL(siteUrl || "http://localhost:3000");
 
 export const metadata: Metadata = {
-  ...(metadataBase ? { metadataBase } : {}),
+  metadataBase,
   title: `${siteName} — ${siteTagline}`,
   description:
     `${siteName} — Quiz, Question Bank, Flashcards, Written Prompts, and OSCE clinical cases.`,
@@ -286,6 +299,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      dir="ltr"
       suppressHydrationWarning
       className={`dark ${geistSans.variable} ${geistMono.variable} ${newsreader.variable} ${playfair.variable} ${jetbrainsMono.variable} ${cairoArabic.variable} ${cairoLatin.variable} ${googleSans.variable} ${oswald.variable}`}
       data-blur="off"

@@ -133,7 +133,7 @@ export function NativeSettingsSection() {
               </Button>
             </div>
             {!hapticsOn && (
-              <p className="text-[11px] text-muted-foreground/70 mt-2">
+              <p className="text-2xs text-muted-foreground/70 mt-2">
                 {t("native.haptics.unsupported")}
               </p>
             )}
@@ -164,7 +164,7 @@ export function NativeSettingsSection() {
               disabled
             />
             {!vtOn && (
-              <p className="text-[11px] text-muted-foreground/70 mt-2">
+              <p className="text-2xs text-muted-foreground/70 mt-2">
                 {t("native.viewTransitions.desc")}
               </p>
             )}
@@ -190,7 +190,7 @@ export function NativeSettingsSection() {
               label={t("animations.enable")}
             />
             {!animationsOn && (
-              <p className="text-[11px] text-muted-foreground/70 mt-2">
+              <p className="text-2xs text-muted-foreground/70 mt-2">
                 {t("animations.reduceHint")}
               </p>
             )}
@@ -215,7 +215,7 @@ export function NativeSettingsSection() {
               label={t("native.blur.enable")}
             />
             {!blurOn && (
-              <p className="text-[11px] text-muted-foreground/70 mt-2">
+              <p className="text-2xs text-muted-foreground/70 mt-2">
                 {t("native.blur.offHint")}
               </p>
             )}
@@ -258,7 +258,7 @@ export function NativeSettingsSection() {
                 onChange={toggleIosBlurFix}
                 label={t("native.iosBlur.enable")}
               />
-              <p className="text-[11px] text-muted-foreground/70 mt-2">
+              <p className="text-2xs text-muted-foreground/70 mt-2">
                 {t("native.iosBlur.onlyHint")}
               </p>
             </div>

@@ -20,6 +20,7 @@
  */
 
 import { resolveContentAsset, renderRichText } from "./richtext";
+import { createRetryingLoader } from "./lazy-module";
 
 interface Pipeline {
   unified: (typeof import("unified"))["unified"];
@@ -32,40 +33,60 @@ interface Pipeline {
   defaultSchema: Record<string, unknown>;
 }
 
-let pipelinePromise: Promise<Pipeline> | null = null;
+/**
+ * A dynamic import that failed is a network fact, not a code fact: name the
+ * module so the console error says which chunk is missing instead of the
+ * browser's generic "Loading chunk failed".
+ */
+class PipelineLoadError extends Error {
+  readonly moduleName: string;
 
-function loadPipeline(): Promise<Pipeline> {
-  pipelinePromise ??= (async (): Promise<Pipeline> => {
-    const [
-      { unified },
-      { default: remarkParse },
-      { default: remarkGfm },
-      { default: remarkRehype },
-      { default: rehypeRaw },
-      sanitizeMod,
-      { default: rehypeStringify },
-    ] = await Promise.all([
-      import("unified"),
-      import("remark-parse"),
-      import("remark-gfm"),
-      import("remark-rehype"),
-      import("rehype-raw"),
-      import("rehype-sanitize"),
-      import("rehype-stringify"),
-    ]);
-    return {
-      unified,
-      remarkParse,
-      remarkGfm,
-      remarkRehype,
-      rehypeRaw,
-      rehypeSanitize: sanitizeMod.default,
-      rehypeStringify,
-      defaultSchema: sanitizeMod.defaultSchema as Record<string, unknown>,
-    };
-  })();
-  return pipelinePromise;
+  constructor(moduleName: string, cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(`markdown pipeline module "${moduleName}" failed to load: ${detail}`);
+    this.name = "PipelineLoadError";
+    this.moduleName = moduleName;
+    this.cause = cause;
+  }
 }
+
+async function importPipelineModule<T>(name: string, load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch (error) {
+    throw new PipelineLoadError(name, error);
+  }
+}
+
+const loadPipeline = createRetryingLoader(async (): Promise<Pipeline> => {
+  const [
+    { unified },
+    { default: remarkParse },
+    { default: remarkGfm },
+    { default: remarkRehype },
+    { default: rehypeRaw },
+    sanitizeMod,
+    { default: rehypeStringify },
+  ] = await Promise.all([
+    importPipelineModule("unified", () => import("unified")),
+    importPipelineModule("remark-parse", () => import("remark-parse")),
+    importPipelineModule("remark-gfm", () => import("remark-gfm")),
+    importPipelineModule("remark-rehype", () => import("remark-rehype")),
+    importPipelineModule("rehype-raw", () => import("rehype-raw")),
+    importPipelineModule("rehype-sanitize", () => import("rehype-sanitize")),
+    importPipelineModule("rehype-stringify", () => import("rehype-stringify")),
+  ]);
+  return {
+    unified,
+    remarkParse,
+    remarkGfm,
+    remarkRehype,
+    rehypeRaw,
+    rehypeSanitize: sanitizeMod.default,
+    rehypeStringify,
+    defaultSchema: sanitizeMod.defaultSchema as Record<string, unknown>,
+  };
+});
 
 /**
  * KaTeX math support — the SAME katex module the Milkdown Crepe reader/editor
@@ -81,20 +102,13 @@ interface MathSupport {
   katex: (typeof import("katex"))["default"];
 }
 
-let mathPromise: Promise<MathSupport> | null = null;
-
-function loadMath(): Promise<MathSupport> {
-  mathPromise ??= Promise.all([
-    import("remark-math"),
-    import("katex"),
-  ]).then(([{ default: remarkMath }, { default: katex }]) => ({ remarkMath, katex }));
-  // A rejected import (e.g. offline on the first math question) must not stay
-  // cached forever — clear it so the next math question can retry.
-  mathPromise.catch(() => {
-    mathPromise = null;
-  });
-  return mathPromise;
-}
+const loadMath = createRetryingLoader(
+  async (): Promise<MathSupport> =>
+    Promise.all([
+      importPipelineModule("remark-math", () => import("remark-math")),
+      importPipelineModule("katex", () => import("katex")),
+    ]).then(([{ default: remarkMath }, { default: katex }]) => ({ remarkMath, katex })),
+);
 
 /** Cheap pre-test so packs whose content never mentions `$` never load it. A
  * false positive only costs one tiny lazy import; real math detection is
@@ -304,8 +318,13 @@ function resolveImage(src: string, category: string, packPath: string): string |
 /**
  * Render markdown to sanitized HTML with full GFM support.
  *
- * Returns the synchronous subset's HTML unchanged when the pipeline fails, so a
- * missing plugin can never leave a question blank.
+ * A plugin import that fails rejects with `PipelineLoadError` naming the
+ * module: that is a network failure the caller can retry, and the loaders are
+ * reset on rejection so the retry really does re-fetch. Anything else (the
+ * pipeline loaded but this text broke it) cannot be fixed by retrying, so it is
+ * logged and the synchronous subset's HTML is returned instead — a question is
+ * never blanked. The subset is passed `plainFallback`, so it shows the source
+ * as plain text rather than printing `$$` and `###` at the student.
  *
  * The serialize step emits a `\n` after every block element; call sites must
  * not render question HTML inside a `white-space: pre-wrap` container or those
@@ -317,7 +336,7 @@ export async function renderFullMarkdown(
   category: string,
   packPath: string,
 ): Promise<string> {
-  const fallback = renderRichText(markdown, category, packPath);
+  const fallback = renderRichText(markdown, category, packPath, { plainFallback: true });
   if (!markdown.trim()) return fallback;
   // Admin preview inlines private draft images as data URIs. Never put those
   // base64 strings in (or as the key of) the module-global render cache — they
@@ -386,8 +405,18 @@ export async function renderFullMarkdown(
       if (oldest !== undefined) cache.delete(oldest);
     }
     return html;
-  } catch {
+  } catch (error) {
+    if (error instanceof PipelineLoadError) {
+      // Retriable: the caller retries with backoff, and the loader slot is
+      // already clear for that attempt. Logged once per attempt so a device
+      // that keeps failing leaves a trail naming the chunk.
+      console.error(
+        `[osler] markdown pipeline unavailable (${error.moduleName}): ${error.message}`,
+      );
+      throw error;
+    }
     // Never let a renderer failure blank a question.
+    console.error("[osler] markdown render failed; showing the plain-text fallback", error);
     return fallback;
   }
 }

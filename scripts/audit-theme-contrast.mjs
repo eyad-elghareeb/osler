@@ -199,8 +199,8 @@ function effective(t) {
   if (t.info) base["info-soft"] = `rel(${t.info},l c h,0.14)`;
   if (t.border) {
     base["border-strong"] = t.variant === "light"
-      ? `rel(${t.border},calc(l * 0.9) c h)`
-      : `rel(${t.border},l c h,0.16)`;
+      ? `rel(${t.border},calc(l - 0.29) c h)`
+      : `rel(${t.border},l c h,0.42)`;
   }
   return base;
 }
@@ -286,6 +286,11 @@ const PAIRS = [
    * its icon (that pair is asserted below). Kept out of the table rather than
    * listed-and-failing, so the failure count stays meaningful. */
   ["foreground", "primary/10", AA, "managed badge label on card"],
+  /* The active-chip LABEL now reads `primary-bright` (DS-01): the tint stays
+   * the fill, the label is the lifted text token. Both tints are asserted, so
+   * a palette edit that dims `primaryBright` fails here instead of shipping. */
+  ["primary-bright", "primary/10", AA, "active chip label on a 10% tint"],
+  ["primary-bright", "primary/15", AA, "active chip label on a 15% tint"],
   /* "active chip" label, if it were moved to `primary-bright` instead — reported
    * below, not asserted, and note that it does NOT rescue the case. */
   ["info", "info/10", AA, "staged badge label on card"],
@@ -305,27 +310,22 @@ const PAIRS = [
 /* ── 5. report ───────────────────────────────────────────────────────── */
 
 /* ── 4b. REPORTED, not asserted ─────────────────────────────────────────
- * The "active chip" idiom — `bg-primary/10 text-primary` — is used ~60 times
- * across the app: tabs, segmented controls, view-mode toggles, status badges,
- * selected rows, onboarding steps. The chip's LABEL is text, so the pair owes
- * 4.5:1, and it does not clear it. These are printed with their real numbers
- * and deliberately kept OUT of the failure count, because the only fix that
- * works in all 16 themes is a product decision rather than a value tweak:
+ * The "active chip" idiom — `bg-primary/10 text-primary` — used to be the
+ * label colour on ~80 sites. The label is text, so the pair owes 4.5:1, and
+ * `--primary` is a FILL: it never clears it. DS-01 moved every label to
+ * `primary-bright` (asserted above; all 16 themes pass) and left `text-primary`
+ * on icon-only tiles, where the glyph owes 3:1 and 3.43:1 is enough.
  *
- *   - `primary-bright` does NOT rescue it (measured below — still short in
- *     crimson-ed, midnight and warm-sand), so there is no token swap.
- *   - moving the label to `foreground` and letting the BORDER carry the colour
- *     does pass everywhere, but it changes how every active chip reads.
- *
- * Fixing this means editing ~60 call sites at once and re-looking at each
- * surface. It is a decision for the design owner, not a silent refactor, so it
- * is surfaced here on every run instead of being quietly normalised away. */
+ * The rows below keep the raw `primary`-on-tint numbers visible, because they
+ * are still the reference for "is this an icon tile or a label?": anything
+ * under 4.5:1 must not carry text. They are reported, not asserted, so an
+ * icon tile can legitimately paint `text-primary` on a tint. */
 const REPORTED = [
-  ["primary", "primary/5", "active chip label on a 5% tint"],
-  ["primary", "primary/10", "active chip label on a 10% tint (the common case)"],
-  ["primary", "primary/15", "active chip label on a 15% tint"],
-  ["primary-bright", "primary/10", "…if the label moved to primary-bright instead"],
-  ["foreground", "primary/10", "…if the label moved to foreground (passes)"],
+  ["primary", "primary/5", "primary on a 5% tint (icon tiles only)"],
+  ["primary", "primary/10", "primary on a 10% tint (icon tiles only)"],
+  ["primary", "primary/15", "primary on a 15% tint (icon tiles only)"],
+  ["primary-bright", "primary/5", "…primary-bright on a 5% tint (the label token)"],
+  ["foreground", "primary/10", "…foreground on a 10% tint"],
 ];
 {
   const byPair = new Map();
@@ -402,11 +402,13 @@ for (const th of all) {
   const cb = contrast(over(b, over(card, bg)), over(card, bg));
   const cs = contrast(over(s, over(card, bg)), over(card, bg));
   const ratio = cs / cb;
-  const bad = ratio < 1.25;
+  /* Meaningful boundaries must reach 3:1 on their card; decorative
+   * hairlines only need to be visible (1.4:1). */
+  const bad = cs < 3.0 || cb < 1.4;
   if (bad) strongBad++;
-  console.log(`  ${th.id.padEnd(22)} border ${fmt(cb)}:1  strong ${fmt(cs)}:1  = ${fmt(ratio)}x${bad ? "  <-- NOT STRONGER" : ""}`);
+  console.log(`  ${th.id.padEnd(22)} border ${fmt(cb)}:1  strong ${fmt(cs)}:1  = ${fmt(ratio)}x${bad ? "  <-- BELOW TARGET" : ""}`);
 }
-if (strongBad) rows.push({ theme: "(all)", pair: "border-strong relative to border", min: 1.25, ratio: 0, ok: false });
+if (strongBad) rows.push({ theme: "(all)", pair: "border-strong 3:1 / border 1.4:1 on card", min: 3.0, ratio: 0, ok: false });
 
 /* hue drift: primary-hover vs primary */
 console.log("── primary-hover: does hover keep the palette's own hue? ──");

@@ -122,11 +122,15 @@ if (new Set(allNames.map((n) => ids[n])).size !== allNames.length) {
 
 console.log("── 2/6 · Activating shard bindings in wrangler.toml");
 let configOut = config;
-// d1 commands resolve databases through wrangler.toml, so a primary binding
-// still holding the committed placeholder would break later steps. Fill it
-// in from the account — real IDs are never overwritten.
-if (configOut.includes(`database_id = "REPLACE_WITH_D1_DATABASE_ID"`)) {
-  configOut = configOut.replace(`database_id = "REPLACE_WITH_D1_DATABASE_ID"`, `database_id = "${ids[CORE_DB]}"`);
+// The template leaves environment-specific IDs unset. Add the account's
+// existing core database ID when enabling shards; preserve a configured ID.
+const coreStart = configOut.indexOf("[[d1_databases]]");
+const coreEnd = configOut.indexOf("\n[[d1_databases]]", coreStart + 1);
+const coreBlock = configOut.slice(coreStart, coreEnd < 0 ? undefined : coreEnd);
+if (!/^\s*database_id\s*=/m.test(coreBlock)) {
+  const nameLine = `database_name = "${CORE_DB}"`;
+  if (!coreBlock.includes(nameLine)) throw new Error(`Primary ${CORE_DB} D1 binding is missing`);
+  configOut = configOut.replace(nameLine, `${nameLine}\ndatabase_id = "${ids[CORE_DB]}"`);
   console.log(`   filled in primary ${CORE_DB} id (${ids[CORE_DB]})`);
 }
 const beginAt = configOut.indexOf(BEGIN);

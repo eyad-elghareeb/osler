@@ -52,7 +52,7 @@ function ProfileIcon({ className }: { className?: string }) {
   return (
     <span className="relative inline-flex items-center justify-center">
       <UserIcon className={className} />
-      <Cog className={cn("absolute -bottom-0.5 size-2.5 text-muted-foreground", rtl ? "-left-0.5" : "-right-0.5")} />
+      <Cog className={cn("absolute -bottom-0.5 size-2.5 text-muted-foreground", "-start-0.5")} />
     </span>
   );
 }
@@ -86,7 +86,9 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
         "osler-vt-tabbar osler-tabbar osler-tap-none md:hidden fixed inset-x-0 bottom-0 z-50 flex",
         immersive && "hidden"
       )}
-      role="tablist"
+      // Navigation, not tabs: these change the route, there is no tabpanel,
+      // no aria-controls and no arrow-key model, so tab semantics told screen
+      // readers to press arrow keys that do nothing.
       aria-label={t("nav.primary")}
     >
       {TABS.map((tab) => {
@@ -96,8 +98,7 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
           <button
             key={tab.id}
             type="button"
-            role="tab"
-            aria-selected={active}
+            aria-current={active ? "page" : undefined}
             aria-label={t(tab.labelKey)}
             onPointerEnter={() => prefetch(tab.id)}
             onTouchStart={() => prefetch(tab.id)}

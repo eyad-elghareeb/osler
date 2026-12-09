@@ -1192,7 +1192,29 @@ fn run_streaming_cmd(cmd_name: &str, args: &[&str], cwd: &Path) -> Result<String
 
     log_info(format!("Executing: {} {} in {}", cmd_name, args.join(" "), cwd.display()));
 
-    let mut cmd = if cfg!(target_os = "windows") {
+    // Windows: `npm` / `npx` are `.cmd` shims, so they need cmd.exe to resolve.
+    // `node` is a real executable and must NOT go through cmd.exe: cmd re-parses
+    // the command line, so a project name like `app & calc` runs `calc`, and a
+    // stray `&` truncates the command (deploy_full_stack passes project, worker,
+    // D1, R2 and origin straight from the admin UI into a `node` invocation).
+    let needs_shell = cfg!(target_os = "windows")
+        && !cmd_name.eq_ignore_ascii_case("node")
+        && !cmd_name.to_ascii_lowercase().ends_with(".exe");
+    if needs_shell {
+        // Arguments reach cmd.exe as one command line, where & | < > ^ % are
+        // metacharacters even inside quotes. Refuse dynamic ones instead of
+        // trying to escape them.
+        for a in args {
+            if a.chars().any(|c| matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '"' | '\r' | '\n')) {
+                return Err(format!(
+                    "Refusing to run `{}` with a shell metacharacter in argument {:?}",
+                    cmd_name, a
+                ));
+            }
+        }
+    }
+
+    let mut cmd = if needs_shell {
         let mut c = Command::new("cmd");
         c.args(["/C", cmd_name]);
         for a in args {

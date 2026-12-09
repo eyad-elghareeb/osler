@@ -47,6 +47,42 @@ const CALL = /await (readJsonLarge|readJsonBody|readJson)\(request(?:,\s*[^)]+)?
 const failures = [];
 const unresolved = [];
 let checked = 0;
+let checkedHelpers = 0;
+
+const GUARDED_HELPERS = new Map([
+  ["readBodyOrNull", /try\s*\{\s*return await readJson\(request\);\s*\}\s*catch\s*\{\s*return null;/s],
+  ["handleSupportThreadsList", /const body = await readJson\(request\)\.catch\(\(\) => \(\{\}\)\);/],
+  ["handleSupportTicketCreate", /try\s*\{\s*body = await readJsonBody\(request, TICKET_BODY_MAX_BYTES\);\s*\}\s*catch[\s\S]*?tooLarge \? 413 : 400/],
+]);
+
+function enclosingFunction(idx) {
+  for (let i = idx; i >= 0; i--) {
+    const match = /^async function (\w+)\s*\(/.exec(lines[i]);
+    if (match) return match[1];
+  }
+  return null;
+}
+
+function functionBody(name) {
+  const start = lines.findIndex((line) => new RegExp(`^async function ${name}\\s*\\(`).test(line));
+  if (start < 0) return "";
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^async function \w+\s*\(/.test(lines[i])) { end = i; break; }
+  }
+  return lines.slice(start, end).join("\n");
+}
+
+const validatedHelpers = new Set();
+for (const [name, guard] of GUARDED_HELPERS) {
+  const body = functionBody(name);
+  const reads = [...body.matchAll(new RegExp(CALL.source, "g"))];
+  if (reads.length !== 1 || !guard.test(body)) {
+    failures.push(`${name} must contain exactly one body read and an explicit 4xx/null guard`);
+  } else {
+    validatedHelpers.add(name);
+  }
+}
 
 for (let i = 0; i < lines.length; i++) {
   const line = lines[i];
@@ -58,7 +94,14 @@ for (let i = 0; i < lines.length; i++) {
   // function defined far from its dispatch block (support handlers sit
   // thousands of lines from their route matches) resolves to nothing — those
   // calls must stay visible rather than silently scoping themselves out.
-  if (route === "(unresolved)") unresolved.push(`L${i + 1}: ${call[1]}`);
+  if (route === "(unresolved)") {
+    const helper = enclosingFunction(i);
+    if (validatedHelpers.has(helper)) {
+      checkedHelpers++;
+      continue;
+    }
+    unresolved.push(`L${i + 1}: ${call[1]}`);
+  }
   if (!IN_SCOPE.some((re) => re.test(route))) continue;
   // A path.startsWith block reports its prefix; anything under it is in scope
   // only if that prefix matches.
@@ -91,4 +134,4 @@ if (unresolved.length) {
   console.error("audit:body-readers — WARNING (route could not be resolved; kept out of scope by accident once, keep this list short)");
   for (const u of unresolved) console.error(`  ${u}`);
 }
-console.log(`OK  - all ${checked} user-facing body reads are guarded; none can answer 500 on a bad body (${unresolved.length} unresolved out of scope)`);
+console.log(`OK  - all ${checked} user-facing body reads and ${checkedHelpers} validated helper reads are guarded; none can answer 500 on a bad body (${unresolved.length} unresolved out of scope)`);

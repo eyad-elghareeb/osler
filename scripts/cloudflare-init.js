@@ -147,18 +147,6 @@ function step(label) {
 function readFile(p) { return fs.readFileSync(p, "utf8"); }
 function writeFile(p, s) { fs.writeFileSync(p, s); }
 
-function patchFile(p, replacements) {
-  let text = readFile(p);
-  let changed = false;
-  for (const [from, to] of replacements) {
-    if (text.includes(from)) { text = text.replace(from, to); changed = true; }
-    else if (text.includes(to)) { /* already patched */ }
-    else console.warn(`  ⚠  pattern not found in ${path.basename(p)}: ${from}`);
-  }
-  if (changed) writeFile(p, text);
-  return changed;
-}
-
 function parseEnvFile(p) {
   const out = {};
   if (!fs.existsSync(p)) { console.error(`Error: env file not found: ${p}`); process.exit(1); }
@@ -217,22 +205,7 @@ function requireAuth() {
 
 // ── D1 database ────────────────────────────────────────────────────────
 function ensureD1(dbName) {
-  step(`Ensuring D1 database "${dbName}"`);
-  const toml = readFile(WRANGLER_TOML);
-  const placeholder = 'database_id = "REPLACE_WITH_D1_DATABASE_ID"';
-  if (!toml.includes(placeholder)) {
-    const m = toml.match(/database_id\s*=\s*"([0-9a-fA-F-]{32,})"/);
-    console.log(`  ✓ already configured (${m ? m[1] : "unknown id"})`);
-  } else {
-    const stdout = runFail(`npx wrangler d1 create ${dbName}`, { cwd: WORKER_DIR, allowFail: true }).stdout;
-    const id = parseD1Id(stdout);
-    if (!id) {
-      console.error(`  ✗ Could not parse database_id from:\n${stdout}`);
-      process.exit(1);
-    }
-    patchFile(WRANGLER_TOML, [[placeholder, `database_id = "${id}"`]]);
-    console.log(`  ✓ created database ${dbName} → ${id}`);
-  }
+  ensureD1Binding("DB", dbName);
   // Dedicated exams database (exam mode). The binding ships in
   // wrangler.toml and is REQUIRED for exam mode — provisioning it here
   // keeps `wrangler deploy` working out of the box. Without it every
@@ -240,20 +213,68 @@ function ensureD1(dbName) {
   // engines.exam config flag (there is no core-DB fallback). The name is
   // read from the binding so per-instance renames (generated wrangler.toml
   // renames it to `<d1>-exams`) provision their own database.
-  const examsPlaceholder = 'database_id = "REPLACE_WITH_EXAMS_D1_DATABASE_ID"';
-  if (toml.includes(examsPlaceholder)) {
-    const examsDbName = examsDbNameFromToml();
-    const stdout = runFail(`npx wrangler d1 create ${examsDbName}`, { cwd: WORKER_DIR, allowFail: true }).stdout;
-    const id = parseD1Id(stdout);
-    if (!id) {
-      console.error(`  ✗ Could not parse exams database_id from:\n${stdout}`);
-      process.exit(1);
-    }
-    patchFile(WRANGLER_TOML, [[examsPlaceholder, `database_id = "${id}"`]]);
-    console.log(`  ✓ created database ${examsDbName} → ${id}`);
-  } else {
-    console.log("  ✓ exams database already configured (or binding removed)");
+  const examsDbName = examsDbNameFromToml();
+  if (examsDbName) ensureD1Binding("EXAMS_DB", examsDbName);
+}
+
+function d1Binding(toml, binding) {
+  const lines = toml.split(/\r?\n/);
+  for (let start = 0; start < lines.length; start++) {
+    if (lines[start].trim() !== "[[d1_databases]]") continue;
+    let end = start + 1;
+    while (end < lines.length && !/^\s*\[\[/.test(lines[end])) end++;
+    const block = lines.slice(start, end);
+    if (!block.some((line) => new RegExp(`^\\s*binding\\s*=\\s*"${binding}"`).test(line))) continue;
+    const name = block.find((line) => /^\s*database_name\s*=/.test(line))?.match(/=\s*"([^"]+)"/)?.[1];
+    const id = block.find((line) => /^\s*database_id\s*=/.test(line))?.match(/=\s*"([^"]+)"/)?.[1];
+    return { lines, start, end, name, id };
   }
+  return null;
+}
+
+function setD1BindingId(binding, id) {
+  const toml = readFile(WRANGLER_TOML);
+  const section = d1Binding(toml, binding);
+  if (!section?.name) throw new Error(`No readable ${binding} D1 binding in wrangler.toml`);
+  const block = section.lines.slice(section.start, section.end);
+  const idIndex = block.findIndex((line) => /^\s*database_id\s*=/.test(line));
+  const nameIndex = block.findIndex((line) => /^\s*database_name\s*=/.test(line));
+  if (idIndex >= 0) block[idIndex] = `database_id = "${id}"`;
+  else block.splice(nameIndex + 1, 0, `database_id = "${id}"`);
+  section.lines.splice(section.start, section.end - section.start, ...block);
+  writeFile(WRANGLER_TOML, section.lines.join("\n"));
+}
+
+function listedD1Id(dbName) {
+  const output = runFail("npx wrangler d1 list --json", { cwd: WORKER_DIR, allowFail: true, quiet: true }).stdout;
+  try {
+    const start = output.indexOf("[");
+    const rows = JSON.parse(start >= 0 ? output.slice(start) : output);
+    const db = (Array.isArray(rows) ? rows : rows.result ?? rows.databases ?? []).find((item) => item.name === dbName || item.database_name === dbName);
+    return db?.uuid ?? db?.database_id ?? db?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function ensureD1Binding(binding, dbName) {
+  step(`Ensuring D1 database "${dbName}" (${binding})`);
+  const configured = d1Binding(readFile(WRANGLER_TOML), binding);
+  if (configured?.id && /^[0-9a-f-]{36}$/i.test(configured.id)) {
+    console.log(`  ✓ already configured (${configured.id})`);
+    return;
+  }
+  let id = listedD1Id(dbName);
+  if (!id) {
+    const created = runFail(`npx wrangler d1 create ${dbName}`, { cwd: WORKER_DIR, allowFail: true }).stdout;
+    id = parseD1Id(created) ?? listedD1Id(dbName);
+  }
+  if (!id) {
+    console.error(`  ✗ Could not create or find ${dbName}. Set its database_id under the ${binding} binding in wrangler.toml.`);
+    process.exit(1);
+  }
+  setD1BindingId(binding, id);
+  console.log(`  ✓ configured ${dbName} → ${id}`);
 }
 
 // Exams DB name as written under the EXAMS_DB binding in wrangler.toml.
@@ -262,7 +283,7 @@ function ensureD1(dbName) {
 function examsDbNameFromToml() {
   const toml = readFile(WRANGLER_TOML);
   const m = toml.match(/binding\s*=\s*"EXAMS_DB"[\s\S]{0,400}?database_name\s*=\s*"([^"]*)"/);
-  return m ? m[1] : "osler-exams";
+  return m ? m[1] : null;
 }
 
 function parseD1Id(stdout) {

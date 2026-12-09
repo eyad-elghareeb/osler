@@ -35,14 +35,6 @@ import { Loader2, ChevronRight, Check, ChevronsUpDown, Construction, CloudOff, X
 import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { SheetOverlay, SheetPortal } from "@/components/ui/sheet";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
-import {
-  Command,
-  CommandInput,
-  CommandList,
-  CommandEmpty,
-  CommandGroup,
-  CommandItem,
-} from "@/components/ui/command";
 import { m as Motion, AnimatePresence, useMotionValue, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -177,7 +169,7 @@ export function SectionHeading({ icon: Icon, children, actions, number, descript
   const label = (
     <h2 className="osler-section-heading mb-0 flex items-center gap-2">
       {typeof number === "number" && (
-        <span className="inline-flex size-5 items-center justify-center rounded-full bg-primary/10 text-[11px] font-bold tabular-nums text-primary shrink-0">
+        <span className="inline-flex size-5 items-center justify-center rounded-full bg-primary/10 text-2xs font-bold tabular-nums text-primary shrink-0">
           {number}
         </span>
       )}
@@ -756,128 +748,19 @@ export function FormField({
       {description && <p className="osler-form-field__description">{description}</p>}
       {children}
       {error ? (
-        <p className="osler-form-field__error">{error}</p>
+        <p
+          id={htmlFor ? `${htmlFor}-error` : undefined}
+          role="alert"
+          className="osler-form-field__error"
+        >
+          {error}
+        </p>
       ) : hint ? (
-        <p className="osler-form-field__hint">{hint}</p>
+        <p id={htmlFor ? `${htmlFor}-hint` : undefined} className="osler-form-field__hint">
+          {hint}
+        </p>
       ) : null}
     </div>
-  );
-}
-
-/* ─── Combobox ────────────────────────────────────────────────────────
- * Searchable single-select. Pattern reference: Coss UI's `Combobox`
- * (`docs/design-library-roadmap.md` § "Next-wave candidate additions").
- * Coss UI's own version is built on Base UI; per the roadmap's guardrail
- * to port the pattern rather than the dependency, this composes Osler's
- * *existing* Radix-based `Popover` + `Command` (cmdk) primitives instead
- * — no new dependency, same interaction shape (type-to-filter, keyboard
- * nav, empty state).
- *
- * Use this over a plain `<select>` once a list is long enough, or its
- * option labels long enough, that scanning beats native `<select>` UX —
- * e.g. the AI-assistant model picker. For a handful of short, stable
- * options (2–4 items), a `<SegmentedControl>` or plain popover list is
- * still the right, lighter-weight choice.
- */
-
-export interface ComboboxOption {
-  value: string;
-  label: string;
-  /** Optional secondary line shown under the label, e.g. a model description. */
-  description?: string;
-}
-
-interface ComboboxProps {
-  options: ComboboxOption[];
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  searchPlaceholder?: string;
-  emptyText?: string;
-  /** Accessible label for the trigger button. */
-  "aria-label"?: string;
-  className?: string;
-  disabled?: boolean;
-}
-
-export function Combobox({
-  options,
-  value,
-  onChange,
-  placeholder = "Select…",
-  searchPlaceholder = "Search…",
-  emptyText = "No results found.",
-  className,
-  disabled,
-  ...rest
-}: ComboboxProps) {
-  const [open, setOpen] = React.useState(false);
-  const selected = options.find((o) => o.value === value);
-  const listId = React.useId();
-
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          role="combobox"
-          aria-expanded={open}
-          aria-controls={listId}
-          aria-label={rest["aria-label"]}
-          disabled={disabled}
-          className={cn(
-            "w-full h-9 rounded-lg border border-border bg-card px-3 text-sm",
-            "flex items-center justify-between gap-2 transition-colors",
-            "hover:border-primary/40 focus:outline-none focus-visible:border-primary",
-            "disabled:opacity-50 disabled:pointer-events-none",
-            className,
-          )}
-        >
-          <span className={cn("truncate text-start", !selected && "text-muted-foreground")}>
-            {selected ? selected.label : placeholder}
-          </span>
-          <ChevronsUpDown className="size-3.5 text-muted-foreground shrink-0" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className="p-0 w-[--radix-popover-trigger-width]" align="start">
-        <Command>
-          <CommandInput placeholder={searchPlaceholder} className="text-sm" />
-          <CommandList id={listId}>
-            <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">
-              {emptyText}
-            </CommandEmpty>
-            <CommandGroup>
-              {options.map((opt) => (
-                <CommandItem
-                  key={opt.value}
-                  value={`${opt.label} ${opt.description ?? ""}`}
-                  onSelect={() => {
-                    onChange(opt.value);
-                    setOpen(false);
-                  }}
-                  className="flex items-start gap-2"
-                >
-                  <Check
-                    className={cn(
-                      "size-3.5 mt-0.5 shrink-0",
-                      opt.value === value ? "opacity-100 text-primary" : "opacity-0",
-                    )}
-                  />
-                  <span className="min-w-0">
-                    <span className="block truncate">{opt.label}</span>
-                    {opt.description && (
-                      <span className="block truncate text-xs text-muted-foreground">
-                        {opt.description}
-                      </span>
-                    )}
-                  </span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
   );
 }
 
@@ -1399,7 +1282,7 @@ export function SelectableCard({
       <span className="min-w-0 flex-1">
         <span className="block text-xs font-semibold">{label}</span>
         {description && (
-          <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{description}</span>
+          <span className="mt-0.5 block text-2xs leading-snug text-muted-foreground">{description}</span>
         )}
       </span>
       {trailing}
@@ -1437,7 +1320,7 @@ export function Pill({ active, onClick, icon: Icon, children, disabled, classNam
       className={cn(
         "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-[border-color,box-shadow,background-color,transform,width] duration-150 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         active
-          ? "border-primary bg-primary/10 text-primary"
+          ? "border-primary bg-primary/10 text-primary-bright"
           : "border-border bg-card text-foreground hover:border-primary/40",
         disabled && "opacity-50 pointer-events-none",
         className,
@@ -1492,7 +1375,7 @@ export function ToolButton({
       title={title}
       className={cn(
         "h-9 w-9 shrink-0 rounded-lg px-0 flex items-center justify-center transition-colors",
-        active && "border-primary bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
+        active && "border-primary bg-primary/10 text-primary-bright hover:bg-primary/15 hover:text-primary-bright",
         className,
       )}
       {...rest}
@@ -1538,7 +1421,7 @@ export function PackSheetHeader({ icon: Icon, iconColor, title, meta, badges, cl
       )}
       <div className="min-w-0 flex-1">
         <h2 className="truncate text-sm font-semibold">{title}</h2>
-        {meta && <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">{meta}</div>}
+        {meta && <div className="flex items-center gap-1.5 text-2xs text-muted-foreground">{meta}</div>}
       </div>
       {badges && <div className="flex shrink-0 items-center gap-1.5">{badges}</div>}
     </header>
@@ -1967,7 +1850,7 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
           <div className="h-1.5 w-12 rounded-full bg-muted-foreground/40" />
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-4">{children}</div>
-        <SheetPrimitive.Close className="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
+        <SheetPrimitive.Close className="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 end-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
           <XIcon className="size-4" />
           <span className="sr-only">{t("common.close")}</span>
         </SheetPrimitive.Close>
@@ -2046,7 +1929,7 @@ export function SwipeableSideSheetContent({
         {...props}
       >
         {children}
-        <SheetPrimitive.Close className="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
+        <SheetPrimitive.Close className="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 end-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
           <XIcon className="size-4" />
           <span className="sr-only">{t("common.close")}</span>
         </SheetPrimitive.Close>

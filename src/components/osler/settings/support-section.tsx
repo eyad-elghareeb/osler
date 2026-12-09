@@ -199,7 +199,7 @@ function ThreadRow({ thread, onOpen }: { thread: TicketThread; onOpen: () => voi
         <span className="flex items-center gap-2">
           <span className="text-sm font-semibold truncate">{thread.subject}</span>
           {thread.tickets.length > 1 && (
-            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground">
               {t("support.chat.threadCount", { n: String(thread.tickets.length) })}
             </span>
           )}
@@ -257,9 +257,9 @@ function ThreadView({ thread, onSent }: { thread: TicketThread; onSent: () => vo
         {thread.tickets.map((ticket) => (
           <React.Fragment key={ticket.id}>
             <div className="flex justify-end">
-              <div className="max-w-[85%] rounded-2xl rounded-br-md bg-primary px-3 py-2 text-sm text-primary-foreground whitespace-pre-wrap break-words">
+              <div className="max-w-[85%] rounded-2xl rounded-ee-md bg-primary px-3 py-2 text-sm text-primary-foreground whitespace-pre-wrap break-words">
                 {ticket.message}
-                <div className="mt-1 text-[11px] opacity-80 tabular-nums">
+                <div className="mt-1 text-2xs opacity-80 tabular-nums">
                   {formatTime(ticket.createdAt)}
                   {!ticket.synced && ` · ${t("support.pendingSync")}`}
                 </div>
@@ -267,8 +267,8 @@ function ThreadView({ thread, onSent }: { thread: TicketThread; onSent: () => vo
             </div>
             {ticket.reply && (
               <div className="flex justify-start">
-                <div className="max-w-[85%] rounded-2xl rounded-bl-md border border-border bg-muted/60 px-3 py-2 text-sm whitespace-pre-wrap break-words">
-                  <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <div className="max-w-[85%] rounded-2xl rounded-es-md border border-border bg-muted/60 px-3 py-2 text-sm whitespace-pre-wrap break-words">
+                  <div className="mb-0.5 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
                     {t("support.chat.admin")}
                   </div>
                   {ticket.reply}

@@ -482,7 +482,7 @@ export function FlashcardSessionDialog({
                       onClick={() => { haptic("selection"); setOrder("deck"); }}
                       className={cn(
                         "flex flex-1 items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none",
-                        order === "deck" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+                        order === "deck" ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
                       )}
                     >
                       <BookOpenCheck className="size-3.5" />
@@ -493,7 +493,7 @@ export function FlashcardSessionDialog({
                       onClick={() => { haptic("selection"); setOrder("random"); }}
                       className={cn(
                         "flex flex-1 items-center justify-center gap-1.5 border-s border-border px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none",
-                        order === "random" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+                        order === "random" ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
                       )}
                     >
                       <Shuffle className="size-3.5" />
@@ -530,7 +530,7 @@ export function FlashcardSessionDialog({
                       <Minus className="size-3.5" />
                     </Button>
                     {isAll ? (
-                      <span className="flex h-9 w-20 items-center justify-center rounded-lg border border-primary/40 bg-primary/10 text-sm font-semibold tabular-nums text-primary">
+                      <span className="flex h-9 w-20 items-center justify-center rounded-lg border border-primary/40 bg-primary/10 text-sm font-semibold tabular-nums text-primary-bright">
                         {t("flash.session.sizeAll")}
                       </span>
                     ) : (

@@ -23,8 +23,10 @@ import { useSwipeTabs } from "@/hooks/use-swipe-tabs";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useProximitySidebar } from "@/hooks/use-proximity-sidebar";
 import { haptic } from "@/lib/osler/native";
+import { useTopSurfaceColor } from "@/lib/osler/native/top-surface";
 import { MOTION_DURATION, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator } from "@/lib/osler/motion";
 import { gradeWithAI, createManualEvaluation } from "@/lib/osler/grading";
+import { hasGeminiAccess } from "@/lib/osler/gemini-transport";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useTitlebarTheme } from "@/hooks/use-native";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
@@ -37,7 +39,7 @@ import { QBankTimer } from "./qbank-timer";
 import { ExplanationCard } from "./explanation-card";
 import { ExhibitPanel } from "./exhibit-panel";
 import { dirForContent } from "@/lib/osler/i18n";
-import { hasArabic } from "@/lib/osler/arabic";
+import { hasArabic } from "@/lib/osler/text-script";
 import { PeerChoicePercent } from "./peer-choice-percent";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { WrittenEngineView, WrittenEvaluationPanel } from "./written-engine";
@@ -119,6 +121,13 @@ import { FolderTreeNav } from "@/components/osler/folder-tree-nav";
 
 /** Two-column choice layout is considered from this many options on. */
 const TWO_COL_MIN_OPTIONS = 6;
+
+/** Below this viewport width the answer grid stays single column whatever the
+ *  measurement says. A canvas can report that two columns fit on a 360px phone
+ *  — roughly 150px per option is enough for "Norwegian" and not for "Left
+ *  circumflex artery" — and the measurement font stack is not always the stack
+ *  that renders. The floor is the device, not the text. */
+const TWO_COL_MIN_VIEWPORT = 380;
 
 /** True when the active question's CONTENT is right-to-left, independent of
  *  the site's UI direction. Declared lang is authoritative; undeclared packs
@@ -419,6 +428,9 @@ export function QuizView({
   // so the map covers the swipe-preview cards for free. LaTeX-bearing
   // choices always stay single column — canvas cannot measure KaTeX.
   const choicesRowRef = React.useRef<HTMLDivElement | null>(null);
+  // Ties the answer-choice group to its "Select one answer" caption so the
+  // group is announced with a name instead of as a bare list.
+  const choicesLabelId = React.useId();
   const cellWidthRef = React.useRef(0);
   const [cellTick, setCellTick] = React.useState(0);
   const [fontsTick, setFontsTick] = React.useState(0);
@@ -455,6 +467,7 @@ export function QuizView({
     const cell = (cellWidthRef.current - 12) / 2; // gap-3
     const map: Record<number, boolean> = {};
     if (!ctx || cell <= 0) return map;
+    if (windowW < TWO_COL_MIN_VIEWPORT) return map;
     ctx.font = canvasFont;
     for (let qIdx = 0; qIdx < session.questions.length; qIdx++) {
       const q = session.questions[qIdx];
@@ -545,7 +558,8 @@ export function QuizView({
     async (q: SessionQuestion, draft: WrittenDraft) => {
       if (isExamMode || preview) return;
       const apiKey = localStorage.getItem("osler_gemini_api_key");
-      if (!apiKey) {
+      // Cloud users have no local key: theirs is used server-side by the proxy.
+      if (!hasGeminiAccess(apiKey ?? "")) {
         toast({ title: t("qbank.written.noApiKey"), variant: "destructive" });
         return;
       }
@@ -585,7 +599,7 @@ export function QuizView({
     async (q: SessionQuestion, draft: WrittenDraft, childIdx: number) => {
       if (isExamMode || preview) return;
       const apiKey = localStorage.getItem("osler_gemini_api_key");
-      if (!apiKey) return;
+      if (!hasGeminiAccess(apiKey ?? "")) return;
       const child = q.children?.[childIdx];
       if (!child) return;
       const childAns = draft.childAnswers?.[childIdx] ?? "";
@@ -615,6 +629,10 @@ export function QuizView({
   // Notes panel state — replaced sticky-note floating cards. Notes are
   // persisted in IndexedDB and shared across the profile page.
   const questionBodyRef = React.useRef<HTMLElement>(null);
+  // The session bar is the surface at the top of the screen, so it publishes the
+  // colour the iOS status-bar strip paints (globals.css).
+  const sessionBarRef = React.useRef<HTMLElement>(null);
+  useTopSurfaceColor(sessionBarRef, []);
 
   // Vertical snap navigation — handled by the reusable VerticalSnapGallery.
   // Works on touch (drag up/down) and desktop (wheel / trackpad), in both
@@ -972,7 +990,7 @@ export function QuizView({
       <div className="h-full overflow-y-auto osler-scroll pe-1 -me-1 pb-4" style={{ touchAction }}>
         {/* Optional subtle difficulty indicator */}
         {question.difficulty && question.difficulty !== "standard" && (
-          <div className="mb-2 text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
+          <div className="mb-2 text-2xs font-medium text-muted-foreground uppercase tracking-wider">
             {question.difficulty}
           </div>
         )}
@@ -982,14 +1000,14 @@ export function QuizView({
             siblings the way a passage header links its sub-questions. */}
         {question.emqSetId && (
           <div className="mb-3 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2" data-walkthrough="qbank-emq-theme">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-primary-bright">
+            <div className="text-2xs font-semibold uppercase tracking-wider text-primary-bright">
               {t("qbank.session.emqLabel")}{question.emqTheme ? ` · ${question.emqTheme}` : ""}
             </div>
             <div className="text-xs text-muted-foreground mt-0.5">
               {question.emqInstruction || t("qbank.session.emqInstructionDefault")}
             </div>
             {(question.emqTotal ?? 0) > 1 && (
-              <div className="text-[11px] text-muted-foreground mt-1 tabular-nums">
+              <div className="text-2xs text-muted-foreground mt-1 tabular-nums">
                 {t("qbank.session.emqStemOf", { i: (question.emqIndex ?? 0) + 1, n: question.emqTotal ?? 1 })}
               </div>
             )}
@@ -1036,13 +1054,22 @@ export function QuizView({
         {/* Choices (MCQ only) */}
         {qIsMCQ ? (
           <div className="mt-6 space-y-3" data-walkthrough="qbank-options">
-            <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
+            <div id={choicesLabelId} className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
               {qSubmitted
                 ? t("qbank.session.readOnly")
                 : question.multiple
                   ? t("qbank.session.selectMany")
                   : t("qbank.session.selectOne")}
             </div>
+            {qSubmitted && (
+              <p role="status" className="sr-only">
+                {t("qbank.choice.resultAnnounce", {
+                  letter: (question.correctOptions ?? [question.correct])
+                    .map((i) => choiceLetter(i, activeItem.lang ?? "en"))
+                    .join(", "),
+                })}
+              </p>
+            )}
             {qSubmitted && (
               <div className="mb-3 flex items-center gap-4 text-xs text-muted-foreground bg-muted/30 rounded-lg px-3 py-2 border border-border">
                 <div className="flex items-center gap-1.5">
@@ -1068,6 +1095,25 @@ export function QuizView({
               return (
                 <div
                   ref={qIdx === session.current ? choicesRowRef : undefined}
+                  // Radio semantics, not a row of anonymous buttons: the group
+                  // carries the question's instruction as its name and each
+                  // option reports whether it is the selected answer.
+                  role="radiogroup"
+                  aria-labelledby={choicesLabelId}
+                  // Up/Down move between choices (the radio pattern). Left/Right
+                  // stay bound to previous/next question, which this app treats
+                  // as the primary navigation in a session.
+                  onKeyDown={(e) => {
+                    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                    const group = e.currentTarget;
+                    const radios = Array.from(group.querySelectorAll<HTMLElement>('[role="radio"]'));
+                    const at = radios.indexOf(document.activeElement as HTMLElement);
+                    if (at === -1) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const next = e.key === "ArrowDown" ? at + 1 : at - 1;
+                    radios[(next + radios.length) % radios.length]?.focus();
+                  }}
                   className={qTwoCol ? "grid grid-cols-2 gap-3" : "space-y-3"}
                 >
                   {question.choices.map((choice, idx) => {
@@ -1116,6 +1162,8 @@ export function QuizView({
                   // the state exposed while events still dispatch; the
                   // onClick guard below is what blocks answer changes.
                   disabled={!interactive}
+                  role="radio"
+                  aria-checked={isSelected}
                   aria-disabled={qSubmitted || undefined}
                   onClick={() => {
                     if (!interactive || qSubmitted) return;
@@ -1172,7 +1220,18 @@ export function QuizView({
                     )}
                   </div>
                   {showResult && (
-                    <PeerChoicePercent stat={peerStat} idx={idx} optionsCount={question.choices.length} />
+                    <>
+                      {/* Correctness is carried by colour and an icon for sighted
+                          users; this is the same fact for everyone else. */}
+                      <span className="sr-only">
+                        {isCorrect
+                          ? t("qbank.choice.correctAnswer")
+                          : isSelected
+                            ? t("qbank.choice.yourAnswerIncorrect")
+                            : t("qbank.choice.notSelected")}
+                      </span>
+                      <PeerChoicePercent stat={peerStat} idx={idx} optionsCount={question.choices.length} />
+                    </>
                   )}
                 </Motion.button>
               );
@@ -1665,9 +1724,21 @@ export function QuizView({
           break;
         case "qbank.highlight": { e.preventDefault(); setTool((t) => (t && t !== ERASER_TOOL ? null : color)); } break;
         case "qbank.eraser": { e.preventDefault(); setTool((t) => (t === ERASER_TOOL ? null : ERASER_TOOL)); } break;
+        case "qbank.strike": {
+          // Eliminating an option was mouse-only (right-click) and touch-only
+          // (long-press). The keyboard path strikes the choice that holds
+          // focus, so it needs no extra mode or cursor.
+          const choiceEl = (e.target as HTMLElement | null)?.closest?.("[data-choice-idx]") as HTMLElement | null;
+          const rawIdx = choiceEl?.dataset.choiceIdx;
+          if (rawIdx != null && !submitted) {
+            e.preventDefault();
+            onToggleStrikethrough(Number(rawIdx));
+          }
+          break;
+        }
         case "qbank.notes": if (!isExamMode) { e.preventDefault(); onToggleNotes(); } break;
         case "qbank.notesNew": if (!isExamMode) { e.preventDefault(); onNewNote(); } break;
-        case "qbank.quizSettings": if (!isExamMode) { e.preventDefault(); onToggleQuizSettings(); } break;
+        case "qbank.quizSettings": e.preventDefault(); onToggleQuizSettings(); break;
         case "qbank.calculator": { e.preventDefault(); onToggleCalculator(); } break;
         case "qbank.labValues": { e.preventDefault(); onToggleLabValues(); } break;
         case "qbank.retry":
@@ -1694,7 +1765,7 @@ export function QuizView({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry]);
+  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry, onToggleStrikethrough]);
 
   const currentHighlights = session.highlights?.[session.current] ?? [];
   const strikethroughs = session.strikethroughs[session.current] ?? [];
@@ -1782,6 +1853,7 @@ export function QuizView({
           aliases the overlay strip into env(safe-area-inset-top) and
           absorbing it would push the tools under the caption buttons. */}
       <header
+        ref={sessionBarRef}
         data-walkthrough="qbank-session-bar"
         className={cn(
           !preview && "osler-wco-bar osler-titlebar-safe-x",
@@ -1833,16 +1905,18 @@ export function QuizView({
               {session.current + 1}/{session.questions.length}
             </span>
             {readonly && (
-              <span className="hidden sm:inline-flex text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary-foreground/15 text-primary-foreground/80">
+              <span className="hidden sm:inline-flex text-2xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-primary-foreground/15 text-primary-foreground/80">
                 {t("qbank.review.title")}
               </span>
             )}
           </div>
         </div>
 
-        {/* Quiz settings button — opens full settings panel. Hidden in exam
-            mode: timer/shuffle/pacing must not change mid-attempt. */}
-        {!isExamMode && !preview && (
+        {/* Quiz settings button — opens the full settings panel in every mode.
+            A running timed attempt locks the settings that would change it
+            mid-flight (see src/lib/osler/exam-settings.ts), so the button
+            itself no longer has to disappear. */}
+        {!preview && (
           <button
             data-walkthrough="qbank-settings"
             onClick={onToggleQuizSettings}
@@ -1941,7 +2015,7 @@ export function QuizView({
             Tablets use the bottom-sheet navigator like phones (see above):
             the 40px strip buttons are finger-hostile and the sheet gives the
             whole palette to the fingers. */}
-        <div className="hidden lg:flex flex-col w-12 shrink-0 border-r border-border bg-sidebar" data-walkthrough="qbank-nav-strip">
+        <div className="hidden lg:flex flex-col w-12 shrink-0 border-e border-border bg-sidebar" data-walkthrough="qbank-nav-strip">
           <div className="flex-1 overflow-y-auto osler-scroll p-1 space-y-0.5">
             {session.questions.map((_, i) => {
               const isCurrent = i === session.current;
@@ -1959,7 +2033,7 @@ export function QuizView({
                 : "bg-warning/15 text-warning border-warning/30";
               else if (isRevealed && isCorrect) bg = "bg-success/15 text-success border-success/30";
               else if (isRevealed && isIncorrect) bg = "bg-destructive/15 text-destructive border-destructive/30";
-              else if (isAnswered) bg = "bg-primary/15 text-primary border-primary/30";
+              else if (isAnswered) bg = "bg-primary/15 text-primary-bright border-primary/30";
               // Exam attempt: nothing is revealed mid-attempt, so an
               // unanswered question gets its own visible state — the student
               // must be able to spot what is still owed before submitting.
@@ -1972,7 +2046,7 @@ export function QuizView({
                   key={i}
                   onClick={() => onJumpTo(i)}
                   className={cn(
-                    "w-full aspect-square rounded-md text-[11px] font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                    "w-full aspect-square rounded-md text-2xs font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                     bg,
                   )}
                   title={t("qbank.nav.jumpTo", { n: i + 1 })}
@@ -2660,7 +2734,7 @@ export function QuizView({
 
                       {!isExamMode && (
                         <div className="mt-1 border-t border-border pt-3 pb-1 px-1">
-                          <div className="flex items-center gap-2 px-2 pb-1.5 text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
+                          <div className="flex items-center gap-2 px-2 pb-1.5 text-2xs uppercase tracking-wider text-muted-foreground font-medium">
                             <BookOpen className="size-3.5" />
                             {t("qbank.session.openArticle")}
                           </div>
@@ -2804,6 +2878,7 @@ export function QuizView({
                 </h3>
                 <button
                   onClick={() => setShowShortcuts(false)}
+                  aria-label={t("common.close")}
                   className="size-7 rounded-lg hover:bg-muted flex items-center justify-center"
                 >
                   <X className="size-4" />
@@ -2819,6 +2894,7 @@ export function QuizView({
                   ...(!isExamMode ? [["qbank.aiAssistant", null, null, "qbank.session.shortcut.ai"] as [string, string | null, string | null, StringKey]] : []),
                   ["qbank.highlight", null, null, "qbank.session.shortcut.highlight"],
                   ["qbank.eraser", null, null, "qbank.session.shortcut.eraser"],
+                  ["qbank.strike", null, null, "qbank.session.shortcut.strike"],
                   ["qbank.notes", null, null, "qbank.session.shortcut.notes"],
                   ["qbank.notesNew", null, null, "qbank.session.shortcut.notesNew"],
                   ["qbank.quizSettings", null, null, "qbank.session.shortcut.settings"],

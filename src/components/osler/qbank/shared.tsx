@@ -173,8 +173,8 @@ export function ContentImageFigure({
     <figure key={img.src} className="m-0">
       {loadError ? (
         <div className="flex flex-col items-center justify-center p-4 rounded-lg border border-border bg-muted/30 text-xs text-muted-foreground my-2">
-          <span className="font-mono text-[11px] truncate max-w-xs">{img.src}</span>
-          <span className="text-[11px] opacity-70 mt-0.5">{img.alt || "Image could not be loaded"}</span>
+          <span className="font-mono text-2xs truncate max-w-xs">{img.src}</span>
+          <span className="text-2xs opacity-70 mt-0.5">{img.alt || "Image could not be loaded"}</span>
         </div>
       ) : (
         // Reserved min-h until decode: without it the stem/choices below
@@ -476,7 +476,7 @@ export function SessionToolRow({
       <span
         className={cn(
           "size-9 rounded-lg flex items-center justify-center shrink-0",
-          active ? "bg-primary/10 text-primary" : "bg-muted/60 text-muted-foreground",
+          active ? "bg-primary/10 text-primary-bright" : "bg-muted/60 text-muted-foreground",
         )}
       >
         <Icon className="size-4" />

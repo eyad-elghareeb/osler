@@ -83,6 +83,7 @@ import { CopyFolderDialog } from "./copy-folder-dialog";
 import { buildPrefix, type ContentCategory } from "./folder-prefix";
 import { MoveContentDialog } from "./move-dialog";
 import { ImportBundleDialog } from "./import-dialog";
+import { PdfImportDialog } from "./pdf-import-dialog";
 import { ExportBundleDialog } from "./export-dialog";
 import type { BundlePack } from "./bundle";
 import { ContentSearchModal } from "./search-modal";
@@ -332,6 +333,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   const [createType, setCreateType] = React.useState<ContentType | undefined>(undefined);
   const [uploadOpen, setUploadOpen] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
+  const [pdfImportOpen, setPdfImportOpen] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
   /** Nodes the export dialog will bundle (set by whichever entry opened it). */
   const [exportNodes, setExportNodes] = React.useState<ContentTreeNode[]>([]);
@@ -1318,6 +1320,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         onUpload={() => setUploadOpen(true)}
         onNewContent={() => setCreateOpen(true)}
         onImport={capabilities.manageUsers ? () => setImportOpen(true) : undefined}
+        onPdfImport={capabilities.manageUsers ? () => setPdfImportOpen(true) : undefined}
         onRegenerateManifests={canBulkStorage ? actions.regenerateManifests : undefined}
         onRegenerateFolderManifest={
           canBulkStorage && currentCategory && currentPathWithinCat && !currentPathWithinCat.split("/").includes("__drafts__")
@@ -1632,6 +1635,13 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         preview={actions.previewBundleImport}
         runImport={actions.importBundleContent}
         initialPacks={importPreload}
+      />
+      <PdfImportDialog
+        open={pdfImportOpen}
+        onClose={() => setPdfImportOpen(false)}
+        preview={actions.previewBundleImport}
+        runImport={actions.importBundleContent}
+        onImported={(id) => router.push(`/admin/content?id=${encodeURIComponent(id)}`)}
       />
       <ExportBundleDialog
         open={exportOpen}

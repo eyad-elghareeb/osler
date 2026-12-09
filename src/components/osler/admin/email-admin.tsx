@@ -240,9 +240,9 @@ export function EmailAdmin() {
                   {logPage.map((entry, i) => (
                     <tr key={`${entry.createdAt}-${i}`} className="hover:bg-muted/30">
                       <td className="text-muted-foreground whitespace-nowrap">{fmtTime(entry.createdAt)}</td>
-                      <td className="max-w-[220px] truncate font-mono text-[11px]" title={entry.to}>{entry.to}</td>
+                      <td className="max-w-[220px] truncate font-mono text-2xs" title={entry.to}>{entry.to}</td>
                       <td className="max-w-[240px] truncate" title={entry.subject}>{entry.subject}</td>
-                      <td className="font-mono text-[11px] text-muted-foreground">{entry.provider}</td>
+                      <td className="font-mono text-2xs text-muted-foreground">{entry.provider}</td>
                       <td>
                         {entry.status === "sent" ? (
                           <span className="inline-flex items-center gap-1 text-success">
@@ -288,7 +288,7 @@ export function EmailAdmin() {
             )}
           </>
         )}
-        <p className="mt-3 text-[11px] text-muted-foreground">{t("admin.email.privacyNote")}</p>
+        <p className="mt-3 text-2xs text-muted-foreground">{t("admin.email.privacyNote")}</p>
       </div>
     </div>
   );

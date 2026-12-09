@@ -182,7 +182,7 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
             <Bot className="size-4" />
           </span>
           <span className="text-sm font-semibold truncate">{clientName}</span>
-          <Badge variant="outline" className={cn("ms-auto shrink-0 border-primary/30 bg-primary/10 text-primary", grantScope === "admin" && "border-warning/30 bg-warning-soft text-warning")}>
+          <Badge variant="outline" className={cn("ms-auto shrink-0 border-primary/30 bg-primary/10 text-primary-bright", grantScope === "admin" && "border-warning/30 bg-warning-soft text-warning")}>
             <ShieldCheck className="size-3 me-1" />
             {grantScope === "admin" ? t("mcp.auth.scopeAdmin") : grantScope === "student" ? t("mcp.auth.scopeStudent") : t("mcp.auth.scopeBadge")}
           </Badge>
@@ -242,7 +242,7 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
         </Button>
       </div>
 
-      <p className="text-[11px] text-muted-foreground mt-4 leading-relaxed">{t("mcp.auth.revokeNote")}</p>
+      <p className="text-2xs text-muted-foreground mt-4 leading-relaxed">{t("mcp.auth.revokeNote")}</p>
     </CenteredCard>
   );
 }

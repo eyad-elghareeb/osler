@@ -808,7 +808,7 @@ function stripBlockedSectionNodes(contents: Contents): void {
           <EpubChaptersPopover data={readerState} fallbackTitle={title} onSelect={gotoChapter} />
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold truncate">{readerState.title}</div>
-            <div className="text-[11px] text-muted-foreground truncate">
+            <div className="text-2xs text-muted-foreground truncate">
               {readerState.creator
                 ? t("library.epub.by", { name: readerState.creator })
                 : readerState.chapterLabel}

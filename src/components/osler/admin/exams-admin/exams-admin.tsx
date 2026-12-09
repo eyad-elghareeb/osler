@@ -101,6 +101,7 @@ import {
   type ContentObject,
 } from "@/components/osler/admin/admin-api";
 import { examsInSubtree, folderPath } from "@/lib/osler/exam-folders";
+import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 
 import { fmtDate, downloadCsv } from "./utils";
 import { ExamScoresPanel } from "./scores-panel";
@@ -110,7 +111,7 @@ import { CreateExamDialog, EditExamDialog } from "./exam-form";
 
 export function ExamsAdmin() {
   const { t, lang } = useI18n();
-  const locale = lang === "ar" ? "ar" : "en";
+  const locale = lang === "ar" ? AR_DATE_LOCALE : "en";
   const [loading, setLoading] = React.useState(true);
   const [exams, setExams] = React.useState<AdminExam[]>([]);
   const [folders, setFolders] = React.useState<AdminExamFolder[]>([]);

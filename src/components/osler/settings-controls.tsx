@@ -53,7 +53,7 @@ export function SettingsSection({
         <div className="min-w-0">
           <h4 className="text-sm font-semibold">{title}</h4>
           {description && (
-            <p className="text-[11px] text-muted-foreground leading-relaxed mt-0.5">
+            <p className="text-2xs text-muted-foreground leading-relaxed mt-0.5">
               {description}
             </p>
           )}
@@ -83,9 +83,9 @@ export function SettingsField({
     return (
       <div className="flex items-start justify-between gap-3">
         <div className="flex-1 min-w-0 space-y-1">
-          <label className="text-[11px] font-semibold text-foreground block">{label}</label>
+          <label className="text-2xs font-semibold text-foreground block">{label}</label>
           {description && (
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
+            <p className="text-2xs text-muted-foreground leading-relaxed">
               {description}
             </p>
           )}
@@ -97,15 +97,15 @@ export function SettingsField({
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <label className="text-[11px] font-semibold text-foreground">{label}</label>
+        <label className="text-2xs font-semibold text-foreground">{label}</label>
         {hint && (
-          <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
+          <span className="text-2xs font-mono tabular-nums text-muted-foreground">
             {hint}
           </span>
         )}
       </div>
       {description && (
-        <p className="text-[11px] text-muted-foreground leading-relaxed -mt-0.5">
+        <p className="text-2xs text-muted-foreground leading-relaxed -mt-0.5">
           {description}
         </p>
       )}
@@ -186,7 +186,7 @@ export function FontFamilyPicker({
           <span className="text-lg leading-none" style={{ fontFamily: opt.cssFamily }}>
             {opt.sample}
           </span>
-          <span className="text-[11px] text-muted-foreground">{labels[opt.id]}</span>
+          <span className="text-2xs text-muted-foreground">{labels[opt.id]}</span>
         </button>
       ))}
     </div>

@@ -79,6 +79,15 @@ All Stage-2 additions are **additive and default-off/default-absent** where they
 | **Queues (optional email fan-out)** | `EMAIL_QUEUE` producer + consumer. With the binding and `worker.async.emailQueue: true`, `sendEmailBatch` enqueues one job per recipient and the consumer retries (DLQ after 3 attempts). enqueue failure falls back to the inline path. | Free allowance; absent binding = existing inline batched delivery. |
 | **AI Gateway, BYOK preserved** | `defaults.ai.gatewayUrl` (public config, for browser-direct calls) and `worker.ai.gatewayUrl` (R2 admin config, for the proxied key path) point Gemini traffic at a gateway **in passthrough/BYOK mode**. The user's own key is still sent with every request; the instance owner is never billed for inference. Empty = Google direct, unchanged. | Gateway caching/logs are free-ish; inference remains on the user's key. Never inject an account-owned key. |
 
+**BYOK trust boundary:** For the Worker-proxied Gemini route, the Worker decrypts
+the requesting user's saved API key and forwards it in the `x-goog-api-key`
+header to the HTTPS host configured by the instance admin in
+`worker.ai.gatewayUrl` (or to Google's Gemini endpoint when that setting is
+empty). The instance operator therefore controls a destination that receives
+users' BYOK keys and must be trusted with them. Configure only a gateway host
+the operator trusts. This documents the existing proxy behavior; it does not
+change it.
+
 Stage-2 config lives in the same R2 `_osler.config.json` sections as the caching flags:
 
 ```jsonc

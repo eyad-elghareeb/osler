@@ -11,6 +11,10 @@
  * Honors the OS `prefers-reduced-motion` setting automatically — when the
  * user has reduced motion enabled at the OS level, framer-motion's
  * `reducedMotion="user"` (the default) already makes animations instant.
+ *
+ * The in-app toggle drives `skipAnimations` rather than `reducedMotion="always"`:
+ * both stop animations, but "always" also makes framer-motion log "You have
+ * Reduced Motion enabled on your device" on every boot with the toggle off.
  */
 
 import * as React from "react";
@@ -62,7 +66,7 @@ export function AnimationsProvider({ children }: { children: React.ReactNode }) 
 
   return (
     <LazyMotion features={loadMotionFeatures}>
-      <MotionConfig reducedMotion={enabled ? "user" : "always"} transition={MOTION_TRANSITION.normal}>
+      <MotionConfig reducedMotion="user" skipAnimations={!enabled} transition={MOTION_TRANSITION.normal}>
         {children}
       </MotionConfig>
     </LazyMotion>

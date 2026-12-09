@@ -41,12 +41,27 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
-  typescript: {
-    ignoreBuildErrors: true,
-  },
   reactStrictMode: false,
   compress: true,
   poweredByHeader: false,
+  // Dev only. Next blocks cross-origin requests to dev assets and to the HMR
+  // socket unless the request's Origin hostname is `localhost`, a `localhost`
+  // subdomain, or the host the dev server was started with. Reaching the dev
+  // server as 127.0.0.1, [::1], 0.0.0.0 or a LAN address therefore never
+  // hydrates (the boot gate sits on "Still loading…") and the HMR socket is
+  // refused. Entries are hostnames only: no scheme, no port.
+  // For a LAN or tunnel host add it through OSLER_DEV_ORIGINS, comma separated,
+  // e.g. OSLER_DEV_ORIGINS="192.168.1.20,my-box.local". Next cannot wildcard
+  // an IP address, so the list has to name the host.
+  allowedDevOrigins: [
+    "127.0.0.1",
+    "[::1]",
+    "0.0.0.0",
+    ...(process.env.OSLER_DEV_ORIGINS ?? "")
+      .split(",")
+      .map((host) => host.trim())
+      .filter(Boolean),
+  ],
   productionBrowserSourceMaps: false,
   // The admin About panel used to hardcode "Osler Admin v0.2.1", which went
   // stale the moment the admin app shipped a new build. tauri.conf.json is the
@@ -63,7 +78,6 @@ const nextConfig: NextConfig = {
       "lucide-react",
       "recharts",
       "framer-motion",
-      "date-fns",
       "react-markdown",
     ],
   },

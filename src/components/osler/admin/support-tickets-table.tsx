@@ -210,8 +210,8 @@ function ReportedQuestion({ question, assetBase }: {
                     className="osler-prose min-w-0 flex-1 break-words"
                     dangerouslySetInnerHTML={{ __html: rich(choice) }}
                   />
-                  {isCorrect && <span className="ms-auto shrink-0 text-[11px] font-medium">{t("admin.tickets.correct")}</span>}
-                  {isSelected && <span className="ms-auto shrink-0 text-[11px] font-medium">{t("support.contextAnswer")}</span>}
+                  {isCorrect && <span className="ms-auto shrink-0 text-2xs font-medium">{t("admin.tickets.correct")}</span>}
+                  {isSelected && <span className="ms-auto shrink-0 text-2xs font-medium">{t("support.contextAnswer")}</span>}
                 </li>
               );
             })}
@@ -275,7 +275,7 @@ function TicketRow({ ticket, threadCount, onOpen }: {
         <span className="flex items-center gap-2">
           <span className="text-sm font-medium truncate">{ticket.subject}</span>
           {threadCount > 1 && (
-            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground">
               {t("support.chat.threadCount", { n: String(threadCount) })}
             </span>
           )}
@@ -284,7 +284,7 @@ function TicketRow({ ticket, threadCount, onOpen }: {
           {ticket.username || t("support.contextGuest")} · {formatDate(ticket.createdAt)} · {ticket.source} · {t(TICKET_CATEGORY_I18N[ticket.category])}
         </span>
       </span>
-      <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium", STATUS_BADGE_CLASS[ticket.status])}>
+      <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-2xs font-medium", STATUS_BADGE_CLASS[ticket.status])}>
         {t(TICKET_STATUS_I18N[ticket.status])}
       </span>
       {ticket.reply ? <CircleCheck className="size-3.5 shrink-0 text-success" /> : null}
@@ -560,8 +560,8 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
             <span>·</span>
             <span>{formatDate(ticket.createdAt)}</span>
             <span>·</span>
-            <Badge variant="outline" className="px-1.5 py-0 text-[11px]">{ticket.source}</Badge>
-            <Badge variant="outline" className="px-1.5 py-0 text-[11px]">{t(TICKET_CATEGORY_I18N[ticket.category])}</Badge>
+            <Badge variant="outline" className="px-1.5 py-0 text-2xs">{ticket.source}</Badge>
+            <Badge variant="outline" className="px-1.5 py-0 text-2xs">{t(TICKET_CATEGORY_I18N[ticket.category])}</Badge>
           </DialogDescription>
         </DialogHeader>
 
@@ -607,7 +607,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
                     <p className="text-sm whitespace-pre-wrap break-words">{m.message}</p>
                     {m.reply && (
                       <div className="rounded-md border border-primary/20 bg-primary-soft p-2">
-                        <div className="text-[11px] font-semibold text-primary mb-0.5">{t("support.replyLabel")}</div>
+                        <div className="text-2xs font-semibold text-primary mb-0.5">{t("support.replyLabel")}</div>
                         <p className="text-sm whitespace-pre-wrap break-words">{m.reply}</p>
                       </div>
                     )}

@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: "Frontend: lint, typecheck, build"
+    runs-on: ubuntu-latest
+    env:
+      # next build requires an absolute metadataBase; CI has no instance config.
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Generate content manifests
+        run: npm run generate-manifests
+
+      - name: Lint
+        run: npm run lint
+
+      # Advisory until `typescript.ignoreBuildErrors` is turned off in
+      # next.config.ts. There is a known backlog of type errors; this step
+      # reports them without blocking a merge. Delete `continue-on-error` once
+      # `npx tsc --noEmit` is clean on main.
+      - name: Typecheck
+        continue-on-error: true
+        run: npx tsc --noEmit
+
+      # Runs the repo's own gates first (route readiness, i18n parity, admin
+      # error surfacing, bundle round-trip), then next build into out/.
+      - name: Build
+        run: npm run build
+
+  worker:
+    name: "Worker: typecheck, tests"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare/worker
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: cloudflare/worker/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run build
+
+      # audit:content-inserts, audit:body-readers, audit:response-encoding,
+      # test:properties, then vitest under the workers pool.
+      - name: Tests
+        run: npm test

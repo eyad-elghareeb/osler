@@ -89,11 +89,11 @@ export function BlocksPanel({
       )}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-primary">
+        <span className="flex items-center gap-1.5 text-2xs font-bold uppercase tracking-wider text-primary">
           <Layers className="size-3.5" />
           {t("admin.structured.blocks")}
         </span>
-        <span className="text-[11px] text-muted-foreground">{status}</span>
+        <span className="text-2xs text-muted-foreground">{status}</span>
         {!readOnly && (
           <div className="ms-auto flex items-center gap-1.5">
             <Select value={String(size)} onValueChange={(v) => setSize(Number(v))}>
@@ -123,14 +123,14 @@ export function BlocksPanel({
         )}
       </div>
 
-      <p className="text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-2xs leading-relaxed text-muted-foreground">
         {chapters.length > 0 && !isBlockChapters(chapters)
           ? t("admin.structured.blocksFromChapters")
           : t("admin.structured.blocksHint")}
       </p>
 
       {!readOnly && total > 0 && total <= size && (
-        <p className="text-[11px] text-muted-foreground/80">
+        <p className="text-2xs text-muted-foreground/80">
           {t("admin.structured.blocksNotNeeded", { size: String(size) })}
         </p>
       )}

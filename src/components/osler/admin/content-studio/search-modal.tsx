@@ -238,7 +238,7 @@ export function ContentSearchModal({
               <X className="size-3.5" />
             </Button>
           )}
-          <span className="hidden sm:inline-flex items-center rounded-md border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+          <span className="hidden sm:inline-flex items-center rounded-md border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
             ESC
           </span>
         </div>
@@ -346,7 +346,7 @@ export function ContentSearchModal({
                       </div>
 
                       {/* Path & Filename info */}
-                      <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground font-mono">
+                      <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground font-mono">
                         <span className="shrink-0 text-primary/80 font-medium">[{item.category}]</span>
                         {item.folderPath && <span className="min-w-0 truncate">{item.folderPath} /</span>}
                         {hasDistinctFile && <span className="shrink-0 truncate opacity-80">{item.fileName}</span>}
@@ -393,7 +393,7 @@ export function ContentSearchModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-border bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground">
+        <div className="flex items-center justify-between border-t border-border bg-muted/20 px-4 py-2 text-2xs text-muted-foreground">
           <span>{t("admin.studio.searchModal.resultsCount", { n: String(filteredResults.length) })}</span>
           <span>{t("admin.studio.searchModal.hint")}</span>
         </div>

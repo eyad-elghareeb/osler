@@ -1,5 +1,6 @@
 "use client";
 
+import { sessionIsExamMode } from "@/lib/osler/exam-settings";
 import * as React from "react";
 import { AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
@@ -37,11 +38,13 @@ import { markSessionDismissed, isSessionDismissed, clearSessionDismissed } from 
 import { queueChoiceStat, flushQuestionStats, type QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { useQuestionStats } from "@/hooks/use-question-stats";
 import { loadActiveExam, saveActiveExam, clearActiveExam, examSessionFromState, examSessionToState, examAnswersFromSession, type ActiveExamState } from "@/lib/osler/exams";
-import { fetchExamAttemptResult, saveExamProgress, submitExamAttempt } from "@/lib/osler/cloud";
+import { fetchExamAttemptResult, saveExamProgress, submitExamAttempt, CloudApiError } from "@/lib/osler/cloud";
+import { classifyExamWriteFailure } from "@/lib/osler/exam-write-outcome";
 import { examResultReviewSession } from "@/components/osler/exams/exam-result-review";
 import { HomeView } from "./qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
 import { UWorldQuizRouter } from "@/components/osler/qbank/uworld/uworld-router";
+import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer } from "./qbank/shared";
 
 
@@ -411,18 +414,66 @@ export function QBankStudio({
   // store. The 20s throttle keeps the worker's autosave row-write cost low.
   const examStateRef = React.useRef<ActiveExamState | null>(null);
   const examPushAtRef = React.useRef(0);
+  /** Set once the worker has closed this attempt (409 submitted, or 410 past
+   *  the deadline). After that there is nothing left to autosave, and the
+   *  hand-over to the result page must happen exactly once. */
+  const examClosedRef = React.useRef(false);
+
+  /** The attempt is over on the server: submitted, or the deadline sweep
+   *  already graded the saved answers. Both leave a result behind, so stop the
+   *  runner, drop the local copy (Resume must not offer a dead attempt) and
+   *  land the student on that result. Returns false for a retryable failure,
+   *  which the caller reports its own way. */
+  const handleExamWriteClosed = React.useCallback(
+    (error: unknown, ref: { examId: string; attemptId: string }): boolean => {
+      const outcome = classifyExamWriteFailure(
+        error instanceof CloudApiError ? error.status : undefined,
+        error instanceof CloudApiError ? error.code : undefined,
+      );
+      if (outcome === "retryable") return false;
+      if (examClosedRef.current) return true;
+      examClosedRef.current = true;
+      haptic("error");
+      examStateRef.current = null;
+      void clearActiveExam();
+      sessions.clearActive();
+      hadSessionRef.current = false;
+      setSession(null);
+      setMode("home");
+      // A hidden tab is closing or backgrounded (pagehide / beforeunload fire
+      // an autosave). Clearing the dead attempt is still right, but navigating
+      // and toasting out from under an unloading page is not: the hub re-pulls
+      // when the student comes back and renders the state the exam is in.
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return true;
+      const expired = outcome === "deadline_passed";
+      toast({
+        title: t(expired ? "exam.errors.deadlinePassedTitle" : "exam.errors.alreadySubmittedTitle"),
+        description: t(expired ? "exam.errors.deadlinePassedBody" : "exam.errors.alreadySubmittedBody"),
+      });
+      navigate("qbank", { exam: ref.examId, attempt: ref.attemptId });
+      return true;
+    },
+    [navigate, t],
+  );
+
   const pushExamProgress = React.useCallback((force = false) => {
     const s = sessionRef.current;
     const base = examStateRef.current;
-    if (!s?.examAttempt || !base) return;
+    if (!s?.examAttempt || !base || examClosedRef.current) return;
     const state = examSessionToState(s, base);
     examStateRef.current = state;
     void saveActiveExam(state);
     const now = Date.now();
     if (!force && now - examPushAtRef.current < EXAM_PUSH_INTERVAL_MS) return;
     examPushAtRef.current = now;
-    void saveExamProgress(s.examAttempt.examId, s.examAttempt.attemptId, examAnswersFromSession(s)).catch(() => {});
-  }, []);
+    // A rejected autosave is not noise: 409/410 mean the worker has closed the
+    // attempt and the answers being typed are no longer being saved anywhere.
+    void saveExamProgress(s.examAttempt.examId, s.examAttempt.attemptId, examAnswersFromSession(s)).catch(
+      (error: unknown) => {
+        handleExamWriteClosed(error, s.examAttempt!);
+      },
+    );
+  }, [handleExamWriteClosed]);
 
   const persistLiveSession = React.useCallback((s: SessionData | null, force = false) => {
     if (!s || s.isReview || s.completedAt) return;
@@ -794,6 +845,12 @@ export function QBankStudio({
       cancelled = true;
     };
   }, [reviewSessionId, retakeSessionId]);
+
+  // The runner the user actually has mounted. The router picks between the
+  // Osler view and the UWorld view from this same reactive value, so reading
+  // it here keeps end-of-test handling in step with what is on screen; a store
+  // read can be a beat ahead of the mounted tree.
+  const { settings: interfaceSettings } = useQuizSettings();
 
   // Tools state (calculator, lab values, article modal, AI, quiz settings, notes)
   const [calculatorOpen, setCalculatorOpen] = React.useState(false);
@@ -1170,10 +1227,18 @@ export function QBankStudio({
   // ── Exam submit ────────────────────────────────────────────────────────
   // Exam sessions bypass the local endSession machinery entirely: the worker
   // grades, the attempt state is cleared, and the student lands on the exam's
-  // result page. On a network failure the session stays live — the student can
-  // retry End test, and the deadline sweep force-submits the saved answers.
+  // result page. On a retryable failure the session stays live — the student
+  // can retry End test, and the deadline sweep force-submits the saved
+  // answers. On 409/410 the attempt is already closed server-side, so there is
+  // a result waiting and no retry to offer.
+  const examSubmitInFlightRef = React.useRef(false);
   const finishExamAttempt = React.useCallback(async (s: SessionData, auto: boolean) => {
     const ref = s.examAttempt!;
+    // A double tap on End test, or the countdown firing while a confirmed
+    // submit is still in flight, must not submit twice: the second request
+    // comes back 409 and would paint an error over a successful hand-in.
+    if (examSubmitInFlightRef.current) return;
+    examSubmitInFlightRef.current = true;
     try {
       await submitExamAttempt(ref.examId, ref.attemptId, examAnswersFromSession(s));
       examStateRef.current = null;
@@ -1184,10 +1249,14 @@ export function QBankStudio({
       setSession(null);
       setMode("home");
       navigate("qbank", { exam: ref.examId, attempt: ref.attemptId });
-    } catch {
-      toast({ title: t("exam.runner.submitErrorTitle"), variant: "destructive" });
+    } catch (error) {
+      if (!handleExamWriteClosed(error, ref)) {
+        toast({ title: t("exam.runner.submitErrorTitle"), variant: "destructive" });
+      }
+    } finally {
+      examSubmitInFlightRef.current = false;
     }
-  }, [navigate, t]);
+  }, [handleExamWriteClosed, navigate, t]);
 
   const endSession = React.useCallback((auto = false) => {
     const preFinish = sessionRef.current;
@@ -1246,17 +1315,16 @@ export function QBankStudio({
   const requestFinish = React.useCallback(() => {
     haptic("selection");
     const isExamAttempt = !!sessionRef.current?.examAttempt;
-    const s = quizSettingsStore.getSync();
     // The UWorld runner owns its own two-step End Test confirmation. Showing
     // Osler's dialog on top would stack two modals, so finish directly there.
-    if (s.interfaceMode === "uworld") {
+    if (interfaceSettings.interfaceMode === "uworld") {
       endSession();
-    } else if (isExamAttempt || (s.confirmFinish ?? true)) {
+    } else if (isExamAttempt || (interfaceSettings.confirmFinish ?? true)) {
       setFinishConfirmOpen(true);
     } else {
       endSession();
     }
-  }, [endSession]);
+  }, [endSession, interfaceSettings.interfaceMode, interfaceSettings.confirmFinish]);
 
   // Restart the finished session with EXACTLY the question set it contained —
   // same questions, same order, fresh answers/flags/timer. Previously this
@@ -1976,6 +2044,7 @@ export function QBankStudio({
         <QuizSettingsPanel
           open={quizSettingsOpen}
           boundaryOpen={quizSettingsOpen}
+          examMode={sessionIsExamMode(session)}
           onClose={() => setQuizSettingsOpen(false)}
           tone="header"
         />

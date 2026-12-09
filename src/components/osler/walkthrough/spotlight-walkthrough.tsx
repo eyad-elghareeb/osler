@@ -393,28 +393,28 @@ export function SpotlightWalkthrough({
         <>
           {/* top strip */}
           <div
-            className="absolute top-0 left-0 right-0 h-full origin-top z-10 pointer-events-auto bg-background/80"
+            className="absolute top-0 start-0 end-0 h-full origin-top z-10 pointer-events-auto osler-scrim"
             style={{ transform: `scaleY(${dimTopF})` }}
             aria-hidden="true"
             onClick={handleBackdropClick}
           />
           {/* bottom strip */}
           <div
-            className="absolute bottom-0 left-0 right-0 h-full origin-bottom z-10 pointer-events-auto bg-background/80"
+            className="absolute bottom-0 start-0 end-0 h-full origin-bottom z-10 pointer-events-auto osler-scrim"
             style={{ transform: `scaleY(${dimBottomF})` }}
             aria-hidden="true"
             onClick={handleBackdropClick}
           />
           {/* left strip */}
           <div
-            className="absolute top-0 left-0 h-full w-full z-10 pointer-events-auto bg-background/80"
+            className="absolute top-0 start-0 h-full w-full z-10 pointer-events-auto osler-scrim"
             style={{ transform: `translateY(${spotlightRect.top}px) scale(${dimLeftF}, ${dimHeightF})`, transformOrigin: "0 0" }}
             aria-hidden="true"
             onClick={handleBackdropClick}
           />
           {/* right strip */}
           <div
-            className="absolute top-0 left-0 h-full w-full z-10 pointer-events-auto bg-background/80"
+            className="absolute top-0 start-0 h-full w-full z-10 pointer-events-auto osler-scrim"
             style={{ transform: `translate(${spotlightRect.left + spotlightRect.width}px, ${spotlightRect.top}px) scale(${dimRightF}, ${dimHeightF})`, transformOrigin: "0 0" }}
             aria-hidden="true"
             onClick={handleBackdropClick}
@@ -423,7 +423,7 @@ export function SpotlightWalkthrough({
       ) : (
         /* No spotlight found — full dim backdrop catches clicks */
         <div
-          className="absolute inset-0 z-10 pointer-events-auto bg-background/80"
+          className="absolute inset-0 z-10 pointer-events-auto osler-scrim"
           aria-hidden="true"
           onClick={handleBackdropClick}
         />
@@ -446,7 +446,7 @@ export function SpotlightWalkthrough({
           {/* Pulse beacon */}
           <Motion.span
             key={`beacon-${pulseKey}`}
-            className="absolute -top-1.5 -right-1.5 flex size-3"
+            className="absolute -top-1.5 -end-1.5 flex size-3"
             animate={pulseKey > 0 ? { scale: [1, 1.8, 1], opacity: [1, 0.4, 1] } : {}}
             transition={{ duration: MOTION_DURATION.slow }}
           >
@@ -496,20 +496,20 @@ export function SpotlightWalkthrough({
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between gap-1">
-                <p className="text-[11px] font-semibold text-primary-bright tracking-wide uppercase truncate">
+                <p className="text-2xs font-semibold text-primary-bright tracking-wide uppercase truncate">
                   {t(TOUR_META[tour].badgeKey)}
                 </p>
                 <Button
                   variant="ghost"
                   size="iconSm"
                   onClick={handleSkip}
-                  className="text-muted-foreground hover:text-foreground -mt-0.5 -mr-1.5 shrink-0"
+                  className="text-muted-foreground hover:text-foreground -mt-0.5 -me-1.5 shrink-0"
                   title={t("walkthrough.skip")}
                 >
                   <X className="size-3.5" />
                 </Button>
               </div>
-              <p className="text-[11px] font-medium text-muted-foreground tabular-nums tracking-wide">
+              <p className="text-2xs font-medium text-muted-foreground tabular-nums tracking-wide">
                 {t("walkthrough.step", { current: index + 1, total })}
               </p>
               <h3 className="text-sm font-semibold text-foreground leading-snug mt-0.5">
@@ -531,7 +531,7 @@ export function SpotlightWalkthrough({
           {/* Optional coach tip callout */}
           {currentStep.tipKey && (
             <div className="ms-[42px] rounded-lg border border-warning/25 bg-warning/10 px-2.5 py-1.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-warning flex items-center gap-1">
+              <p className="text-2xs font-semibold uppercase tracking-wider text-warning flex items-center gap-1">
                 <Lightbulb className="size-3" />
                 {t("walkthrough.coachTip")}
               </p>
@@ -567,7 +567,7 @@ export function SpotlightWalkthrough({
               {t("walkthrough.back")}
             </Button>
             {spotlightRect.found && (
-              <p className="hidden sm:flex items-center gap-1 text-[11px] text-muted-foreground/80 min-w-0 truncate">
+              <p className="hidden sm:flex items-center gap-1 text-2xs text-muted-foreground/80 min-w-0 truncate">
                 <MousePointerClick className="size-3 shrink-0" />
                 {t("walkthrough.tapToAdvance")}
               </p>

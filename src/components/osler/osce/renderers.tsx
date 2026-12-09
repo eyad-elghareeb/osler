@@ -32,14 +32,14 @@ export function DataTablesRenderer({ tables }: { tables?: OsceDataTable[] }) {
           {tables.map((t, i) => (
             <div key={i} className="bg-muted/20 border border-border rounded-lg p-3 overflow-x-auto">
               {t.title && (
-                <div className="text-[11px] font-bold text-primary-bright uppercase tracking-wider mb-1.5">{t.title}</div>
+                <div className="text-2xs font-bold text-primary-bright uppercase tracking-wider mb-1.5">{t.title}</div>
               )}
-              <table className="w-full text-[11px]">
+              <table className="w-full text-2xs">
                 {t.headers && t.headers.length > 0 && (
                   <thead>
                     <tr>
                       {t.headers.map((h, hi) => (
-                        <th key={hi} className="text-left px-2 py-1 font-bold text-muted-foreground border-b border-border text-[11px] uppercase tracking-wider">
+                        <th key={hi} className="text-start px-2 py-1 font-bold text-muted-foreground border-b border-border text-2xs uppercase tracking-wider">
                           {h}
                         </th>
                       ))}
@@ -96,16 +96,17 @@ export function DataImagesRenderer({
             return (
               <div key={i} className="bg-muted/20 border border-border rounded-lg overflow-hidden">
                 {im.title && (
-                  <div className="text-[11px] font-bold text-primary-bright uppercase tracking-wider px-3 pt-3">{im.title}</div>
+                  <div className="text-2xs font-bold text-primary-bright uppercase tracking-wider px-3 pt-3">{im.title}</div>
                 )}
                 <button
-                  className="w-full cursor-pointer text-left"
+                  className="w-full cursor-pointer text-start"
+                  aria-label={t("osce.openImage")}
                   onClick={(e) => { e.stopPropagation(); setViewerIndex(i); }}
                 >
                   <img src={src} alt={im.alt || im.caption || ""} className="w-full max-h-80 object-contain" loading="lazy" />
                 </button>
                 {im.caption && (
-                  <div className="text-[11px] text-muted-foreground px-3 pb-3 pt-1">{im.caption}</div>
+                  <div className="text-2xs text-muted-foreground px-3 pb-3 pt-1">{im.caption}</div>
                 )}
               </div>
             );
@@ -141,7 +142,7 @@ export function PrintedMaterialsPanel({
     <div className="space-y-2">
       {data.scenario && (
         <div className="rounded-lg border border-border bg-muted/20 p-3">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
+          <div className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-1">
             {t("osce.dataPresented.scenario")}
           </div>
           <p className="text-xs leading-relaxed">{data.scenario}</p>
@@ -149,7 +150,7 @@ export function PrintedMaterialsPanel({
       )}
       {images.length > 0 && (
         <div className="rounded-lg border border-border bg-card p-3">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
+          <div className="text-2xs font-bold uppercase tracking-wider text-muted-foreground mb-2">
             {t("osce.dataPresented.printedMaterials")}
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -160,7 +161,7 @@ export function PrintedMaterialsPanel({
                 <button
                   key={i}
                   onClick={() => setViewerIndex(i)}
-                  className="rounded-lg border border-border overflow-hidden bg-background text-left group"
+                  className="rounded-lg border border-border overflow-hidden bg-background text-start group"
                 >
                   <img
                     src={src}
@@ -169,7 +170,7 @@ export function PrintedMaterialsPanel({
                     loading="lazy"
                   />
                   {im.title && (
-                    <div className="text-[11px] font-semibold text-muted-foreground px-2 py-1 truncate group-hover:text-primary transition-colors">
+                    <div className="text-2xs font-semibold text-muted-foreground px-2 py-1 truncate group-hover:text-primary transition-colors">
                       {im.title}
                     </div>
                   )}
@@ -178,7 +179,7 @@ export function PrintedMaterialsPanel({
             })}
           </div>
           {images.length > 1 && (
-            <p className="text-[11px] text-muted-foreground mt-1.5">{t("osce.dataPresented.enlarge")}</p>
+            <p className="text-2xs text-muted-foreground mt-1.5">{t("osce.dataPresented.enlarge")}</p>
           )}
         </div>
       )}
@@ -229,7 +230,7 @@ export function PrintedMaterialsModal({
           <PrintedMaterialsPanel data={data} packPath={packPath} />
         </div>
         <div className="shrink-0 border-t border-border px-4 py-3 flex items-center justify-between gap-3">
-          <p className="text-[11px] text-muted-foreground leading-snug">
+          <p className="text-2xs text-muted-foreground leading-snug">
             {t("osce.dataPresented.voiceModeHint")}
           </p>
           <Button onClick={onOpenVoiceMode} size="sm" className="gap-1.5 shrink-0">
@@ -412,7 +413,7 @@ export function LiveVoiceOverlay({
           </div>
           <div className="min-w-0">
             <div className="text-sm font-semibold truncate">{speakerName}</div>
-            <div className="text-[11px] text-muted-foreground truncate">{speakerRole}</div>
+            <div className="text-2xs text-muted-foreground truncate">{speakerRole}</div>
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -420,9 +421,9 @@ export function LiveVoiceOverlay({
           <button
             onClick={onToggleTranscripts}
             className={cn(
-              "h-8 px-2.5 rounded-lg border flex items-center gap-1.5 text-[11px] font-medium transition-colors",
+              "h-8 px-2.5 rounded-lg border flex items-center gap-1.5 text-2xs font-medium transition-colors",
               transcriptsOn
-                ? "border-primary/30 bg-primary/10 text-primary"
+                ? "border-primary/30 bg-primary/10 text-primary-bright"
                 : "border-border text-muted-foreground hover:text-foreground hover:bg-muted/40"
             )}
             title={transcriptsOn ? t("osce.session.voiceOverlay.transcriptOn") : t("osce.session.voiceOverlay.transcriptOff")}
@@ -443,7 +444,7 @@ export function LiveVoiceOverlay({
           {/* End call */}
           <button
             onClick={onEndCall}
-            className="h-8 px-3 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive hover:bg-destructive/20 flex items-center gap-1.5 text-[11px] font-semibold transition-colors"
+            className="h-8 px-3 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive hover:bg-destructive/20 flex items-center gap-1.5 text-2xs font-semibold transition-colors"
             title={t("osce.session.voiceOverlay.endCall")}
             aria-label={t("osce.session.voiceOverlay.endCall")}
           >
@@ -484,14 +485,14 @@ export function LiveVoiceOverlay({
               )}
               {/* User's interim speech */}
               {interimText && (
-                <div className="self-end max-w-[85%] px-3.5 py-2 rounded-2xl rounded-tr-sm bg-primary/5 border border-primary/10 text-sm text-muted-foreground italic">
+                <div className="self-end max-w-[85%] px-3.5 py-2 rounded-2xl rounded-se-sm bg-primary/5 border border-primary/10 text-sm text-muted-foreground italic">
                   {interimText}
                 </div>
               )}
               {/* Hint line when transcripts off but we still need to show
                   something to anchor the orb's gaze */}
               {!transcriptsOn && !interimText && (
-                <div className="text-center text-[11px] text-muted-foreground/70">
+                <div className="text-center text-2xs text-muted-foreground/70">
                   {t("osce.session.voiceOverlay.transcriptOff")}
                 </div>
               )}
@@ -588,7 +589,7 @@ export function LiveVoiceOverlay({
           the home indicator; identical to pb-5 on devices without one,
           capped like every other composer surface). */}
       <div className="px-4 pb-[min(max(env(safe-area-inset-bottom,0px),1.25rem),2.5rem)] pt-2 shrink-0 flex flex-col items-center gap-2">
-        <p className="text-[11px] text-muted-foreground/70 text-center max-w-md leading-relaxed">
+        <p className="text-2xs text-muted-foreground/70 text-center max-w-md leading-relaxed">
           {isSpeaking
             ? t("osce.session.voiceOverlay.tapToInterrupt")
             : t("osce.session.voiceOverlay.subtitle")}

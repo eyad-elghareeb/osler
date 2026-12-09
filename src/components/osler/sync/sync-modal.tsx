@@ -110,7 +110,7 @@ export function SyncModal({
               </div>
               <div className="flex-1 min-w-0">
                 <h2 className="text-sm font-semibold">{t("sync.title")}</h2>
-                <p className="text-[11px] text-muted-foreground truncate">{t("sync.subtitle")}</p>
+                <p className="text-2xs text-muted-foreground truncate">{t("sync.subtitle")}</p>
               </div>
               <button
                 onClick={handleClose}

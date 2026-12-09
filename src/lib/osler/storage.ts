@@ -3,6 +3,7 @@
  * Powered by IndexedDB for robust, large-capacity local persistence.
  */
 
+import { resetPatch } from "./exam-settings";
 import type { EngineType, ProgressResolution } from "./types";
 import type { AchievementRecord } from "./achievements";
 import { randomId } from "./random";
@@ -946,6 +947,27 @@ async function idbPutBatchOnce(storeName: string, entries: Array<{ key: string; 
 /* ── In-memory cache for synchronous reads (hydration from IDB) ─────── */
 
 const memoryCache = new Map<string, unknown>();
+
+/** Raw copy of local data taken by `storage.snapshotLocal()`. */
+export interface LocalBackup {
+  stores: Record<string, unknown[]>;
+  ls: Record<string, string>;
+}
+
+function notifyAllStoresChanged(): void {
+  dispatchChange("osler-hydrated");
+  dispatchChange("osler-progress-changed");
+  dispatchChange("osler-sessions-changed");
+  dispatchChange("osler-flashcard-changed");
+  dispatchChange("osler-notes-changed");
+  dispatchChange("osler-article-highlights-changed");
+  dispatchChange("osler-achievements-changed");
+  dispatchChange("osler-settings-changed");
+  dispatchChange(VIDEO_WATCH_EVENT);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("osler-bookmarks-changed"));
+  }
+}
 let cacheHydrated = false;
 
 /** Roll a pack's question records up into its progress summary. Single
@@ -989,21 +1011,27 @@ async function hydrateCache(): Promise<void> {
     const db = await openDB();
     const storeNames = Array.from(db.objectStoreNames);
     const tx = db.transaction(storeNames, "readonly");
-    for (const name of storeNames) {
-      const store = tx.objectStore(name);
-      const req = store.getAll();
-      await new Promise<void>((resolve, reject) => {
-        req.onsuccess = () => {
-          for (const item of req.result ?? []) {
-            if (item.key && item.value !== undefined) {
-              memoryCache.set(`${name}:${item.key}`, item.value);
-            }
-          }
-          resolve();
-        };
-        req.onerror = () => reject(req.error);
-      });
-    }
+    // Issue every store's getAll() in the SAME transaction, then await once.
+    // The previous version awaited inside the loop, so a profile with a dozen
+    // stores paid a dozen serial IDB round trips before first paint, and every
+    // store's data still landed in memoryCache either way.
+    await Promise.all(
+      storeNames.map(
+        (name) =>
+          new Promise<void>((resolve, reject) => {
+            const req = tx.objectStore(name).getAll();
+            req.onsuccess = () => {
+              for (const item of req.result ?? []) {
+                if (item.key && item.value !== undefined) {
+                  memoryCache.set(`${name}:${item.key}`, item.value);
+                }
+              }
+              resolve();
+            };
+            req.onerror = () => reject(req.error);
+          }),
+      ),
+    );
     cacheHydrated = true;
   } catch (e) {
     console.warn("Failed to hydrate IndexedDB cache:", e);
@@ -1506,18 +1534,68 @@ export const storage = {
     dailyGoalHydrated = false;
     cacheHydrated = false;
     // 4. Notify listeners so every store can re-render empty.
-    dispatchChange("osler-hydrated");
-    dispatchChange("osler-progress-changed");
-    dispatchChange("osler-sessions-changed");
-    dispatchChange("osler-flashcard-changed");
-    dispatchChange("osler-notes-changed");
-    dispatchChange("osler-article-highlights-changed");
-    dispatchChange("osler-achievements-changed");
-    dispatchChange("osler-settings-changed");
-    dispatchChange(VIDEO_WATCH_EVENT);
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("osler-bookmarks-changed"));
+    notifyAllStoresChanged();
+  },
+
+  /**
+   * Raw copy of everything `resetAll` removes: every row of every IndexedDB
+   * store (including the active session and every settings key, synced or not)
+   * plus the osler-* localStorage entries the wipe clears. Rows come out of
+   * IndexedDB as structured clones, so this is a deep copy, never live record
+   * references. Pending writes are flushed first so nothing in flight is missed.
+   */
+  async snapshotLocal(): Promise<LocalBackup> {
+    await storage.flush();
+    const db = await openDB();
+    const names = Array.from(db.objectStoreNames);
+    const stores: Record<string, unknown[]> = {};
+    if (names.length) {
+      const tx = db.transaction(names, "readonly");
+      await Promise.all(names.map((name) => new Promise<void>((resolve, reject) => {
+        const req = tx.objectStore(name).getAll();
+        req.onsuccess = () => {
+          // structuredClone per row: IndexedDB already clones on read, but the
+          // backup must never alias a live record the app keeps mutating in
+          // place (the active session is edited on every answer).
+          stores[name] = (req.result ?? []).map((row) => structuredClone(row));
+          resolve();
+        };
+        req.onerror = () => reject(req.error);
+      })));
     }
+    const ls: Record<string, string> = {};
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(LOCALSTORAGE_OSLER_PREFIX) && !LOCALSTORAGE_PRESERVE.has(k)) {
+          const v = localStorage.getItem(k);
+          if (v !== null) ls[k] = v;
+        }
+      }
+    } catch {}
+    return { stores, ls };
+  },
+
+  /** Put a `snapshotLocal` copy back exactly: wipe, rewrite every row, restore localStorage. */
+  async restoreLocal(backup: LocalBackup): Promise<void> {
+    await storage.resetAll();
+    const db = await openDB();
+    for (const [name, rows] of Object.entries(backup.stores)) {
+      if (!rows.length || !db.objectStoreNames.contains(name)) continue;
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(name, "readwrite");
+        const store = tx.objectStore(name);
+        for (const row of rows) store.put(row);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error ?? new DOMException("Transaction aborted", "AbortError"));
+      });
+    }
+    try {
+      for (const [k, v] of Object.entries(backup.ls)) localStorage.setItem(k, v);
+    } catch {}
+    await storage.ensureCacheHydrated();
+    notifyAllStoresChanged();
   },
 
   packProgress(uid: string): PackProgress {
@@ -3378,8 +3456,8 @@ export const quizSettings = {
     return next;
   },
 
-  async reset(): Promise<QuizSettings> {
-    return quizSettings.save({ ...DEFAULT_QUIZ_SETTINGS, questionAlign: getDefaultQuestionAlign() });
+  async reset(examMode = false): Promise<QuizSettings> {
+    return quizSettings.save(resetPatch({ ...DEFAULT_QUIZ_SETTINGS, questionAlign: getDefaultQuestionAlign() }, examMode));
   },
 
   subscribe(cb: () => void): () => void {

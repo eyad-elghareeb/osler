@@ -134,7 +134,7 @@ export function ContentChangeDialog() {
             <FadeIn key={question.qid} y={4} delay={Math.min(index, 6) * 0.03}>
               <section className="rounded-xl border border-border bg-card p-4 sm:p-5">
                 <div className="mb-2.5 flex items-start gap-2.5">
-                  <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-muted text-[11px] font-semibold tabular-nums text-muted-foreground">
+                  <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-muted text-2xs font-semibold tabular-nums text-muted-foreground">
                     {index + 1}
                   </span>
                   <p className="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground" dir="auto">
@@ -150,12 +150,12 @@ export function ContentChangeDialog() {
                   <div className="space-y-2.5">
                     {question.changes.map((change, changeIndex) => (
                       <div key={`${change.field}-${changeIndex}`}>
-                        <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        <div className="mb-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
                           {t(FIELD_KEY[change.field] ?? FALLBACK_FIELD_KEY)}
                         </div>
                         <div className="grid gap-2.5 sm:grid-cols-2">
                           <div className="rounded-lg border border-destructive/20 bg-destructive-soft px-3 py-2.5">
-                            <div className="mb-1 text-[11px] font-semibold text-destructive">
+                            <div className="mb-1 text-2xs font-semibold text-destructive">
                               <span aria-hidden className="me-1">−</span>
                               {t("contentChange.before")}
                             </div>
@@ -164,7 +164,7 @@ export function ContentChangeDialog() {
                             </p>
                           </div>
                           <div className="rounded-lg border border-success/20 bg-success-soft px-3 py-2.5">
-                            <div className="mb-1 text-[11px] font-semibold text-success">
+                            <div className="mb-1 text-2xs font-semibold text-success">
                               <span aria-hidden className="me-1">+</span>
                               {t("contentChange.after")}
                             </div>

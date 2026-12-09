@@ -127,7 +127,7 @@ export function ExamFolderBar({
   const breadcrumbBtn = (active: boolean) =>
     cn(
       "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
-      active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+      active ? "bg-primary/10 text-primary-bright" : "text-muted-foreground hover:text-foreground",
     );
 
   return (
@@ -148,7 +148,7 @@ export function ExamFolderBar({
           </React.Fragment>
         ))}
         <div className="ms-auto flex items-center gap-1 ps-2">
-          <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+          <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
             {t("admin.exams.folders.showing", { n: String(selectedCount) })}
           </span>
           <DropdownMenu>
@@ -216,7 +216,7 @@ export function ExamFolderBar({
                 className={cn(
                   "inline-flex min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
                   selected
-                    ? "border-primary/30 bg-primary/10 text-primary"
+                    ? "border-primary/30 bg-primary/10 text-primary-bright"
                     : "border-border bg-card text-foreground hover:border-primary/40 hover:shadow-xs",
                 )}
               >

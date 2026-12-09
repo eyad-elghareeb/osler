@@ -78,7 +78,7 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget }: DailyGoal
                   className={cn(
                     "p-3 rounded-xl border text-start transition-[border-color,box-shadow,background-color,transform,width] flex flex-col justify-between h-20",
                     active
-                      ? "border-primary bg-primary/10 text-primary shadow-sm"
+                      ? "border-primary bg-primary/10 text-primary-bright shadow-sm"
                       : "border-border bg-card hover:border-border/80 text-foreground"
                   )}
                 >
@@ -86,7 +86,7 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget }: DailyGoal
                     <span className="text-lg font-bold tabular-nums">{preset.value}</span>
                     {active && <CheckCircle2 className="size-3.5 text-primary shrink-0" />}
                   </div>
-                  <span className="text-[11px] font-medium text-muted-foreground leading-tight">
+                  <span className="text-2xs font-medium text-muted-foreground leading-tight">
                     {t(preset.labelKey)}
                   </span>
                 </button>

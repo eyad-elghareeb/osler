@@ -118,14 +118,21 @@ export function LibraryArticleEditor({ value, onChange, readOnly, r2KeyBase, raw
               if (ct === "md" && typeof value === "object" && value?.body) {
                 update(value.body, "md");
               } else if (ct === "html") {
-                update(currentBody || "<!DOCTYPE html>\n<html>\n<head><title>Article</title></head>\n<body>\n\n</body>\n</html>", "html");
+                // The starter document declares the language and direction the
+                // reader applies, so an Arabic article does not open left-to-right.
+                const dir = metaDraft.lang === "ar" ? "rtl" : "ltr";
+                update(
+                  currentBody
+                    || `<!DOCTYPE html>\n<html lang="${metaDraft.lang}" dir="${dir}">\n<head><title>Article</title></head>\n<body>\n\n</body>\n</html>`,
+                  "html"
+                );
               }
             }}
             disabled={readOnly}
             className={cn(
               "px-2.5 py-1 rounded-md text-xs font-medium transition-colors border",
               contentType === ct
-                ? "bg-primary/10 text-primary border-primary/30"
+                ? "bg-primary/10 text-primary-bright border-primary/30"
                 : "text-muted-foreground border-border hover:text-foreground hover:bg-muted/60"
             )}
           >

@@ -1370,7 +1370,7 @@ function FlashcardStudioInner({
         <div className="relative w-full h-full overflow-hidden rounded-xl border border-border shadow-e3 bg-card" style={cardTypeVars}>
           <div className="absolute inset-0 flex flex-col">
             <div className="shrink-0 px-4 sm:px-6 pt-4 sm:pt-5 pb-2 border-b border-border">
-              <div className="text-[11px] uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+              <div className="text-2xs uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                 <Sparkles className="size-3" />
                 {t("flash.cloze")}
               </div>
@@ -1430,7 +1430,7 @@ function FlashcardStudioInner({
         {/* Back layer — full-card answer with a small question echo at top. */}
         <div className="absolute inset-0 flex flex-col bg-card rounded-xl">
           <div className="shrink-0 px-4 sm:px-6 pt-4 sm:pt-5 pb-2 border-b border-border">
-            <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1 flex items-center gap-1.5">
+            <div className="text-2xs uppercase tracking-wider text-muted-foreground mb-1 flex items-center gap-1.5">
               <Lightbulb className="size-3" />
               {t("flash.question")}
             </div>
@@ -1460,7 +1460,7 @@ function FlashcardStudioInner({
             }
           >
             <div className="m-auto w-full flex flex-col items-center px-4 sm:px-6 py-5">
-            <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1.5">
+            <div className="text-2xs uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1.5">
               <Sparkles className="size-3" />
               {t("flash.answer")}
             </div>
@@ -1509,7 +1509,7 @@ function FlashcardStudioInner({
                 : { ...MOTION_TRANSITION.base, delay: 0.15 }
             }
           >
-            <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-4 flex items-center gap-1.5">
+            <div className="text-2xs uppercase tracking-wider text-muted-foreground mb-4 flex items-center gap-1.5">
               <Lightbulb className="size-3" />
               {t("flash.question")}
             </div>
@@ -1745,7 +1745,7 @@ function FlashcardStudioInner({
                   <div className="text-2xl font-bold tabular-nums leading-none">
                     {stats.due}
                   </div>
-                  <div className="mt-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <div className="mt-1 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
                     {t("flash.home.dueNow")}
                   </div>
                 </div>
@@ -1777,7 +1777,7 @@ function FlashcardStudioInner({
               <dl className="mt-2.5 grid grid-cols-3 gap-2">
                 {progressSegments.map(({ key, labelKey, count, className }) => (
                   <div key={key} className="rounded-lg bg-muted/40 px-2 py-2 text-center">
-                    <dt className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                    <dt className="flex items-center justify-center gap-1.5 text-2xs font-medium text-muted-foreground">
                       <span className={cn("size-2 rounded-full", className)} aria-hidden />
                       {t(labelKey)}
                     </dt>
@@ -1798,20 +1798,20 @@ function FlashcardStudioInner({
                 <TrendingUp className="size-3.5 text-success" />
                 {stats.accuracy !== null ? `${stats.accuracy}%` : "—"}
               </div>
-              <div className="text-[11px] text-muted-foreground">{t("flash.home.accuracy")}</div>
+              <div className="text-2xs text-muted-foreground">{t("flash.home.accuracy")}</div>
             </div>
             <div className="rounded-lg bg-muted/40 px-2 py-2 text-center">
               <div className="flex items-center justify-center gap-1 text-sm font-bold tabular-nums">
                 <CalendarCheck className="size-3.5 text-info" />
                 {stats.reviewsToday}
               </div>
-              <div className="text-[11px] text-muted-foreground">{t("flash.home.reviewsToday")}</div>
+              <div className="text-2xs text-muted-foreground">{t("flash.home.reviewsToday")}</div>
             </div>
           </div>
           {/* Reserve one line so hydrating basic/cloze counts post-paint
               never pushes the deck grid down (CLS). */}
           <p className={cn(
-            "mt-2 text-[11px] text-center min-h-4",
+            "mt-2 text-2xs text-center min-h-4",
             stats.basic > 0 || stats.cloze > 0 ? "text-muted-foreground" : "invisible",
           )} aria-hidden={stats.basic === 0 && stats.cloze === 0}>
             {stats.basic > 0 || stats.cloze > 0
@@ -1895,7 +1895,7 @@ function FlashcardStudioInner({
                       </p>
                     </div>
                     <ContentCacheButton packId={node.uid} urls={packUrls} />
-                    <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ml-auto shrink-0" />
+                    <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0" />
                   </div>
                   {node.description && (
                     <p className="text-xs text-muted-foreground/70 line-clamp-2 mb-3">
@@ -2017,17 +2017,17 @@ function FlashcardStudioInner({
           <div className="grid grid-cols-3 gap-3 mb-8">
             <div className="bg-card border border-border rounded-xl p-4">
               <div className="text-2xl font-bold tracking-tight tabular-nums text-foreground">{doneCount}</div>
-              <div className="text-[11px] text-muted-foreground mt-1">{t("flash.session.reviewed")}</div>
+              <div className="text-2xs text-muted-foreground mt-1">{t("flash.session.reviewed")}</div>
             </div>
             <div className="bg-card border border-border rounded-xl p-4">
               <div className="text-2xl font-bold tracking-tight tabular-nums text-success">{accuracy}%</div>
-              <div className="text-[11px] text-muted-foreground mt-1">{t("flash.session.accuracy")}</div>
+              <div className="text-2xs text-muted-foreground mt-1">{t("flash.session.accuracy")}</div>
             </div>
             <div className="bg-card border border-border rounded-xl p-4">
               <div className="text-2xl font-bold tracking-tight tabular-nums text-warning">
                 {sessionResults.filter((r) => r.rating === "again").length}
               </div>
-              <div className="text-[11px] text-muted-foreground mt-1">{t("flash.session.rateAgain")}</div>
+              <div className="text-2xs text-muted-foreground mt-1">{t("flash.session.rateAgain")}</div>
             </div>
           </div>
 
@@ -2129,7 +2129,7 @@ function FlashcardStudioInner({
 
           <button
             onClick={restartDeck}
-            className="hidden sm:flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ml-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="hidden sm:flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ms-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             title={t("flash.restartTooltip")}
             aria-label={t("flash.restartTooltip")}
           >
@@ -2229,8 +2229,13 @@ function FlashcardStudioInner({
           data-walkthrough="flash-rate"
         >
           <div className="max-w-lg mx-auto">
-            <div className="text-[11px] uppercase tracking-wider text-muted-foreground text-center mb-2 h-4">
+            <div className="text-2xs uppercase tracking-wider text-muted-foreground text-center mb-2 h-4">
               {t(flipped ? "flash.ratePrompt" : "flash.rateHint")}
+              {/* First card of the session teaches the keys, and only where
+                  there is a keyboard: a phone has no Space bar. */}
+              {!flipped && cardIndex === 0 && (
+                <span className="hidden sm:inline"> · {t("flash.firstCardHint")}</span>
+              )}
             </div>
             <Motion.div
               className={cn("grid grid-cols-4 gap-1.5", !flipped && "opacity-30")}
@@ -2286,9 +2291,9 @@ function FlashcardStudioInner({
                 the rating digits live in each RateButton's own kbd chip, and
                 duplicating them here cost four labels and a line of height. */}
             {flashSettings.showKeyboardHints && (
-              <div className="hidden sm:flex items-center justify-center gap-3 mt-1.5 text-[11px] text-muted-foreground/40">
-                <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">←</kbd><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">→</kbd> {t("flash.keyboardNav")}</span>
-                <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">Esc</kbd> {t("flash.exit")}</span>
+              <div className="hidden sm:flex items-center justify-center gap-3 mt-1.5 text-2xs text-muted-foreground/40">
+                <span><kbd className="px-1 py-0.5 rounded border border-border text-2xs">←</kbd><kbd className="px-1 py-0.5 rounded border border-border text-2xs">→</kbd> {t("flash.keyboardNav")}</span>
+                <span><kbd className="px-1 py-0.5 rounded border border-border text-2xs">Esc</kbd> {t("flash.exit")}</span>
               </div>
             )}
           </div>
@@ -2402,7 +2407,7 @@ function FlashcardStudioInner({
                   }
                 }}
                 {...(!isBranch ? ctxLinkAttrs(routeFor("flashcards", { uid: child.uid }), child.title) : {})}
-                className="osler-fade-in text-left bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 hover:bg-primary/[0.02] transition-colors group"
+                className="osler-fade-in text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 hover:bg-primary/[0.02] transition-colors group"
               >
                 <div className="flex items-center gap-3 mb-3">
                   <div
@@ -2422,7 +2427,7 @@ function FlashcardStudioInner({
                         : t("flash.home.cards", { n: count })}
                     </p>
                   </div>
-                  <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ml-auto shrink-0" />
+                  <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ms-auto shrink-0" />
                 </div>
                 {child.description && (
                   <p className="text-xs text-muted-foreground/70 line-clamp-2 mb-3">
@@ -2527,16 +2532,16 @@ function RateButton({
           lines are kept at their height (`invisible`, not removed) so turning
           the setting off never resizes the bar under the user's finger. */}
       {showInterval === false ? (
-        <span className="text-[11px] opacity-70 invisible" aria-hidden />
+        <span className="text-2xs opacity-70 invisible" aria-hidden />
       ) : (
-        <span className="text-[11px] opacity-70 tabular-nums">
+        <span className="text-2xs opacity-70 tabular-nums">
           {t(`flash.interval.${due.unit}`, { n: due.value })}
         </span>
       )}
       {/* Desktop only: the bar's footprint is reserved permanently now, so
           every pixel here is permanent mobile height. The same binding is
           listed in the hint strip below the grid on larger screens. */}
-      <kbd className="hidden sm:inline text-[11px] px-1 py-0.5 rounded border border-current/20 opacity-50">
+      <kbd className="hidden sm:inline text-2xs px-1 py-0.5 rounded border border-current/20 opacity-50">
         {shortcut}
       </kbd>
     </Button>

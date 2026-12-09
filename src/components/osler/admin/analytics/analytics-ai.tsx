@@ -73,7 +73,7 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
                 <div className="text-xl font-bold tracking-tight tabular-nums">
                   {typeof s.value === "number" ? s.value.toLocaleString() : s.value}
                 </div>
-                <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground mt-0.5">
+                <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground mt-0.5">
                   {s.label}
                 </div>
               </div>
@@ -107,7 +107,7 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
             </div>
           )}
 
-          <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground leading-relaxed">
+          <p className="flex items-start gap-1.5 text-2xs text-muted-foreground leading-relaxed">
             <Users className="size-3.5 shrink-0 mt-0.5" />
             {t("admin.analytics.ai.privacyNote")}
           </p>

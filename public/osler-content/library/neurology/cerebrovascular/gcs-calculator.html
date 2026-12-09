@@ -16,6 +16,18 @@
       --success: #10b981;
       --warning: #f59e0b;
       --error: #ef4444;
+      /* Label tokens. The accent colours above are FILLS: as text on their own
+         15% tint they measured 3.14:1 (error), 4.12:1 (success) on this card,
+         under the 4.5:1 AA floor for 13.6px text. These are the same hues lifted
+         for dark backgrounds; the tints stay as they are. */
+      --on-success: #34d399;
+      --on-warning: #fbbf24;
+      --on-error: #fca5a5;
+      /* Secondary label that is still legible on a muted fill (badge, result
+         caption). --muted is a body-copy token, not a chip token. */
+      --muted-strong: #cbd5e1;
+      /* Selected-option fill: --primary at #3b82f6 carries white at 3.67:1. */
+      --selected-fill: #1d4ed8;
     }
     
     @media (prefers-color-scheme: light) {
@@ -30,6 +42,13 @@
         --success: #059669;
         --warning: #d97706;
         --error: #dc2626;
+        /* Same hue families, darkened for a light card: the light tints put the
+           base accents at 2.25:1 (warning) to 3.14:1 (error). */
+        --on-success: #065f46;
+        --on-warning: #92400e;
+        --on-error: #991b1b;
+        --muted-strong: #334155;
+        --selected-fill: #2563eb;
       }
     }
 
@@ -42,7 +61,8 @@
       display: flex;
       justify-content: center;
       align-items: center;
-      min-height: 100vh;
+      min-height: 100vh; /* floor for engines without dvh */
+      min-height: 100dvh; /* visible viewport on iOS/Android with toolbars */
       box-sizing: border-box;
     }
 
@@ -95,7 +115,7 @@
       border-radius: 8px;
       color: var(--text);
       padding: 0.75rem 1rem;
-      text-align: left;
+      text-align: start;
       font-size: 0.85rem;
       cursor: pointer;
       transition: all 0.2s ease;
@@ -109,8 +129,8 @@
     }
 
     .option-btn.selected {
-      background: var(--primary);
-      border-color: var(--primary);
+      background: var(--selected-fill);
+      border-color: var(--selected-fill);
       color: #ffffff;
       font-weight: 500;
     }
@@ -120,10 +140,12 @@
       padding: 0.15rem 0.4rem;
       border-radius: 4px;
       background: rgba(0, 0, 0, 0.15);
-      color: var(--muted);
+      color: var(--muted-strong);
     }
+    /* White on a 20% white overlay over the fill measured 2.77:1 (dark) and
+       3.62:1 (light). A dark overlay keeps the badge readable on both. */
     .option-btn.selected .score-badge {
-      background: rgba(255, 255, 255, 0.2);
+      background: rgba(0, 0, 0, 0.28);
       color: #ffffff;
     }
 
@@ -148,20 +170,20 @@
     .result-sub {
       font-size: 0.85rem;
       font-weight: 500;
-      color: var(--muted);
+      color: var(--muted-strong);
       padding: 0.25rem 0.75rem;
       border-radius: 9999px;
       margin-top: 0.25rem;
     }
 
-    .score-mild { background: rgba(16, 185, 129, 0.15); color: var(--success); }
-    .score-mod { background: rgba(245, 158, 11, 0.15); color: var(--warning); }
-    .score-severe { background: rgba(239, 68, 68, 0.15); color: var(--error); }
+    .score-mild { background: rgba(16, 185, 129, 0.15); color: var(--on-success); }
+    .score-mod { background: rgba(245, 158, 11, 0.15); color: var(--on-warning); }
+    .score-severe { background: rgba(239, 68, 68, 0.15); color: var(--on-error); }
   </style>
 </head>
 <body>
 
-<div class="calc-container">
+<main class="calc-container">
   <h1>Glasgow Coma Scale (GCS)</h1>
   <div class="subtitle">Standardized neurological assessment tool</div>
 
@@ -206,7 +228,7 @@
     <div class="result-score" id="total-score">3 / 15</div>
     <div class="result-sub score-severe" id="severity-label">Severe Injury</div>
   </div>
-</div>
+</main>
 
 <script>
   const state = {

@@ -654,14 +654,14 @@ function CardPreviewField({
           <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
             {indices.length > 1 && (
               <>
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   {t("admin.structured.clozeDeletions")}
                 </span>
                 {indices.map((idx) => (
                   <span
                     key={idx}
                     className={cn(
-                      "rounded-md border px-1.5 py-0.5 font-mono text-[11px]",
+                      "rounded-md border px-1.5 py-0.5 font-mono text-2xs",
                       idx === activeIdx
                         ? "border-primary/40 bg-primary-soft text-primary"
                         : "border-border text-muted-foreground",

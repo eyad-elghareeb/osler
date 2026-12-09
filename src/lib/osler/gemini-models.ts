@@ -12,7 +12,7 @@
  */
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
-export const DEFAULT_GEMINI_LIVE_MODEL = "gemini-3.8-live";
+export const DEFAULT_GEMINI_LIVE_MODEL = "gemini-4-live";
 
 /** Text/chat models for the AI tutor, written grading and OSCE text calls. */
 export const GEMINI_MODELS = [
@@ -35,7 +35,9 @@ export const GEMINI_MODELS = [
 
 /** Live API / voice models for the OSCE simulator. */
 export const GEMINI_LIVE_MODELS = [
-  ["gemini-3.8-live", "Gemini 3.8 Live (default, recommended)"],
+  ["gemini-4-live", "Gemini 4 Live (default, recommended)"],
+  ["gemini-4-live-translate", "Gemini 4 Live Translate (speech-to-speech translation)"],
+  ["gemini-3.8-live", "Gemini 3.8 Live (previous generation)"],
   ["gemini-3.8-live-extended-thinking", "Gemini 3.8 Live Extended Thinking (high-reasoning voice)"],
   ["gemini-3.1-flash-live-preview", "Gemini 3.1 Flash Live (legacy preview)"],
   ["gemini-2.5-flash-native-audio-preview-12-2025", "Gemini 2.5 Flash Native Audio (legacy)"],

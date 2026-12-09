@@ -193,7 +193,7 @@ export function CloudSyncStatusCard() {
                         ? t("settings.account.syncOffline")
                         : t("settings.account.syncOff")}
                 </div>
-                <div className="text-[11px] text-muted-foreground">
+                <div className="text-2xs text-muted-foreground">
                   {lastSyncedAt
                     ? t("settings.account.lastSynced", { time: new Date(lastSyncedAt).toLocaleTimeString() })
                     : t("login.footer")}
@@ -211,7 +211,7 @@ export function CloudSyncStatusCard() {
               {t("settings.account.syncNow")}
             </Button>
           </div>
-          <p className="text-[11px] text-muted-foreground mt-2.5 px-1 flex items-center gap-1.5">
+          <p className="text-2xs text-muted-foreground mt-2.5 px-1 flex items-center gap-1.5">
             <span
               className={cn(
                 "size-1.5 rounded-full shrink-0",
@@ -230,7 +230,7 @@ export function CloudSyncStatusCard() {
           </p>
           {quota && quota.limitBytes > 0 && (
             <div className="mt-3.5">
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground mb-1.5">
+              <div className="flex items-center justify-between text-2xs text-muted-foreground mb-1.5">
                 <span>{t("settings.account.quotaTitle")}</span>
                 <span>
                   {t("settings.account.quotaUsed", {

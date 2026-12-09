@@ -600,6 +600,49 @@ export function CameraModal({
     img.src = cropImgSrc;
   }, [cropImgSrc, compressAndTranscribe]);
 
+  // Dialog contract for the capture overlay: focus moves in, Tab stays
+  // inside, Escape closes, and focus returns to whatever opened it. The
+  // overlay is not a Radix Dialog because the crop phase needs raw pointer
+  // events on the surface.
+  const overlayRef = React.useRef<HTMLDivElement | null>(null);
+  const titleId = React.useId();
+  React.useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const focusables = () =>
+      Array.from(
+        overlayRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      );
+    focusables()[0]?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const list = focusables();
+      if (!list.length) return;
+      const first = list[0];
+      const last = list[list.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      previous?.focus();
+    };
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
@@ -611,11 +654,18 @@ export function CameraModal({
         className="hidden"
         onChange={handleFileUpload}
       />
-      <div className="osler-camera-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div
+        ref={overlayRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="osler-camera-overlay"
+        onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      >
         <div className="osler-camera-modal">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-base font-semibold">{t("qbank.written.cameraTitle")}</h3>
-            <Button variant="ghost" size="iconSm" onClick={onClose}>
+            <h3 id={titleId} className="text-base font-semibold">{t("qbank.written.cameraTitle")}</h3>
+            <Button variant="ghost" size="iconSm" onClick={onClose} aria-label={t("common.close")}>
               <X className="size-4" />
             </Button>
           </div>
@@ -631,11 +681,12 @@ export function CameraModal({
                 <Button
                   size="iconLg"
                   onClick={capturePhoto}
+                  aria-label={t("camera.capture")}
                   className="rounded-full bg-primary text-primary-foreground hover:opacity-90"
                 >
                   <div className="size-3 rounded-full bg-current" />
                 </Button>
-                <Button variant="ghost" size="icon" onClick={switchCamera}>
+                <Button variant="ghost" size="icon" onClick={switchCamera} aria-label={t("camera.switch")}>
                   <RefreshCw className="size-4" />
                 </Button>
               </div>

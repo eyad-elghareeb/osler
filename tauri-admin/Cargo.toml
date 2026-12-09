@@ -29,6 +29,8 @@ walkdir = "2"
 # Pure synchronous HTTP client for deploy commands (no tokio dependency).
 ureq = { version = "2", features = ["json"] }
 base64 = "0.22"
+getrandom = "0.2"
+sha2 = "0.10"
 
 [features]
 # This feature is used for production builds or when a dev server is not specified, DO NOT REMOVE!!

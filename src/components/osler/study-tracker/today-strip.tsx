@@ -103,13 +103,13 @@ export function TodayStrip({
           {(unscheduled > 0 || nextDue) && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {unscheduled > 0 && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
                   <ListTodo className="size-3 shrink-0" aria-hidden />
                   {t("studyTracker.strip.unscheduled")} <span className="font-semibold tabular-nums text-foreground">{unscheduled}</span>
                 </span>
               )}
               {nextDue && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
                   <CalendarArrowUp className="size-3 shrink-0" aria-hidden />
                   {t("studyTracker.strip.next")} <span className="font-semibold tabular-nums text-foreground">{formatDate(parseDueDate(nextDue))}</span>
                 </span>

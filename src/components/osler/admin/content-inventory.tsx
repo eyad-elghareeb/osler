@@ -247,7 +247,7 @@ export function ContentInventory() {
             color={tile.color}
             footer={
               tile.packs > 0 ? (
-                <p className="text-[11px] text-muted-foreground mt-1.5 tabular-nums">
+                <p className="text-2xs text-muted-foreground mt-1.5 tabular-nums">
                   {t("admin.inventory.packs", { n: String(tile.packs) })}
                 </p>
               ) : undefined
