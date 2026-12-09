@@ -35,6 +35,18 @@ if (m) {
   check("a wrong-key payload is rejected", await rejects(m.openPayload(kb.key, sealed, { seen: new Set() }), /not authentic/));
   const env = JSON.parse(sealed); const ct = Buffer.from(env.ct, "base64"); ct[5] ^= 1; env.ct = ct.toString("base64");
   check("a tampered payload is rejected", await rejects(m.openPayload(ka.key, JSON.stringify(env), { seen: new Set() }), /not authentic/));
+  // Large payloads: btoa(String.fromCharCode(...bytes)) throws RangeError past ~100k bytes.
+  for (const size of [200_000, 2_000_000, 4_800_000]) {
+    const big = { timestamp: Date.now(), data: { blob: "x".repeat(size) } };
+    let ok = false, why = "";
+    try {
+      const sealedBig = await m.sealPayload(ka.key, big);
+      const back = await m.openPayload(ka.key, sealedBig, { seen: new Set() });
+      ok = back.data.blob.length === size && back.data.blob[size - 1] === "x";
+    } catch (e) { why = e.message; }
+    check(`a ${(size / 1e6).toFixed(1)}MB payload round-trips through seal/open`, ok, why);
+  }
+  check("a payload over the 5MB cap is still refused", await rejects(m.sealPayload(ka.key, { data: "x".repeat(5_300_000) }), /too large/));
   const seen = new Set(); await m.openPayload(ka.key, sealed, { seen });
   check("a replayed payload is not applied twice", await rejects(m.openPayload(ka.key, sealed, { seen }), /replay/));
   const old = await m.sealPayload(ka.key, payload, Date.now() - 3600e3);

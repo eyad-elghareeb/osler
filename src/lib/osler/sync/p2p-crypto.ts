@@ -40,8 +40,22 @@ const fromB32 = (s: string): Uint8Array => {
   return new Uint8Array(out);
 };
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
-const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
-const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+// Chunked: spreading a whole buffer into String.fromCharCode throws RangeError
+// once it passes the engine's argument limit (about 100k bytes).
+const B64_CHUNK = 0x8000;
+const b64 = (b: Uint8Array): string => {
+  let bin = "";
+  for (let i = 0; i < b.length; i += B64_CHUNK) {
+    bin += String.fromCharCode.apply(null, b.subarray(i, i + B64_CHUNK) as unknown as number[]);
+  }
+  return btoa(bin);
+};
+const unb64 = (s: string): Uint8Array => {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+};
 
 /** 20 random bytes = 160 bits, as 32 base32 characters. */
 export function generatePairingSecret(): string {
