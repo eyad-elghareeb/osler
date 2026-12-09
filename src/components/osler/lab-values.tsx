@@ -281,7 +281,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
               ? "fixed inset-0 z-50 bg-card flex flex-col safe-pb safe-px"
               // Docked root starts below the grown session header (which is
               // 3rem + top inset) so the two never overlap on inset devices.
-              : "fixed right-0 top-[calc(3rem+var(--osler-top-inset,0px))] bottom-0 z-50 border-l border-border bg-card shadow-e4 flex flex-col safe-pb"
+              : "fixed end-0 top-[calc(3rem+var(--osler-top-inset,0px))] bottom-0 z-50 border-s border-border bg-card shadow-e4 flex flex-col safe-pb"
             }
             style={
               isPhone
