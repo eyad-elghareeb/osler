@@ -873,7 +873,7 @@ export function WrittenEngineView({
                 onGradeManual?.();
               }}
               disabled={!hasContent}
-              className="px-4 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="px-4 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {t("qbank.written.manualGrade")}
             </button>
@@ -883,7 +883,7 @@ export function WrittenEngineView({
                 haptic("selection");
                 setCameraOpen(true);
               }}
-              className="px-4 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="px-4 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <span className="flex items-center gap-1.5">
                 <Camera className="size-3.5" />
@@ -897,7 +897,7 @@ export function WrittenEngineView({
                 onGradeAI?.();
               }}
               disabled={grading || !hasText}
-              className="px-4 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="px-4 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {grading ? (
                 <span className="flex items-center gap-2">
@@ -956,7 +956,7 @@ export function WrittenEngineView({
                           onChildGradeManual?.(ci);
                         }}
                         disabled={!childAns.trim()}
-                        className="px-3 py-2.5 min-h-[44px] inline-flex items-center rounded-md text-xs font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+                        className="px-3 py-2.5 min-h-[44px] inline-flex items-center rounded-md text-xs font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
                       >
                         {t("qbank.written.manualGrade")}
                       </button>
@@ -967,7 +967,7 @@ export function WrittenEngineView({
                           onChildGradeAI?.(ci);
                         }}
                         disabled={childGrading === ci || !childAns.trim()}
-                        className="px-3 py-2.5 min-h-[44px] inline-flex items-center rounded-md text-xs font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+                        className="px-3 py-2.5 min-h-[44px] inline-flex items-center rounded-md text-xs font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
                       >
                         {childGrading === ci ? (
                           <span className="flex items-center gap-1.5">
@@ -1051,7 +1051,7 @@ export function WrittenEngineView({
                   haptic("light");
                   onGradeManual?.();
                 }}
-                className="px-5 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="px-5 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {t("qbank.written.manualGrade")}
               </button>
@@ -1062,7 +1062,7 @@ export function WrittenEngineView({
                   onGradeAI?.();
                 }}
                 disabled={grading || !hasText}
-                className="px-5 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="px-5 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {grading ? (
                   <span className="flex items-center gap-2">
