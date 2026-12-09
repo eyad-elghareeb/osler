@@ -119,6 +119,13 @@ if (fs.existsSync(sheetsPath)) {
 const SPLIT_MODULES = {
   "cards.tsx": ["StatTile", "StatTileProps", "OslerCard", "InteractiveCard"],
   "charts.tsx": ["MetricBar", "ChartCard"],
+  "states.tsx": [
+    "FormNotice",
+    "ContentUnavailableState",
+    "EmptyState",
+    "ComingSoonState",
+    "LoadingState",
+  ],
 };
 const barrelDeclared = declaredNames(barrelText);
 for (const [file, expected] of Object.entries(SPLIT_MODULES)) {
