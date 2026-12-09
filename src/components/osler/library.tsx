@@ -1750,7 +1750,7 @@ function SidebarContent({
                 onClick={() => { haptic("light"); onOpenArticle(a.file); }}
                 {...ctxLinkAttrs(routeFor("library", { article: a.file }), a.title)}
                 className={cn(
-                  "w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                  "w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm transition-colors text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                   "hover:bg-muted/60 active:bg-muted/80",
                   a.file === activeFile && "bg-primary/10 text-foreground font-medium"
                 )}

@@ -172,7 +172,7 @@ export function OsceEngineView({
                   disabled={submitted}
                   onClick={() => onRubricToggle(i)}
                   className={cn(
-                    "w-full flex items-start gap-2.5 px-3 py-2 rounded-md text-left text-sm transition-colors",
+                    "w-full flex items-start gap-2.5 px-3 py-2 rounded-md text-start text-sm transition-colors",
                     checked
                       ? "bg-success/10 text-success"
                       : "hover:bg-muted",

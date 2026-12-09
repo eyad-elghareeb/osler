@@ -473,7 +473,7 @@ export function LiveVoiceOverlay({
               {transcriptsOn && (partialModelText || lastModelText) && (
                 <div
                   className={cn(
-                    "self-start max-w-[85%] px-3.5 py-2 rounded-2xl rounded-tl-sm border text-sm leading-relaxed",
+                    "self-start max-w-[85%] px-3.5 py-2 rounded-2xl rounded-ss-sm border text-sm leading-relaxed",
                     partialModelText
                       ? "bg-card/60 border-dashed border-border text-muted-foreground italic"
                       : "bg-card border-border text-foreground/90"

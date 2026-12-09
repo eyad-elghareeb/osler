@@ -1198,7 +1198,7 @@ export function WrittenEvaluationPanel({
                 transition={MOTION_TRANSITION.fast}
                 aria-pressed={checked}
                 className={cn(
-                  "w-full flex items-start gap-2.5 px-3 py-2.5 min-h-[44px] rounded-md text-left text-sm active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-primary/40",
+                  "w-full flex items-start gap-2.5 px-3 py-2.5 min-h-[44px] rounded-md text-start text-sm active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-primary/40",
                   checked
                     ? "bg-success/10 text-success"
                     : "hover:bg-muted",
