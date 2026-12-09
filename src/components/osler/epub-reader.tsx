@@ -836,10 +836,12 @@ function stripBlockedSectionNodes(contents: Contents): void {
               className="absolute inset-0 z-10 bg-background flex flex-col items-center justify-center gap-5 px-6 py-8 text-center"
             >
               {readerState.coverUrl ? (
+                // img-eager-ok: paints with the first frame, so it cannot wait for a scroll
                 <img
                   src={readerState.coverUrl}
                   alt=""
                   className="max-h-[38vh] w-auto max-w-[62%] rounded-xl border border-border object-contain shadow-e2"
+                  decoding="async"
                 />
               ) : (
                 <div className="size-14 rounded-full bg-muted/40 grid place-items-center">

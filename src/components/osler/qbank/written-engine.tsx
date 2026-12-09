@@ -236,7 +236,7 @@ export function PhotoThumbnails({
               className="block size-20 rounded-lg overflow-hidden border border-border bg-muted/30 focus-visible:ring-2 focus-visible:ring-primary/40"
               aria-label={t("qbank.written.viewPhoto")}
             >
-              <img src={src} alt="" className="size-full object-cover" />
+              <img src={src} alt="" className="size-full object-cover" decoding="async" loading="lazy" />
               <span className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 bg-foreground/20 transition-opacity">
                 <Expand className="size-4 text-background" />
               </span>
@@ -278,7 +278,8 @@ export function PhotoThumbnails({
               className="relative max-w-3xl w-full"
               onClick={(e) => e.stopPropagation()}
             >
-              <img src={viewer} alt="" className="w-full max-h-[80vh] object-contain rounded-xl bg-card" />
+              {/* img-eager-ok: paints with the first frame, so it cannot wait for a scroll */}
+              <img src={viewer} alt="" className="w-full max-h-[80vh] object-contain rounded-xl bg-card" decoding="async" />
               <Button variant="ghost" size="icon" onClick={() => setViewer(null)} className="absolute top-2 end-2 bg-card/80 backdrop-blur-md" aria-label={t("qbank.written.cameraClose")}>
                 <X className="size-4" />
               </Button>
@@ -696,7 +697,8 @@ export function CameraModal({
           {phase === "crop" && cropImgSrc && (
             <>
               <div className="osler-crop-container" ref={cropContainerRef}>
-                <img ref={cropImgRef} src={cropImgSrc} alt={t("qbank.written.cropPreview")} draggable={false} />
+                {/* img-eager-ok: paints with the first frame, so it cannot wait for a scroll */}
+                <img ref={cropImgRef} src={cropImgSrc} alt={t("qbank.written.cropPreview")} draggable={false} decoding="async" />
                 <div className="osler-crop-overlay">
                   <div
                     ref={cropBoxElRef}

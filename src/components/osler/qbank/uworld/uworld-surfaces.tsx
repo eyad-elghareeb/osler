@@ -164,11 +164,13 @@ function UwImageViewer({
       onPointerUp={() => { drag.current = null; }}
       onPointerCancel={() => { drag.current = null; }}
     >
+      {/* img-eager-ok: paints with the first frame, so it cannot wait for a scroll */}
       <img
         src={src}
         alt={alt}
         draggable={false}
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, transformOrigin: "0 0" }}
+        decoding="async"
       />
     </div>
   );
@@ -277,6 +279,7 @@ export function UwExhibitSurface({
                 src={typeof img === "string" ? resolveContentAsset(img, current.category ?? "qbank", current.path ?? "") : resolveContentAsset(img.src, current.category ?? "qbank", current.path ?? "")}
                 alt={typeof img === "string" ? "" : img.alt ?? ""}
                 className="mx-auto max-h-[420px] w-auto rounded border border-border"
+                decoding="async" loading="lazy"
               />
             ),
           )}

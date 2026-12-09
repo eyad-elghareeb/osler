@@ -659,6 +659,7 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
                 src={imageUrl}
                 alt={node.name}
                 className="mx-auto max-h-[35vh] max-w-full rounded-xl border border-border object-contain"
+                decoding="async" loading="lazy"
               />
             </button>
           ) : (

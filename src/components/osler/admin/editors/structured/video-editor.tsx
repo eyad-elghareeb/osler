@@ -327,6 +327,7 @@ const VideoRow = React.memo(function VideoRow({
                           alt={t("admin.structured.thumbnailPreview")}
                           className="h-12 rounded border border-border"
                           onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
+                          decoding="async" loading="lazy"
                         />
                       </div>
                     ) : (
