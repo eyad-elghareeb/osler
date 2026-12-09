@@ -2916,7 +2916,7 @@ const CATEGORY_TYPE_TO_TYPE: Record<string, string[]> = {
 
 /** Publish-location tables live in r2-keys.ts (resolvePublishDestination). */
 
-async function hybridPublish(env: Env, obj: any, body: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }> {
+async function hybridPublish(env: Env, obj: any, body: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assets: AssetCopyResult }> {
   const category = CONTENT_TYPE_TO_CATEGORY[obj.content_type] ?? obj.content_type;
   // One resolver for derivation, guards, and the write itself — the key the
   // guards check is always the key the publish writes (see r2-keys.ts).
@@ -2949,7 +2949,7 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
       (obj as any).target_path = toStore;
     } catch {}
   }
-  if (!env.CONTENT) return { hybridKeys: [], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "" };
+  if (!env.CONTENT) return { hybridKeys: [], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "", assets: { written: [], failed: [], scanned: 0, truncated: false } };
   // Move guard: publishing follows the target path, so a stale stored target
   // would silently relocate the student-facing file. Refuse unless the move
   // is explicit.
@@ -3104,11 +3104,11 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
     }
   }
   lastAssetCopyReports.set(obj.id, assetReport);
-  return { hybridKeys, moved, previousKey, publishedKey: r2Key };
+  return { hybridKeys, moved, previousKey, publishedKey: r2Key, assets: assetReport };
 }
 
 /** Helper for publishing a content object from MCP or API. */
-async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }> {
+async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied: number; assetsFailed: number; assetsTruncated: boolean; assetsFailedKeys: string[] }> {
   if (!env.CONTENT) throw new Error("Content storage not configured");
   const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
   if (!obj) throw new Error("Content object not found");
@@ -3130,7 +3130,7 @@ async function publishContentObject(env: Env, objectId: string, reviewerId: stri
   await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?")
     .bind(reviewerId, now(), now(), objectId)
     .run();
-  return { ok: true, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey };
+  return { ok: true, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsCopied: pub.assets.written.length, assetsFailed: pub.assets.failed.length, assetsTruncated: pub.assets.truncated, assetsFailedKeys: pub.assets.failed.map((f) => f.key) };
 }
 
 /** Helper for unpublishing a content object from MCP or API. */

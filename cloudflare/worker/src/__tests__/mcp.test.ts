@@ -791,6 +791,57 @@ describe("MCP placement guards", () => {
     expect(seen).toEqual({ allowMove: false, force: false, silent: true });
   });
 
+  it("publish_content reports a copy that stopped before every asset landed", async () => {
+    const row = { id: OID, r2_key_base: BASE, content_type: "osce", title: "T", language: "en", status: "draft", created_by: "user-1", updated_at: 100 };
+    const ctx = ctxWithDb(row, [], {
+      publishObject: (async () => ({
+        ok: true,
+        hybridKeys: ["content-files/osce/ent/nose/01-visual-diagnosis/stations.json"],
+        moved: false,
+        previousKey: null,
+        publishedKey: "content-files/osce/ent/nose/01-visual-diagnosis/stations.json",
+        assetsCopied: 16,
+        assetsFailed: 0,
+        assetsTruncated: true,
+        assetsFailedKeys: [],
+      })) as any,
+    });
+    const r = await call(ctx, "tools/call", { name: "publish_content", arguments: { id: OID } });
+    const out = r.result.structuredContent;
+    expect(out.status).toBe("published");
+    expect(out.assetsCopied).toBe(16);
+    expect(out.assetsFailed).toBe(0);
+    expect(out.assetsTruncated).toBe(true);
+    expect(String(out.assetsNote)).toMatch(/invocation budget/);
+  });
+
+  it("publish_content names the asset files that did not copy", async () => {
+    const row = { id: OID, r2_key_base: BASE, content_type: "osce", title: "T", language: "en", status: "draft", created_by: "user-1", updated_at: 100 };
+    const missing = [
+      "content-files/osce/ent/nose/01-visual-diagnosis/images/walsham-forceps.jpg",
+      "content-files/osce/ent/nose/01-visual-diagnosis/images/septal-haematoma.jpg",
+    ];
+    const ctx = ctxWithDb(row, [], {
+      publishObject: (async () => ({
+        ok: true,
+        hybridKeys: [],
+        moved: false,
+        previousKey: null,
+        publishedKey: "content-files/osce/ent/nose/01-visual-diagnosis/stations.json",
+        assetsCopied: 19,
+        assetsFailed: 2,
+        assetsTruncated: false,
+        assetsFailedKeys: missing,
+      })) as any,
+    });
+    const r = await call(ctx, "tools/call", { name: "publish_content", arguments: { id: OID } });
+    const out = r.result.structuredContent;
+    expect(out.assetsFailed).toBe(2);
+    expect(out.assetsFailedKeys).toEqual(missing);
+    expect(String(out.assetsNote)).toMatch(/did not reach the published folder/);
+    expect(String(out.assetsNote)).toContain("walsham-forceps.jpg");
+  });
+
   it("sync_draft_from_published heals the draft from the live file", async () => {
     const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "published", created_by: "user-1", updated_at: 100, published_r2_key: FILE_KEY };
     const ctx = ctxWithDb(row, [{ id: OID, r2_key_base: BASE }]);

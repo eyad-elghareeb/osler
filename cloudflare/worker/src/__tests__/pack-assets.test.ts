@@ -133,6 +133,42 @@ describe("copyPackAssets", () => {
     ]);
     expect(result.written).toEqual([]);
   });
+
+  // The budget, not the pack, decides how much of a big pack lands in one
+  // publish: 1 op to list plus 2 per object (get + put). A 21-image pack needs
+  // 43 ops, and the free-safe default is 40 with 8 reserved for the manifest
+  // work that runs after the copy, so the copy stops part way and the publish
+  // still succeeds. That is the shape of the ENT pack that published with 16 of
+  // its 21 images: the body and 16 files went live, 5 images 404'd.
+  const many = (n: number) => {
+    const objs: Record<string, string> = {};
+    for (let i = 1; i <= n; i++) objs[`${SRC}images/img-${String(i).padStart(2, "0")}.jpg`] = `body-${i}`;
+    return objs;
+  };
+
+  it("stops at the free-safe budget and says the copy is incomplete", async () => {
+    const bucket = fakeBucket(many(21));
+    const log = { used: 0, cap: 40 };
+    const result = await copyPackAssets({ CONTENT: bucket }, SRC, DST, ["images"], log);
+
+    expect(result.scanned).toBe(21);
+    expect(result.truncated).toBe(true);
+    expect(result.written.length).toBeLessThan(21);
+    expect(result.failed).toEqual([]);
+    // The invariant that matters: the copy never walks past the ledger wall.
+    expect(log.used).toBeLessThanOrEqual(log.cap);
+  });
+
+  it("copies a 21-image pack in one pass when the budget allows it", async () => {
+    const bucket = fakeBucket(many(21));
+    const log = { used: 0, cap: 900 };
+    const result = await copyPackAssets({ CONTENT: bucket }, SRC, DST, ["images"], log);
+
+    expect(result.written).toHaveLength(21);
+    expect(result.truncated).toBe(false);
+    expect(result.failed).toEqual([]);
+    expect(log.used).toBe(43);
+  });
 });
 
 describe("missingReferencedAssets", () => {

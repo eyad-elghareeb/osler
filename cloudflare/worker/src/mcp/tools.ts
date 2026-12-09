@@ -54,7 +54,7 @@ export interface McpCtx {
   pendingKey(base: string): string;
   publishedKey(base: string): string;
   validateContent(contentType: string, parsed: unknown): string[];
-  publishObject?(objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }>;
+  publishObject?(objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied?: number; assetsFailed?: number; assetsTruncated?: boolean; assetsFailedKeys?: string[] }>;
   unpublishObject?(objectId: string): Promise<{ ok: boolean }>;
   deleteObject?(objectId: string): Promise<{ ok: boolean }>;
   updateManifestIncremental?(category: string, touchedPaths?: string[]): Promise<any>;
@@ -419,14 +419,49 @@ async function submitPackForReview(ctx: McpCtx, id: unknown) {
   return { ok: true as const, id: obj.id, status: "pending", note: "Awaiting approval." };
 }
 
+/**
+ * Asset-copy outcome for a publish-shaped tool response.
+ *
+ * A publish writes the body first and copies the pack's images after it, so the
+ * body goes live whether or not the copy finished. Returning only `ok: true`
+ * made a half-copied pack look clean: the images 404'd for students later, and
+ * the agent that published had no way to see it. These fields are the report.
+ */
+function assetOutcome(res: {
+  assetsCopied?: number;
+  assetsFailed?: number;
+  assetsTruncated?: boolean;
+  assetsFailedKeys?: string[];
+}): Record<string, unknown> {
+  const copied = res.assetsCopied ?? 0;
+  const failed = res.assetsFailed ?? 0;
+  const truncated = res.assetsTruncated === true;
+  if (!copied && !failed && !truncated) return {};
+  const keys = (res.assetsFailedKeys ?? []).slice(0, 10);
+  return {
+    assetsCopied: copied,
+    assetsFailed: failed,
+    assetsTruncated: truncated,
+    ...(keys.length ? { assetsFailedKeys: keys } : {}),
+    ...(truncated || failed
+      ? {
+          assetsNote: truncated
+            ? `Only ${copied} asset file(s) copied: the invocation budget ran out before the rest. Republish once the worker budget allows it (worker.paidPlan or BULK_OP_BUDGET) to finish the copy.`
+            : `${failed} asset file(s) did not reach the published folder${keys.length ? `: ${keys.slice(0, 5).join(", ")}` : ""}. The body is live; the missing files 404 until they are copied.`,
+        }
+      : {}),
+  };
+}
+
 async function approvePack(ctx: McpCtx, id: unknown, targetPathInput: unknown, allowMoveInput?: unknown, forceInput?: unknown) {
   const obj = await loadOwnedObject(ctx, id, true);
   if (obj.status !== "pending") throw new ToolError(`Object status is '${obj.status}', expected 'pending'`);
   if (!ctx.publishObject) throw new ToolError("Host publishObject not wired");
   const targetPath = sanitizeTargetPath(targetPathInput) ?? obj.target_path ?? null;
   const res = await ctx.publishObject(obj.id, targetPath, { allowMove: allowMoveInput === true, force: forceInput === true });
-  await ctx.audit("mcp_approve_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, via: "mcp" });
-  return { ok: true as const, id: obj.id, status: "published", hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, publishedKey: res.publishedKey };
+  const assets = assetOutcome(res);
+  await ctx.audit("mcp_approve_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, ...assets, via: "mcp" });
+  return { ok: true as const, id: obj.id, status: "published", hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, publishedKey: res.publishedKey, ...assets };
 }
 
 async function rejectPack(ctx: McpCtx, id: unknown, reasonInput: unknown) {
@@ -529,6 +564,7 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
   let moved = false;
   let previousKey: string | null = null;
   let publishedKey = "";
+  let pubAssets: Record<string, unknown> = {};
   if (spec?.publishImmediately) {
     requireAdmin(ctx, "publishImmediately");
     if (ctx.publishObject) {
@@ -538,6 +574,7 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
       moved = pub.moved;
       previousKey = pub.previousKey;
       publishedKey = pub.publishedKey;
+      pubAssets = assetOutcome(pub);
     }
   } else if (spec?.submit && failed.length === 0) {
     await ctx.r2Put(ctx.pendingKey(r2Base), body);
@@ -558,6 +595,7 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
     moved: finalStatus === "published" ? moved : undefined,
     previousKey: finalStatus === "published" ? previousKey : undefined,
     publishedKey: finalStatus === "published" ? publishedKey || undefined : undefined,
+    ...pubAssets,
   };
 }
 
@@ -2008,8 +2046,9 @@ export const TOOLS: ToolDef[] = [
       const obj = await loadOwnedObject(ctx, args?.id, true);
       const targetPath = sanitizeTargetPath(args?.targetPath) ?? obj.target_path ?? null;
       const res = await ctx.publishObject(obj.id, targetPath, { allowMove: args?.allowMove === true, force: args?.force === true, silent: args?.silent === true });
-      await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, forced: args?.force === true, silent: args?.silent === true, via: "mcp" });
-      return { ok: true, status: "published", hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, publishedKey: res.publishedKey };
+      const assets = assetOutcome(res);
+      await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, forced: args?.force === true, silent: args?.silent === true, ...assets, via: "mcp" });
+      return { ok: true, status: "published", hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, publishedKey: res.publishedKey, ...assets };
     },
   },
   {
