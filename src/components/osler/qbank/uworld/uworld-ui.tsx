@@ -3,6 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { menuNavTarget } from "@/lib/osler/menu-nav";
 
 /** Verbatim port of the reference clone's toolbar icon set. */
 export function UwIco({ n, s = 26 }: { n: string; s?: number }) {
@@ -308,6 +309,18 @@ export function UwMoreMenu({
     };
   }, [anchor, onClose]);
 
+  // Arrow keys and Home/End walk the items, the same contract the content
+  // context menu follows (src/lib/osler/menu-nav.ts). Tab and Escape keep
+  // closing the menu through the listener above.
+  const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(boxRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    const next = menuNavTarget(e.key, current, items.length);
+    if (next === null) return;
+    e.preventDefault();
+    items[next]?.focus({ preventScroll: true });
+  };
+
   // Focus enters the menu and returns to the trigger, like the modal does.
   // The panel is visibility:hidden until it has been placed, and a hidden
   // element cannot take focus, so focus waits for the first placement.
@@ -326,6 +339,7 @@ export function UwMoreMenu({
         ref={boxRef}
         className="uw-more"
         role="menu"
+        onKeyDown={onMenuKeyDown}
         style={pos ? { top: pos.top, left: pos.left } : { visibility: "hidden" }}
       >
         {items.map((item) => (
