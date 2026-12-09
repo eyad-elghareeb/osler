@@ -113,13 +113,15 @@ Queue delivery is **best-effort**: `sendEmailBatch` logs provider failures to `e
 
 ### 1.5 Runtime paid-plan sizing
 
-`worker.paidPlan: true` in `_osler.config.json` now sizes every bulk-operation ledger to **900 subrequests/invocation** (free-safe default: 40) with no Worker redeploy. An explicit `BULK_OP_BUDGET` var still wins but is clamped to 900 — above ~1000 subrequests a paid invocation can die mid-loop, which is worse than converging over two runs. The flag is cached 60 s per isolate and invalidated on admin config writes. This replaces the old "set a wrangler var and redeploy" workflow while keeping it as an override.
+`worker.paidPlan: true` in `_osler.config.json` is the single switch for every plan-dependent limit: it sizes every bulk-operation ledger, **and the publish-time asset copy**, to **900 subrequests/invocation** (free-safe default: 40) with no Worker redeploy. Nothing else needs to know the plan: the ledgers, the listing and copy page sizes, and the pack asset copy all size themselves from it, and an absent flag always means the free-safe value. An explicit `BULK_OP_BUDGET` var still wins but is clamped to 900 — above ~1000 subrequests a paid invocation can die mid-loop, which is worse than converging over two runs. The flag is cached 60 s per isolate and invalidated on admin config writes. This replaces the old "set a wrangler var and redeploy" workflow while keeping it as an override.
+
+A pack's asset copy is budget-bound like any other bulk loop: one list per side plus two ops per file copied. On the free-safe ledger a 21-image pack copies 16 files in one publish and reports `assetsTruncated` (with `assetsCopied`/`assetsFailed`/`assetsSkipped` on the publish response and in the audit row). The copy is retry-safe on any plan: it lists the destination first and leaves alone every file whose etag already matches its source, so publishing the pack again copies only what is missing. A truncated copy therefore finishes on the next publish and never needs a manual copy step.
 
 ### 1.6 Stage 3 — paid-plan ergonomics and native email
 
 | Item | What landed | Free / toggle |
 |---|---|---|
-| **Runtime paid-plan sizing** | `worker.paidPlan: true` in `_osler.config.json` sets the bulk-op ledger to 900 (free default 40) with no redeploy; explicit `BULK_OP_BUDGET` still wins, clamped to 900. | Free instances unaffected. |
+| **Runtime paid-plan sizing** | `worker.paidPlan: true` in `_osler.config.json` sets every plan-dependent limit (bulk-op ledgers and the publish pack asset copy) to 900 (free default 40) with no redeploy; explicit `BULK_OP_BUDGET` still wins, clamped to 900. A truncated asset copy resumes on the next publish on any plan. | Free instances unaffected. |
 | **Native Email Sending** | `EMAIL_SEND` binding is now the first provider in `email.ts` for both single sends and batch fan-out; relay/Resend remain as fallbacks. | Paid + onboarded domain; absent binding = no change. |
 | **Smart Placement documented** | Commented `[placement] mode = "smart"` block with the measurement caveat (fetch-only; can move work away from users). | All plans, opt-in. |
 | **D1 shard activation documented** | Exact uncomment/create/migrate/deploy recipe for the already-coded 6 sync shards + telemetry DB. | Free-tier storage math; opt-in ops. |

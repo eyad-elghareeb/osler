@@ -179,6 +179,10 @@ WORKER_URL = "http://localhost:8787"
 # Or set `worker.paidPlan: true` in _osler.config.json to size the ledger at
 # 900 with NO redeploy. The explicit numeric var wins when present, clamped
 # to 900 (above ~1000 subrequests a paid invocation dies mid-loop).
+# `worker.paidPlan` is the single switch for plan-dependent limits: the same
+# ledger sizes the publish-time pack asset copy, so a pack whose images did
+# not all copy in one publish is reported (assetsTruncated/assetsFailed) and
+# finishes on the next publish. Absent flag = the free-safe 40.
 # Frontend origin used for password-reset / email-verify links and required
 # by the admin email test endpoint. Must match the Pages/custom-domain origin
 # above in practice. Uncomment and set for any instance that sends email:
