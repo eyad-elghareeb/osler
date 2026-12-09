@@ -69,6 +69,7 @@ import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPage
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
+import { copyPackAssets, missingReferencedAssets, type AssetCopyResult } from "./pack-assets";
 import {
   contentWriteKeyError,
   planParts,
@@ -2757,63 +2758,6 @@ function r2Published(base: string) { return `${base}/published.json`; }
  *  for audio and video. Mirrors the manifest generator's ASSET_FOLDERS. */
 const PACK_ASSET_FOLDERS = ["images", "media"] as const;
 
-/** Copy every file under `<srcPrefix><folder>/` to `<dstPrefix><folder>/`, and
- *  return the destination keys written.
- *
- *  Paginated: list() returns at most 1000 keys per call, capped at 5 pages so a
- *  pathological prefix cannot hot-loop against the free-plan subrequest cap.
- *  Folder markers (keys ending in "/") are skipped, and a missing source object
- *  is skipped rather than failing the whole copy. */
-async function copyPackAssets(
-  env: Env,
-  srcPrefix: string,
-  dstPrefix: string,
-  folders: readonly string[],
-  log?: OpLedger,
-): Promise<{ written: string[]; truncated: boolean }> {
-  const r2 = env.CONTENT;
-  const written: string[] = [];
-  if (!r2) return { written, truncated: false };
-  let truncated = false;
-  const CHUNK_SIZE = 8;
-  const reserve = log ? opReserve(log.cap) : 0;
-  for (const folder of folders) {
-    const srcFolder = `${srcPrefix}${folder}/`;
-    let cursor: string | undefined = undefined;
-    for (let page = 0; page < (log ? listingPageCap(log, reserve) : 5); page++) {
-      if (log && log.used >= log.cap - reserve) { truncated = true; break; }
-      if (log) log.used += 1;
-      const listed: any = await r2.list({ prefix: srcFolder, limit: 1000, cursor });
-      const items: any[] = (listed?.objects || []).filter((o: any) => {
-        const rel = String(o.key).slice(srcFolder.length);
-        return rel && !rel.endsWith("/");
-      });
-      for (let i = 0; i < items.length; i += CHUNK_SIZE) {
-        if (log && log.used >= log.cap - reserve) { truncated = true; break; }
-        const chunk = items.slice(i, i + CHUNK_SIZE);
-        await Promise.all(
-          chunk.map(async (item: any) => {
-            const rel = String(item.key).slice(srcFolder.length);
-            const src = await r2.get(item.key);
-            // Streamed (never arrayBuffer'd): media folders can hold
-            // multi-hundred-megabyte video the worker could never buffer.
-            if (!src || !src.body) return;
-            const dstKey = `${dstPrefix}${folder}/${rel}`;
-            await r2.put(dstKey, src.body, { httpMetadata: { contentType: guessImageContentType(rel) } });
-            if (log) log.used += 2;
-            written.push(dstKey);
-          }),
-        );
-      }
-      if (truncated) break;
-      if (!listed?.truncated) break;
-      cursor = listed.cursor;
-    }
-    if (truncated) break;
-  }
-  return { written, truncated };
-}
-
 async function r2Get(env: Env, key: string): Promise<string | null> {
   if (!env.CONTENT) return null;
   const obj = await env.CONTENT.get(key);
@@ -2905,13 +2849,13 @@ async function deleteManagedBase(env: Env, base: string, log?: OpLedger): Promis
 }
 
 /**
- * Objects whose last publish copied only part of their pack assets because
- * the invocation budget ran out. The publish already succeeded (the body is
- * live), so the honest signal is a per-object flag the HTTP response and
- * audit trail can read — a half-copied pack otherwise shows up much later as
- * images randomly 404ing in the student app.
+ * What the last publish of each object managed to copy into its published
+ * folder. The publish already succeeded (the body is live), so the honest
+ * signal is this per-object record, which the HTTP response and the audit trail
+ * read: a half-copied pack otherwise shows up much later as images randomly
+ * 404ing in the student app.
  */
-const lastAssetCopyTruncated = new Map<string, boolean>();
+const lastAssetCopyReports = new Map<string, AssetCopyResult>();
 
 /**
  * Guarded registry insert for the adopt paths.
@@ -3062,7 +3006,12 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   }
 
   const hybridKeys: string[] = [r2Key];
-  let assetCopyTruncated = false;
+  // Asset copy report for this publish: what did not reach the published
+  // folder. The body is already live by the time this is known, so the honest
+  // signal is a per-object record the response and the audit row can read. A
+  // half-copied pack otherwise shows up much later as images randomly 404ing
+  // in the student app.
+  let assetReport: AssetCopyResult = { written: [], failed: [], scanned: 0, truncated: false };
   // Asset listing + per-asset get/put draw from this one ledger, so a pack
   // with hundreds of images stops with headroom left for the DB writes and
   // manifest rebuild rather than dying on the invocation cap.
@@ -3081,31 +3030,44 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   //    The `media/` pass runs for video packs only — every list() is a billed
   //    subrequest on the free-plan cap, so plain articles/quizzes keep the
   //    original single-prefix behavior.
-  try {
+  //    The listing is the source of truth: whatever sits in the pack's object
+  //    store ships, and anything that fails to copy is reported (see
+  //    src/pack-assets.ts) instead of dropped behind a successful publish.
+  {
     const publishedDir = fileSegment.includes("/")
       ? fileSegment.slice(0, fileSegment.lastIndexOf("/") + 1)
       : "";
-    const r2 = env.CONTENT;
-    if (!r2) throw new Error("Content storage not configured");
+    const dstPrefix = `content-files/${category}/${publishedDir}`;
     const assetFolders = obj.content_type === "video" ? ["images", "media"] : ["images"];
-    const assets = await copyPackAssets(
-      env,
-      `${obj.r2_key_base}/`,
-      `content-files/${category}/${publishedDir}`,
-      assetFolders,
-      hybridLog,
-    );
-    hybridKeys.push(...assets.written);
-    if (assets.truncated) {
-      // The pack body is already published; its images are not all there yet.
-      // Report it — a half-copied pack is exactly the class of failure that
-      // used to present as "images randomly 404 in the student app".
+    assetReport = await copyPackAssets(env, `${obj.r2_key_base}/`, dstPrefix, assetFolders, hybridLog);
+    hybridKeys.push(...assetReport.written);
+    if (assetReport.truncated) {
       console.warn("asset copy truncated (invocation budget)", obj.id);
-      assetCopyTruncated = true;
     }
-  } catch (e) {
-    // Asset copy is best-effort — don't fail the publish if it errors.
-    console.error("asset copy failed:", e);
+    if (assetReport.failed.length) {
+      // Not thrown: the body is published and a retry would rewrite it. The
+      // response carries the count and the audit row the keys, so a gap is
+      // visible at publish time instead of from a student's 404.
+      console.error("asset copy incomplete:", obj.id, assetReport.failed.slice(0, 10));
+    }
+    // A body that points at an asset the copy never produced is a broken pack
+    // even when every listed object copied, so fold those references into the
+    // same failure list.
+    for (const folder of assetFolders) {
+      const missing = missingReferencedAssets(body, assetReport.written, dstPrefix, folder);
+      if (!missing.length) continue;
+      console.error(`published body references ${folder} that were not copied:`, obj.id, missing.slice(0, 20));
+      assetReport = {
+        ...assetReport,
+        failed: [
+          ...assetReport.failed,
+          ...missing.map((name) => ({
+            key: `${dstPrefix}${folder}/${name}`,
+            reason: "referenced by the pack body but not in the published folder",
+          })),
+        ],
+      };
+    }
   }
 
   try {
@@ -3141,7 +3103,7 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
       console.error("content edit event hook failed:", e);
     }
   }
-  if (assetCopyTruncated) lastAssetCopyTruncated.set(obj.id, true);
+  lastAssetCopyReports.set(obj.id, assetReport);
   return { hybridKeys, moved, previousKey, publishedKey: r2Key };
 }
 
@@ -9096,6 +9058,10 @@ function parseAuditDetail(raw: unknown): unknown {
           console.warn("adopt asset copy truncated (invocation budget)", key);
           adoptAssetsTruncated = true;
         }
+        if (copied.failed.length) {
+          console.error("adopt asset copy incomplete:", key, copied.failed.slice(0, 10));
+          adoptAssetsTruncated = true;
+        }
       } catch (e) {
         // Best-effort, like the publish-side copy: a missing image must not
         // fail the adoption itself.
@@ -9364,9 +9330,11 @@ function parseAuditDetail(raw: unknown): unknown {
         }
         const publishStamp = now();
         await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, publishStamp, publishStamp, objectId).run();
-        const assetsTruncated = lastAssetCopyTruncated.get(objectId) === true;
-        await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, assetsTruncated, silent }, log);
-        return json({ ok: true, status: "published", hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsTruncated, updatedAt: publishStamp }, 200, origin, log);
+        const assetReport = lastAssetCopyReports.get(objectId);
+        const assetsTruncated = assetReport?.truncated === true;
+        const assetsFailed = assetReport?.failed.length ?? 0;
+        await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, assetsTruncated, assetsFailed, silent }, log);
+        return json({ ok: true, status: "published", hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsTruncated, assetsFailed, updatedAt: publishStamp }, 200, origin, log);
       }
       if (request.method === "POST" && action === "approve") {
         if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -9391,9 +9359,11 @@ function parseAuditDetail(raw: unknown): unknown {
         // landed — see publishContentObject.
         await r2Put(env, r2Published(obj.r2_key_base), pending);
         await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, now(), now(), objectId).run();
-        const assetsTruncated = lastAssetCopyTruncated.get(objectId) === true;
-        await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated, silent }, log);
-        return json({ ok: true, status: "published", hybridKeys, moved, previousKey, publishedKey, assetsTruncated }, 200, origin, log);
+        const assetReport = lastAssetCopyReports.get(objectId);
+        const assetsTruncated = assetReport?.truncated === true;
+        const assetsFailed = assetReport?.failed.length ?? 0;
+        await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated, assetsFailed, silent }, log);
+        return json({ ok: true, status: "published", hybridKeys, moved, previousKey, publishedKey, assetsTruncated, assetsFailed }, 200, origin, log);
       }
       if (request.method === "POST" && action === "validate") {
         // Library content is markdown/html/pdf — not JSON-parseable, and
