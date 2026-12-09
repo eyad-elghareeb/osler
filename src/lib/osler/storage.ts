@@ -24,6 +24,8 @@ import {
   type ScheduleOutcome,
   type SchedulerConfig,
 } from "./srs";
+import { ARTICLE_BOOKMARKS_KEY, articleBookmarks, readBookmarkState } from "./article-bookmarks";
+import type { BookmarkEntry } from "./article-bookmarks";
 
 const DB_NAME = "osler-db-v1";
 const DB_VERSION = 10;
@@ -152,98 +154,10 @@ const LOCALSTORAGE_PRESERVE = new Set<string>([
  *  re-add (newer `a`) revives the path. Legacy data stored a bare array of
  *  paths (or `path: 1` docs) and migrates lazily on read: `a` starts at 0,
  *  which means a deletion always out-ranks a legacy add. */
-export const ARTICLE_BOOKMARKS_KEY = "osler-article-bookmarks";
-
-export interface BookmarkEntry {
-  a: number;
-  d?: number;
-}
-
-/** Reads + migrates the stored bookmark state. */
-function readBookmarkState(): Record<string, BookmarkEntry> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = localStorage.getItem(ARTICLE_BOOKMARKS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      // Legacy: bare array of live paths.
-      return Object.fromEntries(parsed.filter((p) => typeof p === "string").map((p) => [p, { a: 0 }]));
-    }
-    const out: Record<string, BookmarkEntry> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      if (typeof k !== "string" || !v) continue;
-      if (typeof v === "number" || typeof v === "boolean") out[k] = { a: 0 };
-      else if (typeof v === "object" && typeof (v as BookmarkEntry).a === "number") {
-        out[k] = { a: (v as BookmarkEntry).a, ...((v as BookmarkEntry).d ? { d: (v as BookmarkEntry).d } : {}) };
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function writeBookmarkState(state: Record<string, BookmarkEntry>): void {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(ARTICLE_BOOKMARKS_KEY, JSON.stringify(state));
-  } catch {}
-}
-
-/** Live (non-deleted) bookmarked paths — the UI view of the set. */
-function liveBookmarkPaths(state: Record<string, BookmarkEntry>): string[] {
-  return Object.entries(state)
-    .filter(([, e]) => e.a > (e.d ?? 0))
-    .map(([p]) => p);
-}
-
-export const articleBookmarks = {
-  /** Bookmarked paths (tombstoned removals excluded). */
-  live(): string[] {
-    return liveBookmarkPaths(readBookmarkState());
-  },
-
-  /** Toggle a path; persists the LWW counters and reports the new live set. */
-  toggle(path: string): string[] {
-    const state = readBookmarkState();
-    const entry = state[path];
-    if (!entry || entry.a <= (entry.d ?? 0)) {
-      state[path] = { a: Date.now() };
-    } else {
-      state[path] = { a: entry.a, d: Date.now() };
-    }
-    writeBookmarkState(state);
-    return liveBookmarkPaths(state);
-  },
-
-  /** Max-merge a remote bookmark doc into the local state (used by pulls). */
-  merge(state: Record<string, BookmarkEntry>): boolean {
-    const local = readBookmarkState();
-    let changed = false;
-    for (const [path, inc] of Object.entries(state)) {
-      if (typeof path !== "string" || !inc || typeof inc !== "object") continue;
-      const cur = local[path] ?? { a: 0 };
-      const mergedA = Math.max(cur.a ?? 0, Number(inc.a) || 0);
-      const mergedD = Math.max(cur.d ?? 0, Number(inc.d) || 0);
-      const merged: BookmarkEntry = { a: mergedA, ...(mergedD > 0 ? { d: mergedD } : {}) };
-      if (JSON.stringify(local[path]) !== JSON.stringify(merged)) {
-        local[path] = merged;
-        changed = true;
-      }
-    }
-    if (changed) writeBookmarkState(local);
-    return changed;
-  },
-
-  /** Wipe every local bookmark — used by the danger-zone full reset. */
-  clear(): void {
-    writeBookmarkState({});
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("osler-bookmarks-changed"));
-    }
-  },
-};
+// The bookmark set lives in its own module (same behaviour, one file per
+// concern); re-exported here so every existing import keeps working.
+export { ARTICLE_BOOKMARKS_KEY, articleBookmarks };
+export type { BookmarkEntry };
 /* ── Video watch state (per-video "watched", synced like bookmarks) ──── *
  *  Stored in the `videoWatch` IndexedDB store as `{ key: videoId,
  *  value: { a: markedAt, d?: unmarkedAt } }` — the same two-phase LWW set
