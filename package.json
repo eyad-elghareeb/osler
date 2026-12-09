@@ -42,6 +42,7 @@
     "audit:ios-strip": "node scripts/audit-ios-strip-surface.mjs",
     "audit:rtl-logical": "node scripts/audit-rtl-logical.mjs",
     "audit:image-loading": "node scripts/audit-image-loading.mjs",
+    "report:chunks": "node scripts/report-chunks.mjs",
     "audit:lazy-pdf": "node scripts/audit-lazy-pdf.mjs src",
     "i18n:check": "node tauri-admin/scripts/check-i18n-parity.mjs",
     "audit:i18n": "node scripts/audit-i18n-parity.mjs",
