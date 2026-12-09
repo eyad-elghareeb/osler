@@ -113,16 +113,22 @@ if (fs.existsSync(sheetsPath)) {
   }
 }
 
-// 4. the cards module owns the stat/card primitives
+// 4. a split module owns its primitives
 // The move is only done if the entry point stops declaring them itself; a
 // leftover local definition would shadow the re-export and drift silently.
-const cardsPath = path.join(DIR, "cards.tsx");
-if (fs.existsSync(cardsPath)) {
-  const cardsExports = declaredNames(fs.readFileSync(cardsPath, "utf8"));
-  for (const name of ["StatTile", "StatTileProps", "OslerCard", "InteractiveCard"]) {
-    if (!cardsExports.includes(name)) failures.push(`cards.tsx no longer exports ${name}`);
-    if (declaredNames(barrelText).includes(name)) {
-      failures.push(`${name} is declared in both the entry point and cards.tsx`);
+const SPLIT_MODULES = {
+  "cards.tsx": ["StatTile", "StatTileProps", "OslerCard", "InteractiveCard"],
+  "charts.tsx": ["MetricBar", "ChartCard"],
+};
+const barrelDeclared = declaredNames(barrelText);
+for (const [file, expected] of Object.entries(SPLIT_MODULES)) {
+  const modulePath = path.join(DIR, file);
+  if (!fs.existsSync(modulePath)) continue;
+  const moduleExports = declaredNames(fs.readFileSync(modulePath, "utf8"));
+  for (const name of expected) {
+    if (!moduleExports.includes(name)) failures.push(`${file} no longer exports ${name}`);
+    if (barrelDeclared.includes(name)) {
+      failures.push(`${name} is declared in both the entry point and ${file}`);
     }
   }
 }

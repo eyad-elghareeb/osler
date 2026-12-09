@@ -537,98 +537,6 @@ export function SegmentedControl<T extends string = string>({
 }
 
 
-/* ─── MetricBar ───────────────────────────────────────────────────────
- * Compact labelled progress bar. Use inside StatTile-like surfaces to
- * show a percentage or ratio without taking the room of a full chart.
- */
-
-interface MetricBarProps {
-  /** Current value (0..max). */
-  value: number;
-  /** Max value. Defaults to 100. */
-  max?: number;
-  /** Semantic color for the fill. Defaults to primary. */
-  color?: "primary" | "success" | "warning" | "destructive" | "info";
-  /** Optional accessible label. */
-  label?: string;
-  className?: string;
-}
-
-const METRIC_BAR_COLOR: Record<NonNullable<MetricBarProps["color"]>, string> = {
-  primary: "bg-primary",
-  success: "bg-success",
-  warning: "bg-warning",
-  destructive: "bg-destructive",
-  info: "bg-info",
-};
-
-export function MetricBar({
-  value,
-  max = 100,
-  color = "primary",
-  label,
-  className,
-}: MetricBarProps) {
-  const pct = max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
-  return (
-    <div
-      role="progressbar"
-      aria-valuenow={value}
-      aria-valuemin={0}
-      aria-valuemax={max}
-      aria-label={label}
-      className={cn("osler-metric-bar", className)}
-    >
-      <div
-        className={cn("osler-metric-bar__fill", METRIC_BAR_COLOR[color])}
-        style={{ width: `${pct}%` }}
-      />
-    </div>
-  );
-}
-
-/* ─── ChartCard ───────────────────────────────────────────────────────
- * Shared analytics surface — see analytics-primitives.tsx for the full
- * chart vocabulary (ChartContainer, ChartTooltip, ChartEmpty, etc.).
- * ChartCard is the lightweight wrapper for embedding a chart + title
- * + optional actions in any hub view.
- */
-
-interface ChartCardProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "title"> {
-  title?: React.ReactNode;
-  subtitle?: React.ReactNode;
-  actions?: React.ReactNode;
-  /** Compact variant — smaller padding for dense dashboards. */
-  compact?: boolean;
-}
-
-export function ChartCard({
-  title,
-  subtitle,
-  actions,
-  compact = false,
-  className,
-  children,
-  ...props
-}: ChartCardProps) {
-  return (
-    <div
-      className={cn("osler-chart-card", compact && "p-3", className)}
-      {...props}
-    >
-      {(title || actions) && (
-        <div className="osler-chart-card__header">
-          <div className="min-w-0">
-            {title && <h3 className="osler-chart-card__title truncate">{title}</h3>}
-            {subtitle && <p className="osler-chart-card__subtitle truncate">{subtitle}</p>}
-          </div>
-          {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}
-        </div>
-      )}
-      <div className="osler-chart-card__body">{children}</div>
-    </div>
-  );
-}
 
 /* ─── AnimatedDisclosure (Motion Primitives pattern) ──────────────────
  * Adapts the Motion Primitives "disclosure" pattern: an inline header
@@ -1020,3 +928,8 @@ export { FormField, PopoverForm } from "./ui-primitives/forms";
 /* Stat and card surfaces live in their own module; re-exported so every
  * existing import keeps working. */
 export { StatTile, type StatTileProps, OslerCard, InteractiveCard } from "./ui-primitives/cards";
+
+
+/* Data-display primitives live in their own module; re-exported so every
+ * existing import keeps working. */
+export { MetricBar, ChartCard } from "./ui-primitives/charts";
