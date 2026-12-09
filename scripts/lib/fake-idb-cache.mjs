@@ -112,10 +112,44 @@ export function installFakeIdbCache() {
       this.type = type;
     }
   };
-  globalThis.window = { dispatchEvent: (e) => void events.push(e.type) };
+  // A listener registry, because storage.ts subscribes at import (pagehide /
+  // storage events) and dispatches its own change events through window.
+  const listeners = new Map();
+  globalThis.window = {
+    dispatchEvent(event) {
+      events.push(event.type);
+      for (const fn of listeners.get(event.type) ?? []) fn(event);
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const list = listeners.get(type);
+      if (!list) return;
+      const i = list.indexOf(fn);
+      if (i >= 0) list.splice(i, 1);
+    },
+  };
+
+  // storage.ts also touches these at module scope or on its write paths.
+  const ls = new Map();
+  globalThis.localStorage = {
+    get length() {
+      return ls.size;
+    },
+    key: (i) => Array.from(ls.keys())[i] ?? null,
+    getItem: (k) => (ls.has(k) ? ls.get(k) : null),
+    setItem: (k, v) => void ls.set(k, String(v)),
+    removeItem: (k) => void ls.delete(k),
+    clear: () => ls.clear(),
+  };
+  globalThis.window.localStorage = globalThis.localStorage;
+  globalThis.document = { addEventListener() {}, visibilityState: "visible" };
 
   return {
     databases,
+    localStorage: globalThis.localStorage,
     events,
     state,
     get transactionCalls() {

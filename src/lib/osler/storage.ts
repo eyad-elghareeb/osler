@@ -263,10 +263,14 @@ export const videoProgress = {
       await videoProgress.clear(id);
       return;
     }
+    // `updatedAt` decides which copy wins on every replica (the worker merges
+    // this kind newest-wins), so a save that lands in the same millisecond as
+    // the clear it should outrank has to step past it.
+    const cur = getCached<VideoProgressEntry>(VIDEO_PROGRESS_STORE, id);
     const entry: VideoProgressEntry = {
       t: Math.floor(t),
       ...(Number.isFinite(d) && (d as number) > 0 ? { d: Math.floor(d as number) } : {}),
-      updatedAt: Date.now(),
+      updatedAt: Math.max(Date.now(), (cur?.updatedAt ?? 0) + 1),
     };
     setCached(VIDEO_PROGRESS_STORE, id, entry);
     await idbPut(VIDEO_PROGRESS_STORE, id, entry).catch(console.warn);
@@ -281,7 +285,9 @@ export const videoProgress = {
     const cur = getCached<VideoProgressEntry>(VIDEO_PROGRESS_STORE, id);
     if (!cur) return;
     if (cur.deletedAt != null) return;
-    const now = Date.now();
+    // Same rule as save(): a clear in the same millisecond as the position it
+    // clears still has to win, here and on every other replica.
+    const now = Math.max(Date.now(), (cur.updatedAt ?? 0) + 1);
     const tombstone: VideoProgressEntry = { t: 0, updatedAt: now, deletedAt: now };
     setCached(VIDEO_PROGRESS_STORE, id, tombstone);
     await idbPut(VIDEO_PROGRESS_STORE, id, tombstone).catch(console.warn);
