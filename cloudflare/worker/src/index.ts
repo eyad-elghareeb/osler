@@ -2949,7 +2949,7 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
       (obj as any).target_path = toStore;
     } catch {}
   }
-  if (!env.CONTENT) return { hybridKeys: [], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "", assets: { written: [], failed: [], scanned: 0, truncated: false } };
+  if (!env.CONTENT) return { hybridKeys: [], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "", assets: { written: [], failed: [], scanned: 0, truncated: false, skipped: 0 } };
   // Move guard: publishing follows the target path, so a stale stored target
   // would silently relocate the student-facing file. Refuse unless the move
   // is explicit.
@@ -3011,7 +3011,7 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   // signal is a per-object record the response and the audit row can read. A
   // half-copied pack otherwise shows up much later as images randomly 404ing
   // in the student app.
-  let assetReport: AssetCopyResult = { written: [], failed: [], scanned: 0, truncated: false };
+  let assetReport: AssetCopyResult = { written: [], failed: [], scanned: 0, truncated: false, skipped: 0 };
   // Asset listing + per-asset get/put draw from this one ledger, so a pack
   // with hundreds of images stops with headroom left for the DB writes and
   // manifest rebuild rather than dying on the invocation cap.
@@ -3108,7 +3108,7 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
 }
 
 /** Helper for publishing a content object from MCP or API. */
-async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied: number; assetsFailed: number; assetsTruncated: boolean; assetsFailedKeys: string[] }> {
+async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied: number; assetsFailed: number; assetsTruncated: boolean; assetsSkipped: number; assetsFailedKeys: string[] }> {
   if (!env.CONTENT) throw new Error("Content storage not configured");
   const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
   if (!obj) throw new Error("Content object not found");
@@ -3130,7 +3130,7 @@ async function publishContentObject(env: Env, objectId: string, reviewerId: stri
   await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?")
     .bind(reviewerId, now(), now(), objectId)
     .run();
-  return { ok: true, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsCopied: pub.assets.written.length, assetsFailed: pub.assets.failed.length, assetsTruncated: pub.assets.truncated, assetsFailedKeys: pub.assets.failed.map((f) => f.key) };
+  return { ok: true, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsCopied: pub.assets.written.length, assetsFailed: pub.assets.failed.length, assetsTruncated: pub.assets.truncated, assetsSkipped: pub.assets.skipped, assetsFailedKeys: pub.assets.failed.map((f) => f.key) };
 }
 
 /** Helper for unpublishing a content object from MCP or API. */
@@ -9333,8 +9333,9 @@ function parseAuditDetail(raw: unknown): unknown {
         const assetReport = lastAssetCopyReports.get(objectId);
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
-        await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, assetsTruncated, assetsFailed, silent }, log);
-        return json({ ok: true, status: "published", hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsTruncated, assetsFailed, updatedAt: publishStamp }, 200, origin, log);
+        const assetsSkipped = assetReport?.skipped ?? 0;
+        await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, assetsTruncated, assetsFailed, assetsSkipped, silent }, log);
+        return json({ ok: true, status: "published", hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsTruncated, assetsFailed, assetsSkipped, updatedAt: publishStamp }, 200, origin, log);
       }
       if (request.method === "POST" && action === "approve") {
         if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -9362,8 +9363,9 @@ function parseAuditDetail(raw: unknown): unknown {
         const assetReport = lastAssetCopyReports.get(objectId);
         const assetsTruncated = assetReport?.truncated === true;
         const assetsFailed = assetReport?.failed.length ?? 0;
-        await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated, assetsFailed, silent }, log);
-        return json({ ok: true, status: "published", hybridKeys, moved, previousKey, publishedKey, assetsTruncated, assetsFailed }, 200, origin, log);
+        const assetsSkipped = assetReport?.skipped ?? 0;
+        await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated, assetsFailed, assetsSkipped, silent }, log);
+        return json({ ok: true, status: "published", hybridKeys, moved, previousKey, publishedKey, assetsTruncated, assetsFailed, assetsSkipped }, 200, origin, log);
       }
       if (request.method === "POST" && action === "validate") {
         // Library content is markdown/html/pdf — not JSON-parseable, and

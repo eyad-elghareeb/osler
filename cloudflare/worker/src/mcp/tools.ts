@@ -54,7 +54,7 @@ export interface McpCtx {
   pendingKey(base: string): string;
   publishedKey(base: string): string;
   validateContent(contentType: string, parsed: unknown): string[];
-  publishObject?(objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied?: number; assetsFailed?: number; assetsTruncated?: boolean; assetsFailedKeys?: string[] }>;
+  publishObject?(objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assetsCopied?: number; assetsFailed?: number; assetsTruncated?: boolean; assetsSkipped?: number; assetsFailedKeys?: string[] }>;
   unpublishObject?(objectId: string): Promise<{ ok: boolean }>;
   deleteObject?(objectId: string): Promise<{ ok: boolean }>;
   updateManifestIncremental?(category: string, touchedPaths?: string[]): Promise<any>;
@@ -431,22 +431,25 @@ function assetOutcome(res: {
   assetsCopied?: number;
   assetsFailed?: number;
   assetsTruncated?: boolean;
+  assetsSkipped?: number;
   assetsFailedKeys?: string[];
 }): Record<string, unknown> {
   const copied = res.assetsCopied ?? 0;
   const failed = res.assetsFailed ?? 0;
   const truncated = res.assetsTruncated === true;
-  if (!copied && !failed && !truncated) return {};
+  const skipped = res.assetsSkipped ?? 0;
+  if (!copied && !failed && !truncated && !skipped) return {};
   const keys = (res.assetsFailedKeys ?? []).slice(0, 10);
   return {
     assetsCopied: copied,
     assetsFailed: failed,
     assetsTruncated: truncated,
+    ...(skipped ? { assetsSkipped: skipped } : {}),
     ...(keys.length ? { assetsFailedKeys: keys } : {}),
     ...(truncated || failed
       ? {
           assetsNote: truncated
-            ? `Only ${copied} asset file(s) copied: the invocation budget ran out before the rest. Republish once the worker budget allows it (worker.paidPlan or BULK_OP_BUDGET) to finish the copy.`
+            ? `Only ${copied} asset file(s) copied: the invocation budget ran out before the rest. Publish again to copy the remaining files (${skipped} already in place are left alone).`
             : `${failed} asset file(s) did not reach the published folder${keys.length ? `: ${keys.slice(0, 5).join(", ")}` : ""}. The body is live; the missing files 404 until they are copied.`,
         }
       : {}),
