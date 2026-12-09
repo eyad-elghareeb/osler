@@ -18,7 +18,7 @@
  */
 import { generateResultsPdf } from "../src/lib/osler/pdf/index";
 import { hasMarkdownBlocks, parseInline, parseMarkdownBlocks } from "../src/lib/osler/pdf/markdown";
-import { wrapRuns } from "../src/lib/osler/pdf/markdown-render";
+import { joinArabicLine, wrapRuns } from "../src/lib/osler/pdf/markdown-render";
 
 let failures = 0;
 const assert = (cond: unknown, msg: string): void => {
@@ -168,6 +168,18 @@ async function main(): Promise<void> {
     assert(Math.abs(lines[0].width - 18 * 1.8) < 0.001, "the space at a style boundary is part of the measured line width");
     const bold = lines[0].runs.find((run) => run.style.bold);
     assert(Boolean(bold) && bold?.text === "CRP", "the bold run keeps its own style");
+  }
+
+  // An Arabic conjunction written straight against a Latin acronym. Drawn as
+  // one string the waw sits flush on the acronym and reads as a stray Latin
+  // letter ("WBCg CRP" in a printed sample), so the two get a space.
+  {
+    const tight = parseInline("**CRP** و**WBC**").map((part) => ({ text: part.text }));
+    assert(joinArabicLine(tight) === "CRP و WBC", "an Arabic conjunction is separated from the Latin run after it");
+    const spaced = parseInline("**CRP** و **WBC**").map((part) => ({ text: part.text }));
+    assert(joinArabicLine(spaced) === "CRP و WBC", "an authored space is not doubled");
+    const already = parseInline("ارتفاع الـ **CRP**").map((part) => ({ text: part.text }));
+    assert(joinArabicLine(already) === "ارتفاع الـ CRP", "a space that is already there is left alone");
   }
 
   if (failures) {
