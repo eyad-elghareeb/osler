@@ -82,7 +82,12 @@ const htmlFiles = walk(OUT_DIR, ".html");
 const routeRows = [];
 for (const file of htmlFiles) {
   const html = fs.readFileSync(file, "utf8");
-  const refs = [...html.matchAll(/<script[^>]+src="([^"]+\.js)"/g)].map((m) => m[1]);
+  // `noModule` scripts are only fetched by browsers without ES module support.
+  // Counting them inflated every route by Next's 110 kB legacy polyfill bundle,
+  // which a modern browser never downloads.
+  const refs = [...html.matchAll(/<script[^>]*src="([^"]+\.js)"[^>]*>/g)]
+    .filter((m) => !/\bnomodule\b/i.test(m[0]))
+    .map((m) => m[1]);
   const local = new Set();
   for (const ref of refs) {
     const clean = ref.replace(/^\.?\//, "").split("?")[0];
