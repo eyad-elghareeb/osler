@@ -18,6 +18,7 @@
  */
 import { generateResultsPdf } from "../src/lib/osler/pdf/index";
 import { hasMarkdownBlocks, parseInline, parseMarkdownBlocks } from "../src/lib/osler/pdf/markdown";
+import { wrapRuns } from "../src/lib/osler/pdf/markdown-render";
 
 let failures = 0;
 const assert = (cond: unknown, msg: string): void => {
@@ -148,6 +149,26 @@ async function main(): Promise<void> {
     },
   });
   assert(longDoc.getNumberOfPages() >= 2, "a long markdown answer spans more than one page");
+
+  // Spacing across a style boundary. jsPDF measures a lone space as zero, so a
+  // run boundary used to print "RaisedCRPandWBC": the pen has to advance by the
+  // font's real space width wherever the style changes.
+  {
+    const stub = {
+      doc: { setFont: () => {}, setFontSize: () => {}, getTextWidth: (t: string) => t.length * 1.8 },
+    } as unknown as Parameters<typeof wrapRuns>[0];
+    const inline = parseInline("Raised **CRP** and **WBC**");
+    const runs = inline.map((part) => ({
+      text: part.text,
+      style: { bold: Boolean(part.bold), italic: Boolean(part.italic), code: Boolean(part.code), strike: Boolean(part.strike) },
+    }));
+    const lines = wrapRuns(stub, runs, 500, 9);
+    const joined = lines.map((line) => line.runs.map((run) => run.text).join("")).join(" ");
+    assert(joined === "Raised CRP and WBC", "a space survives a style boundary");
+    assert(Math.abs(lines[0].width - 18 * 1.8) < 0.001, "the space at a style boundary is part of the measured line width");
+    const bold = lines[0].runs.find((run) => run.style.bold);
+    assert(Boolean(bold) && bold?.text === "CRP", "the bold run keeps its own style");
+  }
 
   if (failures) {
     console.error(`${failures} failure(s)`);
