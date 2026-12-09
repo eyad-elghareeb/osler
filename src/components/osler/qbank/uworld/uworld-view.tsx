@@ -25,6 +25,7 @@ import { useUwWindow, useUwWindowManager } from "./uworld-window";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useResizableSidebar, SidebarResizeHandle } from "@/hooks/use-resizable-sidebar";
 import { haptic } from "@/lib/osler/native";
+import { useTopSurfaceColor } from "@/lib/osler/native/top-surface";
 import { isTextInput } from "@/lib/osler/shortcuts";
 import { resolveContentAsset } from "@/lib/osler/richtext";
 import { usePlatform } from "@/hooks/use-platform";
@@ -212,6 +213,10 @@ export function UWorldQuizView(props: Props) {
   // decision (a container query on the bar); this is only the open state.
   const [moreOpen, setMoreOpen] = React.useState(false);
   const moreBtnRef = React.useRef<HTMLButtonElement>(null);
+  // The bar is the surface at the top of the screen, so it owns the colour of
+  // the iOS status-bar strip while it is mounted (see globals.css).
+  const topBarRef = React.useRef<HTMLDivElement>(null);
+  useTopSurfaceColor(topBarRef, [dark]);
   const closeMore = React.useCallback(() => setMoreOpen(false), []);
   const [reportOpen, setReportOpen] = React.useState(false);
   const [notesOpen, setNotesOpen] = React.useState(false);
@@ -658,7 +663,7 @@ export function UWorldQuizView(props: Props) {
         </div>
       )}
       <div className="rt-main">
-        <div className="rt-top osler-wco-bar osler-titlebar-safe-x osler-titlebar-pt">
+        <div ref={topBarRef} className="rt-top osler-wco-bar osler-titlebar-safe-x osler-titlebar-pt">
           <button className="tb menu" onClick={() => { haptic("selection"); setListOpen((v) => !v); }} aria-label={listOpen ? t("uworld.hideListOpt") : t("uworld.showListOpt")}>
             <UwIco n="menu" s={24} />
             <span>{listOpen ? t("uworld.hideListOpt") : t("uworld.showListOpt")}</span>
