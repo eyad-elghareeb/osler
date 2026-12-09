@@ -70,6 +70,9 @@ export function SessionsSettingsSection() {
   const [cloudActive, setCloudActive] = React.useState<boolean | null>(null);
   const [sessions, setSessions] = React.useState<CloudSessionInfo[]>([]);
   const [loading, setLoading] = React.useState(true);
+  /** A failed list call is not "no devices": a security panel that says the
+   *  account has no sessions when the request failed is worse than an error. */
+  const [loadFailed, setLoadFailed] = React.useState(false);
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [signingOutOthers, setSigningOutOthers] = React.useState(false);
 
@@ -81,10 +84,12 @@ export function SessionsSettingsSection() {
       return;
     }
     setLoading(true);
+    setLoadFailed(false);
     try {
       setSessions(await listCloudSessions(current));
     } catch {
       setSessions([]);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -168,6 +173,14 @@ export function SessionsSettingsSection() {
         <div className="py-8 flex items-center justify-center text-muted-foreground">
           <Loader2 className="size-5 animate-spin me-2" />
           <span className="text-xs">{t("common.loading")}</span>
+        </div>
+      ) : loadFailed ? (
+        <div className="py-6 text-center space-y-2">
+          <p className="text-xs text-destructive">{t("settings.sessions.loadFailed")}</p>
+          <Button variant="outline" size="sm" onClick={() => { haptic("light"); void refresh(); }}>
+            <RefreshCw className="size-3.5" />
+            {t("common.retry")}
+          </Button>
         </div>
       ) : sessions.length === 0 ? (
         <p className="text-xs text-muted-foreground py-6 text-center">
