@@ -46,6 +46,12 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Prints total JS, the heaviest chunks and every route's first-load JS to
+      # the log, so performance work can be argued with numbers. Report only:
+      # it never fails the build.
+      - name: Report bundle sizes
+        run: npm run report:chunks
+
   worker:
     name: "Worker: typecheck, tests"
     runs-on: ubuntu-latest
