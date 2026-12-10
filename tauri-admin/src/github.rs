@@ -1108,6 +1108,283 @@ pub fn gh_close_pr(
     Ok(json!({ "closed": true, "number": pr_number }))
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
+   Deploy workflow — dispatch the guarded pipeline and read its run
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/// The workflow file the admin app is allowed to start. It lives in
+/// `.github/workflows/`, runs only on manual dispatch, defaults to a dry run
+/// and gates the real deploy behind an environment that only accepts the
+/// default branch.
+const DEPLOY_WORKFLOW_FILE: &str = "deploy.yml";
+
+/// ureq folds the HTTP status into its error text ("…: status code 404").
+/// Pulling it back out lets the app say something a person can act on instead
+/// of showing a bare status number.
+fn http_status_from_message(message: &str) -> Option<u16> {
+    let marker = "status code ";
+    let start = message.find(marker)? + marker.len();
+    let digits: String = message[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse::<u16>().ok()
+}
+
+/// Plain-language reason a dispatch failed, keyed on the status GitHub sent.
+fn dispatch_failure_message(status: Option<u16>, owner: &str, repo: &str) -> String {
+    match status {
+        Some(404) => format!(
+            "GitHub has no deploy workflow on the default branch of {}/{}. The workflow has to reach the default branch before the app can start it. Publish that branch first, then deploy again.",
+            owner, repo
+        ),
+        Some(401) | Some(403) => format!(
+            "GitHub refused the request. The signed-in account is not allowed to start workflows on {}/{}.",
+            owner, repo
+        ),
+        Some(422) => format!(
+            "GitHub rejected the dispatch for {}/{}. Check that the branch exists and that the deploy workflow is on the default branch.",
+            owner, repo
+        ),
+        _ => "GitHub did not accept the deploy dispatch. Check the connection and the GitHub sign-in, then try again.".to_string(),
+    }
+}
+
+/// Reduce one workflow run to the fields the Deploy view shows.
+fn compact_run(run: &Value) -> Value {
+    json!({
+        "id": run.get("id").cloned().unwrap_or(json!(null)),
+        "status": run.get("status").cloned().unwrap_or(json!("")),
+        "conclusion": run.get("conclusion").cloned().unwrap_or(json!(null)),
+        "htmlUrl": run.get("html_url").cloned().unwrap_or(json!("")),
+        "branch": run.get("head_branch").cloned().unwrap_or(json!("")),
+        "event": run.get("event").cloned().unwrap_or(json!("")),
+        "createdAt": run.get("created_at").cloned().unwrap_or(json!("")),
+        "updatedAt": run.get("updated_at").cloned().unwrap_or(json!("")),
+        "title": run.get("display_title").cloned().unwrap_or(json!("")),
+        "number": run.get("run_number").cloned().unwrap_or(json!(null)),
+    })
+}
+
+/// GitHub returns runs newest-first. When a branch is given, only that
+/// branch's runs count, so a dispatch on `dev` never shows `main`'s run.
+fn pick_latest_run(runs: &Value, git_ref: Option<&str>) -> Option<Value> {
+    let arr = runs.get("workflow_runs")?.as_array()?;
+    let wanted = git_ref.filter(|r| !r.is_empty());
+    arr.iter()
+        .find(|run| match wanted {
+            None => true,
+            Some(reference) => run.get("head_branch").and_then(|b| b.as_str()) == Some(reference),
+        })
+        .cloned()
+}
+
+/// Reduce the run's jobs to name, state and per-step state, which is what a
+/// person needs to see where a deploy stopped without opening the web UI.
+fn compact_jobs(jobs: &Value) -> Vec<Value> {
+    let arr = match jobs.get("jobs").and_then(|j| j.as_array()) {
+        Some(a) => a,
+        None => return Vec::new(),
+    };
+    arr.iter()
+        .map(|job| {
+            let steps: Vec<Value> = job
+                .get("steps")
+                .and_then(|s| s.as_array())
+                .map(|s| {
+                    s.iter()
+                        .map(|step| {
+                            json!({
+                                "name": step.get("name").cloned().unwrap_or(json!("")),
+                                "status": step.get("status").cloned().unwrap_or(json!("")),
+                                "conclusion": step.get("conclusion").cloned().unwrap_or(json!(null)),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({
+                "name": job.get("name").cloned().unwrap_or(json!("")),
+                "status": job.get("status").cloned().unwrap_or(json!("")),
+                "conclusion": job.get("conclusion").cloned().unwrap_or(json!(null)),
+                "htmlUrl": job.get("html_url").cloned().unwrap_or(json!("")),
+                "steps": steps,
+            })
+        })
+        .collect()
+}
+
+/// Start the guarded deploy workflow on a branch. `dry_run` is passed through
+/// to the workflow, where it defaults to true; only an explicit false asks for
+/// a real deploy.
+#[tauri::command]
+pub fn gh_dispatch_deploy(
+    owner: String,
+    repo: String,
+    git_ref: String,
+    dry_run: bool,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let owner = owner.trim().to_string();
+    let repo = repo.trim().to_string();
+    let git_ref = git_ref.trim().to_string();
+    if owner.is_empty() || repo.is_empty() {
+        return Err("Choose the repository to deploy before starting a deploy.".to_string());
+    }
+    if git_ref.is_empty() {
+        return Err("Choose the branch to deploy before starting a deploy.".to_string());
+    }
+    let url = format!(
+        "{}/repos/{}/{}/actions/workflows/{}/dispatches",
+        GH_API_BASE, owner, repo, DEPLOY_WORKFLOW_FILE
+    );
+    let payload = json!({
+        "ref": git_ref,
+        "inputs": {
+            "target": "both",
+            "dry_run": if dry_run { "true" } else { "false" },
+            "note": "Started from the Osler admin app",
+        },
+    });
+    match authed_post(&url, &token, &payload) {
+        Ok(_) => Ok(json!({
+            "dispatched": true,
+            "workflow": DEPLOY_WORKFLOW_FILE,
+            "repo": format!("{}/{}", owner, repo),
+            "ref": git_ref,
+            "dryRun": dry_run,
+        })),
+        Err(e) => Err(dispatch_failure_message(
+            http_status_from_message(&e),
+            &owner,
+            &repo,
+        )),
+    }
+}
+
+/// Newest manual run of the deploy workflow, with its jobs and steps.
+#[tauri::command]
+pub fn gh_deploy_run_status(
+    owner: String,
+    repo: String,
+    git_ref: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let mut url = format!(
+        "{}/repos/{}/{}/actions/workflows/{}/runs?event=workflow_dispatch&per_page=20",
+        GH_API_BASE, owner, repo, DEPLOY_WORKFLOW_FILE
+    );
+    if let Some(reference) = git_ref.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        url.push_str(&format!("&branch={}", reference));
+    }
+    let runs: Value = response_to_json(authed_get(&url, &token)?)?;
+    let run = match pick_latest_run(&runs, git_ref.as_deref()) {
+        Some(run) => run,
+        None => return Ok(json!({ "found": false })),
+    };
+    let run_id = run.get("id").and_then(|i| i.as_u64()).unwrap_or(0);
+    let jobs_url = format!(
+        "{}/repos/{}/{}/actions/runs/{}/jobs",
+        GH_API_BASE, owner, repo, run_id
+    );
+    let jobs = match authed_get(&jobs_url, &token) {
+        Ok(resp) => response_to_json(resp).map(|j| compact_jobs(&j)).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    Ok(json!({ "found": true, "run": compact_run(&run), "jobs": jobs }))
+}
+
+#[cfg(test)]
+mod deploy_dispatch_tests {
+    use super::{
+        compact_jobs, compact_run, dispatch_failure_message, http_status_from_message,
+        pick_latest_run,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn reads_the_http_status_out_of_a_ureq_error() {
+        assert_eq!(
+            http_status_from_message(
+                "GitHub POST failed: https://api.github.com/x: status code 404"
+            ),
+            Some(404)
+        );
+        assert_eq!(http_status_from_message("connection reset"), None);
+    }
+
+    #[test]
+    fn a_missing_workflow_tells_the_person_what_to_do() {
+        let msg = dispatch_failure_message(Some(404), "eyad-elghareeb", "osler");
+        assert!(msg.contains("eyad-elghareeb/osler"));
+        assert!(msg.contains("default branch"));
+    }
+
+    #[test]
+    fn an_unreadable_status_does_not_leak_a_bare_number() {
+        let msg = dispatch_failure_message(None, "o", "r");
+        assert!(!msg.contains("status code"));
+        assert!(msg.contains("try again"));
+    }
+
+    #[test]
+    fn picks_the_newest_run_on_the_requested_branch_only() {
+        let runs = json!({ "workflow_runs": [
+            { "id": 3, "head_branch": "main", "status": "completed", "conclusion": "success" },
+            { "id": 2, "head_branch": "dev", "status": "in_progress", "conclusion": null },
+            { "id": 1, "head_branch": "dev", "status": "completed", "conclusion": "failure" }
+        ]});
+        let picked = pick_latest_run(&runs, Some("dev")).expect("a dev run exists");
+        assert_eq!(picked["id"], json!(2));
+        let any = pick_latest_run(&runs, None).expect("runs exist");
+        assert_eq!(any["id"], json!(3));
+    }
+
+    #[test]
+    fn no_run_yet_is_not_an_error() {
+        assert!(pick_latest_run(&json!({ "workflow_runs": [] }), Some("dev")).is_none());
+        assert!(pick_latest_run(&json!({}), None).is_none());
+    }
+
+    #[test]
+    fn a_run_keeps_the_link_and_the_conclusion() {
+        let run = compact_run(&json!({
+            "id": 9, "status": "completed", "conclusion": "failure",
+            "html_url": "https://github.com/o/r/actions/runs/9", "head_branch": "dev",
+            "event": "workflow_dispatch", "created_at": "2026-12-10T10:00:00Z",
+            "updated_at": "2026-12-10T10:05:00Z", "display_title": "Deploy", "run_number": 4
+        }));
+        assert_eq!(run["conclusion"], json!("failure"));
+        assert_eq!(run["htmlUrl"], json!("https://github.com/o/r/actions/runs/9"));
+        assert_eq!(run["branch"], json!("dev"));
+    }
+
+    #[test]
+    fn jobs_carry_their_steps_in_order() {
+        let jobs = compact_jobs(&json!({ "jobs": [
+            { "name": "guard", "status": "completed", "conclusion": "success",
+              "steps": [
+                { "name": "Set up job", "status": "completed", "conclusion": "success" },
+                { "name": "Run guard tests", "status": "completed", "conclusion": "success" }
+              ] }
+        ]}));
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["name"], json!("guard"));
+        assert_eq!(jobs[0]["steps"][1]["name"], json!("Run guard tests"));
+    }
+
+    #[test]
+    fn jobs_survive_a_payload_without_steps() {
+        let jobs = compact_jobs(&json!({ "jobs": [{ "name": "build", "status": "queued" }] }));
+        assert_eq!(jobs[0]["steps"], json!([]));
+        assert_eq!(jobs[0]["status"], json!("queued"));
+    }
+}
+
 #[cfg(test)]
 mod oauth_pkce_tests {
     use super::{pkce_challenge, secure_random_token};
