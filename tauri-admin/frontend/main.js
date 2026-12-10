@@ -54,6 +54,17 @@
             { name: "cloudflare_auth", label: "Cloudflare Account Login", installed: true, version: "Logged In", requiredVersion: "Active session", satisfied: true, details: "Authenticated: admin@example.com", fixable: true },
           ],
         };
+      case "worker_logs_capture":
+        return {
+          seconds: 10,
+          note: "4 lines in 10 seconds.",
+          entries: [
+            { at: 1733000000000, level: "info", text: "Connected to osler" },
+            { at: 1733000000100, level: "log", text: "GET /api/health" },
+            { at: 1733000000200, level: "error", text: "TypeError: x is undefined" },
+            { at: 1733000000300, level: "warn", text: "POST /api/sync 500 exception" },
+          ],
+        };
       case "check_instance_update":
         return {
           canUpdate: true,
