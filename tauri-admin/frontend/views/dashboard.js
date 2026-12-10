@@ -124,6 +124,56 @@
     grid.appendChild(branchTile);
     grid.appendChild(remoteTile);
 
+    // ── Health check ───────────────────────────────────────────────
+    // One button that answers the owner's real question: is it up, and if not
+    // what is the one thing to fix. It only reads; nothing here changes state.
+    const healthCard = el("div", { class: "card", style: { marginTop: "1.5rem", padding: "1.25rem" } });
+    healthCard.append(
+      el("h2", { style: { fontSize: "1rem", margin: "0 0 0.35rem" } }, t("health.title")),
+      el("p", { style: { color: "var(--text-muted)", fontSize: "0.8125rem", margin: "0 0 0.75rem", lineHeight: 1.5 } }, t("health.desc"))
+    );
+    const healthOut = el("div", { style: { fontSize: "0.8125rem", marginTop: "0.75rem" } });
+    const healthBtn = el("button", { class: "btn btn-primary" }, t("health.check"));
+    const statusColour = { ok: "var(--success)", attention: "var(--warning, var(--info))", failing: "var(--danger)", skipped: "var(--text-muted)" };
+    function drawHealth(result) {
+      healthOut.textContent = "";
+      // The backend sends the id of the check to fix first, not a sentence:
+      // a sentence written there would be English in an Arabic window.
+      const problemId = result && result.firstProblemId;
+      if (problemId) {
+        healthOut.appendChild(el("div", { style: { color: "var(--danger)", fontWeight: "600", marginBottom: "0.5rem" } },
+          t("health.firstProblem", { problem: t("health.check." + problemId) })));
+      } else if (result && result.overall === "ok") {
+        healthOut.appendChild(el("div", { style: { color: "var(--success)", fontWeight: "600", marginBottom: "0.5rem" } }, t("health.allGood")));
+      }
+      for (const check of (result && result.checks) || []) {
+        const row = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "baseline", padding: "0.35rem 0", borderTop: "1px solid var(--border)" } });
+        row.append(
+          el("span", { style: { width: "0.5rem", height: "0.5rem", borderRadius: "50%", background: statusColour[check.status] || "var(--text-muted)", flex: "none", marginTop: "0.35rem" } }),
+          el("div", { style: { display: "flex", flexDirection: "column", gap: "0.1rem" } },
+            el("span", { style: { fontWeight: "600" } }, t("health.check." + check.id)),
+            // Details carry URLs and status codes, so they are left to read in
+            // whichever direction their own text is.
+            el("span", { dir: "auto", style: { color: "var(--text-muted)" } }, String(check.detail || "")))
+        );
+        healthOut.appendChild(row);
+      }
+    }
+    healthBtn.addEventListener("click", async () => {
+      healthBtn.disabled = true;
+      healthOut.textContent = t("health.checking");
+      try {
+        drawHealth(await invoke("health_check"));
+      } catch (error) {
+        healthOut.textContent = t("toast.error", { msg: String(error) });
+        healthOut.style.color = "var(--danger)";
+      } finally {
+        healthBtn.disabled = false;
+      }
+    });
+    healthCard.append(healthBtn, healthOut);
+    wrap.appendChild(healthCard);
+
     // ── GitHub repo reference card ─────────────────────────────────
     // The repo link is always surfaced on the dashboard per project policy.
     const repoCard = el("div", { class: "card", style: { marginTop: "2rem", padding: "1rem", display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" } });

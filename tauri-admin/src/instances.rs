@@ -167,6 +167,15 @@ fn registry_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(registry_file_in(&dir))
 }
 
+/// The repository linked to one folder, or empty when the folder is not in
+/// the list or has none. Used by the health check, which needs to say whether
+/// deploys can run in the repository or only on this computer.
+pub fn repo_for(app: &AppHandle, path: &str) -> String {
+    find_instance(&read_registry(app).instances, path)
+        .map(|e| e.repo.trim().to_string())
+        .unwrap_or_default()
+}
+
 fn read_registry(app: &AppHandle) -> Registry {
     match registry_path(app) {
         Ok(path) => std::fs::read_to_string(path)
