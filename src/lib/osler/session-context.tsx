@@ -25,6 +25,7 @@ import {
   subscribeSessionChanges,
   type CloudSession,
 } from "@/lib/osler/cloud";
+import { bootCanRevive } from "@/lib/osler/cloud/boot-restore";
 import { flushPendingTickets } from "@/lib/osler/support";
 import { maybeReportGuestPresence } from "@/lib/osler/guest-presence";
 import { getConfig, isConfigCached, loadBootConfig, loadConfig } from "@/lib/osler/config";
@@ -167,12 +168,20 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
       void maybeReportGuestPresence(local);
       return;
     }
-    // No usable session. An expired stored cloud session may still revive via
-    // refresh — stay loading until the restore resolves, unless cloud is
-    // explicitly off (then nothing can revive it).
+    // No usable session. An expired stored session, OR a refresh token on its
+    // own, may still revive via the async restore — stay loading until it
+    // resolves, unless cloud is explicitly off (then nothing can revive it).
+    // The refresh-token-only case is the common one: the access session lives
+    // in sessionStorage and dies with the tab, so every fresh open arrives
+    // with just the token. Leaving it out dropped a returning user onto the
+    // login screen for the length of the refresh round trip.
     let mayRevive = false;
     try {
-      mayRevive = cloudPlausibleSync() && readStoredCloudSession() !== null;
+      mayRevive = bootCanRevive({
+        cloudPlausible: cloudPlausibleSync(),
+        hasStoredSession: readStoredCloudSession() !== null,
+        hasRefreshToken: readRefreshToken() !== null,
+      });
     } catch {
       mayRevive = false;
     }
