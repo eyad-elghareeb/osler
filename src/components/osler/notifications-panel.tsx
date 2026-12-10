@@ -45,6 +45,7 @@ import type { StringKey } from "@/lib/osler/i18n";
 import { isContentMuted, setContentMuted } from "@/lib/osler/notifications";
 import { OPEN_CONTENT_CHANGES_EVENT } from "@/lib/osler/content-edits";
 import type { ContentPackRef, OslerNotification } from "@/lib/osler/notifications";
+import { dateLocale, type UiLang } from "@/lib/osler/i18n";
 
 const STATUS_BADGE_CLASS: Record<string, string> = {
   open: "bg-warning-soft text-warning border-warning/30",
@@ -52,8 +53,8 @@ const STATUS_BADGE_CLASS: Record<string, string> = {
   resolved: "bg-success-soft text-success border-success/30",
 };
 
-function formatDate(ts: number): string {
-  return new Date(ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+function formatDate(ts: number, lang: UiLang): string {
+  return new Date(ts).toLocaleString(dateLocale(lang), { dateStyle: "medium", timeStyle: "short" });
 }
 
 const KIND_ICON = {
@@ -304,7 +305,7 @@ function NotificationRow({
   onDismiss,
 }: {
   item: OslerNotification;
-  lang: string;
+  lang: UiLang;
   onOpen: () => void;
   onOpenPack: (pack: ContentPackRef) => void;
   onDismiss: () => void;
@@ -455,7 +456,7 @@ function NotificationRow({
               </span>
             ) : null}
             <span className="mt-1 flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
-              <span>{formatDate(item.createdAt)}</span>
+              <span>{formatDate(item.createdAt, lang)}</span>
               {isTicket && (
                 <span className="inline-flex items-center gap-0.5 font-medium text-primary">
                   <span>{t("notif.viewInSettings")}</span>

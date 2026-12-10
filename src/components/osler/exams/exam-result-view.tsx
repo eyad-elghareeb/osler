@@ -37,6 +37,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useLightbox } from "@/components/osler/lightbox-provider";
 import { haptic } from "@/lib/osler/native";
 import { LANGUAGES, type UiLang } from "@/lib/osler/i18n/languages";
+import { dateLocale } from "@/lib/osler/i18n";
 import { fetchExamAttemptResult, type ExamAttemptResult, type ExamResultQuestion } from "@/lib/osler/cloud";
 import { LoadingState, PageHeader, SectionHeading, StatTile } from "@/components/osler/ui-primitives";
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
@@ -51,7 +52,7 @@ export interface ExamResultViewProps {
 }
 
 export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResultViewProps) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const [data, setData] = React.useState<ExamAttemptResult | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -148,7 +149,7 @@ export function ExamResultView({ examId, attemptId, onBack, onReview }: ExamResu
                 <p className="max-w-sm text-sm text-muted-foreground">{t("exam.result.pendingBody")}</p>
                 <p className="text-xs text-muted-foreground">
                   {t("exam.result.submittedAt", {
-                    time: data.attempt.submittedAt ? new Date(data.attempt.submittedAt).toLocaleString() : "—",
+                    time: data.attempt.submittedAt ? new Date(data.attempt.submittedAt).toLocaleString(dateLocale(lang)) : "—",
                   })}
                 </p>
               </div>

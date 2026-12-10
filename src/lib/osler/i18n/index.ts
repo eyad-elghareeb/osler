@@ -249,6 +249,15 @@ export function ensureWalkthroughStrings(lang: UiLang): Promise<void> {
  *  `docs/numerals.md`; changing it here changes every date in the app. */
 export const AR_DATE_LOCALE = "ar-EG-u-nu-latn";
 
+/** Locale for a user-facing date or time, in the app's UI language.
+ *
+ *  Leaving `toLocaleString()` without a locale hands the format to the device,
+ *  so an Arabic UI on an English phone prints English dates. Every timestamp the
+ *  user reads should go through this instead. */
+export function dateLocale(lang: UiLang): string {
+  return lang === "ar" ? AR_DATE_LOCALE : "en";
+}
+
 /* ─────────────────────────── Translate ───────────────────────────────── */
 
 /** Unicode bidi isolates, the character-level equivalent of wrapping a run in
