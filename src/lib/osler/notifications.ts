@@ -678,8 +678,12 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
         let aggVersion = ticket.version ?? 1;
         const rows = thread?.tickets;
         if (thread && rows && rows.length > 0) {
-          const rank: Record<TicketStatus, number> = { open: 0, in_progress: 1, resolved: 2 };
-          aggStatus = rows.reduce<TicketStatus>((a, r) => (rank[r.status] > rank[a] ? r.status : a), "open");
+          // The thread's status is its NEWEST message, not its most advanced row
+          // (see groupTicketsIntoThreads): a resolved root plus a fresh
+          // follow-up is an open conversation again. Ranking rows here made this
+          // alert say "Resolved" for a thread the support hub shows as Open — and
+          // the alert deep-links into that same thread.
+          aggStatus = thread.status;
           aggVersion = rows.reduce((max, r) => Math.max(max, r.version ?? 1), aggVersion);
           for (let i = rows.length - 1; i >= 0; i--) {
             if (rows[i].reply) {
