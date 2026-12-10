@@ -70,6 +70,9 @@ fn main() {
             github::gh_close_pr,
             github::gh_dispatch_deploy,
             github::gh_deploy_run_status,
+            github::gh_deploy_setup_state,
+            github::gh_set_repo_variable,
+            github::gh_set_env_variable,
             // Deploy (Vercel / GitHub Pages / Cloudflare Pages / Netlify)
             deploy::get_deploy_config,
             deploy::set_deploy_config,

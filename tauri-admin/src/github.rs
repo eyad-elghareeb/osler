@@ -1298,6 +1298,281 @@ pub fn gh_deploy_run_status(
     Ok(json!({ "found": true, "run": compact_run(&run), "jobs": jobs }))
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
+   Deploy setup — the environment the workflow reads, set from the app
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/// The GitHub environment the deploy jobs declare. Its secret and variables
+/// are the only credentials a deploy needs.
+const DEPLOY_ENVIRONMENT: &str = "production";
+
+/// Variables the deploy workflow reads, in the order the setup panel shows
+/// them. Repository scope: read by the guard on every branch. Environment
+/// scope: only readable by a job that declares the environment.
+const REPO_VARIABLES: [&str; 2] = ["SITE_URL", "ALLOW_PRODUCTION_DEPLOY"];
+const ENV_VARIABLES: [&str; 2] = ["CF_ACCOUNT_ID", "CF_PAGES_PROJECT"];
+const ENV_SECRETS: [&str; 1] = ["CLOUDFLARE_API_TOKEN"];
+
+/// Plain-language reason a variable or secret write failed.
+fn setting_failure_message(status: Option<u16>, owner: &str, repo: &str, name: &str) -> String {
+    match status {
+        Some(401) => "GitHub did not accept the sign-in for this change. Sign in to GitHub again in the GitHub view, then retry.".to_string(),
+        Some(403) => format!(
+            "The signed-in GitHub account is not allowed to change {} on {}/{}. Changing deploy settings needs admin on that repository.",
+            name, owner, repo
+        ),
+        Some(404) => format!(
+            "GitHub could not find {}/{}. Check the repository name, and make sure the production environment exists.",
+            owner, repo
+        ),
+        Some(422) => format!(
+            "GitHub refused the value for {}. Names may only use letters, numbers and underscores, and cannot start with GITHUB_ or a digit.",
+            name
+        ),
+        _ => format!(
+            "GitHub did not accept the change to {}. Check the connection and the sign-in, then retry.",
+            name
+        ),
+    }
+}
+
+/// PUT updates an existing variable and POST creates one; GitHub answers 404
+/// on the PUT when it does not exist yet.
+#[derive(Debug, PartialEq)]
+enum VariableWrite {
+    Created,
+    Updated,
+}
+
+fn write_variable(url: &str, token: &str, name: &str, value: &str) -> Result<VariableWrite, String> {
+    let payload = json!({ "name": name, "value": value });
+    match authed_put(url, token, &payload) {
+        Ok(_) => Ok(VariableWrite::Updated),
+        Err(e) => match http_status_from_message(&e) {
+            Some(404) => {
+                let collection = match url.rsplit_once('/') {
+                    Some((base, _)) => base.to_string(),
+                    None => url.to_string(),
+                };
+                authed_post(&collection, token, &payload).map(|_| VariableWrite::Created)
+            }
+            _ => Err(e),
+        },
+    }
+}
+
+/// Names out of a GitHub list response (`{"variables": [{"name": …}]}` or
+/// `{"secrets": …}`). Values are never returned by GitHub for either.
+fn names_from_payload(payload: &Value, key: &str) -> Vec<String> {
+    payload
+        .get(key)
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.get("name").and_then(|n| n.as_str()).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Which of the deploy settings are already set, plus a plain-words note for
+/// anything GitHub refused to list. Values are never fetched.
+#[tauri::command]
+pub fn gh_deploy_setup_state(
+    owner: String,
+    repo: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
+    let mut notes: Vec<String> = Vec::new();
+
+    let repo_url = format!(
+        "{}/repos/{}/{}/actions/variables?per_page=100",
+        GH_API_BASE, owner, repo
+    );
+    let repo_variables = match authed_get(&repo_url, &token).and_then(response_to_json) {
+        Ok(v) => names_from_payload(&v, "variables"),
+        Err(e) => {
+            notes.push(setting_failure_message(http_status_from_message(&e), &owner, &repo, "repository variables"));
+            Vec::new()
+        }
+    };
+
+    let env_base = format!(
+        "{}/repos/{}/{}/environments/{}",
+        GH_API_BASE, owner, repo, DEPLOY_ENVIRONMENT
+    );
+    let environment_exists = match authed_get(&env_base, &token) {
+        Ok(_) => true,
+        Err(e) => {
+            if http_status_from_message(&e) == Some(404) {
+                notes.push(format!(
+                    "The {} environment does not exist on {}/{} yet. Create it in the repository settings, restricted to the main branch.",
+                    DEPLOY_ENVIRONMENT, owner, repo
+                ));
+            }
+            false
+        }
+    };
+
+    let env_variables = match authed_get(&format!("{}/variables?per_page=100", env_base), &token).and_then(response_to_json) {
+        Ok(v) => names_from_payload(&v, "variables"),
+        Err(_) => Vec::new(),
+    };
+    let env_secrets = match authed_get(&format!("{}/secrets?per_page=100", env_base), &token).and_then(response_to_json) {
+        Ok(v) => names_from_payload(&v, "secrets"),
+        Err(_) => Vec::new(),
+    };
+
+    Ok(json!({
+        "environment": DEPLOY_ENVIRONMENT,
+        "environmentExists": environment_exists,
+        "repoVariables": repo_variables,
+        "envVariables": env_variables,
+        "envSecrets": env_secrets,
+        "wanted": {
+            "repoVariables": REPO_VARIABLES,
+            "envVariables": ENV_VARIABLES,
+            "envSecrets": ENV_SECRETS,
+        },
+        "notes": notes,
+    }))
+}
+
+/// Set a repository variable (SITE_URL, ALLOW_PRODUCTION_DEPLOY).
+#[tauri::command]
+pub fn gh_set_repo_variable(
+    owner: String,
+    repo: String,
+    name: String,
+    value: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo, name) = (
+        owner.trim().to_string(),
+        repo.trim().to_string(),
+        name.trim().to_string(),
+    );
+    if name.is_empty() {
+        return Err("Give the setting a name before saving.".to_string());
+    }
+    let url = format!(
+        "{}/repos/{}/{}/actions/variables/{}",
+        GH_API_BASE, owner, repo, name
+    );
+    match write_variable(&url, &token, &name, &value) {
+        Ok(how) => Ok(json!({
+            "saved": true,
+            "name": name,
+            "scope": "repository",
+            "created": how == VariableWrite::Created,
+        })),
+        Err(e) => Err(setting_failure_message(
+            http_status_from_message(&e),
+            &owner,
+            &repo,
+            &name,
+        )),
+    }
+}
+
+/// Set a variable on the production environment (CF_ACCOUNT_ID,
+/// CF_PAGES_PROJECT).
+#[tauri::command]
+pub fn gh_set_env_variable(
+    owner: String,
+    repo: String,
+    name: String,
+    value: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo, name) = (
+        owner.trim().to_string(),
+        repo.trim().to_string(),
+        name.trim().to_string(),
+    );
+    if name.is_empty() {
+        return Err("Give the setting a name before saving.".to_string());
+    }
+    let url = format!(
+        "{}/repos/{}/{}/environments/{}/variables/{}",
+        GH_API_BASE, owner, repo, DEPLOY_ENVIRONMENT, name
+    );
+    match write_variable(&url, &token, &name, &value) {
+        Ok(how) => Ok(json!({
+            "saved": true,
+            "name": name,
+            "scope": "environment",
+            "environment": DEPLOY_ENVIRONMENT,
+            "created": how == VariableWrite::Created,
+        })),
+        Err(e) => Err(setting_failure_message(
+            http_status_from_message(&e),
+            &owner,
+            &repo,
+            &name,
+        )),
+    }
+}
+
+#[cfg(test)]
+mod deploy_setup_tests {
+    use super::{
+        names_from_payload, setting_failure_message, DEPLOY_ENVIRONMENT, ENV_SECRETS, ENV_VARIABLES,
+        REPO_VARIABLES,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn the_environment_the_workflow_declares_is_the_one_we_write_to() {
+        assert_eq!(DEPLOY_ENVIRONMENT, "production");
+        assert!(ENV_SECRETS.contains(&"CLOUDFLARE_API_TOKEN"));
+        assert!(ENV_VARIABLES.contains(&"CF_PAGES_PROJECT"));
+        assert!(REPO_VARIABLES.contains(&"ALLOW_PRODUCTION_DEPLOY"));
+    }
+
+    #[test]
+    fn a_refused_write_names_the_permission_not_the_status() {
+        let msg = setting_failure_message(Some(403), "eyad-elghareeb", "osler", "SITE_URL");
+        assert!(msg.contains("SITE_URL"));
+        assert!(msg.contains("admin"));
+        assert!(!msg.contains("403"));
+    }
+
+    #[test]
+    fn a_missing_repository_or_environment_says_which() {
+        let msg = setting_failure_message(Some(404), "o", "r", "CF_PAGES_PROJECT");
+        assert!(msg.contains("o/r"));
+        assert!(msg.contains("production environment"));
+    }
+
+    #[test]
+    fn a_bad_name_explains_the_rule() {
+        let msg = setting_failure_message(Some(422), "o", "r", "CF-PAGES");
+        assert!(msg.contains("letters, numbers and underscores"));
+    }
+
+    #[test]
+    fn names_are_read_without_values() {
+        let payload = json!({ "variables": [
+            { "name": "SITE_URL", "value": "https://example.test" },
+            { "name": "ALLOW_PRODUCTION_DEPLOY", "value": "true" }
+        ]});
+        assert_eq!(
+            names_from_payload(&payload, "variables"),
+            vec!["SITE_URL".to_string(), "ALLOW_PRODUCTION_DEPLOY".to_string()]
+        );
+        assert!(names_from_payload(&json!({}), "variables").is_empty());
+        assert!(names_from_payload(&json!({ "secrets": [] }), "secrets").is_empty());
+    }
+}
+
 #[cfg(test)]
 mod deploy_dispatch_tests {
     use super::{
