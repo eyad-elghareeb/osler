@@ -4,6 +4,7 @@
 // tests can `use osler_admin_lib::*` and so cargo test has a lib target.
 
 pub mod cf_limits;
+pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod core_sync;
