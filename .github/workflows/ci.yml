@@ -77,3 +77,39 @@ jobs:
       # test:properties, then vitest under the workers pool.
       - name: Tests
         run: npm test
+
+  # The desktop admin app (tauri-admin/) had no CI: its 45 Rust unit tests only
+  # ran when someone remembered to run them locally, so a broken command could
+  # merge silently. Tauri links WebKitGTK even for `cargo test`, because the
+  # binary target compiles main.rs and its generate_context! macro.
+  admin:
+    name: "Admin app: tests, build, i18n parity"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-admin -> target
+
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev libgtk-3-dev patchelf
+
+      - name: Tests
+        run: cargo test --manifest-path tauri-admin/Cargo.toml --all-targets
+
+      # --locked fails fast if Cargo.lock no longer matches Cargo.toml, which is
+      # exactly the drift a release build would otherwise discover.
+      - name: Build
+        run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
+
+      # The app ships an English + Arabic dictionary; the two tables must stay
+      # key-for-key identical or one language silently loses a label.
+      - name: i18n parity
+        run: node tauri-admin/scripts/check-i18n-parity.mjs
