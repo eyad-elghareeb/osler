@@ -699,6 +699,193 @@
     return card;
   }
 
+  /* ─── Deploy setup — the settings the workflow reads ──────────────── */
+  //
+  // Everything the deploy workflow needs, set from here so nobody has to open
+  // GitHub settings. The app writes each value straight to GitHub; it keeps
+  // none of them. Values are never read back, only whether a name is set.
+
+  const SETUP_ITEMS = [
+    {
+      id: "CF_ACCOUNT_ID",
+      scope: "environment",
+      labelKey: "deploy.setup.cfAccountId",
+      hintKey: "deploy.setup.cfAccountIdHint",
+      placeholder: "abcd1234abcd1234abcd1234abcd1234",
+    },
+    {
+      id: "CF_PAGES_PROJECT",
+      scope: "environment",
+      labelKey: "deploy.setup.cfPagesProject",
+      hintKey: "deploy.setup.cfPagesProjectHint",
+      placeholder: "osler-mu61",
+    },
+    {
+      id: "SITE_URL",
+      scope: "repository",
+      labelKey: "deploy.setup.siteUrl",
+      hintKey: "deploy.setup.siteUrlHint",
+      placeholder: "https://osler-mu61.pages.dev",
+    },
+    {
+      id: "ALLOW_PRODUCTION_DEPLOY",
+      scope: "repository",
+      labelKey: "deploy.setup.allowDeploy",
+      hintKey: "deploy.setup.allowDeployHint",
+      choices: ["true", "false"],
+    },
+  ];
+
+  let setupState = null;
+
+  async function loadSetupState() {
+    const target = parseActionsRepo();
+    if (!target) {
+      setupState = null;
+      return null;
+    }
+    try {
+      setupState = await invoke("gh_deploy_setup_state", { owner: target.owner, repo: target.repo });
+    } catch (e) {
+      setupState = { error: String(e) };
+    }
+    return setupState;
+  }
+
+  function setupNames(scope) {
+    if (!setupState) return [];
+    if (scope === "environment") return setupState.envVariables || [];
+    return setupState.repoVariables || [];
+  }
+
+  function setupBadge(isSet) {
+    return el(
+      "span",
+      {
+        style: {
+          fontSize: "0.6875rem",
+          fontWeight: "600",
+          padding: "0.0625rem 0.375rem",
+          borderRadius: "999px",
+          color: isSet ? "var(--success)" : "var(--text-muted)",
+          border: "1px solid " + (isSet ? "var(--success)" : "var(--border)"),
+        },
+      },
+      isSet ? t("deploy.setup.set") : t("deploy.setup.notSet")
+    );
+  }
+
+  async function saveSetupItem(item, input) {
+    const target = parseActionsRepo();
+    if (!target) {
+      toast(t("deploy.actions.needsTarget"), "error");
+      return;
+    }
+    const value = String(input.value || "").trim();
+    if (!value) {
+      toast(t("deploy.setup.needsValue"), "error");
+      return;
+    }
+    const command = item.scope === "environment" ? "gh_set_env_variable" : "gh_set_repo_variable";
+    try {
+      await invoke(command, { owner: target.owner, repo: target.repo, name: item.id, value });
+      toast(t("deploy.setup.saved", { name: item.id }), "success");
+      input.value = "";
+      await loadSetupState();
+      renderSetupPanel();
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error");
+    }
+  }
+
+  function setupRow(item) {
+    const isSet = setupNames(item.scope).indexOf(item.id) !== -1;
+    const row = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.25rem", padding: "0.5rem 0", borderBottom: "1px solid var(--border)" } });
+
+    const head = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" } });
+    head.appendChild(el("span", { style: { fontSize: "0.8125rem", fontWeight: "600" } }, t(item.labelKey)));
+    head.appendChild(el("code", { style: { fontSize: "0.6875rem", color: "var(--text-muted)" } }, item.id));
+    head.appendChild(setupBadge(isSet));
+    row.appendChild(head);
+
+    const controls = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" } });
+    let input;
+    if (item.choices) {
+      input = el("select", { class: "input", style: { maxWidth: "10rem" } });
+      for (const choice of item.choices) {
+        input.appendChild(el("option", { value: choice }, choice));
+      }
+    } else {
+      input = el("input", { class: "input", type: "text", placeholder: item.placeholder || "", style: { flex: "1 1 16rem" } });
+    }
+    controls.appendChild(input);
+    const saveBtn = el("button", { class: "btn btn-sm" }, t("deploy.setup.save"));
+    saveBtn.addEventListener("click", () => saveSetupItem(item, input));
+    controls.appendChild(saveBtn);
+    row.appendChild(controls);
+
+    row.appendChild(el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", lineHeight: "1.5" } },
+      t(item.hintKey) + " " + t("deploy.setup.where", {
+        scope: item.scope === "environment" ? t("deploy.setup.envScope") : t("deploy.setup.repoScope"),
+        env: (setupState && setupState.environment) || "production",
+      })));
+    return row;
+  }
+
+  function secretRow() {
+    const row = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.25rem", padding: "0.5rem 0", borderBottom: "1px solid var(--border)" } });
+    const isSet = ((setupState && setupState.envSecrets) || []).indexOf("CLOUDFLARE_API_TOKEN") !== -1;
+    const head = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" } });
+    head.appendChild(el("span", { style: { fontSize: "0.8125rem", fontWeight: "600" } }, t("deploy.setup.secretLabel")));
+    head.appendChild(el("code", { style: { fontSize: "0.6875rem", color: "var(--text-muted)" } }, "CLOUDFLARE_API_TOKEN"));
+    head.appendChild(setupBadge(isSet));
+    row.appendChild(head);
+    row.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: "1.5" } }, t("deploy.setup.secretHint")));
+    row.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--info)", lineHeight: "1.5" } }, t("deploy.setup.secretPending")));
+    return row;
+  }
+
+  function renderSetupPanel() {
+    const body = document.getElementById("deploy-setup-body");
+    if (!body) return;
+    body.innerHTML = "";
+
+    if (!setupState) {
+      body.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("deploy.actions.needsTarget")));
+      return;
+    }
+    if (setupState.error) {
+      body.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--danger)" } }, setupState.error));
+      return;
+    }
+    if (setupState.environmentExists === false) {
+      body.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--danger)", marginBottom: "0.5rem" } }, t("deploy.setup.envMissing")));
+    }
+    body.appendChild(secretRow());
+    for (const item of SETUP_ITEMS) body.appendChild(setupRow(item));
+
+    const notes = setupState.notes || [];
+    for (const note of notes) {
+      body.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.5rem", lineHeight: "1.5" } }, note));
+    }
+
+    const reload = el("button", { class: "btn btn-sm", style: { marginTop: "0.75rem" } }, t("deploy.setup.refresh"));
+    reload.addEventListener("click", async () => {
+      await loadSetupState();
+      renderSetupPanel();
+    });
+    body.appendChild(reload);
+  }
+
+  function setupCard() {
+    const card = el("div", { class: "card", style: { padding: "1.25rem", marginBottom: "1.5rem", background: "var(--surface-2)" } });
+    card.appendChild(el("div", { class: "label", style: { marginBottom: "0.4rem" } }, t("deploy.setup.title")));
+    card.appendChild(el("p", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "0.75rem", lineHeight: "1.6" } },
+      t("deploy.setup.intro")));
+    card.appendChild(el("div", { id: "deploy-setup-body" }));
+    return card;
+  }
+
   window.OslerAdminViews.deploy = async function (view) {
     if (!requireProject()) {
       window.OslerAdmin.navigate("dashboard");
@@ -738,6 +925,11 @@
     wrap.appendChild(actionsCard());
     renderActionsStatus();
     refreshActionsStatus(true);
+
+    // Setup panel — the settings the workflow reads, written to GitHub from here.
+    await loadSetupState();
+    wrap.appendChild(setupCard());
+    renderSetupPanel();
 
     // Cloudflare CLI 1-Click Deploy Actions Card
     const cliCard = el("div", { class: "card", style: { padding: "1.25rem", marginBottom: "1.5rem", background: "var(--surface-2)" } });
