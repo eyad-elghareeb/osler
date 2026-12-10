@@ -1,25 +1,10 @@
-// deploy.rs — Provider deploy pipelines for the Osler admin dashboard.
+// deploy.rs — Deploy pipelines for the Osler admin dashboard.
 //
-// Supports four providers, all driven by Personal Access Tokens (or equivalent
-// deploy tokens) supplied by the user and stored in a per-project config file:
-//
-//   • Vercel           — trigger a production redeploy from the connected Git
-//                        repo via the Vercel REST API.
-//   • GitHub Pages     — push the local build output (or `public/` when no
-//                        static export is present) to the configured branch
-//                        using the GitHub Git Data API (blobs → tree → commit
-//                        → ref update).
-//   • Cloudflare Pages — trigger a redeploy from the connected Git branch via
-//                        the Cloudflare Pages API.
-//   • Netlify          — trigger a manual deploy of the connected site via
-//                        the Netlify API.
-//
-// All network requests are issued from Rust (ureq + native-tls) so the webview
-// CSP does not need to allow provider endpoints. PATs are persisted under
-// `<project_root>/.osler-admin/deploy.json` with mode 0600 on Unix.
+// One provider: Cloudflare, driven by an API token supplied by the user and
+// stored in a per-project config file. Vercel, Netlify and GitHub Pages were
+// removed; their blocks are stripped from the config on first load.
 
 use crate::commands::ProjectRoot;
-use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -117,6 +102,69 @@ macro_rules! bearer_post { ($a:expr, $u:expr, $t:expr) => { $a.post($u)
 const ADMIN_DIR: &str = ".osler-admin";
 const DEPLOY_CONFIG_FILE: &str = "deploy.json";
 
+/// Deploy targets this app supports. Vercel, Netlify and GitHub Pages were
+/// removed: their credentials, API clients and cards are gone, and only
+/// Cloudflare remains.
+const SUPPORTED_PROVIDERS: [&str; 1] = ["cloudflare_pages"];
+/// Providers that used to exist. Named so the app can say why a saved config
+/// or an old call is refused instead of calling it unknown.
+const REMOVED_PROVIDERS: [&str; 3] = ["vercel", "netlify", "github_pages"];
+
+fn provider_is_supported(id: &str) -> bool {
+    SUPPORTED_PROVIDERS.contains(&id)
+}
+
+/// The first key in an incoming config that belongs to a removed provider, so
+/// a save can refuse it instead of quietly writing a dead credential back.
+fn removed_provider_key(config: &Value) -> Option<String> {
+    let obj = config.as_object()?;
+    REMOVED_PROVIDERS
+        .iter()
+        .find(|id| obj.contains_key(**id))
+        .map(|id| id.to_string())
+}
+
+fn unsupported_provider_message(id: &str) -> String {
+    if REMOVED_PROVIDERS.contains(&id) {
+        format!(
+            "{} deploys were removed. Cloudflare is the only deploy target now.",
+            id
+        )
+    } else {
+        format!("Unknown deploy provider: {}", id)
+    }
+}
+
+/// Drop the blocks the cancelled providers left in `.osler-admin/deploy.json`,
+/// leaving the Cloudflare block alone. Writes the file back only when
+/// something was actually removed, and returns what it removed so the Deploy
+/// page can say so once.
+fn strip_removed_providers(root: &Path) -> Vec<String> {
+    let mut cfg = read_deploy_config(root);
+    let mut removed: Vec<String> = Vec::new();
+    if let Some(obj) = cfg.as_object_mut() {
+        for id in REMOVED_PROVIDERS {
+            if obj.remove(id).is_some() {
+                removed.push(id.to_string());
+            }
+        }
+    }
+    if removed.is_empty() {
+        return removed;
+    }
+    match write_deploy_config(root, &cfg) {
+        Ok(()) => log_info(format!(
+            "Removed cancelled provider settings from deploy.json: {}.",
+            removed.join(", ")
+        )),
+        Err(e) => log_warn(format!(
+            "Could not rewrite deploy.json after removing cancelled providers: {}",
+            e
+        )),
+    }
+    removed
+}
+
 fn admin_dir(root: &Path) -> PathBuf {
     root.join(ADMIN_DIR)
 }
@@ -186,8 +234,14 @@ fn write_deploy_config(root: &Path, cfg: &Value) -> Result<(), String> {
 pub async fn get_deploy_config(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     // Async so the (brief) file read doesn't block Tauri's main UI thread.
     let root = crate::commands::root_or_err_pub(&state)?;
-    let cfg = read_deploy_config(&root);
-    Ok(redact_config(cfg))
+    // Cancelled providers are cleared the first time the Deploy page loads, so
+    // no dead credential stays on disk waiting for someone to press Clear.
+    let removed = strip_removed_providers(&root);
+    let mut payload = redact_config(read_deploy_config(&root));
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("_removedProviders".to_string(), json!(removed));
+    }
+    Ok(payload)
 }
 
 #[tauri::command]
@@ -200,6 +254,9 @@ pub async fn set_deploy_config(
     // Merge incoming config over the existing one — incoming fields overwrite,
     // but we preserve existing fields that the frontend doesn't send (e.g.
     // tokens when the UI sends empty strings to mean "keep").
+    if let Some(id) = removed_provider_key(&config) {
+        return Err(unsupported_provider_message(&id));
+    }
     let mut current = read_deploy_config(&root);
     merge_config(&mut current, &config);
     write_deploy_config(&root, &current)?;
@@ -235,11 +292,8 @@ pub async fn test_deploy_connection(
     // inside an async command will block one async worker for up to 15s,
     // but the UI thread stays responsive. Acceptable for a one-shot test.
     let result = match provider.as_str() {
-        "vercel" => test_vercel(&cfg),
-        "github_pages" => test_github_pages(&cfg),
         "cloudflare_pages" => test_cloudflare_pages(&cfg),
-        "netlify" => test_netlify(&cfg),
-        other => Err(format!("Unknown provider: {}", other)),
+        other => Err(unsupported_provider_message(other)),
     };
     match result {
         Ok(payload) => Ok(json!({ "ok": true, "details": payload })),
@@ -509,44 +563,24 @@ fn run_deploy(
     // Cloudflare deploys everything: Pages (Frontend) + Worker (Backend & Sync).
 
     // Step 1 — Push current branch to remote (non-blocking, capped at 20s) if configured
-    if provider != "github_pages" {
-        log_info("Pushing current branch to remote… (capped at 20s; non-blocking)");
-        stop_if_requested()?;
-        match git_push_quiet(root, 20) {
-            Ok(()) => log_ok("Git push complete."),
-            Err(e) => log_warn(format!("Git push skipped or failed (continuing with deploy anyway): {}", e)),
-        }
+    log_info("Pushing current branch to remote… (capped at 20s; non-blocking)");
+    stop_if_requested()?;
+    match git_push_quiet(root, 20) {
+        Ok(()) => log_ok("Git push complete."),
+        Err(e) => log_warn(format!("Git push skipped or failed (continuing with deploy anyway): {}", e)),
     }
 
     // Step 2 — Dispatch to provider pipeline.
     log_info(format!("Phase: dispatching to provider '{}'", provider));
     stop_if_requested()?;
     let url = match provider {
-        "vercel" => {
-            log_info("Checkpoint: calling deploy_vercel…");
-            let r = deploy_vercel(root, cfg)?;
-            log_info("Checkpoint: deploy_vercel returned");
-            r
-        }
-        "github_pages" => {
-            log_info("Checkpoint: calling deploy_github_pages…");
-            let r = deploy_github_pages(root, cfg)?;
-            log_info("Checkpoint: deploy_github_pages returned");
-            r
-        }
         "cloudflare_pages" | "cloudflare" => {
             log_info("Checkpoint: calling deploy_cloudflare (Pages + Worker)…");
             let r = deploy_cloudflare_everything(root, cfg)?;
             log_info("Checkpoint: deploy_cloudflare returned");
             r
         }
-        "netlify" => {
-            log_info("Checkpoint: calling deploy_netlify…");
-            let r = deploy_netlify(cfg)?;
-            log_info("Checkpoint: deploy_netlify returned");
-            r
-        }
-        other => return Err(format!("Unknown provider: {}", other)),
+        other => return Err(unsupported_provider_message(other)),
     };
 
     Ok(url)
@@ -617,361 +651,6 @@ pub(crate) fn run_cmd_timeout(mut cmd: std::process::Command, secs: u64) -> Resu
         }
     }
 }
-
-/* ═══════════════════════════════════════════════════════════════════════
-   Vercel — POST /v13/deployments to trigger a production redeploy
-   ═══════════════════════════════════════════════════════════════════════ */
-
-fn build_vercel_client() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .user_agent("osler-admin/0.2 (tauri)")
-        .timeout_connect(std::time::Duration::from_secs(15))
-        // The POST /v13/deployments call only *creates* the deployment
-        // record; the actual build runs asynchronously on Vercel's side.
-        // 60s is plenty for the API round-trip and prevents the UI from
-        // appearing to hang for 5 minutes when something goes wrong.
-        .timeout(std::time::Duration::from_secs(60))
-        .build()
-}
-
-fn test_vercel(cfg: &Value) -> Result<Value, String> {
-    let token = read_field_or_err(cfg, "vercel", "token", "Personal Access Token")?;
-    let client = ureq::AgentBuilder::new()
-        .user_agent("osler-admin/0.2 (tauri)")
-        .timeout(std::time::Duration::from_secs(15))
-        .timeout_connect(std::time::Duration::from_secs(10))
-        .build();
-    log_info("Vercel test: GET https://api.vercel.com/v2/user …");
-    let resp = client
-        .get("https://api.vercel.com/v2/user")
-        .set("Authorization", &format!("Bearer {}", token))
-        .call()
-        
-        .map_err(|e| format!("Vercel connection test failed: {}", e))?;
-    log_info("Vercel test: response received");
-    let status = resp.status();
-    if status < 200 || status >= 300 {
-        let body = resp.into_string().unwrap_or_default();
-        return Err(format!("Vercel rejected the token ({}): {}", status, body));
-    }
-    let json: Value = resp.into_json().map_err(|e| e.to_string())?;
-    let user = json.get("user").and_then(|u| u.get("username")).and_then(|s| s.as_str()).unwrap_or("(unknown)");
-    Ok(json!({ "user": user }))
-}
-
-fn deploy_vercel(root: &Path, cfg: &Value) -> Result<String, String> {
-    let token = read_field_or_err(cfg, "vercel", "token", "Personal Access Token")?;
-    let project = read_field_or_err(cfg, "vercel", "project_name", "Project name")?;
-    let branch = read_field(cfg, "vercel", "branch").unwrap_or_else(|| crate::commands::git_branch_string(root).unwrap_or_else(|_| "main".to_string()));
-
-    log_info(format!("Triggering Vercel production deploy for project '{}' (branch {})…", project, branch));
-
-    let client = build_vercel_client();
-
-    // ── Build the request body ───────────────────────────────────────────
-    //
-    // The Vercel v13/deployments endpoint accepts two shapes:
-    //
-    //   1. Simple redeploy — just `{ name, target }`. Vercel uses the
-    //      project's already-connected Git repo and its production branch.
-    //      This is the recommended path for "trigger a redeploy" UX.
-    //
-    //   2. Explicit Git source — `{ name, target, gitSource: { type, org,
-    //      repo, ref, repoId } }`. Requires *all* of those fields; sending
-    //      a half-formed `gitSource` (just `type` + `ref`) makes the API
-    //      hang or 400 with a confusing error.
-    //
-    // The previous code sent shape #2 but with only `type` and `ref`,
-    // which is why the POST appeared to hang for the full timeout. We now
-    // send shape #1 by default (the common case — the user has already
-    // connected their Git repo in Vercel's dashboard), and only attach a
-    // full `gitSource` if the user has explicitly saved `org` + `repo` +
-    // `repo_id` in the deploy config.
-    let mut body = json!({
-        "name": project,
-        "target": "production",
-    });
-
-    let org = read_field(cfg, "vercel", "org");
-    let repo = read_field(cfg, "vercel", "repo");
-    let repo_id = read_field(cfg, "vercel", "repo_id");
-    if org.is_some() && repo.is_some() && repo_id.is_some() {
-        let repo_id_str = repo_id.unwrap();
-        let repo_id_num: i64 = repo_id_str.parse().map_err(|_| {
-            format!("vercel.repo_id must be a numeric GitHub repo ID (got '{}'). Find it via https://api.github.com/repos/{{owner}}/{{repo}}.", repo_id_str)
-        })?;
-        body["gitSource"] = json!({
-            "type": "github",
-            "org": org.unwrap(),
-            "repo": repo.unwrap(),
-            "ref": branch,
-            "repoId": repo_id_num,
-        });
-        log_info("Using explicit gitSource (org + repo + repoId configured).");
-    } else {
-        // Simplest, most reliable path: let Vercel use the project's
-        // already-linked Git repo. We pass `target` + `name` only.
-        log_info("No explicit gitSource configured — Vercel will redeploy from the project's linked Git repo.");
-    }
-
-    let vercel_url = "https://api.vercel.com/v13/deployments?forceNew=1";
-    log_info(format!("Vercel deploy: POST {} (60s timeout)…", vercel_url));
-    let resp = client
-        .post(vercel_url)
-        .set("Authorization", &format!("Bearer {}", token))
-        .send_json(&body)
-        .map_err(|e| {
-            // Distinguish timeout from other network errors so the user
-            // can tell whether it's a network issue or a Vercel issue.
-            let msg = e.to_string();
-            if msg.contains("timed out") || msg.contains("deadline") {
-                format!("Vercel API request timed out after 60s. Check your network connection and try again. (Body sent: {})", body)
-            } else {
-                format!("Vercel API request failed: {} (Body sent: {})", msg, body)
-            }
-        })?;
-    log_info("Vercel deploy: response received");
-
-    let status = resp.status();
-    let text = resp.into_string().map_err(|e| format!("Failed to read Vercel response body: {}", e))?;
-    if status < 200 || status >= 300 {
-        // Try to extract Vercel's structured error message for clarity.
-        let pretty = match serde_json::from_str::<Value>(&text) {
-            Ok(v) => {
-                let msg = v.pointer("/error/message").and_then(|s| s.as_str()).unwrap_or("");
-                let code = v.pointer("/error/code").and_then(|s| s.as_str()).unwrap_or("");
-                if !msg.is_empty() {
-                    format!("Vercel API {} ({}): {}", status, code, msg)
-                } else {
-                    format!("Vercel API {}: {}", status, text)
-                }
-            }
-            Err(_) => format!("Vercel API {}: {}", status, text),
-        };
-        return Err(pretty);
-    }
-    let json: Value = serde_json::from_str(&text).map_err(|e| format!("Vercel returned non-JSON ({}): {}", e, text))?;
-    let id = json.get("id").and_then(|v| v.as_str()).unwrap_or("");
-    let url = json
-        .get("url")
-        .and_then(|v| v.as_str())
-        .map(|s| format!("https://{}", s))
-        .unwrap_or_else(|| format!("https://vercel.com/dashboard/deployments/{}", id));
-    log_ok(format!("Vercel deployment created (id: {})", id));
-    Ok(url)
-}
-
-/* ═══════════════════════════════════════════════════════════════════════
-   GitHub Pages — push build output to the configured branch via the Git Data API
-   ═══════════════════════════════════════════════════════════════════════ */
-
-fn build_github_client() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(120))
-        .build()
-}
-
-fn test_github_pages(cfg: &Value) -> Result<Value, String> {
-    let token = read_field_or_err(cfg, "github_pages", "token", "Personal Access Token")?;
-    let owner = read_field_or_err(cfg, "github_pages", "owner", "Owner")?;
-    let repo  = read_field_or_err(cfg, "github_pages", "repo", "Repository")?;
-    let client = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(15))
-        .timeout_connect(std::time::Duration::from_secs(10))
-        .build();
-
-    let url = format!("https://api.github.com/repos/{}/{}", owner, repo);
-    log_info(format!("GitHub test: GET {}", &url[..url.len().min(80)]));
-    let resp = gh_get!(client, &url, token).map_err(|e| format!("GitHub connection test failed: {}", e))?;
-    log_info("GitHub test: response received");
-    let status = resp.status();
-    if status < 200 || status >= 300 {
-        let body = resp.into_string().unwrap_or_default();
-        return Err(format!("GitHub API {}: {}", status, body));
-    }
-    let json: Value = resp.into_json().map_err(|e| e.to_string())?;
-    let full = json.get("full_name").and_then(|s| s.as_str()).unwrap_or("");
-    let default_branch = json.get("default_branch").and_then(|s| s.as_str()).unwrap_or("");
-    Ok(json!({ "repo": full, "default_branch": default_branch }))
-}
-
-fn deploy_github_pages(root: &Path, cfg: &Value) -> Result<String, String> {
-    let token = read_field_or_err(cfg, "github_pages", "token", "Personal Access Token")?;
-    let owner = read_field_or_err(cfg, "github_pages", "owner", "Owner")?;
-    let repo  = read_field_or_err(cfg, "github_pages", "repo", "Repository")?;
-    let branch = read_field(cfg, "github_pages", "branch").unwrap_or_else(|| crate::commands::git_branch_string(root).unwrap_or_else(|_| "gh-pages".to_string()));
-    let source_dir_name = read_field(cfg, "github_pages", "source_dir").unwrap_or_else(|| "auto".to_string());
-
-    // Pick the source directory: explicit config > out/ if it exists > public/ as fallback.
-    let source_dir = if source_dir_name == "auto" {
-        let out = root.join("out");
-        if out.is_dir() {
-            out
-        } else {
-            log_warn("`out/` not found — falling back to `public/`. Configure a static export (`output: \"export\"`) for proper GitHub Pages deploys.");
-            root.join("public")
-        }
-    } else {
-        root.join(&source_dir_name)
-    };
-
-    if !source_dir.is_dir() {
-        return Err(format!("Source directory not found: {}", source_dir.display()));
-    }
-
-    log_info(format!("Pushing contents of {} to {}/{} (branch {})…", source_dir.display(), owner, repo, branch));
-
-    let client = build_github_client();
-    let api = format!("https://api.github.com/repos/{}/{}", owner, repo);
-
-    // 1. Collect files (relative path → bytes).
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    collect_files(&source_dir, &source_dir, &mut files)?;
-    log_info(format!("Found {} files to upload", files.len()));
-
-    // 2. Get the current SHA of the target branch (or create the branch).
-    let ref_url = format!("{}/git/refs/heads/{}", api, branch);
-    log_info(format!("GH: GET refs/heads/{} …", branch));
-    let head_sha: Option<String> = match gh_get!(client, &ref_url, token) {
-        Ok(resp) if resp.status() >= 200 && resp.status() < 300 => {
-            let json: Value = resp.into_json().map_err(|e| e.to_string())?;
-            json.get("object").and_then(|o| o.get("sha")).and_then(|s| s.as_str()).map(|s| s.to_string())
-        }
-        _ => None,
-    };
-    log_info(format!("GH: head_sha = {:?}", head_sha.as_ref().map(|s| &s[..7.min(s.len())])));
-
-    // 3. Get the tree SHA of the current head (if any).
-    let mut base_tree: Option<String> = None;
-    if let Some(sha) = &head_sha {
-        let commit_url = format!("{}/git/commits/{}", api, sha);
-        log_info(format!("GH: GET commit {} …", &sha[..7]));
-        if let Ok(resp) = gh_get!(client, &commit_url, token) {
-            if resp.status() >= 200 && resp.status() < 300 {
-                if let Ok(json) = resp.into_json::<Value>() {
-                    base_tree = json.get("tree").and_then(|t| t.get("sha")).and_then(|s| s.as_str()).map(|s| s.to_string());
-                }
-            }
-        }
-        log_info(format!("GH: base_tree = {:?}", base_tree.as_ref().map(|s| &s[..7.min(s.len())])));
-    }
-
-    // 4. Create a blob for each file.
-    let mut tree_entries: Vec<Value> = Vec::new();
-    let total = files.len();
-    for (i, (path, bytes)) in files.iter().enumerate() {
-        let blob_url = format!("{}/git/blobs", api);
-        let body = json!({
-            "content": B64.encode(bytes),
-            "encoding": "base64",
-        });
-        log_info(format!("GH: blob {}/{} — {}", i + 1, total, path));
-        let resp = gh_post!(client, &blob_url, token).send_json(&body).map_err(|e| e.to_string())?;
-        if resp.status() < 200 || resp.status() >= 300 {
-            let text = resp.into_string().unwrap_or_default();
-            return Err(format!("Failed to create blob for {}: {}", path, text));
-        }
-        let blob_json: Value = resp.into_json().map_err(|e| e.to_string())?;
-        let blob_sha = blob_json.get("sha").and_then(|s| s.as_str()).ok_or("Missing blob sha")?;
-        tree_entries.push(json!({
-            "path": path,
-            "mode": "100644",
-            "type": "blob",
-            "sha": blob_sha,
-        }));
-    }
-    log_info(format!("Created {} blobs", tree_entries.len()));
-
-    // 5. Create a new tree.
-    let tree_body = json!({
-        "base_tree": base_tree,
-        "tree": tree_entries,
-    });
-    let tree_url = format!("{}/git/trees", api);
-    log_info("GH: POST tree …");
-    let resp = gh_post!(client, &tree_url, token).send_json(&tree_body).map_err(|e| e.to_string())?;
-    log_info("GH: tree response received");
-    if resp.status() < 200 || resp.status() >= 300 {
-        let text = resp.into_string().unwrap_or_default();
-        return Err(format!("Failed to create tree: {}", text));
-    }
-    let tree_json: Value = resp.into_json().map_err(|e| e.to_string())?;
-    let tree_sha = tree_json.get("sha").and_then(|s| s.as_str()).ok_or("Missing tree sha")?;
-    log_info(format!("Created tree {}", &tree_sha[..7]));
-
-    // 6. Create the commit.
-    let mut commit_body = json!({
-        "message": format!("Deploy to {} pages via Osler Admin", branch),
-        "tree": tree_sha,
-    });
-    if let Some(sha) = &head_sha {
-        commit_body["parents"] = json!([sha]);
-    } else {
-        commit_body["parents"] = json!([]);
-    }
-    let commit_url = format!("{}/git/commits", api);
-    log_info("GH: POST commit …");
-    let resp = gh_post!(client, &commit_url, token).send_json(&commit_body).map_err(|e| e.to_string())?;
-    log_info("GH: commit response received");
-    if resp.status() < 200 || resp.status() >= 300 {
-        let text = resp.into_string().unwrap_or_default();
-        return Err(format!("Failed to create commit: {}", text));
-    }
-    let commit_json: Value = resp.into_json().map_err(|e| e.to_string())?;
-    let commit_sha = commit_json.get("sha").and_then(|s| s.as_str()).ok_or("Missing commit sha")?;
-    log_ok(format!("Created commit {}", &commit_sha[..7]));
-
-    // 7. Update the ref (create the branch if it doesn't exist).
-    let ref_body = json!({ "sha": commit_sha, "force": true });
-    let ref_resp = if head_sha.is_some() {
-        log_info("GH: PATCH ref …");
-        gh_patch!(client, &ref_url, token).send_json(&ref_body)
-    } else {
-        log_info("GH: POST ref (create branch) …");
-        let create_url = format!("{}/git/refs", api);
-        let create_body = json!({ "sha": commit_sha, "ref": format!("refs/heads/{}", branch) });
-        gh_post!(client, &create_url, token).send_json(&create_body)
-    };
-    let resp = ref_resp.map_err(|e| e.to_string())?;
-    log_info("GH: ref update response received");
-    if resp.status() < 200 || resp.status() >= 300 {
-        let text = resp.into_string().unwrap_or_default();
-        return Err(format!("Failed to update ref: {}", text));
-    }
-    log_ok(format!("Updated {}/{} → {}", branch, repo, &commit_sha[..7]));
-
-    let pages_url = format!("https://{}.github.io/{}/", owner, repo);
-    Ok(pages_url)
-}
-
-fn collect_files(base: &Path, current: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), String> {
-    if !current.is_dir() {
-        return Ok(());
-    }
-    let entries = std::fs::read_dir(current).map_err(|e| e.to_string())?;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') {
-            continue;
-        }
-        if p.is_dir() {
-            collect_files(base, &p, out)?;
-        } else if p.is_file() {
-            let rel = p.strip_prefix(base).map_err(|e| e.to_string())?;
-            let rel_str = rel.to_string_lossy().replace('\\', "/");
-            let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
-            out.push((rel_str, bytes));
-        }
-    }
-    Ok(())
-}
-
-/* ═══════════════════════════════════════════════════════════════════════
-   Cloudflare Pages — POST /accounts/.../projects/.../deployments to trigger
-   a redeploy from the connected Git branch.
-   ═══════════════════════════════════════════════════════════════════════ */
 
 fn build_cloudflare_client() -> ureq::Agent {
     ureq::AgentBuilder::new()
@@ -1115,71 +794,6 @@ fn deploy_cloudflare_worker(root: &Path, token: &str, account_id: &str) -> Resul
         )),
         Err(e) => Err(format!("Wrangler CLI could not be executed: {e}")),
     }
-}
-
-/* ═══════════════════════════════════════════════════════════════════════
-   Netlify — POST /sites/{site_id}/deploys to trigger a manual build from Git
-   ═══════════════════════════════════════════════════════════════════════ */
-
-fn build_netlify_client() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(300))
-        .build()
-}
-
-fn test_netlify(cfg: &Value) -> Result<Value, String> {
-    let token = read_field_or_err(cfg, "netlify", "token", "Personal Access Token")?;
-    let site_id = read_field_or_err(cfg, "netlify", "site_id", "Site ID")?;
-    let client = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(15))
-        .timeout_connect(std::time::Duration::from_secs(10))
-        .build();
-
-    let url = format!("https://api.netlify.com/api/v1/sites/{}", site_id);
-    log_info("Netlify test: GET site …");
-    let resp = bearer_get!(client, &url, token).call().map_err(|e| format!("Netlify connection test failed: {}", e))?;
-    log_info("Netlify test: response received");
-    let status = resp.status();
-    if status < 200 || status >= 300 {
-        let body = resp.into_string().unwrap_or_default();
-        return Err(format!("Netlify API {}: {}", status, body));
-    }
-    let json: Value = resp.into_json().map_err(|e| e.to_string())?;
-    let name = json.get("name").and_then(|s| s.as_str()).unwrap_or("");
-    let ssl_url = json.get("ssl_url").and_then(|s| s.as_str()).unwrap_or("");
-    Ok(json!({ "name": name, "url": ssl_url }))
-}
-
-fn deploy_netlify(cfg: &Value) -> Result<String, String> {
-    let token = read_field_or_err(cfg, "netlify", "token", "Personal Access Token")?;
-    let site_id = read_field_or_err(cfg, "netlify", "site_id", "Site ID")?;
-    let title = read_field(cfg, "netlify", "deploy_title").unwrap_or_else(|| "Osler Admin deploy".to_string());
-
-    log_info(format!("Triggering Netlify deploy for site '{}'…", site_id));
-
-    let client = build_netlify_client();
-    let url = format!("https://api.netlify.com/api/v1/sites/{}/deploys", site_id);
-    let body = json!({
-        "trigger": "manual-deploy",
-        "title": title,
-    });
-    log_info("Netlify deploy: POST deploy (300s timeout)…");
-    let resp = bearer_post!(client, &url, token)
-        .send_json(&body)
-        .map_err(|e| e.to_string())?;
-    log_info("Netlify deploy: response received");
-
-    let status = resp.status();
-    let text = resp.into_string().map_err(|e| e.to_string())?;
-    if status < 200 || status >= 300 {
-        return Err(format!("Netlify API {}: {}", status, text));
-    }
-    let json: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let id = json.get("id").and_then(|s| s.as_str()).unwrap_or("");
-    let ssl_url = json.get("ssl_url").and_then(|s| s.as_str()).map(|s| s.to_string());
-    log_ok(format!("Netlify deploy triggered (id: {})", id));
-    Ok(ssl_url.unwrap_or_else(|| format!("https://app.netlify.com/sites/{}/deploys/{}", site_id, id)))
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -1502,4 +1116,65 @@ pub async fn deploy_cloudflare_full_stack(
     });
 
     Ok(json!({ "started": true, "pipeline": "cloudflare_full_stack" }))
+}
+
+#[cfg(test)]
+mod provider_removal_tests {
+    use super::*;
+
+    #[test]
+    fn only_cloudflare_is_supported() {
+        assert!(provider_is_supported("cloudflare_pages"));
+        for gone in ["vercel", "netlify", "github_pages"] {
+            assert!(!provider_is_supported(gone), "{} should be gone", gone);
+        }
+        assert!(!provider_is_supported("heroku"));
+    }
+
+    #[test]
+    fn a_removed_provider_is_named_as_removed_not_unknown() {
+        let msg = unsupported_provider_message("vercel");
+        assert!(msg.contains("removed"));
+        assert!(!msg.contains("Unknown"));
+        assert!(unsupported_provider_message("heroku").contains("Unknown"));
+    }
+
+    #[test]
+    fn an_incoming_config_cannot_bring_a_removed_provider_back() {
+        let incoming = json!({ "vercel": { "token": "x" } });
+        assert_eq!(removed_provider_key(&incoming).as_deref(), Some("vercel"));
+        let fine = json!({ "cloudflare_pages": { "api_token": "x" } });
+        assert!(removed_provider_key(&fine).is_none());
+    }
+
+    #[test]
+    fn loading_strips_cancelled_blocks_and_keeps_cloudflare() {
+        let root = std::env::temp_dir().join(format!(
+            "osler-deploy-migration-{}",
+            std::process::id()
+        ));
+        let admin = root.join(".osler-admin");
+        std::fs::create_dir_all(&admin).unwrap();
+        let file = admin.join("deploy.json");
+        std::fs::write(
+            &file,
+            r#"{"cloudflare_pages":{"api_token":"keep"},"vercel":{"token":"drop"},"netlify":{"token":"drop"},"github_pages":{"token":"drop"}}"#,
+        )
+        .unwrap();
+
+        let removed = strip_removed_providers(&root);
+        assert_eq!(removed.len(), 3);
+
+        let after: Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(after.get("vercel").is_none());
+        assert!(after.get("netlify").is_none());
+        assert!(after.get("github_pages").is_none());
+        assert_eq!(after["cloudflare_pages"]["api_token"], json!("keep"));
+
+        // A second load has nothing to remove and leaves the file alone.
+        assert!(strip_removed_providers(&root).is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
