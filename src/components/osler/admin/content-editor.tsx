@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { formatNumber } from "@/lib/number-format";
 import {
   Save,
   Send,
@@ -2256,7 +2257,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 </div>
                 <div className="min-w-0">
                   <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.editor.rawSize")}</dt>
-                  <dd className="mt-0.5 font-mono">{binaryArtifact ? (previewSize != null ? formatBytes(previewSize) : "—") : `${body.length.toLocaleString()} chars`}</dd>
+                  <dd className="mt-0.5 font-mono">{binaryArtifact ? (previewSize != null ? formatBytes(previewSize) : "—") : `${formatNumber(body.length)} chars`}</dd>
                 </div>
               </>
             )}

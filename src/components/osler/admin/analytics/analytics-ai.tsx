@@ -1,6 +1,7 @@
 "use client";
 
 import { Sparkles, Users } from "lucide-react";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ChartCard, MetricBar } from "@/components/osler/ui-primitives";
 import { ChartEmpty, ChartLoading } from "@/components/osler/analytics-primitives";
@@ -44,8 +45,8 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
               </span>
               <span className="text-xs text-muted-foreground">
                 {t("admin.analytics.ai.keysShare", {
-                  with: data.keys.usersWithKey.toLocaleString(),
-                  total: data.keys.totalUsers.toLocaleString(),
+                  with: formatNumber(data.keys.usersWithKey),
+                  total: formatNumber(data.keys.totalUsers),
                 })}
               </span>
             </div>
@@ -71,7 +72,7 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
             ).map((s) => (
               <div key={s.label} className="rounded-xl border border-border p-3">
                 <div className="text-xl font-bold tracking-tight tabular-nums">
-                  {typeof s.value === "number" ? s.value.toLocaleString() : s.value}
+                  {typeof s.value === "number" ? formatNumber(s.value) : s.value}
                 </div>
                 <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground mt-0.5">
                   {s.label}
@@ -99,7 +100,7 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
                       className="w-24 shrink-0"
                     />
                     <span className="text-xs text-muted-foreground tabular-nums shrink-0 w-16 text-end">
-                      {t("admin.analytics.ai.users", { n: m.users.toLocaleString() })}
+                      {t("admin.analytics.ai.users", { n: formatNumber(m.users) })}
                     </span>
                   </li>
                 ))}

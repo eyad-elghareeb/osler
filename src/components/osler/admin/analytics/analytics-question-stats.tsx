@@ -1,6 +1,7 @@
 "use client";
 
 import { BarChart3, Layers, ListChecks, MessagesSquare } from "lucide-react";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ChartCard, MetricBar, StatTile } from "@/components/osler/ui-primitives";
 import { ChartEmpty, ChartLoading } from "@/components/osler/analytics-primitives";
@@ -49,21 +50,21 @@ export function AnalyticsQuestionStatsPanel({ packs, loading }: AnalyticsQuestio
             <StatTile
               compact
               label={t("admin.analytics.qstats.kpi.packs")}
-              value={totalPacks.toLocaleString()}
+              value={formatNumber(totalPacks)}
               icon={Layers}
               color="primary"
             />
             <StatTile
               compact
               label={t("admin.analytics.qstats.kpi.questions")}
-              value={totalQuestions.toLocaleString()}
+              value={formatNumber(totalQuestions)}
               icon={ListChecks}
               color="info"
             />
             <StatTile
               compact
               label={t("admin.analytics.qstats.kpi.responses")}
-              value={totalResponses.toLocaleString()}
+              value={formatNumber(totalResponses)}
               icon={MessagesSquare}
               color="success"
             />
@@ -77,14 +78,14 @@ export function AnalyticsQuestionStatsPanel({ packs, loading }: AnalyticsQuestio
                   <div className="flex items-center justify-between gap-3">
                     <code className="font-mono text-xs truncate min-w-0">{p.uid}</code>
                     <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-                      {p.responses.toLocaleString()} {t("admin.analytics.qstats.col.responses")}
+                      {formatNumber(p.responses)} {t("admin.analytics.qstats.col.responses")}
                     </span>
                   </div>
                   <MetricBar value={p.responses} max={maxResponses} color="primary" label={p.uid} />
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                    <span>{t("admin.analytics.qstats.col.questions")}: {p.questions.toLocaleString()}</span>
+                    <span>{t("admin.analytics.qstats.col.questions")}: {formatNumber(p.questions)}</span>
                     <span className="ms-auto">
-                      {t("admin.analytics.qstats.col.avgPerQ")}: {avgPerQ >= 10 ? Math.round(avgPerQ).toLocaleString() : avgPerQ.toFixed(1)}
+                      {t("admin.analytics.qstats.col.avgPerQ")}: {avgPerQ >= 10 ? formatNumber(Math.round(avgPerQ)) : avgPerQ.toFixed(1)}
                     </span>
                   </div>
                 </li>

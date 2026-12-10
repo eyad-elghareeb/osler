@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { formatNumber } from "@/lib/number-format";
 import {
   Cloud,
   Clock,
@@ -277,8 +278,8 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
         <QuotaCard
           title={t("admin.analytics.cf.workerReqs")}
           subtitle={t("admin.analytics.cf.workerReqsDesc")}
-          current={metrics.workerRequests.current.toLocaleString()}
-          limit={metrics.workerRequests.limit.toLocaleString()}
+          current={formatNumber(metrics.workerRequests.current)}
+          limit={formatNumber(metrics.workerRequests.limit)}
           unit="reqs"
           percentage={metrics.workerRequests.percentage}
           status={metrics.workerRequests.status}
@@ -289,8 +290,8 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
         <QuotaCard
           title={t("admin.analytics.cf.d1Writes")}
           subtitle={t("admin.analytics.cf.d1WritesDesc")}
-          current={metrics.d1Writes.current.toLocaleString()}
-          limit={metrics.d1Writes.limit.toLocaleString()}
+          current={formatNumber(metrics.d1Writes.current)}
+          limit={formatNumber(metrics.d1Writes.limit)}
           unit="writes"
           percentage={metrics.d1Writes.percentage}
           status={metrics.d1Writes.status}
@@ -300,13 +301,13 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
               <div className="flex justify-between gap-2">
                 <span className="min-w-0">{t("admin.analytics.cf.analyticsCap")}:</span>
                 <span className="font-medium tabular-nums text-foreground text-end shrink-0">
-                  {caps.analyticsWriteCap.current.toLocaleString()} / {caps.analyticsWriteCap.cap.toLocaleString()} ({caps.analyticsWriteCap.percentage}%)
+                  {formatNumber(caps.analyticsWriteCap.current)} / {formatNumber(caps.analyticsWriteCap.cap)} ({caps.analyticsWriteCap.percentage}%)
                 </span>
               </div>
               <div className="flex justify-between gap-2">
                 <span className="min-w-0">{t("admin.analytics.cf.qstatsCap")}:</span>
                 <span className="font-medium tabular-nums text-foreground text-end shrink-0">
-                  {caps.qstatsWriteCap.current.toLocaleString()} / {caps.qstatsWriteCap.cap.toLocaleString()} ({caps.qstatsWriteCap.percentage}%)
+                  {formatNumber(caps.qstatsWriteCap.current)} / {formatNumber(caps.qstatsWriteCap.cap)} ({caps.qstatsWriteCap.percentage}%)
                 </span>
               </div>
             </div>
@@ -317,8 +318,8 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
         <QuotaCard
           title={t("admin.analytics.cf.d1Reads")}
           subtitle={t("admin.analytics.cf.d1ReadsDesc")}
-          current={metrics.d1Reads.current.toLocaleString()}
-          limit={metrics.d1Reads.limit.toLocaleString()}
+          current={formatNumber(metrics.d1Reads.current)}
+          limit={formatNumber(metrics.d1Reads.limit)}
           unit="reads"
           percentage={metrics.d1Reads.percentage}
           status={metrics.d1Reads.status}
@@ -337,7 +338,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
           icon={HardDrive}
           extraInfo={
             <div className="mt-3 pt-2.5 border-t border-border flex justify-between gap-2 text-2xs text-muted-foreground">
-              <span className="min-w-0 truncate">{t("admin.analytics.cf.totalRows", { count: data.totalD1Rows.toLocaleString() })}</span>
+              <span className="min-w-0 truncate">{t("admin.analytics.cf.totalRows", { count: formatNumber(data.totalD1Rows) })}</span>
               <span className="font-medium text-foreground shrink-0">{formatBytes(data.totalD1EstimatedBytes)}</span>
             </div>
           }
@@ -358,13 +359,13 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
               <div className="flex justify-between gap-2">
                 <span className="min-w-0">{t("admin.analytics.cf.r2ClassA")}:</span>
                 <span className="font-medium tabular-nums text-foreground text-end shrink-0">
-                  {metrics.r2ClassAOps.current.toLocaleString()} / 1M ({metrics.r2ClassAOps.percentage}%)
+                  {formatNumber(metrics.r2ClassAOps.current)} / 1M ({metrics.r2ClassAOps.percentage}%)
                 </span>
               </div>
               <div className="flex justify-between gap-2">
                 <span className="min-w-0">{t("admin.analytics.cf.r2ClassB")}:</span>
                 <span className="font-medium tabular-nums text-foreground text-end shrink-0">
-                  {metrics.r2ClassBOps.current.toLocaleString()} / 10M ({metrics.r2ClassBOps.percentage}%)
+                  {formatNumber(metrics.r2ClassBOps.current)} / 10M ({metrics.r2ClassBOps.percentage}%)
                 </span>
               </div>
             </div>
@@ -434,7 +435,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
                   <tr key={tbl.table} className="hover:bg-muted/30">
                     <td className="py-1.5 px-3 font-mono text-2xs text-foreground">{tbl.table}</td>
                     <td className="py-1.5 px-3 font-mono text-2xs text-muted-foreground">{tbl.shard ?? "core"}</td>
-                    <td className="py-1.5 px-3 text-end tabular-nums text-muted-foreground">{tbl.rowCount.toLocaleString()}</td>
+                    <td className="py-1.5 px-3 text-end tabular-nums text-muted-foreground">{formatNumber(tbl.rowCount)}</td>
                     <td className="py-1.5 px-3 text-end tabular-nums text-muted-foreground">{formatBytes(tbl.estimatedBytes)}</td>
                     <td className="py-1.5 px-3 text-end text-2xs text-muted-foreground">{tbl.retention}</td>
                   </tr>

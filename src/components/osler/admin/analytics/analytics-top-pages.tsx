@@ -1,6 +1,7 @@
 "use client";
 
 import { Eye } from "lucide-react";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ChartCard } from "@/components/osler/ui-primitives";
 import { ChartEmpty, ChartLoading } from "@/components/osler/analytics-primitives";
@@ -48,10 +49,10 @@ export function AnalyticsTopPagesPanel({ data, loading }: AnalyticsTopPagesPanel
                     <code className="font-mono text-xs truncate">{p.path}</code>
                     <div className="flex items-center gap-3 shrink-0">
                       <span className="text-xs text-muted-foreground whitespace-nowrap">
-                        {t("admin.analytics.topPages.unique", { n: p.uniqueSessions.toLocaleString() })}
+                        {t("admin.analytics.topPages.unique", { n: formatNumber(p.uniqueSessions) })}
                       </span>
                       <span className="font-mono font-medium tabular-nums">
-                        {p.views.toLocaleString()}
+                        {formatNumber(p.views)}
                       </span>
                     </div>
                   </div>

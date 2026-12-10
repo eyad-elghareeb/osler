@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { formatNumber } from "@/lib/number-format";
 import {
   BarChart3,
   BookOpen,
@@ -272,18 +273,18 @@ export function ContentInventory() {
             {inventory.rows.map((row) => (
               <tr key={row.site}>
                 <td>{row.site}</td>
-                <td className="numeric">{row.mcq > 0 ? row.mcq.toLocaleString() : "—"}</td>
-                <td className="numeric">{row.written > 0 ? row.written.toLocaleString() : "—"}</td>
-                <td className="numeric">{row.articles > 0 ? row.articles.toLocaleString() : "—"}</td>
-                <td className="numeric">{row.videos > 0 ? row.videos.toLocaleString() : "—"}</td>
+                <td className="numeric">{row.mcq > 0 ? formatNumber(row.mcq) : "—"}</td>
+                <td className="numeric">{row.written > 0 ? formatNumber(row.written) : "—"}</td>
+                <td className="numeric">{row.articles > 0 ? formatNumber(row.articles) : "—"}</td>
+                <td className="numeric">{row.videos > 0 ? formatNumber(row.videos) : "—"}</td>
               </tr>
             ))}
             <tr className="font-semibold">
               <td>{t("admin.inventory.total")}</td>
-              <td className="numeric">{inventory.mcq.toLocaleString()}</td>
-              <td className="numeric">{inventory.written.toLocaleString()}</td>
-              <td className="numeric">{inventory.articles.toLocaleString()}</td>
-              <td className="numeric">{inventory.videos.toLocaleString()}</td>
+              <td className="numeric">{formatNumber(inventory.mcq)}</td>
+              <td className="numeric">{formatNumber(inventory.written)}</td>
+              <td className="numeric">{formatNumber(inventory.articles)}</td>
+              <td className="numeric">{formatNumber(inventory.videos)}</td>
             </tr>
           </tbody>
         </table>
