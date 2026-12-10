@@ -197,7 +197,7 @@
             el(
               "div",
               { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.15rem" } },
-              item.details
+              helpers.prereqDetail(item)
             )
           )
         );

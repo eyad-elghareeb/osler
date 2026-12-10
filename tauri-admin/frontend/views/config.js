@@ -394,8 +394,8 @@
       // Default theme selector
       const allThemeIds = ["dark", "light", ...(cfg.themes.custom || []).map((x) => x.id)];
       const opts = allThemeIds.map((id) => {
-        if (id === "dark") return { value: "dark", label: "Dark (built-in)" };
-        if (id === "light") return { value: "light", label: "Light (built-in)" };
+        if (id === "dark") return { value: "dark", label: t("config.themeDark") };
+        if (id === "light") return { value: "light", label: t("config.themeLight") };
         const ct = (cfg.themes.custom || []).find((x) => x.id === id);
         return { value: id, label: (ct && ct.name) || id };
       });

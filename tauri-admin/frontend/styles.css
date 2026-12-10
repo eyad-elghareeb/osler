@@ -1958,3 +1958,27 @@ h1, h2, h3, h4 { letter-spacing: -0.01em; }
   border-color: var(--primary);
 }
 
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Right-to-left mode
+   ───────────────────────────────────────────────────────────────────────
+   The whole document flips to RTL for Arabic. Paths, commands, versions and
+   log lines are left-to-right text, and a slash or a dash between two of them
+   is neutral, so inside an Arabic paragraph the pieces around it get reordered
+   and `cloudflare/worker` can read as `worker/cloudflare`. These elements keep
+   their own direction; everything around them stays right-to-left.
+   ═══════════════════════════════════════════════════════════════════════ */
+[dir="rtl"] code,
+[dir="rtl"] pre,
+[dir="rtl"] .version,
+[dir="rtl"] .editor-title,
+[dir="rtl"] .log-view,
+[dir="rtl"] .code-editor {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: left;
+}
+
+/* Inputs are deliberately left alone: he types Arabic into the site name and
+   tagline fields, and forcing those left-to-right would make his own words
+   jump as he types. */

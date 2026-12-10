@@ -399,7 +399,7 @@
       navigate("instance");
     } catch (e) {
       if (!TAURI_AVAILABLE) {
-        toast("Not running in Tauri", "error");
+        toast(t("app.notInTauri"), "error");
       } else {
         toast(t("toast.error", { msg: String(e) }), "error");
       }
@@ -538,7 +538,37 @@
     get currentRoute() {
       return currentRoute;
     },
-    helpers: { el, svgIcon, escapeHtml, t },
+    helpers: {
+      el,
+      svgIcon,
+      escapeHtml,
+      t,
+      // The prerequisite checks build their detail line in Rust, in English.
+      // Both places that show it (the Prerequisites view and step 1 of the
+      // instance wizard) rebuild it here so Arabic mode reads as Arabic. An
+      // unknown tool falls back to the raw line rather than showing nothing.
+      prereqDetail(item) {
+        const version = item.version || "";
+        if (item.name === "node") {
+          if (!item.installed) return t("prereq.detail.nodeMissing");
+          return item.satisfied
+            ? t("prereq.detail.nodeOk", { version })
+            : t("prereq.detail.nodeOld", { version });
+        }
+        if (item.name === "git") {
+          return item.installed ? t("prereq.detail.gitOk", { version }) : t("prereq.detail.gitMissing");
+        }
+        if (item.name === "wrangler") {
+          return item.installed
+            ? t("prereq.detail.wranglerOk", { version })
+            : t("prereq.detail.wranglerMissing");
+        }
+        if (item.name === "cloudflare_auth") {
+          return item.satisfied ? t("prereq.detail.cfOk") : t("prereq.detail.cfMissing");
+        }
+        return item.details;
+      },
+    },
     TAURI_AVAILABLE,
   };
 })();

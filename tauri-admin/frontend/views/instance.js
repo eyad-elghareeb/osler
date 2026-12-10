@@ -330,7 +330,7 @@
                 "div",
                 {},
                 el("div", { style: { fontWeight: "600", fontSize: "0.875rem" } }, item.label),
-                el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } }, item.details),
+                el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } }, helpers.prereqDetail(item)),
                 whyKey ? el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.15rem" } }, t("instance.prereqs." + whyKey)) : null
               )
             ),
@@ -892,7 +892,7 @@
         term.scrollTop = term.scrollHeight;
       }
 
-      addLog("🚀 [1/4] Scaffolding instance files and configurations…", "#58a6ff");
+      addLog(t("instance.log.scaffolding"), "#58a6ff");
       try {
         const genOpts = {
           targetDir: state.targetDir,
@@ -913,24 +913,24 @@
 
         const res = state.result || await invoke("generate_instance", { opts: genOpts });
         state.result = res;
-        if (!state.result?.reused) addLog(`✓ Scaffolded ${res.files?.length || 0} files in ${state.targetDir}`, "#3fb950");
+        if (!state.result?.reused) addLog(t("instance.log.scaffolded", { count: String(res.files?.length || 0), dir: state.targetDir }), "#3fb950");
 
         if (state.cloud.enabled) {
           // Dependencies first: the build step needs the instance's own
           // node_modules, and a fresh scaffold has none. Abort here with a
           // clear message instead of failing midway through the deploy.
-          addLog("📦 [2/4] Installing instance dependencies (npm install)…", "#58a6ff");
+          addLog(t("instance.log.installingDeps"), "#58a6ff");
           try {
             const inst = await invoke("install_project_dependencies", { targetDir: state.targetDir });
-            addLog(inst.skipped ? "✓ Dependencies already present, skipping install" : "✓ Instance dependencies installed", "#3fb950");
+            addLog(inst.skipped ? t("instance.log.depsPresent") : t("instance.log.depsInstalled"), "#3fb950");
           } catch (err) {
             state.provisioning = "failed";
-            addLog(`✗ Dependency install failed: ${String(err)}`, "#f85149");
+            addLog(t("instance.log.depsFailed", { msg: String(err) }), "#f85149");
             toast(t("toast.error", { msg: String(err) }), "error");
             renderCurrentStep();
             return;
           }
-          addLog("☁️ [3/4] Initializing Cloudflare D1, R2, Worker and Pages deploy…", "#58a6ff");
+          addLog(t("instance.log.cloudInit"), "#58a6ff");
           const depRes = await invoke("deploy_cloudflare_full_stack", {
             targetDir: state.targetDir,
             origin: state.cloud.allowedOrigin || "http://localhost:3000",
@@ -940,7 +940,7 @@
             d1: state.cloud.d1Name,
             r2: state.cloud.r2Name,
           });
-          addLog(`✓ Deployment pipeline triggered: ${depRes.pipeline}`, "#3fb950");
+          addLog(t("instance.log.pipelineTriggered", { name: String(depRes.pipeline) }), "#3fb950");
 
           // Poll deploy logs
           pollDeployStatus(addLog, finishBtn);
@@ -951,13 +951,13 @@
             addLog(`✓ ${t("instance.depsInstalled")}`, "#3fb950");
           } catch (err) {
             state.provisioning = "failed";
-            addLog(`✗ Dependency install failed: ${String(err)}`, "#f85149");
+            addLog(t("instance.log.depsFailed", { msg: String(err) }), "#f85149");
             toast(t("toast.error", { msg: String(err) }), "error");
             renderCurrentStep();
             return;
           }
           state.provisioning = "succeeded";
-          addLog("✓ [3/3] Local instance ready!", "#3fb950");
+          addLog(t("instance.log.localReadyShort"), "#3fb950");
           // Pages publishes out/, which only exists after a build. Running it
           // here means the Deploy Pages button can never publish nothing — or
           // publish a stale out/ from an earlier build.
@@ -979,7 +979,7 @@
             }, 1200);
           } catch (err) {
             state.provisioning = "failed";
-            addLog(`✗ Build failed: ${String(err)}`, "#f85149");
+            addLog(t("instance.log.buildFailed", { msg: String(err) }), "#f85149");
             toast(t("toast.error", { msg: String(err) }), "error");
             renderCurrentStep();
             return;
@@ -989,7 +989,7 @@
         }
       } catch (err) {
         state.provisioning = "failed";
-        addLog(`✗ Generation error: ${String(err)}`, "#f85149");
+        addLog(t("instance.log.genFailed", { msg: String(err) }), "#f85149");
         toast(t("toast.error", { msg: String(err) }), "error");
         renderCurrentStep();
       }
@@ -1029,13 +1029,13 @@
                 return;
               }
               state.provisioning = "succeeded";
-              addLog("🎉 [4/4] Cloudflare Full Stack Deployment Complete!", "#3fb950");
+              addLog(t("instance.log.stackDone"), "#3fb950");
               toast(t("instance.deployComplete"), "success");
               // Post-deploy setup: the Worker is live, so optional secrets
               // collected in step 3 (Google OAuth) can be written now.
               try {
                 if (state.cloud.enabled && state.cloud.googleClientId.trim() && state.cloud.googleClientSecret.trim()) {
-                  addLog("🔐 Writing Google OAuth secrets…", "#58a6ff");
+                  addLog(t("instance.log.writingSecrets"), "#58a6ff");
                   await invoke("setup_write_secrets", {
                     targetDir: state.targetDir,
                     secrets: [
@@ -1044,7 +1044,7 @@
                     ],
                   });
                   state.cloud.googleConfigured = true;
-                  addLog("✓ Google Sign-In is configured (sign-in enabled on next login)", "#3fb950");
+                  addLog(t("instance.log.googleReady"), "#3fb950");
                 }
               } catch (e) {
                 addLog(`⚠️ ${t("instance.google.saveFailed")}: ${String(e)}`, "#d29922");
@@ -1056,7 +1056,7 @@
                   addLog(`⚠️ ${t("instance.email.missing")}`, "#d29922");
                 } else {
                   try {
-                    addLog("📧 Deploying the Gmail relay worker (email-worker)...", "#58a6ff");
+                    addLog(t("instance.log.emailWorker"), "#58a6ff");
                     const appOrigin = state.cloud.allowedOrigin;
                     const res = await invoke("deploy_email_worker", {
                       targetDir: state.targetDir,
@@ -1070,7 +1070,7 @@
                       },
                     });
                     state.email.url = res.url;
-                    addLog(`✅ Relay worker live at ${res.url} (sender verified: ${res.relay_sender})`, "#3fb950");
+                    addLog(t("instance.log.relayLive", { url: String(res.url), sender: String(res.relay_sender) }), "#3fb950");
                     addLog(res.mode === "binding"
                       ? `✅ Main Worker rewired over the private service binding (APP_ORIGIN=${appOrigin}) — send a test mail from Admin → Email`
                       : `✅ Main Worker wired to the relay over HTTPS (APP_ORIGIN=${appOrigin}) — send a test mail from Admin → Email`, "#3fb950");
