@@ -45,6 +45,12 @@ import {
 } from "@/lib/osler/articles";
 import { contentFileUrl } from "@/lib/osler/content-url";
 import { articleBookmarks } from "@/lib/osler/storage";
+import {
+  LINE_HEIGHTS,
+  loadDisplayPrefs,
+  saveDisplayPrefs,
+  type ReaderDisplayPrefs,
+} from "@/lib/osler/reader-display";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { cn } from "@/lib/utils";
@@ -137,50 +143,6 @@ type SidebarTab = "toc" | "bookmarks";
 /* Zoom + text size + typeface + line spacing + reading width — one
  * persisted bundle edited through the unified display menu. */
 
-type FontFamilyPref = "serif" | "sans";
-type LineSpacingPref = "compact" | "cozy" | "relaxed";
-type WidthPref = "normal" | "wide";
-
-interface ReaderDisplayPrefs {
-  fontSize: number;
-  zoom: number;
-  fontFamily: FontFamilyPref;
-  lineSpacing: LineSpacingPref;
-  width: WidthPref;
-}
-
-const LINE_HEIGHTS: Record<LineSpacingPref, number> = {
-  compact: 1.35,
-  cozy: 1.7,
-  relaxed: 2,
-};
-
-const DISPLAY_STORAGE_KEY = "osler-reader-display";
-
-const DEFAULT_DISPLAY: ReaderDisplayPrefs = {
-  fontSize: 15,
-  zoom: 100,
-  fontFamily: "serif",
-  lineSpacing: "cozy",
-  width: "normal",
-};
-
-function loadDisplayPrefs(): ReaderDisplayPrefs {
-  try {
-    const raw = window.localStorage.getItem(DISPLAY_STORAGE_KEY);
-    return raw ? { ...DEFAULT_DISPLAY, ...JSON.parse(raw) } : { ...DEFAULT_DISPLAY };
-  } catch {
-    return { ...DEFAULT_DISPLAY };
-  }
-}
-
-function saveDisplayPrefs(prefs: ReaderDisplayPrefs): void {
-  try {
-    window.localStorage.setItem(DISPLAY_STORAGE_KEY, JSON.stringify(prefs));
-  } catch {
-    // ignore storage failures (private mode)
-  }
-}
 
 export function Library({ initialArticleId, initialPackUid, onNavigateBack: propOnNavigateBack }: LibraryProps = {}) {
   const { rtl, t } = useI18n();
@@ -207,10 +169,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
   const [articleError, setArticleError] = React.useState(false);
   const [articleAttempt, setArticleAttempt] = React.useState(0);
   const [bookmarks, setBookmarks] = React.useState<Set<string>>(new Set());
-  const [display, setDisplay] = React.useState<ReaderDisplayPrefs>(() => {
-    if (typeof window === "undefined") return { ...DEFAULT_DISPLAY };
-    return loadDisplayPrefs();
-  });
+  const [display, setDisplay] = React.useState<ReaderDisplayPrefs>(() => loadDisplayPrefs());
   const updateDisplay = React.useCallback((patch: Partial<ReaderDisplayPrefs>) => {
     setDisplay((d) => ({ ...d, ...patch }));
   }, []);
