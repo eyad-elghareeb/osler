@@ -195,7 +195,7 @@
       }
     });
     previewToolbar.appendChild(refreshPreviewBtn);
-    const openInBrowserBtn = el("button", { class: "btn btn-ghost btn-sm" }, "Open in Browser");
+    const openInBrowserBtn = el("button", { class: "btn btn-ghost btn-sm" }, t("build.openInBrowser"));
     openInBrowserBtn.addEventListener("click", () => {
       const urlInput = document.getElementById("preview-url");
       if (urlInput) invoke("open_external", { url: urlInput.value });
