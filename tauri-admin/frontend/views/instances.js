@@ -203,6 +203,52 @@
         style: { fontSize: "0.75rem", color: "var(--text-muted)", fontFamily: "var(--font-mono)", marginTop: "0.25rem", wordBreak: "break-all" },
       }, row.path));
 
+      // Where the instance lives on GitHub. Typing it here is the link step:
+      // deploys, migrations and updates run as workflows in that repository,
+      // so the Cloudflare credential never has to exist on this computer.
+      const repoLine = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", marginTop: "0.5rem" } });
+      repoLine.appendChild(el("span", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } },
+        t("instances.repoLabel")));
+      const repoInput = el("input", {
+        type: "text",
+        class: "input",
+        value: row.repo || "",
+        placeholder: t("instances.repoPlaceholder"),
+        style: { flex: "1", minWidth: "12rem" },
+      });
+      const branchInput = el("input", {
+        type: "text",
+        class: "input",
+        value: row.branch || "main",
+        placeholder: t("instances.repoBranch"),
+        style: { width: "7rem" },
+      });
+      const saveRepo = el("button", { class: "btn btn-sm" }, t("instances.repoSave"));
+      saveRepo.addEventListener("click", async () => {
+        saveRepo.disabled = true;
+        try {
+          const res = await invoke("instances_set_repo", {
+            path: row.path,
+            repo: repoInput.value,
+            branch: branchInput.value,
+          });
+          toast(t("instances.repoSaved", { repo: res.repo || t("instances.repoNone"), name: row.name }), "success");
+          await load();
+        } catch (e) {
+          toast(t("toast.error", { msg: String(e) }), "error", 7000);
+        } finally {
+          saveRepo.disabled = false;
+        }
+      });
+      repoLine.appendChild(repoInput);
+      repoLine.appendChild(branchInput);
+      repoLine.appendChild(saveRepo);
+      card.appendChild(repoLine);
+      if (row.repo) {
+        card.appendChild(el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", marginTop: "0.25rem" } },
+          t("instances.repoLinked", { repo: row.repo, branch: row.branch || "main" })));
+      }
+
       const btns = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.75rem" } });
       const openBtn = el("button", { class: "btn btn-sm", disabled: !row.isInstance ? true : false }, t("instances.open"));
       openBtn.addEventListener("click", () => openInstance(row));

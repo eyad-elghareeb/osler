@@ -20,6 +20,67 @@ pub struct InstanceEntry {
     pub name: String,
     #[serde(default)]
     pub added_at: u64,
+    /// The GitHub repository that holds this instance, as `owner/name`, and the
+    /// branch deploys, migrations and updates run on. Empty means the instance
+    /// lives only on this computer.
+    #[serde(default)]
+    pub repo: String,
+    #[serde(default = "default_branch")]
+    pub branch: String,
+}
+
+fn default_branch() -> String {
+    "main".to_string()
+}
+
+impl Default for InstanceEntry {
+    fn default() -> Self {
+        InstanceEntry {
+            path: String::new(),
+            name: String::new(),
+            added_at: 0,
+            repo: String::new(),
+            branch: default_branch(),
+        }
+    }
+}
+
+/// `owner/name`, the only shape GitHub accepts for a repository.
+pub fn valid_repo(value: &str) -> bool {
+    let parts: Vec<&str> = value.split('/').collect();
+    if parts.len() != 2 {
+        return false;
+    }
+    parts.iter().all(|part| {
+        !part.is_empty()
+            && part.len() <= 100
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    })
+}
+
+/// Point one instance at the repository that holds it. An empty repository
+/// clears the link. Returns whether the instance was found and the value
+/// accepted; a refused value leaves the registry untouched.
+pub fn set_instance_repo(list: &mut [InstanceEntry], path: &str, repo: &str, branch: &str) -> bool {
+    let wanted = repo.trim();
+    if !(wanted.is_empty() || valid_repo(wanted)) {
+        return false;
+    }
+    let wanted_branch = if branch.trim().is_empty() {
+        default_branch()
+    } else {
+        branch.trim().to_string()
+    };
+    for entry in list.iter_mut() {
+        if same_path(&entry.path, path) {
+            entry.repo = wanted.to_string();
+            entry.branch = wanted_branch;
+            return true;
+        }
+    }
+    false
 }
 
 /// The whole registry file.
@@ -139,6 +200,8 @@ pub async fn instances_list(app: AppHandle) -> Result<Value, String> {
                 "exists": exists,
                 "isInstance": exists && is_instance_dir(&dir),
                 "coreVersion": commit.get("commit").cloned().unwrap_or(Value::Null),
+                "repo": e.repo,
+                "branch": e.branch,
             })
         })
         .collect();
@@ -163,12 +226,43 @@ pub async fn instances_add(app: AppHandle, path: String) -> Result<Value, String
         path: dir.to_string_lossy().to_string(),
         name: folder_name(&dir),
         added_at: now_secs(),
+        ..InstanceEntry::default()
     };
     if !add_instance(&mut registry.instances, entry) {
         return Err(format!("{} is already in the list.", path));
     }
     write_registry(&app, &registry)?;
     Ok(json!({ "added": true, "path": path }))
+}
+
+/// Link an instance to the GitHub repository that holds it, or clear the link.
+#[tauri::command]
+pub async fn instances_set_repo(
+    app: AppHandle,
+    path: String,
+    repo: String,
+    branch: String,
+) -> Result<Value, String> {
+    let mut registry = read_registry(&app);
+    if !set_instance_repo(&mut registry.instances, &path, &repo, &branch) {
+        return Err(format!(
+            "{} is either not in the list or {} is not a repository in owner/name form.",
+            path, repo
+        ));
+    }
+    write_registry(&app, &registry)?;
+    let saved = registry
+        .instances
+        .iter()
+        .find(|e| same_path(&e.path, &path))
+        .cloned()
+        .unwrap_or_default();
+    Ok(json!({
+        "saved": true,
+        "path": saved.path,
+        "repo": saved.repo,
+        "branch": saved.branch,
+    }))
 }
 
 /// Forget an instance. The folder and its files are never touched.
@@ -343,12 +437,14 @@ mod instance_tests {
             path: "C:\\Osler\\One".into(),
             name: "One".into(),
             added_at: 1,
+            ..InstanceEntry::default()
         };
         assert!(add_instance(&mut list, first));
         let same = InstanceEntry {
             path: "c:/osler/one/".into(),
             name: "One".into(),
             added_at: 2,
+            ..InstanceEntry::default()
         };
         assert!(!add_instance(&mut list, same));
         assert_eq!(list.len(), 1);
@@ -356,6 +452,7 @@ mod instance_tests {
             path: "C:\\Osler\\Two".into(),
             name: "Two".into(),
             added_at: 3,
+            ..InstanceEntry::default()
         };
         assert!(add_instance(&mut list, other));
         assert_eq!(list.len(), 2);
@@ -364,8 +461,8 @@ mod instance_tests {
     #[test]
     fn removing_takes_the_matching_path_and_nothing_else() {
         let mut list = vec![
-            InstanceEntry { path: "/srv/osler-a".into(), name: "a".into(), added_at: 1 },
-            InstanceEntry { path: "/srv/osler-b".into(), name: "b".into(), added_at: 2 },
+            InstanceEntry { path: "/srv/osler-a".into(), name: "a".into(), added_at: 1, ..InstanceEntry::default() },
+            InstanceEntry { path: "/srv/osler-b".into(), name: "b".into(), added_at: 2, ..InstanceEntry::default() },
         ];
         assert!(remove_instance(&mut list, "/srv/osler-a/"));
         assert_eq!(list.len(), 1);
@@ -421,5 +518,45 @@ mod instance_tests {
         let root = default_root(Path::new("C:\\Users\\eyad"));
         assert!(root.ends_with("Osler Instances"));
         assert_eq!(folder_name(&root), "Osler Instances");
+    }
+
+    #[test]
+    fn an_instance_can_name_the_repository_that_holds_it() {
+        let mut list = vec![
+            InstanceEntry { path: "/srv/one".into(), name: "one".into(), added_at: 1, ..InstanceEntry::default() },
+            InstanceEntry { path: "/srv/two".into(), name: "two".into(), added_at: 2, ..InstanceEntry::default() },
+        ];
+        assert!(set_instance_repo(&mut list, "/srv/two", "eyad/osler-site", "main"));
+        assert_eq!(list[0].repo, "");
+        assert_eq!(list[1].repo, "eyad/osler-site");
+        assert_eq!(list[1].branch, "main");
+        // An empty branch falls back to main rather than leaving a blank ref.
+        assert!(set_instance_repo(&mut list, "/srv/two", "eyad/osler-site", ""));
+        assert_eq!(list[1].branch, "main");
+        // Clearing the link is allowed.
+        assert!(set_instance_repo(&mut list, "/srv/two", "", ""));
+        assert_eq!(list[1].repo, "");
+        // A path that is not in the list changes nothing.
+        assert!(!set_instance_repo(&mut list, "/srv/three", "eyad/osler-site", "main"));
+    }
+
+    #[test]
+    fn a_repository_that_is_not_owner_name_is_refused() {
+        let mut list = vec![InstanceEntry { path: "/srv/one".into(), name: "one".into(), added_at: 1, ..InstanceEntry::default() }];
+        assert!(!set_instance_repo(&mut list, "/srv/one", "osler-site", "main"));
+        assert!(!set_instance_repo(&mut list, "/srv/one", "eyad/osler-site/extra", "main"));
+        assert!(!set_instance_repo(&mut list, "/srv/one", "eyad /osler-site", "main"));
+        assert!(!set_instance_repo(&mut list, "/srv/one", "https://github.com/eyad/osler-site", "main"));
+        assert_eq!(list[0].repo, "");
+        assert!(valid_repo("eyad/osler-site"));
+    }
+
+    #[test]
+    fn a_registry_written_before_repositories_existed_still_loads() {
+        let old = r#"{"instances":[{"path":"/srv/one","name":"one","added_at":5}]}"#;
+        let parsed = parse_registry(old);
+        assert_eq!(parsed.instances.len(), 1);
+        assert_eq!(parsed.instances[0].repo, "");
+        assert_eq!(parsed.instances[0].branch, "main");
     }
 }

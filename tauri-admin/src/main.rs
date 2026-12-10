@@ -90,6 +90,7 @@ fn main() {
             instances::instances_list,
             instances::instances_add,
             instances::instances_remove,
+            instances::instances_set_repo,
             instances::instances_default_root,
             instances::instances_plan_updates,
             instances::instances_update_all,

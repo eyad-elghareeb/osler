@@ -121,6 +121,19 @@
         return { kind: "", running: false, exitCode: null, startedAt: 0, endedAt: 0, stopRequested: false, logs: [] };
       // The Migrations view is mostly backend data, so the preview mode needs
       // a small, fixed sample of it; otherwise the view is a blank card.
+      case "instances_list":
+        return preview
+          ? {
+              instances: [
+                { path: "/tmp/osler-preview-project", name: "osler-preview-project", addedAt: 1, exists: true, isInstance: true, coreVersion: null, repo: "eyad/osler-site", branch: "main" },
+                { path: "/srv/osler-second", name: "osler-second", addedAt: 2, exists: false, isInstance: false, coreVersion: null, repo: "", branch: "main" },
+              ],
+            }
+          : { instances: [] };
+      case "instances_default_root":
+        return { path: "/tmp/osler-instances" };
+      case "instances_set_repo":
+        return { saved: true, path: args && args.path, repo: args && args.repo, branch: args && args.branch };
       case "d1_targets":
         return preview
           ? {
