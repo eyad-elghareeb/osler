@@ -207,6 +207,84 @@ pub fn find_backup(dir: &Path, database: &str, name: &str) -> Option<PathBuf> {
         .map(|(_, path, _)| path)
 }
 
+/// A D1 Time Travel bookmark the app recorded before touching a database.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct BookmarkRecord {
+    pub database: String,
+    pub bookmark: String,
+    pub at: u64,
+}
+
+/// The bookmark wrangler reports, from either its JSON output or its text.
+/// Wrangler has changed the shape of this output before, so both are read and
+/// a missing bookmark is None rather than a guess.
+pub fn parse_bookmark(output: &str) -> Option<String> {
+    let trimmed = output.trim();
+    if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+        if let Some(b) = value.get("bookmark").and_then(|v| v.as_str()) {
+            if !b.is_empty() {
+                return Some(b.to_string());
+            }
+        }
+        if let Some(b) = value
+            .get("result")
+            .and_then(|r| r.get("bookmark"))
+            .and_then(|v| v.as_str())
+        {
+            if !b.is_empty() {
+                return Some(b.to_string());
+            }
+        }
+    }
+    for line in output.lines() {
+        if let Some(idx) = line.find("bookmark is '") {
+            let rest = &line[idx + "bookmark is '".len()..];
+            if let Some(end) = rest.find(char::from(39)) {
+                let bookmark = &rest[..end];
+                if !bookmark.is_empty() {
+                    return Some(bookmark.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The recorded bookmarks, oldest first. A missing or broken file is an empty
+/// list: the file is evidence, never the thing that decides whether the app
+/// can start.
+pub fn parse_bookmarks(text: &str) -> Vec<BookmarkRecord> {
+    serde_json::from_str::<Vec<BookmarkRecord>>(text).unwrap_or_default()
+}
+
+/// The newest recorded bookmark for one database.
+pub fn newest_bookmark(text: &str, database: &str) -> Option<BookmarkRecord> {
+    parse_bookmarks(text)
+        .into_iter()
+        .filter(|r| r.database == database)
+        .max_by_key(|r| r.at)
+}
+
+/// Whether this bookmark was recorded for this database. A bookmark taken for
+/// one database is meaningless for another, so a restore is only offered for
+/// the pair the app wrote down itself.
+pub fn bookmark_recorded(list: &[BookmarkRecord], database: &str, bookmark: &str) -> bool {
+    list.iter()
+        .any(|r| r.database == database && r.bookmark == bookmark)
+}
+
+/// Record a bookmark unless it is already there.
+pub fn add_bookmark(list: &mut Vec<BookmarkRecord>, record: BookmarkRecord) -> bool {
+    if list
+        .iter()
+        .any(|r| r.database == record.database && r.bookmark == record.bookmark)
+    {
+        return false;
+    }
+    list.push(record);
+    true
+}
+
 // ─── commands ───────────────────────────────────────────────────────────────
 
 fn worker_dir(root: &Path) -> PathBuf {
@@ -388,6 +466,150 @@ pub async fn d1_backups(database: String, state: State<'_, ProjectRoot>) -> Resu
     Ok(json!({ "database": target.database, "backups": list }))
 }
 
+fn bookmark_file(root: &Path) -> PathBuf {
+    root.join(".osler-admin").join("d1-bookmarks.json")
+}
+
+fn read_bookmark_file(root: &Path) -> Vec<BookmarkRecord> {
+    std::fs::read_to_string(bookmark_file(root))
+        .map(|text| parse_bookmarks(&text))
+        .unwrap_or_default()
+}
+
+fn record_bookmark(root: &Path, record: BookmarkRecord) -> Result<(), String> {
+    let path = bookmark_file(root);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Could not create the app's folder: {}", e))?;
+    }
+    let mut list = read_bookmark_file(root);
+    add_bookmark(&mut list, record);
+    let text = serde_json::to_string_pretty(&list)
+        .map_err(|e| format!("Could not write the bookmark list: {}", e))?;
+    std::fs::write(&path, text).map_err(|e| format!("Could not write the bookmark list: {}", e))
+}
+
+/// Ask D1 for the current Time Travel bookmark of one database.
+///
+/// This is the undo the migration path relies on: Time Travel restores a
+/// database to a point in time, so the bookmark has to be taken immediately
+/// before the change and tied to that database. It is also the only undo that
+/// works here, because `wrangler d1 export` does not support databases with
+/// virtual tables and this schema has an FTS5 table.
+fn capture_bookmark(root: &Path, target: &D1Target) -> Result<String, String> {
+    let cmd = crate::setup::npx_command_pub(
+        &[
+            "wrangler",
+            "d1",
+            "time-travel",
+            "info",
+            &target.database,
+            "--json",
+        ],
+        &worker_dir(root),
+    );
+    let (code, output) = crate::setup::run_captured_pub(cmd, None, 120)?;
+    let bookmark = parse_bookmark(&output).ok_or_else(|| {
+        format!(
+            "Could not read a D1 bookmark for {} (wrangler exited {}), so nothing was changed. Time Travel is the way back here, and it needs a bookmark taken before the change.\n{}",
+            target.database,
+            code,
+            output.trim()
+        )
+    })?;
+    record_bookmark(
+        root,
+        BookmarkRecord {
+            database: target.database.clone(),
+            bookmark: bookmark.clone(),
+            at: now_secs(),
+        },
+    )?;
+    Ok(bookmark)
+}
+
+/// Take a bookmark now, without changing anything, and show the ones already
+/// recorded for this database.
+#[tauri::command]
+pub async fn d1_bookmark(database: String, state: State<'_, ProjectRoot>) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    let target = find_target(&root, &database)?;
+    let bookmark = capture_bookmark(&root, &target)?;
+    Ok(json!({
+        "database": target.database,
+        "bookmark": bookmark,
+        "at": now_secs(),
+        "history": read_bookmark_file(&root)
+            .into_iter()
+            .filter(|r| r.database == target.database)
+            .collect::<Vec<_>>(),
+    }))
+}
+
+/// The bookmarks already recorded for one database, newest first.
+#[tauri::command]
+pub async fn d1_bookmarks(database: String, state: State<'_, ProjectRoot>) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    let target = find_target(&root, &database)?;
+    let mut list: Vec<BookmarkRecord> = read_bookmark_file(&root)
+        .into_iter()
+        .filter(|r| r.database == target.database)
+        .collect();
+    list.sort_by(|a, b| b.at.cmp(&a.at));
+    Ok(json!({ "database": target.database, "bookmarks": list }))
+}
+
+/// Put the database back to a recorded bookmark.
+///
+/// Wrangler returns the bookmark the database was on before the restore, so a
+/// restore that makes things worse can itself be undone; that one is recorded
+/// here too.
+#[tauri::command]
+pub async fn d1_restore_bookmark(
+    database: String,
+    bookmark: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    let target = find_target(&root, &database)?;
+    let known = bookmark_recorded(&read_bookmark_file(&root), &target.database, &bookmark);
+    if !known {
+        return Err(format!(
+            "{} is not a bookmark this app recorded for {}, so nothing was restored.",
+            bookmark, target.database
+        ));
+    }
+    let before = capture_bookmark(&root, &target)?;
+    let cmd = crate::setup::npx_command_pub(
+        &[
+            "wrangler",
+            "d1",
+            "time-travel",
+            "restore",
+            &target.database,
+            &format!("--bookmark={}", bookmark),
+            "--json",
+        ],
+        &worker_dir(&root),
+    );
+    let (code, output) = crate::setup::run_captured_pub(cmd, None, 300)?;
+    if code != 0 {
+        return Err(format!(
+            "The restore did not finish (wrangler exited {}). The bookmark from before the attempt is {} — restoring that puts the database back where it was.\n{}",
+            code,
+            before,
+            output.trim()
+        ));
+    }
+    Ok(json!({
+        "restored": true,
+        "database": target.database,
+        "bookmark": bookmark,
+        "beforeBookmark": before,
+        "output": output,
+    }))
+}
+
 /// Put one of those backups back into the database.
 ///
 /// A restore overwrites live rows, so the data as it stands is exported first:
@@ -450,13 +672,11 @@ pub async fn d1_apply_migrations(
 ) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
     let target = find_target(&root, &database)?;
-    let backup = newest_backup(&root, &target.database).ok_or_else(|| {
-        format!(
-            "There is no backup of {} on this computer yet. Take one first: a migration that goes wrong cannot be undone by deploying again.",
-            target.database
-        )
-    })?;
-    let bytes = std::fs::metadata(&backup).map(|m| m.len()).unwrap_or(0);
+    // The undo here is D1 Time Travel, not a dump: `wrangler d1 export` does
+    // not support a database that contains virtual tables, and this schema has
+    // an FTS5 table. So the gate is a bookmark taken right now, for this
+    // database, in this run.
+    let bookmark = capture_bookmark(&root, &target)?;
 
     let cmd = crate::setup::npx_command_pub(
         &["wrangler", "d1", "migrations", "apply", &target.database, "--remote"],
@@ -465,17 +685,16 @@ pub async fn d1_apply_migrations(
     let (code, output) = crate::setup::run_captured_pub(cmd, None, 600)?;
     if code != 0 {
         return Err(format!(
-            "The migrations did not finish cleanly (wrangler exited {}). The backup from before this run is at {}.\n{}",
+            "The migrations did not finish cleanly (wrangler exited {}). The bookmark from before this run is {}, and restoring it puts the database back.\n{}",
             code,
-            backup.display(),
+            bookmark,
             output.trim()
         ));
     }
     Ok(json!({
         "applied": true,
         "database": target.database,
-        "backup": backup.display().to_string(),
-        "backupBytes": bytes,
+        "bookmark": bookmark,
         "output": output,
     }))
 }
@@ -618,5 +837,129 @@ Migrations that have already been applied:
         assert_eq!(backup_stamp("osler-cloud-1723870000.sql"), Some(1723870000));
         assert_eq!(backup_stamp("osler-cloud.sql"), None);
         assert_eq!(backup_stamp("osler-cloud-latest.sql"), None);
+    }
+
+    #[test]
+    fn a_bookmark_is_read_from_wrangler_json_or_its_text() {
+        assert_eq!(
+            parse_bookmark(r#"{"bookmark":"00000001-00000000-0000"}"#).as_deref(),
+            Some("00000001-00000000-0000")
+        );
+        assert_eq!(
+            parse_bookmark(r#"{"result":{"bookmark":"00000002-abc"}}"#).as_deref(),
+            Some("00000002-abc")
+        );
+        assert_eq!(
+            parse_bookmark("\nThe current bookmark is '00000003-def' for database osler-cloud\n")
+                .as_deref(),
+            Some("00000003-def")
+        );
+        // A run that printed no bookmark must be an error, never a guess: the
+        // apply path stops on this.
+        assert_eq!(parse_bookmark(""), None);
+        assert_eq!(parse_bookmark("{}"), None);
+        assert_eq!(parse_bookmark(r#"{"bookmark":""}"#), None);
+        assert_eq!(parse_bookmark(r#"{"bookmark":null}"#), None);
+        assert_eq!(parse_bookmark("Something went wrong, no bookmark here"), None);
+        assert_eq!(parse_bookmark("The current bookmark is ''"), None);
+    }
+
+    #[test]
+    fn a_broken_bookmark_file_reads_as_empty() {
+        assert!(parse_bookmarks("not json").is_empty());
+        assert!(parse_bookmarks("").is_empty());
+        assert!(parse_bookmarks(r#"{"database":"x"}"#).is_empty());
+    }
+
+    #[test]
+    fn a_bookmark_belongs_to_the_database_it_was_taken_for() {
+        let mut list = Vec::new();
+        assert!(add_bookmark(
+            &mut list,
+            BookmarkRecord {
+                database: "osler-cloud".into(),
+                bookmark: "aaa".into(),
+                at: 100,
+            }
+        ));
+        assert!(bookmark_recorded(&list, "osler-cloud", "aaa"));
+        assert!(!bookmark_recorded(&list, "osler-exams", "aaa"));
+        assert!(!bookmark_recorded(&list, "osler-cloud", "bbb"));
+        // The newest bookmark for one database is not the newest for the other.
+        assert!(add_bookmark(
+            &mut list,
+            BookmarkRecord {
+                database: "osler-exams".into(),
+                bookmark: "bbb".into(),
+                at: 200,
+            }
+        ));
+        assert_eq!(
+            newest_bookmark(&serde_json::to_string(&list).unwrap(), "osler-cloud")
+                .unwrap()
+                .bookmark,
+            "aaa"
+        );
+        assert_eq!(
+            newest_bookmark(&serde_json::to_string(&list).unwrap(), "osler-exams")
+                .unwrap()
+                .bookmark,
+            "bbb"
+        );
+        assert!(newest_bookmark(&serde_json::to_string(&list).unwrap(), "osler-other").is_none());
+    }
+
+    #[test]
+    fn the_same_bookmark_is_not_recorded_twice() {
+        let mut list = Vec::new();
+        let record = BookmarkRecord {
+            database: "osler-cloud".into(),
+            bookmark: "aaa".into(),
+            at: 100,
+        };
+        assert!(add_bookmark(&mut list, record.clone()));
+        assert!(!add_bookmark(&mut list, record.clone()));
+        assert_eq!(list.len(), 1);
+        // A later bookmark for the same database is a new point in time.
+        assert!(add_bookmark(
+            &mut list,
+            BookmarkRecord {
+                database: "osler-cloud".into(),
+                bookmark: "bbb".into(),
+                at: 300,
+            }
+        ));
+        assert_eq!(list.len(), 2);
+    }
+
+    #[test]
+    fn a_recorded_bookmark_survives_on_disk_and_stays_with_its_database() {
+        let root = std::env::temp_dir().join(format!("osler-d1-bookmarks-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        record_bookmark(
+            &root,
+            BookmarkRecord {
+                database: "osler-cloud".into(),
+                bookmark: "aaa".into(),
+                at: 100,
+            },
+        )
+        .unwrap();
+        record_bookmark(
+            &root,
+            BookmarkRecord {
+                database: "osler-exams".into(),
+                bookmark: "ccc".into(),
+                at: 150,
+            },
+        )
+        .unwrap();
+
+        let listed = read_bookmark_file(&root);
+        assert_eq!(listed.len(), 2);
+        assert!(bookmark_recorded(&listed, "osler-cloud", "aaa"));
+        assert!(!bookmark_recorded(&listed, "osler-cloud", "ccc"));
+        assert_eq!(bookmark_file(&root).file_name().unwrap(), "d1-bookmarks.json");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

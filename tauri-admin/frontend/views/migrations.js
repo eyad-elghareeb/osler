@@ -15,7 +15,7 @@
   let state = {}; // database -> { pending, applied, checked, backup, busy }
 
   function stateFor(database) {
-    if (!state[database]) state[database] = { pending: [], applied: [], checked: false, backup: null, backups: [], busy: false };
+    if (!state[database]) state[database] = { pending: [], applied: [], checked: false, backup: null, backups: [], bookmarks: [], busy: false };
     return state[database];
   }
 
@@ -43,6 +43,53 @@
       s.backups = (res && res.backups) || [];
     } catch (e) {
       s.backups = [];
+    }
+    try {
+      const res = await invoke("d1_bookmarks", { database });
+      s.bookmarks = (res && res.bookmarks) || [];
+    } catch (e) {
+      s.bookmarks = [];
+    }
+  }
+
+  // The undo for a migration is a D1 Time Travel bookmark, taken in the same
+  // run: an exported dump cannot be relied on here, because export does not
+  // support a database that contains virtual tables and this schema has an
+  // FTS5 table.
+  async function takeBookmark(database) {
+    const s = stateFor(database);
+    s.busy = true;
+    render();
+    try {
+      const res = await invoke("d1_bookmark", { database });
+      toast(t("migrations.bookmarkDone", { database }), "success");
+      s.bookmarks = (res && res.history) || [];
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error", 8000);
+    } finally {
+      s.busy = false;
+      render();
+    }
+  }
+
+  async function restoreBookmark(database, entry) {
+    const s = stateFor(database);
+    const ok = window.confirm(t("migrations.restoreBookmarkConfirm", { database, when: entry.when }));
+    if (!ok) return;
+    s.busy = true;
+    render();
+    try {
+      const res = await invoke("d1_restore_bookmark", { database, bookmark: entry.bookmark });
+      toast(t("migrations.restoreBookmarkDone", { database, when: entry.when }), "success", 6000);
+      if (res && res.beforeBookmark) {
+        toast(t("migrations.restoreBookmarkBefore", { bookmark: res.beforeBookmark }), "info", 9000);
+      }
+      await loadBackups(database);
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+    } finally {
+      s.busy = false;
+      render();
     }
   }
 
@@ -103,10 +150,6 @@
 
   async function apply(database) {
     const s = stateFor(database);
-    if (!s.backup) {
-      toast(t("migrations.needBackup"), "error");
-      return;
-    }
     const ok = window.confirm(
       t("migrations.applyConfirm", { database, count: String(s.pending.length) })
     );
@@ -153,6 +196,35 @@
     const kb = Math.max(1, Math.round((s.backup.bytes || 0) / 1024));
     return el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: "1.5" } },
       t("migrations.backupAt", { kb: String(kb) }) + " " + s.backup.path);
+  }
+
+  function bookmarksSection(target) {
+    const s = stateFor(target.database);
+    const wrap = el("div", {
+      style: { marginTop: "1rem", borderTop: "1px solid var(--border, #e5e7eb)", paddingTop: "0.75rem" },
+    });
+    wrap.appendChild(el("div", { style: { fontSize: "0.8125rem", fontWeight: "600", marginBottom: "0.375rem" } },
+      t("migrations.bookmarksTitle")));
+    if (!s.bookmarks.length) {
+      wrap.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } },
+        t("migrations.bookmarksEmpty")));
+      return wrap;
+    }
+    const list = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.375rem" } });
+    for (const entry of s.bookmarks) {
+      const row = el("div", { style: { display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" } });
+      row.appendChild(muted(new Date(entry.at * 1000).toLocaleString()));
+      row.appendChild(el("code", { style: { fontSize: "0.6875rem", color: "var(--text-muted)" } }, entry.bookmark));
+      const btn = el("button", { class: "btn btn-sm", disabled: s.busy ? true : false },
+        t("migrations.restoreBookmark"));
+      btn.addEventListener("click", () => restoreBookmark(target.database, { ...entry, when: new Date(entry.at * 1000).toLocaleString() }));
+      row.appendChild(btn);
+      list.appendChild(row);
+    }
+    wrap.appendChild(list);
+    wrap.appendChild(el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", marginTop: "0.375rem" } },
+      t("migrations.bookmarksNote")));
+    return wrap;
   }
 
   function backupsSection(target) {
@@ -204,21 +276,27 @@
     checkBtn.addEventListener("click", () => checkStatus(target.database));
     row.appendChild(checkBtn);
 
+    const bookmarkBtn = el("button", { class: "btn btn-sm", disabled: s.busy ? true : false },
+      t("migrations.bookmark"));
+    bookmarkBtn.addEventListener("click", () => takeBookmark(target.database));
+    row.appendChild(bookmarkBtn);
+
     const backupBtn = el("button", { class: "btn btn-sm", disabled: s.busy ? true : false },
       t("migrations.backup"));
     backupBtn.addEventListener("click", () => backup(target.database));
     row.appendChild(backupBtn);
 
-    const canApply = !s.busy && s.checked && s.pending.length > 0 && !!s.backup;
+    const canApply = !s.busy && s.checked && s.pending.length > 0;
     const applyBtn = el("button", {
       class: "btn btn-sm",
       style: { background: canApply ? "var(--danger)" : "", color: canApply ? "#fff" : "", border: canApply ? "none" : "" },
       disabled: canApply ? false : true,
-      title: !s.backup ? t("migrations.needBackup") : "",
+      title: t("migrations.applyHint"),
     }, t("migrations.apply"));
     applyBtn.addEventListener("click", () => apply(target.database));
     row.appendChild(applyBtn);
     card.appendChild(row);
+    card.appendChild(bookmarksSection(target));
     card.appendChild(backupsSection(target));
 
     return card;

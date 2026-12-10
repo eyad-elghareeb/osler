@@ -80,6 +80,9 @@ fn main() {
             d1::d1_apply_migrations,
             d1::d1_backups,
             d1::d1_restore,
+            d1::d1_bookmark,
+            d1::d1_bookmarks,
+            d1::d1_restore_bookmark,
             // Instances — the list of Osler instances on this computer
             instances::instances_list,
             instances::instances_add,
