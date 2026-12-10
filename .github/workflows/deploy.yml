@@ -1,0 +1,196 @@
+name: Deploy
+
+# Manual only. A merge never deploys by itself: a production deploy needs an
+# explicit dispatch from main, with ALLOW_PRODUCTION_DEPLOY set to true.
+#
+# The Cloudflare credential is not a repository secret. It lives on the
+# `production` environment, which this repository restricts to deployments from
+# main, so a job that does not declare that environment cannot read it.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "What to deploy"
+        type: choice
+        options: [both, pages, worker]
+        default: both
+      dry_run:
+        description: "Build only and deploy nothing (no Cloudflare credential is read)"
+        type: boolean
+        default: true
+      note:
+        description: "Optional note recorded on the run"
+        type: string
+        default: ""
+
+concurrency:
+  group: deploy-${{ github.repository }}-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: "Guard: known target, main only, production switch"
+    runs-on: ubuntu-latest
+    outputs:
+      deploy: ${{ steps.decide.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      # The rule lives in scripts/deploy-guard.mjs so it can be tested without
+      # dispatching anything. A change that lets a deploy through off main fails
+      # here before any job can read a credential.
+      - name: Test the rule itself
+        run: node --test scripts/deploy-guard.test.mjs
+
+      - name: Decide whether this run may deploy
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          TARGET: ${{ inputs.target }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          ALLOW: ${{ vars.ALLOW_PRODUCTION_DEPLOY }}
+        run: node scripts/deploy-guard.mjs >> "$GITHUB_OUTPUT"
+
+  build:
+    name: "Build the static site"
+    needs: guard
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_SITE_URL: ${{ vars.SITE_URL || 'http://localhost:3000' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Generate content manifests
+        run: npm run generate-manifests
+
+      - name: Build
+        run: npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: static-site
+          path: out/
+          retention-days: 3
+
+  # Both D1 databases the instance actually binds are checked, by binding, so
+  # the names stay whatever this instance's wrangler.toml says. A deploy is
+  # refused while any of them has a migration that has not been applied: a
+  # Worker deployed against an old schema fails in production, silently.
+  preflight:
+    name: "Preflight: no pending D1 migrations"
+    needs: [guard, build]
+    if: needs.guard.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    defaults:
+      run:
+        working-directory: cloudflare/worker
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install worker dependencies
+        run: npm ci
+
+      - name: Refuse to deploy while a database has pending migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+        run: |
+          set -uo pipefail
+          bindings=$(awk '/^\[\[d1_databases\]\]/{f=1;next} /^\[/{f=0} f && /^binding[[:space:]]*=/{gsub(/["[:space:]]/,"",$3); print $3}' wrangler.toml)
+          if [ -z "$bindings" ]; then
+            echo "::error::No D1 bindings found in cloudflare/worker/wrangler.toml"
+            exit 1
+          fi
+          pending=0
+          for b in $bindings; do
+            echo "::group::pending migrations for binding $b"
+            if ! out=$(npx wrangler d1 migrations list "$b" --remote 2>&1); then
+              echo "$out"
+              echo "::error::Could not list migrations for $b. Refusing to deploy without the check."
+              exit 1
+            fi
+            echo "$out"
+            if grep -qi "No migrations to be applied" <<<"$out"; then
+              echo "$b: up to date"
+            else
+              pending=1
+              echo "::error::$b has migrations that have not been applied. Apply them deliberately, with a backup, before deploying."
+            fi
+            echo "::endgroup::"
+          done
+          exit "$pending"
+
+  deploy-pages:
+    name: "Deploy Pages"
+    needs: [guard, build, preflight]
+    if: needs.guard.outputs.deploy == 'true' && (inputs.target == 'pages' || inputs.target == 'both')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: static-site
+          path: out
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Deploy to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          PROJECT: ${{ vars.CF_PAGES_PROJECT }}
+        run: |
+          if [ -z "$PROJECT" ]; then
+            echo "::error::The repository variable CF_PAGES_PROJECT is not set, so there is no Pages project to deploy to."
+            exit 1
+          fi
+          npx wrangler pages deploy out --project-name "$PROJECT" --branch main
+
+  deploy-worker:
+    name: "Deploy Worker"
+    needs: [guard, build, preflight]
+    if: needs.guard.outputs.deploy == 'true' && (inputs.target == 'worker' || inputs.target == 'both')
+    runs-on: ubuntu-latest
+    environment: production
+    defaults:
+      run:
+        working-directory: cloudflare/worker
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: cloudflare/worker/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Deploy the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+        run: npm run deploy
