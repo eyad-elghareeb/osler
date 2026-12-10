@@ -74,6 +74,10 @@ fn main() {
             github::gh_set_repo_variable,
             github::gh_set_env_variable,
             github::gh_set_env_secret,
+            d1::d1_targets,
+            d1::d1_migration_status,
+            d1::d1_backup,
+            d1::d1_apply_migrations,
             // Deploy (Vercel / GitHub Pages / Cloudflare Pages / Netlify)
             deploy::get_deploy_config,
             deploy::set_deploy_config,

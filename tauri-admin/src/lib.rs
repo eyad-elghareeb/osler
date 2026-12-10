@@ -7,6 +7,7 @@ pub mod cf_limits;
 pub mod commands;
 pub mod config;
 pub mod core_sync;
+pub mod d1;
 pub mod deploy;
 pub mod github;
 pub mod instance_updater;
