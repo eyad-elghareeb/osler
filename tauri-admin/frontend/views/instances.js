@@ -43,6 +43,13 @@
     updateBtn.addEventListener("click", () => planUpdates(updateBtn));
     actions.appendChild(updateBtn);
 
+    // The same update, run in the instance's repository instead of on this
+    // computer: it merges upstream into a pull request and stops there, so the
+    // merge is a review, not a write to a folder.
+    const ghUpdateBtn = el("button", { class: "btn btn-sm" }, t("instances.updateOnGithub"));
+    ghUpdateBtn.addEventListener("click", () => updateOnGitHub(ghUpdateBtn));
+    actions.appendChild(ghUpdateBtn);
+
     wrap.appendChild(actions);
 
     const defaultLine = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "1rem" } });
@@ -82,6 +89,39 @@
       } catch (e) {
         planPanel.innerHTML = "";
         toast(t("toast.error", { msg: String(e) }), "error");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // An instance that is linked to a repository updates there. With more than
+    // one linked instance the first one is used, and the button names it.
+    async function updateOnGitHub(btn) {
+      const linked = rows.filter((row) => row.repo);
+      if (!linked.length) {
+        toast(t("instances.updateOnGithubNeedsRepo"), "error", 7000);
+        return;
+      }
+      const row = linked[0];
+      const parts = String(row.repo).split("/");
+      if (parts.length !== 2) {
+        toast(t("instances.updateOnGithubNeedsRepo"), "error", 7000);
+        return;
+      }
+      const ok = window.confirm(t("instances.updateOnGithubConfirm", { repo: row.repo, name: row.name }));
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        await invoke("gh_dispatch_update", {
+          owner: parts[0],
+          repo: parts[1],
+          gitRef: row.branch || "main",
+          upstream: null,
+          branch: row.branch || "main",
+        });
+        toast(t("instances.updateOnGithubStarted", { repo: row.repo }), "success", 7000);
+      } catch (e) {
+        toast(t("toast.error", { msg: String(e) }), "error", 9000);
       } finally {
         btn.disabled = false;
       }

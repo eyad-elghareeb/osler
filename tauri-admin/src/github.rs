@@ -1118,6 +1118,7 @@ pub fn gh_close_pr(
 /// default branch.
 const DEPLOY_WORKFLOW_FILE: &str = "deploy.yml";
 const MIGRATE_WORKFLOW_FILE: &str = "migrate.yml";
+const UPDATE_WORKFLOW_FILE: &str = "update.yml";
 
 /// ureq folds the HTTP status into its error text ("…: status code 404").
 /// Pulling it back out lets the app say something a person can act on instead
@@ -1674,6 +1675,173 @@ pub fn parse_bookmark_status(statuses: &Value) -> Option<String> {
     None
 }
 
+/// Ask GitHub to run one workflow file with these inputs. Every dispatch in the
+/// app goes through here, so a missing repository or branch is refused the same
+/// way everywhere and the failure message is the same shape.
+fn dispatch_workflow(
+    token: &str,
+    owner: &str,
+    repo: &str,
+    git_ref: &str,
+    workflow: &str,
+    inputs: Value,
+) -> Result<Value, String> {
+    let url = format!(
+        "{}/repos/{}/{}/actions/workflows/{}/dispatches",
+        GH_API_BASE, owner, repo, workflow
+    );
+    let payload = json!({ "ref": git_ref, "inputs": inputs });
+    match authed_post(&url, token, &payload) {
+        Ok(_) => Ok(json!({
+            "dispatched": true,
+            "workflow": workflow,
+            "repo": format!("{}/{}", owner, repo),
+            "ref": git_ref,
+        })),
+        Err(e) => Err(dispatch_failure_message(
+            http_status_from_message(&e),
+            owner,
+            repo,
+        )),
+    }
+}
+
+/// The newest run of one workflow on a branch, its jobs, and the bookmark a
+/// run published on its commit (if it published one).
+fn workflow_run_status(
+    token: &str,
+    owner: &str,
+    repo: &str,
+    workflow: &str,
+    git_ref: Option<&str>,
+) -> Result<Value, String> {
+    let mut url = format!(
+        "{}/repos/{}/{}/actions/workflows/{}/runs?event=workflow_dispatch&per_page=20",
+        GH_API_BASE, owner, repo, workflow
+    );
+    if let Some(reference) = git_ref.map(str::trim).filter(|r| !r.is_empty()) {
+        url.push_str(&format!("&branch={}", reference));
+    }
+    let runs: Value = response_to_json(authed_get(&url, token)?)?;
+    let run = match pick_latest_run(&runs, git_ref) {
+        Some(run) => run,
+        None => return Ok(json!({ "found": false })),
+    };
+    let run_id = run.get("id").and_then(|i| i.as_u64()).unwrap_or(0);
+    let jobs_url = format!(
+        "{}/repos/{}/{}/actions/runs/{}/jobs",
+        GH_API_BASE, owner, repo, run_id
+    );
+    let jobs = match authed_get(&jobs_url, token) {
+        Ok(resp) => response_to_json(resp).map(|j| compact_jobs(&j)).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    let head_sha = run
+        .get("head_sha")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .to_string();
+    let bookmark = if head_sha.is_empty() {
+        None
+    } else {
+        let url = format!(
+            "{}/repos/{}/{}/commits/{}/statuses?per_page=100",
+            GH_API_BASE, owner, repo, head_sha
+        );
+        authed_get(&url, token)
+            .ok()
+            .and_then(|resp| response_to_json(resp).ok())
+            .and_then(|v| parse_bookmark_status(&v))
+    };
+    Ok(json!({
+        "found": true,
+        "run": compact_run(&run),
+        "jobs": jobs,
+        "headSha": head_sha,
+        "bookmark": bookmark,
+    }))
+}
+
+/// The inputs one "update from main" run is dispatched with. The upstream is
+/// `owner/name`; an empty upstream means the project this app was built from.
+pub fn update_inputs(upstream: &str, branch: &str) -> Result<Value, String> {
+    let upstream = if upstream.trim().is_empty() {
+        crate::core_sync::DEFAULT_REPO
+    } else {
+        upstream.trim()
+    };
+    if !crate::instances::valid_repo(upstream) {
+        return Err(format!(
+            "{} is not a repository in owner/name form, so nothing was started.",
+            upstream
+        ));
+    }
+    let branch = if branch.trim().is_empty() {
+        crate::core_sync::DEFAULT_BRANCH
+    } else {
+        branch.trim()
+    };
+    let branch_ok = branch.len() <= 100
+        && !branch.contains("..")
+        && !branch.starts_with('/')
+        && !branch.ends_with('/')
+        && branch
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '/');
+    if !branch_ok {
+        return Err(format!(
+            "{} is not a branch name, so nothing was started.",
+            branch
+        ));
+    }
+    Ok(json!({ "upstream": upstream, "branch": branch }))
+}
+
+/// Start an "update from main" run on GitHub: it merges the upstream into a
+/// pull request in this repository and stops there.
+#[tauri::command]
+pub fn gh_dispatch_update(
+    owner: String,
+    repo: String,
+    git_ref: String,
+    upstream: Option<String>,
+    branch: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
+    if owner.is_empty() || repo.is_empty() {
+        return Err("Choose the repository that holds this instance before starting a run.".to_string());
+    }
+    let git_ref = if git_ref.trim().is_empty() { "main".to_string() } else { git_ref.trim().to_string() };
+    let inputs = update_inputs(
+        upstream.as_deref().unwrap_or(""),
+        branch.as_deref().unwrap_or(""),
+    )?;
+    dispatch_workflow(&token, &owner, &repo, &git_ref, UPDATE_WORKFLOW_FILE, inputs)
+}
+
+/// The newest update run, its steps and its conclusion.
+#[tauri::command]
+pub fn gh_update_run_status(
+    owner: String,
+    repo: String,
+    git_ref: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
+    workflow_run_status(
+        &token,
+        &owner,
+        &repo,
+        UPDATE_WORKFLOW_FILE,
+        git_ref.as_deref(),
+    )
+}
+
 /// Start a migration run on GitHub instead of running wrangler here.
 #[tauri::command]
 pub fn gh_dispatch_migration(
@@ -1697,26 +1865,21 @@ pub fn gh_dispatch_migration(
         return Err("Choose the branch to run on before starting a run.".to_string());
     }
     let inputs = migration_inputs(&action, &database, bookmark.as_deref().unwrap_or(""))?;
-    let url = format!(
-        "{}/repos/{}/{}/actions/workflows/{}/dispatches",
-        GH_API_BASE, owner, repo, MIGRATE_WORKFLOW_FILE
-    );
-    let payload = json!({ "ref": git_ref, "inputs": inputs });
-    match authed_post(&url, &token, &payload) {
-        Ok(_) => Ok(json!({
-            "dispatched": true,
-            "workflow": MIGRATE_WORKFLOW_FILE,
-            "repo": format!("{}/{}", owner, repo),
-            "ref": git_ref,
-            "action": inputs.get("action").cloned().unwrap_or(json!("")),
-            "database": inputs.get("database").cloned().unwrap_or(json!("")),
-        })),
-        Err(e) => Err(dispatch_failure_message(
-            http_status_from_message(&e),
-            &owner,
-            &repo,
-        )),
+    let action_sent = inputs.get("action").cloned().unwrap_or(json!(""));
+    let database_sent = inputs.get("database").cloned().unwrap_or(json!(""));
+    let mut result = dispatch_workflow(
+        &token,
+        &owner,
+        &repo,
+        &git_ref,
+        MIGRATE_WORKFLOW_FILE,
+        inputs,
+    )?;
+    if let Some(object) = result.as_object_mut() {
+        object.insert("action".to_string(), action_sent);
+        object.insert("database".to_string(), database_sent);
     }
+    Ok(result)
 }
 
 /// The newest migration run, its steps, and the bookmark it published.
@@ -1730,56 +1893,18 @@ pub fn gh_migration_run_status(
     let root = root_from_state(&state);
     let (token, _src) = require_token(root.as_deref())?;
     let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
-    let mut url = format!(
-        "{}/repos/{}/{}/actions/workflows/{}/runs?event=workflow_dispatch&per_page=20",
-        GH_API_BASE, owner, repo, MIGRATE_WORKFLOW_FILE
-    );
-    if let Some(reference) = git_ref.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
-        url.push_str(&format!("&branch={}", reference));
-    }
-    let runs: Value = response_to_json(authed_get(&url, &token)?)?;
-    let run = match pick_latest_run(&runs, git_ref.as_deref()) {
-        Some(run) => run,
-        None => return Ok(json!({ "found": false })),
-    };
-    let run_id = run.get("id").and_then(|i| i.as_u64()).unwrap_or(0);
-    let jobs_url = format!(
-        "{}/repos/{}/{}/actions/runs/{}/jobs",
-        GH_API_BASE, owner, repo, run_id
-    );
-    let jobs = match authed_get(&jobs_url, &token) {
-        Ok(resp) => response_to_json(resp).map(|j| compact_jobs(&j)).unwrap_or_default(),
-        Err(_) => Vec::new(),
-    };
-    let head_sha = run
-        .get("head_sha")
-        .and_then(|s| s.as_str())
-        .unwrap_or("")
-        .to_string();
-    let bookmark = if head_sha.is_empty() {
-        None
-    } else {
-        let url = format!(
-            "{}/repos/{}/{}/commits/{}/statuses?per_page=100",
-            GH_API_BASE, owner, repo, head_sha
-        );
-        authed_get(&url, &token)
-            .ok()
-            .and_then(|resp| response_to_json(resp).ok())
-            .and_then(|v| parse_bookmark_status(&v))
-    };
-    Ok(json!({
-        "found": true,
-        "run": compact_run(&run),
-        "jobs": jobs,
-        "headSha": head_sha,
-        "bookmark": bookmark,
-    }))
+    workflow_run_status(
+        &token,
+        &owner,
+        &repo,
+        MIGRATE_WORKFLOW_FILE,
+        git_ref.as_deref(),
+    )
 }
 
 #[cfg(test)]
 mod migration_dispatch_tests {
-    use super::{migration_inputs, parse_bookmark_status};
+    use super::{migration_inputs, parse_bookmark_status, update_inputs};
     use serde_json::json;
 
     const BOOKMARK: &str = "0000000a-00000000-0000-0000-000000000000";
@@ -1802,6 +1927,17 @@ mod migration_dispatch_tests {
         assert!(migration_inputs("restore", "osler-cloud", "").is_err());
         assert!(migration_inputs("restore", "osler-cloud", "not-a-bookmark").is_err());
         assert!(migration_inputs("restore", "osler-cloud", BOOKMARK).is_ok());
+    }
+
+    #[test]
+    fn an_update_names_an_upstream_and_a_branch_or_refuses_to_start() {
+        let defaults = update_inputs("", "").unwrap();
+        assert_eq!(defaults["upstream"], json!("eyad-elghareeb/osler"));
+        assert_eq!(defaults["branch"], json!("main"));
+        assert_eq!(update_inputs("eyad/osler-site", "dev").unwrap()["branch"], json!("dev"));
+        assert!(update_inputs("osler-site", "main").is_err());
+        assert!(update_inputs("eyad/osler-site", "../main").is_err());
+        assert!(update_inputs("eyad/osler-site", "main --force").is_err());
     }
 
     #[test]
