@@ -17,8 +17,12 @@
 
 import { contentFileUrl } from "./content-url";
 
-/** A GFM delimiter row: `|---|:---:|` — at least one dash per cell. */
-const TABLE_DELIMITER = /^\s*\|?(?:\s*:?-{1,}:?\s*\|)+\s*:?-{1,}:?\s*\|?\s*$/;
+/** A GFM delimiter row: `|---|:---:|` — at least one dash per cell, and one
+ *  or more cells: GFM allows a single-column table (`|---|`), which the full
+ *  article pipeline renders, so this subset must too. A bare `---` is a
+ *  horizontal rule, not a delimiter row, hence the separate pipe check at the
+ *  call site. */
+const TABLE_DELIMITER = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 
 /** Split one table row into cells, honouring `\|` as a literal pipe. */
 function splitRow(line: string): string[] {
@@ -75,7 +79,11 @@ export function renderTables(input: string): string {
     const header = lines[i];
     const delimiter = lines[i + 1];
     const isTableHead =
-      header.includes("|") && !!delimiter && TABLE_DELIMITER.test(delimiter) && delimiter.includes("-");
+      header.includes("|") &&
+      !!delimiter &&
+      delimiter.includes("|") &&
+      delimiter.includes("-") &&
+      TABLE_DELIMITER.test(delimiter);
     if (!isTableHead) {
       out.push(header);
       i++;
