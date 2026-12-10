@@ -24,37 +24,6 @@
 
   const PROVIDERS = [
     {
-      id: "vercel",
-      name: "Vercel",
-      glyph: "▲",
-      logoClass: "vercel",
-      descKey: "deploy.vercel.desc",
-      fields: [
-        { id: "token", labelKey: "deploy.field.token", type: "password", placeholder: "vercel_xxxxxxxxxxxxxxxxxxxx", hintKey: "deploy.vercel.tokenHint" },
-        { id: "project_name", labelKey: "deploy.field.projectName", type: "text", placeholder: "osler-web" },
-        { id: "branch", labelKey: "deploy.field.branch", type: "text", placeholder: "main", hintKey: "deploy.field.branchHint" },
-        { id: "org", labelKey: "deploy.field.org", type: "text", placeholder: "your-username", hintKey: "deploy.vercel.orgHint" },
-        { id: "repo", labelKey: "deploy.field.repoOptional", type: "text", placeholder: "osler-web", hintKey: "deploy.vercel.repoHint" },
-        { id: "repo_id", labelKey: "deploy.field.repoId", type: "text", placeholder: "12345678", hintKey: "deploy.vercel.repoIdHint" },
-      ],
-      docsUrl: "https://vercel.com/account/tokens",
-    },
-    {
-      id: "github_pages",
-      name: "GitHub Pages",
-      glyph: "GH",
-      logoClass: "gh",
-      descKey: "deploy.gh.desc",
-      fields: [
-        { id: "token", labelKey: "deploy.field.token", type: "password", placeholder: "ghp_xxxxxxxxxxxxxxxxxxxx", hintKey: "deploy.gh.tokenHint" },
-        { id: "owner", labelKey: "deploy.field.owner", type: "text", placeholder: "your-username" },
-        { id: "repo", labelKey: "deploy.field.repo", type: "text", placeholder: "your-username.github.io" },
-        { id: "branch", labelKey: "deploy.field.branch", type: "text", placeholder: "gh-pages", hintKey: "deploy.gh.branchHint" },
-        { id: "source_dir", labelKey: "deploy.field.sourceDir", type: "text", placeholder: "auto", hintKey: "deploy.gh.sourceHint" },
-      ],
-      docsUrl: "https://github.com/settings/tokens",
-    },
-    {
       id: "cloudflare_pages",
       name: "Cloudflare (Pages + Worker)",
       glyph: "CF",
@@ -69,20 +38,10 @@
       ],
       docsUrl: "https://dash.cloudflare.com/profile/api-tokens",
     },
-    {
-      id: "netlify",
-      name: "Netlify",
-      glyph: "NF",
-      logoClass: "netlify",
-      descKey: "deploy.netlify.desc",
-      fields: [
-        { id: "token", labelKey: "deploy.field.token", type: "password", placeholder: "xxxxxxxxxxxxxxxxxxxxxxxxxxxx", hintKey: "deploy.netlify.tokenHint" },
-        { id: "site_id", labelKey: "deploy.field.siteId", type: "text", placeholder: "abcd1234-1234-1234-1234-abcdef123456" },
-        { id: "deploy_title", labelKey: "deploy.field.deployTitle", type: "text", placeholder: "Osler Admin deploy" },
-      ],
-      docsUrl: "https://app.netlify.com/user/applications#personal-access-tokens",
-    },
   ];
+
+  // Providers that used to be here. Only used to say what the app cleaned up.
+  let removedProviders = [];
 
   /* ─── State ──────────────────────────────────────────────────────── */
 
@@ -112,6 +71,10 @@
   async function loadConfig() {
     try {
       savedConfig = (await invoke("get_deploy_config")) || {};
+      // The backend strips the blocks of providers that no longer exist, so no
+      // dead credential stays on disk. It reports what it removed once.
+      removedProviders = Array.isArray(savedConfig._removedProviders) ? savedConfig._removedProviders : [];
+      delete savedConfig._removedProviders;
     } catch (e) {
       savedConfig = {};
     }
@@ -947,6 +910,12 @@
     headerActions.appendChild(refreshBtn);
     header.appendChild(headerActions);
     wrap.appendChild(header);
+
+    if (removedProviders.length) {
+      wrap.appendChild(el("div", { class: "card", style: { padding: "0.75rem 1rem", marginBottom: "1rem", borderColor: "var(--info)" } },
+        el("div", { style: { fontSize: "0.8125rem", color: "var(--info)", lineHeight: "1.6" } },
+          t("deploy.migration.removed", { names: removedProviders.join(", ") }))));
+    }
 
     // Quick-deploy panel
     const panel = el("div", { class: "card", id: "deploy-panel", style: { marginBottom: "1rem" } });

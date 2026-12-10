@@ -393,7 +393,7 @@ If you don't need accounts, sync, or admin content management, Osler can run as 
 
 > **Note**: Osler's video engine, AI assistant, and P2P sync work fine without the Cloudflare backend. Only accounts, cross-device progress sync, and the admin panel are disabled.
 
-For GitHub Pages, use the Tauri admin's Deploy view → GitHub Pages provider, which writes a `.github/workflows/deploy.yml` for you.
+> **Note**: the Tauri admin app deploys to Cloudflare only. Static export to GitHub Pages or Netlify is a manual step: build, then upload `out/` yourself. For GitHub Pages, set `basePath` and `assetPrefix` to `/<repo>/` in the Next config before building, otherwise the assets 404 under the subpath.
 
 ---
 

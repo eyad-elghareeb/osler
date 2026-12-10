@@ -1217,7 +1217,7 @@ export default {
 };
 ```
 
-The Tauri admin's GitHub Pages deploy provider sets this up automatically.
+The Tauri admin app deploys to Cloudflare only, so this has to be set by hand in the Next config before you build for GitHub Pages.
 
 ### 10.10 Worker deploy succeeds but Turnstile still rejects all logins
 
