@@ -287,6 +287,7 @@
 
   const NAV_ITEMS = [
     { route: "admin", icon: "M12 2 3 7v10l9 5 9-5V7l-9-5z", labelKey: "nav.admin" },
+    { route: "instances", icon: "M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6", labelKey: "nav.instances" },
     { route: "instance", icon: "M13 10V3L4 14h7v7l9-11h-7z", labelKey: "nav.instanceGenerator" },
     { route: "instance-updater", icon: "M21 12a9 9 0 0 1-9 9m9-9a9 9 0 0 0-9-9m9 9H3m9 9a9 9 0 0 1-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9", labelKey: "nav.instanceUpdater" },
     { route: "configure", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", labelKey: "nav.configure" },
@@ -483,6 +484,7 @@
     updateThemeIcon();
 
     // Register all view handlers
+    register("instances", window.OslerAdminViews.instances);
     register("instance", window.OslerAdminViews.instance);
     register("admin", window.OslerAdminViews.admin);
     register("instance-updater", window.OslerAdminViews.instanceUpdater);

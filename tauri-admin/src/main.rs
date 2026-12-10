@@ -7,7 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use osler_admin_lib::commands::{ProjectRoot, RunnerState};
-use osler_admin_lib::{cf_limits, commands, config, core_sync, d1, deploy, github, instance_updater, prereq, setup};
+use osler_admin_lib::{cf_limits, commands, config, core_sync, d1, deploy, github, instance_updater, instances, prereq, setup};
 use std::sync::Arc;
 
 fn main() {
@@ -80,6 +80,11 @@ fn main() {
             d1::d1_apply_migrations,
             d1::d1_backups,
             d1::d1_restore,
+            // Instances — the list of Osler instances on this computer
+            instances::instances_list,
+            instances::instances_add,
+            instances::instances_remove,
+            instances::instances_default_root,
             // Deploy (Vercel / GitHub Pages / Cloudflare Pages / Netlify)
             deploy::get_deploy_config,
             deploy::set_deploy_config,
