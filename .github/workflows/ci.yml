@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The macOS job is manual-only (see admin-macos), so the workflow needs a way
+  # to be started by hand.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -143,13 +146,15 @@ jobs:
       - name: Build
         run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
 
-  # Apple Silicon and Intel are separate runners and separate builds. This job
-  # reports but does not block: macOS runners are metered separately and a
-  # repository without an allowance has its macOS jobs cancelled before they
-  # start, which must not stop every merge. The Windows job above is the one
-  # that gates.
+  # Apple Silicon and Intel are separate runners and separate builds. macOS
+  # runners are metered separately, and a repository without an allowance has
+  # its macOS jobs cancelled before they start or queued for hours; either way
+  # that must not sit in front of every merge. So this job runs only when
+  # someone asks for it, and reports without blocking. The Windows job above is
+  # the one that gates, and the release workflow builds the real macOS app.
   admin-macos:
     name: "Admin app: ${{ matrix.os }}"
+    if: github.event_name == 'workflow_dispatch'
     continue-on-error: true
     strategy:
       fail-fast: false
