@@ -26,12 +26,19 @@ export interface PublishPreview {
 /** Synthetic keys carrying a question's container into the field loop. */
 const CONTEXT_KEY = "__context";
 const EMQ_OPTIONS_KEY = "__emqOptions";
+/** The answer OPTION TEXT, resolved from the numeric `correct` index at walk
+ *  time, mirroring the worker. A student reads "Pneumothorax → PE", not
+ *  "0 → 1". It has to be resolved on this side too: re-indexing an answer
+ *  between two identically worded options changes the index but not what the
+ *  student sees, so the worker emits no event — and a dialog that counted the
+ *  raw index would promise a notification the publish never sends. */
+const CORRECT_LABEL_KEY = "__correctLabel";
 
 const FIELD_KEYS: Array<{ field: string; keys: string[] }> = [
   { field: "stem", keys: ["question", "stem", "prompt", "text"] },
   { field: "context", keys: [CONTEXT_KEY] },
   { field: "choices", keys: ["options", "choices", EMQ_OPTIONS_KEY] },
-  { field: "correct", keys: ["correct"] },
+  { field: "correct", keys: [CORRECT_LABEL_KEY, "correct"] },
   { field: "explanation", keys: ["explanation"] },
   { field: "modelAnswer", keys: ["modelAnswer", "sampleAnswer", "back"] },
   { field: "rubric", keys: ["rubric"] },
@@ -62,6 +69,16 @@ function firstField(source: Record<string, unknown>, keys: string[]): string | n
   return null;
 }
 
+/** Resolve a numeric answer index against its option list into the text the
+ *  student reads. The list comes from the question itself, or for an EMQ stem
+ *  from the set's shared options carried in `extra`. */
+function correctLabel(item: Record<string, unknown>, options: unknown): string | null {
+  const index = Number(item.correct);
+  if (!Number.isInteger(index) || index < 0 || !Array.isArray(options)) return null;
+  const text = asText(options[index]);
+  return text && text.trim() ? text : null;
+}
+
 function contextText(...parts: unknown[]): string | null {
   const text = parts
     .map((part) => asText(part))
@@ -77,7 +94,11 @@ function collectQuestions(body: string): Map<string, Record<string, unknown>> {
   if (!doc || typeof doc !== "object") return out;
   const add = (item: any, extra?: Record<string, unknown>) => {
     if (!item || typeof item !== "object" || typeof item.id !== "string" || !item.id) return;
-    out.set(item.id, extra ? { ...item, ...extra } : (item as Record<string, unknown>));
+    const merged = { ...item, ...extra } as Record<string, unknown>;
+    const options = item.options ?? item.choices ?? extra?.[EMQ_OPTIONS_KEY];
+    const label = correctLabel(merged, options);
+    if (label) merged[CORRECT_LABEL_KEY] = label;
+    out.set(item.id, merged);
   };
   if (Array.isArray(doc.questions)) doc.questions.forEach((item: any) => add(item));
   if (Array.isArray(doc.passages)) {
