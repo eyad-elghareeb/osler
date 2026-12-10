@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+/**
+ * App-shell precaching: `npm run test:precache`.
+ *
+ * `precache.ts` decides what is available offline, and every failure shows up
+ * as a blank page on a cold offline load rather than an error: a route shell
+ * warmed without its chunks, a chunk list cut short by the per-route cap, or a
+ * `PAGES_WARMED` sent before the worker acked (which let a timed fallback retire
+ * the last populated cache generation).
+ */
+import { createRequire } from "node:module";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { runNpx } from "./lib/npx.mjs";
+
+// `precache.ts` reaches the content manifests through a RELATIVE dynamic
+// import, which esbuild cannot alias, and that graph drags the whole content
+// layer in. The source is copied into `out/` with only that import rewritten,
+// so everything else stays the real module. `out/` is gitignored.
+mkdirSync("out", { recursive: true });
+writeFileSync("out/.stub-content-url.mjs",
+  'export const manifestUrl = (folder) => `/osler-content/${folder}/manifest.json`;\n'
+  + 'export const localManifestUrl = (folder) => `/osler-content/${folder}/manifest.local.json`;\n');
+const original = readFileSync("src/lib/osler/precache.ts", "utf-8");
+// Every sibling import becomes an `@/` import (the copy lives in `out/`, so a
+// relative path would resolve against the wrong directory); the one import the
+// test replaces is held out first.
+const source = original
+  .replace('await import("./content-url")', 'await import("__STUB_CONTENT_URL__")')
+  .replace(/(from |import\()"\.\/([a-z0-9-]+)"/g, '$1"@/lib/osler/$2"')
+  .replace('__STUB_CONTENT_URL__', './.stub-content-url.mjs');
+if (source === original) throw new Error("the copy was not rewritten at all");
+writeFileSync("out/.precache-src.ts", source);
+
+runNpx([
+  "esbuild", "out/.precache-src.ts", "--bundle", "--platform=node", "--format=cjs",
+  "--alias:@=./src", "--outfile=out/.precache.cjs", "--log-level=error",
+]);
+
+const requireBundle = createRequire(import.meta.url);
+const {
+  CORE_STATIC_ASSETS, isSitePrecached, onPrecacheComplete, startBackgroundPrecaching,
+} = requireBundle("../out/.precache.cjs");
+
+const failures = [];
+const eq = (actual, expected, label) => {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) failures.push(`${label}: expected ${b}, got ${a}`);
+};
+const ok = (value, label) => { if (!value) failures.push(`${label}: expected truthy, got ${JSON.stringify(value)}`); };
+
+// --- the core list ---------------------------------------------------------
+ok(Array.isArray(CORE_STATIC_ASSETS) && CORE_STATIC_ASSETS.length > 0, "there is a core asset list");
+for (const asset of CORE_STATIC_ASSETS) {
+  ok(asset.startsWith("/"), `${asset}: is an absolute path`);
+  ok(existsSync(`public${asset}`), `${asset}: exists in public/`);
+}
+eq(new Set(CORE_STATIC_ASSETS).size, CORE_STATIC_ASSETS.length, "the core list has no duplicates");
+
+// --- a fake browser --------------------------------------------------------
+const posted = [];
+const swListeners = new Map();
+const controller = { postMessage: (message) => posted.push(message) };
+const makeNavigator = (controllerValue, extra = {}) => ({
+  serviceWorker: {
+    controller: controllerValue,
+    addEventListener: (type, fn) => { swListeners.set(fn, type); },
+    removeEventListener: (type, fn) => { swListeners.delete(fn); },
+  },
+  ...extra,
+});
+const setNavigator = (value) => Object.defineProperty(globalThis, "navigator", { value, configurable: true, writable: true });
+const fireSw = (type, data) => {
+  for (const [fn, kind] of [...swListeners.entries()]) if (kind === type) fn({ data });
+};
+
+let fetched = [];
+let htmlFor = (route) => `<html><script src="/_next/static/chunks/${route.replace(/[^a-z]/gi, "") || "root"}.js"></script></html>`;
+const installWindow = () => {
+  const win = {
+    location: { origin: "https://osler.example", pathname: "/qbank/" },
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (id) => clearTimeout(id),
+    localStorage: { getItem: () => null, setItem: () => undefined },
+  };
+  Object.defineProperty(globalThis, "window", { value: win, configurable: true, writable: true });
+};
+installWindow();
+globalThis.fetch = (route) => {
+  fetched.push(route);
+  return Promise.resolve({ ok: true, text: () => Promise.resolve(htmlFor(route)) });
+};
+globalThis.performance = { getEntriesByType: () => [] };
+globalThis.requestIdleCallback = undefined;
+
+// --- without a worker controller nothing happens --------------------------
+setNavigator(makeNavigator(null));
+eq(isSitePrecached(), false, "a fresh session is not precached");
+await startBackgroundPrecaching();
+eq(posted, [], "with no controller nothing is sent to the worker");
+eq(fetched, [], "and no route shell is fetched");
+
+// --- with a controller -----------------------------------------------------
+posted.length = 0;
+fetched.length = 0;
+setNavigator(makeNavigator(controller));
+const seen = [];
+const unsubscribe = onPrecacheComplete((completed) => seen.push(completed));
+await startBackgroundPrecaching();
+
+const message = posted[0];
+ok(message && message.type === "PRECACHE_APP_SHELL", "the shell message is posted");
+const urls = message.urls;
+eq(new Set(urls).size, urls.length, "the URL list has no duplicates");
+for (const asset of CORE_STATIC_ASSETS) ok(urls.includes(asset), `${asset}: is warmed`);
+for (const route of ["/", "/qbank/", "/settings/", "/study-tracker/"]) ok(urls.includes(route), `${route}: the route shell is warmed`);
+ok(urls.includes("/qbank"), "and the trailing-slash-free form");
+ok(urls.includes("/qbank/index.txt"), "with its RSC payload");
+ok(urls.includes("/osler-content/content-version.json"), "the content version is warmed");
+ok(urls.some((u) => u.startsWith("/_next/static/")), "the chunks the shells reference are warmed");
+ok(fetched.length >= 13, "every app route shell was fetched to discover its chunks");
+
+// PAGES_WARMED must wait for the worker's ack: sending it early let a fallback
+// retire the last populated cache generation.
+eq(posted.filter((m) => m.type === "PAGES_WARMED"), [], "PAGES_WARMED is not sent before the ack");
+fireSw("message", { type: "SOMETHING_ELSE" });
+eq(posted.filter((m) => m.type === "PAGES_WARMED"), [], "and not for an unrelated message");
+fireSw("message", { type: "APP_SHELL_PRECACHED" });
+eq(posted.filter((m) => m.type === "PAGES_WARMED").length, 1, "the ack triggers PAGES_WARMED");
+eq(isSitePrecached(), true, "and the session reads as precached");
+eq(seen, [true], "the completion listener is told");
+
+// --- idempotence -----------------------------------------------------------
+posted.length = 0;
+fetched.length = 0;
+await startBackgroundPrecaching();
+eq(posted, [], "a second call in the same session does nothing");
+eq(fetched, [], "and fetches nothing");
+
+await startBackgroundPrecaching({ force: true });
+ok(posted.some((m) => m.type === "PRECACHE_APP_SHELL"), "a forced call sweeps again");
+
+// --- a route that fails to fetch ------------------------------------------
+posted.length = 0;
+fetched.length = 0;
+globalThis.fetch = (route) => {
+  fetched.push(route);
+  if (route === "/settings/") return Promise.reject(new Error("offline"));
+  return Promise.resolve({ ok: true, text: () => Promise.resolve(htmlFor(route)) });
+};
+await startBackgroundPrecaching({ force: true });
+ok(posted.some((m) => m.type === "PRECACHE_APP_SHELL"), "one failing route shell does not abort the sweep");
+ok(posted[0].urls.includes("/settings/"), "and its shell is still warmed");
+
+unsubscribe();
+
+if (failures.length) {
+  console.error(`test:precache - ${failures.length} failure(s)`);
+  for (const failure of failures) console.error(`  - ${failure}`);
+  process.exit(1);
+}
+console.log("test:precache - ok");
