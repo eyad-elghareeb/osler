@@ -119,3 +119,34 @@ jobs:
       # one appendChild undoes that, so the order is checked.
       - name: Deploy view order
         run: node --test tauri-admin/scripts/check-deploy-order.test.mjs
+
+  # Tauri compiles different code per platform, so a Windows-only or macOS-only
+  # break used to survive every pull request and surface at a release tag. This
+  # job compiles and tests the admin app on the other platforms, on every pull
+  # request. The ubuntu job above keeps the full gate (build, i18n parity, view
+  # order); this one is deliberately just tests and a locked build.
+  admin-other-os:
+    name: "Admin app: ${{ matrix.os }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          # Apple Silicon and Intel are separate runners and separate builds.
+          - macos-14
+          - macos-13
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-admin -> target
+
+      - name: Tests
+        run: cargo test --manifest-path tauri-admin/Cargo.toml --all-targets
+
+      - name: Build
+        run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
