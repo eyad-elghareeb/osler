@@ -10,9 +10,10 @@ import { buildExportPayload, mergePayloadIntoStorage } from "@/lib/osler/sync/sy
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
+import { dateLocale } from "@/lib/osler/i18n";
 
 export function FileSyncPanel() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [importing, setImporting] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
   const [fileResult, setFileResult] = React.useState<{ success: boolean; message: string } | null>(null);
@@ -141,7 +142,7 @@ export function FileSyncPanel() {
                   <p className="text-xs text-muted-foreground mb-2">
                     {t("sync.file.previewFrom", {
                       name: pendingImport.preview.senderName,
-                      date: new Date(pendingImport.preview.timestamp).toLocaleString(),
+                      date: new Date(pendingImport.preview.timestamp).toLocaleString(dateLocale(lang)),
                     })}
                   </p>
                   <dl className="text-xs space-y-1 mb-3">
