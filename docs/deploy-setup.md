@@ -88,3 +88,23 @@ read.
 tests (`npm run test:deploy-guard`, run first in the Admin app CI job). Deleting
 the main-only check makes one of those tests fail, which is how the rule is
 proved to still be load-bearing.
+
+## What an update needs
+
+`update.yml` ("Update from main") reads the upstream project and opens a pull
+request in this repository. It needs no settings when the upstream is public:
+the run reads it anonymously.
+
+| Setting | Scope | When |
+| --- | --- | --- |
+| `UPSTREAM_TOKEN` | secret | only when the upstream repository is private |
+
+`UPSTREAM_TOKEN` is a token with read access to the upstream project, not to
+this repository. The run's own token belongs to this repository, so it cannot
+read a private upstream. If the upstream is private and the secret is missing,
+the run stops at the fetch and says so in the log; it merges nothing. Add it
+under Settings, Secrets and variables, Actions, Secrets, New repository secret.
+
+The workflow itself never merges: it opens a pull request, and CI on that pull
+request is what says whether the instance still builds. Merging it is a
+separate decision.
