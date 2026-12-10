@@ -1,4 +1,5 @@
 import { CARD_FONT_STACK } from "./tokens";
+import { hasArabic } from "../text-script";
 import type { CardDirection, CardSpec } from "./types";
 
 /**
@@ -186,7 +187,7 @@ export function measureWidth(ctx: CanvasRenderingContext2D, text: string, style:
  * from the copy the admin typed.
  */
 export function looksArabic(text: string) {
-  return /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(text);
+  return hasArabic(text);
 }
 
 /**
