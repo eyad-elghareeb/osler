@@ -12,6 +12,7 @@ pub mod core_sync;
 pub mod d1;
 pub mod deploy;
 pub mod github;
+pub mod health;
 pub mod instances;
 pub mod instance_updater;
 pub mod prereq;

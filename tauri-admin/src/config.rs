@@ -113,6 +113,17 @@ fn resolve_template_root_from_source() -> Option<PathBuf> {
 read_config / write_config
 ═══════════════════════════════════════════════════════════════════════ */
 
+/// The same file `read_config` returns, for callers that already hold a root
+/// instead of a Tauri state. A missing or broken file is an empty object: the
+/// health check reports what it could not read rather than failing to start.
+pub fn read_config_value(root: &Path) -> Value {
+    let p = config_path(root);
+    std::fs::read_to_string(p)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .unwrap_or_else(|| json!({}))
+}
+
 /// Read the project's `osler.config.json`. Returns the parsed JSON object.
 #[tauri::command]
 pub async fn read_config(state: State<'_, ProjectRoot>) -> Result<Value, String> {

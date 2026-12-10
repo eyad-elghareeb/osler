@@ -169,6 +169,11 @@ fn admin_dir(root: &Path) -> PathBuf {
     root.join(ADMIN_DIR)
 }
 
+/// The deploy settings for callers that hold a root, not a Tauri state.
+pub(crate) fn read_deploy_config_pub(root: &Path) -> Value {
+    read_deploy_config(root)
+}
+
 fn deploy_config_path(root: &Path) -> PathBuf {
     admin_dir(root).join(DEPLOY_CONFIG_FILE)
 }

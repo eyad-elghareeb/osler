@@ -54,6 +54,18 @@
             { name: "cloudflare_auth", label: "Cloudflare Account Login", installed: true, version: "Logged In", requiredVersion: "Active session", satisfied: true, details: "Authenticated: admin@example.com", fixable: true },
           ],
         };
+      case "health_check":
+        return {
+          overall: "attention",
+          firstProblemId: "signin",
+          checks: [
+            { id: "site", status: "ok", detail: "https://osler.example.pages.dev answered 200" },
+            { id: "worker", status: "ok", detail: "https://osler.example.workers.dev answered its health check" },
+            { id: "database", status: "ok", detail: "osler-cloud is the database this instance deploys with." },
+            { id: "repository", status: "attention", detail: "This instance is not linked to a repository." },
+            { id: "signin", status: "failing", detail: "GitHub is not signed in, so the app cannot deploy, migrate or update." },
+          ],
+        };
       case "worker_logs_capture":
         return {
           seconds: 10,

@@ -313,6 +313,12 @@ fn read_stored_token(project_root: Option<&Path>) -> Option<(StoredToken, String
     None
 }
 
+/// Whether the app has a stored GitHub token, without reading it out. The
+/// health check needs the answer, not the secret.
+pub(crate) fn has_stored_token(project_root: Option<&Path>) -> bool {
+    read_stored_token(project_root).is_some()
+}
+
 /// Token lookup for the core updater: the same stored credential the deploy
 /// flow uses, so pulling updates never asks for a second secret. `None` is
 /// normal and simply means "public repository only".
