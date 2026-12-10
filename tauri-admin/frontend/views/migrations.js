@@ -52,6 +52,120 @@
     }
   }
 
+  // ── running the same change on GitHub ────────────────────────────────────
+  //
+  // The instance lives in a repository. When it does, the change can run as a
+  // workflow there instead of locally: the Cloudflare credential stays in
+  // GitHub, the run has a number and a log, and the bookmark it takes is
+  // published back here so the undo points stay in one list.
+
+  const GH_STORAGE = { repo: "osler-admin-migrate-repo", ref: "osler-admin-migrate-ref" };
+
+  function ghState(database) {
+    const s = stateFor(database);
+    if (!s.gh) {
+      s.gh = { repo: "", ref: "main", run: null, busy: false, note: "", loaded: false };
+    }
+    if (!s.gh.loaded) {
+      try {
+        s.gh.repo = localStorage.getItem(GH_STORAGE.repo) || "";
+        s.gh.ref = localStorage.getItem(GH_STORAGE.ref) || "main";
+      } catch (e) {}
+      s.gh.loaded = true;
+    }
+    return s.gh;
+  }
+
+  // "owner/name" is the only shape GitHub accepts, and a typo has to be caught
+  // here: the app cannot guess which repository holds the instance.
+  function splitRepo(value) {
+    const parts = String(value || "").trim().split("/");
+    if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) return null;
+    return { owner: parts[0].trim(), repo: parts[1].trim() };
+  }
+
+  function rememberGh(database) {
+    const gh = ghState(database);
+    try {
+      localStorage.setItem(GH_STORAGE.repo, gh.repo);
+      localStorage.setItem(GH_STORAGE.ref, gh.ref);
+    } catch (e) {}
+  }
+
+  async function dispatchOnGitHub(database, action) {
+    const gh = ghState(database);
+    const target = splitRepo(gh.repo);
+    if (!target) {
+      toast(t("migrations.githubNoRepo"), "error");
+      return;
+    }
+    if (!gh.ref.trim()) {
+      toast(t("migrations.githubNoBranch"), "error");
+      return;
+    }
+    if (action === "apply") {
+      const ok = window.confirm(t("migrations.githubApplyConfirm", {
+        database,
+        repo: gh.repo.trim(),
+      }));
+      if (!ok) return;
+    }
+    gh.busy = true;
+    gh.note = "";
+    render();
+    try {
+      await invoke("gh_dispatch_migration", {
+        owner: target.owner,
+        repo: target.repo,
+        gitRef: gh.ref.trim(),
+        action,
+        database,
+        bookmark: "",
+      });
+      rememberGh(database);
+      toast(t("migrations.githubDispatched", { action, repo: gh.repo.trim() }), "success", 7000);
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+    } finally {
+      gh.busy = false;
+      render();
+    }
+  }
+
+  async function checkGitHubRun(database) {
+    const gh = ghState(database);
+    const target = splitRepo(gh.repo);
+    if (!target) {
+      toast(t("migrations.githubNoRepo"), "error");
+      return;
+    }
+    gh.busy = true;
+    render();
+    try {
+      const res = await invoke("gh_migration_run_status", {
+        owner: target.owner,
+        repo: target.repo,
+        gitRef: gh.ref.trim(),
+      });
+      gh.run = res && res.found ? res : null;
+      if (gh.run && gh.run.bookmark) {
+        // File the run's bookmark with the other undo points, so Restore to
+        // this point works the same whether the change ran here or on GitHub.
+        const known = (stateFor(database).bookmarks || []).some((b) => b.bookmark === gh.run.bookmark);
+        if (!known) {
+          const filed = await invoke("d1_record_bookmark", { database, bookmark: gh.run.bookmark });
+          stateFor(database).bookmarks = (filed && filed.bookmarks) || stateFor(database).bookmarks;
+          toast(t("migrations.githubRecorded", { database }), "success", 7000);
+        }
+      }
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+    } finally {
+      gh.busy = false;
+      render();
+    }
+  }
+
   // The undo for a migration is a D1 Time Travel bookmark, taken in the same
   // run: an exported dump cannot be relied on here, because export does not
   // support a database that contains virtual tables and this schema has an
@@ -227,6 +341,80 @@
     return wrap;
   }
 
+  function githubSection(target) {
+    const gh = ghState(target.database);
+    const wrap = el("div", {
+      style: { marginTop: "1rem", borderTop: "1px solid var(--border, #e5e7eb)", paddingTop: "0.75rem" },
+    });
+    wrap.appendChild(el("div", { style: { fontSize: "0.8125rem", fontWeight: "600", marginBottom: "0.25rem" } },
+      t("migrations.githubTitle")));
+    wrap.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.5rem", lineHeight: "1.5" } },
+      t("migrations.githubNote")));
+
+    const fields = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" } });
+    const repoInput = el("input", {
+      type: "text",
+      class: "input",
+      placeholder: t("migrations.githubRepoPlaceholder"),
+      value: gh.repo,
+      style: { flex: "2", minWidth: "14rem" },
+    });
+    repoInput.addEventListener("change", () => {
+      gh.repo = repoInput.value.trim();
+      rememberGh(target.database);
+    });
+    const refInput = el("input", {
+      type: "text",
+      class: "input",
+      placeholder: t("migrations.githubBranch"),
+      value: gh.ref,
+      style: { flex: "1", minWidth: "8rem" },
+    });
+    refInput.addEventListener("change", () => {
+      gh.ref = refInput.value.trim() || "main";
+      refInput.value = gh.ref;
+      rememberGh(target.database);
+    });
+    fields.appendChild(repoInput);
+    fields.appendChild(refInput);
+    wrap.appendChild(fields);
+
+    const buttons = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.5rem" } });
+    const planBtn = el("button", { class: "btn btn-sm", disabled: gh.busy ? true : false }, t("migrations.githubPlan"));
+    planBtn.addEventListener("click", () => dispatchOnGitHub(target.database, "plan"));
+    const applyBtn = el("button", { class: "btn btn-sm", disabled: gh.busy ? true : false }, t("migrations.githubApply"));
+    applyBtn.addEventListener("click", () => dispatchOnGitHub(target.database, "apply"));
+    const checkBtn = el("button", { class: "btn btn-sm", disabled: gh.busy ? true : false }, t("migrations.githubCheck"));
+    checkBtn.addEventListener("click", () => checkGitHubRun(target.database));
+    buttons.appendChild(planBtn);
+    buttons.appendChild(applyBtn);
+    buttons.appendChild(checkBtn);
+    wrap.appendChild(buttons);
+
+    if (gh.run) {
+      const run = gh.run.run || {};
+      const line = el("div", { style: { fontSize: "0.75rem", marginTop: "0.5rem", display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" } });
+      line.appendChild(muted(t("migrations.githubRun", {
+        number: String(run.number || ""),
+        branch: run.branch || gh.ref,
+      })));
+      line.appendChild(muted(run.conclusion || run.status || ""));
+      if (run.htmlUrl) {
+        line.appendChild(el("a", { href: run.htmlUrl, target: "_blank", rel: "noopener", style: { color: "var(--accent)" } },
+          t("migrations.githubOpen")));
+      }
+      wrap.appendChild(line);
+      if (gh.run.bookmark) {
+        wrap.appendChild(el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", marginTop: "0.25rem" } },
+          t("migrations.githubBookmark", { bookmark: gh.run.bookmark })));
+      }
+    } else if (!gh.busy) {
+      wrap.appendChild(el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", marginTop: "0.5rem" } },
+        t("migrations.githubNoRun", { branch: gh.ref })));
+    }
+    return wrap;
+  }
+
   function backupsSection(target) {
     const s = stateFor(target.database);
     const wrap = el("div", {
@@ -297,6 +485,7 @@
     row.appendChild(applyBtn);
     card.appendChild(row);
     card.appendChild(bookmarksSection(target));
+    card.appendChild(githubSection(target));
     card.appendChild(backupsSection(target));
 
     return card;

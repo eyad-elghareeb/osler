@@ -69,6 +69,8 @@ fn main() {
             github::gh_merge_pr,
             github::gh_close_pr,
             github::gh_dispatch_deploy,
+            github::gh_dispatch_migration,
+            github::gh_migration_run_status,
             github::gh_deploy_run_status,
             github::gh_deploy_setup_state,
             github::gh_set_repo_variable,
@@ -83,6 +85,7 @@ fn main() {
             d1::d1_bookmark,
             d1::d1_bookmarks,
             d1::d1_restore_bookmark,
+            d1::d1_record_bookmark,
             // Instances — the list of Osler instances on this computer
             instances::instances_list,
             instances::instances_add,
