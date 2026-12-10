@@ -39,14 +39,104 @@
     refreshBtn.addEventListener("click", () => load());
     actions.appendChild(refreshBtn);
 
+    const updateBtn = el("button", { class: "btn btn-sm" }, t("instances.updateFromMain"));
+    updateBtn.addEventListener("click", () => planUpdates(updateBtn));
+    actions.appendChild(updateBtn);
+
     wrap.appendChild(actions);
 
     const defaultLine = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "1rem" } });
     wrap.appendChild(defaultLine);
 
+    const planPanel = el("div", {});
+    wrap.appendChild(planPanel);
+
     const body = el("div", {});
     wrap.appendChild(body);
     view.appendChild(wrap);
+
+    function stateText(row) {
+      if (row.state === "current") return t("instances.stateCurrent");
+      if (row.state === "behind") {
+        return t("instances.stateBehind", { changed: String(row.changed || 0), added: String(row.added || 0) });
+      }
+      if (row.state === "blocked") return t("instances.stateBlocked", { why: row.blocker || "" });
+      if (row.state === "updated") {
+        return t("instances.stateUpdated", { changed: String(row.updated || 0), added: String(row.added || 0) });
+      }
+      if (row.state === "failed") return t("instances.stateFailed", { why: row.error || "" });
+      return t("instances.stateMissing");
+    }
+
+    // Ask main what it has for each instance, show it, and only then offer to
+    // write anything. The plan is thrown away when the panel closes, so a stale
+    // plan can never be applied to a folder that changed since.
+    async function planUpdates(btn) {
+      btn.disabled = true;
+      planPanel.innerHTML = "";
+      planPanel.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "1rem" } },
+        t("common.loading")));
+      try {
+        const res = await invoke("instances_plan_updates", { repo: null, branch: null });
+        renderPlan(res.instances || [], res.repo, res.branch);
+      } catch (e) {
+        planPanel.innerHTML = "";
+        toast(t("toast.error", { msg: String(e) }), "error");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function renderPlan(rows, repo, branch) {
+      planPanel.innerHTML = "";
+      const card = el("div", { class: "card", style: { padding: "1.25rem", marginBottom: "1rem" } });
+      card.appendChild(el("div", { style: { fontWeight: "600", fontSize: "0.9375rem" } }, t("instances.planTitle")));
+      card.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.75rem" } },
+        t("instances.planSource", { repo: repo || "", branch: branch || "" })));
+
+      for (const row of rows) {
+        const line = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", fontSize: "0.8125rem", marginBottom: "0.25rem" } });
+        line.appendChild(el("span", { style: { fontWeight: "600" } }, row.name));
+        line.appendChild(el("span", { style: { color: row.state === "behind" ? "var(--warning, var(--info))" : "var(--text-muted)" } },
+          stateText(row)));
+        card.appendChild(line);
+      }
+
+      const behind = rows.filter((r) => r.state === "behind");
+      const foot = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.875rem" } });
+      if (behind.length) {
+        const go = el("button", { class: "btn btn-sm btn-primary" }, t("instances.updateThese", { count: String(behind.length) }));
+        go.addEventListener("click", () => applyUpdates(go));
+        foot.appendChild(go);
+      } else {
+        foot.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--success)" } }, t("instances.nothingToUpdate")));
+      }
+      const close = el("button", { class: "btn btn-sm btn-ghost" }, t("instances.planClose"));
+      close.addEventListener("click", () => { planPanel.innerHTML = ""; });
+      foot.appendChild(close);
+      card.appendChild(foot);
+      planPanel.appendChild(card);
+    }
+
+    async function applyUpdates(btn) {
+      const ok = window.confirm(t("instances.updateConfirm"));
+      if (!ok) return;
+      btn.disabled = true;
+      btn.textContent = t("common.loading");
+      try {
+        const res = await invoke("instances_update_all", { repo: null, branch: null });
+        const results = (res && res.results) || [];
+        const failed = results.filter((r) => r.state === "failed").length;
+        toast(failed ? t("instances.updateSomeFailed", { count: String(failed) }) : t("instances.updateDone"),
+          failed ? "error" : "success", failed ? 7000 : 4000);
+        renderPlan(results, res.repo, res.branch);
+        await load();
+      } catch (e) {
+        toast(t("toast.error", { msg: String(e) }), "error");
+      } finally {
+        btn.disabled = false;
+      }
+    }
 
     async function addFolder() {
       try {
