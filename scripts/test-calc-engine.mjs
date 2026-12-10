@@ -11,14 +11,12 @@
  * multiplication, postfix `%` and `!`, the function set, deg/rad handling,
  * separator normalization, and the error cases that must not evaluate.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.calc-engine.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/calc-engine.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const { evaluateExpression } = createRequire(import.meta.url)(`../${OUT}`);

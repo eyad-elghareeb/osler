@@ -17,17 +17,15 @@
  *  - dispatchChange fires the named window event;
  *  - a full wipe empties the cache and allows re-hydration.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 import { installFakeIdbCache } from "./lib/fake-idb-cache.mjs";
 
 const fake = installFakeIdbCache();
 
 const OUT = "out/.idb-cache.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/idb-cache.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const {

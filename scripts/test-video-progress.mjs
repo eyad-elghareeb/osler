@@ -8,17 +8,15 @@
  * assertions pin the behaviour, including the case that used to lose - a save
  * and a clear landing in the same millisecond.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 import { installFakeIdbCache } from "./lib/fake-idb-cache.mjs";
 
 const fake = installFakeIdbCache();
 
 const OUT = "out/.video-progress.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/storage.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 // A controllable clock: every record is stamped with Date.now(), and the test

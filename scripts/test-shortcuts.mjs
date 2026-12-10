@@ -14,14 +14,12 @@
  * `parseBinding` never normalized the key it read, so a binding saved as
  * `esc` or `shift+?` could not match either.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.shortcuts.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/shortcuts.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--alias:@=./src", "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const S = createRequire(import.meta.url)(`../${OUT}`);

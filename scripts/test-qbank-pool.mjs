@@ -15,14 +15,12 @@
  * export shape) threw instead of counting 0 - and the Content tab counts every
  * pack while it renders.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.qbank-pool.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/qbank-pool.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const P = createRequire(import.meta.url)(`../${OUT}`);

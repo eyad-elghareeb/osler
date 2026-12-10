@@ -8,14 +8,12 @@
  * student a wrong accuracy, a wrong "first-try" rate or a wrong study chart.
  * The module had no test.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.metrics.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/metrics.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const M = createRequire(import.meta.url)(`../${OUT}`);

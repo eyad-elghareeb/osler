@@ -12,15 +12,13 @@
  *   - the wrap-around itself is real behaviour, tested by running the module;
  *   - the wiring is source-level, since the repo has no DOM harness.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
 const OUT = "out/.menu-nav.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/menu-nav.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 const { menuNavTarget } = createRequire(import.meta.url)(`../${OUT}`);
 

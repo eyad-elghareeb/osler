@@ -9,14 +9,12 @@
  * worse, accepts a damaged one. The module had no test of its own (the p2p
  * loopback exercises it only through the transport).
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.sync-protocol.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/sync/sync-protocol.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const P = createRequire(import.meta.url)(`../${OUT}`);

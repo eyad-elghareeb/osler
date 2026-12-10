@@ -11,17 +11,15 @@
  * These assertions walk a fixed clock through consecutive days, a skipped day, a
  * two-day gap, and the restore deadline itself.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 import { installFakeIdbCache } from "./lib/fake-idb-cache.mjs";
 
 installFakeIdbCache();
 
 const OUT = "out/.streak.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/storage.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 let clock = Date.parse("2026-12-05T12:00:00Z");

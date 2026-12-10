@@ -14,16 +14,14 @@
  *  - the cadence backs off while nothing changes and unforced checks are
  *    throttled, so a focus event cannot become a request.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 process.env.NEXT_PUBLIC_CLOUD_API_URL = "https://api.osler.test";
 
 const OUT = "out/.content-version.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/content-version.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const realSetTimeout = globalThis.setTimeout;

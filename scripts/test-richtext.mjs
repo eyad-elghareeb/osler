@@ -15,14 +15,12 @@
  *    pinned here: GFM allows `|---|`, and remark-gfm (the article pipeline)
  *    renders it, so this subset has to as well.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.richtext.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/richtext.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const { renderRichText, renderTables, resolveContentAsset } = createRequire(import.meta.url)(`../${OUT}`);

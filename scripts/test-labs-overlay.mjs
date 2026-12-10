@@ -13,14 +13,12 @@
  * after a disabled one was skipped - its edits silently dropped, and its own
  * `enabled: false` ignored.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.labs.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/labs.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const L = createRequire(import.meta.url)(`../${OUT}`);

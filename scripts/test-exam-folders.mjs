@@ -12,15 +12,14 @@
  * The cyclic cases run in a CHILD PROCESS with a timeout so a regression fails
  * loudly instead of hanging CI.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import path from "node:path";
 import { createRequire } from "node:module";
 
 const OUT = "out/.exam-folders.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/exam-folders.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const { folderSubtreeIds, folderChildren, folderPath, examsInSubtree, folderExamCounts } =

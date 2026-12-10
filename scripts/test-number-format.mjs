@@ -10,14 +10,12 @@
  * This pins the helper every user-facing figure now goes through, and pins the
  * failure it exists to prevent, so the reason survives the next refactor.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.number-format.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/number-format.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const { formatNumber } = createRequire(import.meta.url)(`../${OUT}`);
