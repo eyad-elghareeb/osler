@@ -1061,10 +1061,174 @@ pub fn open_external(url: String, window: Window) -> Result<(), String> {
     window.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Compose the console URL that `open_admin_window` opens.
+///
+/// `base` is the instance's frontend origin - `osler.config.json` -> `site.url`,
+/// or whatever the user typed. `path` is the console route and defaults to
+/// `/admin`. A base that already ends in `/admin` is not doubled, so pasting a
+/// console link into the field still works, and only http(s) with a host is
+/// accepted: this string is handed to a webview as a URL.
+pub fn admin_console_target(base: &str, path: Option<&str>) -> Result<String, String> {
+    let base = base.trim();
+    if base.is_empty() {
+        return Err("Enter the instance's web address first, for example https://my-school.pages.dev.".into());
+    }
+    if base.chars().any(char::is_whitespace) {
+        return Err("That is not a web address. It must start with https:// (or http:// on a local build).".into());
+    }
+    let (scheme, rest) = base.split_once("://").ok_or_else(|| {
+        "That is not a web address. It must start with https:// (or http:// on a local build).".to_string()
+    })?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err("Only http:// and https:// addresses can be opened.".into());
+    }
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() {
+        return Err("That address has no host. It should look like https://my-school.pages.dev.".into());
+    }
+
+    let mut origin = base.trim_end_matches('/').to_string();
+    if let Some(stripped) = origin.strip_suffix("/admin") {
+        origin = stripped.to_string();
+    }
+
+    let path = path.unwrap_or("/admin").trim();
+    let path = if path.is_empty() { "/admin" } else { path };
+    if !path.starts_with('/') || path.contains("://") || path.chars().any(char::is_whitespace) {
+        return Err("The console path must start with / and stay on this site.".into());
+    }
+    let path = path.trim_end_matches('/');
+    let path = if path.is_empty() { "/admin" } else { path };
+
+    Ok(format!("{}{}", origin, path))
+}
+
+/// Open the instance's admin console in its own top-level window.
+///
+/// The console is served by the instance, not by this bundle, so it must not
+/// share this app's privileges: `capabilities/default.json` lists only the
+/// `main` window and has no `remote` block, which is what keeps the instance's
+/// own code from reaching the file, git and deploy commands below. The window
+/// is reused when it already exists, so a deep link navigates the console
+/// instead of stacking a second copy of it.
+#[tauri::command]
+pub fn open_admin_window(
+    app: tauri::AppHandle,
+    base: String,
+    path: Option<String>,
+) -> Result<String, String> {
+    use tauri::Manager;
+    let target = admin_console_target(&base, path.as_deref())?;
+    let invalid = || "That is not a web address.".to_string();
+
+    if let Some(existing) = app.get_webview_window("admin") {
+        existing.navigate(target.parse().map_err(|_| invalid())?).map_err(|e| e.to_string())?;
+        let _ = existing.set_focus();
+        return Ok(target);
+    }
+
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "admin",
+        tauri::WebviewUrl::External(target.parse().map_err(|_| invalid())?),
+    )
+    .title("Osler Admin")
+    .inner_size(1440.0, 900.0)
+    .min_inner_size(960.0, 640.0)
+    .build()
+    .map_err(|e| format!("Could not open the admin window: {}", e))?;
+
+    Ok(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::instance_updater::{format_epoch, is_safe_backup_id};
+
+    // -- Admin console window -------------------------------------------------
+
+    #[test]
+    fn admin_console_target_defaults_to_the_admin_route() {
+        assert_eq!(
+            admin_console_target("https://mu61.pages.dev", None).unwrap(),
+            "https://mu61.pages.dev/admin"
+        );
+    }
+
+    #[test]
+    fn admin_console_target_trims_a_trailing_slash() {
+        assert_eq!(
+            admin_console_target("  https://mu61.pages.dev/  ", None).unwrap(),
+            "https://mu61.pages.dev/admin"
+        );
+    }
+
+    #[test]
+    fn admin_console_target_does_not_double_an_admin_link() {
+        // Pasting the console address itself is the obvious thing to do.
+        assert_eq!(
+            admin_console_target("https://mu61.pages.dev/admin", None).unwrap(),
+            "https://mu61.pages.dev/admin"
+        );
+        assert_eq!(
+            admin_console_target("https://mu61.pages.dev/admin/", None).unwrap(),
+            "https://mu61.pages.dev/admin"
+        );
+    }
+
+    #[test]
+    fn admin_console_target_keeps_a_deep_link_on_the_same_host() {
+        assert_eq!(
+            admin_console_target("https://mu61.pages.dev", Some("/admin/content")).unwrap(),
+            "https://mu61.pages.dev/admin/content"
+        );
+        // A local build serves the console from localhost.
+        assert_eq!(
+            admin_console_target("http://localhost:3000", Some("/admin/review")).unwrap(),
+            "http://localhost:3000/admin/review"
+        );
+    }
+
+    #[test]
+    fn admin_console_target_refuses_anything_but_a_web_address() {
+        for bad in ["", "   ", "mu61.pages.dev", "javascript:alert(1)", "file:///etc/passwd"] {
+            assert!(
+                admin_console_target(bad, None).is_err(),
+                "{:?} must be refused, not opened",
+                bad
+            );
+        }
+        assert!(admin_console_target("https://mu61.pages.dev", Some("admin")).is_err());
+        assert!(admin_console_target("https://mu61.pages.dev", Some("/admin?x=https://evil")).is_err());
+    }
+
+    /// The console window is remote content, so it must stay outside every
+    /// capability. Adding it to `windows`, or adding a `remote` block, would
+    /// hand the instance's own JavaScript this app's IPC commands - file
+    /// writes, git pushes and deploys - which is the whole point of keeping it
+    /// in a separate webview.
+    #[test]
+    fn the_remote_admin_window_stays_outside_every_capability() {
+        let raw = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/capabilities/default.json"
+        ))
+        .expect("capabilities/default.json must exist");
+        let cap: Value = serde_json::from_str(&raw).expect("capabilities/default.json must parse");
+        let windows: Vec<String> = serde_json::from_value(cap["windows"].clone())
+            .expect("capability must list its windows");
+        assert_eq!(
+            windows,
+            vec!["main".to_string()],
+            "only the main window may hold IPC; adding the admin window would give the instance's own code this app's commands"
+        );
+        assert!(
+            cap.get("remote").is_none(),
+            "a `remote` block would grant IPC to the instance's origin"
+        );
+    }
 
     fn scratch(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()

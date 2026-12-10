@@ -119,6 +119,7 @@ fn main() {
             config::generate_instance,
             // Shell / open
             commands::open_external,
+            commands::open_admin_window,
             // Misc
             commands::ping,
         ])
