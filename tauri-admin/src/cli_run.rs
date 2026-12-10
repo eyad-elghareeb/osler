@@ -1,0 +1,335 @@
+// cli_run.rs — what a parsed command line actually does.
+//
+// cli.rs decides what a command line says; this turns that into the same
+// dispatches the buttons start. Every dispatch goes through github.rs, so a
+// command and a button cannot drift apart: one change to how a workflow is
+// started changes both.
+//
+// Two things the app gets from Tauri and this does not: the app's config
+// folder (where the instance list lives) and the project root in state. The
+// folder comes in as an argument from main.rs, and the root is the instance
+// named on the command line, so the same project token is found.
+
+use crate::cli::{Command, Request};
+use crate::github;
+use crate::instances::{self, InstanceEntry};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+/// The app's identifier, which names its config folder. Tauri's generated
+/// context carries the same value; it is repeated here because the command line
+/// has no context to ask, and a test below fails if the two ever disagree.
+pub const APP_IDENTIFIER: &str = "com.osler.admin";
+
+/// What a command printed, and what it did as JSON for `--json`.
+pub struct Outcome {
+    pub text: String,
+    pub json: Value,
+}
+
+/// The app's config folder, worked out the same way Tauri works it out: the
+/// platform's config directory plus the app identifier. Returns None when the
+/// environment does not say where that is, which is not an error: the instance
+/// list is only one way to know an instance's repository.
+pub fn config_dir(identifier: &str) -> Option<PathBuf> {
+    let base = {
+        #[cfg(target_os = "windows")]
+        {
+            std::env::var_os("APPDATA").map(PathBuf::from)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .filter(|p| !p.as_os_str().is_empty())
+                .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        }
+    };
+    base.map(|dir| dir.join(identifier))
+}
+
+/// `owner/name` out of a git remote URL, so an instance that was cloned by hand
+/// can still be deployed from the command line. Returns None for anything that
+/// is not a GitHub repository.
+pub fn repo_from_remote_url(url: &str) -> Option<String> {
+    let url = url.trim();
+    let rest = if let Some(rest) = url.strip_prefix("https://github.com/") {
+        rest
+    } else if let Some(rest) = url.strip_prefix("http://github.com/") {
+        rest
+    } else if let Some(rest) = url.strip_prefix("git@github.com:") {
+        rest
+    } else if let Some(rest) = url.strip_prefix("ssh://git@github.com/") {
+        rest
+    } else {
+        return None;
+    };
+    let rest = rest.trim_end_matches('/');
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    if instances::valid_repo(rest) {
+        Some(rest.to_string())
+    } else {
+        None
+    }
+}
+
+/// The repository and branch a command acts on: the instance's own, unless the
+/// command line named a branch. A repository has to exist before anything is
+/// dispatched, and the error says where to set it.
+pub fn target(
+    entry: Option<&InstanceEntry>,
+    remote_url: Option<&str>,
+    requested_ref: Option<&str>,
+) -> Result<(String, String), String> {
+    let repo = entry
+        .map(|e| e.repo.trim().to_string())
+        .filter(|r| !r.is_empty())
+        .or_else(|| remote_url.and_then(repo_from_remote_url))
+        .ok_or_else(|| {
+            "This instance is not linked to a GitHub repository, so there is nothing to start. \
+             Open the app's Instances page and put the repository in its GitHub repository field."
+                .to_string()
+        })?;
+    if !instances::valid_repo(&repo) {
+        return Err(format!(
+            "{} is not a repository in owner/name form, so nothing was started.",
+            repo
+        ));
+    }
+    let branch = requested_ref
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            entry
+                .map(|e| e.branch.trim().to_string())
+                .filter(|b| !b.is_empty())
+        })
+        .unwrap_or_else(|| crate::core_sync::DEFAULT_BRANCH.to_string());
+    Ok((repo, branch))
+}
+
+fn workflow_file(name: &str) -> Result<&'static str, String> {
+    match name {
+        "deploy" => Ok(github::DEPLOY_WORKFLOW_FILE),
+        "migrate" => Ok(github::MIGRATE_WORKFLOW_FILE),
+        "update" => Ok(github::UPDATE_WORKFLOW_FILE),
+        other => Err(format!("{} is not a workflow this knows.", other)),
+    }
+}
+
+/// Run one parsed command line. Nothing here asks a question: a command either
+/// has everything it needs or is refused with the reason.
+pub fn run(request: Request, config_dir: Option<&Path>) -> Result<Outcome, String> {
+    let folder = PathBuf::from(&request.instance);
+    if !folder.is_dir() {
+        return Err(format!(
+            "{} is not a folder on this computer, so nothing was started.",
+            request.instance
+        ));
+    }
+    if !instances::is_instance_dir(&folder) {
+        return Err(format!(
+            "{} does not look like an Osler instance, so nothing was started.",
+            request.instance
+        ));
+    }
+
+    let registry = config_dir
+        .map(|dir| dir.join("instances.json"))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| instances::parse_registry(&text))
+        .unwrap_or_default();
+    let entry = instances::find_instance(&registry.instances, &request.instance);
+    let remote_url = git_remote_url(&folder);
+    let (repo, git_ref) = target(entry.as_ref(), remote_url.as_deref(), request.git_ref.as_deref())?;
+    let (owner, name) = match repo.split_once('/') {
+        Some((owner, name)) => (owner.to_string(), name.to_string()),
+        None => return Err(format!("{} is not a repository in owner/name form.", repo)),
+    };
+    let (token, _source) = github::require_token(Some(&folder))?;
+
+    let (workflow, inputs, note) = match &request.command {
+        Command::Deploy { live } => (
+            github::DEPLOY_WORKFLOW_FILE,
+            json!({
+                "target": "both",
+                "dry_run": if *live { "false" } else { "true" },
+                "note": "Started from the Osler command line",
+            }),
+            if *live {
+                format!("Publishing {} from {} {}.", repo, owner, git_ref)
+            } else {
+                format!("Started a dry run of the deploy for {} from {}. Nothing is published.", repo, git_ref)
+            },
+        ),
+        Command::Migrate {
+            action,
+            database,
+            bookmark,
+        } => (
+            github::MIGRATE_WORKFLOW_FILE,
+            github::migration_inputs(action, database, bookmark.as_deref().unwrap_or(""))?,
+            format!("Started {} on {} for {}.", action, database, repo),
+        ),
+        Command::Update { upstream, branch } => (
+            github::UPDATE_WORKFLOW_FILE,
+            github::update_inputs(upstream, branch)?,
+            format!("Started an update of {} from its upstream. It opens a pull request; nothing is merged.", repo),
+        ),
+        Command::Status { workflow } => {
+            let file = workflow_file(workflow)?;
+            let status = github::workflow_run_status(&token, &owner, &name, file, Some(&git_ref))?;
+            let text = describe_status(workflow, &repo, &git_ref, &status);
+            return Ok(Outcome { text, json: status });
+        }
+    };
+
+    let mut result = github::dispatch_workflow(&token, &owner, &name, &git_ref, workflow, inputs)?;
+    if let Some(object) = result.as_object_mut() {
+        object.insert("instance".to_string(), json!(request.instance));
+        object.insert("command".to_string(), json!(note));
+    }
+    Ok(Outcome { text: note, json: result })
+}
+
+/// The newest run as a sentence: what ran, on which commit, and how it ended.
+pub fn describe_status(workflow: &str, repo: &str, git_ref: &str, status: &Value) -> String {
+    if status.get("found").and_then(Value::as_bool) != Some(true) {
+        return format!("No {} run has started on {} {}.", workflow, repo, git_ref);
+    }
+    let run = status.get("run").cloned().unwrap_or_else(|| json!({}));
+    let conclusion = run
+        .get("conclusion")
+        .and_then(Value::as_str)
+        .unwrap_or("still running");
+    let number = run
+        .get("number")
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "?".to_string());
+    let sha = status
+        .get("headSha")
+        .and_then(Value::as_str)
+        .map(|s| s.chars().take(7).collect::<String>())
+        .unwrap_or_default();
+    format!(
+        "The newest {} run on {} {} is #{}, {} ({}).",
+        workflow,
+        repo,
+        git_ref,
+        number,
+        conclusion,
+        if sha.is_empty() { "no commit" } else { sha.as_str() }
+    )
+}
+
+/// The instance folder's own remote, when it has one. Best effort: a folder
+/// without a remote is normal for an instance created by the app.
+fn git_remote_url(folder: &Path) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(["config", "--get", "remote.origin.url"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if url.is_empty() {
+        None
+    } else {
+        Some(url)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{describe_status, repo_from_remote_url, target};
+    use crate::instances::InstanceEntry;
+    use serde_json::json;
+
+    fn entry(repo: &str, branch: &str) -> InstanceEntry {
+        InstanceEntry {
+            path: "/srv/osler".to_string(),
+            name: "osler".to_string(),
+            added_at: 0,
+            repo: repo.to_string(),
+            branch: branch.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_linked_instance_says_which_repository_and_branch() {
+        let linked = entry("eyad/osler-site", "dev");
+        assert_eq!(
+            target(Some(&linked), None, None).unwrap(),
+            ("eyad/osler-site".to_string(), "dev".to_string())
+        );
+        // A branch on the command line wins over the instance's own branch.
+        assert_eq!(
+            target(Some(&linked), None, Some("main")).unwrap(),
+            ("eyad/osler-site".to_string(), "main".to_string())
+        );
+    }
+
+    #[test]
+    fn an_unlinked_instance_falls_back_to_its_own_git_remote() {
+        assert_eq!(
+            target(None, Some("https://github.com/eyad/osler-site.git"), None).unwrap(),
+            ("eyad/osler-site".to_string(), "main".to_string())
+        );
+        assert_eq!(
+            target(Some(&entry("", "")), Some("git@github.com:eyad/osler-site.git"), None).unwrap(),
+            ("eyad/osler-site".to_string(), "main".to_string())
+        );
+    }
+
+    #[test]
+    fn an_instance_with_no_repository_anywhere_is_refused_with_where_to_set_it() {
+        let error = target(Some(&entry("", "")), None, None).unwrap_err();
+        assert!(error.contains("Instances page"), "{error}");
+    }
+
+    #[test]
+    fn only_a_github_remote_gives_a_repository() {
+        assert_eq!(
+            repo_from_remote_url("https://github.com/eyad/osler-site"),
+            Some("eyad/osler-site".to_string())
+        );
+        assert_eq!(
+            repo_from_remote_url("https://gitlab.com/eyad/osler-site.git"),
+            None
+        );
+        assert_eq!(repo_from_remote_url("https://github.com/only-owner"), None);
+        assert_eq!(repo_from_remote_url(""), None);
+    }
+
+    #[test]
+    fn the_config_folder_is_the_one_the_app_uses() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["identifier"], super::APP_IDENTIFIER);
+    }
+
+    #[test]
+    fn a_status_sentence_says_which_run_and_how_it_ended() {
+        let status = json!({
+            "found": true,
+            "run": {"conclusion": "success", "number": 42},
+            "headSha": "38cf31892cb88ee5cdd4f772b5562cecb8c88d88",
+        });
+        let text = describe_status("deploy", "eyad/osler-site", "main", &status);
+        assert!(text.contains("#42"), "{text}");
+        assert!(text.contains("success"), "{text}");
+        assert!(text.contains("38cf318"), "{text}");
+        assert_eq!(
+            describe_status("deploy", "eyad/osler-site", "main", &json!({"found": false})),
+            "No deploy run has started on eyad/osler-site main."
+        );
+    }
+}
