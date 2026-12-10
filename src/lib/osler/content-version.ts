@@ -85,7 +85,12 @@ export function currentContentVersion(): string | null {
 export async function refreshContentVersion(force = false): Promise<boolean> {
   if (inFlight) return inFlight;
   const sinceLast = Date.now() - lastCheckAt;
-  if (!force && sinceLast < MIN_CHECK_GAP_MS && currentVersion !== null) return false;
+  // Throttle every unforced check, including the ones before a version is
+  // known: a version document without a `version` string leaves
+  // `currentVersion` null, and gating on that turned every focus/visibility
+  // event into a request. The first check after start is forced, so a fresh
+  // session still looks immediately.
+  if (!force && lastCheckAt !== 0 && sinceLast < MIN_CHECK_GAP_MS) return false;
 
   inFlight = (async () => {
     lastCheckAt = Date.now();
