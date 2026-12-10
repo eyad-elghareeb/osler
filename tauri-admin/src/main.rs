@@ -7,7 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use osler_admin_lib::commands::{ProjectRoot, RunnerState};
-use osler_admin_lib::{cf_limits, commands, config, core_sync, deploy, github, instance_updater, prereq, setup};
+use osler_admin_lib::{cf_limits, commands, config, core_sync, d1, deploy, github, instance_updater, prereq, setup};
 use std::sync::Arc;
 
 fn main() {
