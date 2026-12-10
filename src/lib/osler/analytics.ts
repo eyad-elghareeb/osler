@@ -329,8 +329,11 @@ export function normalizePath(path: string): string {
   p = p.replace(/\/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "/:email");
   // JWT-like segment (eyJ...)
   p = p.replace(/\/eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+/g, "/:token");
-  // Long base64-like segment (40+ chars — could be an encoded token/credential)
-  p = p.replace(/\/[A-Za-z0-9+/]{40,}={0,2}/g, "/:token");
+  // Long base64-like segment (40+ chars, could be an encoded token or
+  // credential). `/` is deliberately NOT in the class: including it let the
+  // match start at an earlier separator, so a token also swallowed the route
+  // in front of it and every such path collapsed to "/:token".
+  p = p.replace(/\/[A-Za-z0-9+]{40,}={0,2}/g, "/:token");
   if (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1);
   return p || "/";
 }
