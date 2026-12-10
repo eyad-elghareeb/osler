@@ -282,6 +282,65 @@
     }
   }
 
+  // ── putting it back ─────────────────────────────────────────────────────
+  //
+  // Every change the app makes captures a D1 Time Travel point first. This is
+  // the one place that lists them across databases, newest first, so "undo the
+  // last thing" is one button and not a hunt through a folder.
+
+  // The backend records a short code, not a sentence, so the reason reads in
+  // the window's own language. An unknown code is shown as it came rather than
+  // hidden, and an old record with none says so.
+  function pointLabel(code) {
+    const known = { apply: "migrations.point.apply", restore: "migrations.point.restore", manual: "migrations.point.manual", workflow: "migrations.point.workflow" };
+    if (!code) return t("migrations.putBackUnlabelled");
+    return known[code] ? t(known[code]) : code;
+  }
+
+  async function loadUndoPoints() {
+    const box = document.getElementById("put-back-list");
+    if (!box) return;
+    box.textContent = t("migrations.putBackLoading");
+    let points = [];
+    try {
+      const res = await invoke("d1_undo_points", { limit: 5 });
+      points = (res && res.points) || [];
+    } catch (e) {
+      box.textContent = t("toast.error", { msg: String(e) });
+      return;
+    }
+    box.textContent = "";
+    if (!points.length) {
+      box.appendChild(el("p", { style: { margin: 0, color: "var(--text-muted)" } }, t("migrations.putBackNone")));
+      return;
+    }
+    for (const point of points) {
+      const row = el("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", padding: "0.5rem 0", borderTop: "1px solid var(--border)" } });
+      const words = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.15rem" } },
+        el("span", {}, t("migrations.putBackRow", { database: point.database, when: point.when })),
+        el("span", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } }, pointLabel(point.label)));
+      const btn = el("button", { class: "btn btn-sm" }, t("migrations.putBack"));
+      btn.addEventListener("click", async () => {
+        if (!window.confirm(t("migrations.putBackConfirm", { database: point.database, when: point.when }))) return;
+        btn.disabled = true;
+        try {
+          const res = await invoke("d1_restore_bookmark", { database: point.database, bookmark: point.bookmark });
+          toast(t("migrations.putBackDone", { database: point.database, when: point.when }), "success", 7000);
+          if (res && res.beforeBookmark) {
+            toast(t("migrations.restoreBookmarkBefore", { bookmark: res.beforeBookmark }), "info", 9000);
+          }
+        } catch (e) {
+          toast(t("toast.error", { msg: String(e) }), "error");
+        } finally {
+          btn.disabled = false;
+          await loadUndoPoints();
+        }
+      });
+      row.append(words, btn);
+      box.appendChild(row);
+    }
+  }
+
   function statusLine(target) {
     const s = stateFor(target.database);
     if (!s.checked) {
@@ -523,6 +582,14 @@
     header.appendChild(refresh);
     wrap.appendChild(header);
 
+    const putBack = el("section", { class: "card", style: { padding: "1.25rem", marginBottom: "1rem" } });
+    putBack.append(
+      el("h2", { style: { fontSize: "1rem", margin: "0 0 0.35rem" } }, t("migrations.putBackTitle")),
+      el("p", { style: { color: "var(--text-muted)", fontSize: "0.8125rem", margin: "0 0 0.75rem", lineHeight: 1.5 } }, t("migrations.putBackDesc")),
+      el("div", { id: "put-back-list", style: { fontSize: "0.8125rem" } }, t("migrations.putBackLoading"))
+    );
+    wrap.appendChild(putBack);
+
     wrap.appendChild(el("div", { id: "migrations-body" }));
     view.appendChild(wrap);
 
@@ -532,5 +599,6 @@
       toast(t("toast.error", { msg: String(e) }), "error");
     }
     render();
+    await loadUndoPoints();
   };
 })();

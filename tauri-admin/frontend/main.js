@@ -185,6 +185,14 @@
             { database: args && args.database, bookmark: "0000000a-00000000-0000-0000-000000000000", at: 1765310000 },
           ],
         };
+      case "d1_undo_points":
+        return {
+          points: [
+            { database: "osler-cloud", bookmark: "0000000b-00000000-0000-0000-000000000002", at: 1765320000, when: "Dec 10, 2026, 9:20 PM", label: "apply" },
+            { database: "osler-exams", bookmark: "0000000a-00000000-0000-0000-000000000001", at: 1765310000, when: "Dec 10, 2026, 6:03 PM", label: "restore" },
+            { database: "osler-cloud", bookmark: "0000000c-00000000-0000-0000-000000000003", at: 1765300000, when: "Dec 9, 2026, 11:41 PM", label: "" },
+          ],
+        };
       case "gh_migration_run_status":
         return {
           found: true,
