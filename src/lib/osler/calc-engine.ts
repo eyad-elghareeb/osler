@@ -56,7 +56,12 @@ function tokenize(src: string): Tok[] {
       if (needsImplicitMul()) toks.push({ t: "op", v: "*" });
       let j = i;
       while (j < s.length && /[0-9.]/.test(s[j])) j++;
-      toks.push({ t: "num", v: s.slice(i, j) });
+      // The literal is handed to parseFloat, which stops at a second dot and
+      // returns a prefix, so `5..5` used to evaluate to 5. Reject anything
+      // that is not a plain decimal instead of silently truncating it.
+      const lit = s.slice(i, j);
+      if (!/^(?:\d+\.?\d*|\.\d+)$/.test(lit)) throw new Error("bad number");
+      toks.push({ t: "num", v: lit });
       i = j;
     } else if (c === "π" || c === "e") {
       if (needsImplicitMul()) toks.push({ t: "op", v: "*" });
