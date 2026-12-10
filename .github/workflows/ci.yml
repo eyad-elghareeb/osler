@@ -113,3 +113,9 @@ jobs:
       # key-for-key identical or one language silently loses a label.
       - name: i18n parity
         run: node tauri-admin/scripts/check-i18n-parity.mjs
+
+      # The Deploy view must lead with the path that needs no credential on this
+      # computer, with the local commands behind one closed disclosure. Moving
+      # one appendChild undoes that, so the order is checked.
+      - name: Deploy view order
+        run: node --test tauri-admin/scripts/check-deploy-order.test.mjs
