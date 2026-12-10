@@ -20,7 +20,7 @@
  * question type, the autosave round-trip, the display -> original answer
  * mapping, and the ticket-authed asset URL rewriting exam images need.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 // `examAssetUrl` resolves the worker base through the build-time env var; set
@@ -28,10 +28,8 @@ import { createRequire } from "node:module";
 process.env.NEXT_PUBLIC_CLOUD_API_URL = "https://api.osler.test/";
 
 const OUT = "out/.exam-session.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/exams.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const {

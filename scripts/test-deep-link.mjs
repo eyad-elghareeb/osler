@@ -15,14 +15,12 @@
  * rule for share URLs (static export serves `/library/`, not `/library`, and a
  * slashless link 404s on some hosts) and the library leaf-vs-folder split.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.deep-link.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/deep-link.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const {

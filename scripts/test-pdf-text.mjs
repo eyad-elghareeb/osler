@@ -9,14 +9,12 @@
  * `computeLayout` decides the page grid every generator draws on. A regression
  * here is a wrong-looking PDF, not a crash, so the rules are pinned here.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT_DIR = "out/.pdf-text";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/pdf/text.ts", "src/lib/osler/pdf/layout.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outdir=${OUT_DIR}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const require_ = createRequire(import.meta.url);
