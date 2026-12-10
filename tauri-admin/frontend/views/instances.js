@@ -1,0 +1,163 @@
+// views/instances.js — every Osler instance this computer has, in one place.
+//
+// The app used to remember one project folder at a time. This view is the list
+// that survives a restart: add a folder that already holds an instance, open
+// one, forget one. Creating a new one still goes through the instance view, and
+// the folder it defaults to is shown here so changing it is one glance away.
+
+(function () {
+  "use strict";
+
+  const { invoke, toast, navigate, helpers } = window.OslerAdmin;
+  const { el, svgIcon, t } = helpers;
+
+  window.OslerAdminViews = window.OslerAdminViews || {};
+  window.OslerAdminViews.instances = async function (view) {
+    let rows = [];
+    let defaultRoot = "";
+    let busy = false;
+
+    const wrap = el("div", { class: "view osler-fade-in" });
+
+    const header = el("div", { class: "view-header" },
+      el("div", {},
+        el("h1", { class: "view-title" }, svgIcon("M3 7h18M3 12h18M3 17h10", 20), " " + t("instances.title")),
+        el("p", { class: "view-subtitle" }, t("instances.subtitle"))));
+    wrap.appendChild(header);
+
+    const actions = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1rem" } });
+
+    const addBtn = el("button", { class: "btn btn-sm btn-primary" }, t("instances.addFolder"));
+    addBtn.addEventListener("click", () => addFolder());
+    actions.appendChild(addBtn);
+
+    const newBtn = el("button", { class: "btn btn-sm" }, t("instances.newInstance"));
+    newBtn.addEventListener("click", () => navigate("instance"));
+    actions.appendChild(newBtn);
+
+    const refreshBtn = el("button", { class: "btn btn-sm btn-ghost" }, t("common.refresh"));
+    refreshBtn.addEventListener("click", () => load());
+    actions.appendChild(refreshBtn);
+
+    wrap.appendChild(actions);
+
+    const defaultLine = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "1rem" } });
+    wrap.appendChild(defaultLine);
+
+    const body = el("div", {});
+    wrap.appendChild(body);
+    view.appendChild(wrap);
+
+    async function addFolder() {
+      try {
+        const folder = await invoke("plugin:dialog|open", {
+          options: { directory: true, title: t("instances.addFolder"), multiple: false },
+        });
+        if (typeof folder !== "string" || !folder) return;
+        await invoke("instances_add", { path: folder });
+        toast(t("instances.added", { name: folder }), "success");
+        await load();
+      } catch (e) {
+        toast(t("toast.error", { msg: String(e) }), "error");
+      }
+    }
+
+    async function openInstance(row) {
+      try {
+        await invoke("set_project_root", { root: row.path });
+        await window.OslerAdmin.refreshProjectState();
+        toast(t("instances.opened", { name: row.name }), "success");
+        navigate("dashboard");
+      } catch (e) {
+        toast(t("toast.error", { msg: String(e) }), "error");
+      }
+    }
+
+    async function forget(row) {
+      const ok = window.confirm(t("instances.removeConfirm", { name: row.name, path: row.path }));
+      if (!ok) return;
+      try {
+        await invoke("instances_remove", { path: row.path });
+        toast(t("instances.removed", { name: row.name }), "success");
+        await load();
+      } catch (e) {
+        toast(t("toast.error", { msg: String(e) }), "error");
+      }
+    }
+
+    function stateChip(row) {
+      const ok = row.exists && row.isInstance;
+      return el("span", {
+        style: {
+          fontSize: "0.6875rem",
+          fontWeight: "600",
+          padding: "0.125rem 0.5rem",
+          borderRadius: "999px",
+          color: ok ? "var(--success)" : "var(--danger)",
+          background: ok ? "rgba(34, 197, 94, 0.12)" : "rgba(239, 68, 68, 0.12)",
+        },
+      }, ok ? t("instances.ready") : t("instances.broken"));
+    }
+
+    function rowCard(row) {
+      const card = el("div", { class: "card", style: { padding: "1rem 1.25rem", marginBottom: "0.75rem" } });
+      const top = el("div", { style: { display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" } });
+      top.appendChild(el("div", { style: { fontWeight: "600", fontSize: "0.9375rem" } }, row.name));
+      top.appendChild(stateChip(row));
+      if (row.coreVersion) {
+        top.appendChild(el("code", { style: { fontSize: "0.6875rem", color: "var(--text-muted)" } },
+          String(row.coreVersion).slice(0, 7)));
+      }
+      card.appendChild(top);
+      card.appendChild(el("div", {
+        style: { fontSize: "0.75rem", color: "var(--text-muted)", fontFamily: "var(--font-mono)", marginTop: "0.25rem", wordBreak: "break-all" },
+      }, row.path));
+
+      const btns = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.75rem" } });
+      const openBtn = el("button", { class: "btn btn-sm", disabled: !row.isInstance ? true : false }, t("instances.open"));
+      openBtn.addEventListener("click", () => openInstance(row));
+      btns.appendChild(openBtn);
+      const removeBtn = el("button", { class: "btn btn-sm btn-ghost" }, t("instances.remove"));
+      removeBtn.addEventListener("click", () => forget(row));
+      btns.appendChild(removeBtn);
+      card.appendChild(btns);
+      return card;
+    }
+
+    function render() {
+      body.innerHTML = "";
+      if (!rows.length) {
+        const card = el("div", { class: "card", style: { padding: "1.25rem" } });
+        card.appendChild(el("div", { style: { fontWeight: "600", marginBottom: "0.25rem" } }, t("instances.emptyTitle")));
+        card.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("instances.emptyBody")));
+        body.appendChild(card);
+        return;
+      }
+      for (const row of rows) body.appendChild(rowCard(row));
+    }
+
+    async function load() {
+      if (busy) return;
+      busy = true;
+      body.innerHTML = "";
+      body.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("common.loading")));
+      try {
+        const res = await invoke("instances_list");
+        rows = (res && res.instances) || [];
+        if (!defaultRoot) {
+          const root = await invoke("instances_default_root").catch(() => null);
+          if (root && root.path) defaultRoot = root.path;
+        }
+        defaultLine.textContent = defaultRoot ? t("instances.defaultRoot", { path: defaultRoot }) : "";
+      } catch (e) {
+        rows = [];
+        toast(t("toast.error", { msg: String(e) }), "error");
+      } finally {
+        busy = false;
+        render();
+      }
+    }
+
+    await load();
+  };
+})();
