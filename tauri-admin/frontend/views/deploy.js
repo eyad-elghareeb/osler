@@ -442,6 +442,23 @@
   // Read the target out of the project so the person sees the real repository,
   // branch and address instead of typing them. Anything already entered wins.
   async function detectActionsTarget() {
+    // The instance's linked repository comes first: it is the one the app was
+    // told to run from, and it is what the migrations view dispatches to.
+    if (!actionsTarget.repo) {
+      try {
+        const state = await invoke("project_state");
+        if (state && state.root) {
+          const linked = await invoke("instances_repo", { path: state.root });
+          if (linked && linked.repo) {
+            actionsTarget.repo = linked.repo;
+            if (!actionsTarget.ref) actionsTarget.ref = linked.branch || "main";
+            saveActionsTarget();
+          }
+        }
+      } catch (e) {
+        /* no instance linked yet */
+      }
+    }
     if (!actionsTarget.repo || !actionsTarget.ref) {
       try {
         const info = await invoke("git_remote");
@@ -862,6 +879,15 @@
     }
     body.appendChild(secretRow());
     for (const item of SETUP_ITEMS) body.appendChild(setupRow(item));
+
+    // What the two tokens have to be allowed to do. Without this, the first
+    // failure is a 403 from GitHub or Cloudflare that says nothing useful.
+    const scopes = el("div", { style: { marginTop: "0.75rem", fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: "1.6" } });
+    scopes.appendChild(el("div", { style: { fontWeight: "600", marginBottom: "0.25rem" } }, t("deploy.setup.scopesTitle")));
+    scopes.appendChild(el("div", {}, t("deploy.setup.scopesGithub")));
+    scopes.appendChild(el("div", {}, t("deploy.setup.scopesCloudflare")));
+    scopes.appendChild(el("div", {}, t("deploy.setup.scopesNever")));
+    body.appendChild(scopes);
 
     const notes = setupState.notes || [];
     for (const note of notes) {

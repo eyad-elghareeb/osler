@@ -108,6 +108,11 @@ pub fn same_path(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
+/// The entry for one path, if the list has it.
+pub fn find_instance(list: &[InstanceEntry], path: &str) -> Option<InstanceEntry> {
+    list.iter().find(|e| same_path(&e.path, path)).cloned()
+}
+
 /// Add an instance unless that path is already in the list.
 pub fn add_instance(list: &mut Vec<InstanceEntry>, entry: InstanceEntry) -> bool {
     if list.iter().any(|e| same_path(&e.path, &entry.path)) {
@@ -263,6 +268,18 @@ pub async fn instances_set_repo(
         "repo": saved.repo,
         "branch": saved.branch,
     }))
+}
+
+/// Where the instance at this path lives on GitHub, or empty when it is not
+/// linked. The Deploy view asks for this so its repository field starts from
+/// the instance instead of from whatever was typed last.
+#[tauri::command]
+pub async fn instances_repo(app: AppHandle, path: String) -> Result<Value, String> {
+    let registry = read_registry(&app);
+    match find_instance(&registry.instances, &path) {
+        Some(entry) => Ok(json!({ "repo": entry.repo, "branch": entry.branch })),
+        None => Ok(json!({ "repo": "", "branch": "" })),
+    }
 }
 
 /// Forget an instance. The folder and its files are never touched.
@@ -549,6 +566,22 @@ mod instance_tests {
         assert!(!set_instance_repo(&mut list, "/srv/one", "https://github.com/eyad/osler-site", "main"));
         assert_eq!(list[0].repo, "");
         assert!(valid_repo("eyad/osler-site"));
+    }
+
+    #[test]
+    fn the_lookup_finds_an_instance_by_any_spelling_of_its_path() {
+        let list = vec![InstanceEntry {
+            path: "C:\\Osler\\One".into(),
+            name: "one".into(),
+            added_at: 1,
+            repo: "eyad/osler-site".into(),
+            branch: "main".into(),
+        }];
+        assert_eq!(
+            find_instance(&list, "c:/osler/one/").map(|e| e.repo),
+            Some("eyad/osler-site".to_string())
+        );
+        assert!(find_instance(&list, "/srv/other").is_none());
     }
 
     #[test]

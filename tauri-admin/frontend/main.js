@@ -132,6 +132,22 @@
           : { instances: [] };
       case "instances_default_root":
         return { path: "/tmp/osler-instances" };
+      case "instances_repo":
+        return { repo: "eyad/osler-site", branch: "main" };
+      case "gh_deploy_setup_state":
+        return {
+          environment: "production",
+          environmentExists: true,
+          repoVariables: ["SITE_URL"],
+          envVariables: ["CF_ACCOUNT_ID"],
+          envSecrets: [],
+          wanted: {
+            repoVariables: ["SITE_URL", "ALLOW_PRODUCTION_DEPLOY"],
+            envVariables: ["CF_ACCOUNT_ID", "CF_PAGES_PROJECT"],
+            envSecrets: ["CLOUDFLARE_API_TOKEN"],
+          },
+          notes: [],
+        };
       case "instances_set_repo":
         return { saved: true, path: args && args.path, repo: args && args.repo, branch: args && args.branch };
       case "d1_targets":
