@@ -439,6 +439,266 @@
   /* ─── View entry point ───────────────────────────────────────────── */
 
   window.OslerAdminViews = window.OslerAdminViews || {};
+  /* ─── Deploy via GitHub Actions — the guarded path ────────────────── */
+  //
+  // The app asks GitHub to run .github/workflows/deploy.yml on a named branch,
+  // then reads the run back. Nothing executes on this computer, and the
+  // Cloudflare credential lives in the workflow's environment secret, never in
+  // this app. The repository, branch and instance are shown on screen before
+  // either button can be pressed, because a deploy goes to a live address.
+
+  const ACTIONS_STORAGE = {
+    repo: "osler-actions-repo",
+    ref: "osler-actions-ref",
+    instance: "osler-actions-instance",
+  };
+  const actionsTarget = { repo: "", ref: "", instance: "" };
+  let actionsRun = null;
+  let actionsTimer = null;
+
+  function loadActionsTarget() {
+    try {
+      actionsTarget.repo = localStorage.getItem(ACTIONS_STORAGE.repo) || "";
+      actionsTarget.ref = localStorage.getItem(ACTIONS_STORAGE.ref) || "";
+      actionsTarget.instance = localStorage.getItem(ACTIONS_STORAGE.instance) || "";
+    } catch (e) {
+      /* storage unavailable: the fields still work, they just will not stick */
+    }
+  }
+
+  function saveActionsTarget() {
+    try {
+      localStorage.setItem(ACTIONS_STORAGE.repo, actionsTarget.repo);
+      localStorage.setItem(ACTIONS_STORAGE.ref, actionsTarget.ref);
+      localStorage.setItem(ACTIONS_STORAGE.instance, actionsTarget.instance);
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  // Read the target out of the project so the person sees the real repository,
+  // branch and address instead of typing them. Anything already entered wins.
+  async function detectActionsTarget() {
+    if (!actionsTarget.repo || !actionsTarget.ref) {
+      try {
+        const info = await invoke("git_remote");
+        const remote = (info && info.remote) || "";
+        const m = remote.match(/github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?$/);
+        if (!actionsTarget.repo && m) actionsTarget.repo = m[1] + "/" + m[2];
+        if (!actionsTarget.ref && info && info.branch) actionsTarget.ref = info.branch;
+      } catch (e) {
+        /* no project picked yet */
+      }
+    }
+    if (!actionsTarget.instance) {
+      try {
+        const cfg = await invoke("read_config");
+        const url = cfg && cfg.site && cfg.site.url;
+        if (typeof url === "string" && url.trim()) actionsTarget.instance = url.trim();
+      } catch (e) {
+        /* config not written yet */
+      }
+    }
+  }
+
+  function actionsField(labelKey, valueKey, hintKey) {
+    const input = el("input", {
+      class: "input",
+      type: "text",
+      value: actionsTarget[valueKey],
+      spellcheck: "false",
+    });
+    input.addEventListener("input", () => {
+      actionsTarget[valueKey] = input.value.trim();
+      saveActionsTarget();
+    });
+    const field = el(
+      "div",
+      { style: { display: "flex", flexDirection: "column", gap: "0.25rem", flex: "1 1 11rem", minWidth: "11rem" } },
+      el("div", { class: "label" }, t(labelKey)),
+      input
+    );
+    if (hintKey) {
+      field.appendChild(el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", lineHeight: "1.5" } }, t(hintKey)));
+    }
+    return field;
+  }
+
+  function actionsTargetRow() {
+    const row = el("div", { style: { display: "flex", gap: "0.75rem", flexWrap: "wrap", marginBottom: "1rem" } });
+    row.appendChild(actionsField("deploy.actions.repo", "repo", null));
+    row.appendChild(actionsField("deploy.actions.ref", "ref", null));
+    row.appendChild(actionsField("deploy.actions.instance", "instance", "deploy.actions.instanceHint"));
+    return row;
+  }
+
+  function parseActionsRepo() {
+    const m = (actionsTarget.repo || "").trim().match(/^([^/\s]+)\/([^/\s]+)$/);
+    return m ? { owner: m[1], repo: m[2] } : null;
+  }
+
+  function actionsStatusLine(run) {
+    if (!run) {
+      return el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("deploy.actions.noRun"));
+    }
+    const finished = run.status === "completed";
+    const color = run.conclusion === "success"
+      ? "var(--success)"
+      : finished
+        ? "var(--danger)"
+        : "var(--info)";
+    const line = el("div", { style: { display: "flex", gap: "0.625rem", alignItems: "center", flexWrap: "wrap", fontSize: "0.8125rem" } });
+    line.appendChild(el("span", { style: { fontWeight: "600", color } },
+      (run.status || "") + (run.conclusion ? " · " + run.conclusion : "")));
+    if (run.number) line.appendChild(el("span", { style: { color: "var(--text-muted)" } }, "#" + run.number));
+    if (run.branch) line.appendChild(el("span", { style: { color: "var(--text-muted)" } }, run.branch));
+    if (run.htmlUrl) {
+      line.appendChild(el("a", { href: run.htmlUrl, target: "_blank", rel: "noopener", style: { color: "var(--accent)" } },
+        t("deploy.actions.openRun")));
+    }
+    return line;
+  }
+
+  function actionsJobsBlock(data) {
+    const box = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.5rem", marginTop: "0.75rem" } });
+    const jobs = (data && data.jobs) || [];
+    if (!jobs.length) return box;
+    box.appendChild(el("div", { class: "label" }, t("deploy.actions.jobs")));
+    for (const job of jobs) {
+      const card = el("div", { style: { border: "1px solid var(--border)", borderRadius: "6px", padding: "0.5rem 0.625rem" } });
+      const head = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "0.8125rem" } });
+      head.appendChild(el("span", { style: { fontWeight: "600" } }, job.name || ""));
+      head.appendChild(el("span", { style: { color: "var(--text-muted)" } },
+        (job.status || "") + (job.conclusion ? " · " + job.conclusion : "")));
+      card.appendChild(head);
+      const steps = (job.steps || []).filter((step) => step.status !== "queued");
+      if (steps.length) {
+        const list = el("div", { style: { marginTop: "0.375rem", display: "flex", flexDirection: "column", gap: "0.125rem" } });
+        for (const step of steps) {
+          const mark = step.conclusion === "success" ? "✓" : step.conclusion ? "✕" : "·";
+          const color = step.conclusion === "success"
+            ? "var(--success)"
+            : step.conclusion
+              ? "var(--danger)"
+              : "var(--text-muted)";
+          list.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } },
+            el("span", { style: { color, marginRight: "0.375rem" } }, mark),
+            step.name || ""));
+        }
+        card.appendChild(list);
+      }
+      box.appendChild(card);
+    }
+    return box;
+  }
+
+  function renderActionsStatus() {
+    const box = document.getElementById("actions-status");
+    if (!box) return;
+    box.innerHTML = "";
+    box.appendChild(actionsStatusLine(actionsRun && actionsRun.run));
+    box.appendChild(actionsJobsBlock(actionsRun));
+  }
+
+  function stopActionsPolling() {
+    if (actionsTimer) {
+      clearTimeout(actionsTimer);
+      actionsTimer = null;
+    }
+  }
+
+  function startActionsPolling() {
+    if (actionsTimer) return;
+    actionsTimer = setTimeout(async () => {
+      actionsTimer = null;
+      await refreshActionsStatus(true);
+    }, 5000);
+  }
+
+  async function refreshActionsStatus(silent) {
+    const target = parseActionsRepo();
+    if (!target || !actionsTarget.ref) {
+      if (!silent) toast(t("deploy.actions.needsTarget"), "error");
+      return;
+    }
+    try {
+      const data = await invoke("gh_deploy_run_status", {
+        owner: target.owner,
+        repo: target.repo,
+        gitRef: actionsTarget.ref,
+      });
+      actionsRun = data && data.found ? data : null;
+      renderActionsStatus();
+      const status = actionsRun && actionsRun.run ? actionsRun.run.status : "";
+      if (status && status !== "completed") startActionsPolling();
+      else stopActionsPolling();
+    } catch (e) {
+      if (!silent) toast(t("toast.error", { msg: String(e) }), "error");
+      stopActionsPolling();
+    }
+  }
+
+  async function dispatchActionsDeploy(dryRun) {
+    const target = parseActionsRepo();
+    if (!target || !actionsTarget.ref) {
+      toast(t("deploy.actions.needsTarget"), "error");
+      return;
+    }
+    if (!dryRun) {
+      const ok = window.confirm(t("deploy.actions.confirmReal", {
+        repo: actionsTarget.repo,
+        ref: actionsTarget.ref,
+        instance: actionsTarget.instance || "-",
+      }));
+      if (!ok) return;
+    }
+    try {
+      await invoke("gh_dispatch_deploy", {
+        owner: target.owner,
+        repo: target.repo,
+        gitRef: actionsTarget.ref,
+        dryRun: dryRun,
+      });
+      toast(t("deploy.actions.dispatched"), "success");
+      actionsRun = null;
+      renderActionsStatus();
+      setTimeout(() => refreshActionsStatus(true), 4000);
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error");
+    }
+  }
+
+  function actionsCard() {
+    const card = el("div", {
+      class: "card",
+      style: { padding: "1.25rem", marginBottom: "1.5rem", borderColor: "color-mix(in oklch, var(--accent) 40%, transparent)" },
+    });
+    card.appendChild(el("div", { class: "label", style: { marginBottom: "0.4rem" } }, t("deploy.actions.title")));
+    card.appendChild(el("p", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "1rem" } },
+      t("deploy.actions.subtitle")));
+    card.appendChild(actionsTargetRow());
+
+    const row = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap" } });
+    const dryBtn = el("button", { class: "btn btn-sm btn-primary" },
+      svgIcon("M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8", 14),
+      t("deploy.actions.dryRun"));
+    dryBtn.addEventListener("click", () => dispatchActionsDeploy(true));
+    row.appendChild(dryBtn);
+
+    const realBtn = el("button", { class: "btn btn-sm", style: { background: "var(--danger)", color: "#fff", border: "none" } },
+      svgIcon("M5 12l5 5L20 7", 14), t("deploy.actions.deployReal"));
+    realBtn.addEventListener("click", () => dispatchActionsDeploy(false));
+    row.appendChild(realBtn);
+
+    const checkBtn = el("button", { class: "btn btn-sm" }, t("deploy.actions.refresh"));
+    checkBtn.addEventListener("click", () => refreshActionsStatus(false));
+    row.appendChild(checkBtn);
+    card.appendChild(row);
+
+    card.appendChild(el("div", { id: "actions-status", style: { marginTop: "1rem" } }));
+    return card;
+  }
+
   window.OslerAdminViews.deploy = async function (view) {
     if (!requireProject()) {
       window.OslerAdmin.navigate("dashboard");
@@ -470,10 +730,19 @@
     wrap.appendChild(panel);
     updateDeployPanel();
 
+    // GitHub Actions deploy — the guarded path. Repository, branch and
+    // instance are resolved and shown before either button can be pressed.
+    stopActionsPolling();
+    loadActionsTarget();
+    await detectActionsTarget();
+    wrap.appendChild(actionsCard());
+    renderActionsStatus();
+    refreshActionsStatus(true);
+
     // Cloudflare CLI 1-Click Deploy Actions Card
     const cliCard = el("div", { class: "card", style: { padding: "1.25rem", marginBottom: "1.5rem", background: "var(--surface-2)" } });
-    cliCard.appendChild(el("div", { class: "label", style: { marginBottom: "0.4rem" } }, "⚡ Cloudflare CLI Direct Deployments"));
-    cliCard.appendChild(el("p", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "1rem" } }, "Directly trigger npm deployment scripts against your configured Cloudflare Pages and Workers."));
+    cliCard.appendChild(el("div", { class: "label", style: { marginBottom: "0.4rem" } }, t("deploy.actions.localCli")));
+    cliCard.appendChild(el("p", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "1rem" } }, t("deploy.actions.localCliNote")));
 
     const cliActions = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap" } });
     const pagesBtn = el("button", { class: "btn btn-sm btn-primary" }, svgIcon("M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5", 14), "Deploy Pages (npm run deploy:pages)");

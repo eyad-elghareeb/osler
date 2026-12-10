@@ -68,6 +68,8 @@ fn main() {
             github::gh_list_prs,
             github::gh_merge_pr,
             github::gh_close_pr,
+            github::gh_dispatch_deploy,
+            github::gh_deploy_run_status,
             // Deploy (Vercel / GitHub Pages / Cloudflare Pages / Netlify)
             deploy::get_deploy_config,
             deploy::set_deploy_config,
