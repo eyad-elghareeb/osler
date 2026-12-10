@@ -152,12 +152,19 @@ pub fn default_root(home: &Path) -> PathBuf {
     home.join("Osler Instances")
 }
 
+/// The registry file inside an app config folder. The app asks Tauri for that
+/// folder and the command line works it out from the same identifier, so both
+/// go through here and cannot end up reading two different lists.
+pub fn registry_file_in(config_dir: &Path) -> PathBuf {
+    config_dir.join("instances.json")
+}
+
 fn registry_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_config_dir()
         .map_err(|e| format!("Could not find the app's config folder: {}", e))?;
-    Ok(dir.join("instances.json"))
+    Ok(registry_file_in(&dir))
 }
 
 fn read_registry(app: &AppHandle) -> Registry {

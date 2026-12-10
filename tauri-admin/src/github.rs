@@ -434,7 +434,7 @@ fn response_to_json(resp: ureq::Response) -> Result<Value, String> {
     resp.into_json::<Value>().map_err(|e| format!("Failed to parse GitHub response: {}", e))
 }
 
-fn require_token(project_root: Option<&Path>) -> Result<(String, String), String> {
+pub(crate) fn require_token(project_root: Option<&Path>) -> Result<(String, String), String> {
     let (stored, source) = read_stored_token(project_root).ok_or_else(|| {
         "Not signed in to GitHub. Open the GitHub view and click Sign in.".to_string()
     })?;
@@ -1116,9 +1116,9 @@ pub fn gh_close_pr(
 /// `.github/workflows/`, runs only on manual dispatch, defaults to a dry run
 /// and gates the real deploy behind an environment that only accepts the
 /// default branch.
-const DEPLOY_WORKFLOW_FILE: &str = "deploy.yml";
-const MIGRATE_WORKFLOW_FILE: &str = "migrate.yml";
-const UPDATE_WORKFLOW_FILE: &str = "update.yml";
+pub(crate) const DEPLOY_WORKFLOW_FILE: &str = "deploy.yml";
+pub(crate) const MIGRATE_WORKFLOW_FILE: &str = "migrate.yml";
+pub(crate) const UPDATE_WORKFLOW_FILE: &str = "update.yml";
 
 /// ureq folds the HTTP status into its error text ("…: status code 404").
 /// Pulling it back out lets the app say something a person can act on instead
@@ -1678,7 +1678,7 @@ pub fn parse_bookmark_status(statuses: &Value) -> Option<String> {
 /// Ask GitHub to run one workflow file with these inputs. Every dispatch in the
 /// app goes through here, so a missing repository or branch is refused the same
 /// way everywhere and the failure message is the same shape.
-fn dispatch_workflow(
+pub(crate) fn dispatch_workflow(
     token: &str,
     owner: &str,
     repo: &str,
@@ -1708,7 +1708,7 @@ fn dispatch_workflow(
 
 /// The newest run of one workflow on a branch, its jobs, and the bookmark a
 /// run published on its commit (if it published one).
-fn workflow_run_status(
+pub(crate) fn workflow_run_status(
     token: &str,
     owner: &str,
     repo: &str,

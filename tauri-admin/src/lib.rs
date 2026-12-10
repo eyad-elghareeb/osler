@@ -5,6 +5,7 @@
 
 pub mod cf_limits;
 pub mod cli;
+pub mod cli_run;
 pub mod commands;
 pub mod config;
 pub mod core_sync;

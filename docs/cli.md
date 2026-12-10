@@ -1,0 +1,62 @@
+# The command line
+
+The app is the normal way to run things. This is the second way, for a script or
+a person who is already in a terminal: the same actions, the same GitHub
+workflows, the same guards. A command and a button reach the same code, so they
+cannot behave differently.
+
+Everything here acts on an instance folder that the app already knows. Run
+`osler-admin --help` for the short version.
+
+## Commands
+
+```
+osler-admin deploy --instance <folder> [--live]
+osler-admin migrate --instance <folder> --action apply|rollback|restore --database <name> [--bookmark <id>]
+osler-admin update --instance <folder> [--upstream owner/name] [--branch <branch>]
+osler-admin status --instance <folder> --workflow deploy|migrate|update
+```
+
+- `deploy` starts the deploy workflow. Without `--live` it is a dry run, which
+  is what the deploy workflow does unless it is told to publish. Publishing
+  needs the `--live` word.
+- `migrate` starts the migrate workflow. `restore` needs `--bookmark`, the
+  bookmark a previous run published; without one the command is refused here
+  rather than starting a restore that has nowhere to go.
+- `update` starts the update workflow, which merges the upstream into a pull
+  request. It never merges by itself.
+- `status` reads the newest run of one workflow and changes nothing.
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `--instance <folder>` | The instance to act on. Required. |
+| `--ref <branch>` | The branch to run from. Default: the instance's own branch, which is what the app uses. |
+| `--json` | Print the result as JSON instead of a sentence. |
+| `--help` | The usage text. |
+
+## Where the repository comes from
+
+The instance's repository, in order:
+
+1. The instance list the app writes when a repository is linked on the Instances
+   page.
+2. The folder's own `git remote origin`, when that is a GitHub URL. An instance
+   cloned by hand needs no linking.
+
+If neither has one, the command stops and says so. It never guesses a
+repository.
+
+## Signing in
+
+The command line uses the same stored GitHub token as the app, project token
+first, then the global one. If neither is there it stops and says to sign in
+from the app's GitHub view. It never asks for a token in the terminal, so a
+token cannot end up in a shell history.
+
+## Exit codes
+
+`0` when the command did what it said, `1` when GitHub or the repository refused
+it, `2` when the command line itself was wrong. A refusal always names the
+argument that was wrong.

@@ -13,8 +13,9 @@
 /// What a run should do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// Publish the site: the deploy workflow.
-    Deploy,
+    /// Publish the site: the deploy workflow. `live` false is a dry run, which
+    /// is what a deploy does unless it is asked to publish.
+    Deploy { live: bool },
     /// Run a database action: the migrate workflow.
     Migrate {
         action: String,
@@ -32,8 +33,9 @@ pub enum Command {
 pub struct Request {
     /// Folder of the instance to act on.
     pub instance: String,
-    /// Branch the workflow runs from.
-    pub git_ref: String,
+    /// Branch the workflow runs from, when the command line named one. Empty
+    /// means the instance's own branch, which is the branch the app uses.
+    pub git_ref: Option<String>,
     /// Print JSON instead of a sentence.
     pub json: bool,
     /// What to do.
@@ -61,7 +63,9 @@ Commands:
 
 Options:
   --instance <folder>  The instance to act on. Required.
-  --ref <branch>       The branch to run from. Default: main.
+  --ref <branch>       The branch to run from. Default: the instance's branch.
+  --live               deploy only: publish for real. Without it a deploy is a
+                       dry run, which is what the deploy workflow does by default.
   --json               Print JSON instead of a sentence.
   --help               This text.";
 
@@ -124,14 +128,15 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
     }
     let git_ref = flag_value(args, "--ref")?
         .map(|r| r.trim().to_string())
-        .filter(|r| !r.is_empty())
-        .unwrap_or_else(|| "main".to_string());
+        .filter(|r| !r.is_empty());
     let json = args.iter().any(|a| a == "--json");
 
     let command = match verb.as_str() {
         "deploy" => {
-            no_unknown_flags(args, &["--instance", "--ref", "--json"])?;
-            Command::Deploy
+            no_unknown_flags(args, &["--instance", "--ref", "--json", "--live"])?;
+            Command::Deploy {
+                live: args.iter().any(|a| a == "--live"),
+            }
         }
         "migrate" => {
             no_unknown_flags(
@@ -219,8 +224,20 @@ mod tests {
     fn a_deploy_names_an_instance_and_runs_from_main_by_default() {
         let request = run("deploy --instance /srv/osler");
         assert_eq!(request.instance, "/srv/osler");
-        assert_eq!(request.git_ref, "main");
-        assert_eq!(request.command, Command::Deploy);
+        assert_eq!(request.git_ref, None);
+        assert_eq!(request.command, Command::Deploy { live: false });
+    }
+
+    #[test]
+    fn a_deploy_is_a_dry_run_unless_it_is_told_to_publish() {
+        assert_eq!(
+            run("deploy --instance /srv/osler --live").command,
+            Command::Deploy { live: true }
+        );
+        assert_eq!(
+            run("deploy --instance /srv/osler --ref dev").git_ref,
+            Some("dev".to_string())
+        );
     }
 
     #[test]
