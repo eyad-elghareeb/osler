@@ -45,5 +45,20 @@ for (const f of fs.readdirSync("scripts").filter((n) => n.endsWith(".mjs") || n.
   });
 }
 check("no script spawns a bare npx (use scripts/lib/npx.mjs)", bareNpx.length === 0, bareNpx.join(", "));
+
+// `new URL(...).pathname` is percent-encoded and, on Windows, carries a leading
+// slash before the drive letter ("/C:/Users/..."), so path.resolve turns it into
+// "C:\\C:\\Users\\..." and the script reads files that do not exist. Three theme
+// audits papered over that with a drive-letter regex, which still mangles a UNC
+// path; fileURLToPath is the only correct conversion.
+const urlPathname = [];
+for (const f of fs.readdirSync("scripts").filter((n) => n.endsWith(".mjs") || n.endsWith(".js"))) {
+  const src = fs.readFileSync(`scripts/${f}`, "utf8");
+  src.split("\n").forEach((line, i) => {
+    if (/new URL\([^)]*import\.meta\.url[^)]*\)\.pathname/.test(line)) urlPathname.push(`${f}:${i + 1}`);
+  });
+}
+check("no script builds a path from new URL(...).pathname (use fileURLToPath)", urlPathname.length === 0, urlPathname.join(", "));
+
 console.log(failures ? `\n${failures} failed` : "\nall passed");
 process.exit(failures ? 1 : 0);

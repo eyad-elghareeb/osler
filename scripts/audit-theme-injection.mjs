@@ -10,8 +10,9 @@ import { readFileSync, writeFileSync, rmSync, mkdtempSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname.replace(/\/$/, "").replace(/^\/([A-Za-z]:)/, "$1");
+const root = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
 const provider = readFileSync(join(root, "src/components/osler/theme-provider.tsx"), "utf8");
 const cfgSrc = readFileSync(join(root, "src/lib/osler/config.ts"), "utf8");
 
