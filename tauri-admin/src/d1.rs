@@ -265,6 +265,28 @@ pub fn newest_bookmark(text: &str, database: &str) -> Option<BookmarkRecord> {
         .max_by_key(|r| r.at)
 }
 
+/// Whether a string is shaped like a D1 Time Travel bookmark.
+///
+/// A bookmark that reaches the app from somewhere other than wrangler's own
+/// output (a workflow that publishes it, a person pasting it) is checked for
+/// shape first: hex groups joined by dashes. Anything else is refused rather
+/// than written into the undo list and offered as a restore target.
+pub fn looks_like_bookmark(text: &str) -> bool {
+    let value = text.trim();
+    if value.len() < 16 || value.len() > 80 {
+        return false;
+    }
+    let mut dashes = 0;
+    for ch in value.chars() {
+        if ch == '-' {
+            dashes += 1;
+        } else if !ch.is_ascii_hexdigit() {
+            return false;
+        }
+    }
+    dashes >= 2
+}
+
 /// Whether this bookmark was recorded for this database. A bookmark taken for
 /// one database is meaningless for another, so a restore is only offered for
 /// the pair the app wrote down itself.
@@ -544,6 +566,41 @@ pub async fn d1_bookmark(database: String, state: State<'_, ProjectRoot>) -> Res
             .filter(|r| r.database == target.database)
             .collect::<Vec<_>>(),
     }))
+}
+
+/// Record a bookmark this app did not capture itself.
+///
+/// A migration run on GitHub takes its own bookmark and publishes it, so the
+/// app has to be able to file that one with the rest of its undo points. The
+/// bookmark is shape-checked first, and only recorded against a database the
+/// project actually declares.
+#[tauri::command]
+pub async fn d1_record_bookmark(
+    database: String,
+    bookmark: String,
+    at: Option<u64>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    let target = find_target(&root, &database)?;
+    if !looks_like_bookmark(&bookmark) {
+        return Err(format!(
+            "{} is not shaped like a D1 bookmark, so it was not recorded.",
+            bookmark.trim()
+        ));
+    }
+    let record = BookmarkRecord {
+        database: target.database.clone(),
+        bookmark: bookmark.trim().to_string(),
+        at: at.unwrap_or_else(now_secs),
+    };
+    record_bookmark(&root, record)?;
+    let mut list: Vec<BookmarkRecord> = read_bookmark_file(&root)
+        .into_iter()
+        .filter(|r| r.database == target.database)
+        .collect();
+    list.sort_by(|a, b| b.at.cmp(&a.at));
+    Ok(json!({ "database": target.database, "bookmarks": list }))
 }
 
 /// The bookmarks already recorded for one database, newest first.
@@ -837,6 +894,17 @@ Migrations that have already been applied:
         assert_eq!(backup_stamp("osler-cloud-1723870000.sql"), Some(1723870000));
         assert_eq!(backup_stamp("osler-cloud.sql"), None);
         assert_eq!(backup_stamp("osler-cloud-latest.sql"), None);
+    }
+
+    #[test]
+    fn only_something_shaped_like_a_bookmark_is_recorded() {
+        assert!(looks_like_bookmark("0000000a-00000000-0000-0000-000000000000"));
+        assert!(looks_like_bookmark("  0000000a-00000000-0000-0000-000000000000  "));
+        assert!(!looks_like_bookmark(""));
+        assert!(!looks_like_bookmark("bookmark is 'x'"));
+        assert!(!looks_like_bookmark("0000000a-00000000"));
+        assert!(!looks_like_bookmark("0000000a 00000000 0000"));
+        assert!(!looks_like_bookmark("0000000a-00000000-0000-0000-000000000000; rm -rf /"));
     }
 
     #[test]

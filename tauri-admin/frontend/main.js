@@ -119,6 +119,39 @@
         return { deleted: true, path: args && args.path };
       case "runner_status":
         return { kind: "", running: false, exitCode: null, startedAt: 0, endedAt: 0, stopRequested: false, logs: [] };
+      // The Migrations view is mostly backend data, so the preview mode needs
+      // a small, fixed sample of it; otherwise the view is a blank card.
+      case "d1_targets":
+        return preview
+          ? {
+              targets: [
+                { database: "osler-cloud", binding: "DB", migrationsDir: "cloudflare/worker/migrations", backup: "" },
+                { database: "osler-exams", binding: "EXAMS", migrationsDir: "cloudflare/worker/migrations-exams", backup: "" },
+              ],
+            }
+          : { targets: [] };
+      case "d1_migration_status":
+        return {
+          database: args && args.database,
+          applied: ["0001_schema.sql", "0002_indexes.sql"],
+          pending: ["0003_content_sync.sql"],
+        };
+      case "d1_backups":
+        return { database: args && args.database, backups: [] };
+      case "d1_bookmarks":
+        return {
+          database: args && args.database,
+          bookmarks: [
+            { database: args && args.database, bookmark: "0000000a-00000000-0000-0000-000000000000", at: 1765310000 },
+          ],
+        };
+      case "gh_migration_run_status":
+        return {
+          found: true,
+          run: { number: 12, branch: "main", status: "completed", conclusion: "success", htmlUrl: "https://github.com/example/osler/actions/runs/1" },
+          jobs: [],
+          bookmark: "0000000a-00000000-0000-0000-000000000000",
+        };
       case "deploy_status":
         return { running: false, success: true, logs: [{ stream: "info", text: "Ready", ts: Date.now() }], error: "" };
       case "generate_instance":

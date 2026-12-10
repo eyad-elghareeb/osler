@@ -1117,6 +1117,7 @@ pub fn gh_close_pr(
 /// and gates the real deploy behind an environment that only accepts the
 /// default branch.
 const DEPLOY_WORKFLOW_FILE: &str = "deploy.yml";
+const MIGRATE_WORKFLOW_FILE: &str = "migrate.yml";
 
 /// ureq folds the HTTP status into its error text ("…: status code 404").
 /// Pulling it back out lets the app say something a person can act on instead
@@ -1607,6 +1608,230 @@ pub fn gh_set_env_secret(
             &repo,
             "CLOUDFLARE_API_TOKEN",
         )),
+    }
+}
+
+/// The inputs one migration run is dispatched with.
+///
+/// Built here rather than at the call site so the same checks run for every
+/// caller: an unknown action, a database name that is not a plain name, or a
+/// restore without a bookmark is refused before anything is sent to GitHub.
+pub fn migration_inputs(action: &str, database: &str, bookmark: &str) -> Result<Value, String> {
+    let action = action.trim();
+    if !["plan", "apply", "bookmark", "restore"].contains(&action) {
+        return Err(format!(
+            "{} is not a migration action. Use plan, apply, bookmark or restore.",
+            action
+        ));
+    }
+    let database = database.trim();
+    let named = !database.is_empty()
+        && database.len() <= 63
+        && database
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !named {
+        return Err(format!(
+            "{} is not a database name. Use the name as it appears in wrangler.toml.",
+            database
+        ));
+    }
+    let bookmark = bookmark.trim();
+    if action == "restore" && !crate::d1::looks_like_bookmark(bookmark) {
+        return Err(
+            "A restore needs the Time Travel bookmark to restore to, so nothing was started."
+                .to_string(),
+        );
+    }
+    Ok(json!({
+        "action": action,
+        "database": database,
+        "bookmark": bookmark,
+    }))
+}
+
+/// The bookmark a migration run published on its commit, if it published one.
+///
+/// The workflow writes it as a commit status with a fixed context, because a
+/// job log is a zip the app cannot read. The newest matching status wins, and
+/// anything that is not shaped like a bookmark is ignored.
+pub fn parse_bookmark_status(statuses: &Value) -> Option<String> {
+    let list = statuses.as_array()?;
+    for status in list {
+        let context = status.get("context").and_then(|c| c.as_str()).unwrap_or("");
+        if context != "osler/d1-bookmark" {
+            continue;
+        }
+        let description = status
+            .get("description")
+            .and_then(|d| d.as_str())
+            .unwrap_or("")
+            .trim();
+        if crate::d1::looks_like_bookmark(description) {
+            return Some(description.to_string());
+        }
+    }
+    None
+}
+
+/// Start a migration run on GitHub instead of running wrangler here.
+#[tauri::command]
+pub fn gh_dispatch_migration(
+    owner: String,
+    repo: String,
+    git_ref: String,
+    action: String,
+    database: String,
+    bookmark: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let owner = owner.trim().to_string();
+    let repo = repo.trim().to_string();
+    let git_ref = git_ref.trim().to_string();
+    if owner.is_empty() || repo.is_empty() {
+        return Err("Choose the repository that holds this instance before starting a run.".to_string());
+    }
+    if git_ref.is_empty() {
+        return Err("Choose the branch to run on before starting a run.".to_string());
+    }
+    let inputs = migration_inputs(&action, &database, bookmark.as_deref().unwrap_or(""))?;
+    let url = format!(
+        "{}/repos/{}/{}/actions/workflows/{}/dispatches",
+        GH_API_BASE, owner, repo, MIGRATE_WORKFLOW_FILE
+    );
+    let payload = json!({ "ref": git_ref, "inputs": inputs });
+    match authed_post(&url, &token, &payload) {
+        Ok(_) => Ok(json!({
+            "dispatched": true,
+            "workflow": MIGRATE_WORKFLOW_FILE,
+            "repo": format!("{}/{}", owner, repo),
+            "ref": git_ref,
+            "action": inputs.get("action").cloned().unwrap_or(json!("")),
+            "database": inputs.get("database").cloned().unwrap_or(json!("")),
+        })),
+        Err(e) => Err(dispatch_failure_message(
+            http_status_from_message(&e),
+            &owner,
+            &repo,
+        )),
+    }
+}
+
+/// The newest migration run, its steps, and the bookmark it published.
+#[tauri::command]
+pub fn gh_migration_run_status(
+    owner: String,
+    repo: String,
+    git_ref: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
+    let mut url = format!(
+        "{}/repos/{}/{}/actions/workflows/{}/runs?event=workflow_dispatch&per_page=20",
+        GH_API_BASE, owner, repo, MIGRATE_WORKFLOW_FILE
+    );
+    if let Some(reference) = git_ref.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        url.push_str(&format!("&branch={}", reference));
+    }
+    let runs: Value = response_to_json(authed_get(&url, &token)?)?;
+    let run = match pick_latest_run(&runs, git_ref.as_deref()) {
+        Some(run) => run,
+        None => return Ok(json!({ "found": false })),
+    };
+    let run_id = run.get("id").and_then(|i| i.as_u64()).unwrap_or(0);
+    let jobs_url = format!(
+        "{}/repos/{}/{}/actions/runs/{}/jobs",
+        GH_API_BASE, owner, repo, run_id
+    );
+    let jobs = match authed_get(&jobs_url, &token) {
+        Ok(resp) => response_to_json(resp).map(|j| compact_jobs(&j)).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    let head_sha = run
+        .get("head_sha")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .to_string();
+    let bookmark = if head_sha.is_empty() {
+        None
+    } else {
+        let url = format!(
+            "{}/repos/{}/{}/commits/{}/statuses?per_page=100",
+            GH_API_BASE, owner, repo, head_sha
+        );
+        authed_get(&url, &token)
+            .ok()
+            .and_then(|resp| response_to_json(resp).ok())
+            .and_then(|v| parse_bookmark_status(&v))
+    };
+    Ok(json!({
+        "found": true,
+        "run": compact_run(&run),
+        "jobs": jobs,
+        "headSha": head_sha,
+        "bookmark": bookmark,
+    }))
+}
+
+#[cfg(test)]
+mod migration_dispatch_tests {
+    use super::{migration_inputs, parse_bookmark_status};
+    use serde_json::json;
+
+    const BOOKMARK: &str = "0000000a-00000000-0000-0000-000000000000";
+
+    #[test]
+    fn an_action_a_database_and_a_bookmark_are_the_whole_dispatch() {
+        let inputs = migration_inputs("apply", "osler-cloud", "").unwrap();
+        assert_eq!(inputs["action"], json!("apply"));
+        assert_eq!(inputs["database"], json!("osler-cloud"));
+        assert_eq!(inputs["bookmark"], json!(""));
+    }
+
+    #[test]
+    fn a_dispatch_that_cannot_say_what_it_wants_is_refused() {
+        assert!(migration_inputs("drop", "osler-cloud", "").is_err());
+        assert!(migration_inputs("apply", "", "").is_err());
+        assert!(migration_inputs("apply", "../osler-cloud", "").is_err());
+        assert!(migration_inputs("apply", "osler-cloud --remote", "").is_err());
+        // A restore with no point to restore to must not reach GitHub at all.
+        assert!(migration_inputs("restore", "osler-cloud", "").is_err());
+        assert!(migration_inputs("restore", "osler-cloud", "not-a-bookmark").is_err());
+        assert!(migration_inputs("restore", "osler-cloud", BOOKMARK).is_ok());
+    }
+
+    #[test]
+    fn the_bookmark_comes_only_from_the_context_the_workflow_writes() {
+        let statuses = json!([
+            {"context": "ci/build", "description": "passed", "state": "success"},
+            {"context": "osler/d1-bookmark", "description": BOOKMARK, "state": "success"}
+        ]);
+        assert_eq!(parse_bookmark_status(&statuses).as_deref(), Some(BOOKMARK));
+    }
+
+    #[test]
+    fn nothing_else_is_mistaken_for_a_bookmark() {
+        assert_eq!(parse_bookmark_status(&json!([])), None);
+        assert_eq!(
+            parse_bookmark_status(&json!([{"context": "ci/build", "description": BOOKMARK}])),
+            None
+        );
+        assert_eq!(
+            parse_bookmark_status(&json!([
+                {"context": "osler/d1-bookmark", "description": "restore finished"}
+            ])),
+            None
+        );
+        assert_eq!(
+            parse_bookmark_status(&json!([
+                {"context": "osler/d1-bookmark", "description": "0000-0000"}
+            ])),
+            None
+        );
     }
 }
 
