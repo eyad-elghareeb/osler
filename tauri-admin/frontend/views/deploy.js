@@ -943,9 +943,10 @@
           t("deploy.migration.removed", { names: removedProviders.join(", ") }))));
     }
 
-    // Quick-deploy panel
+    // Quick-deploy panel. Built here, placed further down inside the
+    // "run it on this computer" section: the guarded GitHub path comes first,
+    // because it needs no credential on this machine.
     const panel = el("div", { class: "card", id: "deploy-panel", style: { marginBottom: "1rem" } });
-    wrap.appendChild(panel);
     updateDeployPanel();
 
     // GitHub Actions deploy — the guarded path. Repository, branch and
@@ -960,7 +961,16 @@
     // Setup panel — the settings the workflow reads, written to GitHub from here.
     await loadSetupState();
     wrap.appendChild(setupCard());
-    renderSetupPanel();
+
+    // Everything that runs on this computer lives behind one disclosure, closed
+    // by default: it needs Node, npm and a wrangler sign-in here, which is the
+    // thing the GitHub path exists to avoid.
+    const localSection = el("details", { class: "card", style: { padding: "1rem 1.25rem", marginBottom: "1.5rem" } });
+    localSection.appendChild(el("summary", { style: { cursor: "pointer", fontSize: "0.8125rem", fontWeight: "600" } },
+      t("deploy.actions.localToggle")));
+    localSection.appendChild(el("p", { style: { fontSize: "0.75rem", color: "var(--text-muted)", margin: "0.5rem 0 0.75rem", lineHeight: "1.6" } },
+      t("deploy.actions.localToggleNote")));
+    localSection.appendChild(panel);
 
     // Cloudflare CLI 1-Click Deploy Actions Card
     const cliCard = el("div", { class: "card", style: { padding: "1.25rem", marginBottom: "1.5rem", background: "var(--surface-2)" } });
@@ -993,7 +1003,7 @@
     cliActions.appendChild(workerBtn);
 
     cliCard.appendChild(cliActions);
-    wrap.appendChild(cliCard);
+    localSection.appendChild(cliCard);
 
     // Progress
     const progress = el("div", { class: "deploy-progress", id: "deploy-progress" });
@@ -1011,6 +1021,8 @@
     const consoleEl = el("div", { class: "deploy-console", id: "deploy-console" });
     wrap.appendChild(consoleEl);
 
+    wrap.appendChild(localSection);
+
     // Security note
     wrap.appendChild(el("div", { class: "card", style: { marginTop: "1rem", background: "var(--info-dim)", borderColor: "color-mix(in oklch, var(--info) 30%, transparent)" } },
       el("div", { style: { display: "flex", gap: "0.625rem", alignItems: "flex-start" } },
@@ -1023,6 +1035,11 @@
     ));
 
     view.appendChild(wrap);
+
+    // The setup panel is filled only now: renderSetupPanel writes into a node it
+    // looks up by id, so running it before the view is in the document left the
+    // panel permanently empty.
+    renderSetupPanel();
 
     // Initial render: fetch status once, populate the cache, then render.
     // (Previous code called renderProgress() + renderConsole() before any
