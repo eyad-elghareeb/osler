@@ -269,8 +269,8 @@ remote D1; show its target and obtain the same confirmation before running it.
 
 | Database | Exact target | UTC captured at | Current bookmark | Info output recorded | Logical backup path | Manifest/checksums verified |
 |---|---|---|---|---|---|---|
-| Core | `osler-cloud` | 2026-12-07 19:43:58.758 UTC | `00002de2-0000004e-0000513a-fb90d605e8b1712416a4f3c1772a67f4` | `wrangler d1 time-travel info osler-cloud --json` |  |  |
-| Exams | `osler-exams` | 2026-12-07 19:44:02.347 UTC | `00001b31-00000000-0000513a-1e0a8a3998b3d32e39a0c3a5ed0803e7` | `wrangler d1 time-travel info osler-exams --json` |  |  |
+| Core | `osler-cloud` | <captured at> | `<bookmark>` | `wrangler d1 time-travel info osler-cloud --json` |  |  |
+| Exams | `osler-exams` | <captured at> | `<bookmark>` | `wrangler d1 time-travel info osler-exams --json` |  |  |
 
 If either captured-at value is more than 7 days older than the release (30 days on Workers Paid), both bookmarks must be re-read with the two `time-travel info` commands in step 1 and this table updated before migrating.
 
@@ -296,14 +296,14 @@ Captured for this release:
 
 | Database | Captured at (UTC) | Bookmark |
 |---|---|---|
-| `osler-cloud` | 2026-12-07 19:43:58.758 UTC | `00002de2-0000004e-0000513a-fb90d605e8b1712416a4f3c1772a67f4` |
-| `osler-exams` | 2026-12-07 19:44:02.347 UTC | `00001b31-00000000-0000513a-1e0a8a3998b3d32e39a0c3a5ed0803e7` |
+| `osler-cloud` | <captured at> | `<bookmark>` |
+| `osler-exams` | <captured at> | `<bookmark>` |
 
 If either captured-at value is more than 7 days older than the restore (30 days on Workers Paid), both bookmarks must be re-read with the commands in step 1 and this table updated before restoring.
 
 ```bash
-npx wrangler d1 time-travel restore osler-cloud --bookmark="00002de2-0000004e-0000513a-fb90d605e8b1712416a4f3c1772a67f4"
-npx wrangler d1 time-travel restore osler-exams --bookmark="00001b31-00000000-0000513a-1e0a8a3998b3d32e39a0c3a5ed0803e7"
+npx wrangler d1 time-travel restore osler-cloud --bookmark="<bookmark>"
+npx wrangler d1 time-travel restore osler-exams --bookmark="<bookmark>"
 ```
 
 Each restore overwrites that entire database in place and cancels its in-flight
