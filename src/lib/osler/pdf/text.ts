@@ -90,6 +90,9 @@ export function stripHtml(text: string): string {
 /** Truncate with an ellipsis. The Arabic shaping/line-wrap pipeline that
  *  previously lived above this helper now lives in pdf/doc.ts. */
 export function trunc(text: string, max: number): string {
+  // A budget at or below zero has nothing to show. `slice(0, max - 1)` used to
+  // run backwards into the string and return a fragment plus an ellipsis.
+  if (max <= 0) return "";
   return text.length <= max ? text : text.slice(0, max - 1) + "\u2026";
 }
 
@@ -100,6 +103,10 @@ export function trunc(text: string, max: number): string {
  * holds. Used by single-line badges where "observatio…" reads broken.
  */
 export function truncWords(text: string, max: number): string {
+  // Same zero-budget guard as `trunc`, and for the same reason: the hard-cut
+  // fallback below is `slice(0, max - 1)`, which overruns the budget when the
+  // budget is not positive.
+  if (max <= 0) return "";
   if (text.length <= max) return text;
   const cut = text.lastIndexOf(" ", max - 1);
   return (cut > max * 0.5 ? text.slice(0, cut) : text.slice(0, max - 1)) + "…";
