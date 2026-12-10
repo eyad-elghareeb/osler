@@ -350,7 +350,7 @@
       "deploy.setup.scopesTitle": "What each token has to be allowed to do",
       "deploy.setup.scopesGithub": "GitHub token: a classic token needs the repo and workflow scopes. A fine-grained token needs Contents, Workflows and Actions set to read and write on this one repository. The app uses it to write these settings, start runs and read them back.",
       "deploy.setup.scopesCloudflare": "Cloudflare token: Workers Scripts Edit, Pages Edit and D1 Edit for the account, plus Account Settings Read so the account id can be checked. Nothing else.",
-      "deploy.setup.scopesNever": "Neither token is ever stored on this computer: the GitHub one is used by the app to sign in, and the Cloudflare one is written straight to GitHub as a secret and never read back."
+      "deploy.setup.scopesNever": "Neither token is ever stored on this computer: the GitHub one is used by the app to sign in, and the Cloudflare one is written straight to GitHub as a secret and never read back.",
       "deploy.setup.secretLabel": "Cloudflare API token",
       "deploy.setup.secretHint": "A token with Workers Scripts Edit, Pages Edit and D1 Read, saved as the production environment secret CLOUDFLARE_API_TOKEN.",
       "deploy.setup.secretPending": "Sent to GitHub as the production environment secret. It is not written to disk, not logged, and not kept by this app.",
@@ -1393,7 +1393,7 @@
       "deploy.setup.scopesTitle": "كل token لازم يكون مسموح له بإيه",
       "deploy.setup.scopesGithub": "GitHub token: الـ classic token محتاج صلاحيات repo وworkflow. الـ fine-grained محتاج Contents وWorkflows وActions قراءة وكتابة على الريبو ده بس. التطبيق بيستخدمه في كتابة الإعدادات دي وتشغيل الـ runs وقراءتها.",
       "deploy.setup.scopesCloudflare": "Cloudflare token: Workers Scripts Edit وPages Edit وD1 Edit على الحساب، وAccount Settings Read عشان يتأكد من الـ account id. مش أكتر.",
-      "deploy.setup.scopesNever": "ولا واحد من الـ tokens بيتخزن على الجهاز: الـ GitHub التطبيق بيستخدمه في تسجيل الدخول، والـ Cloudflare بيتكتب في GitHub كـ secret ومش بيترجع يتقرأ تاني."
+      "deploy.setup.scopesNever": "ولا واحد من الـ tokens بيتخزن على الجهاز: الـ GitHub التطبيق بيستخدمه في تسجيل الدخول، والـ Cloudflare بيتكتب في GitHub كـ secret ومش بيترجع يتقرأ تاني.",
       "deploy.setup.secretLabel": "رمز Cloudflare API",
       "deploy.setup.secretHint": "رمز بصلاحيات Workers Scripts Edit وPages Edit وD1 Read، يُحفظ كسر بيئة الإنتاج باسم CLOUDFLARE_API_TOKEN.",
       "deploy.setup.secretPending": "يُرسل إلى GitHub كسر بيئة الإنتاج، ولا يُكتب على القرص ولا يُسجَّل ولا يحتفظ به التطبيق.",
