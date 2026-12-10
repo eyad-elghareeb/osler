@@ -1,6 +1,7 @@
 "use client";
 
 import { Server } from "lucide-react";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ChartCard } from "@/components/osler/ui-primitives";
 import { ChartEmpty } from "@/components/osler/analytics-primitives";
@@ -112,7 +113,7 @@ export function AnalyticsApiPerformancePanel({ data, loading }: AnalyticsApiPerf
                         <code className="font-mono text-xs">{row.endpoint}</code>
                       </td>
                       <td className="px-3 py-2 text-end font-mono tabular-nums text-xs">
-                        {row.count.toLocaleString()}
+                        {formatNumber(row.count)}
                       </td>
                       <td className="px-3 py-2 text-end font-mono tabular-nums text-xs">
                         {fmtMs(row.p50)}
@@ -143,7 +144,7 @@ export function AnalyticsApiPerformancePanel({ data, loading }: AnalyticsApiPerf
                   <code className="font-mono text-xs block truncate mb-1.5">{row.endpoint}</code>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                     <span className="text-muted-foreground">
-                      {t("admin.analytics.apiPerf.col.count")}: <span className="font-mono tabular-nums font-medium text-foreground">{row.count.toLocaleString()}</span>
+                      {t("admin.analytics.apiPerf.col.count")}: <span className="font-mono tabular-nums font-medium text-foreground">{formatNumber(row.count)}</span>
                     </span>
                     <span className="text-muted-foreground">
                       {t("admin.analytics.apiPerf.col.p50")}: <span className="font-mono tabular-nums text-foreground">{fmtMs(row.p50)}</span>

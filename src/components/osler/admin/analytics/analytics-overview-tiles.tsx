@@ -1,6 +1,7 @@
 "use client";
 
 import { Eye, Users, AlertTriangle, Gauge, Server, Route, History } from "lucide-react";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { StatTile } from "@/components/osler/ui-primitives";
 import type { AnalyticsOverview } from "@/components/osler/admin/admin-api";
@@ -13,7 +14,7 @@ export function AnalyticsOverviewTiles({ data }: AnalyticsOverviewTilesProps) {
   const { t } = useI18n();
 
   const fmt = (n: number | null | undefined) =>
-    n == null ? "—" : n.toLocaleString();
+    n == null ? "—" : formatNumber(n);
 
   const fmtSince = (ts: number | null | undefined) => {
     if (!ts) return "—";
