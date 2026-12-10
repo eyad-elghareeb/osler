@@ -744,6 +744,16 @@ fn deploy_cloudflare_everything(root: &Path, cfg: &Value) -> Result<String, Stri
     Ok(pages_url)
 }
 
+/// The Cloudflare API token and account id this instance already deploys with.
+/// `wrangler tail` reads with the same credentials, so a Worker command needs no
+/// second setup. None means the instance has not been set up for Cloudflare yet.
+pub(crate) fn cloudflare_credentials(root: &Path) -> Option<(String, String)> {
+    let cfg = read_deploy_config(root);
+    let token = read_field(&cfg, "cloudflare_pages", "api_token")?;
+    let account_id = read_field(&cfg, "cloudflare_pages", "account_id")?;
+    Some((token, account_id))
+}
+
 fn deploy_cloudflare_worker(root: &Path, token: &str, account_id: &str) -> Result<(), String> {
     let worker_dir = root.join("cloudflare").join("worker");
     if !worker_dir.is_dir() {

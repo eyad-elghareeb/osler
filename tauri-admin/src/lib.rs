@@ -17,6 +17,7 @@ pub mod instance_updater;
 pub mod prereq;
 pub mod runner;
 pub mod setup;
+pub mod worker_logs;
 
 /// Library version string. Matches Cargo.toml `version`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -480,6 +480,49 @@
       resendSep, resendKey.node, resendFrom.node, resendBtn);
     wrap.appendChild(emailCard);
 
+    // The Worker's own log lines. A Worker that fails leaves no trace on this
+    // computer, so this reads the stream Cloudflare keeps for a few seconds and
+    // shows what arrived. Nothing is stored afterwards.
+    const logsCard = card(t("services.logs.title"), t("services.logs.desc"));
+    const logsOut = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginTop: "0.75rem", minHeight: "1.25rem" } });
+    const logsBtn = el("button", { class: "btn btn-primary" }, t("services.logs.show"));
+    logsBtn.addEventListener("click", async () => {
+      logsBtn.disabled = true;
+      logsOut.textContent = t("services.logs.reading");
+      try {
+        const result = await invoke("worker_logs_capture", { seconds: 10 });
+        const entries = (result && result.entries) || [];
+        logsOut.textContent = "";
+        if (!entries.length) {
+          logsOut.appendChild(el("p", { style: { margin: 0 } }, t("services.logs.empty")));
+          // Anything else wrangler said is a technical message, in English and
+          // left to right, so it is shown as it came and not as a sentence.
+          const said = (result && result.note) || "";
+          if (said && said.indexOf("Nothing arrived") !== 0) {
+            logsOut.appendChild(el("div", { dir: "ltr", style: { fontFamily: "monospace", fontSize: "0.75rem", color: "var(--danger)", marginTop: "0.5rem", textAlign: "left", wordBreak: "break-word" } }, said));
+          }
+        } else {
+          // Log lines come from the Worker: English, left to right, and not
+          // translated. The frame around them is.
+          const list = el("div", { dir: "ltr", style: { fontFamily: "monospace", fontSize: "0.75rem", maxHeight: "18rem", overflowY: "auto", lineHeight: 1.6, borderTop: "1px solid var(--border)", paddingTop: "0.5rem", textAlign: "left" } });
+          for (const entry of entries) {
+            const colour = entry.level === "error" ? "var(--danger)" : entry.level === "warn" ? "var(--warning)" : "var(--text-muted)";
+            list.appendChild(el("div", { style: { color: colour, wordBreak: "break-word" } }, String(entry.text || "")));
+          }
+          logsOut.appendChild(list);
+          logsOut.appendChild(el("p", { style: { margin: "0.5rem 0 0", color: "var(--text-muted)" } },
+            t("services.logs.count", { count: entries.length, seconds: (result && result.seconds) || 10 })));
+        }
+      } catch (error) {
+        logsOut.textContent = t("toast.error", { msg: String(error) });
+        logsOut.style.color = "var(--danger)";
+      } finally {
+        logsBtn.disabled = false;
+      }
+    });
+    logsCard.append(logsBtn, logsOut);
+    wrap.appendChild(logsCard);
+
     view.appendChild(wrap);
   };
 })();
