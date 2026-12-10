@@ -73,6 +73,7 @@ fn main() {
             github::gh_deploy_setup_state,
             github::gh_set_repo_variable,
             github::gh_set_env_variable,
+            github::gh_set_env_secret,
             // Deploy (Vercel / GitHub Pages / Cloudflare Pages / Netlify)
             deploy::get_deploy_config,
             deploy::set_deploy_config,
