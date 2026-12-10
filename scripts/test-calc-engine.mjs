@@ -117,6 +117,10 @@ throws("√9", "deg", "a function without its parenthesis is an error");
 throws("sin30", "deg", "a function without its parenthesis is an error");
 throws("%5", "deg", "a leading percent is an error");
 throws("!5", "deg", "a leading factorial is an error");
+throws("5..5", "deg", "a doubled decimal point is an error, not a truncated number");
+throws("5..5+1", "deg", "a doubled decimal point inside a longer expression is an error");
+throws("1.2.3", "deg", "two decimal points in one literal are an error");
+throws("..5", "deg", "a doubled leading decimal point is an error");
 
 /* ── Out-of-domain results must not display as numbers ────────────── */
 throws("1/0", "deg", "division by zero is an error");
