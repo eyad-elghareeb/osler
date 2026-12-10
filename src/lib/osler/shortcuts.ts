@@ -169,7 +169,11 @@ export function parseBinding(binding: string): ParsedChord[] {
     .split(/\s+/)
     .map((chordStr) => {
       const parts = chordStr.split("+").map((p) => p.trim().toLowerCase());
-      const key = parts[parts.length - 1] || "";
+      // Normalize here, not only when matching: the matcher compares against
+      // `normalizeKey(e.key)`, so a chord that kept `esc`, `?`, `del`, `plus`
+      // or a bare space could never fire. Bindings saved by the old capture
+      // input (a literal `?`, `+`, `shift++`) start matching again.
+      const key = normalizeKey(parts[parts.length - 1] || "");
       const mods = parts.slice(0, -1);
       return {
         mod: mods.includes("mod"),
@@ -229,7 +233,11 @@ export function captureChord(e: KeyboardEvent): string | null {
   if (mod) parts.push("mod");
   if (e.shiftKey) parts.push("shift");
   if (e.altKey) parts.push("alt");
-  parts.push(normalizeKey(e.key));
+  const key = normalizeKey(e.key);
+  if (!key) return null;
+  // The parser splits a chord on "+", so the plus key has to be written by
+  // name or the chord falls apart into empty parts.
+  parts.push(key === "+" ? "plus" : key);
   return parts.join("+");
 }
 
