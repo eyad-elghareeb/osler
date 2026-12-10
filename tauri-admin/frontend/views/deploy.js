@@ -832,6 +832,33 @@
     return row;
   }
 
+  // The token is typed here, sealed on the Rust side against the production
+  // environment's public key, sent once, and dropped. It is never written to
+  // disk, never logged, and never read back, so the field clears itself the
+  // moment the request finishes, whether it worked or not.
+  async function saveSecret(input) {
+    const target = parseActionsRepo();
+    if (!target) {
+      toast(t("deploy.actions.needsTarget"), "error");
+      return;
+    }
+    const value = String(input.value || "").trim();
+    if (!value) {
+      toast(t("deploy.setup.secretNeedsValue"), "error");
+      return;
+    }
+    try {
+      await invoke("gh_set_env_secret", { owner: target.owner, repo: target.repo, secret: value });
+      input.value = "";
+      toast(t("deploy.setup.secretSaved"), "success");
+      await loadSetupState();
+      renderSetupPanel();
+    } catch (e) {
+      input.value = "";
+      toast(t("toast.error", { msg: String(e) }), "error");
+    }
+  }
+
   function secretRow() {
     const row = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.25rem", padding: "0.5rem 0", borderBottom: "1px solid var(--border)" } });
     const isSet = ((setupState && setupState.envSecrets) || []).indexOf("CLOUDFLARE_API_TOKEN") !== -1;
@@ -841,6 +868,15 @@
     head.appendChild(setupBadge(isSet));
     row.appendChild(head);
     row.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: "1.5" } }, t("deploy.setup.secretHint")));
+
+    const controls = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" } });
+    const input = el("input", { class: "input", type: "password", placeholder: "xxxxxxxxxxxxxxxxxxxxxxxxxxxx", autocomplete: "off", spellcheck: "false", style: { flex: "1 1 16rem" } });
+    controls.appendChild(input);
+    const saveBtn = el("button", { class: "btn btn-sm" }, t("deploy.setup.save"));
+    saveBtn.addEventListener("click", () => saveSecret(input));
+    controls.appendChild(saveBtn);
+    row.appendChild(controls);
+
     row.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--info)", lineHeight: "1.5" } }, t("deploy.setup.secretPending")));
     return row;
   }

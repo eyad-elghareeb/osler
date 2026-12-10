@@ -61,9 +61,11 @@ Deploy page, the Deploy setup card. Each setting has its own Save button; the
 app shows Set or Not set next to each one and never displays a saved value. The
 values are written straight to GitHub and are not kept by the app.
 
-The Cloudflare token is the one exception today: saving it from the app waits on
-an encryption library, so for now it is added in GitHub under Settings,
-Environments, `production`, Secrets. The app shows that in place.
+The Cloudflare token is typed into the same card. The app seals it against the
+production environment's public key, sends it to GitHub once, and drops it: it is
+not written to disk, not logged, not echoed back, and not stored anywhere by the
+app. The field clears itself the moment the request finishes. Only the fact that
+the secret exists is ever read back.
 
 ## From GitHub's settings
 

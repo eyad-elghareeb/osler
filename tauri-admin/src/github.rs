@@ -1521,6 +1521,95 @@ pub fn gh_set_env_variable(
     }
 }
 
+/// Seal a value the way GitHub expects a secret: libsodium's
+/// `crypto_box_seal` against the environment's public key, base64-encoded.
+/// The sealed bytes are ephemeral public key, tag, ciphertext in that order,
+/// which is what `DryocBox::to_vec` produces.
+fn seal_for_github(public_key_b64: &str, message: &[u8]) -> Result<String, String> {
+    use base64::engine::general_purpose::STANDARD as B64;
+    use dryoc::dryocbox::{DryocBox, PublicKey};
+
+    let raw = B64
+        .decode(public_key_b64.trim())
+        .map_err(|_| "GitHub sent a public key that is not valid base64.".to_string())?;
+    let public_key = PublicKey::try_from(&raw[..])
+        .map_err(|_| "GitHub sent a public key of the wrong length.".to_string())?;
+    let sealed = DryocBox::seal_to_vecbox(message, &public_key)
+        .map_err(|_| "Could not encrypt the value for GitHub.".to_string())?;
+    Ok(B64.encode(sealed.to_vec()))
+}
+
+/// Write the Cloudflare token to the production environment as
+/// CLOUDFLARE_API_TOKEN. The value is sealed here, sent once, and dropped: it
+/// is never written to disk, never logged, and never returned to the caller.
+#[tauri::command]
+pub fn gh_set_env_secret(
+    owner: String,
+    repo: String,
+    secret: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
+    if secret.trim().is_empty() {
+        return Err("Paste the Cloudflare token before saving.".to_string());
+    }
+
+    let base = format!(
+        "{}/repos/{}/{}/environments/{}",
+        GH_API_BASE, owner, repo, DEPLOY_ENVIRONMENT
+    );
+    let key_payload: Value = match authed_get(&format!("{}/secrets/public-key", base), &token)
+        .and_then(response_to_json)
+    {
+        Ok(v) => v,
+        Err(e) => {
+            return Err(setting_failure_message(
+                http_status_from_message(&e),
+                &owner,
+                &repo,
+                "CLOUDFLARE_API_TOKEN",
+            ))
+        }
+    };
+    let key_id = key_payload
+        .get("key_id")
+        .and_then(|k| k.as_str())
+        .unwrap_or("")
+        .to_string();
+    let public_key = key_payload
+        .get("key")
+        .and_then(|k| k.as_str())
+        .unwrap_or("")
+        .to_string();
+    if key_id.is_empty() || public_key.is_empty() {
+        return Err(
+            "GitHub did not return a usable public key for the production environment.".to_string(),
+        );
+    }
+
+    // Seal, send, drop. `secret` is owned by this function and is never
+    // formatted into a log line, an error, or the returned value.
+    let sealed = seal_for_github(&public_key, secret.as_bytes())?;
+    let payload = json!({ "encrypted_value": sealed, "key_id": key_id });
+    let url = format!("{}/secrets/CLOUDFLARE_API_TOKEN", base);
+    match authed_put(&url, &token, &payload) {
+        Ok(_) => Ok(json!({
+            "saved": true,
+            "name": "CLOUDFLARE_API_TOKEN",
+            "environment": DEPLOY_ENVIRONMENT,
+            "stored": false,
+        })),
+        Err(e) => Err(setting_failure_message(
+            http_status_from_message(&e),
+            &owner,
+            &repo,
+            "CLOUDFLARE_API_TOKEN",
+        )),
+    }
+}
+
 #[cfg(test)]
 mod deploy_setup_tests {
     use super::{
@@ -1556,6 +1645,35 @@ mod deploy_setup_tests {
     fn a_bad_name_explains_the_rule() {
         let msg = setting_failure_message(Some(422), "o", "r", "CF-PAGES");
         assert!(msg.contains("letters, numbers and underscores"));
+    }
+
+    #[test]
+    fn a_sealed_value_round_trips_to_the_same_bytes() {
+        use super::seal_for_github;
+        use base64::engine::general_purpose::STANDARD as B64;
+        use base64::Engine;
+        use dryoc::dryocbox::{DryocBox, KeyPair};
+
+        let keypair = KeyPair::gen();
+        let public_b64 = B64.encode(keypair.public_key.to_vec());
+        let sealed_b64 = seal_for_github(&public_b64, b"cloudflare-token-value").expect("seals");
+        assert_ne!(sealed_b64, "cloudflare-token-value");
+        let sealed_bytes = B64.decode(sealed_b64).expect("base64");
+        let opened = DryocBox::from_sealed_bytes(&sealed_bytes)
+            .expect("sealed box")
+            .unseal_to_vec(&keypair)
+            .expect("opens with the matching key");
+        assert_eq!(opened, b"cloudflare-token-value");
+    }
+
+    #[test]
+    fn a_public_key_that_is_not_usable_is_refused_before_sending() {
+        use super::seal_for_github;
+        use base64::engine::general_purpose::STANDARD as B64;
+        use base64::Engine;
+
+        assert!(seal_for_github("not base64 !!", b"x").is_err());
+        assert!(seal_for_github(&B64.encode([0u8; 8]), b"x").is_err());
     }
 
     #[test]
