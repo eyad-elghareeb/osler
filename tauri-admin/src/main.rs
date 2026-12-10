@@ -78,6 +78,8 @@ fn main() {
             d1::d1_migration_status,
             d1::d1_backup,
             d1::d1_apply_migrations,
+            d1::d1_backups,
+            d1::d1_restore,
             // Deploy (Vercel / GitHub Pages / Cloudflare Pages / Netlify)
             deploy::get_deploy_config,
             deploy::set_deploy_config,

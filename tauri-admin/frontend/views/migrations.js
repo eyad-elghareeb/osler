@@ -15,7 +15,7 @@
   let state = {}; // database -> { pending, applied, checked, backup, busy }
 
   function stateFor(database) {
-    if (!state[database]) state[database] = { pending: [], applied: [], checked: false, backup: null, busy: false };
+    if (!state[database]) state[database] = { pending: [], applied: [], checked: false, backup: null, backups: [], busy: false };
     return state[database];
   }
 
@@ -29,6 +29,41 @@
     for (const target of targets) {
       const s = stateFor(target.database);
       if (!s.backup && target.backup) s.backup = target.backup;
+      await loadBackups(target.database);
+    }
+  }
+
+  // The restore list is every backup this app wrote for this database, newest
+  // first. The backend builds it from the file names it produced itself, so a
+  // file dropped into the folder by hand never becomes a restore target.
+  async function loadBackups(database) {
+    const s = stateFor(database);
+    try {
+      const res = await invoke("d1_backups", { database });
+      s.backups = (res && res.backups) || [];
+    } catch (e) {
+      s.backups = [];
+    }
+  }
+
+  async function restore(database, entry) {
+    const s = stateFor(database);
+    const ok = window.confirm(t("migrations.restoreConfirm", { database, when: entry.when }));
+    if (!ok) return;
+    s.busy = true;
+    render();
+    try {
+      const res = await invoke("d1_restore", { database, backup: entry.name });
+      toast(t("migrations.restoreDone", { database, when: entry.when }), "success");
+      if (res && res.safetyBackup) {
+        toast(t("migrations.restoreSafety", { path: res.safetyBackup }), "info", 8000);
+      }
+      await loadBackups(database);
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error");
+    } finally {
+      s.busy = false;
+      render();
     }
   }
 
@@ -57,6 +92,7 @@
       const res = await invoke("d1_backup", { database });
       s.backup = { path: res.path, bytes: res.bytes };
       toast(t("migrations.backupDone", { database }), "success");
+      await loadBackups(database);
     } catch (e) {
       toast(t("toast.error", { msg: String(e) }), "error");
     } finally {
@@ -119,6 +155,36 @@
       t("migrations.backupAt", { kb: String(kb) }) + " " + s.backup.path);
   }
 
+  function backupsSection(target) {
+    const s = stateFor(target.database);
+    const wrap = el("div", {
+      style: { marginTop: "1rem", borderTop: "1px solid var(--border, #e5e7eb)", paddingTop: "0.75rem" },
+    });
+    wrap.appendChild(el("div", { style: { fontSize: "0.8125rem", fontWeight: "600", marginBottom: "0.375rem" } },
+      t("migrations.backupsTitle")));
+    if (!s.backups.length) {
+      wrap.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } },
+        t("migrations.backupsEmpty")));
+      return wrap;
+    }
+    const list = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.375rem" } });
+    for (const entry of s.backups) {
+      const row = el("div", { style: { display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" } });
+      row.appendChild(muted(entry.when));
+      row.appendChild(muted(Math.max(1, Math.round((entry.bytes || 0) / 1024)) + " KB"));
+      row.appendChild(el("code", { style: { fontSize: "0.6875rem", color: "var(--text-muted)" } }, entry.name));
+      const btn = el("button", { class: "btn btn-sm", disabled: s.busy ? true : false },
+        t("migrations.restore"));
+      btn.addEventListener("click", () => restore(target.database, entry));
+      row.appendChild(btn);
+      list.appendChild(row);
+    }
+    wrap.appendChild(list);
+    wrap.appendChild(el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", marginTop: "0.375rem" } },
+      t("migrations.restoreNote")));
+    return wrap;
+  }
+
   function targetCard(target) {
     const s = stateFor(target.database);
     const card = el("div", { class: "card", style: { padding: "1.25rem", marginBottom: "1rem" } });
@@ -153,6 +219,7 @@
     applyBtn.addEventListener("click", () => apply(target.database));
     row.appendChild(applyBtn);
     card.appendChild(row);
+    card.appendChild(backupsSection(target));
 
     return card;
   }

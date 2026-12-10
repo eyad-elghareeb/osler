@@ -164,6 +164,49 @@ pub fn backup_is_usable(path: &Path) -> bool {
     }
 }
 
+/// The timestamp an app-written backup file name carries.
+pub fn backup_stamp(name: &str) -> Option<u64> {
+    let stem = name.strip_suffix(".sql")?;
+    stem.rsplit('-').next()?.parse::<u64>().ok()
+}
+
+/// Every usable backup of one database, newest first, as (stamp, path, bytes).
+/// A file for another database, or one this app did not write, never appears:
+/// the restore list is built from the names the app itself produces.
+pub fn list_backups_for(dir: &Path, database: &str) -> Vec<(u64, PathBuf, u64)> {
+    let mut out: Vec<(u64, PathBuf, u64)> = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(stamp) = backup_stamp(&name) else {
+            continue;
+        };
+        // Exact name, not a prefix: a database called `osler-cloud-2` must not
+        // show up in `osler-cloud`'s list, or a restore could load one
+        // database's rows into another.
+        if name != backup_file_name(database, stamp) || !backup_is_usable(&path) {
+            continue;
+        }
+        let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        out.push((stamp, path, bytes));
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    out
+}
+
+/// The backup a restore may use, by the name the view sent. Anything not in
+/// this database's own list — another database's file, a path with a separator,
+/// a file that is missing or empty — comes back as None.
+pub fn find_backup(dir: &Path, database: &str, name: &str) -> Option<PathBuf> {
+    list_backups_for(dir, database)
+        .into_iter()
+        .find(|(_, path, _)| path.file_name().map(|f| f.to_string_lossy() == name).unwrap_or(false))
+        .map(|(_, path, _)| path)
+}
+
 // ─── commands ───────────────────────────────────────────────────────────────
 
 fn worker_dir(root: &Path) -> PathBuf {
@@ -189,29 +232,10 @@ fn sha256_of(path: &Path) -> Result<String, String> {
 
 /// The newest usable backup for a database, if there is one.
 fn newest_backup(root: &Path, database: &str) -> Option<PathBuf> {
-    let dir = backup_dir(root);
-    let mut best: Option<(u64, PathBuf)> = None;
-    for entry in std::fs::read_dir(&dir).ok()? {
-        let entry = entry.ok()?;
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.ends_with(".sql") || !backup_is_usable(&path) {
-            continue;
-        }
-        let stamp = name
-            .trim_end_matches(".sql")
-            .rsplit('-')
-            .next()
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
-        let prefix = format!("{}-", backup_file_name(database, 0).trim_end_matches("-0.sql"));
-        if name.starts_with(&prefix) {
-            if best.as_ref().map(|(b, _)| stamp > *b).unwrap_or(true) {
-                best = Some((stamp, path));
-            }
-        }
-    }
-    best.map(|(_, p)| p)
+    list_backups_for(&backup_dir(root), database)
+        .into_iter()
+        .next()
+        .map(|(_, path, _)| path)
 }
 
 fn targets_from_project(root: &Path) -> Result<Vec<D1Target>, String> {
@@ -291,15 +315,12 @@ pub async fn d1_migration_status(
     }))
 }
 
-/// Export the whole database to a SQL file before anything is applied.
-#[tauri::command]
-pub async fn d1_backup(database: String, state: State<'_, ProjectRoot>) -> Result<Value, String> {
-    let root = crate::commands::root_or_err_pub(&state)?;
-    let target = find_target(&root, &database)?;
-    let dir = backup_dir(&root);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the backup folder: {}", e))?;
-    let at = now_secs();
-    let path = dir.join(backup_file_name(&target.database, at));
+/// Export a whole database to a new SQL file in the backup folder.
+fn export_database(root: &Path, target: &D1Target) -> Result<(PathBuf, u64), String> {
+    let dir = backup_dir(root);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Could not create the backup folder: {}", e))?;
+    let path = dir.join(backup_file_name(&target.database, now_secs()));
     let path_str = path.display().to_string();
 
     let cmd = crate::setup::npx_command_pub(
@@ -312,24 +333,112 @@ pub async fn d1_backup(database: String, state: State<'_, ProjectRoot>) -> Resul
             "--output",
             &path_str,
         ],
-        &worker_dir(&root),
+        &worker_dir(root),
     );
     let (code, output) = crate::setup::run_captured_pub(cmd, None, 600)?;
     if code != 0 || !backup_is_usable(&path) {
         return Err(format!(
-            "The backup did not finish, so nothing will be applied. wrangler exited {}.\n{}",
+            "The backup did not finish, so nothing was changed. wrangler exited {}.\n{}",
             code,
             output.trim()
         ));
     }
     let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    Ok((path, bytes))
+}
+
+/// Export the whole database to a SQL file before anything is applied.
+#[tauri::command]
+pub async fn d1_backup(database: String, state: State<'_, ProjectRoot>) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    let target = find_target(&root, &database)?;
+    let (path, bytes) = export_database(&root, &target)?;
     let sha256 = sha256_of(&path)?;
+    let at = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .and_then(|n| backup_stamp(&n))
+        .unwrap_or(0);
     Ok(json!({
         "database": target.database,
-        "path": path_str,
+        "path": path.display().to_string(),
         "bytes": bytes,
         "sha256": sha256,
         "at": at,
+    }))
+}
+
+/// The backups on this computer for one database, newest first.
+#[tauri::command]
+pub async fn d1_backups(database: String, state: State<'_, ProjectRoot>) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    let target = find_target(&root, &database)?;
+    let list: Vec<Value> = list_backups_for(&backup_dir(&root), &target.database)
+        .into_iter()
+        .map(|(at, path, bytes)| {
+            json!({
+                "name": path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+                "path": path.display().to_string(),
+                "at": at,
+                "when": crate::instance_updater::format_epoch(at),
+                "bytes": bytes,
+            })
+        })
+        .collect();
+    Ok(json!({ "database": target.database, "backups": list }))
+}
+
+/// Put one of those backups back into the database.
+///
+/// A restore overwrites live rows, so the data as it stands is exported first:
+/// a restore that makes things worse is itself undoable with the file it
+/// leaves behind. Nothing runs while that export is missing.
+#[tauri::command]
+pub async fn d1_restore(
+    database: String,
+    backup: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    let target = find_target(&root, &database)?;
+    let path = find_backup(&backup_dir(&root), &target.database, &backup).ok_or_else(|| {
+        format!(
+            "{} is not a backup of {} that this app made, so nothing was restored.",
+            backup, target.database
+        )
+    })?;
+    let (safety, safety_bytes) = export_database(&root, &target)?;
+
+    let path_str = path.display().to_string();
+    let cmd = crate::setup::npx_command_pub(
+        &[
+            "wrangler",
+            "d1",
+            "execute",
+            &target.database,
+            "--remote",
+            "--file",
+            &path_str,
+        ],
+        &worker_dir(&root),
+    );
+    let (code, output) = crate::setup::run_captured_pub(cmd, None, 900)?;
+    if code != 0 {
+        return Err(format!(
+            "The restore did not finish (wrangler exited {}), so {} may be part way through the file. The data from before this restore was saved first, at {} — restoring that file puts it back.\n{}",
+            code,
+            target.database,
+            safety.display(),
+            output.trim()
+        ));
+    }
+    Ok(json!({
+        "restored": true,
+        "database": target.database,
+        "backup": path_str,
+        "safetyBackup": safety.display().to_string(),
+        "safetyBytes": safety_bytes,
+        "output": output,
     }))
 }
 
@@ -465,5 +574,49 @@ Migrations that have already been applied:
         assert!(backup_is_usable(&filled));
         assert!(!backup_is_usable(&dir.join("missing.sql")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_this_databases_backups_are_listed_newest_first() {
+        let dir = std::env::temp_dir().join(format!("osler-d1-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("osler-cloud-100.sql"), b"CREATE TABLE a(id);").unwrap();
+        std::fs::write(dir.join("osler-cloud-200.sql"), b"CREATE TABLE b(id);").unwrap();
+        std::fs::write(dir.join("osler-exams-300.sql"), b"CREATE TABLE c(id);").unwrap();
+        std::fs::write(dir.join("osler-cloud-50.sql"), b"").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"hello").unwrap();
+        std::fs::write(dir.join("osler-cloud-2-150.sql"), b"CREATE TABLE d(id);").unwrap();
+
+        let listed = list_backups_for(&dir, "osler-cloud");
+        let names: Vec<String> = listed
+            .iter()
+            .map(|(_, p, _)| p.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["osler-cloud-200.sql", "osler-cloud-100.sql"]);
+        assert_eq!(listed[0].0, 200);
+        assert!(listed[0].2 > 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_restore_only_accepts_a_backup_of_that_same_database() {
+        let dir = std::env::temp_dir().join(format!("osler-d1-restore-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("osler-cloud-100.sql"), b"CREATE TABLE a(id);").unwrap();
+        std::fs::write(dir.join("osler-exams-300.sql"), b"CREATE TABLE c(id);").unwrap();
+
+        assert!(find_backup(&dir, "osler-cloud", "osler-cloud-100.sql").is_some());
+        assert!(find_backup(&dir, "osler-cloud", "osler-exams-300.sql").is_none());
+        assert!(find_backup(&dir, "osler-cloud", "../osler-cloud-100.sql").is_none());
+        assert!(find_backup(&dir, "osler-cloud", "osler-cloud-999.sql").is_none());
+        assert!(find_backup(&dir, "osler-cloud", "osler-cloud-2-150.sql").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_backup_stamp_comes_only_from_a_sql_file_name() {
+        assert_eq!(backup_stamp("osler-cloud-1723870000.sql"), Some(1723870000));
+        assert_eq!(backup_stamp("osler-cloud.sql"), None);
+        assert_eq!(backup_stamp("osler-cloud-latest.sql"), None);
     }
 }
