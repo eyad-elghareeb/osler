@@ -261,6 +261,8 @@ pub async fn instances_update_all(
     let branch = branch
         .filter(|b| !b.trim().is_empty())
         .unwrap_or_else(|| crate::core_sync::DEFAULT_BRANCH.to_string());
+    let plan_repo = repo.clone();
+    let plan_branch = branch.clone();
     let results = tauri::async_runtime::spawn_blocking(move || {
         let mut out: Vec<Value> = Vec::new();
         for entry in &registry.instances {
@@ -272,7 +274,7 @@ pub async fn instances_update_all(
                 }));
                 continue;
             }
-            let plan = crate::core_sync::build_plan(&root, &repo, &branch);
+            let plan = crate::core_sync::build_plan(&root, &plan_repo, &plan_branch);
             let state = plan_state(&plan);
             if state != "behind" {
                 out.push(json!({
