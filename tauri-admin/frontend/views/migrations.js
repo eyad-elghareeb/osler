@@ -1,0 +1,202 @@
+// views/migrations.js — Database migrations, with a backup in front of them.
+//
+// Each database the Worker declares gets a card: what wrangler says is still
+// pending, when it was last backed up, and one button that applies. The apply
+// button stays disabled until a usable backup exists, because a migration that
+// goes wrong cannot be fixed by deploying again.
+
+(function () {
+  "use strict";
+
+  const { invoke, toast, helpers } = window.OslerAdmin;
+  const { el, svgIcon, t } = helpers;
+
+  let targets = [];
+  let state = {}; // database -> { pending, applied, checked, backup, busy }
+
+  function stateFor(database) {
+    if (!state[database]) state[database] = { pending: [], applied: [], checked: false, backup: null, busy: false };
+    return state[database];
+  }
+
+  function muted(text, extra) {
+    return el("span", { style: Object.assign({ fontSize: "0.75rem", color: "var(--text-muted)" }, extra || {}) }, text);
+  }
+
+  async function loadTargets() {
+    const res = await invoke("d1_targets");
+    targets = (res && res.targets) || [];
+    for (const target of targets) {
+      const s = stateFor(target.database);
+      if (!s.backup && target.backup) s.backup = target.backup;
+    }
+  }
+
+  async function checkStatus(database) {
+    const s = stateFor(database);
+    s.busy = true;
+    render();
+    try {
+      const res = await invoke("d1_migration_status", { database });
+      s.pending = res.pending || [];
+      s.applied = res.applied || [];
+      s.checked = true;
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error");
+    } finally {
+      s.busy = false;
+      render();
+    }
+  }
+
+  async function backup(database) {
+    const s = stateFor(database);
+    s.busy = true;
+    render();
+    try {
+      const res = await invoke("d1_backup", { database });
+      s.backup = { path: res.path, bytes: res.bytes };
+      toast(t("migrations.backupDone", { database }), "success");
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error");
+    } finally {
+      s.busy = false;
+      render();
+    }
+  }
+
+  async function apply(database) {
+    const s = stateFor(database);
+    if (!s.backup) {
+      toast(t("migrations.needBackup"), "error");
+      return;
+    }
+    const ok = window.confirm(
+      t("migrations.applyConfirm", { database, count: String(s.pending.length) })
+    );
+    if (!ok) return;
+    s.busy = true;
+    render();
+    try {
+      await invoke("d1_apply_migrations", { database });
+      toast(t("migrations.applied", { database }), "success");
+      await checkStatus(database);
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error");
+    } finally {
+      s.busy = false;
+      render();
+    }
+  }
+
+  function statusLine(target) {
+    const s = stateFor(target.database);
+    if (!s.checked) {
+      return el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("migrations.notChecked"));
+    }
+    if (!s.pending.length) {
+      return el("div", { style: { fontSize: "0.8125rem", color: "var(--success)", fontWeight: "600" } },
+        t("migrations.upToDate", { count: String(s.applied.length) }));
+    }
+    const box = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.25rem" } });
+    box.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--warning, var(--info))", fontWeight: "600" } },
+      t("migrations.pending", { count: String(s.pending.length) })));
+    const list = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.125rem" } });
+    for (const name of s.pending) {
+      list.appendChild(el("code", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } }, name));
+    }
+    box.appendChild(list);
+    return box;
+  }
+
+  function backupLine(target) {
+    const s = stateFor(target.database);
+    if (!s.backup) {
+      return el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } }, t("migrations.noBackup"));
+    }
+    const kb = Math.max(1, Math.round((s.backup.bytes || 0) / 1024));
+    return el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: "1.5" } },
+      t("migrations.backupAt", { kb: String(kb) }) + " " + s.backup.path);
+  }
+
+  function targetCard(target) {
+    const s = stateFor(target.database);
+    const card = el("div", { class: "card", style: { padding: "1.25rem", marginBottom: "1rem" } });
+
+    const head = el("div", { style: { display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.5rem" } });
+    head.appendChild(el("div", { style: { fontWeight: "600", fontSize: "0.9375rem" } }, target.database));
+    head.appendChild(el("code", { style: { fontSize: "0.6875rem", color: "var(--text-muted)" } }, target.binding));
+    head.appendChild(muted(target.migrationsDir));
+    card.appendChild(head);
+
+    card.appendChild(statusLine(target));
+    card.appendChild(el("div", { style: { marginTop: "0.5rem" } }, backupLine(target)));
+
+    const row = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", marginTop: "0.875rem" } });
+    const checkBtn = el("button", { class: "btn btn-sm", disabled: s.busy ? true : false },
+      t("migrations.check"));
+    checkBtn.addEventListener("click", () => checkStatus(target.database));
+    row.appendChild(checkBtn);
+
+    const backupBtn = el("button", { class: "btn btn-sm", disabled: s.busy ? true : false },
+      t("migrations.backup"));
+    backupBtn.addEventListener("click", () => backup(target.database));
+    row.appendChild(backupBtn);
+
+    const canApply = !s.busy && s.checked && s.pending.length > 0 && !!s.backup;
+    const applyBtn = el("button", {
+      class: "btn btn-sm",
+      style: { background: canApply ? "var(--danger)" : "", color: canApply ? "#fff" : "", border: canApply ? "none" : "" },
+      disabled: canApply ? false : true,
+      title: !s.backup ? t("migrations.needBackup") : "",
+    }, t("migrations.apply"));
+    applyBtn.addEventListener("click", () => apply(target.database));
+    row.appendChild(applyBtn);
+    card.appendChild(row);
+
+    return card;
+  }
+
+  function render() {
+    const body = document.getElementById("migrations-body");
+    if (!body) return;
+    body.innerHTML = "";
+    if (!targets.length) {
+      body.appendChild(el("div", { class: "card", style: { padding: "1.25rem" } },
+        el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("migrations.empty"))));
+      return;
+    }
+    for (const target of targets) body.appendChild(targetCard(target));
+  }
+
+  window.OslerAdminViews = window.OslerAdminViews || {};
+  window.OslerAdminViews.migrations = async function (view) {
+    const wrap = el("div", { class: "view osler-fade-in" });
+
+    const header = el("div", { class: "view-header" },
+      el("div", {},
+        el("h1", { class: "view-title" }, svgIcon("M4 7h16M4 12h16M4 17h10", 20), " " + t("migrations.title")),
+        el("p", { class: "view-subtitle" }, t("migrations.subtitle"))));
+    const refresh = el("button", { class: "btn btn-sm" }, t("migrations.refresh"));
+    refresh.addEventListener("click", async () => {
+      try {
+        await loadTargets();
+        render();
+      } catch (e) {
+        toast(t("toast.error", { msg: String(e) }), "error");
+      }
+    });
+    header.appendChild(refresh);
+    wrap.appendChild(header);
+
+    wrap.appendChild(el("div", { id: "migrations-body" }));
+    view.appendChild(wrap);
+
+    try {
+      await loadTargets();
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error");
+    }
+    render();
+  };
+})();

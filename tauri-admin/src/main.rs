@@ -7,7 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use osler_admin_lib::commands::{ProjectRoot, RunnerState};
-use osler_admin_lib::{cf_limits, commands, config, core_sync, deploy, github, instance_updater, prereq, setup};
+use osler_admin_lib::{cf_limits, commands, config, core_sync, d1, deploy, github, instance_updater, prereq, setup};
 use std::sync::Arc;
 
 fn main() {
@@ -74,6 +74,10 @@ fn main() {
             github::gh_set_repo_variable,
             github::gh_set_env_variable,
             github::gh_set_env_secret,
+            d1::d1_targets,
+            d1::d1_migration_status,
+            d1::d1_backup,
+            d1::d1_apply_migrations,
             // Deploy (Vercel / GitHub Pages / Cloudflare Pages / Netlify)
             deploy::get_deploy_config,
             deploy::set_deploy_config,

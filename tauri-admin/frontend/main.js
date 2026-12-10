@@ -292,6 +292,7 @@
     { route: "configure", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", labelKey: "nav.configure" },
     { route: "cloud-services", icon: "M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4", labelKey: "nav.cloudServices" },
     { route: "run-publish", icon: "M3.5 13.5 12 5l8.5 8.5 M5 12v8h14v-8 M12 5v15", labelKey: "nav.runPublish" },
+    { route: "migrations", icon: "M4 7h16M4 12h16M4 17h10", labelKey: "nav.migrations" },
     { route: "prereq", icon: "M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", labelKey: "nav.prereqs" },
   ];
 
@@ -489,6 +490,7 @@
     register("configure", window.OslerAdminViews.configure);
     register("cloud-services", window.OslerAdminViews.cloudServices);
     register("run-publish", window.OslerAdminViews.runPublish);
+    register("migrations", window.OslerAdminViews.migrations);
     register("start", window.OslerAdminViews.start);
     register("git", window.OslerAdminViews.git);
     register("deploy", window.OslerAdminViews.deploy);
