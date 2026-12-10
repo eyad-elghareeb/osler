@@ -23,7 +23,21 @@ runNpx(
   ["esbuild", "src/lib/osler/richtext.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outfile=${OUT}`, "--log-level=error"],
 );
 
-const { renderRichText, renderTables, resolveContentAsset } = createRequire(import.meta.url)(`../${OUT}`);
+// The asset resolver prefers the Worker URL whenever the instance is
+// cloud-enabled, and `NEXT_PUBLIC_CLOUD_API_URL` in the environment is part of
+// that decision (content-url.ts reads it first). Inheriting whatever the machine
+// exports made every URL assertion below fail on a cloud-enabled checkout while
+// CI, which exports nothing, stayed green. Pin it per case instead and cover both
+// bases: bundled /osler-content/ paths and Worker /v1/content/ paths.
+const requireBundle = createRequire(import.meta.url);
+const loadRichtext = () => {
+  const resolved = requireBundle.resolve(`../${OUT}`);
+  delete requireBundle.cache[resolved];
+  return requireBundle(resolved);
+};
+const ambientCloudUrl = process.env.NEXT_PUBLIC_CLOUD_API_URL;
+process.env.NEXT_PUBLIC_CLOUD_API_URL = "";
+const { renderRichText, renderTables, resolveContentAsset } = loadRichtext();
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -142,6 +156,22 @@ eq(resolveContentAsset("//cdn.test/a.png", CAT, PACK), "//cdn.test/a.png", "prot
 eq(resolveContentAsset("/img/a.png", CAT, PACK), "/img/a.png", "root-relative url");
 eq(resolveContentAsset("data:image/png;base64,AAA", CAT, PACK), "data:image/png;base64,AAA", "data uri");
 eq(resolveContentAsset("", CAT, PACK), "", "empty src");
+
+// --- cloud-enabled instance: Worker URLs ---------------------------------
+// Same resolver, one cloud API URL in the environment. Every relative asset then
+// points at the Worker's R2-backed route instead of the bundled path.
+const WORKER = "https://worker.example.test";
+process.env.NEXT_PUBLIC_CLOUD_API_URL = WORKER;
+const cloud = loadRichtext();
+const workerUrl = (rel) => `${WORKER}/v1/content/${CAT}/${PACK}${rel}`;
+eq(cloud.resolveContentAsset("ecg.png", CAT, PACK), workerUrl("images/ecg.png"), "cloud instance: bare filename goes to the Worker");
+eq(cloud.resolveContentAsset("figures/ecg.png", CAT, PACK), workerUrl("figures/ecg.png"), "cloud instance: nested path");
+eq(cloud.resolveContentAsset("https://cdn.test/a.png", CAT, PACK), "https://cdn.test/a.png", "cloud instance: absolute url untouched");
+eq(cloud.renderRichText("![](ecg.png)", CAT, PACK), img(workerUrl("images/ecg.png")), "cloud instance: a rendered image uses the Worker url");
+eq(cloud.renderRichText("![](ecg.png)", CAT, PACK, { resolveAsset: () => "https://cdn.test/x.png" }),
+   img("https://cdn.test/x.png"), "cloud instance: an injected resolver still wins");
+if (ambientCloudUrl === undefined) delete process.env.NEXT_PUBLIC_CLOUD_API_URL;
+else process.env.NEXT_PUBLIC_CLOUD_API_URL = ambientCloudUrl;
 
 if (failures.length) {
   console.error(`test:richtext - ${failures.length} failure(s)`);
