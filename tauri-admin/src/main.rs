@@ -85,6 +85,8 @@ fn main() {
             instances::instances_add,
             instances::instances_remove,
             instances::instances_default_root,
+            instances::instances_plan_updates,
+            instances::instances_update_all,
             // Deploy (Vercel / GitHub Pages / Cloudflare Pages / Netlify)
             deploy::get_deploy_config,
             deploy::set_deploy_config,

@@ -182,6 +182,135 @@ pub async fn instances_remove(app: AppHandle, path: String) -> Result<Value, Str
     Ok(json!({ "removed": true, "path": path }))
 }
 
+/// What an update run would do to one instance, in one word. A blocked
+/// instance is never written to, and that check comes before anything else so
+/// a missing credential cannot look like "nothing to do".
+pub fn plan_state(plan: &crate::core_sync::CoreUpdatePlan) -> &'static str {
+    if plan.blocker.is_some() {
+        "blocked"
+    } else if plan.up_to_date || plan.changed_count == 0 {
+        "current"
+    } else {
+        "behind"
+    }
+}
+
+/// What main has for every instance in the list. Nothing is written here.
+#[tauri::command]
+pub async fn instances_plan_updates(
+    app: AppHandle,
+    repo: Option<String>,
+    branch: Option<String>,
+) -> Result<Value, String> {
+    let registry = read_registry(&app);
+    let repo = repo
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or_else(|| crate::core_sync::DEFAULT_REPO.to_string());
+    let branch = branch
+        .filter(|b| !b.trim().is_empty())
+        .unwrap_or_else(|| crate::core_sync::DEFAULT_BRANCH.to_string());
+    let plan_repo = repo.clone();
+    let plan_branch = branch.clone();
+    let rows = tauri::async_runtime::spawn_blocking(move || {
+        registry
+            .instances
+            .iter()
+            .map(|entry| {
+                let root = PathBuf::from(&entry.path);
+                if !is_instance_dir(&root) {
+                    return json!({
+                        "path": entry.path,
+                        "name": entry.name,
+                        "state": "missing",
+                        "changed": 0,
+                        "added": 0,
+                    });
+                }
+                let plan = crate::core_sync::build_plan(&root, &plan_repo, &plan_branch);
+                json!({
+                    "path": entry.path,
+                    "name": entry.name,
+                    "state": plan_state(&plan),
+                    "blocker": plan.blocker,
+                    "changed": plan.changed_count,
+                    "added": plan.added_count,
+                    "latestCommit": plan.latest_commit,
+                    "instanceCommit": plan.instance_commit,
+                })
+            })
+            .collect::<Vec<Value>>()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(json!({ "repo": repo, "branch": branch, "instances": rows }))
+}
+
+/// Update every instance that is behind. One after another, because each one
+/// downloads files and writes them; a failure on one is recorded and the rest
+/// still run, so a single broken folder cannot block the others.
+#[tauri::command]
+pub async fn instances_update_all(
+    app: AppHandle,
+    repo: Option<String>,
+    branch: Option<String>,
+) -> Result<Value, String> {
+    let registry = read_registry(&app);
+    let repo = repo
+        .filter(|r| !r.trim().is_empty())
+        .unwrap_or_else(|| crate::core_sync::DEFAULT_REPO.to_string());
+    let branch = branch
+        .filter(|b| !b.trim().is_empty())
+        .unwrap_or_else(|| crate::core_sync::DEFAULT_BRANCH.to_string());
+    let plan_repo = repo.clone();
+    let plan_branch = branch.clone();
+    let results = tauri::async_runtime::spawn_blocking(move || {
+        let mut out: Vec<Value> = Vec::new();
+        for entry in &registry.instances {
+            let root = PathBuf::from(&entry.path);
+            if !is_instance_dir(&root) {
+                out.push(json!({
+                    "path": entry.path, "name": entry.name, "state": "missing",
+                    "updated": 0, "added": 0,
+                }));
+                continue;
+            }
+            let plan = crate::core_sync::build_plan(&root, &plan_repo, &plan_branch);
+            let state = plan_state(&plan);
+            if state != "behind" {
+                out.push(json!({
+                    "path": entry.path, "name": entry.name, "state": state,
+                    "blocker": plan.blocker, "updated": 0, "added": 0,
+                }));
+                continue;
+            }
+            let mut noop = |_: usize, _: usize, _: &str| {};
+            match crate::core_sync::apply_plan(&root, &plan, &mut noop) {
+                Ok(res) => out.push(json!({
+                    "path": entry.path,
+                    "name": entry.name,
+                    "state": "updated",
+                    "updated": res.get("updated").cloned().unwrap_or(json!(0)),
+                    "added": res.get("added").cloned().unwrap_or(json!(0)),
+                    "failed": res.get("failed").cloned().unwrap_or(json!(0)),
+                    "commit": plan.latest_commit,
+                })),
+                Err(e) => out.push(json!({
+                    "path": entry.path,
+                    "name": entry.name,
+                    "state": "failed",
+                    "error": e,
+                    "updated": 0,
+                    "added": 0,
+                })),
+            }
+        }
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(json!({ "repo": repo, "branch": branch, "results": results }))
+}
+
 /// The folder a new instance would be created in, for the dialog to show.
 #[tauri::command]
 pub async fn instances_default_root(app: AppHandle) -> Result<Value, String> {
@@ -256,6 +385,35 @@ mod instance_tests {
         assert!(is_instance_dir(&dir));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(!is_instance_dir(&dir));
+    }
+
+    fn empty_plan(blocker: Option<&str>, up_to_date: bool, changed: usize) -> crate::core_sync::CoreUpdatePlan {
+        crate::core_sync::CoreUpdatePlan {
+            repo: "eyad-elghareeb/osler".into(),
+            branch: "main".into(),
+            latest_commit: "abc".into(),
+            latest_date: String::new(),
+            latest_message: String::new(),
+            instance_commit: None,
+            up_to_date,
+            can_update: blocker.is_none(),
+            blocker: blocker.map(|b| b.to_string()),
+            changed: Vec::new(),
+            changed_count: changed,
+            added_count: 0,
+            protected_paths: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_blocked_instance_is_never_classified_as_something_to_update() {
+        // A missing credential must not look like "nothing to do", and must
+        // never be classified as work the run may perform.
+        assert_eq!(plan_state(&empty_plan(Some("no token"), false, 7)), "blocked");
+        assert_eq!(plan_state(&empty_plan(Some("no token"), true, 0)), "blocked");
+        assert_eq!(plan_state(&empty_plan(None, true, 0)), "current");
+        assert_eq!(plan_state(&empty_plan(None, false, 0)), "current");
+        assert_eq!(plan_state(&empty_plan(None, false, 3)), "behind");
     }
 
     #[test]
