@@ -71,6 +71,8 @@ fn main() {
             github::gh_dispatch_deploy,
             github::gh_dispatch_migration,
             github::gh_migration_run_status,
+            github::gh_dispatch_update,
+            github::gh_update_run_status,
             github::gh_deploy_run_status,
             github::gh_deploy_setup_state,
             github::gh_set_repo_variable,
