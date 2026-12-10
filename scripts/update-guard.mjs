@@ -11,6 +11,10 @@
 //      before it reaches git.
 //   4. The run must come from main, the branch a deploy reads.
 //
+// It also owns how the run reaches the upstream (upstreamUrl): anonymously when
+// the upstream is public, with a token only when one is set, because a token
+// that is not there should not stop an update from a public project.
+//
 // Prints `run=` on stdout for $GITHUB_OUTPUT; human messages on stderr.
 // Refusals exit non-zero with a ::error:: line.
 
@@ -42,6 +46,20 @@ export function decideUpdate({ event, ref, upstream, branch, repository }) {
   return { run: true, reason: `merging ${source} ${target} into a pull request` };
 }
 
+// The remote URL for the upstream. A public upstream needs nothing, so the
+// token is optional: present for a private upstream, absent otherwise. A token
+// copied into a secret often arrives with a newline, and an upstream typed with
+// its .git suffix must not become name.git.git.
+export function upstreamUrl({ upstream, token }) {
+  const source = (upstream || "").trim().replace(/\.git$/i, "");
+  const secret = (token || "").trim();
+  if (!source) {
+    throw new Error("No upstream repository was given, so there is nothing to read.");
+  }
+  if (!secret) return `https://github.com/${source}.git`;
+  return `https://x-access-token:${secret}@github.com/${source}.git`;
+}
+
 const isCli = process.argv[1] && import.meta.url === `file://${process.argv[1]}`;
 
 if (isCli) {
@@ -53,9 +71,15 @@ if (isCli) {
     repository: process.env.REPOSITORY,
   };
   try {
-    const result = decideUpdate({ event, ref, upstream, branch, repository });
-    console.error(result.reason);
-    console.log(`run=${result.run}`);
+    if (process.env.MODE === "remote") {
+      const url = upstreamUrl({ upstream: process.env.UPSTREAM, token: process.env.UPSTREAM_TOKEN });
+      console.error(url.includes("@") ? "reading the upstream with a token" : "reading the upstream anonymously");
+      console.log(`url=${url}`);
+    } else {
+      const result = decideUpdate({ event, ref, upstream, branch, repository });
+      console.error(result.reason);
+      console.log(`run=${result.run}`);
+    }
   } catch (e) {
     console.error(`::error::${e.message}`);
     process.exit(1);
