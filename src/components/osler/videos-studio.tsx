@@ -64,6 +64,18 @@ import {
 } from "@/lib/osler/native";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { staggerContainer, staggerContainerFlat, fadeUp, MOTION_TRANSITION } from "@/lib/osler/motion";
+import {
+  DEFAULT_SPEED,
+  FINISH_MARGIN_S,
+  RESUME_MIN_S,
+  SPEED_MAX,
+  SPEED_MIN,
+  clampRate,
+  fmtRate,
+  fmtTime,
+  parseStoredRate,
+  resumeFromEntry,
+} from "@/lib/osler/videos/playback";
 
 /* ── Constants ─────────────────────────────────────────────────────── */
 
@@ -77,18 +89,10 @@ const VIDEO_COLOR = ENGINE_META.video.color;
  * the player can't honor.
  */
 const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4];
-const SPEED_MIN = 0.25;
-const SPEED_MAX = 4;
-/** Fresh installs (and any undecodable stored value) start here. */
-const DEFAULT_SPEED = 1;
 const YT_MAX_RATE = 2;
 const YT_PLAYBACK_RATES = PLAYBACK_RATES.filter((r) => r <= YT_MAX_RATE);
 const SPEED_STEP = 0.1;
 
-/** Resume only when past the intro seconds… */
-const RESUME_MIN_S = 5;
-/** …and never into the last seconds (counts as finished). */
-const FINISH_MARGIN_S = 10;
 /** Position writes are throttled to this cadence; pause/unmount flush. */
 const PROGRESS_SAVE_MS = 5000;
 /** Sync dirty-marks are throttled to this cadence — the 5s local tick must
@@ -96,31 +100,6 @@ const PROGRESS_SAVE_MS = 5000;
  *  D1 writes and realtime pokes). Pause / exit flushes always notify, so
  *  quitting mid-video still resumes everywhere. */
 const PROGRESS_SYNC_MS = 60000;
-
-function clampRate(next: number): number {
-  const rounded = Math.round(next * 100) / 100;
-  return Math.min(SPEED_MAX, Math.max(SPEED_MIN, rounded));
-}
-
-function parseStoredRate(val: string | null | undefined): number {
-  if (val == null) return DEFAULT_SPEED;
-  const n = Number.parseFloat(val);
-  if (!Number.isFinite(n)) return DEFAULT_SPEED;
-  return clampRate(n);
-}
-
-/** "1x" / "1.5x" / "2.25x" — trims float drift from repeated ±0.1 steps. */
-function fmtRate(r: number): string {
-  return `${String(Number.parseFloat(r.toFixed(2)))}x`;
-}
-
-/** Saved position → resume offset, or undefined when the video is fresh,
- *  barely started, or was left inside the finish margin (counts as done). */
-function resumeFromEntry(e: { t: number; d?: number } | null): number | undefined {
-  if (!e || !Number.isFinite(e.t) || e.t < RESUME_MIN_S) return undefined;
-  if (e.d != null && Number.isFinite(e.d) && e.d > 0 && e.t >= e.d - FINISH_MARGIN_S) return undefined;
-  return Math.floor(e.t);
-}
 
 /** Alternative YouTube frontend host (set via NEXT_PUBLIC_INVIDIOUS_HOST in .env.local). */
 const INVIDIOUS_HOST = process.env.NEXT_PUBLIC_INVIDIOUS_HOST;
@@ -184,13 +163,6 @@ function ensureYouTubeApiLoaded(): Promise<void> {
 }
 
 /* ── Helpers ───────────────────────────────────────────────────────── */
-
-function fmtTime(s: number): string {
-  if (!isFinite(s) || s < 0) return "0:00";
-  const m = Math.floor(s / 60);
-  const sec = Math.floor(s % 60);
-  return `${m}:${sec < 10 ? "0" : ""}${sec}`;
-}
 
 /* ── Component ─────────────────────────────────────────────────────── */
 

@@ -230,7 +230,7 @@ export function countQuestions(content: AnyContent | null | undefined): number {
   if (!content) return 0;
   switch (content.type) {
     case "quiz":
-      return content.questions.length + countEmqStems(content.emqs) + (content.prompts?.length ?? 0);
+      return (content.questions?.length ?? 0) + countEmqStems(content.emqs) + (content.prompts?.length ?? 0);
     case "bank":
       return (
         (content.passages ?? []).reduce((a, p) => a + p.questions.length, 0) +
@@ -246,11 +246,11 @@ export function countQuestions(content: AnyContent | null | undefined): number {
         (content.prompts?.length ?? 0)
       );
     case "flashcard":
-      return content.cards.length;
+      return content.cards?.length ?? 0;
     case "written":
       return content.prompts.length + (content.questions?.length ?? 0);
     case "osce":
-      return content.stations.length;
+      return content.stations?.length ?? 0;
     default:
       return 0;
   }

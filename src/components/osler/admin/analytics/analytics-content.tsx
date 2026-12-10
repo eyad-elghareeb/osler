@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { formatNumber } from "@/lib/number-format";
 import type { ReactNode } from "react";
 import {
   BookOpenCheck, Flag, Gauge, Layers, Share2, Target, Timer, Users, Zap,
@@ -77,7 +78,7 @@ function BarListRow({ label, value, max, color, unit }: {
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="text-muted-foreground truncate">{label}</span>
         <span className="shrink-0 font-mono tabular-nums">
-          {value.toLocaleString()} <span className="text-muted-foreground">{unit}</span>
+          {formatNumber(value)} <span className="text-muted-foreground">{unit}</span>
         </span>
       </div>
       <MetricBar value={value} max={max} color={color} label={label} />
@@ -224,21 +225,21 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
             <StatTile
               compact
               label={t("admin.analytics.content.kpi.packs")}
-              value={data.totalPacks.toLocaleString()}
+              value={formatNumber(data.totalPacks)}
               icon={Layers}
               color="primary"
             />
             <StatTile
               compact
               label={t("admin.analytics.content.kpi.users")}
-              value={data.totalUsers.toLocaleString()}
+              value={formatNumber(data.totalUsers)}
               icon={Users}
               color="info"
             />
             <StatTile
               compact
               label={t("admin.analytics.content.kpi.attempts")}
-              value={data.totalAttempts.toLocaleString()}
+              value={formatNumber(data.totalAttempts)}
               icon={Target}
               color="success"
             />
@@ -281,7 +282,7 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
                         content={
                           <ChartTooltip
                             hideLabel
-                            valueFormatter={(v) => `${Number(v).toLocaleString()}×`}
+                            valueFormatter={(v) => `${formatNumber(Number(v))}×`}
                           />
                         }
                       />
@@ -305,7 +306,7 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
                 </ChartContainer>
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                   <span className="text-lg font-bold tabular-nums leading-tight">
-                    {data.totalAttempts.toLocaleString()}
+                    {formatNumber(data.totalAttempts)}
                   </span>
                   <span className="text-2xs uppercase tracking-wider text-muted-foreground">
                     {t("admin.analytics.content.kpi.attempts")}
@@ -324,7 +325,7 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
                       <span className="truncate">{info.label}</span>
                     </span>
                     <span className="font-mono tabular-nums text-muted-foreground shrink-0">
-                      {e.attempts.toLocaleString()}×{e.accuracy != null ? ` · ${e.accuracy}%` : ""}
+                      {formatNumber(e.attempts)}×{e.accuracy != null ? ` · ${e.accuracy}%` : ""}
                     </span>
                   </div>
                 );
@@ -370,11 +371,11 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
               ))}
               <div className="pt-2 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
                 <span>
-                  {t("admin.analytics.content.col.questions")}: {data.totalQuestions.toLocaleString()}
+                  {t("admin.analytics.content.col.questions")}: {formatNumber(data.totalQuestions)}
                 </span>
                 <span className="flex items-center gap-1">
                   <Flag className="size-3 text-warning" />
-                  {data.flaggedQuestions.toLocaleString()}
+                  {formatNumber(data.flaggedQuestions)}
                 </span>
               </div>
             </MiniCard>
@@ -404,7 +405,7 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <span className="hidden sm:inline text-2xs text-muted-foreground">{info.label}</span>
-                          <span className="font-mono font-medium tabular-nums">{p.attempts.toLocaleString()}</span>
+                          <span className="font-mono font-medium tabular-nums">{formatNumber(p.attempts)}</span>
                         </div>
                       </div>
                       <div className="mt-2 ms-8 space-y-1.5">
@@ -415,8 +416,8 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
                           />
                         </div>
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                          <span>{t("admin.analytics.content.col.users")}: {p.users.toLocaleString()}</span>
-                          <span>{t("admin.analytics.content.col.questions")}: {p.questions.toLocaleString()}</span>
+                          <span>{t("admin.analytics.content.col.users")}: {formatNumber(p.users)}</span>
+                          <span>{t("admin.analytics.content.col.questions")}: {formatNumber(p.questions)}</span>
                           <span>{t("admin.analytics.content.col.accuracy")}: {p.accuracy != null ? `${p.accuracy}%` : "—"}</span>
                           {p.firstTryRate != null && (
                             <span>{t("admin.analytics.content.col.firstTry")}: {p.firstTryRate}%</span>
@@ -426,7 +427,7 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
                           )}
                           {p.flagged > 0 && (
                             <span className="text-warning">
-                              {t("admin.analytics.content.col.flagged")}: {p.flagged.toLocaleString()}
+                              {t("admin.analytics.content.col.flagged")}: {formatNumber(p.flagged)}
                             </span>
                           )}
                           <span className="ms-auto">{t("admin.analytics.content.col.lastSolved")}: {fmtWhen(p.lastSolvedAt)}</span>
@@ -440,7 +441,7 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
                               <div key={u.username} className="flex items-center justify-between gap-3 text-xs">
                                 <span className="truncate">{u.username}</span>
                                 <span className="font-mono tabular-nums shrink-0">
-                                  {u.attempts.toLocaleString()}× {u.accuracy != null ? `· ${u.accuracy}%` : ""}
+                                  {formatNumber(u.attempts)}× {u.accuracy != null ? `· ${u.accuracy}%` : ""}
                                 </span>
                               </div>
                             ))}
@@ -489,8 +490,8 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
                           />
                         </div>
                         <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                          <span>{t("admin.analytics.content.col.packs")}: {u.packs.toLocaleString()}</span>
-                          <span className="ms-auto">{t("admin.analytics.content.col.attempts")}: {u.attempts.toLocaleString()}</span>
+                          <span>{t("admin.analytics.content.col.packs")}: {formatNumber(u.packs)}</span>
+                          <span className="ms-auto">{t("admin.analytics.content.col.attempts")}: {formatNumber(u.attempts)}</span>
                         </div>
                       </div>
                     </li>

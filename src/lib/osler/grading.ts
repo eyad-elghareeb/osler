@@ -110,7 +110,7 @@ function buildUserPrompt(
   return parts.join("\n");
 }
 
-function parseJsonResponse(text: string): Record<string, unknown> {
+export function parseJsonResponse(text: string): Record<string, unknown> {
   const cleaned = String(text).trim()
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
@@ -128,14 +128,25 @@ function parseJsonResponse(text: string): Record<string, unknown> {
   }
 }
 
-function normalizeEvaluation(raw: Record<string, unknown>, source: string): WrittenEvaluation {
+export function normalizeEvaluation(raw: Record<string, unknown>, source: string): WrittenEvaluation {
   let rawScore = raw.score;
   let score: number | null;
   if (rawScore === null || rawScore === undefined || rawScore === "" || rawScore === "N/A") {
     score = null;
   } else {
-    const n = Number(rawScore);
-    score = isFinite(n) ? n : null;
+    // A model that answers "85%" or "85/100" means 85, and `Number()` turns
+    // that into NaN - which used to hand the student "not assessed" for a
+    // perfectly good grade. Accept the integer with an optional percentage
+    // suffix; anything genuinely ambiguous (a 0-1 fraction, "high", "1/2")
+    // still reads as ungradable rather than a guess.
+    const text = typeof rawScore === "string" ? rawScore.trim() : "";
+    const match = text ? /^(\d{1,3}(?:\.\d+)?)\s*(?:%|percent|points?|\/\s*100)?$/i.exec(text) : null;
+    const n = match ? Number(match[1]) : Number(rawScore);
+    // Only a value strictly between 0 and 1 is ambiguous (a fraction whose
+    // scale we cannot know); 0, negatives and anything >= 1 go through and are
+    // clamped below.
+    const plausible = isFinite(n) && !(n > 0 && n < 1);
+    score = plausible ? n : null;
   }
   if (score !== null) score = Math.max(0, Math.min(100, Math.round(score)));
 
@@ -153,7 +164,10 @@ function normalizeEvaluation(raw: Record<string, unknown>, source: string): Writ
       ? raw.gaps.split("\n").map((s) => s.replace(/^[-*•]\s*/, "").trim()).filter(Boolean)
       : [];
 
-  const feedback = raw.feedback ? String(raw.feedback).trim() : "Review the model answer and adjust your final mark if needed.";
+  // Trim before the emptiness check: a reply of "   " used to pass the truthy
+  // test and then trim to "", leaving the card with a blank feedback body.
+  const feedbackText = raw.feedback ? String(raw.feedback).trim() : "";
+  const feedback = feedbackText || "Review the model answer and adjust your final mark if needed.";
 
   return { score, passed, strengths, gaps, feedback, source };
 }

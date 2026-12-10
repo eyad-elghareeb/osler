@@ -634,7 +634,7 @@ export function AiAssistant({
               ? "fixed inset-0 z-50 bg-card flex flex-col safe-px safe-pt"
               // Docked root starts below the grown session header (3rem +
               // top inset); no bottom inset here, the composer owns it.
-              : "fixed right-0 top-[calc(3rem+var(--osler-top-inset,0px))] bottom-0 z-50 border-l border-border bg-card shadow-e4 flex flex-col"
+              : "fixed end-0 top-[calc(3rem+var(--osler-top-inset,0px))] bottom-0 z-50 border-s border-border bg-card shadow-e4 flex flex-col"
             }
             style={
               isPhone
@@ -730,8 +730,8 @@ const ChatBubble = React.memo(function ChatBubble({ msg, isStreaming }: { msg: M
         className={cn(
           "px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed",
           isUser
-            ? "bg-primary/10 border border-primary/20 text-foreground rounded-tr-sm"
-            : "bg-card border border-border text-foreground rounded-tl-sm shadow-e1"
+            ? "bg-primary/10 border border-primary/20 text-foreground rounded-se-sm"
+            : "bg-card border border-border text-foreground rounded-ss-sm shadow-e1"
         )}
       >
         {/* Pending reply: the orb + status live INSIDE this bubble — a

@@ -2106,7 +2106,7 @@ function FlashcardStudioInner({
               title={t("flash.prevCardTooltip")}
               aria-label={t("flash.prevCardTooltip")}
             >
-              <ChevronLeft className="size-4" />
+              <ChevronLeft className="size-4 rtl-flip-x" />
             </button>
             <div className="text-xs text-muted-foreground tabular-nums min-w-[3.5rem] text-center">
               {cardIndex + 1} / {totalCount}
@@ -2123,7 +2123,7 @@ function FlashcardStudioInner({
               title={t("flash.nextCardTooltip")}
               aria-label={t("flash.nextCardTooltip")}
             >
-              <ChevronRight className="size-4" />
+              <ChevronRight className="size-4 rtl-flip-x" />
             </button>
           </div>
 

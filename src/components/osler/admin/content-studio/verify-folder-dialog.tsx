@@ -15,6 +15,7 @@
  */
 
 import * as React from "react";
+import { formatNumber } from "@/lib/number-format";
 import { FolderSearch, Loader2, Search, TriangleAlert } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -176,7 +177,7 @@ function Stat({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex items-baseline justify-between gap-2">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="font-semibold tabular-nums">{value.toLocaleString()}</dd>
+      <dd className="font-semibold tabular-nums">{formatNumber(value)}</dd>
     </div>
   );
 }

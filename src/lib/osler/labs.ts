@@ -161,11 +161,15 @@ export function mergeLabsFile(raw: unknown): EffectiveLabs {
     ]),
   ) as Record<LabCategory, LabItem[]>;
   const labels: Partial<Record<LabCategory, string>> = {};
-  const categories = Object.keys(labs) as LabCategory[];
+  const allCategories = Object.keys(labs) as LabCategory[];
+  /** Tabs the file turns off. Collected, then applied once after the pass —
+   *  splicing the list mid-loop skipped the category right after every
+   *  disabled one, dropping its edits and ignoring its own `enabled: false`. */
+  const disabled = new Set<LabCategory>();
   const file = (raw ?? {}) as LabsConfigFile;
 
   if (file.labels && typeof file.labels === "object") {
-    for (const cat of categories) {
+    for (const cat of allCategories) {
       const label = file.labels[cat];
       if (typeof label === "string" && label.trim()) labels[cat] = label.trim();
     }
@@ -173,7 +177,7 @@ export function mergeLabsFile(raw: unknown): EffectiveLabs {
 
   let sawAnyEntry = false;
   if (file.categories && typeof file.categories === "object") {
-    for (const cat of categories) {
+    for (const cat of allCategories) {
       const conf = file.categories[cat];
       if (!conf || typeof conf !== "object") continue;
 
@@ -204,12 +208,11 @@ export function mergeLabsFile(raw: unknown): EffectiveLabs {
       // Disabling a category that has items merged in is honored, but if the
       // instance removes every tab the file is treated as malformed and the
       // built-in set stands — an empty overlay must not blank the panel.
-      if (conf.enabled === false) {
-        const at = categories.indexOf(cat);
-        if (at >= 0) categories.splice(at, 1);
-      }
+      if (conf.enabled === false) disabled.add(cat);
     }
   }
+
+  const categories = allCategories.filter((cat) => !disabled.has(cat));
 
   if (categories.length === 0) {
     console.warn("labs.json disabled every lab category — falling back to built-ins");

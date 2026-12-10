@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { formatNumber } from "@/lib/number-format";
 import Link from "next/link";
 import { Activity, AlertTriangle, ArrowRight, BarChart2, Eye, RefreshCw, Server, Users } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -177,7 +178,7 @@ export function DashboardAnalyticsPreview() {
   const visitorSeries = (timeseries?.series ?? []).flatMap((p) =>
     typeof p.visitors === "number" ? [p.visitors] : [],
   );
-  const fmt = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString());
+  const fmt = (n: number | null | undefined) => (n == null ? "—" : formatNumber(n));
   const formatX = (ts: number) =>
     new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 

@@ -11,6 +11,7 @@ import { ThinkingStatus } from "@/components/osler/thinking-status";
 import { MetricBar } from "@/components/osler/ui-primitives";
 import { FadeIn, Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { haptic } from "@/lib/osler/native";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { useCountUp } from "@/hooks/use-count-up";
 import { type WrittenDraft, type WrittenEvaluation, type HighlightItem } from "@/lib/osler/storage";
@@ -216,6 +217,9 @@ export function PhotoThumbnails({
 }) {
   const { t } = useI18n();
   const [viewer, setViewer] = React.useState<string | null>(null);
+  // The photo viewer is a modal overlay: trap the keyboard inside it, move
+  // focus in on open, hand it back on close.
+  const viewerRef = useModalFocus<HTMLDivElement>(!!viewer);
   if (!photos || photos.length === 0) return null;
   return (
     <div>
@@ -236,7 +240,7 @@ export function PhotoThumbnails({
               className="block size-20 rounded-lg overflow-hidden border border-border bg-muted/30 focus-visible:ring-2 focus-visible:ring-primary/40"
               aria-label={t("qbank.written.viewPhoto")}
             >
-              <img src={src} alt="" className="size-full object-cover" />
+              <img src={src} alt="" className="size-full object-cover" decoding="async" loading="lazy" />
               <span className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 bg-foreground/20 transition-opacity">
                 <Expand className="size-4 text-background" />
               </span>
@@ -260,12 +264,22 @@ export function PhotoThumbnails({
       <AnimatePresence>
         {viewer && (
           <Motion.div
+            ref={viewerRef}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={MOTION_TRANSITION.fast}
             className="fixed inset-0 z-[100] bg-foreground/80 flex items-center justify-center p-4 safe-screen"
             onClick={() => setViewer(null)}
+            onKeyDown={(e) => {
+              // Escape dismisses the photo and stops there: the quiz session
+              // behind it must not also react to the same key.
+              if (e.key !== "Escape") return;
+              e.preventDefault();
+              e.stopPropagation();
+              setViewer(null);
+            }}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label={t("qbank.written.viewPhoto")}
@@ -278,7 +292,8 @@ export function PhotoThumbnails({
               className="relative max-w-3xl w-full"
               onClick={(e) => e.stopPropagation()}
             >
-              <img src={viewer} alt="" className="w-full max-h-[80vh] object-contain rounded-xl bg-card" />
+              {/* img-eager-ok: paints with the first frame, so it cannot wait for a scroll */}
+              <img src={viewer} alt="" className="w-full max-h-[80vh] object-contain rounded-xl bg-card" decoding="async" />
               <Button variant="ghost" size="icon" onClick={() => setViewer(null)} className="absolute top-2 end-2 bg-card/80 backdrop-blur-md" aria-label={t("qbank.written.cameraClose")}>
                 <X className="size-4" />
               </Button>
@@ -696,7 +711,8 @@ export function CameraModal({
           {phase === "crop" && cropImgSrc && (
             <>
               <div className="osler-crop-container" ref={cropContainerRef}>
-                <img ref={cropImgRef} src={cropImgSrc} alt={t("qbank.written.cropPreview")} draggable={false} />
+                {/* img-eager-ok: paints with the first frame, so it cannot wait for a scroll */}
+                <img ref={cropImgRef} src={cropImgSrc} alt={t("qbank.written.cropPreview")} draggable={false} decoding="async" />
                 <div className="osler-crop-overlay">
                   <div
                     ref={cropBoxElRef}
@@ -871,7 +887,7 @@ export function WrittenEngineView({
                 onGradeManual?.();
               }}
               disabled={!hasContent}
-              className="px-4 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="px-4 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {t("qbank.written.manualGrade")}
             </button>
@@ -881,7 +897,7 @@ export function WrittenEngineView({
                 haptic("selection");
                 setCameraOpen(true);
               }}
-              className="px-4 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="px-4 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <span className="flex items-center gap-1.5">
                 <Camera className="size-3.5" />
@@ -895,7 +911,7 @@ export function WrittenEngineView({
                 onGradeAI?.();
               }}
               disabled={grading || !hasText}
-              className="px-4 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="px-4 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {grading ? (
                 <span className="flex items-center gap-2">
@@ -954,7 +970,7 @@ export function WrittenEngineView({
                           onChildGradeManual?.(ci);
                         }}
                         disabled={!childAns.trim()}
-                        className="px-3 py-2.5 min-h-[44px] inline-flex items-center rounded-md text-xs font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+                        className="px-3 py-2.5 min-h-[44px] inline-flex items-center rounded-md text-xs font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
                       >
                         {t("qbank.written.manualGrade")}
                       </button>
@@ -965,7 +981,7 @@ export function WrittenEngineView({
                           onChildGradeAI?.(ci);
                         }}
                         disabled={childGrading === ci || !childAns.trim()}
-                        className="px-3 py-2.5 min-h-[44px] inline-flex items-center rounded-md text-xs font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+                        className="px-3 py-2.5 min-h-[44px] inline-flex items-center rounded-md text-xs font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
                       >
                         {childGrading === ci ? (
                           <span className="flex items-center gap-1.5">
@@ -1049,7 +1065,7 @@ export function WrittenEngineView({
                   haptic("light");
                   onGradeManual?.();
                 }}
-                className="px-5 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="px-5 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {t("qbank.written.manualGrade")}
               </button>
@@ -1060,7 +1076,7 @@ export function WrittenEngineView({
                   onGradeAI?.();
                 }}
                 disabled={grading || !hasText}
-                className="px-5 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="px-5 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-[transform,background-color,border-color,opacity] disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {grading ? (
                   <span className="flex items-center gap-2">
@@ -1198,7 +1214,7 @@ export function WrittenEvaluationPanel({
                 transition={MOTION_TRANSITION.fast}
                 aria-pressed={checked}
                 className={cn(
-                  "w-full flex items-start gap-2.5 px-3 py-2.5 min-h-[44px] rounded-md text-left text-sm active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-primary/40",
+                  "w-full flex items-start gap-2.5 px-3 py-2.5 min-h-[44px] rounded-md text-start text-sm active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-primary/40",
                   checked
                     ? "bg-success/10 text-success"
                     : "hover:bg-muted",

@@ -1,6 +1,7 @@
 "use client";
 
 import { Radio, TrendingUp, Users } from "lucide-react";
+import { formatNumber } from "@/lib/number-format";
 import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
@@ -76,7 +77,7 @@ export function AnalyticsVisitorsPanel({ timeseries, loading }: AnalyticsVisitor
             <StatTile
               compact
               label={t("admin.analytics.visitors.peak")}
-              value={peak.toLocaleString()}
+              value={formatNumber(peak)}
               icon={TrendingUp}
               color="info"
             />

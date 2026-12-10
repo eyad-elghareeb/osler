@@ -299,7 +299,8 @@ function NetworkSyncPanelInner() {
             <p className="text-2xs text-muted-foreground">{t("sync.network.pair.hint")}</p>
             <div className="flex items-center gap-4">
               {qrUrl && (
-                <img src={qrUrl} alt={t("sync.network.pair.qrAlt")} className="size-28 rounded bg-white p-1" />
+                // img-eager-ok: paints with the first frame, so it cannot wait for a scroll
+                <img src={qrUrl} alt={t("sync.network.pair.qrAlt")} className="size-28 rounded bg-white p-1" decoding="async" />
               )}
               <span className="font-[var(--font-code)] text-sm font-bold tracking-widest text-primary select-all break-all">
                 {pairingCode.match(/.{1,4}/g)?.join(" ")}

@@ -48,6 +48,7 @@ function ChaptersHeader({ data, fallbackTitle }: { data: EpubChaptersData; fallb
           src={data.coverUrl}
           alt=""
           className="w-12 h-[4.75rem] rounded-md border border-border object-cover shrink-0 shadow-e1"
+          decoding="async" loading="lazy"
         />
       ) : (
         <div className="w-12 h-[4.75rem] rounded-md border border-border bg-muted/40 grid place-items-center shrink-0">

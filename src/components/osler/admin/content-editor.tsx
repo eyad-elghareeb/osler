@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { formatNumber } from "@/lib/number-format";
 import {
   Save,
   Send,
@@ -1088,6 +1089,22 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       if (editRevRef.current === savedRev) setDirty(false);
     } catch {}
   }
+  // Client-side navigation never fires beforeunload, so a debounced autosave
+  // still waiting when the editor unmounts is dropped with the component: the
+  // last couple of seconds of typing disappear with no prompt. Flush it on
+  // unmount instead. The ref is refreshed every render so the flush sees the
+  // current `dirty` and the current save path, and autoSave is a no-op when
+  // nothing is dirty or a manual save is already in flight.
+  const flushOnUnmountRef = React.useRef<() => void>(() => {});
+  flushOnUnmountRef.current = () => {
+    if (debounceRef.current) {
+      clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    if (dirty) void autoSave();
+  };
+  React.useEffect(() => () => flushOnUnmountRef.current(), []);
+
   /**
    * Persist the sidecar metadata alongside the body. Raw mode writes the
    * `.meta.json` next to the article file; managed mode writes the draft
@@ -2240,7 +2257,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 </div>
                 <div className="min-w-0">
                   <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.editor.rawSize")}</dt>
-                  <dd className="mt-0.5 font-mono">{binaryArtifact ? (previewSize != null ? formatBytes(previewSize) : "—") : `${body.length.toLocaleString()} chars`}</dd>
+                  <dd className="mt-0.5 font-mono">{binaryArtifact ? (previewSize != null ? formatBytes(previewSize) : "—") : `${formatNumber(body.length)} chars`}</dd>
                 </div>
               </>
             )}

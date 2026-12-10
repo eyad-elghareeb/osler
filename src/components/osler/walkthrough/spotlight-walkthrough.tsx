@@ -6,6 +6,7 @@ import { m as Motion } from "framer-motion";
 import { ArrowLeft, ArrowRight, Check, Lightbulb, MousePointerClick, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { ensureWalkthroughStrings, walkthroughStringsReady } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { MOTION_TRANSITION, MOTION_SPRING, MOTION_DURATION } from "@/lib/osler/motion";
@@ -76,7 +77,31 @@ export function SpotlightWalkthrough({
   onAction,
   onFinish,
 }: SpotlightWalkthroughProps) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
+  // The tour is the only reader of the walkthrough.* strings, so it owns their
+  // dictionary load (see ensureWalkthroughStrings). This component mounts long
+  // before the tour is triggered, so the chunk is normally in place already;
+  // until it is, the overlay renders nothing rather than a card full of keys.
+  const [stringsReady, setStringsReady] = React.useState(() => walkthroughStringsReady(lang));
+  React.useEffect(() => {
+    if (walkthroughStringsReady(lang)) {
+      setStringsReady(true);
+      return;
+    }
+    let cancelled = false;
+    setStringsReady(false);
+    void ensureWalkthroughStrings(lang)
+      .then(() => {
+        if (!cancelled) setStringsReady(true);
+      })
+      .catch(() => {
+        // Offline and the chunk is not cached: stay silent, the tour simply
+        // does not open. The next mount retries (the loader clears its slot).
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [lang]);
   const [mounted, setMounted] = React.useState(false);
   const [index, setIndex] = React.useState(0);
   // Bumping pulseKey replays the "tap me" bounce animation on the halo
@@ -366,13 +391,18 @@ export function SpotlightWalkthrough({
   const dimRightF = dimVw > 0 ? clamp01((dimVw - (spotlightRect.left + spotlightRect.width)) / dimVw) : 0;
   const dimHeightF = dimVh > 0 ? clamp01(spotlightRect.height / dimVh) : 0;
 
-  if (!mounted || !open) return null;
+  if (!mounted || !open || !stringsReady) return null;
 
   const StepIcon = currentStep.mainIcon;
   const radius = currentStep.highlightRadius ?? 12;
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] overflow-hidden pointer-events-none" role="dialog" aria-modal="true" aria-label={t("walkthrough.trigger")}>
+    // Not modal, and it must not claim to be: the spotlight hole is
+    // click-through on purpose so the user taps the real control underneath,
+    // and only the scrim strips and the card take pointer events. Declaring it
+    // modal told assistive tech the page behind was inert while the
+    // walkthrough was asking the user to use exactly that page.
+    <div className="fixed inset-0 z-[9999] overflow-hidden pointer-events-none" role="dialog" aria-modal="false" aria-label={t("walkthrough.trigger")}>
 
       {/* ── Dim layer: 4 strips around the spotlight so the hole stays fully
           transparent (no SVG mask to misalign) and fully click-through.

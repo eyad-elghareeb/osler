@@ -4,7 +4,7 @@ import * as React from "react";
 import { Check, Keyboard, Save, Undo2, RotateCcw, CornerDownLeft } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { SHORTCUT_ACTIONS, loadBindings, saveBindings, defaultBindings, findConflicts, describeBinding, type ShortcutScope } from "@/lib/osler/shortcuts";
+import { SHORTCUT_ACTIONS, loadBindings, saveBindings, defaultBindings, findConflicts, describeBinding, captureChord, type ShortcutScope } from "@/lib/osler/shortcuts";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 export function ShortcutsSettingsSection() {
@@ -185,18 +185,14 @@ function KeyCaptureInput({
     if (e.key === "Escape") { setCapturing(false); return; }
     if (e.key === "Backspace") { onChange(""); setCapturing(false); return; }
 
-    const parts: string[] = [];
-    // The matcher only understands "mod" (Ctrl on Win/Linux, ⌘ on macOS) —
-    // storing a literal "ctrl" degrades to a bare key (see chordMatches).
-    if (e.metaKey || e.ctrlKey) parts.push("mod");
-    if (e.altKey) parts.push("alt");
-    if (e.shiftKey && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) parts.push("shift");
-    const key = e.key;
-    if (!["Shift", "Control", "Alt", "Meta"].includes(key)) {
-      parts.push(key.toLowerCase());
-      onChange(parts.join("+"));
-      setCapturing(false);
-    }
+    // Encode with the same helper the matcher reads back, instead of a second
+    // copy of the rules. The copy stored the raw `e.key`, which produced dead
+    // bindings: a bare space trims away to nothing, `?` never equals the
+    // matcher's `/`, and `+` split the chord apart (see parseBinding).
+    const chord = captureChord(e.nativeEvent);
+    if (!chord) return; // a modifier on its own: keep capturing
+    onChange(chord);
+    setCapturing(false);
   };
 
   if (capturing) {

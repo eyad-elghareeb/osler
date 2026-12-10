@@ -1937,7 +1937,7 @@ function OsceStudioInner({
             title={t("osce.session.backToLobby")}
             aria-label={t("osce.session.backToLobby")}
           >
-            <ChevronLeft className="size-4" />
+            <ChevronLeft className="size-4 rtl-flip-x" />
           </button>
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold truncate">
@@ -2098,7 +2098,7 @@ function OsceStudioInner({
                             aria-label={t("osce.openMaterials")}
                             className="rounded-md border border-border overflow-hidden bg-background aspect-square"
                           >
-                            <img src={src} alt="" className="w-full h-full object-cover" loading="lazy" />
+                            <img src={src} alt="" className="w-full h-full object-cover" loading="lazy" decoding="async" />
                           </button>
                         );
                       })}
@@ -2261,8 +2261,8 @@ function OsceStudioInner({
                       className={cn(
                         "px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed",
                         isModel
-                          ? "bg-card border border-border text-foreground rounded-tl-sm shadow-e1"
-                          : "bg-primary/10 border border-primary/20 text-foreground rounded-tr-sm"
+                          ? "bg-card border border-border text-foreground rounded-ss-sm shadow-e1"
+                          : "bg-primary/10 border border-primary/20 text-foreground rounded-se-sm"
                       )}
                     >
                       <AiMarkdown text={m.text} />

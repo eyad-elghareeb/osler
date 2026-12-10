@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, AlertCircle, BarChart3, Phone, PhoneOff, Min
 import type { OsceDataTable, OsceDataImage, OsceDataPresented } from "@/lib/osler/types";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ThinkingStatus, type ThinkingPhase } from "@/components/osler/thinking-status";
@@ -103,7 +104,7 @@ export function DataImagesRenderer({
                   aria-label={t("osce.openImage")}
                   onClick={(e) => { e.stopPropagation(); setViewerIndex(i); }}
                 >
-                  <img src={src} alt={im.alt || im.caption || ""} className="w-full max-h-80 object-contain" loading="lazy" />
+                  <img src={src} alt={im.alt || im.caption || ""} className="w-full max-h-80 object-contain" loading="lazy" decoding="async" />
                 </button>
                 {im.caption && (
                   <div className="text-2xs text-muted-foreground px-3 pb-3 pt-1">{im.caption}</div>
@@ -168,6 +169,7 @@ export function PrintedMaterialsPanel({
                     alt={im.alt || im.caption || ""}
                     className="w-full aspect-[4/3] object-contain bg-muted/20"
                     loading="lazy"
+                    decoding="async"
                   />
                   {im.title && (
                     <div className="text-2xs font-semibold text-muted-foreground px-2 py-1 truncate group-hover:text-primary transition-colors">
@@ -278,10 +280,12 @@ export function OsceImageViewer({
         </DialogHeader>
         <div className="relative flex-1 min-h-0 flex items-center justify-center p-4">
           {src && (
+            // img-eager-ok: paints with the first frame, so it cannot wait for a scroll
             <img
               src={src}
               alt={image?.alt || image?.caption || ""}
               className="max-w-full max-h-[60vh] object-contain rounded-lg"
+              decoding="async"
             />
           )}
           {total > 1 && (
@@ -369,6 +373,9 @@ export function LiveVoiceOverlay({
   onInterrupt: () => void;
   error: string | null;
 }) {
+  // A full-screen call overlay is a modal: without a trap, Tab left the call UI
+  // and walked the page underneath, which is still mounted and focusable.
+  const overlayRef = useModalFocus<HTMLDivElement>(true);
   const { t } = useI18n();
   const reduce = useReducedMotion();
 
@@ -393,6 +400,8 @@ export function LiveVoiceOverlay({
 
   return (
     <Motion.div
+      ref={overlayRef}
+      tabIndex={-1}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -402,6 +411,7 @@ export function LiveVoiceOverlay({
       // Tap-to-dismiss is intentionally NOT enabled on the backdrop —
       // users finish a voice call via the explicit End button.
       role="dialog"
+      aria-modal="true"
       aria-label={t("osce.session.voiceOverlay.title")}
     >
       {/* Top bar — speaker name + actions (padding-grown, so safe-pt only
@@ -473,7 +483,7 @@ export function LiveVoiceOverlay({
               {transcriptsOn && (partialModelText || lastModelText) && (
                 <div
                   className={cn(
-                    "self-start max-w-[85%] px-3.5 py-2 rounded-2xl rounded-tl-sm border text-sm leading-relaxed",
+                    "self-start max-w-[85%] px-3.5 py-2 rounded-2xl rounded-ss-sm border text-sm leading-relaxed",
                     partialModelText
                       ? "bg-card/60 border-dashed border-border text-muted-foreground italic"
                       : "bg-card border-border text-foreground/90"

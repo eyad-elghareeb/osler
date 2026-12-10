@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, LifeBuoy, MessageCircleReply, Plus, RefreshCw, Send } from "lucide-react";
+import { AlertCircle, ArrowLeft, LifeBuoy, MessageCircleReply, Plus, RefreshCw, Send } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +25,7 @@ import {
 } from "@/lib/osler/support";
 import { markThreadNotificationsRead } from "@/lib/osler/notifications";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
+import { dateLocale, type UiLang } from "@/lib/osler/i18n";
 
 const STATUS_BADGE_CLASS: Record<TicketStatus, string> = {
   open: "bg-warning-soft text-warning border-warning/30",
@@ -32,18 +33,21 @@ const STATUS_BADGE_CLASS: Record<TicketStatus, string> = {
   resolved: "bg-success-soft text-success border-success/30",
 };
 
-function formatDate(ts: number): string {
-  return new Date(ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+function formatDate(ts: number, lang: UiLang): string {
+  return new Date(ts).toLocaleString(dateLocale(lang), { dateStyle: "medium", timeStyle: "short" });
 }
 
-function formatTime(ts: number): string {
-  return new Date(ts).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+function formatTime(ts: number, lang: UiLang): string {
+  return new Date(ts).toLocaleString(dateLocale(lang), { dateStyle: "short", timeStyle: "short" });
 }
 
 export function SupportSettingsSection() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const searchParams = useSearchParams();
   const [tickets, setTickets] = React.useState<SupportTicket[] | null>(null);
+  /** A failed load is not "you have no reports": keep it separate so the empty
+   *  state never stands in for a request that never came back. */
+  const [loadFailed, setLoadFailed] = React.useState(false);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [activeThreadId, setActiveThreadId] = React.useState<string | null>(null);
 
@@ -56,7 +60,17 @@ export function SupportSettingsSection() {
   }, [queryThread]);
 
   const refresh = React.useCallback(() => {
-    listMyTickets().then(setTickets).catch(() => setTickets([]));
+    setLoadFailed(false);
+    listMyTickets()
+      .then((rows) => {
+        setTickets(rows);
+      })
+      .catch(() => {
+        // Leave `tickets` null so the panel shows the error below, not the
+        // "no reports yet" empty state, and keeps the retry in reach.
+        setTickets(null);
+        setLoadFailed(true);
+      });
   }, []);
 
   React.useEffect(() => {
@@ -120,7 +134,7 @@ export function SupportSettingsSection() {
             </h2>
             <p className="text-sm text-muted-foreground">
               {activeThread
-                ? `${t(TICKET_CATEGORY_I18N[activeThread.category])} · ${formatDate(activeThread.tickets[0].createdAt)}`
+                ? `${t(TICKET_CATEGORY_I18N[activeThread.category])} · ${formatDate(activeThread.tickets[0].createdAt, lang)}`
                 : t("support.section.desc")}
             </p>
           </div>
@@ -144,7 +158,21 @@ export function SupportSettingsSection() {
       </div>
 
       {threads === null ? (
-        <LoadingState />
+        loadFailed ? (
+          <EmptyState
+            icon={AlertCircle}
+            title={t("support.section.loadFailedTitle")}
+            description={t("support.section.loadFailedDesc")}
+            actions={
+              <Button variant="outline" onClick={() => { haptic("light"); refresh(); }}>
+                <RefreshCw className="size-4" />
+                {t("common.retry")}
+              </Button>
+            }
+          />
+        ) : (
+          <LoadingState />
+        )
       ) : activeThread ? (
         <ThreadView key={activeThread.id} thread={activeThread} onSent={refresh} />
       ) : (
@@ -184,7 +212,7 @@ export function SupportSettingsSection() {
 }
 
 function ThreadRow({ thread, onOpen }: { thread: TicketThread; onOpen: () => void }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const last = thread.tickets[thread.tickets.length - 1];
   const excerpt = last.reply ?? last.message;
   return (
@@ -208,7 +236,7 @@ function ThreadRow({ thread, onOpen }: { thread: TicketThread; onOpen: () => voi
           {thread.hasReply ? `${t("support.replyLabel")}: ` : ""}{excerpt}
         </span>
         <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
-          {formatDate(thread.latestAt)} · {t(TICKET_CATEGORY_I18N[thread.category])}
+          {formatDate(thread.latestAt, lang)} · {t(TICKET_CATEGORY_I18N[thread.category])}
           {!last.synced && <span className="text-warning"> · {last.dead ? t("support.deliveryFailed") : t("support.pendingSync")}</span>}
         </span>
       </span>
@@ -221,7 +249,7 @@ function ThreadRow({ thread, onOpen }: { thread: TicketThread; onOpen: () => voi
 
 /** Chat thread: user messages on the inline-end side, admin replies opposite. */
 function ThreadView({ thread, onSent }: { thread: TicketThread; onSent: () => void }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [draft, setDraft] = React.useState("");
   const [sending, setSending] = React.useState(false);
   const bottomRef = React.useRef<HTMLDivElement>(null);
@@ -260,7 +288,7 @@ function ThreadView({ thread, onSent }: { thread: TicketThread; onSent: () => vo
               <div className="max-w-[85%] rounded-2xl rounded-ee-md bg-primary px-3 py-2 text-sm text-primary-foreground whitespace-pre-wrap break-words">
                 {ticket.message}
                 <div className="mt-1 text-2xs opacity-80 tabular-nums">
-                  {formatTime(ticket.createdAt)}
+                  {formatTime(ticket.createdAt, lang)}
                   {!ticket.synced && ` · ${t("support.pendingSync")}`}
                 </div>
               </div>

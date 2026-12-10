@@ -1,6 +1,7 @@
 "use client";
 
 import { Gauge, Move, MoveVertical } from "lucide-react";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ChartCard } from "@/components/osler/ui-primitives";
 import {
@@ -117,7 +118,7 @@ export function AnalyticsWebVitalsPanel({ data, loading }: AnalyticsWebVitalsPan
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-sm font-semibold">{m.name}</span>
                     <span className="text-xs text-muted-foreground">
-                      {t("admin.analytics.webVitals.samples", { n: m.count.toLocaleString() })}
+                      {t("admin.analytics.webVitals.samples", { n: formatNumber(m.count) })}
                     </span>
                   </div>
                   <span className={cn(
@@ -161,7 +162,7 @@ export function AnalyticsWebVitalsPanel({ data, loading }: AnalyticsWebVitalsPan
                         {route.path}
                       </span>
                       <span className="text-2xs text-muted-foreground tabular-nums">
-                        {t("admin.analytics.webVitals.samples", { n: route.count.toLocaleString() })}
+                        {t("admin.analytics.webVitals.samples", { n: formatNumber(route.count) })}
                       </span>
                       <span className="w-14 shrink-0 text-end font-mono text-xs tabular-nums">
                         {formatValue("CLS", route.p75)}

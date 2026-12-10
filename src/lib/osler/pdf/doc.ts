@@ -15,6 +15,8 @@ import { computeLayout, lh, sp, type Layout, type PdfPageConfig, type StyleMode 
 import { choiceLetter, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc } from "./text";
 import { imageBox } from "./images";
 import { F, hs, resolveFonts } from "./fonts";
+import { parseMarkdownBlocks, type MdBlock } from "./markdown";
+import { drawMarkdownBlocks, measureMarkdownBlocks } from "./markdown-render";
 import { drawCheck, drawCross, drawInfo, drawPulseMark, drawWarning } from "./icons";
 import type {
   CoverConfig,
@@ -792,6 +794,120 @@ export class PdfDoc {
   }
 
   /**
+   * Height a markdown callout occupies, in millimetres.
+   *
+   * The estimate pass and the draw pass must agree or the box overruns the
+   * footer, so both measure the same wrapped lines at the same body width.
+   */
+  markdownBoxHeight(body: string, w: number): number {
+    const density = this.L.density;
+    const ts = this.L.typeScale;
+    const padY = sp(2.4, density);
+    const padX = 1.4 + sp(2.6, density);
+    const labelH = lh(6.8 * ts, 1.55);
+    const bodySize = 8.6 * ts * this.L.fontSizeMultiplier;
+    const blocks = parseMarkdownBlocks(body);
+    return (
+      padY +
+      labelH +
+      measureMarkdownBlocks(this, blocks, w - padX * 2 - 0.4, bodySize, density) +
+      sp(1.4, density) +
+      sp(2.4, density)
+    );
+  }
+
+  /**
+   * Rounded callout whose body is markdown: headings, bold and italic runs,
+   * bullet and numbered lists, tables, code and rules, instead of the single
+   * flattened italic paragraph `calloutBox` draws.
+   *
+   * The written-exam model answer is authored in markdown, so flattening it
+   * deleted the structure the author wrote. A long answer is split into chunks
+   * that each fit one column, so it breaks across columns and pages the way the
+   * rest of the content does instead of overrunning the footer. The label rides
+   * the first chunk.
+   */
+  markdownBox(
+    label: string,
+    body: string,
+    y: number,
+    w: number,
+    x: number,
+    bg: RGB,
+    tone: RGB,
+    icon: "check" | "info" | "warning" = "info",
+  ): number {
+    const d = this.doc;
+    const density = this.L.density;
+    const ts = this.L.typeScale;
+    const padY = sp(2.4, density);
+    const padX = 1.4 + sp(2.6, density);
+    const labelSize = 6.8 * ts;
+    const labelH = lh(labelSize, 1.55);
+    const bodySize = 8.6 * ts * this.L.fontSizeMultiplier;
+    const bodyMaxW = w - padX * 2 - 0.4;
+    const isAr = hasArabic(label) || hasArabic(body);
+    const blocks = parseMarkdownBlocks(body);
+
+    // Chunk the blocks so every surface fits the column it starts in.
+    const available = this.L.ph - this.L.mb - this.colTopY - sp(7, density);
+    const chunks: { blocks: MdBlock[]; h: number }[] = [];
+    let chunk: MdBlock[] = [];
+    let chunkH = 0;
+    for (const block of blocks) {
+      const blockH = measureMarkdownBlocks(this, [block], bodyMaxW, bodySize, density);
+      if (chunk.length && chunkH + blockH > available) {
+        chunks.push({ blocks: chunk, h: chunkH });
+        chunk = [];
+        chunkH = 0;
+      }
+      chunk.push(block);
+      chunkH += blockH;
+    }
+    if (chunk.length) chunks.push({ blocks: chunk, h: chunkH });
+
+    this.y = y;
+    chunks.forEach((part, index) => {
+      const first = index === 0;
+      const headH = first ? padY + labelH : padY * 0.5;
+      const totalH = headH + part.h + sp(2.2, density);
+      this.checkPage(totalH + 6);
+      // checkPage may have flipped column or page: draw where the cursor is now.
+      const boxX = this.colX;
+      const boxY = this.y;
+
+      d.setFillColor(...bg);
+      d.setDrawColor(...edge(tone, bg));
+      d.setLineWidth(0.35);
+      d.roundedRect(boxX, boxY, w, totalH, R.tile, R.tile, "FD");
+
+      d.setFillColor(...tone);
+      d.roundedRect(isAr ? boxX + w - 1.75 : boxX + 0.35, boxY + 2, 1.4, totalH - 4, 0.7, 0.7, "F");
+
+      if (first) {
+        const labelBase = padY + labelH * 0.62;
+        const labelCy = boxY + labelBase - labelSize * 0.3528 * 0.36;
+        const iconCx = isAr ? boxX + w - padX - 1.4 : boxX + padX + 1.4;
+        if (icon === "check") drawCheck(d, iconCx, labelCy, 3.4, tone);
+        else if (icon === "warning") drawWarning(d, iconCx, labelCy, 1.9, tone);
+        else drawInfo(d, iconCx, labelCy, 1.7, tone);
+        d.setFont(isAr ? "Cairo" : F.H, hs("bold"));
+        d.setFontSize(labelSize);
+        d.setTextColor(...tone);
+        const labelX = isAr ? boxX + w - padX - 5.7 : boxX + padX + 5.7;
+        d.text(isAr ? label : tracked(label.toUpperCase()), labelX, boxY + labelBase, {
+          align: isAr ? "right" : "left",
+        });
+      }
+
+      const endY = drawMarkdownBlocks(this, part.blocks, boxX + padX, boxY + headH, bodyMaxW, bodySize, density);
+      this.y = Math.max(boxY + totalH, endY + sp(1.6, density));
+    });
+
+    return this.y + sp(1.5, density);
+  }
+
+  /**
    * The correct answer, as a rectangular verdict bar: a `success` soft tint
    * with a hairline of the same hue, a bold label in `success`, and a solid
    * chip carrying the check. Full-width and square-cornered, so it stacks
@@ -1497,14 +1613,10 @@ export class PdfDoc {
     }
 
     if (written && q.modelAnswer) {
-      h += sp(0.5, density);
-      const pad = sp(3, density);
-      const mRaw = stripMd(q.modelAnswer);
-      const mAr = hasArabic(mRaw);
-      d.setFont(mAr ? "Cairo" : F.Bi, hs(mAr ? "normal" : "italic"));
-      d.setFontSize(8.6 * ts);
-      const bl = d.splitTextToSize(normalizeText(mRaw), cw - pad * 2).length;
-      h += sp(4, density) + bl * lh(8.6 * ts, mAr ? 1.3 : 1.45) + sp(1.5, density) + sp(1.5, density);
+      // Measured by the same markdown walk the draw uses: a markdown answer
+      // wraps to more lines than its flattened text, so a stale estimate here
+      // pushed the box into the footer.
+      h += sp(0.5, density) + this.markdownBoxHeight(q.modelAnswer, cw);
     }
 
     // "See Answer Key" pointer line + trailing hairline — previously
@@ -1735,7 +1847,7 @@ export class PdfDoc {
     if (isWritten && q.modelAnswer) {
       this.y += sp(0.5, density);
       cw = opts.twoCol ? this.L.cw : this.L.fw; x = this.colX;
-      this.y = this.calloutBox(this.t("pdf.tpl.modelAnswer"), q.modelAnswer, this.y, cw, x, C.PRIMARY_SOFT, C.PRIMARY, "info");
+      this.y = this.markdownBox(this.t("pdf.tpl.modelAnswer"), q.modelAnswer, this.y, cw, x, C.PRIMARY_SOFT, C.PRIMARY, "info");
     }
 
     if ((answersMode === "endchapter" || answersMode === "endbook") && !isWritten) {

@@ -296,6 +296,7 @@ export function ReviewPreview({
               src={imageUrl}
               alt={name}
               className="mx-auto max-h-[45vh] max-w-full rounded-lg border border-border object-contain"
+              decoding="async" loading="lazy"
             />
           </button>
         ) : truncated ? (

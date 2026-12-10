@@ -405,7 +405,6 @@ export function groupTicketsIntoThreads(tickets: SupportTicket[]): TicketThread[
     byId.set(key, list);
   }
   const threads: TicketThread[] = [];
-  const rank: Record<TicketStatus, number> = { open: 0, in_progress: 1, resolved: 2 };
   for (const [id, list] of byId) {
     const sorted = [...list].sort((a, b) => a.createdAt - b.createdAt);
     const root = sorted[0];
@@ -415,7 +414,11 @@ export function groupTicketsIntoThreads(tickets: SupportTicket[]): TicketThread[
       subject: root.subject.replace(/^Re:\s*/i, ""),
       category: root.category,
       source: root.source,
-      status: sorted.reduce<TicketStatus>((a, b) => (rank[b.status] > rank[a] ? b.status : a), "open"),
+      // The thread reads as its newest message: a resolved root plus a fresh
+      // follow-up is an open conversation again, and ranking by the most
+      // advanced status left that follow-up showing "Resolved" while it waited
+      // for an answer.
+      status: latest.status,
       tickets: sorted,
       latestAt: Math.max(...sorted.map((t) => t.createdAt)),
       hasReply: sorted.some((t) => !!t.reply),

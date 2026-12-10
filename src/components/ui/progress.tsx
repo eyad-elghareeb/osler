@@ -21,8 +21,11 @@ function Progress({
     >
       <ProgressPrimitive.Indicator
         data-slot="progress-indicator"
-        className="bg-primary h-full w-full flex-1 transition-all"
-        style={{ transform: `translateX(-${100 - (value || 0)}%)` }}
+        // Fill by inline width, not by translateX: a transform is physical, so
+        // the bar filled from the left in Arabic and read as empty. Width grows
+        // from the inline-start edge in both directions.
+        className="bg-primary h-full transition-[width]"
+        style={{ width: `${value || 0}%` }}
       />
     </ProgressPrimitive.Root>
   )
