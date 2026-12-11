@@ -258,6 +258,22 @@ jobs:
       - name: Build
         run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
 
+      # A green compile says the verifier exists. This downloads a real asset
+      # from the newest published release, verifies it against the digest
+      # GitHub publishes, then tampers with that digest and requires a refusal
+      # that leaves nothing behind. It proves the code path in CI; it says
+      # nothing about the copy on his machine.
+      - name: The updater downloads and verifies a real release asset
+        shell: bash
+        env:
+          OSLER_UPDATE_SMOKE: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          OUT="$(cargo test --manifest-path tauri-admin/Cargo.toml --lib update_smoke -- --nocapture 2>&1)"
+          echo "$OUT"
+          echo "$OUT" | grep -q "UPDATE SMOKE OK"
+
       # The desktop app is a windowed program with no console, so this binary is
       # the only one that can print to PowerShell or cmd. A green compile is not
       # the proof: this runs it and reads what it wrote.

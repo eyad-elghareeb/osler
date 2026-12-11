@@ -425,7 +425,7 @@ mod tests {
     use super::{
         asset_sha256, describe, download_verified, is_newer, newest_release, pick_asset, verify_asset, version_from_tag,
     };
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     const SHA: &str = "sha256:4f82a3a9cd76356222d10217c6e13a9c1627f31881d07409c5870b6e7a96c961";
 
@@ -611,6 +611,53 @@ mod tests {
     fn an_asset_with_no_size_is_unverified_and_refused() {
         let asset = json!({ "id": 7, "name": "thing.exe", "size": 0, "digest": SHA });
         assert_eq!(verify_asset(&asset, 0, &hex_of(SHA)), Err("update_unverified_no_size".to_string()));
+    }
+
+    /// The one test that touches the network, and only where the workflow asks
+    /// for it: the windows-latest job sets OSLER_UPDATE_SMOKE, downloads a real
+    /// asset from the newest published release, verifies it against the digest
+    /// GitHub publishes, then tampers with that digest and requires a refusal
+    /// that leaves nothing behind.
+    #[test]
+    fn update_smoke_downloads_and_verifies_a_real_asset() {
+        if std::env::var("OSLER_UPDATE_SMOKE").is_err() {
+            return;
+        }
+        let token = std::env::var("GITHUB_TOKEN").ok();
+        let token = token.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        let info = super::fetch(crate::VERSION, token).expect("the newest release");
+        let asset = info.get("picked").cloned().unwrap_or(Value::Null);
+        assert!(!asset.is_null(), "the newest release has no asset for this platform");
+
+        let dir = std::env::temp_dir().join(format!("osler-update-smoke-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temporary folder");
+
+        let (path, bytes, sha) = super::download_verified(&asset, &dir, token).expect("a verified download");
+        let expected_size = asset.get("size").and_then(Value::as_u64).unwrap_or(0);
+        assert_eq!(bytes, expected_size, "the file is not the size the release reports");
+        assert_eq!(
+            sha,
+            asset_sha256(&asset).expect("a published digest"),
+            "the digest does not match the one published"
+        );
+        assert!(path.exists(), "the verified file is not on disk");
+        assert!(
+            !path.to_string_lossy().ends_with(".part"),
+            "a temporary file was left behind"
+        );
+
+        // The same download with a digest that is not the published one must be
+        // refused, and must leave nothing behind.
+        let mut tampered = asset.clone();
+        tampered["digest"] = json!(format!("sha256:{}", "0".repeat(64)));
+        let count = |dir: &std::path::Path| std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0);
+        let before = count(&dir);
+        let refused = super::download_verified(&tampered, &dir, token);
+        assert_eq!(refused, Err("update_digest_mismatch".to_string()), "a tampered digest was accepted");
+        assert_eq!(count(&dir), before, "the refused download left a file behind");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("UPDATE SMOKE OK: {} bytes, sha256 {}", bytes, &sha[..12]);
     }
 
     #[test]
