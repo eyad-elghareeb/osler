@@ -149,6 +149,11 @@ jobs:
       - name: Upstream badge is asked for on launch
         run: node --test tauri-admin/scripts/check-upstream-badge.test.mjs
 
+      # A restore the backend refused must be put to the owner, not silently
+      # skipped or blindly retried.
+      - name: A refused restore is put to the owner
+        run: node --test tauri-admin/scripts/check-restore-stale.test.mjs
+
   # Tauri compiles different code per platform, so a Windows-only or macOS-only
   # break used to survive every pull request and surface at a release tag. This
   # job compiles and tests the admin app on the other platforms, on every pull

@@ -207,6 +207,23 @@ pub fn find_backup(dir: &Path, database: &str, name: &str) -> Option<PathBuf> {
         .map(|(_, path, _)| path)
 }
 
+/// Whether a restore point is older than something the app recorded after it.
+///
+/// Every destructive action records a bookmark before it runs, so a bookmark
+/// newer than the restore point means the database has been changed since that
+/// point was taken: restoring it would silently undo that work. The app cannot
+/// see traffic it did not cause, so this is the only honest staleness test - it
+/// answers "has anything happened since?" rather than guessing at age.
+///
+/// Returns the timestamp of the newer work, which the window shows before the
+/// owner decides.
+pub fn staleness(restore_at: u64, newest_change: Option<u64>) -> Option<u64> {
+    match newest_change {
+        Some(at) if at > restore_at => Some(at),
+        _ => None,
+    }
+}
+
 /// A D1 Time Travel bookmark the app recorded before touching a database.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BookmarkRecord {
@@ -264,12 +281,17 @@ pub fn parse_bookmarks(text: &str) -> Vec<BookmarkRecord> {
     serde_json::from_str::<Vec<BookmarkRecord>>(text).unwrap_or_default()
 }
 
-/// The newest recorded bookmark for one database.
-pub fn newest_bookmark(text: &str, database: &str) -> Option<BookmarkRecord> {
-    parse_bookmarks(text)
-        .into_iter()
+/// The newest recorded bookmark for one database, from a list already parsed.
+pub fn newest_in(list: &[BookmarkRecord], database: &str) -> Option<BookmarkRecord> {
+    list.iter()
         .filter(|r| r.database == database)
         .max_by_key(|r| r.at)
+        .cloned()
+}
+
+/// The newest recorded bookmark for one database.
+pub fn newest_bookmark(text: &str, database: &str) -> Option<BookmarkRecord> {
+    newest_in(&parse_bookmarks(text), database)
 }
 
 /// Whether a string is shaped like a D1 Time Travel bookmark.
@@ -674,11 +696,32 @@ pub async fn d1_undo_points(limit: Option<usize>, state: State<'_, ProjectRoot>)
 pub async fn d1_restore_bookmark(
     database: String,
     bookmark: String,
+    force: Option<bool>,
     state: State<'_, ProjectRoot>,
 ) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
     let target = find_target(&root, &database)?;
-    let known = bookmark_recorded(&read_bookmark_file(&root), &target.database, &bookmark);
+    let recorded = read_bookmark_file(&root);
+    let known = bookmark_recorded(&recorded, &target.database, &bookmark);
+    if known && !force.unwrap_or(false) {
+        // Same rule as a file backup: a bookmark older than later work would
+        // undo that work, so it is refused until the owner says so.
+        let taken_at = recorded
+            .iter()
+            .find(|r| r.database == target.database && r.bookmark == bookmark)
+            .map(|r| r.at)
+            .unwrap_or(0);
+        let newest = newest_in(&recorded, &target.database).map(|r| r.at);
+        if let Some(changed_at) = staleness(taken_at, newest) {
+            return Ok(json!({
+                "restored": false,
+                "stale": true,
+                "database": target.database,
+                "backupAt": taken_at,
+                "changedAt": changed_at,
+            }));
+        }
+    }
     if !known {
         return Err(format!(
             "{} is not a bookmark this app recorded for {}, so nothing was restored.",
@@ -725,10 +768,28 @@ pub async fn d1_restore_bookmark(
 pub async fn d1_restore(
     database: String,
     backup: String,
+    force: Option<bool>,
     state: State<'_, ProjectRoot>,
 ) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
     let target = find_target(&root, &database)?;
+    // A restore point older than work the app recorded afterwards would undo
+    // that work. Refuse with the facts, so the window can ask before it happens
+    // rather than after.
+    if let Some(stamp) = backup_stamp(&backup) {
+        let newest = newest_in(&read_bookmark_file(&root), &target.database).map(|r| r.at);
+        if let Some(changed_at) = staleness(stamp, newest) {
+            if !force.unwrap_or(false) {
+                return Ok(json!({
+                    "restored": false,
+                    "stale": true,
+                    "database": target.database,
+                    "backupAt": stamp,
+                    "changedAt": changed_at,
+                }));
+            }
+        }
+    }
     let path = find_backup(&backup_dir(&root), &target.database, &backup).ok_or_else(|| {
         format!(
             "{} is not a backup of {} that this app made, so nothing was restored.",
@@ -921,6 +982,19 @@ Migrations that have already been applied:
         assert_eq!(listed[0].0, 200);
         assert!(listed[0].2 > 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_restore_point_older_than_later_work_is_caught() {
+        // Nothing recorded after the restore point: nothing to undo, so no
+        // confirmation is asked for.
+        assert_eq!(staleness(1000, None), None);
+        assert_eq!(staleness(1000, Some(1000)), None);
+        assert_eq!(staleness(1000, Some(999)), None);
+        // Work recorded afterwards: restoring would undo it, and the timestamp
+        // of that work is what the window shows.
+        assert_eq!(staleness(1000, Some(1001)), Some(1001));
+        assert_eq!(staleness(0, Some(1)), Some(1));
     }
 
     #[test]
