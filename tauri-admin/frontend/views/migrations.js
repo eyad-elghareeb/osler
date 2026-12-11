@@ -9,7 +9,7 @@
   "use strict";
 
   const { invoke, toast, helpers } = window.OslerAdmin;
-  const { el, svgIcon, t } = helpers;
+  const { el, svgIcon, t, formatWhen } = helpers;
 
   let targets = [];
   let state = {}; // database -> { pending, applied, checked, backup, busy }
@@ -229,7 +229,7 @@
     box.textContent = "";
     if (proof && proof.fresh) {
       box.appendChild(el("span", { style: { color: "var(--success)", fontWeight: "600" } },
-        t("migrations.proofFresh", { when: new Date(proof.at * 1000).toLocaleString() })));
+        t("migrations.proofFresh", { when: formatWhen(proof.at) })));
       return;
     }
     const words = proof && proof.recorded
@@ -278,8 +278,8 @@
       // than undoing it quietly. Ask, with both times on screen, and only then
       // restore anyway.
       if (res && res.stale) {
-        const when = new Date(res.backupAt * 1000).toLocaleString();
-        const changed = new Date(res.changedAt * 1000).toLocaleString();
+        const when = formatWhen(res.backupAt);
+        const changed = formatWhen(res.changedAt);
         if (!window.confirm(t("migrations.staleConfirm", { database, when, changed }))) {
           s.busy = false;
           render();
@@ -311,8 +311,8 @@
       // Same rule as a bookmark: a backup older than later work would undo it,
       // so it is refused until the owner confirms with both times in view.
       if (res && res.stale) {
-        const when = new Date(res.backupAt * 1000).toLocaleString();
-        const changed = new Date(res.changedAt * 1000).toLocaleString();
+        const when = formatWhen(res.backupAt);
+        const changed = formatWhen(res.changedAt);
         if (!window.confirm(t("migrations.staleConfirm", { database, when, changed }))) {
           s.busy = false;
           render();
@@ -422,11 +422,11 @@
     for (const point of points) {
       const row = el("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", padding: "0.5rem 0", borderTop: "1px solid var(--border)" } });
       const words = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.15rem" } },
-        el("span", {}, t("migrations.putBackRow", { database: point.database, when: point.when })),
+        el("span", {}, t("migrations.putBackRow", { database: point.database, when: formatWhen(point.at) })),
         el("span", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } }, pointLabel(point.label)));
       const btn = el("button", { class: "btn btn-sm" }, t("migrations.putBack"));
       btn.addEventListener("click", async () => {
-        if (!window.confirm(t("migrations.putBackConfirm", { database: point.database, when: point.when }))) return;
+        if (!window.confirm(t("migrations.putBackConfirm", { database: point.database, when: formatWhen(point.at) }))) return;
         btn.disabled = true;
         try {
           if (!(await ensureRestoreProof())) return;
@@ -435,7 +435,7 @@
             toast(t("migrations.proofNeeded"), "error", 9000);
             return;
           }
-          toast(t("migrations.putBackDone", { database: point.database, when: point.when }), "success", 7000);
+          toast(t("migrations.putBackDone", { database: point.database, when: formatWhen(point.at) }), "success", 7000);
           if (res && res.beforeBookmark) {
             toast(t("migrations.restoreBookmarkBefore", { bookmark: res.beforeBookmark }), "info", 9000);
           }
@@ -496,11 +496,11 @@
     const list = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.375rem" } });
     for (const entry of s.bookmarks) {
       const row = el("div", { style: { display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" } });
-      row.appendChild(muted(new Date(entry.at * 1000).toLocaleString()));
+      row.appendChild(muted(formatWhen(entry.at)));
       row.appendChild(el("code", { style: { fontSize: "0.6875rem", color: "var(--text-muted)" } }, entry.bookmark));
       const btn = el("button", { class: "btn btn-sm", disabled: s.busy ? true : false },
         t("migrations.restoreBookmark"));
-      btn.addEventListener("click", () => restoreBookmark(target.database, { ...entry, when: new Date(entry.at * 1000).toLocaleString() }));
+      btn.addEventListener("click", () => restoreBookmark(target.database, { ...entry, when: formatWhen(entry.at) }));
       row.appendChild(btn);
       list.appendChild(row);
     }
@@ -599,12 +599,12 @@
     const list = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.375rem" } });
     for (const entry of s.backups) {
       const row = el("div", { style: { display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" } });
-      row.appendChild(muted(entry.when));
+      row.appendChild(muted(formatWhen(entry.at)));
       row.appendChild(muted(Math.max(1, Math.round((entry.bytes || 0) / 1024)) + " KB"));
       row.appendChild(el("code", { style: { fontSize: "0.6875rem", color: "var(--text-muted)" } }, entry.name));
       const btn = el("button", { class: "btn btn-sm", disabled: s.busy ? true : false },
         t("migrations.restore"));
-      btn.addEventListener("click", () => restore(target.database, entry));
+      btn.addEventListener("click", () => restore(target.database, { ...entry, when: formatWhen(entry.at) }));
       row.appendChild(btn);
       list.appendChild(row);
     }

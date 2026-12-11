@@ -665,6 +665,32 @@
       svgIcon,
       escapeHtml,
       t,
+      // One date format for every timestamp in the window.
+      //
+      // Two things went wrong without it: the migrations card showed
+      // "Dec 10, 2026, 9:20 PM" in one row and "12/11/2026, 5:20:08 AM" in the
+      // next, and a numeric date cannot be read the same way by everyone
+      // (12/11 is 11 December or 12 November depending on where you learned
+      // to read dates). A month name has one reading. The Arabic tag is
+      // ar-EG-u-nu-latn, the app's numerals decision: Western digits in every
+      // language, and a 12-hour clock with a localized م/ص instead of English
+      // AM/PM leaking into an Arabic window.
+      formatWhen(secs) {
+        const value = Number(secs) || 0;
+        if (!value) return "";
+        const locale = document.documentElement.lang === "ar" ? "ar-EG-u-nu-latn" : "en-US";
+        try {
+          return new Intl.DateTimeFormat(locale, {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          }).format(new Date(value * 1000));
+        } catch (e) {
+          return new Date(value * 1000).toLocaleString();
+        }
+      },
       // The prerequisite checks build their detail line in Rust, in English.
       // Both places that show it (the Prerequisites view and step 1 of the
       // instance wizard) rebuild it here so Arabic mode reads as Arabic. An
