@@ -88,6 +88,11 @@
     }
   }
 
+  // One line, once, where a word first appears on this page.
+  function note(text) {
+    return el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.7 } }, text);
+  }
+
   function badgeClassFor(status) {
     if (!status) return "";
     const xy = status.trim();
@@ -126,7 +131,8 @@
     ));
     infoGrid.appendChild(el("div", { class: "card" },
       el("div", { class: "label", style: { marginBottom: "0.375rem" } }, t("git.branch")),
-      el("div", { id: "git-branch", style: { fontFamily: "var(--font-mono)", fontSize: "0.8125rem" } }, "…")
+      el("div", { id: "git-branch", style: { fontFamily: "var(--font-mono)", fontSize: "0.8125rem" } }, "…"),
+      note(t("git.termBranch"))
     ));
     wrap.appendChild(infoGrid);
 
@@ -224,16 +230,23 @@
     wrap.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", margin: "-0.5rem 0 0.5rem", lineHeight: 1.6 } }, t("git.stageAllScope")));
     stagedHintEl = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", margin: "-0.25rem 0 0.5rem", lineHeight: 1.6 } }, t("git.nothingStaged"));
     wrap.appendChild(stagedHintEl);
+    wrap.appendChild(el("div", { style: { margin: "0 0 1rem" } },
+      note(t("git.termStage")),
+      note(t("git.termCommit")),
+      note(t("git.termPush")),
+      note(t("git.termPull"))
+    ));
 
     // Status table
-    wrap.appendChild(el("div", { class: "label", style: { marginTop: "0.5rem" } }, t("git.status")));
+    wrap.appendChild(el("div", { class: "label", style: { marginTop: "0.5rem", textTransform: "none", letterSpacing: "normal", fontSize: "0.8125rem" } }, t("git.status")));
+    wrap.appendChild(note(t("git.termWorkingTree")));
     const summary = el("div", { id: "git-status-summary", style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "0.5rem" } }, "…");
     wrap.appendChild(summary);
 
     const table = el("table", { class: "table" });
     const thead = el("thead", {}, el("tr", {},
       el("th", {}, t("git.colWhatChanged")),
-      el("th", {}, "Path"),
+      el("th", {}, t("git.colPath")),
       el("th", { style: { textAlign: "end" } }, "")
     ));
     table.appendChild(thead);
