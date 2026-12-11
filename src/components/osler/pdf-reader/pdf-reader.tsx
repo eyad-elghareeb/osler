@@ -195,6 +195,28 @@ export function PdfReader({ url, title }: PdfReaderProps) {
     handle.viewer.annotationEditorMode = { mode: editorModeFor(handle.pdfjs, tool) };
   }, [tool, status]);
 
+  // pdf.js keeps the highlight it just drew selected. Its selection paints an
+  // outline, and on a touch screen the pointer never leaves the highlight, so
+  // the hover ring would stick too: a finished mark then looks framed. Clear
+  // the selection the moment the stroke ends, which is what tapping elsewhere
+  // does, and keep the tool armed.
+  React.useEffect(() => {
+    const container = containerRef.current;
+    if (!container || tool !== "highlight") return;
+    const clear = () => {
+      window.requestAnimationFrame(() => {
+        if (!container.querySelector(".annotationEditorLayer .selectedEditor")) return;
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+    };
+    container.addEventListener("pointerup", clear);
+    container.addEventListener("pointercancel", clear);
+    return () => {
+      container.removeEventListener("pointerup", clear);
+      container.removeEventListener("pointercancel", clear);
+    };
+  }, [tool]);
+
   const applyScale = React.useCallback((next: number) => {
     const handle = handleRef.current;
     if (!handle) return;
@@ -262,9 +284,10 @@ export function PdfReader({ url, title }: PdfReaderProps) {
           box-shadow: 0 1px 2px rgba(0,0,0,.18), 0 8px 24px rgba(0,0,0,.12);
           overflow: hidden;
         }
-        /* pdf.js leaves a freshly drawn highlight selected, which frames it in
-           a blue outline. A finished highlight should be flat colour: the
-           frame only appears when the pencil comes back to it. */
+        /* A finished highlight is flat colour. pdf.js leaves the editor it
+           just created selected, and its selection paints an outline; the
+           selection is cleared as soon as the stroke ends (see the effect
+           below), so this only has to catch the frame in between. */
         .osler-pdf-reader .annotationEditorLayer .highlightEditor,
         .osler-pdf-reader .annotationEditorLayer .highlightEditor *,
         .osler-pdf-reader .annotationEditorLayer .highlightEditor::before,
@@ -272,8 +295,13 @@ export function PdfReader({ url, title }: PdfReaderProps) {
           outline: none !important;
           border: none !important;
         }
-        .osler-pdf-reader .annotationEditorLayer .highlightEditor:hover {
-          box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.45) !important;
+        /* The hover affordance is for a mouse. On a touch screen the pointer
+           stays where the pencil lifted, so a plain :hover leaves a ring stuck
+           on the highlight that was just drawn — which reads as "selected". */
+        @media (hover: hover) and (pointer: fine) {
+          .osler-pdf-reader .annotationEditorLayer .highlightEditor:hover {
+            box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.45) !important;
+          }
         }
         .osler-pdf-ink-slot {
           position: absolute;
