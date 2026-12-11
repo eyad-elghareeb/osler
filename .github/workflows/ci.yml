@@ -230,6 +230,9 @@ jobs:
       - name: A plain label leads and the technical name stays beside it
         run: node --test tauri-admin/scripts/check-plain-labels.test.mjs
 
+      - name: Every site field says what it feeds and what an empty one costs
+        run: node --test tauri-admin/scripts/check-config-field-help.test.mjs
+
       - name: A folder that is not an instance is refused once
         run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
       - name: Update says so when there is no shared history
