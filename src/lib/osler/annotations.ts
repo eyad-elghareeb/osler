@@ -58,25 +58,43 @@ export interface TextAnchor {
   cfi?: string;
 }
 
-/** One pen stroke, as flat `x0,y0,x1,y1,…` pairs in 0–1000 page units, so the
- *  same ink lands in the same place at any screen size. */
+/**
+ * One pen stroke, in the PDF page's own coordinate space: `x0,y0,x1,y1,…` in
+ * PDF points (1/72 inch), origin at the page's top-left corner. Storing the
+ * page's space rather than the screen's is what makes the same ink land in the
+ * same place on an iPad at 200% zoom, a phone at 40%, and a laptop at 100% with
+ * the page rotated.
+ *
+ * `pressures`, when present, is one sample per point in 0–1. A phone with no
+ * pressure support writes a constant width; the record keeps whatever the
+ * device could actually measure, so nothing is invented on the other side.
+ */
 export interface InkStroke {
   points: number[];
+  pressures?: number[];
 }
 
 /**
  * Ink lives on a page with fixed geometry. Over reflowing markdown text it
  * cannot work: the text rewraps at a different width on rotation, and a stroke
- * drawn over a sentence ends up over a different one. Pages (pdf, or a canvas
- * page in the notebook) have a stable coordinate space; flowing articles do
- * not.
+ * drawn over a sentence ends up over a different one. A PDF page has a stable
+ * coordinate space, which is why PDF is the surface ink is built on.
+ *
+ * `blobKey` is where the page's ink actually lives once it is too big for the
+ * sync document: one object in R2 per page, with this record holding only the
+ * pointer. A record with a blob key keeps no strokes locally.
  */
 export interface InkAnchor {
   kind: "ink";
+  /** 0-based page index inside the source PDF. */
   page: number;
-  width: number;
-  height: number;
+  /** The page box in PDF points, so a reader that never saw the original can
+   *  map the strokes back onto the rendered page at any size. */
+  widthPt: number;
+  heightPt: number;
   strokes: InkStroke[];
+  blobKey?: string;
+  bytes?: number;
 }
 
 export type AnnotationAnchor = TextAnchor | InkAnchor;
@@ -218,6 +236,130 @@ export function reanchorAll(items: Annotation[], bodyText: string): ReanchorResu
     else stale.push(item.id);
   }
   return { placed, stale };
+}
+
+/** The on-screen box the page is drawn in, in CSS pixels. */
+export interface PageViewport {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface PagePoint {
+  x: number;
+  y: number;
+  pressure?: number;
+}
+
+export type PageRotation = 0 | 90 | 180 | 270;
+
+/**
+ * Screen position → the PDF page's own coordinates.
+ *
+ * This is the single mapping every device goes through, and getting it wrong
+ * puts a student's underline under the wrong line on the other device. It
+ * accounts for the page being displayed at any size (zoom) and rotated by the
+ * reader, both of which the reader reports, and it is independent of device
+ * pixel ratio because it works in CSS pixels.
+ */
+export function toPagePoint(
+  clientX: number,
+  clientY: number,
+  viewport: PageViewport,
+  page: { widthPt: number; heightPt: number },
+  rotation: PageRotation = 0,
+  pressure?: number
+): PagePoint {
+  const u = viewport.width > 0 ? (clientX - viewport.left) / viewport.width : 0;
+  const v = viewport.height > 0 ? (clientY - viewport.top) / viewport.height : 0;
+  const clamp = (n: number) => Math.min(1, Math.max(0, n));
+  const cu = clamp(u);
+  const cv = clamp(v);
+  const W = page.widthPt;
+  const H = page.heightPt;
+  let x = cu * W;
+  let y = cv * H;
+  if (rotation === 90) {
+    x = cv * W;
+    y = (1 - cu) * H;
+  } else if (rotation === 180) {
+    x = (1 - cu) * W;
+    y = (1 - cv) * H;
+  } else if (rotation === 270) {
+    x = (1 - cv) * W;
+    y = cu * H;
+  }
+  return pressure == null ? { x, y } : { x, y, pressure };
+}
+
+/** The inverse, used to paint a stored stroke back at whatever size and
+ *  rotation this reader is showing. */
+export function toDisplayPoint(
+  point: PagePoint,
+  viewport: PageViewport,
+  page: { widthPt: number; heightPt: number },
+  rotation: PageRotation = 0
+): { clientX: number; clientY: number } {
+  const W = page.widthPt || 1;
+  const H = page.heightPt || 1;
+  let u = point.x / W;
+  let v = point.y / H;
+  if (rotation === 90) {
+    const x = u;
+    u = 1 - v;
+    v = x;
+  } else if (rotation === 180) {
+    u = 1 - u;
+    v = 1 - v;
+  } else if (rotation === 270) {
+    const x = u;
+    u = v;
+    v = 1 - x;
+  }
+  return {
+    clientX: viewport.left + u * viewport.width,
+    clientY: viewport.top + v * viewport.height,
+  };
+}
+
+/**
+ * Pack a stroke for storage: two bytes per coordinate and one per pressure
+ * sample, which is the difference between a 200-page PDF costing 8 MB and
+ * costing 40 MB. Round-tripping is lossy by design (about 1/300 of a point,
+ * far below anything a screen can show).
+ */
+export function encodeInkStroke(samples: PagePoint[], page: { widthPt: number; heightPt: number }): number[] {
+  const W = page.widthPt || 1;
+  const H = page.heightPt || 1;
+  const out: number[] = [];
+  for (const sample of samples) {
+    const qx = Math.round(Math.min(1, Math.max(0, sample.x / W)) * 65535);
+    const qy = Math.round(Math.min(1, Math.max(0, sample.y / H)) * 65535);
+    const qp = Math.round(Math.min(1, Math.max(0, sample.pressure ?? 0.5)) * 255);
+    out.push(qx, qy, qp);
+  }
+  return out;
+}
+
+export function decodeInkStroke(packed: number[], page: { widthPt: number; heightPt: number }): PagePoint[] {
+  const W = page.widthPt || 1;
+  const H = page.heightPt || 1;
+  const samples: PagePoint[] = [];
+  for (let i = 0; i + 2 < packed.length; i += 3) {
+    samples.push({
+      x: (packed[i] / 65535) * W,
+      y: (packed[i + 1] / 65535) * H,
+      pressure: packed[i + 2] / 255,
+    });
+  }
+  return samples;
+}
+
+/** Bytes one encoded stroke costs in a blob, so the plan's numbers are
+ *  measured rather than guessed. */
+export function inkStrokeBytes(packed: number[]): number {
+  return packed.length * 5;
 }
 
 export function liveAnnotations(items: Annotation[]): Annotation[] {

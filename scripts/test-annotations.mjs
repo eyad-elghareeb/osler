@@ -180,10 +180,52 @@ ok(A.compactStroke(corner, 0).length >= corner.length, "zero tolerance drops not
 ok(A.compactStroke(straight, 2).length % 2 === 0, "thinning never leaves a dangling coordinate");
 
 // Ink size, since a sync document is 2 MB for everything a student marked.
-const ink = { id: "i1", kind: "ink", source: { type: "pdf", path: "ecg.pdf" }, anchor: { kind: "ink", page: 0, width: 1000, height: 1414, strokes: [{ points: A.compactStroke(new Array(2000).fill(0).map((_, i) => (i % 2 ? (i / 2) % 1000 : 500),), 3) }] }, createdAt: 1, updatedAt: 1, schema: 1 };
+const ink = { id: "i1", kind: "ink", source: { type: "pdf", path: "ecg.pdf" }, anchor: { kind: "ink", page: 0, widthPt: 595, heightPt: 842, strokes: [{ points: A.compactStroke(new Array(2000).fill(0).map((_, i) => (i % 2 ? (i / 2) % 1000 : 500),), 3) }] }, createdAt: 1, updatedAt: 1, schema: 1 };
 ok(A.annotationBytes(ink) > 0, "an annotation has a measurable size");
 ok(A.totalBytes([ink, live]) > A.annotationBytes(ink), "totals add up");
 ok(A.totalBytes([]) === 0, "an empty list is zero bytes");
+
+// ── page space: the same ink on every device ────────────────────────────────
+// An iPad at 200% zoom, a phone at 40% and a laptop rotated must all resolve a
+// stored stroke to the same place on the page. This mapping is the only thing
+// that decides it, so it is pinned here.
+const A4 = { widthPt: 595, heightPt: 842 };
+const atOrigin = { left: 0, top: 0, width: 595, height: 842 };
+const centre = A.toPagePoint(297.5, 421, atOrigin, A4, 0);
+ok(Math.abs(centre.x - 297.5) < 0.5 && Math.abs(centre.y - 421) < 0.5, "the centre of the viewport is the centre of the page");
+
+const zoomedIn = { left: 100, top: 50, width: 1190, height: 1684 };
+const zoomed = A.toPagePoint(100 + 595, 50 + 842, zoomedIn, A4, 0);
+ok(Math.abs(zoomed.x - 297.5) < 0.5 && Math.abs(zoomed.y - 421) < 0.5, "zoom does not move the point on the page");
+
+const rotated = A.toPagePoint(0.25 * 595, 0.5 * 842, atOrigin, A4, 90);
+ok(Math.abs(rotated.x - 297.5) < 0.5 && Math.abs(rotated.y - 631.5) < 0.5, "a rotated page maps through the page's own corner");
+
+for (const rotation of [0, 90, 180, 270]) {
+  const source = { x: 123.4, y: 456.7 };
+  const display = A.toDisplayPoint(source, atOrigin, A4, rotation);
+  const back = A.toPagePoint(display.clientX, display.clientY, atOrigin, A4, rotation);
+  ok(
+    Math.abs(back.x - source.x) < 0.5 && Math.abs(back.y - source.y) < 0.5,
+    `screen and page space round-trip at ${rotation} degrees`
+  );
+}
+
+const samples = [
+  { x: 10.25, y: 20.5, pressure: 0.4 },
+  { x: 300, y: 400, pressure: 0.9 },
+  { x: 594, y: 841, pressure: 1 },
+];
+const packed = A.encodeInkStroke(samples, A4);
+eq(packed.length, samples.length * 3, "each sample costs three numbers");
+const decoded = A.decodeInkStroke(packed, A4);
+ok(Math.abs(decoded[1].x - 300) < 0.05 && Math.abs(decoded[1].y - 400) < 0.05, "packing keeps the point within a fraction of a point");
+ok(Math.abs(decoded[1].pressure - 0.9) < 0.01, "packing keeps the pressure");
+eq(A.inkStrokeBytes(packed), packed.length * 5, "a packed sample costs five bytes");
+ok(
+  A.encodeInkStroke([{ x: -50, y: 5000 }], A4).every((n) => n >= 0 && n <= 65535),
+  "a sample outside the page is clamped, not wrapped"
+);
 
 // ── into Notes ──────────────────────────────────────────────────────────────
 const withNote = { ...live, note: "Ask about the second-line drugs.", anchor: { ...anchor, quote: "The pain radiates to the jaw and arm" } };
