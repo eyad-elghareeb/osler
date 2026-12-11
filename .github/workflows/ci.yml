@@ -227,6 +227,9 @@ jobs:
       - name: The buttons that reach outside the window ask first
         run: node --test tauri-admin/scripts/check-view-guards.test.mjs
 
+      - name: A plain label leads and the technical name stays beside it
+        run: node --test tauri-admin/scripts/check-plain-labels.test.mjs
+
       - name: A folder that is not an instance is refused once
         run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
       - name: Update says so when there is no shared history

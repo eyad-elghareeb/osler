@@ -23,11 +23,11 @@
     let remote = "", branch = "";
     try {
       const r = await invoke("git_remote");
-      remote = r.remote || "—";
-      branch = r.branch || "—";
+      remote = r.remote || t("git.remoteNotSet");
+      branch = r.branch || t("git.branchNotSet");
     } catch (e) {
-      remote = "—";
-      branch = "—";
+      remote = t("git.remoteNotSet");
+      branch = t("git.branchNotSet");
     }
     if (remoteEl) remoteEl.textContent = remote;
     if (branchEl) branchEl.textContent = branch;
@@ -186,7 +186,7 @@
     pushBtn.addEventListener("click", async () => {
       // This is the button that puts content on his live site. It asks first,
       // and the question names what is being sent and where.
-      const named = lastRemote && lastRemote !== "—" && lastBranch && lastBranch !== "—";
+      const named = lastRemote && lastRemote !== t("git.remoteNotSet") && lastBranch && lastBranch !== t("git.branchNotSet");
       const ok = window.confirm(named
         ? t("git.pushConfirm", { remote: lastRemote, branch: lastBranch })
         : t("git.pushConfirmBare"));
@@ -204,7 +204,7 @@
       // Bringing the newest versions in on top of unsaved work is the one thing
       // here that can collide with what he wrote, so the question says so.
       const dirty = document.querySelectorAll("#git-table-body tr").length;
-      const named = lastRemote && lastRemote !== "—" && lastBranch && lastBranch !== "—";
+      const named = lastRemote && lastRemote !== t("git.remoteNotSet") && lastBranch && lastBranch !== t("git.branchNotSet");
       const ok = window.confirm(named
         ? t(dirty > 0 ? "git.pullConfirmDirty" : "git.pullConfirm", { remote: lastRemote, branch: lastBranch })
         : t(dirty > 0 ? "git.pullConfirmDirtyBare" : "git.pullConfirmBare"));
@@ -232,7 +232,7 @@
 
     const table = el("table", { class: "table" });
     const thead = el("thead", {}, el("tr", {},
-      el("th", {}, "XY"),
+      el("th", {}, t("git.colWhatChanged")),
       el("th", {}, "Path"),
       el("th", { style: { textAlign: "end" } }, "")
     ));
