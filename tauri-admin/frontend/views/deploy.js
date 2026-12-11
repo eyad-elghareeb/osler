@@ -12,7 +12,7 @@
   "use strict";
 
   const { invoke, toast, helpers, requireProject } = window.OslerAdmin;
-  const { el, svgIcon, escapeHtml, t, runState } = helpers;
+  const { el, svgIcon, escapeHtml, t, runState, missingDeploySettings } = helpers;
 
   /* ─── Provider metadata ──────────────────────────────────────────── */
   //
@@ -635,6 +635,21 @@
     }
   }
 
+  // Empty when the repository has what a real deploy reads, otherwise the
+  // sentence to show. A dry run needs none of it: it builds and stops, which is
+  // what makes it the right first thing to press on a fresh repository.
+  async function dispatchRefusal(target) {
+    const state = await loadSetupState().catch(() => null);
+    if (!state || state.error) return "";
+    if (state.environmentExists === false) {
+      return t("dispatch.missingEnvironment", { environment: state.environment || "production" });
+    }
+    const missing = missingDeploySettings(state, "deploy");
+    if (missing === null) return "";
+    if (missing.length) return t("dispatch.missingSettings", { names: missing.join(", ") });
+    return "";
+  }
+
   async function dispatchActionsDeploy(dryRun) {
     const target = parseActionsRepo();
     if (!target || !actionsTarget.ref) {
@@ -642,6 +657,11 @@
       return;
     }
     if (!dryRun) {
+      const refusal = await dispatchRefusal(target);
+      if (refusal) {
+        toast(refusal, "error", 12000);
+        return;
+      }
       const ok = window.confirm(t("deploy.actions.confirmReal", {
         repo: actionsTarget.repo,
         ref: actionsTarget.ref,

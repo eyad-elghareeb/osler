@@ -9,7 +9,7 @@
   "use strict";
 
   const { invoke, toast, helpers } = window.OslerAdmin;
-  const { el, svgIcon, t, formatWhen } = helpers;
+  const { el, svgIcon, t, formatWhen, missingDeploySettings } = helpers;
 
   let targets = [];
   let state = {}; // database -> { pending, applied, checked, backup, busy }
@@ -113,6 +113,27 @@
     return t("migrations.githubBranchRefused", { branch, allowed: allowed.join(", ") });
   }
 
+  // Empty when the repository has what a migration run reads from it. The
+  // workflow takes its Cloudflare token and account from the repository's
+  // production environment, so a missing one stops the run at wrangler with a
+  // message about environment variables rather than about the setting.
+  async function settingsRefusal(target) {
+    let state = null;
+    try {
+      state = await invoke("gh_deploy_setup_state", { owner: target.owner, repo: target.repo });
+    } catch (e) {
+      return "";
+    }
+    if (!state || state.error) return "";
+    if (state.environmentExists === false) {
+      return t("dispatch.missingEnvironment", { environment: state.environment || "production" });
+    }
+    const missing = missingDeploySettings(state, "migrate");
+    if (missing === null) return "";
+    if (missing.length) return t("dispatch.missingSettings", { names: missing.join(", ") });
+    return "";
+  }
+
   async function dispatchOnGitHub(database, action) {
     const gh = ghState(database);
     const target = splitRepo(gh.repo);
@@ -138,6 +159,11 @@
     const refusal = await branchRefusal(target, gh.ref.trim());
     if (refusal) {
       toast(refusal, "error", 10000);
+      return;
+    }
+    const settings = await settingsRefusal(target);
+    if (settings) {
+      toast(settings, "error", 12000);
       return;
     }
     gh.busy = true;

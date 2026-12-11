@@ -788,6 +788,28 @@
           return new Date(value * 1000).toLocaleString();
         }
       },
+      // What a dispatch needs from this repository that it does not have, by
+      // name. The deploy and migrate workflows read their credential and their
+      // project names from the repository's settings, and when one is missing
+      // wrangler says "it's necessary to set a CLOUDFLARE_API_TOKEN environment
+      // variable" in a log nobody opens. Naming the setting before anything is
+      // dispatched is the difference between "it failed" and "set this".
+      //
+      // The names have to match the constants the backend reads
+      // (REPO_VARIABLES / ENV_VARIABLES / ENV_SECRETS in github.rs);
+      // check-run-explanation.mjs fails the build when they drift.
+      missingDeploySettings(state, kind) {
+        const has = (list, name) => Array.isArray(list) && list.indexOf(name) !== -1;
+        if (!state || state.error) return null;
+        const missing = [];
+        if (!has(state.envSecrets, "CLOUDFLARE_API_TOKEN")) missing.push("CLOUDFLARE_API_TOKEN");
+        if (!has(state.envVariables, "CF_ACCOUNT_ID")) missing.push("CF_ACCOUNT_ID");
+        if (kind === "deploy") {
+          if (!has(state.envVariables, "CF_PAGES_PROJECT")) missing.push("CF_PAGES_PROJECT");
+          if (!has(state.repoVariables, "ALLOW_PRODUCTION_DEPLOY")) missing.push("ALLOW_PRODUCTION_DEPLOY");
+        }
+        return missing;
+      },
       // A workflow run's state, in the window's own language. GitHub's words
       // ("completed · failure") are English enums, and "failure" alone says
       // nothing about why. An enum this window has no word for is shown as it

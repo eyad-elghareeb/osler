@@ -104,5 +104,51 @@ export function checkRunExplanation({ githubRs, mainJs, deployJs, migrationsJs, 
     if (values[0] === values[1]) problems.push(`${key} is the same in both languages, so one of them was never translated`);
   }
 
+  // 7. A dispatch names the setting it needs instead of letting wrangler
+  //    complain. The names in the helper have to be the ones the backend
+  //    actually reads, so a rename in github.rs cannot leave the check
+  //    watching for a setting nobody uses.
+  const secretNames = [...githubRs.matchAll(/const ENV_SECRETS: \[&str; \d+\] = \[([^\]]*)\]/g)].join(",");
+  const envNames = [...githubRs.matchAll(/const ENV_VARIABLES: \[&str; \d+\] = \[([^\]]*)\]/g)].join(",");
+  const repoNames = [...githubRs.matchAll(/const REPO_VARIABLES: \[&str; \d+\] = \[([^\]]*)\]/g)].join(",");
+  const wanted = {
+    envSecrets: [...secretNames.matchAll(/"([^"]+)"/g)].map((m) => m[1]),
+    envVariables: [...envNames.matchAll(/"([^"]+)"/g)].map((m) => m[1]),
+    repoVariables: [...repoNames.matchAll(/"([^"]+)"/g)].map((m) => m[1]),
+  };
+  if (!wanted.envSecrets.length || !wanted.envVariables.length || !wanted.repoVariables.length) {
+    problems.push("github.rs no longer declares which settings a deploy reads");
+  }
+  if (!/missingDeploySettings\(state, kind\)/.test(mainJs)) {
+    problems.push("helpers.missingDeploySettings is gone from main.js");
+  }
+  for (const [list, names] of Object.entries(wanted)) {
+    for (const name of names) {
+      if (name === "SITE_URL") continue; // reported, never required for a dispatch
+      if (!mainJs.includes(`"${name}"`)) {
+        problems.push(`the dispatch check does not look for ${name}, which the workflow reads from ${list}`);
+      }
+    }
+  }
+  for (const [view, kind] of [["deploy.js", "deploy"], ["migrations.js", "migrate"]]) {
+    const body = view === "deploy.js" ? deployJs : migrationsJs;
+    if (!new RegExp(`missingDeploySettings\\(state, "${kind}"\\)`).test(body)) {
+      problems.push(`${view} does not check the settings a ${kind} run reads before dispatching`);
+    }
+    if (!/dispatch\.missingSettings/.test(body)) {
+      problems.push(`${view} does not name the missing setting`);
+    }
+  }
+  for (const key of ["dispatch.missingSettings", "dispatch.missingEnvironment"]) {
+    const escaped = key.replace(/\./g, "\\.");
+    const values = [...i18n.matchAll(new RegExp(`"${escaped}":\\s*"([^"]*)"`, "g"))].map((m) => m[1]);
+    if (values.length < 2) {
+      problems.push(`${key} is missing a translation: found ${values.length} of 2`);
+      continue;
+    }
+    if (values.some((v) => !v.trim())) problems.push(`${key} has an empty string`);
+    if (values[0] === values[1]) problems.push(`${key} is the same in both languages, so one of them was never translated`);
+  }
+
   return problems;
 }
