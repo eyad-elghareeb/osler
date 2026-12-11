@@ -1761,6 +1761,18 @@ pub(crate) fn workflow_run_status(
         Ok(resp) => response_to_json(resp).map(|j| compact_jobs(&j)).unwrap_or_default(),
         Err(_) => Vec::new(),
     };
+    // A run that GitHub refused before it started has a job with no steps at
+    // all: the environment's branch policy rejects it before the runner is
+    // assigned, so there is no log to read and nothing for the window to show.
+    // Saying so is the difference between "failed, no idea why" and a sentence
+    // a person can act on.
+    let no_steps = jobs.is_empty()
+        || jobs.iter().all(|job| {
+            job.get("steps")
+                .and_then(Value::as_array)
+                .map(|steps| steps.is_empty())
+                .unwrap_or(true)
+        });
     let head_sha = run
         .get("head_sha")
         .and_then(|s| s.as_str())
@@ -1782,6 +1794,7 @@ pub(crate) fn workflow_run_status(
         "found": true,
         "run": compact_run(&run),
         "jobs": jobs,
+        "noSteps": no_steps,
         "headSha": head_sha,
         "bookmark": bookmark,
     }))

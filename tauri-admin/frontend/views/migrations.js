@@ -704,12 +704,23 @@
         number: String(run.number || ""),
         branch: run.branch || gh.ref,
       })));
-      line.appendChild(muted(run.conclusion || run.status || ""));
+      line.appendChild(muted(helpers.runState(run.status, run.conclusion)));
       if (run.htmlUrl) {
         line.appendChild(el("a", { href: run.htmlUrl, target: "_blank", rel: "noopener", style: { color: "var(--accent)" } },
           t("migrations.githubOpen")));
       }
       wrap.appendChild(line);
+      if (gh.run.noSteps && run.conclusion === "failure") {
+        wrap.appendChild(el("div", {
+          style: {
+            fontSize: "0.75rem",
+            marginTop: "0.5rem",
+            padding: "0.5rem 0.625rem",
+            border: "1px solid color-mix(in oklch, var(--danger) 45%, transparent)",
+            borderRadius: "6px",
+          },
+        }, t("run.refusedBeforeStart", { branch: run.branch || gh.ref })));
+      }
       if (gh.run.bookmark) {
         wrap.appendChild(el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", marginTop: "0.25rem" } },
           t("migrations.githubBookmark", { bookmark: gh.run.bookmark })));
