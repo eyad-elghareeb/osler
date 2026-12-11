@@ -350,6 +350,7 @@
         }
       });
       repoLine.appendChild(repoInput);
+      repoLine.appendChild(el("span", { class: "label", style: { whiteSpace: "nowrap" } }, t("instances.repoBranchLabel")));
       repoLine.appendChild(branchInput);
       repoLine.appendChild(saveRepo);
       card.appendChild(repoLine);

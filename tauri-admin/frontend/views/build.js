@@ -178,9 +178,9 @@
 
     // Tab bar — Logs | Preview
     const tabBar = el("div", { style: { display: "flex", gap: "0.25rem", marginBottom: "0.75rem", borderBottom: "1px solid var(--border)" } });
-    const logsTab = el("button", { class: "build-tab-btn active", "data-tab": "logs", style: { padding: "0.4rem 1rem", fontSize: "0.8rem", fontWeight: "500", border: "none", borderBottom: "2px solid var(--primary)", background: "none", cursor: "pointer", color: "var(--primary)" } }, "Logs");
+    const logsTab = el("button", { class: "build-tab-btn active", "data-tab": "logs", style: { padding: "0.4rem 1rem", fontSize: "0.8rem", fontWeight: "500", border: "none", borderBottom: "2px solid var(--primary)", background: "none", cursor: "pointer", color: "var(--primary)" } }, t("build.tabLogs"));
     logsTab.addEventListener("click", () => switchTab("logs"));
-    const previewTab = el("button", { class: "build-tab-btn", "data-tab": "preview", style: { padding: "0.4rem 1rem", fontSize: "0.8rem", fontWeight: "500", border: "none", borderBottom: "2px solid transparent", background: "none", cursor: "pointer", color: "var(--text-muted)" } }, "Preview");
+    const previewTab = el("button", { class: "build-tab-btn", "data-tab": "preview", style: { padding: "0.4rem 1rem", fontSize: "0.8rem", fontWeight: "500", border: "none", borderBottom: "2px solid transparent", background: "none", cursor: "pointer", color: "var(--text-muted)" } }, t("build.tabPreview"));
     previewTab.addEventListener("click", () => switchTab("preview"));
     tabBar.appendChild(logsTab);
     tabBar.appendChild(previewTab);
