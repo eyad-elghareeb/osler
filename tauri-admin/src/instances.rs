@@ -309,6 +309,84 @@ pub async fn instances_remove(app: AppHandle, path: String) -> Result<Value, Str
     Ok(json!({ "removed": true, "path": path }))
 }
 
+/// Which linked instances are behind upstream main, asked on GitHub.
+///
+/// This is what the Instances list shows before anything is pressed. It reads
+/// no folder beyond the commit this app last applied, writes nothing, and
+/// reports nothing it could not establish: an instance with no repository
+/// link, no sign-in, no network or no shared history with upstream simply has
+/// no row here.
+#[tauri::command]
+pub async fn instances_upstream_status(app: AppHandle) -> Value {
+    let registry = read_registry(&app);
+    let linked: Vec<InstanceEntry> = registry
+        .instances
+        .into_iter()
+        .filter(|entry| !entry.repo.trim().is_empty())
+        .collect();
+    if linked.is_empty() {
+        return json!({ "instances": [] });
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = crate::core_sync::saved_github_token();
+        // Upstream's tip is fetched at most once for the whole list, and only
+        // if some instance needs the fallback.
+        let mut tip: Option<Option<String>> = None;
+        let mut rows: Vec<Value> = Vec::new();
+        for entry in &linked {
+            let root = PathBuf::from(&entry.path);
+            if !is_instance_dir(&root) {
+                continue;
+            }
+            let branch = if entry.branch.trim().is_empty() { default_branch() } else { entry.branch.clone() };
+            let behind = if entry.repo == crate::core_sync::DEFAULT_REPO {
+                // The instance lives in the upstream repository itself.
+                Some(0)
+            } else {
+                let url = crate::upstream::compare_url(
+                    &entry.repo,
+                    &branch,
+                    crate::core_sync::DEFAULT_REPO,
+                    crate::core_sync::DEFAULT_BRANCH,
+                );
+                match crate::core_sync::gh_get(&url, token.as_deref()) {
+                    Ok((status, body)) => crate::upstream::behind_from_compare(status, &body),
+                    Err(_) => None,
+                }
+            };
+            let marker = crate::core_sync::read_core_marker(&root);
+            let tip_now = if behind.is_none() {
+                if tip.is_none() {
+                    let fetched = crate::core_sync::fetch_latest_commit(
+                        crate::core_sync::DEFAULT_REPO,
+                        crate::core_sync::DEFAULT_BRANCH,
+                        token.as_deref(),
+                    )
+                    .ok()
+                    .map(|(sha, _date, _message)| sha);
+                    tip = Some(fetched);
+                }
+                tip.clone().flatten()
+            } else {
+                None
+            };
+            if let Some((state, count)) = crate::upstream::verdict(behind, marker.as_deref(), tip_now.as_deref()) {
+                rows.push(json!({
+                    "path": entry.path,
+                    "name": entry.name,
+                    "repo": entry.repo,
+                    "branch": branch,
+                    "state": state,
+                    "behind": count,
+                }));
+            }
+        }
+        json!({ "instances": rows })
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "instances": [] }))
+}
+
 /// What an update run would do to one instance, in one word. A blocked
 /// instance is never written to, and that check comes before anything else so
 /// a missing credential cannot look like "nothing to do".

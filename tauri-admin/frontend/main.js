@@ -153,6 +153,12 @@
               ],
             }
           : { instances: [] };
+      case "instances_upstream_status":
+        // The preview shows one instance behind main so the badge can be looked
+        // at without a GitHub account.
+        return preview
+          ? { instances: [{ path: "/tmp/osler-preview-project", name: "osler-preview-project", repo: "eyad/osler-site", branch: "main", state: "behind", behind: 3 }] }
+          : { instances: [] };
       case "instances_default_root":
         return { path: "/tmp/osler-instances" };
       case "instances_repo":
@@ -610,6 +616,11 @@
           }
         }
       }
+      // Has upstream main moved past this instance? The answer is asked on
+      // GitHub in the background, so the Instances list already carries the
+      // badge when he gets there. Nothing waits for it: no answer yet is not an
+      // error, and a launch must never block on the network.
+      if (window.OslerAdminUpstream) window.OslerAdminUpstream.start();
       navigateDefault(initialRoute || forced);
     });
   }

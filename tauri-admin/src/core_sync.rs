@@ -181,7 +181,7 @@ pub fn saved_github_token() -> Option<String> {
 }
 
 /// GET a GitHub API path with an optional bearer token.
-fn gh_get(url: &str, token: Option<&str>) -> Result<(u16, String), String> {
+pub(crate) fn gh_get(url: &str, token: Option<&str>) -> Result<(u16, String), String> {
     let mut req = ureq::get(url);
     req = req.set("User-Agent", "osler-instance-manager");
     if let Some(t) = token.filter(|t| !t.is_empty()) {

@@ -113,6 +113,7 @@ fn main() {
             instances::instances_default_root,
             instances::instances_plan_updates,
             instances::instances_update_all,
+            instances::instances_upstream_status,
             // Deploy (Vercel / GitHub Pages / Cloudflare Pages / Netlify)
             deploy::get_deploy_config,
             deploy::set_deploy_config,
