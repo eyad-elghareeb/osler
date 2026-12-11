@@ -50,7 +50,6 @@
     // behind a disclosure so it is a deliberate choice rather than the button
     // next to the other one.
     const ghUpdateBtn = el("button", { class: "btn btn-sm btn-primary" }, t("instances.updateOnGithub"));
-    ghUpdateBtn.addEventListener("click", () => updateOnGitHub(ghUpdateBtn));
     actions.appendChild(ghUpdateBtn);
 
     const advanced = el("details", { style: { marginTop: "0.5rem" } });
@@ -120,17 +119,30 @@
       const linked = rows.filter((row) => row.repo);
       ghUpdateBtn.disabled = linked.length === 0;
       ghUpdateBtn.title = linked.length ? "" : t("instances.updateOnGithubNeedsRepo");
+      ghUpdateBtn.onclick = () => updateOnGitHub(updateTarget(), ghUpdateBtn);
       needsLink.textContent = linked.length ? "" : t("instances.updateOnGithubNoLink");
       needsLink.style.display = linked.length ? "none" : "block";
     }
 
-    async function updateOnGitHub(btn) {
+    // Which instance the toolbar button acts on: the first one the launch check
+    // says is behind, because that is the badge the person just read. With
+    // nothing behind, the first linked instance, whose run will say "nothing to
+    // update" rather than pretending.
+    function updateTarget() {
       const linked = rows.filter((row) => row.repo);
-      if (!linked.length) {
+      if (!linked.length) return null;
+      const behind = linked.find((row) => {
+        const ahead = window.OslerAdminUpstream ? window.OslerAdminUpstream.stateFor(row.path) : null;
+        return ahead && ahead.behind > 0;
+      });
+      return behind || linked[0];
+    }
+
+    async function updateOnGitHub(row, btn) {
+      if (!row || !row.repo) {
         toast(t("instances.updateOnGithubNeedsRepo"), "error", 7000);
         return;
       }
-      const row = linked[0];
       const parts = String(row.repo).split("/");
       if (parts.length !== 2) {
         toast(t("instances.updateOnGithubNeedsRepo"), "error", 7000);
@@ -266,17 +278,30 @@
       // repository. Only a real "yes" puts a badge here.
       const ahead = window.OslerAdminUpstream ? window.OslerAdminUpstream.stateFor(row.path) : null;
       if (ahead) {
-        top.appendChild(el("span", {
-          title: t("instances.upstreamTitle"),
+        // The badge is the action, not a label next to one: following it opens
+        // this instance's update in its own repository, in one click.
+        const badge = el("button", {
+          type: "button",
+          title: t("instances.upstreamAction", { name: row.name }),
           style: {
             fontSize: "0.6875rem",
             fontWeight: "600",
             padding: "0.125rem 0.5rem",
             borderRadius: "999px",
+            border: "1px solid transparent",
+            cursor: row.repo ? "pointer" : "help",
             color: "var(--warning, var(--info))",
             background: "rgba(250, 204, 21, 0.14)",
           },
-        }, t(window.OslerAdminUpstream.badgeKey(ahead), { count: String(ahead.behind) })));
+        }, t(window.OslerAdminUpstream.badgeKey(ahead), { count: String(ahead.behind) }));
+        badge.addEventListener("click", () => {
+          if (!row.repo) {
+            toast(t("instances.upstreamNeedsRepo", { name: row.name }), "error", 9000);
+            return;
+          }
+          updateOnGitHub(row, badge);
+        });
+        top.appendChild(badge);
       }
       if (row.coreVersion) {
         top.appendChild(el("code", { style: { fontSize: "0.6875rem", color: "var(--text-muted)" } },
