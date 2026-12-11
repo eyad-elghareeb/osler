@@ -218,6 +218,12 @@ jobs:
     needs: portable
     if: always() && needs.portable.result != 'cancelled'
     runs-on: windows-latest
+    # The third check below runs `osler status`, which reads the repository's
+    # workflow runs. Without actions: read GitHub answers 403 and the check
+    # fails on this job's permissions rather than on anything the program did.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
 
@@ -241,6 +247,11 @@ jobs:
           $ErrorActionPreference = "Continue"
           $exe = Join-Path $env:RUNNER_TEMP "osler\osler.exe"
           $report = @()
+
+          # The evidence is written in `finally`, so a red run shows what the
+          # program actually printed instead of only which check threw. The
+          # first run of this job failed and said nothing but the exit code.
+          try {
 
           # 1. Usage goes to stdout and exits 0.
           $help = & $exe --help 2>&1 | Out-String
@@ -278,10 +289,16 @@ jobs:
           try { $parsed = $status | ConvertFrom-Json } catch { throw "status did not print JSON" }
           if ($null -eq $parsed.found) { throw "status printed JSON without a 'found' field" }
 
-          $report | Tee-Object -FilePath "$env:RUNNER_TEMP\cli-evidence.txt"
-          $report | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          } catch {
+            $report += "FAILED: $($_.Exception.Message)"
+            throw
+          } finally {
+            $report | Tee-Object -FilePath "$env:RUNNER_TEMP\cli-evidence.txt"
+            $report | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          }
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: cli-evidence
           path: ${{ runner.temp }}/cli-evidence.txt

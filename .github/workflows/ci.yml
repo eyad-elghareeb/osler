@@ -180,6 +180,12 @@ jobs:
       - name: One version across the manifest, the crate and the lock file
         run: node --test tauri-admin/scripts/check-version-parity.test.mjs
 
+      # The release proof runs the packaged command line from PowerShell. It
+      # needs actions: read to ask GitHub anything, and it has to keep its
+      # evidence when a check fails.
+      - name: The release proof can read what it asks for
+        run: node --test tauri-admin/scripts/check-cli-proof.test.mjs
+
   # Tauri compiles different code per platform, so a Windows-only or macOS-only
   # break used to survive every pull request and surface at a release tag. This
   # job compiles and tests the admin app on the other platforms, on every pull
