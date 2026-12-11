@@ -6,15 +6,15 @@ workflows, the same guards. A command and a button reach the same code, so they
 cannot behave differently.
 
 Everything here acts on an instance folder that the app already knows. Run
-`osler-admin --help` for the short version.
+`osler --help` for the short version.
 
 ## Commands
 
 ```
-osler-admin deploy --instance <folder> [--live]
-osler-admin migrate --instance <folder> --action apply|rollback|restore --database <name> [--bookmark <id>]
-osler-admin update --instance <folder> [--upstream owner/name] [--branch <branch>]
-osler-admin status --instance <folder> --workflow deploy|migrate|update
+osler deploy --instance <folder> [--live]
+osler migrate --instance <folder> --action apply|rollback|restore --database <name> [--bookmark <id>]
+osler update --instance <folder> [--upstream owner/name] [--branch <branch>]
+osler status --instance <folder> --workflow deploy|migrate|update
 ```
 
 - `deploy` starts the deploy workflow. Without `--live` it is a dry run, which
@@ -26,6 +26,11 @@ osler-admin status --instance <folder> --workflow deploy|migrate|update
 - `update` starts the update workflow, which merges the upstream into a pull
   request. It never merges by itself.
 - `status` reads the newest run of one workflow and changes nothing.
+
+`osler` is the command-line build that ships with the app. The desktop app
+accepts the same commands too, but on Windows the app is built as a windowed
+program with no console, so a release build of it prints nothing to a shell. In
+a terminal, use `osler`.
 
 ## Options
 

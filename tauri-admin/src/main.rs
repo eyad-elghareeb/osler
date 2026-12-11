@@ -11,43 +11,15 @@ use osler_admin_lib::{cf_limits, commands, config, core_sync, d1, deploy, github
 use std::sync::Arc;
 
 /// Run one command line and return the exit code, or None when there is no
-/// command line and the window should open. A command line and a button reach
-/// the same dispatches, so they cannot behave differently.
+/// command line and the window should open. The command-line program itself is
+/// `cli_run::main_entry`, shared with the `osler` binary, so a command and a
+/// button cannot behave differently.
 fn cli_entry() -> Option<i32> {
-    use osler_admin_lib::cli::{self, Parsed};
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = osler_admin_lib::cli_run::arguments();
     if args.is_empty() {
         return None;
     }
-    match cli::parse(&args) {
-        Ok(Parsed::Help) => {
-            println!("{}", cli::USAGE);
-            Some(0)
-        }
-        Ok(Parsed::Run(request)) => {
-            let config_dir = osler_admin_lib::cli_run::config_dir(osler_admin_lib::cli_run::APP_IDENTIFIER);
-            match osler_admin_lib::cli_run::run(request.clone(), config_dir.as_deref()) {
-                Ok(outcome) => {
-                    if request.json {
-                        let printed = serde_json::to_string_pretty(&outcome.json)
-                            .unwrap_or_else(|_| outcome.json.to_string());
-                        println!("{}", printed);
-                    } else {
-                        println!("{}", outcome.text);
-                    }
-                    Some(0)
-                }
-                Err(message) => {
-                    eprintln!("{}", message);
-                    Some(1)
-                }
-            }
-        }
-        Err(message) => {
-            eprintln!("{}", message);
-            Some(2)
-        }
-    }
+    Some(osler_admin_lib::cli_run::main_entry(args))
 }
 
 fn main() {

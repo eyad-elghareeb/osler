@@ -50,7 +50,7 @@ pub enum Parsed {
 }
 
 pub const USAGE: &str = "\
-osler-admin <command> --instance <folder> [options]
+osler <command> --instance <folder> [options]
 
 Commands:
   deploy    Publish the site from the instance's repository.
@@ -67,7 +67,9 @@ Options:
   --live               deploy only: publish for real. Without it a deploy is a
                        dry run, which is what the deploy workflow does by default.
   --json               Print JSON instead of a sentence.
-  --help               This text.";
+  --help               This text.
+
+The desktop app accepts the same commands.";
 
 const ACTIONS: [&str; 3] = ["apply", "rollback", "restore"];
 const WORKFLOWS: [&str; 3] = ["deploy", "migrate", "update"];
@@ -102,7 +104,7 @@ fn no_unknown_flags(args: &[String], allowed: &[&str]) -> Result<(), String> {
     for arg in args {
         if arg.starts_with("--") && !allowed.contains(&arg.as_str()) {
             return Err(format!(
-                "{} is not an option this understands, so nothing was started. Run osler-admin --help.",
+                "{} is not an option this understands, so nothing was started. Run osler --help.",
                 arg
             ));
         }
@@ -120,7 +122,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
         return Ok(Parsed::Help);
     }
     let verb = word(args).ok_or_else(|| {
-        "Say what to do: deploy, migrate, update or status. Run osler-admin --help.".to_string()
+        "Say what to do: deploy, migrate, update or status. Run osler --help.".to_string()
     })?;
     let instance = flag_value(args, "--instance")?.unwrap_or_default();
     if instance.trim().is_empty() {
@@ -191,7 +193,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, String> {
         }
         other => {
             return Err(format!(
-                "{} is not a command this understands, so nothing was started. Run osler-admin --help.",
+                "{} is not a command this understands, so nothing was started. Run osler --help.",
                 other
             ))
         }
