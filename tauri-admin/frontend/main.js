@@ -17,6 +17,8 @@
     return window.__TAURI__.core.invoke(cmd, args || {});
   }
 
+  let proofRan = false;
+
   /** Browser-only mock so the UI can be opened without Tauri for preview. */
   async function mockInvoke(cmd, args) {
     let preview = false;
@@ -214,6 +216,11 @@
             { database: args && args.database, bookmark: "0000000a-00000000-0000-0000-000000000000", at: 1765310000 },
           ],
         };
+      case "d1_restore_proof":
+        return { fresh: proofRan, recorded: proofRan, ok: proofRan, at: proofRan ? Math.floor(Date.now() / 1000) : 0, scratch: "", now: Math.floor(Date.now() / 1000), ttl: 86400 };
+      case "d1_rehearse_restore":
+        proofRan = true;
+        return { proven: true, at: Math.floor(Date.now() / 1000), scratch: "osler-restore-check-preview", scratchRemoved: true, bookmark: "0000000a-00000000-0000-0000-000000000000", deleteOutput: "" };
       case "d1_undo_points":
         return {
           points: [

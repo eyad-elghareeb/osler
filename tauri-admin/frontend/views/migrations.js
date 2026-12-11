@@ -186,6 +186,72 @@
     }
   }
 
+  // ── the restore check ────────────────────────────────────
+  //
+  // A restore is the one button here that can destroy work, and it depends on
+  // things this window cannot see: that the account may use Time Travel, that
+  // the installed wrangler accepts the command. So the app proves the whole
+  // sequence on a scratch database first, and until that check has run in the
+  // last day it does not restore anything at all. The check is shown, not
+  // silent: it creates one empty database and deletes it again.
+
+  async function restoreProof() {
+    try {
+      return await invoke("d1_restore_proof");
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function ensureRestoreProof() {
+    const proof = await restoreProof();
+    if (proof && proof.fresh) return true;
+    const ran = proof && proof.recorded;
+    const ask = ran ? t("migrations.proofAskAgain") : t("migrations.proofAsk");
+    if (!window.confirm(ask)) return false;
+    toast(t("migrations.proofRunning"), "info", 20000);
+    const res = await invoke("d1_rehearse_restore");
+    if (res && res.proven) {
+      toast(t("migrations.proofDone"), "success", 8000);
+      if (res.scratchRemoved === false) {
+        toast(t("migrations.proofScratchLeft", { name: res.scratch }), "error", 15000);
+      }
+      await loadRestoreProof();
+      return true;
+    }
+    return false;
+  }
+
+  async function loadRestoreProof() {
+    const box = document.getElementById("put-back-proof");
+    if (!box) return;
+    const proof = await restoreProof();
+    box.textContent = "";
+    if (proof && proof.fresh) {
+      box.appendChild(el("span", { style: { color: "var(--success)", fontWeight: "600" } },
+        t("migrations.proofFresh", { when: new Date(proof.at * 1000).toLocaleString() })));
+      return;
+    }
+    const words = proof && proof.recorded
+      ? (proof.ok ? t("migrations.proofExpired") : t("migrations.proofFailed"))
+      : t("migrations.proofNone");
+    box.appendChild(el("span", { style: { color: "var(--text-muted)" } }, words));
+    const btn = el("button", { class: "btn btn-sm", style: { marginInlineStart: "0.5rem" } },
+      t("migrations.proofButton"));
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        await ensureRestoreProof();
+      } catch (e) {
+        toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      } finally {
+        btn.disabled = false;
+        await loadRestoreProof();
+      }
+    });
+    box.appendChild(btn);
+  }
+
   async function restoreBookmark(database, entry) {
     const s = stateFor(database);
     const ok = window.confirm(t("migrations.restoreBookmarkConfirm", { database, when: entry.when }));
@@ -193,7 +259,21 @@
     s.busy = true;
     render();
     try {
+      if (!(await ensureRestoreProof())) {
+        s.busy = false;
+        render();
+        return;
+      }
       let res = await invoke("d1_restore_bookmark", { database, bookmark: entry.bookmark });
+      // The check can age out between the two calls, so the refusal is handled
+      // here too rather than showing a restore that never ran.
+      if (res && res.needsProof) {
+        toast(t("migrations.proofNeeded"), "error", 9000);
+        await loadRestoreProof();
+        s.busy = false;
+        render();
+        return;
+      }
       // The backend refuses a restore point that predates later work rather
       // than undoing it quietly. Ask, with both times on screen, and only then
       // restore anyway.
@@ -349,7 +429,12 @@
         if (!window.confirm(t("migrations.putBackConfirm", { database: point.database, when: point.when }))) return;
         btn.disabled = true;
         try {
+          if (!(await ensureRestoreProof())) return;
           const res = await invoke("d1_restore_bookmark", { database: point.database, bookmark: point.bookmark });
+          if (res && res.needsProof) {
+            toast(t("migrations.proofNeeded"), "error", 9000);
+            return;
+          }
           toast(t("migrations.putBackDone", { database: point.database, when: point.when }), "success", 7000);
           if (res && res.beforeBookmark) {
             toast(t("migrations.restoreBookmarkBefore", { bookmark: res.beforeBookmark }), "info", 9000);
@@ -611,7 +696,8 @@
     putBack.append(
       el("h2", { style: { fontSize: "1rem", margin: "0 0 0.35rem" } }, t("migrations.putBackTitle")),
       el("p", { style: { color: "var(--text-muted)", fontSize: "0.8125rem", margin: "0 0 0.75rem", lineHeight: 1.5 } }, t("migrations.putBackDesc")),
-      el("div", { id: "put-back-list", style: { fontSize: "0.8125rem" } }, t("migrations.putBackLoading"))
+      el("div", { id: "put-back-list", style: { fontSize: "0.8125rem" } }, t("migrations.putBackLoading")),
+      el("div", { id: "put-back-proof", style: { fontSize: "0.75rem", marginTop: "0.75rem", paddingTop: "0.625rem", borderTop: "1px solid var(--border)" } }, t("migrations.proofChecking"))
     );
     wrap.appendChild(putBack);
 
@@ -625,5 +711,6 @@
     }
     render();
     await loadUndoPoints();
+    await loadRestoreProof();
   };
 })();
