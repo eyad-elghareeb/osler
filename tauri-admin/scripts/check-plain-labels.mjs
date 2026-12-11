@@ -19,7 +19,11 @@ const JARGON_TABS = ["config.tab.engines", "config.tab.themes", "config.tab.defa
 
 function words(i18n, key) {
   const escaped = key.replace(/\./g, "\\.");
-  return [...i18n.matchAll(new RegExp(`"${escaped}":\\s*"([^"]*)"`, "g"))].map((m) => m[1]);
+  // Values can contain an escaped quote, so the capture has to step over them
+  // instead of stopping at the first one.
+  return [...i18n.matchAll(new RegExp(`"${escaped}":\\s*"((?:[^"\\\\]|\\\\.)*)"`, "g"))].map((m) =>
+    m[1].replace(/\\"/g, '"'),
+  );
 }
 
 export function checkPlainLabels({ gitJs, buildJs, i18n }) {
@@ -44,6 +48,18 @@ export function checkPlainLabels({ gitJs, buildJs, i18n }) {
   if (!/git\.remoteNotSet/.test(gitJs) || !/git\.branchNotSet/.test(gitJs)) {
     problems.push("the remote or branch no longer says it is not set yet");
   }
+  // The scope line names the button it belongs to. When the label changes and
+  // the line does not, the page points at a button that is not there.
+  const stageAll = words(i18n, "git.stageAll")[0] || "";
+  const plainLabel = stageAll.replace(/\s*\(git [a-z]+\)\s*$/, "").trim();
+  const scope = words(i18n, "git.stageAllScope");
+  if (scope.length >= 2 && plainLabel) {
+    if (!scope[0].includes(plainLabel)) problems.push(`the Stage all note does not name the button ("${plainLabel}")`);
+    const scopeAr = scope[1];
+    const plainAr = (words(i18n, "git.stageAll")[1] || "").replace(/\s*\(git [a-z]+\)\s*$/, "").trim();
+    if (plainAr && !scopeAr.includes(plainAr)) problems.push("the Arabic Stage all note does not name the Arabic button");
+  }
+
   if (!/git\.colWhatChanged/.test(gitJs)) {
     problems.push("the status column is back to a bare code");
   }

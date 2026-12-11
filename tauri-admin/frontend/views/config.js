@@ -276,7 +276,10 @@
 
     function labeled(label, inputNode, hint) {
       const cell = el("div", { style: { marginBottom: "1rem" } });
-      cell.appendChild(el("div", { class: "label", style: { marginBottom: "0.4rem" } }, label));
+      // Sentence case here, not the app's uppercase label: these are the fields
+      // he fills in most, and a label that shouts is harder to read than one
+      // that speaks.
+      cell.appendChild(el("div", { class: "label", style: { marginBottom: "0.4rem", textTransform: "none", letterSpacing: "normal", fontSize: "0.8125rem", fontWeight: "600" } }, label));
       cell.appendChild(inputNode);
       if (hint) cell.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.25rem" } }, hint));
       return cell;

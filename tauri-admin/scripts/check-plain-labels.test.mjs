@@ -33,3 +33,8 @@ test("a bare jargon tab coming back is caught", () => {
   const broken = { ...files, i18n: files.i18n.replace('"config.tab.raw": "The file itself (JSON)"', '"config.tab.raw": "Raw JSON"') };
   assert.match(checkPlainLabels(broken).join("; "), /config\.tab\.raw is back to a bare jargon word/);
 });
+
+test("a Stage all note that names a button that no longer exists is caught", () => {
+  const broken = { ...files, i18n: files.i18n.replace('"git.stageAll": "Prepare changes (git add)"', '"git.stageAll": "Stage all (git add)"') };
+  assert.match(checkPlainLabels(broken).join("; "), /does not name the button/);
+});
