@@ -329,6 +329,7 @@
 
     const setup = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", marginBottom: "0.625rem" } });
     setup.appendChild(el("label", { for: "cloud-bucket", style: { fontSize: "0.8125rem" } }, t("migrations.cloudBucketLabel")));
+    box.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.6, marginBottom: "0.5rem" } }, t("term.bucket")));
     const input = el("input", {
       id: "cloud-bucket",
       type: "text",

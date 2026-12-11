@@ -39,6 +39,11 @@
     const refreshBtn = el("button", { class: "btn btn-sm" }, t("content.refresh"));
     bar.appendChild(refreshBtn);
     wrap.appendChild(bar);
+    // The two words this page uses that nothing else on the page explains.
+    wrap.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.7, marginBottom: "1rem", maxWidth: "46rem" } },
+      el("div", {}, t("term.uid")),
+      el("div", { style: { marginTop: "0.35rem" } }, t("term.manifest"))
+    ));
 
     const summary = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "0.75rem" } });
     wrap.appendChild(summary);

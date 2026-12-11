@@ -218,6 +218,9 @@ jobs:
       - name: The Cloud services page is groups, not a numbered wizard
         run: node --test tauri-admin/scripts/check-cloud-services-sections.test.mjs
 
+      - name: The four borrowed words are explained once, where they first matter
+        run: node --test tauri-admin/scripts/check-first-use-terms.test.mjs
+
       - name: A folder that is not an instance is refused once
         run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
       - name: Update says so when there is no shared history
