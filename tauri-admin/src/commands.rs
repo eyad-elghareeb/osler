@@ -207,7 +207,7 @@ pub async fn project_state(state: State<'_, ProjectRoot>) -> Result<Value, Strin
                 "root": p.to_string_lossy(),
                 "hasPackageJson": has_pkg,
                 "hasContentDir": has_content,
-                "gitRemote": git_remote_string(&p).ok(),
+                "gitRemote": git_remote_string_pub(&p).ok(),
                 "gitBranch": git_branch_string(&p).ok(),
             }))
         }
@@ -694,7 +694,7 @@ fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-fn git_remote_string(root: &Path) -> Result<String, String> {
+pub(crate) fn git_remote_string_pub(root: &Path) -> Result<String, String> {
     let s = git(root, &["config", "--get", "remote.origin.url"])?;
     Ok(s.trim().to_string())
 }
@@ -808,7 +808,7 @@ fn git_failure(verb: &str, out: &std::process::Output) -> String {
 #[tauri::command]
 pub fn git_remote(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = root_or_err(&state)?;
-    let remote = git_remote_string(&root)?;
+    let remote = git_remote_string_pub(&root)?;
     let branch = git_branch_string(&root)?;
     Ok(json!({ "remote": remote, "branch": branch }))
 }
@@ -850,7 +850,7 @@ fn parse_github_owner_repo(remote_url: &str) -> Option<(String, String)> {
 #[tauri::command]
 pub fn git_repo_identity(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = root_or_err(&state)?;
-    let remote = git_remote_string(&root)?;
+    let remote = git_remote_string_pub(&root)?;
     match parse_github_owner_repo(&remote) {
         Some((owner, repo)) => Ok(json!({ "owner": owner, "repo": repo, "remote": remote })),
         None => Ok(json!({ "owner": null, "repo": null, "remote": remote })),
@@ -1033,7 +1033,7 @@ pub fn git_clone(
         return Err(format!("git clone failed: {}", stderr));
     }
     let branch = git_branch_string(&target).unwrap_or_else(|_| "main".to_string());
-    let remote = git_remote_string(&target).unwrap_or_else(|_| url.clone());
+    let remote = git_remote_string_pub(&target).unwrap_or_else(|_| url.clone());
     Ok(json!({
         "cloned": true,
         "url": url,

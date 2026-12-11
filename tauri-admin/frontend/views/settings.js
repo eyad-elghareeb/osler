@@ -114,6 +114,39 @@
     }
     wrap.appendChild(projCard);
 
+    // Diagnostics card: one button, one file. He has no terminal, so this is
+    // the only way he can hand over the state of an instance when something is
+    // wrong, and it is written where he chooses rather than somewhere hidden.
+    const diagCard = el("div", { class: "card", style: { marginTop: "1rem" } });
+    diagCard.appendChild(el("div", { class: "label", style: { marginBottom: "0.5rem" } }, t("settings.section.diagnostics")));
+    diagCard.appendChild(el("div", { style: { fontSize: "0.875rem", marginBottom: "0.75rem", lineHeight: 1.5 } }, t("settings.diagnostics.desc")));
+    const diagBtn = el("button", { class: "btn btn-primary" }, t("settings.diagnostics.save"));
+    diagBtn.addEventListener("click", async () => {
+      diagBtn.disabled = true;
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        const chosen = await invoke("plugin:dialog|save", {
+          options: {
+            title: t("settings.diagnostics.save"),
+            defaultPath: "osler-diagnostics-" + today + ".txt",
+            filters: [{ name: "Text", extensions: ["txt"] }],
+          },
+        });
+        const target = typeof chosen === "string" ? chosen : null;
+        if (!target) return;
+        const res = await invoke("save_diagnostics", { path: target });
+        toast(t("settings.diagnostics.saved", { path: res.path }), "success", 9000);
+      } catch (e) {
+        toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      } finally {
+        diagBtn.disabled = false;
+      }
+    });
+    diagCard.appendChild(diagBtn);
+    diagCard.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.5rem", lineHeight: 1.5 } },
+      t("settings.diagnostics.privacy")));
+    wrap.appendChild(diagCard);
+
     view.appendChild(wrap);
   };
 })();

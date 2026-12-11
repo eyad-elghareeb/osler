@@ -86,7 +86,7 @@ pub fn usable_url(raw: &str) -> Result<String, String> {
 /// Every check this instance can answer, worst first in the owner's reading
 /// order: the site, the Worker behind it, the database it needs, and the two
 /// credentials the app itself uses.
-pub fn run(config: &Value, deploy_config: &Value, repo_linked: bool, github_token: bool) -> Value {
+pub(crate) fn run_public(config: &Value, deploy_config: &Value, repo_linked: bool, github_token: bool) -> Value {
     let mut checks: Vec<Value> = Vec::new();
 
     let site = config.get("site").and_then(|s| s.get("url")).and_then(Value::as_str).unwrap_or("");
@@ -212,7 +212,7 @@ pub async fn health_check(
     let repo_linked = !crate::instances::repo_for(&app, &root.display().to_string()).is_empty();
     let github_token = crate::github::has_stored_token(Some(&root));
     let result = tauri::async_runtime::spawn_blocking(move || {
-        run(&config, &deploy_config, repo_linked, github_token)
+        run_public(&config, &deploy_config, repo_linked, github_token)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -221,7 +221,7 @@ pub async fn health_check(
 
 #[cfg(test)]
 mod tests {
-    use super::{first_problem_id, run, usable_url, verdict, ATTENTION, FAILING, OK, SKIPPED};
+    use super::{first_problem_id, run_public as run, usable_url, verdict, ATTENTION, FAILING, OK, SKIPPED};
     use serde_json::json;
 
     #[test]

@@ -171,12 +171,12 @@ fn registry_path(app: &AppHandle) -> Result<PathBuf, String> {
 /// the list or has none. Used by the health check, which needs to say whether
 /// deploys can run in the repository or only on this computer.
 pub fn repo_for(app: &AppHandle, path: &str) -> String {
-    find_instance(&read_registry(app).instances, path)
+    find_instance(&read_registry_pub(app).instances, path)
         .map(|e| e.repo.trim().to_string())
         .unwrap_or_default()
 }
 
-fn read_registry(app: &AppHandle) -> Registry {
+pub(crate) fn read_registry_pub(app: &AppHandle) -> Registry {
     match registry_path(app) {
         Ok(path) => std::fs::read_to_string(path)
             .map(|text| parse_registry(&text))
@@ -206,7 +206,7 @@ fn now_secs() -> u64 {
 /// The instances in the list, with what is true about them right now.
 #[tauri::command]
 pub async fn instances_list(app: AppHandle) -> Result<Value, String> {
-    let registry = read_registry(&app);
+    let registry = read_registry_pub(&app);
     let rows: Vec<Value> = registry
         .instances
         .iter()
@@ -242,7 +242,7 @@ pub async fn instances_add(app: AppHandle, path: String) -> Result<Value, String
             path
         ));
     }
-    let mut registry = read_registry(&app);
+    let mut registry = read_registry_pub(&app);
     let entry = InstanceEntry {
         path: dir.to_string_lossy().to_string(),
         name: folder_name(&dir),
@@ -264,7 +264,7 @@ pub async fn instances_set_repo(
     repo: String,
     branch: String,
 ) -> Result<Value, String> {
-    let mut registry = read_registry(&app);
+    let mut registry = read_registry_pub(&app);
     if !set_instance_repo(&mut registry.instances, &path, &repo, &branch) {
         return Err(format!(
             "{} is either not in the list or {} is not a repository in owner/name form.",
@@ -291,7 +291,7 @@ pub async fn instances_set_repo(
 /// the instance instead of from whatever was typed last.
 #[tauri::command]
 pub async fn instances_repo(app: AppHandle, path: String) -> Result<Value, String> {
-    let registry = read_registry(&app);
+    let registry = read_registry_pub(&app);
     match find_instance(&registry.instances, &path) {
         Some(entry) => Ok(json!({ "repo": entry.repo, "branch": entry.branch })),
         None => Ok(json!({ "repo": "", "branch": "" })),
@@ -301,7 +301,7 @@ pub async fn instances_repo(app: AppHandle, path: String) -> Result<Value, Strin
 /// Forget an instance. The folder and its files are never touched.
 #[tauri::command]
 pub async fn instances_remove(app: AppHandle, path: String) -> Result<Value, String> {
-    let mut registry = read_registry(&app);
+    let mut registry = read_registry_pub(&app);
     if !remove_instance(&mut registry.instances, &path) {
         return Err(format!("{} was not in the list.", path));
     }
@@ -318,7 +318,7 @@ pub async fn instances_remove(app: AppHandle, path: String) -> Result<Value, Str
 /// no row here.
 #[tauri::command]
 pub async fn instances_upstream_status(app: AppHandle) -> Value {
-    let registry = read_registry(&app);
+    let registry = read_registry_pub(&app);
     let linked: Vec<InstanceEntry> = registry
         .instances
         .into_iter()
@@ -407,7 +407,7 @@ pub async fn instances_plan_updates(
     repo: Option<String>,
     branch: Option<String>,
 ) -> Result<Value, String> {
-    let registry = read_registry(&app);
+    let registry = read_registry_pub(&app);
     let repo = repo
         .filter(|r| !r.trim().is_empty())
         .unwrap_or_else(|| crate::core_sync::DEFAULT_REPO.to_string());
@@ -459,7 +459,7 @@ pub async fn instances_update_all(
     repo: Option<String>,
     branch: Option<String>,
 ) -> Result<Value, String> {
-    let registry = read_registry(&app);
+    let registry = read_registry_pub(&app);
     let repo = repo
         .filter(|r| !r.trim().is_empty())
         .unwrap_or_else(|| crate::core_sync::DEFAULT_REPO.to_string());
