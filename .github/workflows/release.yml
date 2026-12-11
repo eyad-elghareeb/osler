@@ -279,7 +279,9 @@ jobs:
           '{}' | Set-Content (Join-Path $scratch "public\osler.config.json")
           git init -q $scratch
           git -C $scratch remote add origin "https://github.com/${{ github.repository }}.git"
-          $token = @{ token = "${{ secrets.GITHUB_TOKEN }}"; login = "github-actions"; name = "GitHub Actions"; avatar_url = ""; scopes = @(); saved_at = 0 } | ConvertTo-Json
+          # The app's stored-token struct is camelCase; snake_case here reads as
+          # "Not signed in" and the check fails on the fixture, not the program.
+          $token = @{ token = "${{ secrets.GITHUB_TOKEN }}"; login = "github-actions"; name = "GitHub Actions"; avatarUrl = ""; scopes = @(); savedAt = 0 } | ConvertTo-Json
           $token | Set-Content (Join-Path $scratch ".osler-admin\github.json")
           $status = & $exe status --workflow deploy --instance $scratch --json 2>&1 | Out-String
           $statusCode = $LASTEXITCODE

@@ -1,11 +1,15 @@
 // Guards the release job that proves the command line against the packaged
-// Windows build.
+// Windows build, and the one crate setting the installer build depends on.
 //
-// The first run of that job went red for a reason nobody could see: the job's
-// token had no `actions: read`, so `osler status` was answered with 403 and the
-// step threw before it printed anything. Two things keep that from coming back
-// silently - the job grants the permission it needs, and the proof writes its
-// evidence in a `finally` block so a failure shows what the program printed.
+// Three failures this catches, all of which went red on a real tag run before
+// they were understood:
+//   • the job's token had no `actions: read`, so `osler status` was answered
+//     with 403 and the step threw before printing anything;
+//   • the scratch instance's stored token was written in snake_case, which the
+//     app's stored-token struct does not read, so the check reported "Not
+//     signed in" and blamed the program;
+//   • `tauri build` could not name the app's main binary, because the crate
+//     holds two binaries and declared no default run target.
 
 export function checkCliProof({ releaseYml }) {
   const problems = [];
@@ -24,6 +28,7 @@ export function checkCliProof({ releaseYml }) {
       "the cli-proof job does not grant actions: read, so `osler status` is refused with 403 and the check fails on permissions"
     );
   }
+
   // The upload step's own `if: always()`, not the job's: only the few hundred
   // characters just above the artifact name are this step's.
   const evidenceAt = job.indexOf("name: cli-evidence");
@@ -31,11 +36,35 @@ export function checkCliProof({ releaseYml }) {
   if (!/if: always\(\)/.test(uploadStep)) {
     problems.push("the cli-evidence artifact is not uploaded when a check fails, so a red run carries no evidence");
   }
+
   if (!/finally\s*\{/.test(job)) {
     problems.push("the PowerShell proof does not write its evidence in a finally block, so a failure hides what the program printed");
   }
   if (!/status --workflow deploy --instance \$scratch --json/.test(job)) {
     problems.push("the proof no longer runs a read-only status query against a scratch instance");
+  }
+  if (/avatar_url|saved_at/.test(job)) {
+    problems.push("the scratch token is written in snake_case, which the app's stored-token struct does not read");
+  }
+  if (!/avatarUrl/.test(job)) {
+    problems.push("the scratch token fixture is gone from the proof");
+  }
+  return problems;
+}
+
+// `tauri build` needs one main binary, and this crate has two: the window and
+// the console program. Without `default-run` the installer job dies with
+// "failed to find main binary" before it builds anything.
+export function checkCargoMainBinary({ cargoToml }) {
+  const problems = [];
+  if (!/\[\[bin\]\]/.test(cargoToml)) {
+    problems.push("the console binary is gone from the crate");
+  }
+  const defaultRun = (cargoToml.match(/^default-run\s*=\s*"([^"]+)"/m) || [])[1];
+  if (!defaultRun) {
+    problems.push("Cargo.toml declares no default-run, so `tauri build` cannot tell which of the two binaries is the app");
+  } else if (defaultRun !== "osler-admin") {
+    problems.push(`default-run is ${defaultRun}, which is not the window binary osler-admin`);
   }
   return problems;
 }
