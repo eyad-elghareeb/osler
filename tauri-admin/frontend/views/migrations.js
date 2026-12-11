@@ -92,6 +92,27 @@
     } catch (e) {}
   }
 
+  // Empty when the branch is fine, otherwise the sentence to show. A repository
+  // with no `production` environment, or one that accepts every branch, has
+  // nothing to refuse here.
+  async function branchRefusal(target, branch) {
+    let policy = null;
+    try {
+      policy = await invoke("gh_environment_policy", { owner: target.owner, repo: target.repo });
+    } catch (e) {
+      // The check is a courtesy, not a gate: if it cannot be read, the dispatch
+      // itself still reports what GitHub says.
+      return "";
+    }
+    if (!policy || !policy.restricted) return "";
+    if (policy.protectedOnly) {
+      return t("migrations.githubProtectedOnly", { branch });
+    }
+    const allowed = policy.branches || [];
+    if (!allowed.length || allowed.includes(branch)) return "";
+    return t("migrations.githubBranchRefused", { branch, allowed: allowed.join(", ") });
+  }
+
   async function dispatchOnGitHub(database, action) {
     const gh = ghState(database);
     const target = splitRepo(gh.repo);
@@ -109,6 +130,15 @@
         repo: gh.repo.trim(),
       }));
       if (!ok) return;
+    }
+    // The workflow declares the `production` environment, and GitHub rejects a
+    // job whose branch that environment does not accept before it runs a single
+    // step - a failure with no log to read. Ask first, so the person gets a
+    // sentence instead of a red run.
+    const refusal = await branchRefusal(target, gh.ref.trim());
+    if (refusal) {
+      toast(refusal, "error", 10000);
+      return;
     }
     gh.busy = true;
     gh.note = "";

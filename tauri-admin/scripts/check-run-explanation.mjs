@@ -85,5 +85,24 @@ export function checkRunExplanation({ githubRs, mainJs, deployJs, migrationsJs, 
     if (values[0] === values[1]) problems.push(`${key} is the same in both languages, so one of them was never translated`);
   }
 
+  // 6. The branch is checked before a migration is dispatched, not after the
+  //    environment has already refused it.
+  if (!/gh_environment_policy/.test(githubRs)) {
+    problems.push("github.rs no longer exposes the production environment's branch policy");
+  }
+  if (!/await branchRefusal\(/.test(migrationsJs) || !/gh_environment_policy/.test(migrationsJs)) {
+    problems.push("the Migrations card dispatches without checking the branch the environment accepts");
+  }
+  for (const key of ["migrations.githubBranchRefused", "migrations.githubProtectedOnly"]) {
+    const escaped = key.replace(/\./g, "\\.");
+    const values = [...i18n.matchAll(new RegExp(`"${escaped}":\\s*"([^"]*)"`, "g"))].map((m) => m[1]);
+    if (values.length < 2) {
+      problems.push(`${key} is missing a translation: found ${values.length} of 2`);
+      continue;
+    }
+    if (values.some((v) => !v.trim())) problems.push(`${key} has an empty string`);
+    if (values[0] === values[1]) problems.push(`${key} is the same in both languages, so one of them was never translated`);
+  }
+
   return problems;
 }

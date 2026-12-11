@@ -297,6 +297,10 @@
       // A run GitHub refused before it started: the production environment only
       // accepts one branch, so the job failed with no steps at all. Shaped like
       // the real payload from eyad-elghareeb/osler run 48776683333.
+      // The real policy on eyad-elghareeb/osler: the production environment
+      // accepts main and nothing else.
+      case "gh_environment_policy":
+        return { environment: "production", exists: true, restricted: true, protectedOnly: false, branches: ["main"] };
       case "gh_deploy_run_status":
         return {
           found: true,
