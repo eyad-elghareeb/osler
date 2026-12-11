@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { checkUpstreamBadge } from "./check-upstream-badge.mjs";
 
 const require = createRequire(import.meta.url);
-const { badgesFrom } = require("../frontend/upstream.js");
+const { badgesFrom, badgeKey } = require("../frontend/upstream.js");
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel) => readFileSync(join(here, "..", "frontend", rel), "utf8");
@@ -76,4 +76,19 @@ test("a count GitHub did not give is not invented", () => {
 test("the same folder written two ways is one row", () => {
   const badges = badgesFrom([{ path: "C:\\Osler\\School\\", state: "behind", behind: 1 }]);
   assert.deepEqual(Object.keys(badges), ["c:/osler/school"]);
+});
+
+test("a count is shown as a count and a move is not dressed up as one", () => {
+  // GitHub compared the branches: the number is exact.
+  assert.equal(badgeKey({ behind: 3 }), "instances.upstreamAheadCount");
+  assert.equal(badgeKey({ behind: 0 }), "instances.upstreamAheadCount");
+  // GitHub refused the comparison and the recorded commit is not main's tip:
+  // the app knows something moved, not how far, and says exactly that.
+  assert.equal(badgeKey({ behind: null }), "instances.upstreamMoved");
+  assert.equal(badgeKey(null), null);
+});
+
+test("the two badge sentences are never the same sentence", () => {
+  // "main is ahead: null commits" would be worse than no badge at all.
+  assert.notEqual(badgeKey({ behind: 3 }), badgeKey({ behind: null }));
 });
