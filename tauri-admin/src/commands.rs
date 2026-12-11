@@ -233,10 +233,16 @@ pub async fn project_state(state: State<'_, ProjectRoot>) -> Result<Value, Strin
         Some(p) => {
             let has_pkg = p.join("package.json").exists();
             let has_content = p.join("public/osler-content").is_dir();
+            // The one file every instance has and nothing else does: the
+            // generator writes it, the repo tracks it, and a folder picked by
+            // mistake never has one. The views use it to say "this is not an
+            // instance" instead of failing one call at a time.
+            let has_config = p.join("public/osler.config.json").is_file();
             Ok(json!({
                 "root": p.to_string_lossy(),
                 "hasPackageJson": has_pkg,
                 "hasContentDir": has_content,
+                "hasConfig": has_config,
                 "gitRemote": git_remote_string_pub(&p).ok(),
                 "gitBranch": git_branch_string(&p).ok(),
             }))

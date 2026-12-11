@@ -29,6 +29,14 @@
         localStorage.getItem("osler-admin-preview") === "1";
     } catch {}
 
+    const previewFlag = (name) => {
+      try {
+        return new URLSearchParams(window.location.search).get(name) === "1";
+      } catch {
+        return false;
+      }
+    };
+
     const fakeRoot = "/tmp/osler-preview-project";
     switch (cmd) {
       case "ping":
@@ -39,6 +47,9 @@
               root: fakeRoot,
               hasPackageJson: true,
               hasContentDir: true,
+              // A preview window shows a real instance; the not-an-instance
+              // refusal is exercised by ?notinstance=1.
+              hasConfig: !previewFlag("notinstance"),
               gitRemote: "https://github.com/example/osler.git",
               gitBranch: "main",
             }
@@ -609,9 +620,21 @@
     }
   }
 
+  // A picked folder is not necessarily an instance. The generator always
+  // writes public/osler.config.json, so a folder without one was picked by
+  // mistake, and every view that needs an instance should say so once instead
+  // of failing one backend call at a time.
+  function projectIsInstance() {
+    return !!(projectState && projectState.root && projectState.hasConfig);
+  }
+
   function requireProject() {
     if (!projectState || !projectState.root) {
       toast(t("toast.notPicked"), "error");
+      return false;
+    }
+    if (!projectIsInstance()) {
+      toast(t("project.notAnInstance", { root: projectState.root }), "error", 12000);
       return false;
     }
     return true;
