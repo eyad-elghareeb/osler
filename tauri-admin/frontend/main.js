@@ -18,6 +18,7 @@
   }
 
   let proofRan = false;
+  let cloudBucket = "osler-backups";
 
   /** Browser-only mock so the UI can be opened without Tauri for preview. */
   async function mockInvoke(cmd, args) {
@@ -216,6 +217,20 @@
             { database: args && args.database, bookmark: "0000000a-00000000-0000-0000-000000000000", at: 1765310000 },
           ],
         };
+      case "r2_backup_status":
+        return cloudBucket
+          ? { configured: true, bucket: cloudBucket, objects: [
+              { database: "osler-cloud", name: "osler-cloud-1765320000.sql", key: "d1-backups/osler-cloud/osler-cloud-1765320000.sql", at: 1765320000, bytes: 40960 },
+              { database: "osler-cloud", name: "osler-cloud-1765310000.sql", key: "d1-backups/osler-cloud/osler-cloud-1765310000.sql", at: 1765310000, bytes: 39936 },
+            ] }
+          : { configured: false, bucket: "", objects: [] };
+      case "r2_backup_set_bucket":
+        cloudBucket = (args && args.bucket) || "";
+        return { configured: !!cloudBucket, bucket: cloudBucket };
+      case "r2_backup_upload":
+        return { uploaded: true, bucket: cloudBucket, key: "d1-backups/" + args.database + "/" + args.name, bytes: 40960 };
+      case "r2_backup_prune":
+        return { deleted: ["d1-backups/" + args.database + "/osler-cloud-1765310000.sql"], failed: [], kept: 1 };
       case "d1_restore_proof":
         return { fresh: proofRan, recorded: proofRan, ok: proofRan, at: proofRan ? Math.floor(Date.now() / 1000) : 0, scratch: "", now: Math.floor(Date.now() / 1000), ttl: 86400 };
       case "d1_rehearse_restore":

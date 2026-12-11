@@ -186,6 +186,143 @@
     }
   }
 
+  // ── copies in the cloud ─────────────────────────────────
+  //
+  // Time Travel is the first line: it covers a week on the free plan and a
+  // month on paid. Past that, a backup that only exists on this computer is one
+  // dead disk from gone. This card copies the app's own backups into a bucket
+  // the owner names, and removes the older copies it put there. It never makes
+  // a bucket: switching R2 on for an account is his decision, and the app says
+  // plainly when none is set.
+
+  let cloud = { configured: false, bucket: "", objects: [], busy: false };
+
+  async function loadCloud() {
+    try {
+      const res = await invoke("r2_backup_status");
+      cloud.configured = !!(res && res.configured);
+      cloud.bucket = (res && res.bucket) || "";
+      cloud.objects = (res && res.objects) || [];
+    } catch (e) {
+      cloud.configured = false;
+      cloud.bucket = "";
+      cloud.objects = [];
+    }
+    renderCloud();
+  }
+
+  function cloudCount(database) {
+    return cloud.objects.filter((o) => o.database === database).length;
+  }
+
+  async function saveBucket() {
+    const input = document.getElementById("cloud-bucket");
+    if (!input) return;
+    const name = (input.value || "").trim();
+    try {
+      const res = await invoke("r2_backup_set_bucket", { bucket: name });
+      cloud.configured = !!(res && res.configured);
+      cloud.bucket = (res && res.bucket) || "";
+      if (cloud.configured) toast(t("migrations.cloudSaved", { bucket: cloud.bucket }), "success");
+      await loadCloud();
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+    }
+  }
+
+  async function uploadBackup(database, entry) {
+    cloud.busy = true;
+    renderCloud();
+    try {
+      const res = await invoke("r2_backup_upload", { database, name: entry.name });
+      toast(t("migrations.cloudUploaded", { name: entry.name, bucket: res.bucket }), "success", 7000);
+      await loadCloud();
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+    } finally {
+      cloud.busy = false;
+      renderCloud();
+    }
+  }
+
+  async function pruneCloud(database) {
+    const keepInput = document.getElementById("cloud-keep-" + database);
+    const keep = Math.max(1, parseInt((keepInput && keepInput.value) || "3", 10) || 3);
+    if (!window.confirm(t("migrations.cloudPruneConfirm", { database, keep: String(keep), bucket: cloud.bucket }))) return;
+    cloud.busy = true;
+    renderCloud();
+    try {
+      const res = await invoke("r2_backup_prune", { database, keep });
+      toast(t("migrations.cloudPruned", { count: String((res.deleted || []).length), kept: String(res.kept) }), "success", 7000);
+      if (res.failed && res.failed.length) {
+        toast(t("migrations.cloudPruneFailed", { count: String(res.failed.length) }), "error", 12000);
+      }
+      await loadCloud();
+    } catch (e) {
+      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+    } finally {
+      cloud.busy = false;
+      renderCloud();
+    }
+  }
+
+  function renderCloud() {
+    const box = document.getElementById("cloud-body");
+    if (!box) return;
+    box.textContent = "";
+
+    const setup = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", marginBottom: "0.625rem" } });
+    setup.appendChild(el("label", { for: "cloud-bucket", style: { fontSize: "0.8125rem" } }, t("migrations.cloudBucketLabel")));
+    const input = el("input", {
+      id: "cloud-bucket",
+      type: "text",
+      value: cloud.bucket,
+      placeholder: t("migrations.cloudBucketPlaceholder"),
+      style: { flex: "1 1 14rem", minWidth: "10rem" },
+    });
+    const save = el("button", { class: "btn btn-sm" }, t("migrations.cloudSave"));
+    save.addEventListener("click", saveBucket);
+    setup.append(input, save);
+    box.appendChild(setup);
+
+    if (!cloud.configured) {
+      box.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } }, t("migrations.cloudNone")));
+      return;
+    }
+
+    box.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.5rem" } },
+      t("migrations.cloudCount", { bucket: cloud.bucket, count: String(cloud.objects.length) })));
+
+    for (const target of targets) {
+      const s = stateFor(target.database);
+      const newest = (s.backups || [])[0];
+      const row = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", padding: "0.375rem 0", borderTop: "1px solid var(--border)" } });
+      row.appendChild(el("span", { style: { fontSize: "0.8125rem", minWidth: "9rem" } }, target.database));
+      row.appendChild(el("span", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } },
+        t("migrations.cloudCopies", { count: String(cloudCount(target.database)) })));
+
+      const up = el("button", { class: "btn btn-sm", disabled: !newest || cloud.busy ? true : false },
+        t("migrations.cloudUpload"));
+      if (newest) {
+        up.addEventListener("click", () => uploadBackup(target.database, newest));
+      }
+      row.appendChild(up);
+
+      const keepLabel = el("label", { for: "cloud-keep-" + target.database, style: { fontSize: "0.75rem", color: "var(--text-muted)" } },
+        t("migrations.cloudKeepLabel"));
+      const keep = el("input", { id: "cloud-keep-" + target.database, type: "number", min: "1", max: "99", value: "3", style: { width: "4rem" } });
+      const prune = el("button", { class: "btn btn-sm", disabled: cloud.busy ? true : false }, t("migrations.cloudPrune"));
+      prune.addEventListener("click", () => pruneCloud(target.database));
+      row.append(keepLabel, keep, prune);
+      box.appendChild(row);
+
+      if (!newest) {
+        box.appendChild(el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", paddingInlineStart: "0.25rem" } },
+          t("migrations.cloudNoBackup")));
+      }
+    }
+  }
+
   // ── the restore check ────────────────────────────────────
   //
   // A restore is the one button here that can destroy work, and it depends on
@@ -701,6 +838,14 @@
     );
     wrap.appendChild(putBack);
 
+    const cloudCard = el("section", { class: "card", style: { padding: "1.25rem", marginBottom: "1rem" } });
+    cloudCard.append(
+      el("h2", { style: { fontSize: "1rem", margin: "0 0 0.35rem" } }, t("migrations.cloudTitle")),
+      el("p", { style: { color: "var(--text-muted)", fontSize: "0.8125rem", margin: "0 0 0.75rem", lineHeight: 1.5 } }, t("migrations.cloudDesc")),
+      el("div", { id: "cloud-body", style: { fontSize: "0.8125rem" } }, t("migrations.cloudLoading"))
+    );
+    wrap.appendChild(cloudCard);
+
     wrap.appendChild(el("div", { id: "migrations-body" }));
     view.appendChild(wrap);
 
@@ -712,5 +857,6 @@
     render();
     await loadUndoPoints();
     await loadRestoreProof();
+    await loadCloud();
   };
 })();

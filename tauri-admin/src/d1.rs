@@ -393,6 +393,16 @@ pub fn add_bookmark(list: &mut Vec<BookmarkRecord>, record: BookmarkRecord) -> b
 
 // ─── commands ───────────────────────────────────────────────────────────────
 
+/// Where wrangler runs: the Worker folder of the project.
+pub(crate) fn worker_dir_pub(root: &Path) -> PathBuf {
+    worker_dir(root)
+}
+
+/// Where this app keeps the backups it wrote.
+pub(crate) fn backup_dir_pub(root: &Path) -> PathBuf {
+    backup_dir(root)
+}
+
 fn worker_dir(root: &Path) -> PathBuf {
     root.join("cloudflare").join("worker")
 }

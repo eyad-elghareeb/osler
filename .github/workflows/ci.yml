@@ -164,6 +164,11 @@ jobs:
       - name: One date format across the window
         run: node --test tauri-admin/scripts/check-date-format.test.mjs
 
+      # Cloud copies are pruned only after the count is shown, and the app never
+      # creates a bucket on his account.
+      - name: Cloud copies ask before pruning
+        run: node --test tauri-admin/scripts/check-cloud-backups.test.mjs
+
   # Tauri compiles different code per platform, so a Windows-only or macOS-only
   # break used to survive every pull request and surface at a release tag. This
   # job compiles and tests the admin app on the other platforms, on every pull
