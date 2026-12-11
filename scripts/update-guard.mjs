@@ -18,6 +18,8 @@
 // Prints `run=` on stdout for $GITHUB_OUTPUT; human messages on stderr.
 // Refusals exit non-zero with a ::error:: line.
 
+import { publishReasonQuietly } from "./run-reason.mjs";
+
 const OWNER_NAME = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const BRANCH = /^[A-Za-z0-9._\/-]{1,100}$/;
 
@@ -82,6 +84,9 @@ if (isCli) {
     }
   } catch (e) {
     console.error(`::error::${e.message}`);
+    // The app cannot read this log, so the refusal is also published where it
+    // can be read. Best-effort: the refusal stands either way.
+    publishReasonQuietly(e.message);
     process.exit(1);
   }
 }

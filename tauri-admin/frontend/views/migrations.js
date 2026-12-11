@@ -766,7 +766,17 @@
           t("migrations.githubOpen")));
       }
       wrap.appendChild(line);
-      if (gh.run.noSteps && run.conclusion === "failure") {
+      if (gh.run.reason) {
+        wrap.appendChild(el("div", {
+          style: {
+            fontSize: "0.75rem",
+            marginTop: "0.5rem",
+            padding: "0.5rem 0.625rem",
+            border: "1px solid color-mix(in oklch, var(--danger) 45%, transparent)",
+            borderRadius: "6px",
+          },
+        }, t("run.reasonPublished", { reason: gh.run.reason })));
+      } else if (gh.run.noSteps && run.conclusion === "failure") {
         wrap.appendChild(el("div", {
           style: {
             fontSize: "0.75rem",

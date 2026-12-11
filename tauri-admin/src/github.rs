@@ -1698,6 +1698,29 @@ pub fn migration_inputs(action: &str, database: &str, bookmark: &str) -> Result<
 /// The workflow writes it as a commit status with a fixed context, because a
 /// job log is a zip the app cannot read. The newest matching status wins, and
 /// anything that is not shaped like a bookmark is ignored.
+/// The sentence a guard published when it refused to run anything. The app
+/// cannot read a job log, so this is the only way the reason reaches the window:
+/// the same commit-status list that carries the D1 bookmark.
+pub fn parse_run_reason(statuses: &Value) -> Option<String> {
+    let list = statuses.as_array()?;
+    // Newest first is the API's own order; the first one wins.
+    for status in list {
+        let context = status.get("context").and_then(|c| c.as_str()).unwrap_or("");
+        if context != "osler/run-reason" {
+            continue;
+        }
+        let description = status
+            .get("description")
+            .and_then(|d| d.as_str())
+            .unwrap_or("")
+            .trim();
+        if !description.is_empty() {
+            return Some(description.to_string());
+        }
+    }
+    None
+}
+
 pub fn parse_bookmark_status(statuses: &Value) -> Option<String> {
     let list = statuses.as_array()?;
     for status in list {
@@ -1795,18 +1818,21 @@ pub(crate) fn workflow_run_status(
         .and_then(|s| s.as_str())
         .unwrap_or("")
         .to_string();
-    let bookmark = if head_sha.is_empty() {
-        None
-    } else {
+    let mut bookmark = None;
+    let mut reason = None;
+    if !head_sha.is_empty() {
         let url = format!(
             "{}/repos/{}/{}/commits/{}/statuses?per_page=100",
             GH_API_BASE, owner, repo, head_sha
         );
-        authed_get(&url, token)
+        if let Some(statuses) = authed_get(&url, token)
             .ok()
             .and_then(|resp| response_to_json(resp).ok())
-            .and_then(|v| parse_bookmark_status(&v))
-    };
+        {
+            bookmark = parse_bookmark_status(&statuses);
+            reason = parse_run_reason(&statuses);
+        }
+    }
     Ok(json!({
         "found": true,
         "run": compact_run(&run),
@@ -1814,6 +1840,8 @@ pub(crate) fn workflow_run_status(
         "noSteps": no_steps,
         "headSha": head_sha,
         "bookmark": bookmark,
+        // Why the run refused to do anything, when the guard said so.
+        "reason": reason,
     }))
 }
 
@@ -2313,5 +2341,36 @@ pub fn get_user_with_scopes(token: &str) -> (u16, String, String) {
             (code, resp.into_string().unwrap_or_default(), scopes)
         }
         Err(_) => (0, String::new(), String::new()),
+    }
+}
+
+#[cfg(test)]
+mod run_reason_tests {
+    use super::{parse_bookmark_status, parse_run_reason};
+    use serde_json::json;
+
+    fn statuses() -> serde_json::Value {
+        json!([
+            { "context": "osler/d1-bookmark", "description": "0000000a-00000000-0000-0000-000000000000" },
+            { "context": "osler/run-reason", "description": "A production deploy must run from main; this dispatch targets refs/heads/dev." }
+        ])
+    }
+
+    #[test]
+    fn the_refusal_a_guard_published_is_read_back() {
+        let reason = parse_run_reason(&statuses()).expect("a reason");
+        assert!(reason.starts_with("A production deploy must run from main"));
+        // The bookmark is still found in the same list, untouched.
+        assert_eq!(parse_bookmark_status(&statuses()).as_deref(), Some("0000000a-00000000-0000-0000-000000000000"));
+    }
+
+    #[test]
+    fn a_run_with_no_reason_reports_none() {
+        let only_bookmark = json!([{ "context": "osler/d1-bookmark", "description": "0000000a-00000000-0000-0000-000000000000" }]);
+        assert!(parse_run_reason(&only_bookmark).is_none());
+        // An empty description is not a reason.
+        let blank = json!([{ "context": "osler/run-reason", "description": "   " }]);
+        assert!(parse_run_reason(&blank).is_none());
+        assert!(parse_run_reason(&json!([])).is_none());
     }
 }
