@@ -906,6 +906,12 @@
     });
     header.appendChild(refresh);
     wrap.appendChild(header);
+    // The first thing this page should say is that nothing is on fire and
+    // nothing here is a one-way door.
+    wrap.appendChild(el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "flex-start", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", padding: "0.75rem 0.875rem", marginBottom: "1rem", fontSize: "0.8125rem", lineHeight: 1.6 } },
+      svgIcon("M20 6 9 17l-5-5", 16),
+      el("span", {}, t("migrations.reassure"))
+    ));
 
     const putBack = el("section", { class: "card", style: { padding: "1.25rem", marginBottom: "1rem" } });
     putBack.append(
