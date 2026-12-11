@@ -17,6 +17,8 @@
 // Prints `run=` and `needs_bookmark=` on stdout for $GITHUB_OUTPUT, and every
 // human message on stderr. Refusals exit non-zero with a ::error:: line.
 
+import { publishReasonQuietly } from "./run-reason.mjs";
+
 const ACTIONS = new Set(["plan", "apply", "bookmark", "restore"]);
 const DATABASE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const BOOKMARK = /^[0-9a-fA-F][0-9a-fA-F-]{15,79}$/;
@@ -76,6 +78,9 @@ if (isCli) {
     console.log(`needs_bookmark=${result.needsBookmark}`);
   } catch (e) {
     console.error(`::error::${e.message}`);
+    // The app cannot read this log, so the refusal is also published where it
+    // can be read. Best-effort: the refusal stands either way.
+    publishReasonQuietly(e.message);
     process.exit(1);
   }
 }

@@ -585,6 +585,19 @@
   // any other branch is rejected before the first step runs.
   function actionsRefusalNote(data) {
     const run = data && data.run;
+    // The reason the guard published on the commit beats any sentence this
+    // window could write about a failure: it is what actually refused.
+    if (data && data.reason) {
+      return el("div", {
+        style: {
+          marginTop: "0.625rem",
+          padding: "0.625rem 0.75rem",
+          border: "1px solid color-mix(in oklch, var(--danger) 45%, transparent)",
+          borderRadius: "6px",
+          fontSize: "0.8125rem",
+        },
+      }, t("run.reasonPublished", { reason: data.reason }));
+    }
     if (!run || !data.noSteps || run.conclusion !== "failure") return el("div", {});
     return el("div", {
       style: {

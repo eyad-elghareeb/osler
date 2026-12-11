@@ -14,6 +14,8 @@
 // Prints `deploy=true|false` on stdout for $GITHUB_OUTPUT, and every human
 // message on stderr. Refusals exit non-zero with a ::error:: line.
 
+import { publishReasonQuietly } from "./run-reason.mjs";
+
 const TARGETS = new Set(["pages", "worker", "both"]);
 
 export function decideDeploy({ event, ref, dryRun, target, allowProduction }) {
@@ -61,6 +63,9 @@ if (isCli) {
     console.log(`deploy=${result.deploy}`);
   } catch (e) {
     console.error(`::error::${e.message}`);
+    // The app cannot read this log, so the refusal is also published where it
+    // can be read. Best-effort: the refusal stands either way.
+    publishReasonQuietly(e.message);
     process.exit(1);
   }
 }

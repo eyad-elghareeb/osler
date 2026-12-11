@@ -217,6 +217,12 @@ jobs:
       - name: The repository update is the one in plain sight
         run: node --test tauri-admin/scripts/check-instance-buttons.test.mjs
 
+      - name: A refused run publishes why, and the app reads it
+        run: node --test tauri-admin/scripts/check-run-reason.test.mjs
+
+      - name: The reason publisher never breaks a refusal
+        run: node --test scripts/run-reason.test.mjs
+
   # Tauri compiles different code per platform, so a Windows-only or macOS-only
   # break used to survive every pull request and surface at a release tag. This
   # job compiles and tests the admin app on the other platforms, on every pull
