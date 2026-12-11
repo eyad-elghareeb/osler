@@ -50,3 +50,8 @@ test("a question that only exists in English is caught", () => {
   const broken = { ...files, i18n: files.i18n.replace(/\n      "git\.pushConfirm": "تبعت[^"]*",/, "") };
   assert.match(checkViewGuards(broken).join("; "), /git\.pushConfirm is missing a translation/);
 });
+
+test("an empty state that stops naming the next step is caught", () => {
+  const broken = { ...files, i18n: files.i18n.replace(/"git\.empty": "Nothing has changed yet[^"]*"/, '"git.empty": "No changes in the working tree."') };
+  assert.match(checkViewGuards(broken).join("; "), /git\.empty does not name the next step/);
+});
