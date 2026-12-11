@@ -14,6 +14,7 @@ const files = {
   libRs: read("src/lib.rs"),
   commandsRs: read("src/commands.rs"),
   cargoToml: read("Cargo.toml"),
+  appUpdateRs: read("src/app_update.rs"),
   tauriConf: read("tauri.conf.json"),
 };
 
@@ -37,6 +38,29 @@ test("dropping the disclaimer is caught", () => {
     i18n: files.i18n.replace(/This window does not install updates by itself\./, "Updates are handled for you."),
   };
   assert.match(checkAppUpdate(broken).join("; "), /no longer says the window does not install/);
+});
+
+test("a card that builds its own download url is caught", () => {
+  const broken = {
+    ...files,
+    settingsJs: files.settingsJs.replace(
+      'invoke("app_update_fetch", { name: fetched.name, url: fetched.url })',
+      'invoke("app_update_fetch", { name: fetched.name, url: "https://github.com/x/y/releases/download/v1/setup.exe" })',
+    ),
+  };
+  assert.match(checkAppUpdate(broken).join("; "), /builds a download url itself/);
+});
+
+test("dropping the asset picker is caught", () => {
+  const broken = { ...files, appUpdateRs: files.appUpdateRs.replaceAll("pick_asset", "choose") };
+  const found = checkAppUpdate(broken).join("; ");
+  assert.match(found, /no longer picks the asset for this platform/);
+  assert.match(found, /no longer reports which asset/);
+});
+
+test("a macOS line that stops saying unsigned is caught", () => {
+  const broken = { ...files, i18n: files.i18n.replace("This Mac build is not signed, so unpack it", "Unpack it") };
+  assert.match(checkAppUpdate(broken).join("; "), /no longer says the build is unsigned/);
 });
 
 test("switching to the Tauri updater plugin is caught", () => {

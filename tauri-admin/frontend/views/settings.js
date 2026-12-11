@@ -162,6 +162,56 @@
     const aboutRow = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" } });
     const checkBtn = el("button", { class: "btn btn-sm" }, t("settings.about.check"));
     aboutRow.appendChild(checkBtn);
+
+    // One click: download this platform's asset from the release and open it.
+    // Windows runs the installer, Linux opens the AppImage, and a macOS archive
+    // is saved and shown in its folder, because there is no signed app to run.
+    const fetchBtn = el("button", { class: "btn btn-sm btn-primary", style: { display: "none" } }, "");
+    aboutRow.appendChild(fetchBtn);
+
+    let fetched = null;
+
+    function downloadLabel(kind) {
+      if (kind === "installer") return t("settings.about.downloadInstaller");
+      if (kind === "appimage") return t("settings.about.downloadAppimage");
+      if (kind === "package") return t("settings.about.downloadPackage");
+      return t("settings.about.saveArchive");
+    }
+
+    // What actually happened, in the card's own words. Never "updated": the
+    // app wrote a file and opened it, and the installer does the rest.
+    function downloadResult(res, kind) {
+      const path = (res && res.path) || "";
+      if (!res || res.opened === "none") return t("settings.about.downloadedNotOpened", { path });
+      if (kind === "archive") return t("settings.about.downloadedArchive", { path });
+      if (kind === "package") return t("settings.about.downloadedPackage", { path });
+      if (kind === "appimage") return t("settings.about.downloadedAppimage", { path });
+      return t("settings.about.downloadedInstaller", { path });
+    }
+
+    function showFetchButton(picked) {
+      fetched = picked || null;
+      if (!picked) {
+        fetchBtn.style.display = "none";
+        return;
+      }
+      fetchBtn.textContent = downloadLabel(picked.kind);
+      fetchBtn.style.display = "";
+    }
+
+    fetchBtn.addEventListener("click", async () => {
+      if (!fetched) return;
+      fetchBtn.disabled = true;
+      aboutResult.textContent = t("settings.about.downloading");
+      try {
+        const res = await invoke("app_update_fetch", { name: fetched.name, url: fetched.url });
+        aboutResult.textContent = downloadResult(res, fetched.kind);
+      } catch (e) {
+        aboutResult.textContent = t("settings.about.failed", { msg: String(e) });
+      } finally {
+        fetchBtn.disabled = false;
+      }
+    });
     aboutCard.appendChild(aboutRow);
     aboutCard.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.5rem", lineHeight: 1.5 } },
       t("settings.about.manual")));
@@ -196,12 +246,17 @@
           const when = res.published ? formatWhen(Math.floor(Date.parse(res.published) / 1000)) : "";
           aboutResult.textContent = t("settings.about.available", { latest: res.latest, date: when });
           showReleaseLink(res.url);
+          showFetchButton(res.picked);
+          if (!res.picked) {
+            aboutResult.textContent += " " + t("settings.about.noAsset", { platform: res.platform || "" });
+          }
         } else if (res.none) {
           aboutResult.textContent = t("settings.about.noRelease", { repo: res.repo || "" });
           showReleaseLink("");
         } else {
           aboutResult.textContent = t("settings.about.upToDate", { version: res.current });
           showReleaseLink("");
+          showFetchButton(null);
         }
       } catch (e) {
         aboutResult.textContent = t("settings.about.failed", { msg: String(e) });
