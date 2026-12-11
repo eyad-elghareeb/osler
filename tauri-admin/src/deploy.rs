@@ -1193,3 +1193,16 @@ mod provider_removal_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+/// Cloudflare's own check that a token is usable, and the expiry it reports.
+/// `0` means the request never left.
+pub fn verify_cloudflare_token(token: &str) -> (u16, String) {
+    let req = ureq::get("https://api.cloudflare.com/client/v4/user/tokens/verify")
+        .set("User-Agent", "osler-instance-manager")
+        .set("Authorization", &format!("Bearer {}", token));
+    match req.call() {
+        Ok(resp) => (resp.status(), resp.into_string().unwrap_or_default()),
+        Err(ureq::Error::Status(code, resp)) => (code, resp.into_string().unwrap_or_default()),
+        Err(_) => (0, String::new()),
+    }
+}

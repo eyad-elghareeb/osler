@@ -9,6 +9,7 @@ pub mod cli_run;
 pub mod commands;
 pub mod config;
 pub mod core_sync;
+pub mod credential_health;
 pub mod d1;
 pub mod deploy;
 pub mod diagnostics;

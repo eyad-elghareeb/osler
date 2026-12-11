@@ -174,6 +174,57 @@
     healthCard.append(healthBtn, healthOut);
     wrap.appendChild(healthCard);
 
+    // ── Credential health ─────────────────────────────────────────
+    // The health card above says whether the site is up. This says whether the
+    // two credentials that deploy and update it are still accepted, which is
+    // the failure that used to surface halfway through a deploy instead.
+    const credCard = el("div", { class: "card", style: { marginTop: "1rem", padding: "1.25rem" } });
+    credCard.append(
+      el("h2", { style: { fontSize: "1rem", margin: "0 0 0.35rem" } }, t("cred.title")),
+      el("p", { style: { color: "var(--text-muted)", fontSize: "0.8125rem", margin: "0 0 0.75rem", lineHeight: 1.5 } }, t("cred.desc"))
+    );
+    const credOut = el("div", { style: { fontSize: "0.8125rem", marginTop: "0.75rem" } });
+    const credBtn = el("button", { class: "btn" }, t("cred.check"));
+    const credDot = {
+      ok: "var(--success)",
+      rejected: "var(--danger)",
+      missing: "var(--text-muted)",
+      unknown: "var(--warning, var(--info))",
+    };
+    function credRow(label, entry, okText) {
+      const state = (entry && entry.state) || "unknown";
+      const row = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "baseline", padding: "0.35rem 0", borderTop: "1px solid var(--border)" } });
+      row.append(
+        el("span", { style: { width: "0.5rem", height: "0.5rem", borderRadius: "50%", background: credDot[state] || "var(--text-muted)", flex: "none", marginTop: "0.35rem" } }),
+        el("div", { style: { display: "flex", flexDirection: "column", gap: "0.1rem" } },
+          el("span", { style: { fontWeight: "600" } }, label),
+          // The answer carries an account name or a date, so it is left to read
+          // in whichever direction its own text is.
+          el("span", { dir: "auto", style: { color: "var(--text-muted)" } }, state === "ok" ? okText(entry) : t("cred." + state)))
+      );
+      credOut.appendChild(row);
+    }
+    function drawCredentials(result) {
+      credOut.textContent = "";
+      credRow(t("cred.github.label"), result && result.github, (entry) =>
+        t("cred.github.ok", { login: entry.login || "—" }));
+      credRow(t("cred.cloudflare.label"), result && result.cloudflare, (entry) =>
+        entry.expires ? t("cred.cloudflare.okExpires", { date: String(entry.expires).slice(0, 10) }) : t("cred.cloudflare.ok"));
+    }
+    credBtn.addEventListener("click", async () => {
+      credBtn.disabled = true;
+      credOut.textContent = t("cred.checking");
+      try {
+        drawCredentials(await invoke("credential_health"));
+      } catch (error) {
+        credOut.textContent = t("cred.error", { msg: String(error) });
+      } finally {
+        credBtn.disabled = false;
+      }
+    });
+    credCard.append(credBtn, credOut);
+    wrap.appendChild(credCard);
+
     // ── GitHub repo reference card ─────────────────────────────────
     // The repo link is always surfaced on the dashboard per project policy.
     const repoCard = el("div", { class: "card", style: { marginTop: "2rem", padding: "1rem", display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" } });

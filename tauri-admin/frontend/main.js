@@ -153,6 +153,15 @@
               ],
             }
           : { instances: [] };
+      case "credential_health":
+        // One working credential and one refused, so both lines can be looked at
+        // in the preview without a GitHub or Cloudflare account.
+        return preview
+          ? {
+              github: { state: "ok", login: "eyad-elghareeb", scopes: "repo, workflow" },
+              cloudflare: { state: "rejected" },
+            }
+          : { github: { state: "missing" }, cloudflare: { state: "missing" } };
       case "save_diagnostics":
         return { path: (args && args.path) || "/tmp/osler-diagnostics.txt", bytes: 4096, sections: 8 };
       case "instances_upstream_status":
