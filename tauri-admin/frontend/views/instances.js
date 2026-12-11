@@ -39,18 +39,35 @@
     refreshBtn.addEventListener("click", () => load());
     actions.appendChild(refreshBtn);
 
-    const updateBtn = el("button", { class: "btn btn-sm" }, t("instances.updateFromMain"));
-    updateBtn.addEventListener("click", () => planUpdates(updateBtn));
-    actions.appendChild(updateBtn);
-
-    // The same update, run in the instance's repository instead of on this
-    // computer: it merges upstream into a pull request and stops there, so the
-    // merge is a review, not a write to a folder.
-    const ghUpdateBtn = el("button", { class: "btn btn-sm" }, t("instances.updateOnGithub"));
+    // Updating an instance has two shapes, and they are not equally safe.
+    //
+    // The repository one opens a pull request in the instance's own repository:
+    // the merge is a review, nothing is written to this computer, and the run
+    // has a number and a log. That is the one that stays in plain sight.
+    //
+    // The local one writes the upstream changes straight into the folder. It is
+    // the right tool when the instance has no repository yet, and it is kept
+    // behind a disclosure so it is a deliberate choice rather than the button
+    // next to the other one.
+    const ghUpdateBtn = el("button", { class: "btn btn-sm btn-primary" }, t("instances.updateOnGithub"));
     ghUpdateBtn.addEventListener("click", () => updateOnGitHub(ghUpdateBtn));
     actions.appendChild(ghUpdateBtn);
 
+    const advanced = el("details", { style: { marginTop: "0.5rem" } });
+    advanced.appendChild(el("summary", { style: { cursor: "pointer", fontSize: "0.8125rem", color: "var(--text-muted)" } },
+      t("instances.advanced")));
+    const localLine = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", margin: "0.5rem 0" } },
+      t("instances.updateLocalHint"));
+    advanced.appendChild(localLine);
+    const updateBtn = el("button", { class: "btn btn-sm" }, t("instances.updateFromMain"));
+    updateBtn.addEventListener("click", () => planUpdates(updateBtn));
+    advanced.appendChild(updateBtn);
+    actions.appendChild(advanced);
+
     wrap.appendChild(actions);
+
+    const needsLink = el("div", { style: { display: "none", fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.75rem" } }, "");
+    wrap.appendChild(needsLink);
 
     const defaultLine = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "1rem" } });
     wrap.appendChild(defaultLine);
@@ -96,6 +113,17 @@
 
     // An instance that is linked to a repository updates there. With more than
     // one linked instance the first one is used, and the button names it.
+    // Whether the repository button can do anything is decided by the list, not
+    // by the click: a disabled button with a reason next to it is honest, a
+    // button that toasts "link a repository first" after being pressed is not.
+    function syncRepoButton() {
+      const linked = rows.filter((row) => row.repo);
+      ghUpdateBtn.disabled = linked.length === 0;
+      ghUpdateBtn.title = linked.length ? "" : t("instances.updateOnGithubNeedsRepo");
+      needsLink.textContent = linked.length ? "" : t("instances.updateOnGithubNoLink");
+      needsLink.style.display = linked.length ? "none" : "block";
+    }
+
     async function updateOnGitHub(btn) {
       const linked = rows.filter((row) => row.repo);
       if (!linked.length) {
@@ -362,11 +390,13 @@
     }
 
     function render() {
+
+      syncRepoButton();
       body.innerHTML = "";
       // With nothing in the list, "Update from main" and "Update on GitHub"
       // have nothing to act on, so they are not offered.
       const hasRows = rows.length > 0;
-      updateBtn.style.display = hasRows ? "" : "none";
+      advanced.style.display = hasRows ? "" : "none";
       ghUpdateBtn.style.display = hasRows ? "" : "none";
       if (!hasRows) {
         body.appendChild(firstRunPanel());
