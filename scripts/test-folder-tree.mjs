@@ -12,15 +12,14 @@
  * for an infinite loop has to fail, not hang, or a regression turns CI into a
  * six-minute timeout with no message.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import path from "node:path";
 import { createRequire } from "node:module";
 
 const OUT = "out/.folder-tree.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/folder-tree.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const { folderContains } = createRequire(import.meta.url)(`../${OUT}`);

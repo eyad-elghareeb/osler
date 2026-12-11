@@ -9,14 +9,12 @@
  *
  * Runs the real module against a fake localStorage instead of grepping source.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.article-bookmarks.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/article-bookmarks.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 // Minimal browser surface: the module only touches localStorage, window and

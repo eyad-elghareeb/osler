@@ -516,6 +516,28 @@ The flow:
 3. **First admin** - register an account in the new instance, enter the username in the Ready card, click **Promote to admin**, reload.
 
 
+### The "main is ahead" badge
+
+When the window opens, the app asks GitHub one question per instance that is
+linked to a repository: does the Osler core branch (`eyad-elghareeb/osler`,
+`main`) have commits this instance's repository has not taken yet? The answer
+appears as a badge on that instance in the Instances list, so "is there an
+update waiting?" is answered before anything is pressed.
+
+The check is deliberately GitHub-only. It does not diff the folder against the
+remote tree (that is what **Update from main** does, and it downloads a tree and
+hashes every core file), and it does not need the Osler source checkout on the
+computer, which a released build does not ship. It uses GitHub's
+`compare/{branch}...{owner}:main`, which reports exactly how many commits main
+has that the instance's branch does not.
+
+Anything it cannot establish is shown as nothing at all: no repository link, no
+GitHub sign-in, no network, or a repository that shares no history with upstream
+produces no badge rather than an error. When the two repositories share no
+history, the app falls back to the commit recorded in `.osler-core.json` after
+the last update; an instance that has never been updated shows nothing, because
+the app has no record of what it is running.
+
 ## 10. Build & start runner
 
 The **Run & Publish → Build** sub-view lets you run `npm run build` and `npm run start` (or `bun` equivalents) with live-streamed stdout/stderr logs.
@@ -660,24 +682,20 @@ The Git view is a **convenience layer** for the 80% case (stage → commit → p
 
 ## 12. Deployment providers
 
-The **Run & Publish → Deploy** sub-view (`views/deploy.js`) lets you trigger production deploys to four providers, each via REST API + Personal Access Tokens stored on disk.
+The **Run & Publish → Deploy** sub-view (`views/deploy.js`) triggers Cloudflare deploys, and starts the guarded GitHub Actions deploy pipeline. Vercel, Netlify and GitHub Pages were removed: their cards, API clients and saved credentials are gone, and any blocks they left in `.osler-admin/deploy.json` are stripped the first time the page loads.
 
 ### Provider reference
 
 | Provider | Endpoint | What it does | Required credentials |
 |---|---|---|---|
-| **Vercel** | `POST https://api.vercel.com/v13/deployments` | Triggers a production redeploy from the Git branch linked to your Vercel project | `token` (Vercel PAT), `project_name`, `branch` (optional `org` + `repo` + `repo_id` for explicit git source) |
-| **GitHub Pages** | `POST https://api.github.com/repos/{owner}/{repo}/git/blobs` → trees → commits → `PATCH .../git/refs/heads/{branch}` | Builds locally (`bun run build` or `npm run build`) and uploads the `out/` directory to the configured branch via the Git Data API | `token` (GitHub PAT), `owner`, `repo`, `branch`, `source_dir` (optional) |
 | **Cloudflare (Pages + Worker)** | `POST https://api.cloudflare.com/.../pages/projects/{p}/deployments` + Wrangler deploy for Worker | Triggers a production deployment from the connected Git branch (the provider rebuilds from Git). Deploys the Worker from `cloudflare/worker/` via Wrangler as part of the same flow. | `api_token` (Cloudflare API token), `account_id`, `project_name`, `branch`, `worker_name` |
-| **Netlify** | `POST https://api.netlify.com/api/v1/sites/{site_id}/deploys` | Triggers a manual build of the connected site (the provider rebuilds from Git) | `token` (Netlify PAT), `site_id`, `deploy_title` (optional) |
+
 
 ### How deploys work
 
-For **Vercel**, **Cloudflare Pages**, and **Netlify**, the deploy pipeline first runs `git push` (via the Git view's push command) so the provider's build infra picks up the latest source, then calls the provider's REST API to trigger a redeploy. The provider rebuilds on their own infrastructure; you don't need a local build.
+The pipeline first runs `git push` (via the Git view's push command) so the provider's build infrastructure picks up the latest source, then triggers the deploy. Cloudflare is the only target: it deploys the Pages frontend and the Worker from `cloudflare/worker/` in one flow, so one click covers the full stack.
 
-For **GitHub Pages**, the pipeline runs `bun run build` (or `npm run build`) **locally** and uploads the resulting `out/` directory directly via the Git Data API (blobs → tree → commit → ref update). The branch is created if it doesn't exist. As a fallback when no static export is present, it uploads `public/` instead.
-
-For **Cloudflare**, the pipeline does **both**: triggers a Pages deploy via the REST API **and** runs `npx wrangler deploy` from `cloudflare/worker/` to deploy the Worker. This is the only provider that deploys the full stack (frontend + backend) in one click.
+The primary path is the guarded GitHub Actions pipeline described in [`deploy-setup.md`](./deploy-setup.md): the app dispatches the workflow, and the run is visible on the same page. The local `npm run deploy:pages` / `deploy:worker` buttons remain for a machine that has Node and a Wrangler sign-in, and they skip the dry run, the preflight and the main-only environment.
 
 ### PAT storage & security
 
@@ -715,12 +733,10 @@ Personal Access Tokens are stored under:
 
 ### Choosing a provider
 
-See [`deployment.md`](./deployment.md) §1 for the full decision matrix. The short version:
+Cloudflare is the only deploy target the app drives. Hosting the site elsewhere is still possible by hand, and [`deployment.md`](./deployment.md) and [`hosting.md`](./hosting.md) describe those routes, but the admin app will not deploy to them.
 
-- **Cloudflare (Pages + Worker)** — recommended default; one click deploys the full stack
-- **Vercel + Cloudflare Worker** — best Next.js DX; use Vercel button here + Worker deploy separately
-- **GitHub Pages** — static-only; no accounts / sync / admin
-- **Netlify** — alternative to Vercel; per-PR preview deploys
+- **Cloudflare (Pages + Worker)** — one flow deploys the full stack: frontend, backend and sync
+- **Static-only hosts** (GitHub Pages, Netlify, any static host) — build with `npm run build` and upload `out/` yourself; no accounts, no sync, no admin panel
 
 ---
 
@@ -989,6 +1005,21 @@ If you have a CI pipeline that builds the admin, add a step to commit the update
 
 ## 17. Troubleshooting
 
+### What to send when something goes wrong
+
+**Settings → Diagnostics → Save diagnostics file** writes one text file to the
+folder you choose. It contains the app version, the operating system, the
+instance folder, the core commit it runs, its repository and branch, the site
+and deploy settings, the health check result, the versions of the tools found on
+the computer, and the list of instances. That is everything needed to see the
+state of an instance without asking the owner to run commands.
+
+It contains no secrets. The saved GitHub token, `.env`, `.dev.vars` and the
+Cloudflare wrangler file are never read, and any setting whose name looks like a
+credential (`api_token`, `client_secret`, `encryption_key`) is written as
+`<set>` or `<empty>`, so the reader learns whether a credential exists without
+learning what it is.
+
 ### Common issues
 
 #### `error: failed to run custom build command for 'tauri-build'
@@ -1075,17 +1106,15 @@ WEBKIT_DISABLE_DMABUF_RENDERER=1 /path/to/osler-admin
 
 **Fix:**
 
-1. Verify the PAT is correct in **Run & Publish → Deploy → Connect provider**
-2. For Vercel: token must have "Full Account" scope at <https://vercel.com/account/tokens>
-3. For GitHub: token must have `repo` scope (and `workflow` scope if deploying to a branch that triggers GitHub Actions)
-4. For Cloudflare: token must have "Cloudflare Pages — Edit" permission at <https://dash.cloudflare.com/profile/api-tokens>
-5. For Netlify: token must be a personal access token at <https://app.netlify.com/user/applications>
+1. Verify the token is correct in **Run & Publish → Deploy → Connect provider**
+2. For Cloudflare: the token needs Workers Scripts Edit, Cloudflare Pages Edit and D1 Read at <https://dash.cloudflare.com/profile/api-tokens>. A deploy started through GitHub Actions needs that token saved as the `production` environment secret instead, which the Deploy setup card can do for you.
+3. For GitHub: the app's sign-in uses the `repo` scope, which covers pushing branches, opening pull requests and starting the deploy workflow.
 
 #### Deploy fails with `404 Not Found` on `project_name` / `site_id`
 
-**Cause:** The `project_name` (Vercel/Cloudflare) or `site_id` (Netlify) doesn't match any project on your account.
+**Cause:** The `project_name` doesn't match any Pages project on the account, or the account id is wrong.
 
-**Fix:** Double-check the value. For Netlify, the `site_id` is the UUID in the site's dashboard URL (`https://app.netlify.com/sites/<site_id>`). For Cloudflare, the `project_name` is the Pages project name (lowercase, hyphenated). For Vercel, the `project_name` is in the project's dashboard URL.
+**Fix:** Double-check both. The `project_name` is the Pages project name (lowercase, hyphenated) and the `account_id` is the one shown on the Workers and Pages overview in the Cloudflare dashboard.
 
 #### Git push fails with `authentication required`
 

@@ -17,21 +17,19 @@
  * peer numbers are just wrong or stale — so they are pinned here against a
  * stubbed fetch.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.question-stats.cjs";
 // The cloud transport is replaced by a recording stub: this test is about the
 // buffer, the 250-answer split and the cache invalidation, not about the app
 // config bootstrap the real module needs before it can reach the worker.
-execFileSync(
-  "npx",
+runNpx(
   [
     "esbuild", "src/lib/osler/question-stats.ts", "--bundle", "--platform=node", "--format=cjs",
     "--alias:@=./src", "--alias:@/lib/osler/cloud=./scripts/fixtures/cloud-stats-stub.mjs",
     `--outfile=${OUT}`, "--log-level=error",
   ],
-  { stdio: "inherit" },
 );
 
 // A browser-ish surface: the module binds pagehide/visibilitychange listeners

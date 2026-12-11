@@ -7,10 +7,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use osler_admin_lib::commands::{ProjectRoot, RunnerState};
-use osler_admin_lib::{cf_limits, commands, config, core_sync, deploy, github, instance_updater, prereq, setup};
+use osler_admin_lib::{cf_limits, commands, config, core_sync, credential_health, d1, deploy, diagnostics, github, health, instance_updater, instances, prereq, r2_backup, setup, worker_logs};
 use std::sync::Arc;
 
+/// Run one command line and return the exit code, or None when there is no
+/// command line and the window should open. The command-line program itself is
+/// `cli_run::main_entry`, shared with the `osler` binary, so a command and a
+/// button cannot behave differently.
+fn cli_entry() -> Option<i32> {
+    let args = osler_admin_lib::cli_run::arguments();
+    if args.is_empty() {
+        return None;
+    }
+    Some(osler_admin_lib::cli_run::main_entry(args))
+}
+
 fn main() {
+    if let Some(code) = cli_entry() {
+        std::process::exit(code);
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -68,12 +83,53 @@ fn main() {
             github::gh_list_prs,
             github::gh_merge_pr,
             github::gh_close_pr,
+            github::gh_dispatch_deploy,
+            github::gh_dispatch_migration,
+            github::gh_migration_run_status,
+            github::gh_dispatch_update,
+            github::gh_update_run_status,
+            github::gh_deploy_run_status,
+            github::gh_deploy_setup_state,
+            github::gh_set_repo_variable,
+            github::gh_set_env_variable,
+            github::gh_set_env_secret,
+            d1::d1_targets,
+            d1::d1_migration_status,
+            d1::d1_backup,
+            d1::d1_apply_migrations,
+            d1::d1_backups,
+            d1::d1_restore,
+            d1::d1_bookmark,
+            d1::d1_bookmarks,
+            d1::d1_undo_points,
+            d1::d1_restore_bookmark,
+            d1::d1_restore_proof,
+            d1::d1_rehearse_restore,
+            r2_backup::r2_backup_status,
+            r2_backup::r2_backup_set_bucket,
+            r2_backup::r2_backup_upload,
+            r2_backup::r2_backup_prune,
+            d1::d1_record_bookmark,
+            // Instances — the list of Osler instances on this computer
+            instances::instances_list,
+            instances::instances_add,
+            instances::instances_remove,
+            instances::instances_set_repo,
+            instances::instances_repo,
+            instances::instances_default_root,
+            instances::instances_plan_updates,
+            instances::instances_update_all,
+            instances::instances_upstream_status,
             // Deploy (Vercel / GitHub Pages / Cloudflare Pages / Netlify)
             deploy::get_deploy_config,
             deploy::set_deploy_config,
             deploy::clear_deploy_provider,
             deploy::test_deploy_connection,
             deploy::deploy,
+            worker_logs::worker_logs_capture,
+            health::health_check,
+            diagnostics::save_diagnostics,
+            credential_health::credential_health,
             deploy::deploy_status,
             deploy::deploy_stop,
             deploy::clear_deploy_logs,
@@ -119,6 +175,7 @@ fn main() {
             config::generate_instance,
             // Shell / open
             commands::open_external,
+            commands::open_admin_window,
             // Misc
             commands::ping,
         ])

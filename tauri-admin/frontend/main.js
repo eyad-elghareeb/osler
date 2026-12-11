@@ -17,6 +17,9 @@
     return window.__TAURI__.core.invoke(cmd, args || {});
   }
 
+  let proofRan = false;
+  let cloudBucket = "osler-backups";
+
   /** Browser-only mock so the UI can be opened without Tauri for preview. */
   async function mockInvoke(cmd, args) {
     let preview = false;
@@ -52,6 +55,29 @@
             { name: "git", label: "Git (Version Control)", installed: true, version: "git version 2.43.0", requiredVersion: ">= 2.0", satisfied: true, details: "Git detected", fixable: false },
             { name: "wrangler", label: "Cloudflare Wrangler CLI", installed: true, version: "3.99.0", requiredVersion: ">= 3.0.0", satisfied: true, details: "Wrangler CLI detected (3.99.0)", fixable: true },
             { name: "cloudflare_auth", label: "Cloudflare Account Login", installed: true, version: "Logged In", requiredVersion: "Active session", satisfied: true, details: "Authenticated: admin@example.com", fixable: true },
+          ],
+        };
+      case "health_check":
+        return {
+          overall: "attention",
+          firstProblemId: "signin",
+          checks: [
+            { id: "site", status: "ok", detail: "https://osler.example.pages.dev answered 200" },
+            { id: "worker", status: "ok", detail: "https://osler.example.workers.dev answered its health check" },
+            { id: "database", status: "ok", detail: "osler-cloud is the database this instance deploys with." },
+            { id: "repository", status: "attention", detail: "This instance is not linked to a repository." },
+            { id: "signin", status: "failing", detail: "GitHub is not signed in, so the app cannot deploy, migrate or update." },
+          ],
+        };
+      case "worker_logs_capture":
+        return {
+          seconds: 10,
+          note: "4 lines in 10 seconds.",
+          entries: [
+            { at: 1733000000000, level: "info", text: "Connected to osler" },
+            { at: 1733000000100, level: "log", text: "GET /api/health" },
+            { at: 1733000000200, level: "error", text: "TypeError: x is undefined" },
+            { at: 1733000000300, level: "warn", text: "POST /api/sync 500 exception" },
           ],
         };
       case "check_instance_update":
@@ -119,6 +145,112 @@
         return { deleted: true, path: args && args.path };
       case "runner_status":
         return { kind: "", running: false, exitCode: null, startedAt: 0, endedAt: 0, stopRequested: false, logs: [] };
+      // The Migrations view is mostly backend data, so the preview mode needs
+      // a small, fixed sample of it; otherwise the view is a blank card.
+      case "instances_list":
+        return preview
+          ? {
+              instances: [
+                { path: "/tmp/osler-preview-project", name: "osler-preview-project", addedAt: 1, exists: true, isInstance: true, coreVersion: null, repo: "eyad/osler-site", branch: "main" },
+                { path: "/srv/osler-second", name: "osler-second", addedAt: 2, exists: false, isInstance: false, coreVersion: null, repo: "", branch: "main" },
+              ],
+            }
+          : { instances: [] };
+      case "credential_health":
+        // One working credential and one refused, so both lines can be looked at
+        // in the preview without a GitHub or Cloudflare account.
+        return preview
+          ? {
+              github: { state: "ok", login: "eyad-elghareeb", scopes: "repo, workflow" },
+              cloudflare: { state: "rejected" },
+            }
+          : { github: { state: "missing" }, cloudflare: { state: "missing" } };
+      case "save_diagnostics":
+        return { path: (args && args.path) || "/tmp/osler-diagnostics.txt", bytes: 4096, sections: 8 };
+      case "instances_upstream_status":
+        // The preview shows one instance behind main so the badge can be looked
+        // at without a GitHub account.
+        return preview
+          ? { instances: [{ path: "/tmp/osler-preview-project", name: "osler-preview-project", repo: "eyad/osler-site", branch: "main", state: "behind", behind: 3 }] }
+          : { instances: [] };
+      case "instances_default_root":
+        return { path: "/tmp/osler-instances" };
+      case "instances_repo":
+        return { repo: "eyad/osler-site", branch: "main" };
+      case "gh_deploy_setup_state":
+        return {
+          environment: "production",
+          environmentExists: true,
+          repoVariables: ["SITE_URL"],
+          envVariables: ["CF_ACCOUNT_ID"],
+          envSecrets: [],
+          wanted: {
+            repoVariables: ["SITE_URL", "ALLOW_PRODUCTION_DEPLOY"],
+            envVariables: ["CF_ACCOUNT_ID", "CF_PAGES_PROJECT"],
+            envSecrets: ["CLOUDFLARE_API_TOKEN"],
+          },
+          notes: [],
+        };
+      case "instances_set_repo":
+        return { saved: true, path: args && args.path, repo: args && args.repo, branch: args && args.branch };
+      case "d1_targets":
+        return preview
+          ? {
+              targets: [
+                { database: "osler-cloud", binding: "DB", migrationsDir: "cloudflare/worker/migrations", backup: "" },
+                { database: "osler-exams", binding: "EXAMS", migrationsDir: "cloudflare/worker/migrations-exams", backup: "" },
+              ],
+            }
+          : { targets: [] };
+      case "d1_migration_status":
+        return {
+          database: args && args.database,
+          applied: ["0001_schema.sql", "0002_indexes.sql"],
+          pending: ["0003_content_sync.sql"],
+        };
+      case "d1_backups":
+        return { database: args && args.database, backups: [] };
+      case "d1_bookmarks":
+        return {
+          database: args && args.database,
+          bookmarks: [
+            { database: args && args.database, bookmark: "0000000a-00000000-0000-0000-000000000000", at: 1765310000 },
+          ],
+        };
+      case "r2_backup_status":
+        return cloudBucket
+          ? { configured: true, bucket: cloudBucket, objects: [
+              { database: "osler-cloud", name: "osler-cloud-1765320000.sql", key: "d1-backups/osler-cloud/osler-cloud-1765320000.sql", at: 1765320000, bytes: 40960 },
+              { database: "osler-cloud", name: "osler-cloud-1765310000.sql", key: "d1-backups/osler-cloud/osler-cloud-1765310000.sql", at: 1765310000, bytes: 39936 },
+            ] }
+          : { configured: false, bucket: "", objects: [] };
+      case "r2_backup_set_bucket":
+        cloudBucket = (args && args.bucket) || "";
+        return { configured: !!cloudBucket, bucket: cloudBucket };
+      case "r2_backup_upload":
+        return { uploaded: true, bucket: cloudBucket, key: "d1-backups/" + args.database + "/" + args.name, bytes: 40960 };
+      case "r2_backup_prune":
+        return { deleted: ["d1-backups/" + args.database + "/osler-cloud-1765310000.sql"], failed: [], kept: 1 };
+      case "d1_restore_proof":
+        return { fresh: proofRan, recorded: proofRan, ok: proofRan, at: proofRan ? Math.floor(Date.now() / 1000) : 0, scratch: "", now: Math.floor(Date.now() / 1000), ttl: 86400 };
+      case "d1_rehearse_restore":
+        proofRan = true;
+        return { proven: true, at: Math.floor(Date.now() / 1000), scratch: "osler-restore-check-preview", scratchRemoved: true, bookmark: "0000000a-00000000-0000-0000-000000000000", deleteOutput: "" };
+      case "d1_undo_points":
+        return {
+          points: [
+            { database: "osler-cloud", bookmark: "0000000b-00000000-0000-0000-000000000002", at: 1765320000, when: "Dec 10, 2026, 9:20 PM", label: "apply" },
+            { database: "osler-exams", bookmark: "0000000a-00000000-0000-0000-000000000001", at: 1765310000, when: "Dec 10, 2026, 6:03 PM", label: "restore" },
+            { database: "osler-cloud", bookmark: "0000000c-00000000-0000-0000-000000000003", at: 1765300000, when: "Dec 9, 2026, 11:41 PM", label: "" },
+          ],
+        };
+      case "gh_migration_run_status":
+        return {
+          found: true,
+          run: { number: 12, branch: "main", status: "completed", conclusion: "success", htmlUrl: "https://github.com/example/osler/actions/runs/1" },
+          jobs: [],
+          bookmark: "0000000a-00000000-0000-0000-000000000000",
+        };
       case "deploy_status":
         return { running: false, success: true, logs: [{ stream: "info", text: "Ready", ts: Date.now() }], error: "" };
       case "generate_instance":
@@ -286,11 +418,14 @@
   /* ────────────────────── Sidebar ────────────────────── */
 
   const NAV_ITEMS = [
+    { route: "admin", icon: "M12 2 3 7v10l9 5 9-5V7l-9-5z", labelKey: "nav.admin" },
+    { route: "instances", icon: "M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M10 15v6", labelKey: "nav.instances" },
     { route: "instance", icon: "M13 10V3L4 14h7v7l9-11h-7z", labelKey: "nav.instanceGenerator" },
     { route: "instance-updater", icon: "M21 12a9 9 0 0 1-9 9m9-9a9 9 0 0 0-9-9m9 9H3m9 9a9 9 0 0 1-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9", labelKey: "nav.instanceUpdater" },
     { route: "configure", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", labelKey: "nav.configure" },
     { route: "cloud-services", icon: "M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4", labelKey: "nav.cloudServices" },
     { route: "run-publish", icon: "M3.5 13.5 12 5l8.5 8.5 M5 12v8h14v-8 M12 5v15", labelKey: "nav.runPublish" },
+    { route: "migrations", icon: "M4 7h16M4 12h16M4 17h10", labelKey: "nav.migrations" },
     { route: "prereq", icon: "M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", labelKey: "nav.prereqs" },
   ];
 
@@ -396,7 +531,7 @@
       navigate("instance");
     } catch (e) {
       if (!TAURI_AVAILABLE) {
-        toast("Not running in Tauri", "error");
+        toast(t("app.notInTauri"), "error");
       } else {
         toast(t("toast.error", { msg: String(e) }), "error");
       }
@@ -481,12 +616,15 @@
     updateThemeIcon();
 
     // Register all view handlers
+    register("instances", window.OslerAdminViews.instances);
     register("instance", window.OslerAdminViews.instance);
+    register("admin", window.OslerAdminViews.admin);
     register("instance-updater", window.OslerAdminViews.instanceUpdater);
     register("prereq", window.OslerAdminViews.prereq);
     register("configure", window.OslerAdminViews.configure);
     register("cloud-services", window.OslerAdminViews.cloudServices);
     register("run-publish", window.OslerAdminViews.runPublish);
+    register("migrations", window.OslerAdminViews.migrations);
     register("start", window.OslerAdminViews.start);
     register("git", window.OslerAdminViews.git);
     register("deploy", window.OslerAdminViews.deploy);
@@ -511,6 +649,11 @@
           }
         }
       }
+      // Has upstream main moved past this instance? The answer is asked on
+      // GitHub in the background, so the Instances list already carries the
+      // badge when he gets there. Nothing waits for it: no answer yet is not an
+      // error, and a launch must never block on the network.
+      if (window.OslerAdminUpstream) window.OslerAdminUpstream.start();
       navigateDefault(initialRoute || forced);
     });
   }
@@ -532,7 +675,63 @@
     get currentRoute() {
       return currentRoute;
     },
-    helpers: { el, svgIcon, escapeHtml, t },
+    helpers: {
+      el,
+      svgIcon,
+      escapeHtml,
+      t,
+      // One date format for every timestamp in the window.
+      //
+      // Two things went wrong without it: the migrations card showed
+      // "Dec 10, 2026, 9:20 PM" in one row and "12/11/2026, 5:20:08 AM" in the
+      // next, and a numeric date cannot be read the same way by everyone
+      // (12/11 is 11 December or 12 November depending on where you learned
+      // to read dates). A month name has one reading. The Arabic tag is
+      // ar-EG-u-nu-latn, the app's numerals decision: Western digits in every
+      // language, and a 12-hour clock with a localized م/ص instead of English
+      // AM/PM leaking into an Arabic window.
+      formatWhen(secs) {
+        const value = Number(secs) || 0;
+        if (!value) return "";
+        const locale = document.documentElement.lang === "ar" ? "ar-EG-u-nu-latn" : "en-US";
+        try {
+          return new Intl.DateTimeFormat(locale, {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          }).format(new Date(value * 1000));
+        } catch (e) {
+          return new Date(value * 1000).toLocaleString();
+        }
+      },
+      // The prerequisite checks build their detail line in Rust, in English.
+      // Both places that show it (the Prerequisites view and step 1 of the
+      // instance wizard) rebuild it here so Arabic mode reads as Arabic. An
+      // unknown tool falls back to the raw line rather than showing nothing.
+      prereqDetail(item) {
+        const version = item.version || "";
+        if (item.name === "node") {
+          if (!item.installed) return t("prereq.detail.nodeMissing");
+          return item.satisfied
+            ? t("prereq.detail.nodeOk", { version })
+            : t("prereq.detail.nodeOld", { version });
+        }
+        if (item.name === "git") {
+          return item.installed ? t("prereq.detail.gitOk", { version }) : t("prereq.detail.gitMissing");
+        }
+        if (item.name === "wrangler") {
+          return item.installed
+            ? t("prereq.detail.wranglerOk", { version })
+            : t("prereq.detail.wranglerMissing");
+        }
+        if (item.name === "cloudflare_auth") {
+          return item.satisfied ? t("prereq.detail.cfOk") : t("prereq.detail.cfMissing");
+        }
+        return item.details;
+      },
+    },
     TAURI_AVAILABLE,
   };
 })();

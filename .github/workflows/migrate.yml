@@ -1,0 +1,132 @@
+name: Migrate
+
+# Database changes run here, inside the repository the instance lives in, so
+# the Cloudflare credential never has to exist on anyone's computer and every
+# change has a run number, a log and an author.
+#
+# Manual only. A merge never changes a database.
+#
+# The rule (which action may run, from which branch, and whether a bookmark has
+# to come first) lives in scripts/migrate-guard.mjs so it can be tested without
+# dispatching anything.
+on:
+  workflow_dispatch:
+    inputs:
+      database:
+        description: "D1 database name, as it appears in wrangler.toml"
+        required: true
+        default: osler-cloud
+      action:
+        description: "plan = list pending, apply = run them, bookmark = only record a point to come back to, restore = put the database back to one"
+        type: choice
+        options: [plan, apply, bookmark, restore]
+        default: plan
+      bookmark:
+        description: "Time Travel bookmark to restore to (restore only)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  statuses: write
+
+concurrency:
+  group: migrate-${{ github.repository }}-${{ inputs.database }}
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: "D1 ${{ inputs.action }} on ${{ inputs.database }}"
+    runs-on: ubuntu-latest
+    # The Cloudflare credential lives on this environment, which the repository
+    # restricts to main. A job that does not declare it cannot read it.
+    environment: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+      DATABASE: ${{ inputs.database }}
+      ACTION: ${{ inputs.action }}
+      BOOKMARK: ${{ inputs.bookmark }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: cloudflare/worker/package-lock.json
+
+      - name: Test the rule itself
+        run: node --test scripts/migrate-guard.test.mjs
+
+      - name: Decide whether this run may touch the database
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: node scripts/migrate-guard.mjs >> "$GITHUB_OUTPUT"
+
+      - name: Install worker dependencies
+        if: steps.decide.outputs.run == 'true'
+        working-directory: cloudflare/worker
+        run: npm ci
+
+      # The undo comes before the change, in the same run. Time Travel restores
+      # a database to a moment, and this schema cannot be exported (it has an
+      # FTS5 virtual table), so a bookmark is the only undo there is.
+      - name: Take a bookmark before the change
+        id: before
+        if: steps.decide.outputs.needs_bookmark == 'true'
+        working-directory: cloudflare/worker
+        run: |
+          set -euo pipefail
+          out=$(npx wrangler d1 time-travel info "$DATABASE" --json)
+          echo "$out"
+          bookmark=$(printf '%s' "$out" | jq -r '.bookmark // .result.bookmark // empty')
+          if [ -z "$bookmark" ]; then
+            echo "::error::wrangler reported no bookmark for $DATABASE, so nothing was changed."
+            exit 1
+          fi
+          echo "bookmark=$bookmark" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Bookmark before this run"
+            echo ""
+            echo "\`$bookmark\`"
+            echo ""
+            echo "Restoring it puts $DATABASE back to the moment before this run."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=D1 bookmark::$bookmark"
+
+      # The app cannot read a job log, so the bookmark is also published as a
+      # commit status: the Migrations view reads it from there and records it
+      # with the rest of its undo points.
+      - name: Publish the bookmark on this commit
+        if: steps.before.outputs.bookmark != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BM: ${{ steps.before.outputs.bookmark }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state=success \
+            -f context="osler/d1-bookmark" \
+            -f description="$BM" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+          echo "Published $BM as a status on $GITHUB_SHA."
+
+      - name: Plan
+        if: steps.decide.outputs.run == 'true' && inputs.action == 'plan'
+        working-directory: cloudflare/worker
+        run: npx wrangler d1 migrations list "$DATABASE" --remote
+
+      - name: Apply
+        if: steps.decide.outputs.run == 'true' && inputs.action == 'apply'
+        working-directory: cloudflare/worker
+        run: npx wrangler d1 migrations apply "$DATABASE" --remote
+
+      - name: Restore
+        if: steps.decide.outputs.run == 'true' && inputs.action == 'restore'
+        working-directory: cloudflare/worker
+        run: |
+          set -euo pipefail
+          npx wrangler d1 time-travel restore "$DATABASE" --bookmark="$BOOKMARK" --json

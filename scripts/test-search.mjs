@@ -13,14 +13,12 @@
  * videos, config and the notes store, so exercising it needs those sources
  * stubbed; what is pinned below is everything the palette does with the index.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.search.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/search.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--alias:@=./src", "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const S = createRequire(import.meta.url)(`../${OUT}`);

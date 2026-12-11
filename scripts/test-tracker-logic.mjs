@@ -12,14 +12,12 @@
  * on the other side of a merge) used to be pushed into the board's FIRST lane,
  * so the card rendered under the wrong subject and "unassigned" looked empty.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.tracker-logic.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/tracker/logic.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const L = createRequire(import.meta.url)(`../${OUT}`);

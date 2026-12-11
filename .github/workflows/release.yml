@@ -1,5 +1,17 @@
 name: Admin App Release
 
+# Two kinds of run:
+#
+#   tag push (admin-v*)  build the installers, the portable builds, and prove the
+#                        command line against the packaged Windows build.
+#   workflow_dispatch    the same builds and the same proof, but nothing is
+#                        published, so the packaging can be checked before a tag
+#                        is cut.
+#
+# The command line (`osler`) is the second binary in the crate. The desktop app is
+# a GUI program with no console, so a release that only shipped it would leave
+# `osler deploy` printing nowhere when started from PowerShell or cmd.
+
 on:
   push:
     tags:
@@ -7,7 +19,10 @@ on:
   workflow_dispatch:
 
 jobs:
-  release:
+  # Installers: the double-click experience. Tags only, because tauri-action
+  # publishes a release and a dispatch run must not create one.
+  installers:
+    if: startsWith(github.ref, 'refs/tags/admin-v')
     permissions:
       contents: write
     strategy:
@@ -16,28 +31,28 @@ jobs:
         include:
           - platform: windows-latest
             args: ""
+          - platform: ubuntu-22.04
+            args: ""
     runs-on: ${{ matrix.platform }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@v2
         with:
           workspaces: tauri-admin -> target
 
-      # build.rs reads tauri-admin/.env (file only, not process env), so
-      # materialise the OAuth client id for the preconfigured GitHub sign-in.
-      # GitHub sign-in uses PKCE; this release file materialises only the
-      # public client ID. No client secret is a build input.
+      - name: Linux packages the bundler needs
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev
+
       - name: Write OAuth env file
         working-directory: tauri-admin
         shell: bash
@@ -54,7 +69,227 @@ jobs:
           projectPath: tauri-admin
           tagName: ${{ github.ref_name }}
           releaseName: "Osler Instance Manager ${{ github.ref_name }}"
-          releaseBody: "Desktop installer + portable builds for the Osler Instance Manager. See the release assets below."
+          releaseBody: "Desktop installers and portable builds for the Osler Instance Manager. See the release assets below."
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+  # Portable builds: a folder you can unzip and run, plus the console binary
+  # beside the app. Built on every run so the packaging can be proved before a
+  # tag exists.
+  portable:
+    # A tag gives the version; a dispatch run names the branch, which can
+    # contain a slash, so the file name comes from here rather than from
+    # github.ref_name directly.
+    env:
+      BUILD_NAME: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'dev-build' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            label: windows
+            experimental: false
+          - platform: ubuntu-22.04
+            label: linux
+            experimental: false
+          # macOS runners have been unavailable on this account (a macos-14 run
+          # was cancelled at once, a macos-13 run queued for ten minutes and
+          # never started). This entry is allowed to fail so a missing macOS
+          # allowance cannot hold back the Windows and Linux builds.
+          - platform: macos-latest
+            label: macos
+            experimental: true
+    runs-on: ${{ matrix.platform }}
+    continue-on-error: ${{ matrix.experimental }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-admin -> target
+
+      - name: Linux packages the build needs
+        if: matrix.label == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev
+
+      - name: Write OAuth env file
+        working-directory: tauri-admin
+        shell: bash
+        run: |
+          if [ -n "${{ secrets.GH_OAUTH_CLIENT_ID }}" ]; then
+            echo "GH_OAUTH_CLIENT_ID=${{ secrets.GH_OAUTH_CLIENT_ID }}" > .env
+          fi
+
+      # Both binaries, release profile, from the same code the app ships.
+      - name: Build the app and the console binary
+        run: cargo build --release --bins --manifest-path tauri-admin/Cargo.toml
+
+      - name: Package (Windows)
+        if: matrix.label == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item tauri-admin/target/release/osler-admin.exe out/
+          Copy-Item tauri-admin/target/release/osler.exe out/
+          @"
+          Osler Instance Manager - portable build
+          1. Unzip this folder anywhere you like.
+          2. Double-click osler-admin.exe to open the app.
+          3. osler.exe is the same program for a terminal: run `osler.exe --help`.
+          Nothing is installed and nothing outside this folder is written.
+          "@ | Set-Content -Encoding utf8 out/README.txt
+          Compress-Archive -Path out/* -DestinationPath "osler-admin-${{ env.BUILD_NAME }}-windows-portable.zip" -Force
+
+      - name: Package (Linux)
+        if: matrix.label == 'linux'
+        shell: bash
+        run: |
+          mkdir -p out
+          cp tauri-admin/target/release/osler-admin out/
+          cp tauri-admin/target/release/osler out/
+          cat > out/README.txt <<'TXT'
+          Osler Instance Manager - portable build
+          1. Unpack this folder anywhere you like.
+          2. Run ./osler-admin to open the app.
+          3. ./osler is the same program for a terminal: run ./osler --help.
+          Nothing is installed and nothing outside this folder is written.
+          TXT
+          chmod +x out/osler-admin out/osler
+          tar -czf "osler-admin-${{ env.BUILD_NAME }}-linux-portable.tar.gz" -C out .
+
+      - name: Package (macOS)
+        if: matrix.label == 'macos'
+        shell: bash
+        run: |
+          mkdir -p out
+          cp tauri-admin/target/release/osler-admin out/
+          cp tauri-admin/target/release/osler out/
+          cat > out/README.txt <<'TXT'
+          Osler Instance Manager - portable build
+          1. Unpack this folder anywhere you like.
+          2. This build is not signed or notarised. The first time, right-click
+             osler-admin and choose Open, then Open again in the dialog.
+          3. ./osler is the same program for a terminal: run ./osler --help.
+          TXT
+          chmod +x out/osler-admin out/osler
+          tar -czf "osler-admin-${{ env.BUILD_NAME }}-macos-portable.tar.gz" -C out .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-${{ matrix.label }}
+          path: |
+            osler-admin-*-portable.zip
+            osler-admin-*-portable.tar.gz
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/admin-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # tauri-action creates the release in the other job, which runs at the
+          # same time. Wait for it instead of racing it.
+          for attempt in $(seq 1 20); do
+            if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then break; fi
+            echo "release not there yet (attempt $attempt), waiting"
+            sleep 15
+          done
+          for f in osler-admin-*-portable.zip osler-admin-*-portable.tar.gz; do
+            [ -e "$f" ] && gh release upload "${{ github.ref_name }}" "$f" --clobber
+          done
+
+  # The proof the release report has to carry: the packaged Windows build, run
+  # from the zip a person would download, in PowerShell, doing three things a
+  # terminal has to be able to do - print usage, refuse a wrong command line
+  # with a non-zero exit, and answer a read-only question with output a script
+  # can read.
+  cli-proof:
+    needs: portable
+    if: always() && needs.portable.result != 'cancelled'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable-windows
+          path: downloaded
+
+      - name: Unzip the portable build a person would download
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem downloaded -Filter *windows-portable.zip | Select-Object -First 1
+          if (-not $zip) { Write-Error "No portable zip was produced."; exit 1 }
+          Write-Output "artifact: $($zip.Name) ($($zip.Length) bytes)"
+          Expand-Archive -Path $zip.FullName -DestinationPath "$env:RUNNER_TEMP\osler" -Force
+          Get-ChildItem "$env:RUNNER_TEMP\osler" | Select-Object Name, Length | Format-Table | Out-String | Write-Output
+
+      - name: Prove it from PowerShell
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $exe = Join-Path $env:RUNNER_TEMP "osler\osler.exe"
+          $report = @()
+
+          # 1. Usage goes to stdout and exits 0.
+          $help = & $exe --help 2>&1 | Out-String
+          $report += "=== osler.exe --help (exit $LASTEXITCODE) ==="
+          $report += $help
+          if ($LASTEXITCODE -ne 0) { throw "osler.exe --help exited $LASTEXITCODE" }
+          if ($help -notmatch "Commands:") { throw "osler.exe --help printed no command list" }
+
+          # 2. A wrong command line exits non-zero, writes the reason to stderr,
+          #    and opens no window (this is the console binary, so a window would
+          #    have to be asked for).
+          $err = & $exe deploy 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          $report += "=== osler.exe deploy (exit $code) ==="
+          $report += $err
+          if ($code -eq 0) { throw "osler.exe deploy accepted a command line with no --instance" }
+          if ($err -notmatch "--instance") { throw "the refusal did not name the missing argument" }
+
+          # 3. A read-only question against a scratch instance: the newest run of
+          #    a workflow, printed as JSON on stdout.
+          $scratch = Join-Path $env:RUNNER_TEMP "osler-scratch"
+          New-Item -ItemType Directory -Force -Path (Join-Path $scratch "public") | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $scratch ".osler-admin") | Out-Null
+          '{}' | Set-Content (Join-Path $scratch "package.json")
+          '{}' | Set-Content (Join-Path $scratch "public\osler.config.json")
+          git init -q $scratch
+          git -C $scratch remote add origin "https://github.com/${{ github.repository }}.git"
+          $token = @{ token = "${{ secrets.GITHUB_TOKEN }}"; login = "github-actions"; name = "GitHub Actions"; avatar_url = ""; scopes = @(); saved_at = 0 } | ConvertTo-Json
+          $token | Set-Content (Join-Path $scratch ".osler-admin\github.json")
+          $status = & $exe status --workflow deploy --instance $scratch --json 2>&1 | Out-String
+          $statusCode = $LASTEXITCODE
+          $report += "=== osler.exe status --workflow deploy --json (exit $statusCode) ==="
+          $report += $status
+          if ($statusCode -ne 0) { throw "osler.exe status exited $statusCode" }
+          try { $parsed = $status | ConvertFrom-Json } catch { throw "status did not print JSON" }
+          if ($null -eq $parsed.found) { throw "status printed JSON without a 'found' field" }
+
+          $report | Tee-Object -FilePath "$env:RUNNER_TEMP\cli-evidence.txt"
+          $report | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-evidence
+          path: ${{ runner.temp }}/cli-evidence.txt
+          if-no-files-found: error
+
+      - name: Attach the evidence to the release
+        if: startsWith(github.ref, 'refs/tags/admin-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: gh release upload "${{ github.ref_name }}" "$env:RUNNER_TEMP\cli-evidence.txt" --clobber

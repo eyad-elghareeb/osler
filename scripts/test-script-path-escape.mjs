@@ -31,5 +31,34 @@ for (const f of fs.readdirSync("scripts").filter((n) => n.endsWith(".mjs") || n.
   });
 }
 check("no script splices a root path into a quoted require/import", offenders.length === 0, offenders.join(", "));
+
+// npm installs its CLIs as .cmd batch files on Windows, and a batch file cannot
+// be spawned without a shell: `execFileSync("npx", ...)` fails there with ENOENT.
+// Every test script bundles through `npx esbuild` first, so a bare npx broke the
+// whole suite on Windows while CI (Linux) stayed green. scripts/lib/npx.mjs is
+// the one place that decides how the shim is launched.
+const bareNpx = [];
+for (const f of fs.readdirSync("scripts").filter((n) => n.endsWith(".mjs") || n.endsWith(".js"))) {
+  const src = fs.readFileSync(`scripts/${f}`, "utf8");
+  src.split("\n").forEach((line, i) => {
+    if (/^\s*["'`]npx["'`],?\s*$/.test(line)) bareNpx.push(`${f}:${i + 1}`);
+  });
+}
+check("no script spawns a bare npx (use scripts/lib/npx.mjs)", bareNpx.length === 0, bareNpx.join(", "));
+
+// `new URL(...).pathname` is percent-encoded and, on Windows, carries a leading
+// slash before the drive letter ("/C:/Users/..."), so path.resolve turns it into
+// "C:\\C:\\Users\\..." and the script reads files that do not exist. Three theme
+// audits papered over that with a drive-letter regex, which still mangles a UNC
+// path; fileURLToPath is the only correct conversion.
+const urlPathname = [];
+for (const f of fs.readdirSync("scripts").filter((n) => n.endsWith(".mjs") || n.endsWith(".js"))) {
+  const src = fs.readFileSync(`scripts/${f}`, "utf8");
+  src.split("\n").forEach((line, i) => {
+    if (/new URL\([^)]*import\.meta\.url[^)]*\)\.pathname/.test(line)) urlPathname.push(`${f}:${i + 1}`);
+  });
+}
+check("no script builds a path from new URL(...).pathname (use fileURLToPath)", urlPathname.length === 0, urlPathname.join(", "));
+
 console.log(failures ? `\n${failures} failed` : "\nall passed");
 process.exit(failures ? 1 : 0);

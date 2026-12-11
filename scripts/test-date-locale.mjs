@@ -11,14 +11,12 @@
  * `docs/numerals.md`), so an Arabic date reads 14/11/2026 like every counter,
  * timer and score in the UI. That is an invariant worth failing a test over.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.date-locale.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/i18n/index.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const { dateLocale, AR_DATE_LOCALE } = createRequire(import.meta.url)(`../${OUT}`);

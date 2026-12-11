@@ -39,7 +39,7 @@
       window.OslerAdminViews.dashboard(host);
     } else {
       host.appendChild(el("div", { class: "empty-state" },
-        el("div", { class: "empty-state-title" }, "Dashboard view missing")
+        el("div", { class: "empty-state-title" }, t("start.dashboardMissing"))
       ));
     }
   }

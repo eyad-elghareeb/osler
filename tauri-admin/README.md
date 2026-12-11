@@ -22,8 +22,7 @@ tauri-admin/
 │   ├── commands.rs         — #[tauri::command] handlers (project, file CRUD, build/start, git)
 │   ├── config.rs           — osler.config.json read/write + instance scaffolding
 │   ├── setup.rs            — Assisted post-deploy setup (secrets, first admin, health check)
-│   ├── deploy.rs           — Provider deploy pipelines (Vercel / GitHub Pages
-│   │                         / Cloudflare Pages / Netlify) + Cloudflare full-stack runner
+│   ├── deploy.rs           — Cloudflare deploy pipeline + full-stack runner
 │   ├── github.rs           — GitHub OAuth sign-in, repos, fork, PR workflow
 │   ├── instance_updater.rs — Update diffing, backups, patch apply/rollback
 │   ├── prereq.rs           — Prerequisites check (Node, Git, Wrangler, CF login)

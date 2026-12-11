@@ -313,6 +313,12 @@ fn read_stored_token(project_root: Option<&Path>) -> Option<(StoredToken, String
     None
 }
 
+/// Whether the app has a stored GitHub token, without reading it out. The
+/// health check needs the answer, not the secret.
+pub(crate) fn has_stored_token(project_root: Option<&Path>) -> bool {
+    read_stored_token(project_root).is_some()
+}
+
 /// Token lookup for the core updater: the same stored credential the deploy
 /// flow uses, so pulling updates never asks for a second secret. `None` is
 /// normal and simply means "public repository only".
@@ -434,7 +440,7 @@ fn response_to_json(resp: ureq::Response) -> Result<Value, String> {
     resp.into_json::<Value>().map_err(|e| format!("Failed to parse GitHub response: {}", e))
 }
 
-fn require_token(project_root: Option<&Path>) -> Result<(String, String), String> {
+pub(crate) fn require_token(project_root: Option<&Path>) -> Result<(String, String), String> {
     let (stored, source) = read_stored_token(project_root).ok_or_else(|| {
         "Not signed in to GitHub. Open the GitHub view and click Sign in.".to_string()
     })?;
@@ -1108,6 +1114,1037 @@ pub fn gh_close_pr(
     Ok(json!({ "closed": true, "number": pr_number }))
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
+   Deploy workflow — dispatch the guarded pipeline and read its run
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/// The workflow file the admin app is allowed to start. It lives in
+/// `.github/workflows/`, runs only on manual dispatch, defaults to a dry run
+/// and gates the real deploy behind an environment that only accepts the
+/// default branch.
+pub(crate) const DEPLOY_WORKFLOW_FILE: &str = "deploy.yml";
+pub(crate) const MIGRATE_WORKFLOW_FILE: &str = "migrate.yml";
+pub(crate) const UPDATE_WORKFLOW_FILE: &str = "update.yml";
+
+/// ureq folds the HTTP status into its error text ("…: status code 404").
+/// Pulling it back out lets the app say something a person can act on instead
+/// of showing a bare status number.
+fn http_status_from_message(message: &str) -> Option<u16> {
+    let marker = "status code ";
+    let start = message.find(marker)? + marker.len();
+    let digits: String = message[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    digits.parse::<u16>().ok()
+}
+
+/// Plain-language reason a dispatch failed, keyed on the status GitHub sent.
+fn dispatch_failure_message(status: Option<u16>, owner: &str, repo: &str) -> String {
+    match status {
+        Some(404) => format!(
+            "GitHub has no deploy workflow on the default branch of {}/{}. The workflow has to reach the default branch before the app can start it. Publish that branch first, then deploy again.",
+            owner, repo
+        ),
+        Some(401) | Some(403) => format!(
+            "GitHub refused the request. The signed-in account is not allowed to start workflows on {}/{}.",
+            owner, repo
+        ),
+        Some(422) => format!(
+            "GitHub rejected the dispatch for {}/{}. Check that the branch exists and that the deploy workflow is on the default branch.",
+            owner, repo
+        ),
+        _ => "GitHub did not accept the deploy dispatch. Check the connection and the GitHub sign-in, then try again.".to_string(),
+    }
+}
+
+/// Reduce one workflow run to the fields the Deploy view shows.
+fn compact_run(run: &Value) -> Value {
+    json!({
+        "id": run.get("id").cloned().unwrap_or(json!(null)),
+        "status": run.get("status").cloned().unwrap_or(json!("")),
+        "conclusion": run.get("conclusion").cloned().unwrap_or(json!(null)),
+        "htmlUrl": run.get("html_url").cloned().unwrap_or(json!("")),
+        "branch": run.get("head_branch").cloned().unwrap_or(json!("")),
+        "event": run.get("event").cloned().unwrap_or(json!("")),
+        "createdAt": run.get("created_at").cloned().unwrap_or(json!("")),
+        "updatedAt": run.get("updated_at").cloned().unwrap_or(json!("")),
+        "title": run.get("display_title").cloned().unwrap_or(json!("")),
+        "number": run.get("run_number").cloned().unwrap_or(json!(null)),
+    })
+}
+
+/// GitHub returns runs newest-first. When a branch is given, only that
+/// branch's runs count, so a dispatch on `dev` never shows `main`'s run.
+fn pick_latest_run(runs: &Value, git_ref: Option<&str>) -> Option<Value> {
+    let arr = runs.get("workflow_runs")?.as_array()?;
+    let wanted = git_ref.filter(|r| !r.is_empty());
+    arr.iter()
+        .find(|run| match wanted {
+            None => true,
+            Some(reference) => run.get("head_branch").and_then(|b| b.as_str()) == Some(reference),
+        })
+        .cloned()
+}
+
+/// Reduce the run's jobs to name, state and per-step state, which is what a
+/// person needs to see where a deploy stopped without opening the web UI.
+fn compact_jobs(jobs: &Value) -> Vec<Value> {
+    let arr = match jobs.get("jobs").and_then(|j| j.as_array()) {
+        Some(a) => a,
+        None => return Vec::new(),
+    };
+    arr.iter()
+        .map(|job| {
+            let steps: Vec<Value> = job
+                .get("steps")
+                .and_then(|s| s.as_array())
+                .map(|s| {
+                    s.iter()
+                        .map(|step| {
+                            json!({
+                                "name": step.get("name").cloned().unwrap_or(json!("")),
+                                "status": step.get("status").cloned().unwrap_or(json!("")),
+                                "conclusion": step.get("conclusion").cloned().unwrap_or(json!(null)),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({
+                "name": job.get("name").cloned().unwrap_or(json!("")),
+                "status": job.get("status").cloned().unwrap_or(json!("")),
+                "conclusion": job.get("conclusion").cloned().unwrap_or(json!(null)),
+                "htmlUrl": job.get("html_url").cloned().unwrap_or(json!("")),
+                "steps": steps,
+            })
+        })
+        .collect()
+}
+
+/// Start the guarded deploy workflow on a branch. `dry_run` is passed through
+/// to the workflow, where it defaults to true; only an explicit false asks for
+/// a real deploy.
+#[tauri::command]
+pub fn gh_dispatch_deploy(
+    owner: String,
+    repo: String,
+    git_ref: String,
+    dry_run: bool,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let owner = owner.trim().to_string();
+    let repo = repo.trim().to_string();
+    let git_ref = git_ref.trim().to_string();
+    if owner.is_empty() || repo.is_empty() {
+        return Err("Choose the repository to deploy before starting a deploy.".to_string());
+    }
+    if git_ref.is_empty() {
+        return Err("Choose the branch to deploy before starting a deploy.".to_string());
+    }
+    let url = format!(
+        "{}/repos/{}/{}/actions/workflows/{}/dispatches",
+        GH_API_BASE, owner, repo, DEPLOY_WORKFLOW_FILE
+    );
+    let payload = json!({
+        "ref": git_ref,
+        "inputs": {
+            "target": "both",
+            "dry_run": if dry_run { "true" } else { "false" },
+            "note": "Started from the Osler admin app",
+        },
+    });
+    match authed_post(&url, &token, &payload) {
+        Ok(_) => Ok(json!({
+            "dispatched": true,
+            "workflow": DEPLOY_WORKFLOW_FILE,
+            "repo": format!("{}/{}", owner, repo),
+            "ref": git_ref,
+            "dryRun": dry_run,
+        })),
+        Err(e) => Err(dispatch_failure_message(
+            http_status_from_message(&e),
+            &owner,
+            &repo,
+        )),
+    }
+}
+
+/// Newest manual run of the deploy workflow, with its jobs and steps.
+#[tauri::command]
+pub fn gh_deploy_run_status(
+    owner: String,
+    repo: String,
+    git_ref: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let mut url = format!(
+        "{}/repos/{}/{}/actions/workflows/{}/runs?event=workflow_dispatch&per_page=20",
+        GH_API_BASE, owner, repo, DEPLOY_WORKFLOW_FILE
+    );
+    if let Some(reference) = git_ref.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        url.push_str(&format!("&branch={}", reference));
+    }
+    let runs: Value = response_to_json(authed_get(&url, &token)?)?;
+    let run = match pick_latest_run(&runs, git_ref.as_deref()) {
+        Some(run) => run,
+        None => return Ok(json!({ "found": false })),
+    };
+    let run_id = run.get("id").and_then(|i| i.as_u64()).unwrap_or(0);
+    let jobs_url = format!(
+        "{}/repos/{}/{}/actions/runs/{}/jobs",
+        GH_API_BASE, owner, repo, run_id
+    );
+    let jobs = match authed_get(&jobs_url, &token) {
+        Ok(resp) => response_to_json(resp).map(|j| compact_jobs(&j)).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    Ok(json!({ "found": true, "run": compact_run(&run), "jobs": jobs }))
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   Deploy setup — the environment the workflow reads, set from the app
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/// The GitHub environment the deploy jobs declare. Its secret and variables
+/// are the only credentials a deploy needs.
+const DEPLOY_ENVIRONMENT: &str = "production";
+
+/// Variables the deploy workflow reads, in the order the setup panel shows
+/// them. Repository scope: read by the guard on every branch. Environment
+/// scope: only readable by a job that declares the environment.
+const REPO_VARIABLES: [&str; 2] = ["SITE_URL", "ALLOW_PRODUCTION_DEPLOY"];
+const ENV_VARIABLES: [&str; 2] = ["CF_ACCOUNT_ID", "CF_PAGES_PROJECT"];
+const ENV_SECRETS: [&str; 1] = ["CLOUDFLARE_API_TOKEN"];
+
+/// Plain-language reason a variable or secret write failed.
+fn setting_failure_message(status: Option<u16>, owner: &str, repo: &str, name: &str) -> String {
+    match status {
+        Some(401) => "GitHub did not accept the sign-in for this change. Sign in to GitHub again in the GitHub view, then retry.".to_string(),
+        Some(403) => format!(
+            "The signed-in GitHub account is not allowed to change {} on {}/{}. Changing deploy settings needs admin on that repository.",
+            name, owner, repo
+        ),
+        Some(404) => format!(
+            "GitHub could not find {}/{}. Check the repository name, and make sure the production environment exists.",
+            owner, repo
+        ),
+        Some(422) => format!(
+            "GitHub refused the value for {}. Names may only use letters, numbers and underscores, and cannot start with GITHUB_ or a digit.",
+            name
+        ),
+        _ => format!(
+            "GitHub did not accept the change to {}. Check the connection and the sign-in, then retry.",
+            name
+        ),
+    }
+}
+
+/// PUT updates an existing variable and POST creates one; GitHub answers 404
+/// on the PUT when it does not exist yet.
+#[derive(Debug, PartialEq)]
+enum VariableWrite {
+    Created,
+    Updated,
+}
+
+fn write_variable(url: &str, token: &str, name: &str, value: &str) -> Result<VariableWrite, String> {
+    let payload = json!({ "name": name, "value": value });
+    match authed_put(url, token, &payload) {
+        Ok(_) => Ok(VariableWrite::Updated),
+        Err(e) => match http_status_from_message(&e) {
+            Some(404) => {
+                let collection = match url.rsplit_once('/') {
+                    Some((base, _)) => base.to_string(),
+                    None => url.to_string(),
+                };
+                authed_post(&collection, token, &payload).map(|_| VariableWrite::Created)
+            }
+            _ => Err(e),
+        },
+    }
+}
+
+/// Names out of a GitHub list response (`{"variables": [{"name": …}]}` or
+/// `{"secrets": …}`). Values are never returned by GitHub for either.
+fn names_from_payload(payload: &Value, key: &str) -> Vec<String> {
+    payload
+        .get(key)
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| item.get("name").and_then(|n| n.as_str()).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Which of the deploy settings are already set, plus a plain-words note for
+/// anything GitHub refused to list. Values are never fetched.
+#[tauri::command]
+pub fn gh_deploy_setup_state(
+    owner: String,
+    repo: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
+    let mut notes: Vec<String> = Vec::new();
+
+    let repo_url = format!(
+        "{}/repos/{}/{}/actions/variables?per_page=100",
+        GH_API_BASE, owner, repo
+    );
+    let repo_variables = match authed_get(&repo_url, &token).and_then(response_to_json) {
+        Ok(v) => names_from_payload(&v, "variables"),
+        Err(e) => {
+            notes.push(setting_failure_message(http_status_from_message(&e), &owner, &repo, "repository variables"));
+            Vec::new()
+        }
+    };
+
+    let env_base = format!(
+        "{}/repos/{}/{}/environments/{}",
+        GH_API_BASE, owner, repo, DEPLOY_ENVIRONMENT
+    );
+    let environment_exists = match authed_get(&env_base, &token) {
+        Ok(_) => true,
+        Err(e) => {
+            if http_status_from_message(&e) == Some(404) {
+                notes.push(format!(
+                    "The {} environment does not exist on {}/{} yet. Create it in the repository settings, restricted to the main branch.",
+                    DEPLOY_ENVIRONMENT, owner, repo
+                ));
+            }
+            false
+        }
+    };
+
+    let env_variables = match authed_get(&format!("{}/variables?per_page=100", env_base), &token).and_then(response_to_json) {
+        Ok(v) => names_from_payload(&v, "variables"),
+        Err(_) => Vec::new(),
+    };
+    let env_secrets = match authed_get(&format!("{}/secrets?per_page=100", env_base), &token).and_then(response_to_json) {
+        Ok(v) => names_from_payload(&v, "secrets"),
+        Err(_) => Vec::new(),
+    };
+
+    Ok(json!({
+        "environment": DEPLOY_ENVIRONMENT,
+        "environmentExists": environment_exists,
+        "repoVariables": repo_variables,
+        "envVariables": env_variables,
+        "envSecrets": env_secrets,
+        "wanted": {
+            "repoVariables": REPO_VARIABLES,
+            "envVariables": ENV_VARIABLES,
+            "envSecrets": ENV_SECRETS,
+        },
+        "notes": notes,
+    }))
+}
+
+/// Set a repository variable (SITE_URL, ALLOW_PRODUCTION_DEPLOY).
+#[tauri::command]
+pub fn gh_set_repo_variable(
+    owner: String,
+    repo: String,
+    name: String,
+    value: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo, name) = (
+        owner.trim().to_string(),
+        repo.trim().to_string(),
+        name.trim().to_string(),
+    );
+    if name.is_empty() {
+        return Err("Give the setting a name before saving.".to_string());
+    }
+    let url = format!(
+        "{}/repos/{}/{}/actions/variables/{}",
+        GH_API_BASE, owner, repo, name
+    );
+    match write_variable(&url, &token, &name, &value) {
+        Ok(how) => Ok(json!({
+            "saved": true,
+            "name": name,
+            "scope": "repository",
+            "created": how == VariableWrite::Created,
+        })),
+        Err(e) => Err(setting_failure_message(
+            http_status_from_message(&e),
+            &owner,
+            &repo,
+            &name,
+        )),
+    }
+}
+
+/// Set a variable on the production environment (CF_ACCOUNT_ID,
+/// CF_PAGES_PROJECT).
+#[tauri::command]
+pub fn gh_set_env_variable(
+    owner: String,
+    repo: String,
+    name: String,
+    value: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo, name) = (
+        owner.trim().to_string(),
+        repo.trim().to_string(),
+        name.trim().to_string(),
+    );
+    if name.is_empty() {
+        return Err("Give the setting a name before saving.".to_string());
+    }
+    let url = format!(
+        "{}/repos/{}/{}/environments/{}/variables/{}",
+        GH_API_BASE, owner, repo, DEPLOY_ENVIRONMENT, name
+    );
+    match write_variable(&url, &token, &name, &value) {
+        Ok(how) => Ok(json!({
+            "saved": true,
+            "name": name,
+            "scope": "environment",
+            "environment": DEPLOY_ENVIRONMENT,
+            "created": how == VariableWrite::Created,
+        })),
+        Err(e) => Err(setting_failure_message(
+            http_status_from_message(&e),
+            &owner,
+            &repo,
+            &name,
+        )),
+    }
+}
+
+/// Seal a value the way GitHub expects a secret: libsodium's
+/// `crypto_box_seal` against the environment's public key, base64-encoded.
+/// The sealed bytes are ephemeral public key, tag, ciphertext in that order,
+/// which is what `DryocBox::to_vec` produces.
+fn seal_for_github(public_key_b64: &str, message: &[u8]) -> Result<String, String> {
+    use base64::engine::general_purpose::STANDARD as B64;
+    use dryoc::dryocbox::{DryocBox, PublicKey};
+
+    let raw = B64
+        .decode(public_key_b64.trim())
+        .map_err(|_| "GitHub sent a public key that is not valid base64.".to_string())?;
+    let public_key = PublicKey::try_from(&raw[..])
+        .map_err(|_| "GitHub sent a public key of the wrong length.".to_string())?;
+    let sealed = DryocBox::seal_to_vecbox(message, &public_key)
+        .map_err(|_| "Could not encrypt the value for GitHub.".to_string())?;
+    Ok(B64.encode(sealed.to_vec()))
+}
+
+/// Write the Cloudflare token to the production environment as
+/// CLOUDFLARE_API_TOKEN. The value is sealed here, sent once, and dropped: it
+/// is never written to disk, never logged, and never returned to the caller.
+#[tauri::command]
+pub fn gh_set_env_secret(
+    owner: String,
+    repo: String,
+    secret: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
+    if secret.trim().is_empty() {
+        return Err("Paste the Cloudflare token before saving.".to_string());
+    }
+
+    let base = format!(
+        "{}/repos/{}/{}/environments/{}",
+        GH_API_BASE, owner, repo, DEPLOY_ENVIRONMENT
+    );
+    let key_payload: Value = match authed_get(&format!("{}/secrets/public-key", base), &token)
+        .and_then(response_to_json)
+    {
+        Ok(v) => v,
+        Err(e) => {
+            return Err(setting_failure_message(
+                http_status_from_message(&e),
+                &owner,
+                &repo,
+                "CLOUDFLARE_API_TOKEN",
+            ))
+        }
+    };
+    let key_id = key_payload
+        .get("key_id")
+        .and_then(|k| k.as_str())
+        .unwrap_or("")
+        .to_string();
+    let public_key = key_payload
+        .get("key")
+        .and_then(|k| k.as_str())
+        .unwrap_or("")
+        .to_string();
+    if key_id.is_empty() || public_key.is_empty() {
+        return Err(
+            "GitHub did not return a usable public key for the production environment.".to_string(),
+        );
+    }
+
+    // Seal, send, drop. `secret` is owned by this function and is never
+    // formatted into a log line, an error, or the returned value.
+    let sealed = seal_for_github(&public_key, secret.as_bytes())?;
+    let payload = json!({ "encrypted_value": sealed, "key_id": key_id });
+    let url = format!("{}/secrets/CLOUDFLARE_API_TOKEN", base);
+    match authed_put(&url, &token, &payload) {
+        Ok(_) => Ok(json!({
+            "saved": true,
+            "name": "CLOUDFLARE_API_TOKEN",
+            "environment": DEPLOY_ENVIRONMENT,
+            "stored": false,
+        })),
+        Err(e) => Err(setting_failure_message(
+            http_status_from_message(&e),
+            &owner,
+            &repo,
+            "CLOUDFLARE_API_TOKEN",
+        )),
+    }
+}
+
+/// The inputs one migration run is dispatched with.
+///
+/// Built here rather than at the call site so the same checks run for every
+/// caller: an unknown action, a database name that is not a plain name, or a
+/// restore without a bookmark is refused before anything is sent to GitHub.
+pub fn migration_inputs(action: &str, database: &str, bookmark: &str) -> Result<Value, String> {
+    let action = action.trim();
+    if !["plan", "apply", "bookmark", "restore"].contains(&action) {
+        return Err(format!(
+            "{} is not a migration action. Use plan, apply, bookmark or restore.",
+            action
+        ));
+    }
+    let database = database.trim();
+    let named = !database.is_empty()
+        && database.len() <= 63
+        && database
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !named {
+        return Err(format!(
+            "{} is not a database name. Use the name as it appears in wrangler.toml.",
+            database
+        ));
+    }
+    let bookmark = bookmark.trim();
+    if action == "restore" && !crate::d1::looks_like_bookmark(bookmark) {
+        return Err(
+            "A restore needs the Time Travel bookmark to restore to, so nothing was started."
+                .to_string(),
+        );
+    }
+    Ok(json!({
+        "action": action,
+        "database": database,
+        "bookmark": bookmark,
+    }))
+}
+
+/// The bookmark a migration run published on its commit, if it published one.
+///
+/// The workflow writes it as a commit status with a fixed context, because a
+/// job log is a zip the app cannot read. The newest matching status wins, and
+/// anything that is not shaped like a bookmark is ignored.
+pub fn parse_bookmark_status(statuses: &Value) -> Option<String> {
+    let list = statuses.as_array()?;
+    for status in list {
+        let context = status.get("context").and_then(|c| c.as_str()).unwrap_or("");
+        if context != "osler/d1-bookmark" {
+            continue;
+        }
+        let description = status
+            .get("description")
+            .and_then(|d| d.as_str())
+            .unwrap_or("")
+            .trim();
+        if crate::d1::looks_like_bookmark(description) {
+            return Some(description.to_string());
+        }
+    }
+    None
+}
+
+/// Ask GitHub to run one workflow file with these inputs. Every dispatch in the
+/// app goes through here, so a missing repository or branch is refused the same
+/// way everywhere and the failure message is the same shape.
+pub(crate) fn dispatch_workflow(
+    token: &str,
+    owner: &str,
+    repo: &str,
+    git_ref: &str,
+    workflow: &str,
+    inputs: Value,
+) -> Result<Value, String> {
+    let url = format!(
+        "{}/repos/{}/{}/actions/workflows/{}/dispatches",
+        GH_API_BASE, owner, repo, workflow
+    );
+    let payload = json!({ "ref": git_ref, "inputs": inputs });
+    match authed_post(&url, token, &payload) {
+        Ok(_) => Ok(json!({
+            "dispatched": true,
+            "workflow": workflow,
+            "repo": format!("{}/{}", owner, repo),
+            "ref": git_ref,
+        })),
+        Err(e) => Err(dispatch_failure_message(
+            http_status_from_message(&e),
+            owner,
+            repo,
+        )),
+    }
+}
+
+/// The newest run of one workflow on a branch, its jobs, and the bookmark a
+/// run published on its commit (if it published one).
+pub(crate) fn workflow_run_status(
+    token: &str,
+    owner: &str,
+    repo: &str,
+    workflow: &str,
+    git_ref: Option<&str>,
+) -> Result<Value, String> {
+    let mut url = format!(
+        "{}/repos/{}/{}/actions/workflows/{}/runs?event=workflow_dispatch&per_page=20",
+        GH_API_BASE, owner, repo, workflow
+    );
+    if let Some(reference) = git_ref.map(str::trim).filter(|r| !r.is_empty()) {
+        url.push_str(&format!("&branch={}", reference));
+    }
+    let runs: Value = response_to_json(authed_get(&url, token)?)?;
+    let run = match pick_latest_run(&runs, git_ref) {
+        Some(run) => run,
+        None => return Ok(json!({ "found": false })),
+    };
+    let run_id = run.get("id").and_then(|i| i.as_u64()).unwrap_or(0);
+    let jobs_url = format!(
+        "{}/repos/{}/{}/actions/runs/{}/jobs",
+        GH_API_BASE, owner, repo, run_id
+    );
+    let jobs = match authed_get(&jobs_url, token) {
+        Ok(resp) => response_to_json(resp).map(|j| compact_jobs(&j)).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    let head_sha = run
+        .get("head_sha")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .to_string();
+    let bookmark = if head_sha.is_empty() {
+        None
+    } else {
+        let url = format!(
+            "{}/repos/{}/{}/commits/{}/statuses?per_page=100",
+            GH_API_BASE, owner, repo, head_sha
+        );
+        authed_get(&url, token)
+            .ok()
+            .and_then(|resp| response_to_json(resp).ok())
+            .and_then(|v| parse_bookmark_status(&v))
+    };
+    Ok(json!({
+        "found": true,
+        "run": compact_run(&run),
+        "jobs": jobs,
+        "headSha": head_sha,
+        "bookmark": bookmark,
+    }))
+}
+
+/// The inputs one "update from main" run is dispatched with. The upstream is
+/// `owner/name`; an empty upstream means the project this app was built from.
+pub fn update_inputs(upstream: &str, branch: &str) -> Result<Value, String> {
+    let upstream = if upstream.trim().is_empty() {
+        crate::core_sync::DEFAULT_REPO
+    } else {
+        upstream.trim()
+    };
+    if !crate::instances::valid_repo(upstream) {
+        return Err(format!(
+            "{} is not a repository in owner/name form, so nothing was started.",
+            upstream
+        ));
+    }
+    let branch = if branch.trim().is_empty() {
+        crate::core_sync::DEFAULT_BRANCH
+    } else {
+        branch.trim()
+    };
+    let branch_ok = branch.len() <= 100
+        && !branch.contains("..")
+        && !branch.starts_with('/')
+        && !branch.ends_with('/')
+        && branch
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == '/');
+    if !branch_ok {
+        return Err(format!(
+            "{} is not a branch name, so nothing was started.",
+            branch
+        ));
+    }
+    Ok(json!({ "upstream": upstream, "branch": branch }))
+}
+
+/// Start an "update from main" run on GitHub: it merges the upstream into a
+/// pull request in this repository and stops there.
+#[tauri::command]
+pub fn gh_dispatch_update(
+    owner: String,
+    repo: String,
+    git_ref: String,
+    upstream: Option<String>,
+    branch: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
+    if owner.is_empty() || repo.is_empty() {
+        return Err("Choose the repository that holds this instance before starting a run.".to_string());
+    }
+    let git_ref = if git_ref.trim().is_empty() { "main".to_string() } else { git_ref.trim().to_string() };
+    let inputs = update_inputs(
+        upstream.as_deref().unwrap_or(""),
+        branch.as_deref().unwrap_or(""),
+    )?;
+    dispatch_workflow(&token, &owner, &repo, &git_ref, UPDATE_WORKFLOW_FILE, inputs)
+}
+
+/// The newest update run, its steps and its conclusion.
+#[tauri::command]
+pub fn gh_update_run_status(
+    owner: String,
+    repo: String,
+    git_ref: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
+    workflow_run_status(
+        &token,
+        &owner,
+        &repo,
+        UPDATE_WORKFLOW_FILE,
+        git_ref.as_deref(),
+    )
+}
+
+/// Start a migration run on GitHub instead of running wrangler here.
+#[tauri::command]
+pub fn gh_dispatch_migration(
+    owner: String,
+    repo: String,
+    git_ref: String,
+    action: String,
+    database: String,
+    bookmark: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let owner = owner.trim().to_string();
+    let repo = repo.trim().to_string();
+    let git_ref = git_ref.trim().to_string();
+    if owner.is_empty() || repo.is_empty() {
+        return Err("Choose the repository that holds this instance before starting a run.".to_string());
+    }
+    if git_ref.is_empty() {
+        return Err("Choose the branch to run on before starting a run.".to_string());
+    }
+    let inputs = migration_inputs(&action, &database, bookmark.as_deref().unwrap_or(""))?;
+    let action_sent = inputs.get("action").cloned().unwrap_or(json!(""));
+    let database_sent = inputs.get("database").cloned().unwrap_or(json!(""));
+    let mut result = dispatch_workflow(
+        &token,
+        &owner,
+        &repo,
+        &git_ref,
+        MIGRATE_WORKFLOW_FILE,
+        inputs,
+    )?;
+    if let Some(object) = result.as_object_mut() {
+        object.insert("action".to_string(), action_sent);
+        object.insert("database".to_string(), database_sent);
+    }
+    Ok(result)
+}
+
+/// The newest migration run, its steps, and the bookmark it published.
+#[tauri::command]
+pub fn gh_migration_run_status(
+    owner: String,
+    repo: String,
+    git_ref: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
+    workflow_run_status(
+        &token,
+        &owner,
+        &repo,
+        MIGRATE_WORKFLOW_FILE,
+        git_ref.as_deref(),
+    )
+}
+
+#[cfg(test)]
+mod migration_dispatch_tests {
+    use super::{migration_inputs, parse_bookmark_status, update_inputs};
+    use serde_json::json;
+
+    const BOOKMARK: &str = "0000000a-00000000-0000-0000-000000000000";
+
+    #[test]
+    fn an_action_a_database_and_a_bookmark_are_the_whole_dispatch() {
+        let inputs = migration_inputs("apply", "osler-cloud", "").unwrap();
+        assert_eq!(inputs["action"], json!("apply"));
+        assert_eq!(inputs["database"], json!("osler-cloud"));
+        assert_eq!(inputs["bookmark"], json!(""));
+    }
+
+    #[test]
+    fn a_dispatch_that_cannot_say_what_it_wants_is_refused() {
+        assert!(migration_inputs("drop", "osler-cloud", "").is_err());
+        assert!(migration_inputs("apply", "", "").is_err());
+        assert!(migration_inputs("apply", "../osler-cloud", "").is_err());
+        assert!(migration_inputs("apply", "osler-cloud --remote", "").is_err());
+        // A restore with no point to restore to must not reach GitHub at all.
+        assert!(migration_inputs("restore", "osler-cloud", "").is_err());
+        assert!(migration_inputs("restore", "osler-cloud", "not-a-bookmark").is_err());
+        assert!(migration_inputs("restore", "osler-cloud", BOOKMARK).is_ok());
+    }
+
+    #[test]
+    fn an_update_names_an_upstream_and_a_branch_or_refuses_to_start() {
+        let defaults = update_inputs("", "").unwrap();
+        assert_eq!(defaults["upstream"], json!("eyad-elghareeb/osler"));
+        assert_eq!(defaults["branch"], json!("main"));
+        assert_eq!(update_inputs("eyad/osler-site", "dev").unwrap()["branch"], json!("dev"));
+        assert!(update_inputs("osler-site", "main").is_err());
+        assert!(update_inputs("eyad/osler-site", "../main").is_err());
+        assert!(update_inputs("eyad/osler-site", "main --force").is_err());
+    }
+
+    #[test]
+    fn the_bookmark_comes_only_from_the_context_the_workflow_writes() {
+        let statuses = json!([
+            {"context": "ci/build", "description": "passed", "state": "success"},
+            {"context": "osler/d1-bookmark", "description": BOOKMARK, "state": "success"}
+        ]);
+        assert_eq!(parse_bookmark_status(&statuses).as_deref(), Some(BOOKMARK));
+    }
+
+    #[test]
+    fn nothing_else_is_mistaken_for_a_bookmark() {
+        assert_eq!(parse_bookmark_status(&json!([])), None);
+        assert_eq!(
+            parse_bookmark_status(&json!([{"context": "ci/build", "description": BOOKMARK}])),
+            None
+        );
+        assert_eq!(
+            parse_bookmark_status(&json!([
+                {"context": "osler/d1-bookmark", "description": "restore finished"}
+            ])),
+            None
+        );
+        assert_eq!(
+            parse_bookmark_status(&json!([
+                {"context": "osler/d1-bookmark", "description": "0000-0000"}
+            ])),
+            None
+        );
+    }
+}
+
+#[cfg(test)]
+mod deploy_setup_tests {
+    use super::{
+        names_from_payload, setting_failure_message, DEPLOY_ENVIRONMENT, ENV_SECRETS, ENV_VARIABLES,
+        REPO_VARIABLES,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn the_environment_the_workflow_declares_is_the_one_we_write_to() {
+        assert_eq!(DEPLOY_ENVIRONMENT, "production");
+        assert!(ENV_SECRETS.contains(&"CLOUDFLARE_API_TOKEN"));
+        assert!(ENV_VARIABLES.contains(&"CF_PAGES_PROJECT"));
+        assert!(REPO_VARIABLES.contains(&"ALLOW_PRODUCTION_DEPLOY"));
+    }
+
+    #[test]
+    fn a_refused_write_names_the_permission_not_the_status() {
+        let msg = setting_failure_message(Some(403), "eyad-elghareeb", "osler", "SITE_URL");
+        assert!(msg.contains("SITE_URL"));
+        assert!(msg.contains("admin"));
+        assert!(!msg.contains("403"));
+    }
+
+    #[test]
+    fn a_missing_repository_or_environment_says_which() {
+        let msg = setting_failure_message(Some(404), "o", "r", "CF_PAGES_PROJECT");
+        assert!(msg.contains("o/r"));
+        assert!(msg.contains("production environment"));
+    }
+
+    #[test]
+    fn a_bad_name_explains_the_rule() {
+        let msg = setting_failure_message(Some(422), "o", "r", "CF-PAGES");
+        assert!(msg.contains("letters, numbers and underscores"));
+    }
+
+    #[test]
+    fn a_sealed_value_round_trips_to_the_same_bytes() {
+        use super::seal_for_github;
+        use base64::engine::general_purpose::STANDARD as B64;
+        use base64::Engine;
+        use dryoc::dryocbox::{DryocBox, KeyPair};
+
+        let keypair = KeyPair::gen();
+        let public_b64 = B64.encode(keypair.public_key.to_vec());
+        let sealed_b64 = seal_for_github(&public_b64, b"cloudflare-token-value").expect("seals");
+        assert_ne!(sealed_b64, "cloudflare-token-value");
+        let sealed_bytes = B64.decode(sealed_b64).expect("base64");
+        let opened = DryocBox::from_sealed_bytes(&sealed_bytes)
+            .expect("sealed box")
+            .unseal_to_vec(&keypair)
+            .expect("opens with the matching key");
+        assert_eq!(opened, b"cloudflare-token-value");
+    }
+
+    #[test]
+    fn a_public_key_that_is_not_usable_is_refused_before_sending() {
+        use super::seal_for_github;
+        use base64::engine::general_purpose::STANDARD as B64;
+        use base64::Engine;
+
+        assert!(seal_for_github("not base64 !!", b"x").is_err());
+        assert!(seal_for_github(&B64.encode([0u8; 8]), b"x").is_err());
+    }
+
+    #[test]
+    fn names_are_read_without_values() {
+        let payload = json!({ "variables": [
+            { "name": "SITE_URL", "value": "https://example.test" },
+            { "name": "ALLOW_PRODUCTION_DEPLOY", "value": "true" }
+        ]});
+        assert_eq!(
+            names_from_payload(&payload, "variables"),
+            vec!["SITE_URL".to_string(), "ALLOW_PRODUCTION_DEPLOY".to_string()]
+        );
+        assert!(names_from_payload(&json!({}), "variables").is_empty());
+        assert!(names_from_payload(&json!({ "secrets": [] }), "secrets").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod deploy_dispatch_tests {
+    use super::{
+        compact_jobs, compact_run, dispatch_failure_message, http_status_from_message,
+        pick_latest_run,
+    };
+    use serde_json::json;
+
+    #[test]
+    fn reads_the_http_status_out_of_a_ureq_error() {
+        assert_eq!(
+            http_status_from_message(
+                "GitHub POST failed: https://api.github.com/x: status code 404"
+            ),
+            Some(404)
+        );
+        assert_eq!(http_status_from_message("connection reset"), None);
+    }
+
+    #[test]
+    fn a_missing_workflow_tells_the_person_what_to_do() {
+        let msg = dispatch_failure_message(Some(404), "eyad-elghareeb", "osler");
+        assert!(msg.contains("eyad-elghareeb/osler"));
+        assert!(msg.contains("default branch"));
+    }
+
+    #[test]
+    fn an_unreadable_status_does_not_leak_a_bare_number() {
+        let msg = dispatch_failure_message(None, "o", "r");
+        assert!(!msg.contains("status code"));
+        assert!(msg.contains("try again"));
+    }
+
+    #[test]
+    fn picks_the_newest_run_on_the_requested_branch_only() {
+        let runs = json!({ "workflow_runs": [
+            { "id": 3, "head_branch": "main", "status": "completed", "conclusion": "success" },
+            { "id": 2, "head_branch": "dev", "status": "in_progress", "conclusion": null },
+            { "id": 1, "head_branch": "dev", "status": "completed", "conclusion": "failure" }
+        ]});
+        let picked = pick_latest_run(&runs, Some("dev")).expect("a dev run exists");
+        assert_eq!(picked["id"], json!(2));
+        let any = pick_latest_run(&runs, None).expect("runs exist");
+        assert_eq!(any["id"], json!(3));
+    }
+
+    #[test]
+    fn no_run_yet_is_not_an_error() {
+        assert!(pick_latest_run(&json!({ "workflow_runs": [] }), Some("dev")).is_none());
+        assert!(pick_latest_run(&json!({}), None).is_none());
+    }
+
+    #[test]
+    fn a_run_keeps_the_link_and_the_conclusion() {
+        let run = compact_run(&json!({
+            "id": 9, "status": "completed", "conclusion": "failure",
+            "html_url": "https://github.com/o/r/actions/runs/9", "head_branch": "dev",
+            "event": "workflow_dispatch", "created_at": "2026-12-10T10:00:00Z",
+            "updated_at": "2026-12-10T10:05:00Z", "display_title": "Deploy", "run_number": 4
+        }));
+        assert_eq!(run["conclusion"], json!("failure"));
+        assert_eq!(run["htmlUrl"], json!("https://github.com/o/r/actions/runs/9"));
+        assert_eq!(run["branch"], json!("dev"));
+    }
+
+    #[test]
+    fn jobs_carry_their_steps_in_order() {
+        let jobs = compact_jobs(&json!({ "jobs": [
+            { "name": "guard", "status": "completed", "conclusion": "success",
+              "steps": [
+                { "name": "Set up job", "status": "completed", "conclusion": "success" },
+                { "name": "Run guard tests", "status": "completed", "conclusion": "success" }
+              ] }
+        ]}));
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["name"], json!("guard"));
+        assert_eq!(jobs[0]["steps"][1]["name"], json!("Run guard tests"));
+    }
+
+    #[test]
+    fn jobs_survive_a_payload_without_steps() {
+        let jobs = compact_jobs(&json!({ "jobs": [{ "name": "build", "status": "queued" }] }));
+        assert_eq!(jobs[0]["steps"], json!([]));
+        assert_eq!(jobs[0]["status"], json!("queued"));
+    }
+}
+
 #[cfg(test)]
 mod oauth_pkce_tests {
     use super::{pkce_challenge, secure_random_token};
@@ -1127,5 +2164,26 @@ mod oauth_pkce_tests {
         assert_eq!(first.len(), 43);
         assert!(first.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'));
         assert_ne!(first, second);
+    }
+}
+
+/// The signed-in account and the scopes its token carries: one request that
+/// proves the token still works. `0` means the request never left, which is
+/// "could not ask", not "your token is broken".
+pub fn get_user_with_scopes(token: &str) -> (u16, String, String) {
+    let req = ureq::get("https://api.github.com/user")
+        .set("User-Agent", "osler-instance-manager")
+        .set("Accept", "application/vnd.github+json")
+        .set("Authorization", &format!("Bearer {}", token));
+    match req.call() {
+        Ok(resp) => {
+            let scopes = resp.header("x-oauth-scopes").unwrap_or("").to_string();
+            (resp.status(), resp.into_string().unwrap_or_default(), scopes)
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let scopes = resp.header("x-oauth-scopes").unwrap_or("").to_string();
+            (code, resp.into_string().unwrap_or_default(), scopes)
+        }
+        Err(_) => (0, String::new(), String::new()),
     }
 }

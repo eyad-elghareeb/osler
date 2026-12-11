@@ -9,8 +9,14 @@
   const { invoke, toast, helpers } = window.OslerAdmin;
   const { el, svgIcon, t } = helpers;
 
+  // Tools the app can put on the machine on its own. The Cloudflare login is
+  // deliberately not in here: it needs him to approve in a browser, so it stays
+  // a button he presses.
+  const AUTO_INSTALLABLE = ["node", "git", "wrangler"];
+
   window.OslerAdminViews = window.OslerAdminViews || {};
   window.OslerAdminViews.prereq = async function (view) {
+    let autoRan = false;
     const wrap = el("div", { class: "view osler-fade-in" });
 
     wrap.appendChild(
@@ -54,6 +60,7 @@
       try {
         const rep = await invoke("check_prerequisites");
         renderReport(rep);
+        await autoInstallMissing(rep);
       } catch (e) {
         reportCard.innerHTML = "";
         reportCard.appendChild(
@@ -61,6 +68,47 @@
             el("div", { class: "empty-state-title", style: { color: "var(--danger)" } }, t("toast.error", { msg: String(e) }))
           )
         );
+      }
+    }
+
+    // Install what is missing without making him press a button per row, then
+    // re-check once so the page shows the new state instead of a stale list.
+    // Runs once per app session: a failed install must not turn into a loop.
+    async function autoInstallMissing(rep) {
+      if (autoRan) return;
+      const missing = (rep.items || []).filter(
+        (i) => !i.satisfied && i.fixable && AUTO_INSTALLABLE.includes(i.name)
+      );
+      if (!missing.length) return;
+      autoRan = true;
+
+      const panel = el("div", { class: "card", style: { padding: "1rem 1.25rem", marginBottom: "1rem" } });
+      panel.appendChild(el("div", { style: { fontWeight: "600", fontSize: "0.9375rem", marginBottom: "0.5rem" } },
+        t("prereq.autoTitle")));
+      const lines = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.25rem" } });
+      panel.appendChild(lines);
+      reportCard.appendChild(panel);
+
+      let failed = 0;
+      for (const item of missing) {
+        const line = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } },
+          t("prereq.autoInstalling", { name: item.label }));
+        lines.appendChild(line);
+        try {
+          const res = await invoke("install_prerequisite", { name: item.name });
+          line.textContent = t("prereq.autoDone", { name: item.label }) + (res && res.message ? " — " + res.message : "");
+          line.style.color = "var(--success)";
+        } catch (err) {
+          failed += 1;
+          line.textContent = t("prereq.autoFailed", { name: item.label, msg: String(err) });
+          line.style.color = "var(--danger)";
+        }
+      }
+      if (!failed) {
+        toast(t("prereq.autoFinished"), "success");
+        setTimeout(loadReport, 1500);
+      } else {
+        toast(t("prereq.autoSomeFailed"), "error", 6000);
       }
     }
 
@@ -149,7 +197,7 @@
             el(
               "div",
               { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.15rem" } },
-              item.details
+              helpers.prereqDetail(item)
             )
           )
         );

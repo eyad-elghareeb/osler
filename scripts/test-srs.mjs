@@ -12,14 +12,12 @@
  *
  * Math.random is stubbed so the fuzz is deterministic.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.srs.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/srs/index.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const { schedule, normalizeState, newState, previewIntervals, DEFAULT_SCHEDULER_CONFIG: config } =

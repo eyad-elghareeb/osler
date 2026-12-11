@@ -1,0 +1,107 @@
+name: Update from main
+
+# Brings the upstream project's changes into this instance as a pull request,
+# inside the repository, so the merge has a run number, a log and an author and
+# the computer is not involved.
+#
+# The upstream is read anonymously, so a public upstream needs no setup at all.
+# Only a private upstream needs UPSTREAM_TOKEN.
+#
+# Manual only, and it never merges by itself: it opens a pull request. CI on
+# that pull request is what says whether the instance still builds.
+#
+# The rule (which upstream, which branch, from where) lives in
+# scripts/update-guard.mjs so it can be tested without dispatching anything.
+on:
+  workflow_dispatch:
+    inputs:
+      upstream:
+        description: "Repository to take updates from (owner/name)"
+        required: true
+        default: eyad-elghareeb/osler
+      branch:
+        description: "Branch to update, and the branch the pull request targets"
+        required: true
+        default: main
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-${{ github.repository }}-${{ inputs.branch }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: "Merge upstream into a pull request"
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM: ${{ inputs.upstream }}
+      BRANCH: ${{ inputs.branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Test the rule itself
+        run: node --test scripts/update-guard.test.mjs
+
+      - name: Decide whether this run may merge anything
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/update-guard.mjs >> "$GITHUB_OUTPUT"
+
+      # A public upstream needs nothing here. UPSTREAM_TOKEN is only for a
+      # private upstream, which the run's own token cannot read, so it is
+      # optional and the remote is built with it only when it is set.
+      - name: Work out how to read the upstream
+        id: upstream
+        if: steps.decide.outputs.run == 'true'
+        env:
+          MODE: remote
+          UPSTREAM_TOKEN: ${{ secrets.UPSTREAM_TOKEN }}
+        run: node scripts/update-guard.mjs >> "$GITHUB_OUTPUT"
+
+      - name: Merge upstream into a pull request branch
+        if: steps.decide.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_URL: ${{ steps.upstream.outputs.url }}
+        run: |
+          set -euo pipefail
+          git config user.name "osler-update"
+          git config user.email "osler-update@users.noreply.github.com"
+          git remote add upstream "${UPSTREAM_URL}"
+          if ! git fetch upstream "${BRANCH}" 2>&1 | tee /tmp/fetch.log; then
+            echo "::error::Could not read ${UPSTREAM} ${BRANCH}. A public upstream needs no setup, so if this repository is private, add UPSTREAM_TOKEN with read access to it in this repository's secrets and run again. Nothing was merged."
+            exit 1
+          fi
+          if git merge-base --is-ancestor "upstream/${BRANCH}" "origin/${BRANCH}"; then
+            {
+              echo "### Nothing to update"
+              echo ""
+              echo "\`${BRANCH}\` already contains \`${UPSTREAM}\` \`${BRANCH}\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          head="update/from-${BRANCH}-${GITHUB_RUN_NUMBER}"
+          git checkout -B "${head}" "origin/${BRANCH}"
+          if ! git merge --no-edit "upstream/${BRANCH}"; then
+            echo "::error::The merge has conflicts. Nothing was pushed: resolve them on a branch by hand."
+            exit 1
+          fi
+          git push origin "${head}"
+          gh pr create \
+            --base "${BRANCH}" \
+            --head "${head}" \
+            --title "Update from ${UPSTREAM} ${BRANCH}" \
+            --body "Merged \`${UPSTREAM}\` \`${BRANCH}\` into this instance. CI on this pull request is what says whether it still builds; merging it is a separate decision."
+          echo "Opened a pull request from ${head}."

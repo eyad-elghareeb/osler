@@ -11,17 +11,15 @@
  * Runs the real module against a fake IndexedDB, so a broken cache or IDB write
  * path shows up here rather than in a device-only bug.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 import { installFakeIdbCache } from "./lib/fake-idb-cache.mjs";
 
 const fake = installFakeIdbCache();
 
 const OUT = "out/.video-watch.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/video-watch.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 // A controllable clock: every counter is a `Date.now()` stamp and an entry is

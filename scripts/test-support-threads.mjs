@@ -10,14 +10,12 @@
  * thread status follows the NEWEST message rather than the most advanced one,
  * so a fresh follow-up cannot show as "Resolved" while it waits for a reply.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.support-threads.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/support.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const { groupTicketsIntoThreads, ticketThreadId } = createRequire(import.meta.url)(`../${OUT}`);

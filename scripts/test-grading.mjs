@@ -17,14 +17,12 @@
  *    being guessed into a number;
  *  - fenced and chatty replies still parse, and unparseable text throws.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.grading.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/grading.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const { parseJsonResponse, normalizeEvaluation, WRITTEN_PASSING_PERCENT } = createRequire(import.meta.url)(`../${OUT}`);

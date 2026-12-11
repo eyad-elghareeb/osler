@@ -14,14 +14,12 @@
  * That is the refresh-token-only row below — it must be true, and it is false
  * under the old rule.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.boot-restore.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/cloud/boot-restore.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const { bootCanRevive } = createRequire(import.meta.url)(`./../${OUT}`);

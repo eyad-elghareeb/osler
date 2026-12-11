@@ -18,14 +18,12 @@
  * assertions also pin the fallback to English before the load, which is what a
  * cold Arabic session reads for one tick.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.i18n-translate.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/i18n/index.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const I = createRequire(import.meta.url)(`../${OUT}`);

@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+/**
+ * Authored-markdown link guard: `npm run test:markdown-sanitize`.
+ *
+ * `src/lib/osler/markdown-sanitize.ts` neutralises dangerous link schemes on
+ * the Milkdown path, which parses raw markdown directly (the rehype article
+ * pipeline has its own protocol allowlist). It had no test, and it fails in the
+ * one direction nobody sees: an obfuscated `javascript:` target that survives
+ * becomes a live link in an article the student reads, with no error anywhere.
+ *
+ * The contract these assertions pin:
+ *   1. no dangerous scheme survives, in any spelling an author or a paste can
+ *      produce (case, entities, escaped punctuation, control characters,
+ *      angle brackets, leading whitespace, reference definitions, autolinks,
+ *      raw anchors);
+ *   2. the link itself stays, pointing at `#`, so the surrounding text reads
+ *      the same;
+ *   3. ordinary targets come back byte-identical, and an image keeps its
+ *      `data:image/...` URI while a link wrapping that image does not inherit
+ *      the exemption.
+ */
+import { createRequire } from "node:module";
+import { runNpx } from "./lib/npx.mjs";
+
+runNpx(
+  ["esbuild", "src/lib/osler/markdown-sanitize.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", "--outfile=out/.markdown-sanitize.cjs", "--log-level=error"],
+);
+
+const requireBundle = createRequire(import.meta.url);
+const { sanitizeMarkdownLinks } = requireBundle("../out/.markdown-sanitize.cjs");
+
+const failures = [];
+const eq = (actual, expected, label) => {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) failures.push(`${label}: expected ${b}, got ${a}`);
+};
+
+const SCHEME = /(?:javascript|vbscript|file|data):/i;
+
+/** The target is neutralised: no scheme left anywhere and the link points at `#`. */
+const neutralised = (input, label) => {
+  const out = sanitizeMarkdownLinks(input);
+  if (SCHEME.test(out)) failures.push(`${label}: scheme survived -> ${JSON.stringify(out)}`);
+  if (!out.includes("#")) failures.push(`${label}: no "#" target -> ${JSON.stringify(out)}`);
+  return out;
+};
+
+// --- 1. dangerous schemes, however they are spelled -------------------------
+for (const scheme of ["javascript", "JaVaScRiPt", "vbscript", "file"]) {
+  neutralised(`[a](${scheme}:alert(1))`, `inline ${scheme}`);
+  neutralised(`[a](<${scheme}:alert(1)>)`, `inline angle ${scheme}`);
+  neutralised(`[a]( ${scheme}:alert(1) )`, `inline padded ${scheme}`);
+  neutralised(`[a](${scheme}:alert(1) "title")`, `inline with title ${scheme}`);
+  neutralised(`[a]: ${scheme}:alert(1)`, `reference ${scheme}`);
+  neutralised(`[a]: <${scheme}:alert(1)>`, `reference angle ${scheme}`);
+  neutralised(`<${scheme}:alert(1)>`, `autolink ${scheme}`);
+  neutralised(`<a href="${scheme}:alert(1)">x</a>`, `anchor quoted ${scheme}`);
+  neutralised(`<a href=${scheme}:alert(1)>x</a>`, `anchor bare ${scheme}`);
+  neutralised(`line one\n[a](${scheme}:alert(1))`, `after a newline ${scheme}`);
+}
+
+// Entity and escape obfuscation: every decoding step in `normaliseTarget` is
+// load-bearing, so each one gets its own case.
+/** No dangerous scheme survives, without requiring the target to be rewritten. */
+const noScheme = (input, label) => {
+  const out = sanitizeMarkdownLinks(input);
+  if (SCHEME.test(out)) failures.push(`${label}: scheme survived -> ${JSON.stringify(out)}`);
+  return out;
+};
+
+const OBFUSCATED = [
+  ["jav&#x61;script:alert(1)", "hex entity"],
+  ["jav&#97;script:alert(1)", "decimal entity"],
+  ["javascript&colon;alert(1)", "&colon;"],
+  ["java&Tab;script:alert(1)", "&Tab;"],
+  ["java&NewLine;script:alert(1)", "&NewLine;"],
+  ["javascript\\:alert(1)", "escaped colon"],
+  ["java\u0009script:alert(1)", "raw tab", true],
+  ["java\u0000script:alert(1)", "raw NUL"],
+  ["\u0001javascript:alert(1)", "leading control character"],
+];
+for (const [target, label, literalWhitespace] of OBFUSCATED) {
+  neutralised(`[a](${target})`, `obfuscated link (${label})`);
+  // A raw tab is where CommonMark itself ends a destination, so a reference
+  // definition or an autolink holding one is not a link at all and is left
+  // alone. The guard still has to keep the scheme out of the output.
+  if (literalWhitespace) {
+    noScheme(`[a]: ${target}`, `obfuscated reference (${label})`);
+    noScheme(`<${target}>`, `obfuscated autolink (${label})`);
+  } else {
+    neutralised(`[a]: ${target}`, `obfuscated reference (${label})`);
+    neutralised(`<${target}>`, `obfuscated autolink (${label})`);
+  }
+}
+
+// --- 2. the label and the text around it survive ---------------------------
+const kept = neutralised("[my note](javascript:alert(1))", "label kept");
+eq(kept.startsWith("[my note](#"), true, "the label is kept and only the target changes");
+neutralised("![figure 1](javascript:alert(1))", "image label kept");
+
+// --- 3. images: the data:image exemption, and who may not use it -----------
+eq(sanitizeMarkdownLinks("![i](data:image/png;base64,AAA)"), "![i](data:image/png;base64,AAA)", "an inline image keeps its data:image URI");
+eq(sanitizeMarkdownLinks("![i](data:image/svg+xml;base64,AAA)"), "![i](data:image/svg+xml;base64,AAA)", "an SVG data URI is allowed in an image position");
+neutralised("![i](data:text/html;base64,AAA)", "a data:text URI in an image position");
+neutralised("[a](data:text/html;base64,AAA)", "a data:text URI in a link");
+neutralised("[a](data:image/png;base64,AAA)", "a data:image URI in a LINK position is still a link, not an image");
+
+// A link wrapping an image must not inherit the image's exemption.
+const wrapped = neutralised("[![i](https://x.example/y.png)](javascript:alert(1))", "link wrapping an external image");
+eq(wrapped.includes("https://x.example/y.png"), true, "the wrapped image keeps its own source");
+const wrappedData = sanitizeMarkdownLinks("[![i](data:image/png;base64,AAA)](javascript:alert(1))");
+if (/javascript:/i.test(wrappedData)) failures.push(`link wrapping a data:image: scheme survived -> ${JSON.stringify(wrappedData)}`);
+eq(wrappedData.includes("data:image/png;base64,AAA"), true, "the wrapped data:image image survives");
+
+// --- 4. ordinary targets are untouched -------------------------------------
+const SAFE = [
+  "[a](https://example.test/x?y=1&z=2)",
+  "[a](http://example.test)",
+  "[a](../relative/path.md)",
+  "[a](./same.md#heading)",
+  "[a](#anchor)",
+  "[a](mailto:someone@example.test)",
+  "[a](//protocol-relative.example/x)",
+  "[a](https://example.test/x \"a title\")",
+  "[a]: https://example.test/x",
+  "<https://example.test/x>",
+  "<a href=\"https://example.test/x\">x</a>",
+  "no links at all, just prose with a colon: and (parens)",
+  "",
+  "![i](https://example.test/y.png)",
+  "| a | b |\n| - | - |\n| 1 | 2 |",
+];
+for (const input of SAFE) {
+  eq(sanitizeMarkdownLinks(input), input, `safe input untouched: ${JSON.stringify(input)}`);
+}
+
+if (failures.length) {
+  console.error(`test:markdown-sanitize - ${failures.length} failure(s)`);
+  for (const failure of failures) console.error(`  - ${failure}`);
+  process.exit(1);
+}
+console.log("test:markdown-sanitize - ok");

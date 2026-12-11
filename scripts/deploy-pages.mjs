@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { NPX, NPX_SHELL } from "./lib/npx.mjs";
 
 const projectName = process.env.CF_PAGES_PROJECT?.trim();
 if (!projectName || !/^[a-z0-9][a-z0-9-]{0,62}$/i.test(projectName)) {
@@ -8,9 +9,9 @@ if (!projectName || !/^[a-z0-9][a-z0-9-]{0,62}$/i.test(projectName)) {
 }
 
 const result = spawnSync(
-  "npx",
+  NPX,
   ["wrangler", "pages", "deploy", "out", "--project-name", projectName],
-  { stdio: "inherit", shell: process.platform === "win32" },
+  { stdio: "inherit", shell: NPX_SHELL },
 );
 
 if (result.error) {

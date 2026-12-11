@@ -10,14 +10,12 @@
  * validation: defaults for missing/garbage content, clamping to the stepper
  * bounds, and a save/load round trip through a fake localStorage.
  */
-import { execFileSync } from "node:child_process";
+import { runNpx } from "./lib/npx.mjs";
 import { createRequire } from "node:module";
 
 const OUT = "out/.reader-display.cjs";
-execFileSync(
-  "npx",
+runNpx(
   ["esbuild", "src/lib/osler/reader-display.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"],
-  { stdio: "inherit" },
 );
 
 const S = createRequire(import.meta.url)(`../${OUT}`);

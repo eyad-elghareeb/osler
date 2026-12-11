@@ -48,6 +48,15 @@
   const ENGINES = (window.OslerConstants && window.OslerConstants.ENGINES) || FALLBACK_ENGINES;
   const THEME_PRESETS = (window.OslerConstants && window.OslerConstants.THEME_PRESETS) || FALLBACK_THEMES;
 
+  // A step's chip label, translated. The constant above is only a fallback for
+  // a step whose string has not been added yet: an untranslated chip in an
+  // Arabic window is how this leaked the first time.
+  function stepTitle(step) {
+    const key = "wizard.step." + step.id + ".title";
+    const value = t(key);
+    return value === key ? step.label : value;
+  }
+
   const STEPS = [
     { id: "site",     label: "Site identity" },
     { id: "repo",     label: "GitHub repo"   },
@@ -147,7 +156,10 @@
         onClick: () => { step = i; render(); },
       },
         el("span", { style: { fontWeight: "600" } }, String(i + 1)),
-        el("span", {}, s.label)
+        // The dictionary wins, in the window's own language. t() returns the
+        // key itself when a string is missing, so the fallback has to compare
+        // against the key rather than test for an empty string.
+        el("span", {}, stepTitle(s))
       );
       stepBar.appendChild(chip);
     });

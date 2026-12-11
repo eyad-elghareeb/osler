@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The macOS job is manual-only (see admin-macos), so the workflow needs a way
+  # to be started by hand.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -77,3 +80,172 @@ jobs:
       # test:properties, then vitest under the workers pool.
       - name: Tests
         run: npm test
+
+  # The desktop admin app (tauri-admin/) had no CI: its 45 Rust unit tests only
+  # ran when someone remembered to run them locally, so a broken command could
+  # merge silently. Tauri links WebKitGTK even for `cargo test`, because the
+  # binary target compiles main.rs and its generate_context! macro.
+  admin:
+    name: "Admin app: tests, build, i18n parity"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-admin -> target
+
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libxdo-dev libssl-dev libgtk-3-dev patchelf
+
+      - name: Tests
+        run: cargo test --manifest-path tauri-admin/Cargo.toml --all-targets
+
+      # --locked fails fast if Cargo.lock no longer matches Cargo.toml, which is
+      # exactly the drift a release build would otherwise discover.
+      - name: Build
+        run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
+
+      # The command-line binary is the one that can print to a shell. Prove it
+      # answers, refuses a bad command line with a non-zero exit, and says why.
+      - name: Command line binary answers a shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path tauri-admin/Cargo.toml --bin osler
+          BIN=tauri-admin/target/debug/osler
+          OUT="$("$BIN" --help)"
+          echo "$OUT" | head -4
+          echo "$OUT" | grep -q "Commands:"
+          set +e
+          "$BIN" deploy >/tmp/osler-out.txt 2>/tmp/osler-err.txt
+          CODE=$?
+          set -e
+          echo "exit=$CODE"
+          cat /tmp/osler-err.txt
+          test "$CODE" -eq 2
+          grep -q -- "--instance" /tmp/osler-err.txt
+
+      # The app ships an English + Arabic dictionary; the two tables must stay
+      # key-for-key identical or one language silently loses a label.
+      - name: i18n parity
+        run: node tauri-admin/scripts/check-i18n-parity.mjs
+
+      # The Deploy view must lead with the path that needs no credential on this
+      # computer, with the local commands behind one closed disclosure. Moving
+      # one appendChild undoes that, so the order is checked.
+      - name: Deploy view order
+        run: node --test tauri-admin/scripts/check-deploy-order.test.mjs
+
+      # The Instances badge has to be asked for when the window opens, and the
+      # list has to redraw when the answer lands. Both are one deleted line from
+      # a badge that only appears if the list happens to be open at the time.
+      - name: Upstream badge is asked for on launch
+        run: node --test tauri-admin/scripts/check-upstream-badge.test.mjs
+
+      # A restore the backend refused must be put to the owner, not silently
+      # skipped or blindly retried.
+      - name: A refused restore is put to the owner
+        run: node --test tauri-admin/scripts/check-restore-stale.test.mjs
+
+      # Nothing is put back until a restore has been proved on a scratch
+      # database, so both restore paths must run the check and honour a refusal.
+      - name: A restore is only offered after it is proved
+        run: node --test tauri-admin/scripts/check-restore-proof.test.mjs
+
+      # One date format in the window, with the month named, and Western digits
+      # in Arabic. A numeric date reads as two different days.
+      - name: One date format across the window
+        run: node --test tauri-admin/scripts/check-date-format.test.mjs
+
+      # Cloud copies are pruned only after the count is shown, and the app never
+      # creates a bucket on his account.
+      - name: Cloud copies ask before pruning
+        run: node --test tauri-admin/scripts/check-cloud-backups.test.mjs
+
+      # The wizard's step chips must read in the window's language, not print
+      # their constant English labels.
+      - name: The wizard's steps are translated
+        run: node --test tauri-admin/scripts/check-wizard-labels.test.mjs
+
+  # Tauri compiles different code per platform, so a Windows-only or macOS-only
+  # break used to survive every pull request and surface at a release tag. This
+  # job compiles and tests the admin app on the other platforms, on every pull
+  # request. The ubuntu job above keeps the full gate (build, i18n parity, view
+  # order); this one is deliberately just tests and a locked build.
+  admin-windows:
+    name: "Admin app: windows-latest"
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-admin -> target
+
+      - name: Tests
+        run: cargo test --manifest-path tauri-admin/Cargo.toml --all-targets
+
+      - name: Build
+        run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
+
+      # The desktop app is a windowed program with no console, so this binary is
+      # the only one that can print to PowerShell or cmd. A green compile is not
+      # the proof: this runs it and reads what it wrote.
+      - name: Command line binary answers a shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path tauri-admin/Cargo.toml --bin osler
+          BIN=tauri-admin/target/debug/osler.exe
+          OUT="$("$BIN" --help)"
+          echo "$OUT" | head -4
+          echo "$OUT" | grep -q "Commands:"
+          set +e
+          "$BIN" deploy >/tmp/osler-out.txt 2>/tmp/osler-err.txt
+          CODE=$?
+          set -e
+          echo "exit=$CODE"
+          cat /tmp/osler-err.txt
+          test "$CODE" -eq 2
+          grep -q -- "--instance" /tmp/osler-err.txt
+
+  # Apple Silicon and Intel are separate runners and separate builds. macOS
+  # runners are metered separately, and a repository without an allowance has
+  # its macOS jobs cancelled before they start or queued for hours; either way
+  # that must not sit in front of every merge. So this job runs only when
+  # someone asks for it, and reports without blocking. The Windows job above is
+  # the one that gates, and the release workflow builds the real macOS app.
+  admin-macos:
+    name: "Admin app: ${{ matrix.os }}"
+    if: github.event_name == 'workflow_dispatch'
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-14
+          - macos-13
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-admin -> target
+
+      - name: Tests
+        run: cargo test --manifest-path tauri-admin/Cargo.toml --all-targets
+
+      - name: Build
+        run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
