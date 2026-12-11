@@ -11,6 +11,25 @@
   const { invoke, toast, helpers } = window.OslerAdmin;
   const { el, svgIcon, t, formatWhen } = helpers;
 
+  // What the file check can say is wrong. One label per code, so the report
+  // reads as sentences rather than as codes.
+  const CHECK_LABEL = {
+    "not-a-pack": "content.check.notAPack",
+    "empty-file": "content.check.emptyFile",
+    "too-many-packs": "content.check.tooManyPacks",
+    "pack-not-an-object": "content.check.packNotObject",
+    "uid-missing": "content.check.uidMissing",
+    "uid-shape": "content.check.uidShape",
+    "uid-twice-in-file": "content.check.uidTwice",
+    "uid-already-on-site": "content.check.uidOnSite",
+    "title-missing": "content.check.titleMissing",
+    "type-missing": "content.check.typeMissing",
+    "type-unknown": "content.check.typeUnknown",
+    "items-missing": "content.check.itemsMissing",
+    "items-empty": "content.check.itemsEmpty",
+    "items-too-many": "content.check.itemsTooMany",
+  };
+
   const PROBLEM_LABEL = {
     "bad-manifest": "content.problem.badManifest",
     "missing-pack": "content.problem.missingPack",
@@ -44,6 +63,70 @@
       el("div", {}, t("term.uid")),
       el("div", { style: { marginTop: "0.35rem" } }, t("term.manifest"))
     ));
+
+    // Check a file before anything is imported from it. This card reads a file
+    // and says what an import would create; it writes nothing, and there is no
+    // button here that does.
+    const checkCard = el("section", { class: "card", style: { padding: "1.25rem", marginBottom: "1rem" } });
+    checkCard.append(
+      el("h2", { style: { fontSize: "1rem", margin: "0 0 0.2rem" } }, t("content.check.title")),
+      el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", margin: "0 0 0.6rem" } }, t("content.check.technical")),
+      el("p", { style: { color: "var(--text-muted)", fontSize: "0.8125rem", margin: "0 0 0.75rem", lineHeight: 1.5 } }, t("content.check.desc"))
+    );
+    const checkBtn = el("button", { class: "btn btn-sm" }, t("content.check.choose"));
+    const checkOut = el("div", { style: { fontSize: "0.8125rem", marginTop: "0.75rem", lineHeight: 1.7 } });
+    checkBtn.addEventListener("click", async () => {
+      let path = "";
+      try {
+        path = await invoke("plugin:dialog|open", {
+          multiple: false,
+          filters: [{ name: "JSON", extensions: ["json"] }],
+        });
+      } catch (e) {
+        checkOut.textContent = t("content.check.openFailed", { msg: String(e) });
+        return;
+      }
+      if (!path) return;
+      checkBtn.disabled = true;
+      checkOut.textContent = t("content.check.reading");
+      try {
+        const file = await invoke("load_file", { path });
+        let payload;
+        try {
+          payload = JSON.parse((file && (file.content || file.text)) || "");
+        } catch (e) {
+          checkOut.textContent = t("content.check.notJson");
+          return;
+        }
+        const report = await invoke("content_report");
+        const existing = [];
+        for (const type of report.types || []) {
+          for (const pack of type.packs || []) existing.push({ uid: pack.uid, type: type.kind });
+        }
+        const result = window.OslerContentValidate.validate({ payload, existing });
+        checkOut.innerHTML = "";
+        checkOut.appendChild(el("div", { style: { fontWeight: "600", marginBottom: "0.35rem" } },
+          result.ok ? t("content.check.wouldCreate", { packs: String(result.totals.packs), items: String(result.totals.items) })
+                    : t("content.check.cannot", { n: String(result.problems.length) })));
+        for (const pack of result.packs) {
+          checkOut.appendChild(el("div", { style: { fontFamily: "var(--font-mono)", fontSize: "0.75rem", color: "var(--text-muted)" } },
+            `${pack.path} · ${pack.title} · ${pack.items}`));
+        }
+        for (const problem of result.problems) {
+          const label = CHECK_LABEL[problem.code] ? t(CHECK_LABEL[problem.code]) : problem.code;
+          checkOut.appendChild(el("div", { style: { color: "var(--danger)", fontSize: "0.75rem" } },
+            problem.detail ? `${label}: ${problem.detail}` : label));
+        }
+        checkOut.appendChild(el("div", { style: { marginTop: "0.5rem", color: "var(--text-muted)", fontSize: "0.75rem" } },
+          t("content.check.nothingWritten")));
+      } catch (e) {
+        checkOut.textContent = t("content.check.openFailed", { msg: String(e) });
+      } finally {
+        checkBtn.disabled = false;
+      }
+    });
+    checkCard.append(checkBtn, checkOut);
+    wrap.appendChild(checkCard);
 
     const summary = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "0.75rem" } });
     wrap.appendChild(summary);
