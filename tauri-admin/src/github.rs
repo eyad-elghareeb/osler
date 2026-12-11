@@ -1183,7 +1183,7 @@ fn dispatch_failure_message(status: Option<u16>, owner: &str, repo: &str) -> Str
             owner, repo
         ),
         Some(401) | Some(403) => format!(
-            "GitHub refused the request. The signed-in account is not allowed to start workflows on {}/{}.",
+            "GitHub refused to start the workflow on {}/{}. The token this window signed in with is probably missing a permission: a fine-grained token needs Actions write and Contents read on this repository, and a classic token needs the workflow scope. Check the token's permissions, sign in again, then retry.",
             owner, repo
         ),
         Some(422) => format!(
