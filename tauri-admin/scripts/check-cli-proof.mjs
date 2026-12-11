@@ -23,9 +23,9 @@ export function checkCliProof({ releaseYml }) {
   const nextJob = rest.search(/\n {2}[a-z][a-z0-9-]*:\s*\n/);
   const job = nextJob < 0 ? rest : rest.slice(0, nextJob + 1);
 
-  if (!/permissions:\s*\n\s+contents: read\s*\n\s+actions: read/.test(job)) {
+  if (!/permissions:\s*\n\s+contents: write\s*\n\s+actions: read/.test(job)) {
     problems.push(
-      "the cli-proof job does not grant actions: read, so `osler status` is refused with 403 and the check fails on permissions"
+      "the cli-proof job does not grant contents: write and actions: read, so the status query or the evidence upload is refused with 403"
     );
   }
 
@@ -48,6 +48,19 @@ export function checkCliProof({ releaseYml }) {
   }
   if (!/avatarUrl/.test(job)) {
     problems.push("the scratch token fixture is gone from the proof");
+  }
+  const portableStart = releaseYml.indexOf("  portable:");
+  if (portableStart < 0) {
+    problems.push("the portable job is gone from the release workflow");
+  } else {
+    const portableRest = releaseYml.slice(portableStart + 1);
+    const portableNext = portableRest.search(/\n {2}[a-z][a-z0-9-]*:\s*\n/);
+    const portableJob = portableNext < 0 ? portableRest : portableRest.slice(0, portableNext + 1);
+    if (!/permissions:\s*\n\s+contents: write/.test(portableJob)) {
+      problems.push(
+        "the portable job does not grant contents: write, so `gh release upload` is refused with 403 and the portable archives never reach the release"
+      );
+    }
   }
   return problems;
 }
