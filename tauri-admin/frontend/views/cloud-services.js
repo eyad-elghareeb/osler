@@ -63,17 +63,27 @@
       return text;
     }
 
-    function field(label, value, placeholder, type = "text") {
+    // Where a value comes from and what stops working without it. A field
+    // without this line is a value he has to guess at, and a guess costs him a
+    // support round trip.
+    function helpLine(text) {
+      if (!text) return null;
+      return el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", marginTop: "0.3rem", lineHeight: 1.6 } }, text);
+    }
+
+    function field(label, value, placeholder, type = "text", help = "") {
       const input = el("input", { type, class: "input", value, placeholder, style: { width: "100%" } });
       const node = el("label", { style: { display: "block", marginBottom: "0.75rem" } },
         el("span", { class: "label", style: { display: "block", marginBottom: "0.35rem" } }, label),
         input
       );
+      const hint = helpLine(help);
+      if (hint) node.appendChild(hint);
       return { node, input };
     }
 
     const healthCard = card(t("services.health.title"), t("services.health.desc"));
-    const healthUrl = field(t("services.health.workerUrl"), workerUrl, "https://your-worker.workers.dev");
+    const healthUrl = field(t("services.health.workerUrl"), workerUrl, "https://your-worker.workers.dev", "text", t("services.health.workerUrlHelp"));
     const healthOut = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", minHeight: "1.25rem" } });
     const healthBtn = el("button", { class: "btn btn-primary" }, t("services.health.check"));
     healthBtn.addEventListener("click", async () => {
@@ -102,7 +112,7 @@
     // generation and shown read-only — renaming live Cloudflare resources
     // would orphan the old ones, so that stays a create-new-instance action.
     const workerCard = card(t("services.worker.title"), t("services.worker.desc"));
-    const apiField = field(t("services.worker.apiUrl"), workerUrl, "https://your-worker.workers.dev");
+    const apiField = field(t("services.worker.apiUrl"), workerUrl, "https://your-worker.workers.dev", "text", t("services.worker.apiUrlHelp"));
     const apiSaveBtn = el("button", { class: "btn", style: { marginBottom: "1rem" } }, t("services.worker.save"));
     apiSaveBtn.addEventListener("click", async () => {
       apiSaveBtn.disabled = true;
@@ -128,7 +138,7 @@
       pages: resources.pagesProject || "—",
     });
     workerCard.appendChild(namesBox);
-    const originField = field(t("services.worker.origin"), defaultOrigin, "https://your-app.pages.dev");
+    const originField = field(t("services.worker.origin"), defaultOrigin, "https://your-app.pages.dev", "text", t("services.worker.originHelp"));
     const originOut = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", minHeight: "1.25rem", marginTop: "0.5rem" } });
     const originBtn = el("button", { class: "btn btn-primary" }, t("services.worker.redeploy"));
     originBtn.addEventListener("click", async () => {
@@ -170,8 +180,8 @@
     wrap.appendChild(workerCard);
 
     const googleCard = card(t("services.google.title"), t("services.google.desc"));
-    const googleId = field(t("instance.google.clientId"), "", "1234567890-abc.apps.googleusercontent.com");
-    const googleSecret = field(t("instance.google.clientSecret"), "", "GOCSPX-…", "password");
+    const googleId = field(t("instance.google.clientId"), "", "1234567890-abc.apps.googleusercontent.com", "text", t("services.google.clientIdHelp"));
+    const googleSecret = field(t("instance.google.clientSecret"), "", "GOCSPX-…", "password", t("services.google.clientSecretHelp"));
     const callback = workerUrl ? `${workerUrl.replace(/\/$/, "")}/v1/auth/google/callback` : t("services.google.callbackPending");
     const callbackNode = el("code", { style: { display: "block", padding: "0.625rem", background: "var(--surface-2)", borderRadius: "var(--radius-sm)", marginBottom: "0.75rem", fontSize: "0.75rem", wordBreak: "break-all" } }, callback);
     const googleBtn = el("button", { class: "btn btn-primary" }, t("services.google.save"));
@@ -196,7 +206,8 @@
         googleBtn.disabled = false;
       }
     });
-    googleCard.append(googleId.node, googleSecret.node, el("div", { class: "label", style: { marginBottom: "0.35rem" } }, t("services.google.callback")), callbackNode, googleBtn);
+    const callbackHelp = helpLine(t("services.google.callbackHelp"));
+    googleCard.append(googleId.node, googleSecret.node, el("div", { class: "label", style: { marginBottom: "0.35rem" } }, t("services.google.callback")), callbackNode, callbackHelp, googleBtn);
     const googleDisableBtn = el("button", { class: "btn btn-ghost btn-sm", style: { marginTop: "0.5rem" } }, t("services.google.disable"));
     googleDisableBtn.addEventListener("click", async () => {
       if (!window.confirm(t("services.google.confirmDisable"))) return;
@@ -214,8 +225,8 @@
     wrap.appendChild(googleCard);
 
     const turnstileCard = card(t("services.turnstile.title"), t("services.turnstile.desc"));
-    const tsSite = field(t("services.turnstile.siteKey"), (config.cloud && config.cloud.turnstileSiteKey) || "", "0x4AAAAAA-…");
-    const tsSecret = field(t("services.turnstile.secret"), "", "0x4AAAAAA-…", "password");
+    const tsSite = field(t("services.turnstile.siteKey"), (config.cloud && config.cloud.turnstileSiteKey) || "", "0x4AAAAAA-…", "text", t("services.turnstile.siteKeyHelp"));
+    const tsSecret = field(t("services.turnstile.secret"), "", "0x4AAAAAA-…", "password", t("services.turnstile.secretHelp"));
     const tsRow = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap" } });
     const tsOnBtn = el("button", { class: "btn btn-primary" }, t("services.turnstile.save"));
     const tsOffBtn = el("button", { class: "btn btn-ghost" }, t("services.turnstile.disable"));
@@ -339,7 +350,7 @@
     refreshAdmins();
 
     const databaseCard = card(t("services.database.title"), t("services.database.desc"));
-    const d1Name = field(t("services.database.name"), defaultD1, defaultD1);
+    const d1Name = field(t("services.database.name"), defaultD1, defaultD1, "text", t("services.database.nameHelp", { name: defaultD1 }));
     d1NameInput = d1Name.input;
     const migrateBtn = el("button", { class: "btn" }, t("services.database.migrate"));
     migrateBtn.addEventListener("click", async () => {
@@ -411,19 +422,20 @@
     refreshExamsStatus();
 
     const emailCard = card(t("services.email.title"), t("services.email.desc"));
-    const gmailUser = field(t("instance.email.gmailAddress"), "", "you@gmail.com");
-    const gmailPassword = field(t("instance.email.appPassword"), "", "abcd efgh ijkl mnop", "password");
-    const fromName = field(t("instance.email.fromName"), site.name || "", t("instance.email.fromNamePh"));
-    const appOrigin = field(t("services.email.origin"), defaultOrigin, "https://your-app.pages.dev");
+    const gmailUser = field(t("instance.email.gmailAddress"), "", "you@gmail.com", "text", t("services.email.gmailHelp"));
+    const gmailPassword = field(t("instance.email.appPassword"), "", "abcd efgh ijkl mnop", "password", t("services.email.appPasswordHelp"));
+    const fromName = field(t("instance.email.fromName"), site.name || "", t("instance.email.fromNamePh"), "text", t("services.email.fromNameHelp"));
+    const appOrigin = field(t("services.email.origin"), defaultOrigin, "https://your-app.pages.dev", "text", t("services.email.originHelp"));
     const bindingWrap = el("label", { style: { display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem", fontSize: "0.8125rem", color: "var(--text-muted)", cursor: "pointer" } });
     const bindingCheck = el("input", { type: "checkbox" });
     bindingWrap.append(bindingCheck, el("span", {}, t("services.email.binding")));
+    const bindingHelp = helpLine(t("services.email.bindingHelp"));
     // Alternative provider: Resend (API key + sender). The worker prefers
     // the Gmail relay when both are wired; Resend covers owners without a
     // Gmail App Password.
     const resendSep = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", margin: "0.25rem 0 0.5rem" } }, t("services.email.resendTitle"));
-    const resendKey = field(t("services.email.resendKey"), "", "re_…", "password");
-    const resendFrom = field(t("services.email.resendFrom"), "", "noreply@my-school.edu");
+    const resendKey = field(t("services.email.resendKey"), "", "re_…", "password", t("services.email.resendKeyHelp"));
+    const resendFrom = field(t("services.email.resendFrom"), "", "noreply@my-school.edu", "text", t("services.email.resendFromHelp"));
     const resendBtn = el("button", { class: "btn", style: { marginBottom: "0.75rem" } }, t("services.email.resendSave"));
     resendBtn.addEventListener("click", async () => {
       if (!resendKey.input.value.trim() || !resendFrom.input.value.trim()) {
@@ -507,7 +519,7 @@
     });
     const emailBtnRow = el("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap" } });
     emailBtnRow.append(emailBtn, emailDisableBtn);
-    emailCard.append(gmailUser.node, gmailPassword.node, fromName.node, appOrigin.node, bindingWrap, emailBtnRow, emailOut,
+    emailCard.append(gmailUser.node, gmailPassword.node, fromName.node, appOrigin.node, bindingWrap, bindingHelp, emailBtnRow, emailOut,
       resendSep, resendKey.node, resendFrom.node, resendBtn);
     wrap.appendChild(emailCard);
 
