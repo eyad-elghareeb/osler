@@ -224,6 +224,61 @@ pub fn staleness(restore_at: u64, newest_change: Option<u64>) -> Option<u64> {
     }
 }
 
+// ── proving a restore works, before offering one ─────────────────────────
+//
+// A restore is the one button here that can destroy work, and the command
+// behind it depends on things this app cannot see: that the account may use
+// Time Travel, that this wrangler build understands the flags, that the
+// bookmark shape is accepted. Rather than find out on a real database, the app
+// proves the whole sequence on a scratch database it creates for the purpose
+// and deletes afterwards. Until that check has run recently, a restore is not
+// offered at all.
+
+/// How long a rehearsal counts as proof. Wrangler, the account's plan and the
+/// app's own command line can all change; a check from last month says nothing
+/// about today.
+pub const PROOF_TTL_SECS: u64 = 24 * 60 * 60;
+
+fn proof_file(root: &Path) -> PathBuf {
+    root.join(".osler-admin").join("d1-restore-proof.json")
+}
+
+/// Whether a recorded rehearsal still counts.
+///
+/// The record is deliberately narrow: it says a scratch database was created,
+/// restored to a bookmark and removed, and when. It is not a claim that any
+/// particular bookmark of the owner's is restorable.
+pub fn proof_is_fresh(text: &str, now: u64) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    let ok = value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+    let at = value.get("at").and_then(|v| v.as_u64()).unwrap_or(0);
+    if !ok || at == 0 {
+        return false;
+    }
+    // A clock set backwards would otherwise keep a proof alive for good.
+    now >= at && now - at <= PROOF_TTL_SECS
+}
+
+/// Write down how a rehearsal went. A failed one is recorded too, so the window
+/// can say "the check failed" rather than "not checked".
+fn write_proof(root: &Path, at: u64, scratch: &str, ok: bool) -> Result<(), String> {
+    let path = proof_file(root);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Could not create the app's folder: {}", e))?;
+    }
+    let text = serde_json::to_string_pretty(&json!({
+        "at": at,
+        "scratch": scratch,
+        "ok": ok,
+    }))
+    .map_err(|e| format!("Could not write the restore check record: {}", e))?;
+    std::fs::write(&path, text)
+        .map_err(|e| format!("Could not write the restore check record: {}", e))
+}
+
 /// A D1 Time Travel bookmark the app recorded before touching a database.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BookmarkRecord {
@@ -701,6 +756,17 @@ pub async fn d1_restore_bookmark(
 ) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
     let target = find_target(&root, &database)?;
+    // Nothing is restored until a rehearsal has proved the command works on
+    // this account. There is no override: an unproven restore is not offered,
+    // because the way to find out whether it works is not a real database.
+    let proof = std::fs::read_to_string(proof_file(&root)).unwrap_or_default();
+    if !proof_is_fresh(&proof, now_secs()) {
+        return Ok(json!({
+            "restored": false,
+            "needsProof": true,
+            "database": target.database,
+        }));
+    }
     let recorded = read_bookmark_file(&root);
     let known = bookmark_recorded(&recorded, &target.database, &bookmark);
     if known && !force.unwrap_or(false) {
@@ -757,6 +823,142 @@ pub async fn d1_restore_bookmark(
         "beforeBookmark": before,
         "output": output,
     }))
+}
+
+/// What the window asks before it offers a restore: is there a recent check?
+#[tauri::command]
+pub async fn d1_restore_proof(state: State<'_, ProjectRoot>) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    let text = std::fs::read_to_string(proof_file(&root)).unwrap_or_default();
+    let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let now = now_secs();
+    Ok(json!({
+        "fresh": proof_is_fresh(&text, now),
+        "recorded": !text.trim().is_empty(),
+        "ok": value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
+        "at": value.get("at").and_then(|v| v.as_u64()).unwrap_or(0),
+        "scratch": value.get("scratch").and_then(|v| v.as_str()).unwrap_or(""),
+        "now": now,
+        "ttl": PROOF_TTL_SECS,
+    }))
+}
+
+/// Prove the restore sequence on a scratch database, then throw it away.
+///
+/// The steps are the ones a real restore runs: ask for a bookmark, restore to
+/// it. The difference is the database: it is created empty for this check, so
+/// nothing of the owner's is read, and it is deleted whatever the outcome.
+#[tauri::command]
+pub async fn d1_rehearse_restore(state: State<'_, ProjectRoot>) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    let dir = worker_dir(&root);
+    let scratch = format!("osler-restore-check-{}", now_secs());
+
+    let run = |args: Vec<String>, seconds: u64| -> Result<(i32, String), String> {
+        let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let cmd = crate::setup::npx_command_pub(&refs, &dir);
+        crate::setup::run_captured_pub(cmd, None, seconds)
+    };
+
+    // 1. A database of its own, so a wrong restore costs nothing.
+    let (code, out) = run(
+        vec!["wrangler".into(), "d1".into(), "create".into(), scratch.clone()],
+        180,
+    )?;
+    if code != 0 {
+        return Err(format!(
+            "Could not create the scratch database {} (wrangler exited {}), so nothing was checked and none of your databases were touched.\n{}",
+            scratch,
+            code,
+            out.trim()
+        ));
+    }
+
+    // 2. The same two commands a real restore runs, on the database that does
+    //    not matter.
+    let rehearsal = (|| -> Result<String, String> {
+        let (code, out) = run(
+            vec![
+                "wrangler".into(),
+                "d1".into(),
+                "time-travel".into(),
+                "info".into(),
+                scratch.clone(),
+                "--json".into(),
+            ],
+            120,
+        )?;
+        let bookmark = parse_bookmark(&out).ok_or_else(|| {
+            format!(
+                "Could not read a Time Travel bookmark for the scratch database (wrangler exited {}), so a real restore could not be pointed anywhere either.\n{}",
+                code,
+                out.trim()
+            )
+        })?;
+        let (code, out) = run(
+            vec![
+                "wrangler".into(),
+                "d1".into(),
+                "time-travel".into(),
+                "restore".into(),
+                scratch.clone(),
+                format!("--bookmark={}", bookmark),
+                "--json".into(),
+            ],
+            300,
+        )?;
+        if code != 0 {
+            return Err(format!(
+                "Restoring the scratch database to its own bookmark did not finish (wrangler exited {}). A restore on a real database would fail the same way, so none was offered.\n{}",
+                code,
+                out.trim()
+            ));
+        }
+        Ok(bookmark)
+    })();
+
+    // 3. Always remove it, and never hide a failure to remove: a database left
+    //    behind on the account is something the owner has to know about.
+    let (del_code, del_out) = run(
+        vec![
+            "wrangler".into(),
+            "d1".into(),
+            "delete".into(),
+            scratch.clone(),
+            "--skip-confirmation".into(),
+        ],
+        180,
+    )?;
+    let removed = del_code == 0;
+    let at = now_secs();
+
+    match rehearsal {
+        Ok(bookmark) => {
+            write_proof(&root, at, &scratch, true)?;
+            Ok(json!({
+                "proven": true,
+                "at": at,
+                "scratch": scratch,
+                "scratchRemoved": removed,
+                "bookmark": bookmark,
+                "deleteOutput": if removed { String::new() } else { del_out.trim().to_string() },
+            }))
+        }
+        Err(message) => {
+            write_proof(&root, at, &scratch, false)?;
+            if removed {
+                Err(message)
+            } else {
+                Err(format!(
+                    "{}\nThe scratch database {} is still on your account (removing it exited {}). You can delete it in the Cloudflare dashboard.\n{}",
+                    message,
+                    scratch,
+                    del_code,
+                    del_out.trim()
+                ))
+            }
+        }
+    }
 }
 
 /// Put one of those backups back into the database.
@@ -1230,5 +1432,41 @@ mod undo_point_tests {
         assert_eq!(undo_points(&text, 3).len(), 3);
         assert_eq!(undo_points(&text, 0).len(), 1);
         assert_eq!(undo_points("", 5).len(), 0);
+    }
+}
+
+#[cfg(test)]
+mod restore_proof_tests {
+    use super::*;
+
+    const DAY: u64 = 24 * 60 * 60;
+
+    #[test]
+    fn a_check_from_today_counts_and_yesterdays_does_not() {
+        let now = 1_800_000_000u64;
+        let fresh = format!(r#"{{"at": {}, "ok": true, "scratch": "osler-restore-check-1"}}"#, now - 60);
+        assert!(proof_is_fresh(&fresh, now));
+        let old = format!(r#"{{"at": {}, "ok": true}}"#, now - DAY - 1);
+        assert!(!proof_is_fresh(&old, now));
+        // Exactly on the boundary still counts; one second later does not.
+        let edge = format!(r#"{{"at": {}, "ok": true}}"#, now - DAY);
+        assert!(proof_is_fresh(&edge, now));
+        assert!(!proof_is_fresh(&edge, now + 1));
+    }
+
+    #[test]
+    fn a_failed_or_unreadable_check_is_never_proof() {
+        let now = 1_800_000_000u64;
+        assert!(!proof_is_fresh(r#"{"at": 1799999999, "ok": false}"#, now));
+        assert!(!proof_is_fresh(r#"{"at": 1799999999}"#, now));
+        assert!(!proof_is_fresh("", now));
+        assert!(!proof_is_fresh("not json", now));
+    }
+
+    #[test]
+    fn a_clock_that_jumped_backwards_does_not_make_a_proof_eternal() {
+        let now = 1_800_000_000u64;
+        let future = format!(r#"{{"at": {}, "ok": true}}"#, now + 3600);
+        assert!(!proof_is_fresh(&future, now));
     }
 }

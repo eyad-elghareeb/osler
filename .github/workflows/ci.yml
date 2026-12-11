@@ -154,6 +154,11 @@ jobs:
       - name: A refused restore is put to the owner
         run: node --test tauri-admin/scripts/check-restore-stale.test.mjs
 
+      # Nothing is put back until a restore has been proved on a scratch
+      # database, so both restore paths must run the check and honour a refusal.
+      - name: A restore is only offered after it is proved
+        run: node --test tauri-admin/scripts/check-restore-proof.test.mjs
+
   # Tauri compiles different code per platform, so a Windows-only or macOS-only
   # break used to survive every pull request and surface at a release tag. This
   # job compiles and tests the admin app on the other platforms, on every pull

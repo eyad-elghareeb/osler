@@ -103,6 +103,8 @@ fn main() {
             d1::d1_bookmarks,
             d1::d1_undo_points,
             d1::d1_restore_bookmark,
+            d1::d1_restore_proof,
+            d1::d1_rehearse_restore,
             d1::d1_record_bookmark,
             // Instances — the list of Osler instances on this computer
             instances::instances_list,
