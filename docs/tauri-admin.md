@@ -516,6 +516,28 @@ The flow:
 3. **First admin** - register an account in the new instance, enter the username in the Ready card, click **Promote to admin**, reload.
 
 
+### The "main is ahead" badge
+
+When the window opens, the app asks GitHub one question per instance that is
+linked to a repository: does the Osler core branch (`eyad-elghareeb/osler`,
+`main`) have commits this instance's repository has not taken yet? The answer
+appears as a badge on that instance in the Instances list, so "is there an
+update waiting?" is answered before anything is pressed.
+
+The check is deliberately GitHub-only. It does not diff the folder against the
+remote tree (that is what **Update from main** does, and it downloads a tree and
+hashes every core file), and it does not need the Osler source checkout on the
+computer, which a released build does not ship. It uses GitHub's
+`compare/{branch}...{owner}:main`, which reports exactly how many commits main
+has that the instance's branch does not.
+
+Anything it cannot establish is shown as nothing at all: no repository link, no
+GitHub sign-in, no network, or a repository that shares no history with upstream
+produces no badge rather than an error. When the two repositories share no
+history, the app falls back to the commit recorded in `.osler-core.json` after
+the last update; an instance that has never been updated shows nothing, because
+the app has no record of what it is running.
+
 ## 10. Build & start runner
 
 The **Run & Publish → Build** sub-view lets you run `npm run build` and `npm run start` (or `bun` equivalents) with live-streamed stdout/stderr logs.

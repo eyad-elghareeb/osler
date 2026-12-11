@@ -143,6 +143,12 @@ jobs:
       - name: Deploy view order
         run: node --test tauri-admin/scripts/check-deploy-order.test.mjs
 
+      # The Instances badge has to be asked for when the window opens, and the
+      # list has to redraw when the answer lands. Both are one deleted line from
+      # a badge that only appears if the list happens to be open at the time.
+      - name: Upstream badge is asked for on launch
+        run: node --test tauri-admin/scripts/check-upstream-badge.test.mjs
+
   # Tauri compiles different code per platform, so a Windows-only or macOS-only
   # break used to survive every pull request and surface at a release tag. This
   # job compiles and tests the admin app on the other platforms, on every pull

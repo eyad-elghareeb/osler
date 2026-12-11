@@ -18,6 +18,7 @@ pub mod instance_updater;
 pub mod prereq;
 pub mod runner;
 pub mod setup;
+pub mod upstream;
 pub mod worker_logs;
 
 /// Library version string. Matches Cargo.toml `version`.

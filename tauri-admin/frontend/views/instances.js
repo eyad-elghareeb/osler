@@ -234,6 +234,24 @@
       const top = el("div", { style: { display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" } });
       top.appendChild(el("div", { style: { fontWeight: "600", fontSize: "0.9375rem" } }, row.name));
       top.appendChild(stateChip(row));
+      // The launch check asks GitHub whether main is ahead of this instance's
+      // repository. Only a real "yes" puts a badge here.
+      const ahead = window.OslerAdminUpstream ? window.OslerAdminUpstream.stateFor(row.path) : null;
+      if (ahead) {
+        top.appendChild(el("span", {
+          title: t("instances.upstreamTitle"),
+          style: {
+            fontSize: "0.6875rem",
+            fontWeight: "600",
+            padding: "0.125rem 0.5rem",
+            borderRadius: "999px",
+            color: "var(--warning, var(--info))",
+            background: "rgba(250, 204, 21, 0.14)",
+          },
+        }, ahead.behind === null
+          ? t("instances.upstreamAhead")
+          : t("instances.upstreamAheadCount", { count: String(ahead.behind) })));
+      }
       if (row.coreVersion) {
         top.appendChild(el("code", { style: { fontSize: "0.6875rem", color: "var(--text-muted)" } },
           String(row.coreVersion).slice(0, 7)));
@@ -315,6 +333,9 @@
     async function load() {
       if (busy) return;
       busy = true;
+      // Ask GitHub again on every refresh; the answer may land after the rows
+      // are drawn, and the subscription below redraws them when it does.
+      if (window.OslerAdminUpstream) window.OslerAdminUpstream.start();
       body.innerHTML = "";
       body.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("common.loading")));
       try {
@@ -332,6 +353,17 @@
         busy = false;
         render();
       }
+    }
+
+    if (window.OslerAdminUpstream) {
+      const unsubscribe = window.OslerAdminUpstream.subscribe(() => {
+        // The view may have been replaced while GitHub was answering.
+        if (!body.isConnected) {
+          unsubscribe();
+          return;
+        }
+        render();
+      });
     }
 
     await load();
