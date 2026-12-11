@@ -19,14 +19,13 @@
  */
 
 import * as React from "react";
-import { Highlighter, Minus, Move, Pen, Plus, Rows3 } from "lucide-react";
+import { Minus, Plus, Rows3 } from "lucide-react";
+import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { useI18n } from "../i18n-provider";
 import { clampScale, fitScale, stepZoom } from "./pdf-scale";
 
 type PdfJsModule = typeof import("pdfjs-dist/build/pdf.mjs");
 type ViewerModule = typeof import("pdfjs-dist/web/pdf_viewer.mjs");
-
-type Tool = "select" | "highlight" | "pen";
 
 interface ViewerHandle {
   pdfjs: PdfJsModule;
@@ -36,11 +35,28 @@ interface ViewerHandle {
 
 /** The tool id pdf.js wants for each of ours. Read from the module at runtime
  *  so a version bump cannot silently change what "highlight" means. */
-function editorModeFor(pdfjs: PdfJsModule, tool: Tool): number {
+function editorModeFor(pdfjs: PdfJsModule, tool: BarTool): number {
   const types = pdfjs.AnnotationEditorType;
-  if (tool === "highlight") return types.HIGHLIGHT;
+  if (tool === "marker") return types.HIGHLIGHT;
   if (tool === "pen") return types.INK;
   return types.NONE;
+}
+
+/**
+ * Undo and redo belong to pdf.js's editor: it keeps the history, and a second
+ * stack of ours would drift from it. Its editor listens for the same shortcuts
+ * a keyboard sends, so the buttons dispatch those instead of reimplementing it.
+ */
+function dispatchEditorKey(key: string, shift = false): void {
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key,
+      ctrlKey: true,
+      metaKey: true,
+      shiftKey: shift,
+      bubbles: true,
+    })
+  );
 }
 
 /**
@@ -70,7 +86,11 @@ export function PdfReader({ url, title }: PdfReaderProps) {
   const handleRef = React.useRef<ViewerHandle | null>(null);
 
   const [status, setStatus] = React.useState<"loading" | "ready" | "failed">("loading");
-  const [tool, setTool] = React.useState<Tool>("select");
+  const [tool, setTool] = React.useState<BarTool>("none");
+  const [colour, setColour] = React.useState("#2f6fed");
+  const [weight, setWeight] = React.useState(2);
+  const [opacity, setOpacity] = React.useState(0.6);
+  const [hasEdits, setHasEdits] = React.useState(false);
   const [scale, setScale] = React.useState(1);
   const [page, setPage] = React.useState(1);
   const [pageCount, setPageCount] = React.useState(0);
@@ -202,9 +222,10 @@ export function PdfReader({ url, title }: PdfReaderProps) {
   // does, and keep the tool armed.
   React.useEffect(() => {
     const container = containerRef.current;
-    if (!container || tool !== "highlight") return;
+    if (!container || tool !== "marker") return;
     const clear = () => {
       window.requestAnimationFrame(() => {
+        if (container.querySelector(".annotationEditorLayer .highlightEditor")) setHasEdits(true);
         if (!container.querySelector(".annotationEditorLayer .selectedEditor")) return;
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       });
@@ -245,25 +266,6 @@ export function PdfReader({ url, title }: PdfReaderProps) {
     observer.observe(container);
     return () => observer.disconnect();
   }, [fitWidth, fitToWidth]);
-
-  const toolButton = (id: Tool, label: string, Icon: typeof Pen) => (
-    <button
-      type="button"
-      onClick={() => setTool(id)}
-      aria-pressed={tool === id}
-      aria-label={label}
-      title={label}
-      className={
-        "flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors " +
-        (tool === id
-          ? "bg-primary text-primary-foreground"
-          : "text-muted-foreground hover:bg-muted/70 hover:text-foreground")
-      }
-    >
-      <Icon className="size-4" />
-      <span className="hidden sm:inline">{label}</span>
-    </button>
-  );
 
   return (
     <div className="osler-pdf-reader relative flex flex-1 min-h-0 flex-col bg-muted/20">
@@ -336,46 +338,74 @@ export function PdfReader({ url, title }: PdfReaderProps) {
       </div>
 
       {status === "ready" && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-3">
-          <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-card/95 px-1.5 py-1 shadow-lg backdrop-blur">
-            {toolButton("select", t("pdf.reader.tool.select"), Move)}
-            {toolButton("highlight", t("pdf.reader.tool.highlight"), Highlighter)}
-            {toolButton("pen", t("pdf.reader.tool.pen"), Pen)}
-            <span className="mx-1 h-6 w-px bg-border" aria-hidden />
-            <button
-              type="button"
-              onClick={() => applyScale(stepZoom(scale, -1))}
-              aria-label={t("pdf.reader.zoomOut")}
-              title={t("pdf.reader.zoomOut")}
-              className="flex size-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-            >
-              <Minus className="size-4" />
-            </button>
-            <button
-              type="button"
-              onClick={fitToWidth}
-              aria-label={t("pdf.reader.fitWidth")}
-              title={t("pdf.reader.fitWidth")}
-              className="flex h-9 items-center gap-1 rounded-full px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-            >
-              <Rows3 className="size-4" />
-              {fitWidth ? t("pdf.reader.fit") : `${Math.round(scale * 100)}%`}
-            </button>
-            <button
-              type="button"
-              onClick={() => applyScale(stepZoom(scale, 1))}
-              aria-label={t("pdf.reader.zoomIn")}
-              title={t("pdf.reader.zoomIn")}
-              className="flex size-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-            >
-              <Plus className="size-4" />
-            </button>
-            <span className="mx-1 h-6 w-px bg-border" aria-hidden />
-            <span className="px-2 text-[11px] font-medium tabular-nums text-muted-foreground">
-              {t("pdf.reader.pageOf", { page, total: pageCount })}
-            </span>
-          </div>
-        </div>
+        <AnnotationsBar
+          tool={tool}
+          onTool={setTool}
+          colour={colour}
+          onColour={setColour}
+          weight={weight}
+          onWeight={setWeight}
+          opacity={opacity}
+          onOpacity={setOpacity}
+          canUndo={hasEdits}
+          canRedo={false}
+          onUndo={() => dispatchEditorKey("z")}
+          onRedo={() => dispatchEditorKey("z", true)}
+          labels={{
+            undo: t("pdf.reader.undo"),
+            redo: t("pdf.reader.redo"),
+            weight: t("pdf.reader.weight"),
+            opacity: t("pdf.reader.opacity"),
+            minimise: t("pdf.reader.minimise"),
+            expand: t("pdf.reader.expand"),
+            more: t("pdf.reader.more"),
+            notYet: t("pdf.reader.tool.notYet"),
+            tools: {
+              pen: t("pdf.reader.tool.pen"),
+              mono: t("pdf.reader.tool.mono"),
+              marker: t("pdf.reader.tool.marker"),
+              eraser: t("pdf.reader.tool.eraser"),
+              lasso: t("pdf.reader.tool.lasso"),
+              ruler: t("pdf.reader.tool.ruler"),
+              pencil: t("pdf.reader.tool.pencil"),
+            },
+          }}
+          meta={
+            <>
+              <button
+                type="button"
+                onClick={() => applyScale(stepZoom(scale, -1))}
+                aria-label={t("pdf.reader.zoomOut")}
+                title={t("pdf.reader.zoomOut")}
+                className="grid size-8 place-items-center rounded-xl text-white/55"
+              >
+                <Minus className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={fitToWidth}
+                aria-label={t("pdf.reader.fitWidth")}
+                title={t("pdf.reader.fitWidth")}
+                className="flex h-8 items-center gap-1 rounded-xl px-1.5 text-[11px] font-medium tabular-nums text-white/60"
+              >
+                <Rows3 className="size-4" />
+                {fitWidth ? t("pdf.reader.fit") : `${Math.round(scale * 100)}%`}
+              </button>
+              <button
+                type="button"
+                onClick={() => applyScale(stepZoom(scale, 1))}
+                aria-label={t("pdf.reader.zoomIn")}
+                title={t("pdf.reader.zoomIn")}
+                className="grid size-8 place-items-center rounded-xl text-white/55"
+              >
+                <Plus className="size-4" />
+              </button>
+              <span className="px-1 text-[11px] font-medium tabular-nums text-white/45">
+                {t("pdf.reader.pageOf", { page, total: pageCount })}
+              </span>
+            </>
+          }
+        />
       )}
     </div>
   );
