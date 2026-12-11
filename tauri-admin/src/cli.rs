@@ -29,6 +29,19 @@ pub enum Command {
 }
 
 /// One parsed command line.
+impl Command {
+    /// The command's name, as it is typed and as it is written in the audit
+    /// line. One source, so a log cannot disagree with the command it records.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::Deploy { .. } => "deploy",
+            Command::Migrate { .. } => "migrate",
+            Command::Update { .. } => "update",
+            Command::Status { .. } => "status",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     /// Folder of the instance to act on.
