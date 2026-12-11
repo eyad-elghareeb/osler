@@ -2166,3 +2166,24 @@ mod oauth_pkce_tests {
         assert_ne!(first, second);
     }
 }
+
+/// The signed-in account and the scopes its token carries: one request that
+/// proves the token still works. `0` means the request never left, which is
+/// "could not ask", not "your token is broken".
+pub fn get_user_with_scopes(token: &str) -> (u16, String, String) {
+    let req = ureq::get("https://api.github.com/user")
+        .set("User-Agent", "osler-instance-manager")
+        .set("Accept", "application/vnd.github+json")
+        .set("Authorization", &format!("Bearer {}", token));
+    match req.call() {
+        Ok(resp) => {
+            let scopes = resp.header("x-oauth-scopes").unwrap_or("").to_string();
+            (resp.status(), resp.into_string().unwrap_or_default(), scopes)
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let scopes = resp.header("x-oauth-scopes").unwrap_or("").to_string();
+            (code, resp.into_string().unwrap_or_default(), scopes)
+        }
+        Err(_) => (0, String::new(), String::new()),
+    }
+}

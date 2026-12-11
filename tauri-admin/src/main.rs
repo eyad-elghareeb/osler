@@ -7,7 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use osler_admin_lib::commands::{ProjectRoot, RunnerState};
-use osler_admin_lib::{cf_limits, commands, config, core_sync, d1, deploy, diagnostics, github, health, instance_updater, instances, prereq, setup, worker_logs};
+use osler_admin_lib::{cf_limits, commands, config, core_sync, credential_health, d1, deploy, diagnostics, github, health, instance_updater, instances, prereq, setup, worker_logs};
 use std::sync::Arc;
 
 /// Run one command line and return the exit code, or None when there is no
@@ -123,6 +123,7 @@ fn main() {
             worker_logs::worker_logs_capture,
             health::health_check,
             diagnostics::save_diagnostics,
+            credential_health::credential_health,
             deploy::deploy_status,
             deploy::deploy_stop,
             deploy::clear_deploy_logs,
