@@ -1880,8 +1880,6 @@ pub fn gh_update_run_status(
     )
 }
 
-/// Start a migration run on GitHub instead of running wrangler here.
-#[tauri::command]
 /// Which branches the repository's `production` environment accepts.
 ///
 /// A job that declares that environment is rejected before it starts when its
@@ -1961,6 +1959,8 @@ pub fn gh_environment_policy(
     }
 }
 
+/// Start a migration run on GitHub instead of running wrangler here.
+#[tauri::command]
 pub fn gh_dispatch_migration(
     owner: String,
     repo: String,
