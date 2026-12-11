@@ -21,6 +21,7 @@ import * as React from "react";
 import Link from "next/link";
 import { NotebookPen, X } from "lucide-react";
 import { useI18n } from "./i18n-provider";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import { isExperimentalOn } from "@/lib/osler/experimental";
 import { annotationsStore } from "@/lib/osler/annotations-store";
 import { articleHighlights, notes } from "@/lib/osler/storage";
@@ -143,6 +144,18 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
   const enabled = isExperimentalOn("annotations");
   const [items, setItems] = React.useState<Annotation[]>([]);
   const [open, setOpen] = React.useState(false);
+  // A sheet over the reader is a modal: it has to take focus, keep Tab inside
+  // it, and give focus back to the pill when it closes.
+  const sheetRef = useModalFocus<HTMLDivElement>(open);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
 
   const reload = React.useCallback(() => {
     if (!enabled || !articlePath) return;
@@ -243,6 +256,8 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
       {open && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6">
           <div
+            ref={sheetRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label={t("annotations.dock.title")}
