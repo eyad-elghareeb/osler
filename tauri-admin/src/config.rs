@@ -52,6 +52,62 @@ fn is_copy_skipped_file(name: &str) -> bool {
     matches!(name, ".dev.vars")
 }
 
+/// Files a generated instance needs that are neither a copied folder nor
+/// instance-specific content: the root build files, and the three workflows the
+/// admin app dispatches (`.github/workflows/`).
+///
+/// The workflows matter as much as the build files. The Deploy, Migrations and
+/// Update views start `deploy.yml`, `migrate.yml` and `update.yml` in the
+/// repository the instance lives in. A scaffolded instance used to arrive
+/// without them, so GitHub answered 404 on every dispatch and the app could
+/// only report that the workflow was missing from a repository it had just
+/// created. Copying them makes a generated instance deployable without the
+/// owner hand-copying files out of the upstream project.
+const INSTANCE_ROOT_FILES: [&str; 10] = [
+    "package.json",
+    "package-lock.json",
+    ".nvmrc",
+    "tsconfig.json",
+    "next.config.ts",
+    "tailwind.config.ts",
+    "postcss.config.mjs",
+    "components.json",
+    "eslint.config.mjs",
+    // Documents the NEXT_PUBLIC_* overrides and the production session secret
+    // so a fresh instance owner finds them without the upstream repo.
+    ".env.example",
+];
+
+/// The workflows the admin app can start. Each one is dispatched by name from
+/// `github.rs`, so the names here and there have to stay the same;
+/// `scripts/check-instance-workflows.mjs` fails the build when they drift.
+const INSTANCE_WORKFLOWS: [&str; 3] = [
+    ".github/workflows/deploy.yml",
+    ".github/workflows/migrate.yml",
+    ".github/workflows/update.yml",
+];
+
+/// Copy the loose files into the target, creating any folder they live in.
+/// `.github/workflows/` does not exist in a fresh target, so the parents have to
+/// be created here; a missing source file is skipped rather than failing, which
+/// keeps a source checkout without one of the optional files usable.
+fn copy_instance_files(source_root: &Path, target: &Path) -> Result<Vec<String>, String> {
+    let mut copied = Vec::new();
+    for rel in INSTANCE_ROOT_FILES.iter().chain(INSTANCE_WORKFLOWS.iter()) {
+        let source = source_root.join(rel);
+        if !source.is_file() {
+            continue;
+        }
+        let dest = target.join(rel);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::copy(&source, &dest).map_err(|e| e.to_string())?;
+        copied.push((*rel).to_string());
+    }
+    Ok(copied)
+}
+
 fn is_generator_excluded(rel: &str) -> bool {
     let rel = rel.replace('\\', "/");
     let rel = rel.trim_start_matches('/');
@@ -309,27 +365,7 @@ fn generate_instance_sync(opts: InstanceOptions, template_root: Option<PathBuf>)
         }
     }
 
-    for root_file in [
-        "package.json",
-        "package-lock.json",
-        ".nvmrc",
-        "tsconfig.json",
-        "next.config.ts",
-        "tailwind.config.ts",
-        "postcss.config.mjs",
-        "components.json",
-        "eslint.config.mjs",
-        // Documents the NEXT_PUBLIC_* overrides and the production session
-        // secret so a fresh instance owner finds them without the upstream repo.
-        ".env.example",
-    ] {
-        let sf = source_root.join(root_file);
-        let tf = target.join(root_file);
-        if sf.is_file() {
-            fs::copy(&sf, &tf).map_err(|e| e.to_string())?;
-            created_files.push(root_file.into());
-        }
-    }
+    created_files.extend(copy_instance_files(&source_root, &target)?);
 
     if let Some(cloud) = opts.cloud.as_ref().filter(|cloud| cloud.enabled) {
         let package_path = target.join("package.json");
@@ -724,8 +760,8 @@ fn chrono_now_iso() -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        configure_worker_toml, exams_db_name, generate_instance_sync, is_generator_excluded,
-        InstanceCloudOptions, InstanceOptions,
+        configure_worker_toml, copy_instance_files, exams_db_name, generate_instance_sync,
+        is_generator_excluded, InstanceCloudOptions, InstanceOptions, INSTANCE_WORKFLOWS,
     };
     use std::path::PathBuf;
 
@@ -761,6 +797,45 @@ mod tests {
         assert!(derived.chars().count() <= 63);
         assert!(!derived.trim_end_matches('-').ends_with("--"));
         assert!(derived.ends_with("-exams"));
+    }
+
+    #[test]
+    fn a_generated_instance_carries_the_workflows_the_app_dispatches() {
+        use std::fs;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("osler-instance-copy-{stamp}"));
+        let source = base.join("source");
+        let target = base.join("target");
+        fs::create_dir_all(source.join(".github/workflows")).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        for rel in INSTANCE_WORKFLOWS {
+            fs::write(source.join(rel), "name: x\n").unwrap();
+        }
+        fs::write(source.join("package.json"), "{}").unwrap();
+
+        let copied = copy_instance_files(&source, &target).unwrap();
+
+        // The folder a fresh target does not have yet is created for them.
+        for rel in INSTANCE_WORKFLOWS {
+            assert!(target.join(rel).is_file(), "{rel} did not reach the instance");
+            assert!(copied.contains(&rel.to_string()), "{rel} was not reported as created");
+        }
+        assert!(target.join("package.json").is_file());
+        // A source checkout without an optional root file is not an error.
+        assert!(!copied.contains(&"tsconfig.json".to_string()));
+        fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn the_workflow_list_is_three_workflow_files() {
+        assert_eq!(INSTANCE_WORKFLOWS.len(), 3);
+        for rel in INSTANCE_WORKFLOWS {
+            assert!(rel.starts_with(".github/workflows/"), "{rel}");
+            assert!(rel.ends_with(".yml"), "{rel}");
+        }
     }
 
     #[test]
