@@ -72,6 +72,16 @@ test("losing the policy command is caught", () => {
   assert.match(found, /no longer exposes the production environment/);
 });
 
+test("a card that dispatches without naming a missing setting is caught", () => {
+  const broken = { ...files, deployJs: files.deployJs.replace('missingDeploySettings(state, "deploy")', "[]") };
+  assert.match(checkRunExplanation(broken).join("; "), /deploy\.js does not check the settings a deploy run reads/);
+});
+
+test("a required setting the check forgets is caught", () => {
+  const broken = { ...files, mainJs: files.mainJs.replaceAll('"CF_PAGES_PROJECT"', '"SOMETHING_ELSE"') };
+  assert.match(checkRunExplanation(broken).join("; "), /does not look for CF_PAGES_PROJECT/);
+});
+
 test("every state GitHub can send has a word", () => {
   for (const value of [...RUN_STATES.status, ...RUN_STATES.conclusion]) {
     assert.match(files.i18n, new RegExp(`"run\\.(status|conclusion)\\.${value}":`), value);
