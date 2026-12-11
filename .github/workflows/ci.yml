@@ -211,6 +211,8 @@ jobs:
 
       - name: A folder that is not an instance is refused once
         run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
+      - name: Update says so when there is no shared history
+        run: node --test tauri-admin/scripts/check-update-history.test.mjs
 
   # Tauri compiles different code per platform, so a Windows-only or macOS-only
   # break used to survive every pull request and surface at a release tag. This
