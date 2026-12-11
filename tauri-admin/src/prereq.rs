@@ -236,12 +236,12 @@ fn run_cmd_shell_status(args: &[&str]) -> Option<(bool, String)> {
 pub async fn check_prerequisites() -> Result<PrereqsReport, String> {
     // Spawn blocking I/O on the blocking thread pool so we don't block
     // the async executor or the Tauri message loop.
-    tauri::async_runtime::spawn_blocking(check_prerequisites_sync)
+    tauri::async_runtime::spawn_blocking(check_prerequisites_sync_public)
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn check_prerequisites_sync() -> Result<PrereqsReport, String> {
+pub(crate) fn check_prerequisites_sync_public() -> Result<PrereqsReport, String> {
     // Run all four checks concurrently — total wall-clock time ≈ slowest single check
     // instead of the sum of all four.
     let (node_res, git_res, wrangler_res, cf_res) = std::thread::scope(|s| {

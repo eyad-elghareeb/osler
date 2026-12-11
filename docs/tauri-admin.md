@@ -1005,6 +1005,21 @@ If you have a CI pipeline that builds the admin, add a step to commit the update
 
 ## 17. Troubleshooting
 
+### What to send when something goes wrong
+
+**Settings → Diagnostics → Save diagnostics file** writes one text file to the
+folder you choose. It contains the app version, the operating system, the
+instance folder, the core commit it runs, its repository and branch, the site
+and deploy settings, the health check result, the versions of the tools found on
+the computer, and the list of instances. That is everything needed to see the
+state of an instance without asking the owner to run commands.
+
+It contains no secrets. The saved GitHub token, `.env`, `.dev.vars` and the
+Cloudflare wrangler file are never read, and any setting whose name looks like a
+credential (`api_token`, `client_secret`, `encryption_key`) is written as
+`<set>` or `<empty>`, so the reader learns whether a credential exists without
+learning what it is.
+
 ### Common issues
 
 #### `error: failed to run custom build command for 'tauri-build'

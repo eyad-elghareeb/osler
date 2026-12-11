@@ -153,6 +153,8 @@
               ],
             }
           : { instances: [] };
+      case "save_diagnostics":
+        return { path: (args && args.path) || "/tmp/osler-diagnostics.txt", bytes: 4096, sections: 8 };
       case "instances_upstream_status":
         // The preview shows one instance behind main so the badge can be looked
         // at without a GitHub account.

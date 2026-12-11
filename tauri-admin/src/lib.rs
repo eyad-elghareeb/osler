@@ -11,6 +11,7 @@ pub mod config;
 pub mod core_sync;
 pub mod d1;
 pub mod deploy;
+pub mod diagnostics;
 pub mod github;
 pub mod health;
 pub mod instances;
