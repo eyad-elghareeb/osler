@@ -161,6 +161,29 @@
               ],
             }
           : { instances: [] };
+      case "content_report":
+        return preview
+          ? {
+              root: fakeRoot,
+              contentDir: "public/osler-content",
+              packs: 3,
+              items: 26,
+              types: [
+                { type: "qbank", present: true, items: 20, packs: [
+                  { uid: "quiz-cardiology", title: "Cardiology", path: "cardiology/", count: 12, tags: ["STEMI", "arrhythmia"], modified: 1796900000, missing: [] },
+                  { uid: "quiz-anatomy", title: "Anatomy", path: "anatomy/", count: 8, tags: ["upper limb"], modified: 1796800000, missing: ["cover.png"] },
+                ] },
+                { type: "flashcard", present: true, items: 6, packs: [
+                  { uid: "cards-pharm", title: "Pharmacology cards", path: "pharm/", count: 6, tags: [], modified: 1796700000, missing: [] },
+                ] },
+                { type: "library", present: false, items: 0, packs: [] },
+              ],
+              problems: [
+                { kind: "missing-file", where: "public/osler-content/qbank/anatomy", detail: "cover.png" },
+                { kind: "duplicate-uid", where: "quiz-cardiology", count: 2 },
+              ],
+            }
+          : null;
       case "update_check":
         // A newer release than the one the preview shows, so the card can be
         // read in both its states without asking GitHub.
@@ -444,6 +467,7 @@
     { route: "configure", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", labelKey: "nav.configure" },
     { route: "cloud-services", icon: "M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4", labelKey: "nav.cloudServices" },
     { route: "run-publish", icon: "M3.5 13.5 12 5l8.5 8.5 M5 12v8h14v-8 M12 5v15", labelKey: "nav.runPublish" },
+    { route: "content", icon: "M4 5h16M4 12h10M4 19h7", labelKey: "nav.content" },
     { route: "migrations", icon: "M4 7h16M4 12h16M4 17h10", labelKey: "nav.migrations" },
     { route: "prereq", icon: "M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", labelKey: "nav.prereqs" },
   ];
@@ -643,6 +667,7 @@
     register("configure", window.OslerAdminViews.configure);
     register("cloud-services", window.OslerAdminViews.cloudServices);
     register("run-publish", window.OslerAdminViews.runPublish);
+    register("content", window.OslerAdminViews.content);
     register("migrations", window.OslerAdminViews.migrations);
     register("start", window.OslerAdminViews.start);
     register("git", window.OslerAdminViews.git);
