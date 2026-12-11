@@ -1,18 +1,67 @@
 /**
- * pdf.js ships its declarations under `types/` and its code under `build/` and
- * `web/`, with no export map to join them. The app imports the two runtime
- * entry points directly (so the bundler picks the ESM build and the worker URL
- * resolves), which leaves TypeScript with no declaration for those paths. This
- * file points each one at the declarations the package already ships.
+ * The slice of pdf.js the reader uses, declared here on purpose.
+ *
+ * pdf.js ships its code under `build/` and `web/` and its declarations under
+ * `types/`, with no export map joining the two, so a direct import of the
+ * runtime entry points has no types to read. Re-exporting the package's own
+ * `types/` tree was worse than this: those files move between releases and the
+ * re-export broke on the version CI installs. The API below is the stable,
+ * documented surface the reader actually calls, and nothing else is typed.
  */
 declare module "pdfjs-dist/build/pdf.mjs" {
-  export * from "pdfjs-dist/types/src/pdf";
+  export const GlobalWorkerOptions: {
+    workerSrc: string;
+    workerPort: Worker | null;
+  };
+  export const AnnotationEditorType: {
+    DISABLE: number;
+    NONE: number;
+    FREETEXT: number;
+    HIGHLIGHT: number;
+    STAMP: number;
+    INK: number;
+    SIGNATURE: number;
+  };
+  export interface PdfDocumentProxy {
+    numPages: number;
+    destroy(): Promise<void>;
+  }
+  export interface PdfLoadingTask {
+    promise: Promise<PdfDocumentProxy>;
+    destroy(): Promise<void>;
+  }
+  export function getDocument(src: { url?: string; data?: ArrayBuffer }): PdfLoadingTask;
 }
 
 declare module "pdfjs-dist/web/pdf_viewer.mjs" {
-  export * from "pdfjs-dist/types/web/pdf_viewer";
-  export { EventBus } from "pdfjs-dist/types/web/event_utils";
-  export { PDFLinkService } from "pdfjs-dist/types/web/pdf_link_service";
+  export class EventBus {
+    on(event: string, callback: (...args: any[]) => void): void;
+    off(event: string, callback: (...args: any[]) => void): void;
+    dispatch(event: string, payload?: unknown): void;
+  }
+  export class PDFLinkService {
+    constructor(options: { eventBus: EventBus });
+    setViewer(viewer: PDFViewer): void;
+    setDocument(pdf: unknown, hash?: string | null): void;
+  }
+  export class PDFViewer {
+    constructor(options: {
+      container: HTMLElement;
+      viewer: HTMLElement;
+      eventBus: EventBus;
+      linkService: PDFLinkService;
+      textLayerMode?: number;
+      annotationEditorMode?: number;
+      annotationEditorHighlightColors?: string;
+    });
+    pagesCount: number;
+    currentPageNumber: number;
+    currentScale: number;
+    currentScaleValue: string;
+    annotationEditorMode: { mode: number };
+    setDocument(pdf: unknown): void;
+    getPageView(index: number): { viewport: { width: number; height: number } } | undefined;
+  }
 }
 
 declare module "pdfjs-dist/web/pdf_viewer.css";
