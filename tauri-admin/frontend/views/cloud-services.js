@@ -118,8 +118,10 @@
       if (!origin) { toast(t("services.worker.originMissing"), "error"); return; }
       originBtn.disabled = true;
       originOut.textContent = t("services.worker.updating");
+      let originSaved = false;
       try {
         await invoke("update_worker_origin", { appOrigin: origin });
+        originSaved = true;
         await invoke("deploy_worker_cli");
         // Poll the shared deploy slot until the worker redeploy lands.
         let guard = 0;
@@ -137,7 +139,10 @@
         originOut.style.color = "var(--success)";
         toast(t("services.worker.redeployed"), "success");
       } catch (error) {
-        originOut.textContent = t("toast.error", { msg: String(error) });
+        const msg = String(error);
+        originOut.textContent = originSaved
+          ? t("services.worker.originSavedDeployFailed", { msg })
+          : t("services.worker.originNotSaved", { msg });
         originOut.style.color = "var(--danger)";
       } finally {
         originBtn.disabled = false;
@@ -202,8 +207,10 @@
         return;
       }
       tsOnBtn.disabled = true;
+      let secretWritten = false;
       try {
         await invoke("setup_write_secrets", { secrets: [{ name: "TURNSTILE_SECRET_KEY", value: tsSecret.input.value.trim() }] });
+        secretWritten = true;
         const next = structuredClone(config);
         next.cloud = next.cloud || {};
         next.cloud.turnstileSiteKey = tsSite.input.value.trim();
@@ -212,15 +219,18 @@
         toast(t("services.turnstile.saved"), "success");
         tsSecret.input.value = "";
       } catch (error) {
-        toast(t("toast.error", { msg: String(error) }), "error");
+        const msg = String(error);
+        toast(secretWritten ? t("services.turnstile.secretSavedConfigFailed", { msg }) : t("toast.error", { msg }), "error");
       } finally {
         tsOnBtn.disabled = false;
       }
     });
     tsOffBtn.addEventListener("click", async () => {
       tsOffBtn.disabled = true;
+      let secretRemoved = false;
       try {
         await invoke("setup_delete_secrets", { names: ["TURNSTILE_SECRET_KEY"] });
+        secretRemoved = true;
         const next = structuredClone(config);
         if (next.cloud) delete next.cloud.turnstileSiteKey;
         await invoke("write_config", { config: next });
@@ -228,7 +238,8 @@
         tsSite.input.value = "";
         toast(t("services.turnstile.disabled"), "success");
       } catch (error) {
-        toast(t("toast.error", { msg: String(error) }), "error");
+        const msg = String(error);
+        toast(secretRemoved ? t("services.turnstile.secretRemovedConfigFailed", { msg }) : t("toast.error", { msg }), "error");
       } finally {
         tsOffBtn.disabled = false;
       }
