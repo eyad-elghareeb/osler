@@ -239,6 +239,9 @@ jobs:
       - name: Field labels are sentence case everywhere
         run: node --test tauri-admin/scripts/check-label-case.test.mjs
 
+      - name: The content import check reads, and refuses rather than guesses
+        run: node --test tauri-admin/scripts/check-content-check.test.mjs
+
       - name: A folder that is not an instance is refused once
         run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
       - name: Update says so when there is no shared history
