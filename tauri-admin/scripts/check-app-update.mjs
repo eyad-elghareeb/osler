@@ -20,7 +20,7 @@ const KEYS = [
   "settings.about.failed",
 ];
 
-export function checkAppUpdate({ settingsJs, i18n, libRs, commandsRs, cargoToml, tauriConf }) {
+export function checkAppUpdate({ settingsJs, i18n, libRs, commandsRs, cargoToml, tauriConf, appUpdateRs }) {
   const problems = [];
 
   if (!/invoke\("update_check"\)/.test(settingsJs)) {
@@ -64,6 +64,34 @@ export function checkAppUpdate({ settingsJs, i18n, libRs, commandsRs, cargoToml,
   }
   if (/"updater"\s*:/.test(tauriConf)) {
     problems.push("tauri.conf.json configures the Tauri updater, which cannot verify anything without a signing key");
+  }
+
+  // The one-click download: the asset comes from the release's own list, the
+  // platform is decided in Rust, and the card says what actually happened.
+  if (!/pub fn pick_asset\(/.test(appUpdateRs)) {
+    problems.push("app_update.rs no longer picks the asset for this platform");
+  }
+  if (!/"picked":\s*pick_asset/.test(appUpdateRs)) {
+    problems.push("update_check no longer reports which asset this platform would use");
+  }
+  if (!/invoke\("app_update_fetch"/.test(settingsJs)) {
+    problems.push("the About card no longer offers the one-click download");
+  }
+  if (!/fetched\.name/.test(settingsJs) || !/fetched\.url/.test(settingsJs)) {
+    problems.push("the card no longer passes the release's own asset name and url");
+  }
+  if (/https:\/\/github\.com\/[^"]*\/releases\/download\//.test(settingsJs)) {
+    problems.push("the card builds a download url itself instead of using the asset's own");
+  }
+  if (!/settings\.about\.noAsset/.test(settingsJs)) {
+    problems.push("the card no longer says when the release has no build for this platform");
+  }
+  const archive = (i18n.match(/"settings\.about\.downloadedArchive":\s*"([^"]*)"/) || [])[1] || "";
+  if (!/not signed/i.test(archive)) {
+    problems.push("the macOS line no longer says the build is unsigned");
+  }
+  if (/updated itself|installed itself|updates automatically/i.test(i18n)) {
+    problems.push("a string claims the app updated or installed itself");
   }
 
   return problems;

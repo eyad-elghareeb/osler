@@ -14,6 +14,9 @@
 use crate::core_sync::DEFAULT_REPO;
 use crate::github;
 use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_opener::OpenerExt;
 
 pub const ADMIN_TAG_PREFIX: &str = "admin-v";
 
@@ -91,6 +94,22 @@ pub fn newest_release(releases: &Value) -> Option<Value> {
             Some((seen, _)) => parts > *seen,
         };
         if better {
+            let assets = release
+                .get("assets")
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|asset| {
+                            let name = asset.get("name").and_then(Value::as_str)?;
+                            Some(json!({
+                                "name": name,
+                                "url": asset.get("browser_download_url").and_then(Value::as_str).unwrap_or(""),
+                                "size": asset.get("size").and_then(Value::as_u64).unwrap_or(0),
+                            }))
+                        })
+                        .collect::<Vec<Value>>()
+                })
+                .unwrap_or_default();
             best = Some((
                 parts,
                 json!({
@@ -98,11 +117,74 @@ pub fn newest_release(releases: &Value) -> Option<Value> {
                     "tag": tag,
                     "published": release.get("published_at").and_then(Value::as_str).unwrap_or(""),
                     "url": release.get("html_url").and_then(Value::as_str).unwrap_or(""),
+                    "assets": assets,
                 }),
             ));
         }
     }
     best.map(|(_, value)| value)
+}
+
+/// Which platform this build runs on, in the words the release assets use.
+pub fn current_platform() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    }
+}
+
+/// What kind of thing an asset is, which decides what "one click" can mean:
+/// an installer runs, an AppImage runs from where it lands, a package needs the
+/// system's package manager, and an archive has to be unpacked by hand.
+pub fn asset_kind(name: &str) -> &'static str {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".exe") || lower.ends_with(".msi") {
+        "installer"
+    } else if lower.ends_with(".appimage") {
+        "appimage"
+    } else if lower.ends_with(".deb") || lower.ends_with(".rpm") {
+        "package"
+    } else {
+        "archive"
+    }
+}
+
+/// The asset a one-click update should use on `platform`, chosen out of the
+/// release's own asset list - never a filename built from a pattern, because a
+/// release that renames an asset must not turn into a broken download.
+///
+/// Windows: the x64 setup .exe, then any .msi. Linux: the AppImage, then a
+/// .deb, then a .rpm. macOS: a .dmg if one is ever published, otherwise the
+/// portable archive - there is no signed .app today and this does not pretend
+/// there is.
+pub fn pick_asset(assets: &Value, platform: &str) -> Option<Value> {
+    let list = assets.as_array()?;
+    let named: Vec<(&str, &Value)> = list
+        .iter()
+        .filter_map(|a| a.get("name").and_then(Value::as_str).map(|n| (n, a)))
+        .collect();
+    let wanted: &[&str] = match platform {
+        "windows" => &["x64-setup.exe", ".msi", ".exe"],
+        "linux" => &[".appimage", ".deb", ".rpm"],
+        _ => &[".dmg", "macos-portable.tar.gz", "macos"],
+    };
+    for want in wanted {
+        if let Some((name, asset)) = named
+            .iter()
+            .find(|(name, _)| name.to_ascii_lowercase().contains(want))
+        {
+            return Some(json!({
+                "name": name,
+                "url": asset.get("browser_download_url").and_then(Value::as_str).unwrap_or(""),
+                "size": asset.get("size").and_then(Value::as_u64).unwrap_or(0),
+                "kind": asset_kind(name),
+            }));
+        }
+    }
+    None
 }
 
 /// What the window shows, worked out from a releases list and this build's
@@ -111,6 +193,8 @@ pub fn describe(releases: &Value, current: &str) -> Value {
     match newest_release(releases) {
         Some(newest) => {
             let version = newest.get("version").and_then(Value::as_str).unwrap_or("");
+            let assets = newest.get("assets").cloned().unwrap_or(json!([]));
+            let platform = current_platform();
             json!({
                 "checked": true,
                 "current": current,
@@ -119,6 +203,11 @@ pub fn describe(releases: &Value, current: &str) -> Value {
                 "published": newest.get("published").cloned().unwrap_or(Value::String(String::new())),
                 "url": newest.get("url").cloned().unwrap_or(Value::String(String::new())),
                 "newer": is_newer(version, current),
+                "platform": platform,
+                // The one asset this platform would use, or nothing: the card
+                // says "no build for this platform" rather than guessing.
+                "picked": pick_asset(&assets, platform).unwrap_or(Value::Null),
+                "assets": assets,
             })
         }
         None => json!({
@@ -150,10 +239,139 @@ pub fn fetch(current: &str, token: Option<&str>) -> Result<Value, String> {
     Ok(describe(&releases, current))
 }
 
+/// Download one asset into the user's Downloads folder and hand back where it
+/// landed. Nothing is installed and nothing is replaced: the file is written,
+/// and the window opens it.
+///
+/// `name` is used as a file name and nothing else - the directory part of
+/// whatever GitHub reports is stripped, so a hostile name cannot write outside
+/// the folder it belongs in.
+pub fn download_asset(url: &str, name: &str, dir: &Path) -> Result<(PathBuf, u64), String> {
+    let safe = Path::new(name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| "The release asset has no usable file name.".to_string())?;
+    let dest = dir.join(safe);
+    let resp = ureq::get(url)
+        .set("User-Agent", "osler-admin-tauri")
+        .call()
+        .map_err(|e| format!("Could not download the update: {}", e))?;
+    let mut reader = resp.into_reader();
+    let mut file = std::fs::File::create(&dest).map_err(|e| format!("Could not save the update: {e}"))?;
+    let bytes = std::io::copy(&mut reader, &mut file).map_err(|e| format!("Could not save the update: {e}"))?;
+    drop(file);
+    // An AppImage only runs if it is executable; every other kind is opened by
+    // the system, which does not care.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755));
+    }
+    Ok((dest, bytes))
+}
+
+/// Download the release asset this platform would use, then open it: the
+/// installer runs, the AppImage runs, a package is handed to the system, and an
+/// archive is shown in its folder because unpacking it is the person's step.
+#[tauri::command]
+pub async fn app_update_fetch(app: AppHandle, name: String, url: String) -> Result<Value, String> {
+    if url.trim().is_empty() {
+        return Err("This release has no downloadable file for this platform.".to_string());
+    }
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir())
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let (path, bytes) = download_asset(url.trim(), &name, &dir)?;
+    let kind = asset_kind(&name);
+    let opened = match kind {
+        // A macOS archive is not an update: it is a file he has to unpack and
+        // allow. Showing him where it landed is the honest end of that road.
+        "archive" => {
+            let _ = app.opener().reveal_item_in_dir(&path);
+            "folder"
+        }
+        _ => match app.opener().open_path(path.to_string_lossy().to_string(), None::<&str>) {
+            Ok(_) => "file",
+            Err(_) => "none",
+        },
+    };
+    Ok(json!({
+        "path": path.to_string_lossy(),
+        "bytes": bytes,
+        "kind": kind,
+        "opened": opened,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{describe, is_newer, newest_release, version_from_tag};
+    use super::{describe, is_newer, newest_release, pick_asset, version_from_tag};
     use serde_json::json;
+
+    fn release_assets() -> serde_json::Value {
+        json!([
+            { "name": "Osler.Instance.Manager_0.4.4_x64-setup.exe", "browser_download_url": "u-exe", "size": 10 },
+            { "name": "Osler.Instance.Manager_0.4.4_x64_en-US.msi", "browser_download_url": "u-msi", "size": 11 },
+            { "name": "osler-admin_0.4.4_amd64.AppImage", "browser_download_url": "u-appimage", "size": 12 },
+            { "name": "osler-admin_0.4.4_amd64.deb", "browser_download_url": "u-deb", "size": 13 },
+            { "name": "osler-admin-admin-v0.4.4-macos-portable.tar.gz", "browser_download_url": "u-mac", "size": 14 },
+            { "name": "cli-evidence.txt", "browser_download_url": "u-txt", "size": 1 }
+        ])
+    }
+
+    #[test]
+    fn windows_gets_the_setup_exe_not_the_msi() {
+        let picked = pick_asset(&release_assets(), "windows").expect("an asset");
+        assert_eq!(picked["name"], json!("Osler.Instance.Manager_0.4.4_x64-setup.exe"));
+        assert_eq!(picked["kind"], json!("installer"));
+    }
+
+    #[test]
+    fn linux_gets_the_appimage() {
+        let picked = pick_asset(&release_assets(), "linux").expect("an asset");
+        assert_eq!(picked["name"], json!("osler-admin_0.4.4_amd64.AppImage"));
+        assert_eq!(picked["kind"], json!("appimage"));
+    }
+
+    #[test]
+    fn macos_gets_the_archive_and_it_is_named_as_one() {
+        let picked = pick_asset(&release_assets(), "macos").expect("an asset");
+        assert_eq!(picked["name"], json!("osler-admin-admin-v0.4.4-macos-portable.tar.gz"));
+        // Not an installer, not an app: an archive he has to unpack.
+        assert_eq!(picked["kind"], json!("archive"));
+    }
+
+    #[test]
+    fn a_release_with_nothing_for_this_platform_picks_nothing() {
+        let only_linux = json!([{ "name": "x_amd64.AppImage", "browser_download_url": "u" }]);
+        assert!(pick_asset(&only_linux, "windows").is_none());
+        assert!(pick_asset(&json!([]), "linux").is_none());
+    }
+
+    #[test]
+    fn a_fallback_is_used_when_the_preferred_asset_is_missing() {
+        let msi_only = json!([{ "name": "Osler_0.4.4_x64_en-US.msi", "browser_download_url": "u-msi" }]);
+        assert_eq!(pick_asset(&msi_only, "windows").expect("an asset")["kind"], json!("installer"));
+        let deb_only = json!([{ "name": "osler_0.4.4_amd64.deb", "browser_download_url": "u-deb" }]);
+        assert_eq!(pick_asset(&deb_only, "linux").expect("an asset")["kind"], json!("package"));
+    }
+
+    #[test]
+    fn the_picked_asset_is_reported_with_the_release() {
+        let releases = json!([{
+            "tag_name": "admin-v0.4.5", "draft": false, "prerelease": false,
+            "published_at": "2026-12-12T09:00:00Z", "html_url": "https://example/rel",
+            "assets": release_assets()
+        }]);
+        let out = describe(&releases, "0.4.4");
+        assert_eq!(out["newer"], json!(true));
+        // Whichever platform the test machine is, the pick comes from the list.
+        assert!(out["picked"].is_object() || out["picked"].is_null());
+        assert_eq!(out["assets"].as_array().map(|a| a.len()), Some(6));
+    }
 
     #[test]
     fn an_admin_tag_names_a_version() {

@@ -210,8 +210,29 @@
               published: "2026-12-12T09:00:00Z",
               url: "https://github.com/eyad-elghareeb/osler/releases/tag/admin-v0.4.5",
               newer: true,
+              platform: "windows",
+              picked: {
+                name: "Osler.Instance.Manager_0.4.5_x64-setup.exe",
+                url: "https://github.com/example/releases/download/admin-v0.4.5/setup.exe",
+                size: 8123456,
+                kind: "installer",
+              },
+              assets: [
+                { name: "Osler.Instance.Manager_0.4.5_x64-setup.exe", size: 8123456 },
+                { name: "osler-admin_0.4.5_amd64.AppImage", size: 9123456 },
+                { name: "osler-admin-admin-v0.4.5-macos-portable.tar.gz", size: 10123456 },
+              ],
             }
           : { checked: false, error: "not in preview" };
+      // ?noasset=1 shows the card when this release has nothing for the
+      // platform: the button must not appear and the line must say why.
+      case "app_update_fetch":
+        return {
+          path: "/tmp/osler-downloads/Osler.Instance.Manager_0.4.5_x64-setup.exe",
+          bytes: 8123456,
+          kind: "installer",
+          opened: "file",
+        };
       case "credential_health":
         // One working credential and one refused, so both lines can be looked at
         // in the preview without a GitHub or Cloudflare account.
