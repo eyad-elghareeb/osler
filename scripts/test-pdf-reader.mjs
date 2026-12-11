@@ -78,7 +78,7 @@ const walk = (dir) => {
   for (const entry of readdirSync(join(ROOT, dir))) {
     const full = join(ROOT, dir, entry);
     if (statSync(full).isDirectory()) out.push(...walk(relative(ROOT, full)));
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(relative(ROOT, full));
+    else if (/\.(ts|tsx)$/.test(entry) && !entry.endsWith(".d.ts")) out.push(relative(ROOT, full));
   }
   return out;
 };
