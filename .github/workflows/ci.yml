@@ -204,6 +204,9 @@ jobs:
       - name: A refused run says why it was refused
         run: node --test tauri-admin/scripts/check-run-explanation.test.mjs
 
+      - name: The instance updater speaks the window's language
+        run: node --test tauri-admin/scripts/check-updater-words.test.mjs
+
   # Tauri compiles different code per platform, so a Windows-only or macOS-only
   # break used to survive every pull request and surface at a release tag. This
   # job compiles and tests the admin app on the other platforms, on every pull

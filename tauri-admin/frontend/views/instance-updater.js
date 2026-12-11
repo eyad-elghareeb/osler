@@ -8,7 +8,34 @@
   "use strict";
 
   const { invoke, toast, helpers } = window.OslerAdmin;
-  const { el, svgIcon, t } = helpers;
+  const { el, svgIcon, t, formatWhen } = helpers;
+  // A kept path and why. The backend sends a reason code, never a sentence, so
+  // the Arabic window stays Arabic; a code this window has no word for still
+  // shows its path rather than nothing.
+  function keptLine(entry) {
+    const path = typeof entry === "string" ? entry : (entry && entry.path) || "";
+    const reason = entry && entry.reason ? entry.reason : "";
+    if (!reason) return path;
+    const key = "updater.kept." + reason;
+    const text = t(key);
+    return text === key ? path : path + " (" + text + ")";
+  }
+
+  // One date format, in the window's language. The backend also sends a
+  // pre-formatted English date; the epoch is what the rest of the app formats,
+  // so an Arabic window does not end up with "Dec 10, 2026, 9:20 PM" in it.
+  function backupWhen(backup) {
+    if (backup && backup.timestamp) return formatWhen(backup.timestamp);
+    return (backup && backup.formattedDate) || "";
+  }
+
+  function diffLabel(status) {
+    const key = "updater.diff." + status;
+    const text = t(key);
+    return text === key ? status : text;
+  }
+
+
 
   window.OslerAdminViews = window.OslerAdminViews || {};
   window.OslerAdminViews.instanceUpdater = async function (view) {
@@ -281,7 +308,8 @@
           },
         },
         el("div", { style: { fontWeight: "600", color: "var(--success)", marginBottom: "0.25rem" } }, "🛡️ " + t("updater.protectedTitle")),
-        el("div", { style: { color: "var(--text-muted)", fontSize: "0.75rem" } }, (rep.preservedPaths || []).join(" · "))
+        el("div", { style: { color: "var(--text-muted)", fontSize: "0.75rem" } },
+          (rep.preservedPaths || []).map((p) => keptLine(p)).join(" · "))
       );
       card.appendChild(protBanner);
 
@@ -314,7 +342,7 @@
             el("span", { style: { color: f.status === "added" ? "var(--success)" : "var(--primary)" } },
               (f.status === "added" ? "+ " : "~ ") + f.path
             ),
-            el("span", { class: "badge " + (f.status === "added" ? "badge-success" : "badge-accent"), style: { fontSize: "0.6875rem" } }, f.status)
+            el("span", { class: "badge " + (f.status === "added" ? "badge-success" : "badge-accent"), style: { fontSize: "0.6875rem" } }, diffLabel(f.status))
           );
           filesContainer.appendChild(row);
         }
@@ -383,7 +411,8 @@
             "div",
             {},
             el("div", { style: { fontWeight: "600", fontSize: "0.8125rem" } }, bkp.id),
-            el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } }, `${bkp.fileCount} files · ${bkp.formattedDate}`)
+            el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } },
+              t("updater.fileCount", { count: String(bkp.fileCount || 0) }) + " · " + backupWhen(bkp))
           ),
           el(
             "button",

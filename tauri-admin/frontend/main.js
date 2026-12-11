@@ -94,16 +94,16 @@
             { path: "cloudflare/worker/migrations/0003_content_sync.sql", status: "added", sizeDiff: 850 },
           ],
           preservedPaths: [
-            "public/osler-content/ (All question banks, flashcards, articles, images)",
-            "public/osler.config.json (Branding, site name, enabled engines)",
-            "cloudflare/worker/wrangler.toml (Database IDs & bindings)",
-            ".env / .env.local / .dev.vars (All secrets & credentials)",
-            ".git/ (Instance git history)",
+            { path: "public/osler-content/", reason: "content" },
+            { path: "public/osler.config.json", reason: "config" },
+            { path: "cloudflare/worker/wrangler.toml", reason: "bindings" },
+            { path: ".env / .env.local / .dev.vars", reason: "secrets" },
+            { path: ".git/", reason: "history" },
           ],
         };
       case "list_instance_backups":
         return [
-          { id: "backup-1723870000", timestamp: 1723870000, formattedDate: "Backup @ 1723870000s", path: "/backup/1", fileCount: 42 },
+          { id: "backup-1723870000", timestamp: 1723870000, formattedDate: "Dec 10, 2026, 9:20 PM", path: "/backup/1", fileCount: 42 },
         ];
       case "list_files":
         return preview
