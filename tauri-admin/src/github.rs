@@ -60,6 +60,8 @@ const LOCAL_CALLBACK_PORT: u16 = 7878;
 const OAUTH_SCOPES: &str = "repo user";
 
 const GH_API_BASE: &str = "https://api.github.com";
+/// The same base, for the few callers outside this module (the update check).
+pub(crate) const API_BASE: &str = GH_API_BASE;
 const GH_OAUTH_AUTHORIZE: &str = "https://github.com/login/oauth/authorize";
 const GH_OAUTH_TOKEN: &str = "https://github.com/login/oauth/access_token";
 
@@ -434,6 +436,23 @@ fn authed_patch(url: &str, token: &str, body: &Value) -> Result<ureq::Response, 
         .set("Content-Type", "application/json")
         .send_string(&body.to_string())
         .map_err(|e| format!("GitHub PATCH failed: {}", e))
+}
+
+/// A JSON GET against the GitHub API with or without a token, so a window that
+/// is not signed in can still read a public repository. Anything that is not a
+/// 2xx comes back as the reason, not as an empty list.
+pub(crate) fn get_json_optional_token(url: &str, token: Option<&str>) -> Result<Value, String> {
+    let resp = match token.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(token) => authed_get(url, token)?,
+        None => agent()
+            .get(url)
+            .set("Accept", "application/vnd.github+json")
+            .set("X-GitHub-Api-Version", "2022-11-28")
+            .set("User-Agent", "osler-admin-tauri")
+            .call()
+            .map_err(|e| format!("GitHub GET failed: {}", e))?,
+    };
+    response_to_json(resp)
 }
 
 fn response_to_json(resp: ureq::Response) -> Result<Value, String> {

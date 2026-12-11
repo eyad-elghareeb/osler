@@ -161,6 +161,20 @@
               ],
             }
           : { instances: [] };
+      case "update_check":
+        // A newer release than the one the preview shows, so the card can be
+        // read in both its states without asking GitHub.
+        return preview
+          ? {
+              checked: true,
+              current: "0.4.4",
+              repo: "eyad-elghareeb/osler",
+              latest: "0.4.5",
+              published: "2026-12-12T09:00:00Z",
+              url: "https://github.com/eyad-elghareeb/osler/releases/tag/admin-v0.4.5",
+              newer: true,
+            }
+          : { checked: false, error: "not in preview" };
       case "credential_health":
         // One working credential and one refused, so both lines can be looked at
         // in the preview without a GitHub or Cloudflare account.
