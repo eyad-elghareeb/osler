@@ -19,7 +19,17 @@ test("dropping actions: read is caught", () => {
   const broken = {
     releaseYml: files.releaseYml.replace("      actions: read\n", ""),
   };
-  assert.match(checkCliProof(broken).join("; "), /does not grant actions: read/);
+  assert.match(checkCliProof(broken).join("; "), /does not grant contents: write and actions: read/);
+});
+
+test("a read-only token on the portable job is caught", () => {
+  const broken = {
+    releaseYml: files.releaseYml.replace(
+      "    permissions:\n      contents: write\n    steps:",
+      "    permissions:\n      contents: read\n    steps:"
+    ),
+  };
+  assert.match(checkCliProof(broken).join("; "), /portable job does not grant contents: write/);
 });
 
 test("uploading the evidence only on success is caught", () => {
