@@ -341,13 +341,15 @@
     function renderSite(parent) {
       const card = el("div", { class: "card", style: { padding: "1.5rem" } });
       card.appendChild(el("h2", { style: { marginBottom: "0.75rem" } }, t("config.tab.site")));
-      card.appendChild(labeled(t("config.site.name"), textInput(cfg.site.name, (v) => cfg.site.name = v)));
-      card.appendChild(labeled(t("config.site.shortName"), textInput(cfg.site.shortName, (v) => cfg.site.shortName = v), t("config.site.shortNameHint")));
-      card.appendChild(labeled(t("config.site.tagline"), textInput(cfg.site.tagline, (v) => cfg.site.tagline = v)));
-      card.appendChild(labeled(t("config.site.githubRepo"), textInput(cfg.site.githubRepo, (v) => cfg.site.githubRepo = v), t("config.site.githubRepoHint")));
-      card.appendChild(labeled(t("config.site.organisation"), textInput(cfg.site.organisation, (v) => cfg.site.organisation = v)));
-      card.appendChild(labeled(t("config.site.supportEmail"), textInput(cfg.site.supportEmail || "", (v) => cfg.site.supportEmail = v)));
-      card.appendChild(labeled(t("config.site.url"), textInput(cfg.site.url || "", (v) => cfg.site.url = v), t("config.site.urlHint")));
+      // Each field says what it feeds and what happens when it is left empty.
+      // A value he has to guess at is a value he will either fear or get wrong.
+      card.appendChild(labeled(t("config.site.name"), textInput(cfg.site.name, (v) => cfg.site.name = v), t("config.site.nameHelp")));
+      card.appendChild(labeled(t("config.site.shortName"), textInput(cfg.site.shortName, (v) => cfg.site.shortName = v), t("config.site.shortNameHelp")));
+      card.appendChild(labeled(t("config.site.tagline"), textInput(cfg.site.tagline, (v) => cfg.site.tagline = v), t("config.site.taglineHelp")));
+      card.appendChild(labeled(t("config.site.githubRepo"), textInput(cfg.site.githubRepo, (v) => cfg.site.githubRepo = v), t("config.site.githubRepoHelp")));
+      card.appendChild(labeled(t("config.site.organisation"), textInput(cfg.site.organisation, (v) => cfg.site.organisation = v), t("config.site.organisationHelp")));
+      card.appendChild(labeled(t("config.site.supportEmail"), textInput(cfg.site.supportEmail || "", (v) => cfg.site.supportEmail = v), t("config.site.supportEmailHelp")));
+      card.appendChild(labeled(t("config.site.url"), textInput(cfg.site.url || "", (v) => cfg.site.url = v), t("config.site.urlHelp")));
       parent.appendChild(card);
     }
 
