@@ -193,7 +193,20 @@
     s.busy = true;
     render();
     try {
-      const res = await invoke("d1_restore_bookmark", { database, bookmark: entry.bookmark });
+      let res = await invoke("d1_restore_bookmark", { database, bookmark: entry.bookmark });
+      // The backend refuses a restore point that predates later work rather
+      // than undoing it quietly. Ask, with both times on screen, and only then
+      // restore anyway.
+      if (res && res.stale) {
+        const when = new Date(res.backupAt * 1000).toLocaleString();
+        const changed = new Date(res.changedAt * 1000).toLocaleString();
+        if (!window.confirm(t("migrations.staleConfirm", { database, when, changed }))) {
+          s.busy = false;
+          render();
+          return;
+        }
+        res = await invoke("d1_restore_bookmark", { database, bookmark: entry.bookmark, force: true });
+      }
       toast(t("migrations.restoreBookmarkDone", { database, when: entry.when }), "success", 6000);
       if (res && res.beforeBookmark) {
         toast(t("migrations.restoreBookmarkBefore", { bookmark: res.beforeBookmark }), "info", 9000);
@@ -214,7 +227,19 @@
     s.busy = true;
     render();
     try {
-      const res = await invoke("d1_restore", { database, backup: entry.name });
+      let res = await invoke("d1_restore", { database, backup: entry.name });
+      // Same rule as a bookmark: a backup older than later work would undo it,
+      // so it is refused until the owner confirms with both times in view.
+      if (res && res.stale) {
+        const when = new Date(res.backupAt * 1000).toLocaleString();
+        const changed = new Date(res.changedAt * 1000).toLocaleString();
+        if (!window.confirm(t("migrations.staleConfirm", { database, when, changed }))) {
+          s.busy = false;
+          render();
+          return;
+        }
+        res = await invoke("d1_restore", { database, backup: entry.name, force: true });
+      }
       toast(t("migrations.restoreDone", { database, when: entry.when }), "success");
       if (res && res.safetyBackup) {
         toast(t("migrations.restoreSafety", { path: res.safetyBackup }), "info", 8000);
