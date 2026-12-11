@@ -7,14 +7,30 @@
  * browsers don't render PDFs in iframes.
  */
 
+import dynamic from "next/dynamic";
 import { FileText, ExternalLink, Download } from "lucide-react";
+import { isExperimentalOn } from "@/lib/osler/experimental";
 import { useI18n } from "./i18n-provider";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { haptic } from "@/lib/osler/native";
 
+/** The reader is a chunk of its own: pdf.js and its worker are heavy, and no
+ *  article should download them unless a PDF is actually open. */
+const PdfReader = dynamic(
+  () => import("./pdf-reader/pdf-reader").then((m) => m.PdfReader),
+  { ssr: false }
+);
+
 export function PdfViewer({ url, title }: { url: string; title: string }) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
+
+  // The experimental reader replaces the browser's viewer on every device,
+  // phone included: a phone cannot render a PDF in an iframe, which is why the
+  // old surface offered a download instead. With the flag off nothing changes.
+  if (isExperimentalOn("annotations")) {
+    return <PdfReader url={url} title={title} />;
+  }
 
   if (isMobile) {
     return (
