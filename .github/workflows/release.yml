@@ -102,6 +102,11 @@ jobs:
             experimental: true
     runs-on: ${{ matrix.platform }}
     continue-on-error: ${{ matrix.experimental }}
+    # Both the artifact upload and `gh release upload` need to write to the
+    # release, which a read-only token is refused with "Resource not
+    # accessible by integration".
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -219,10 +224,11 @@ jobs:
     if: always() && needs.portable.result != 'cancelled'
     runs-on: windows-latest
     # The third check below runs `osler status`, which reads the repository's
-    # workflow runs. Without actions: read GitHub answers 403 and the check
-    # fails on this job's permissions rather than on anything the program did.
+    # workflow runs, so this job needs actions: read; and it attaches its
+    # evidence to the release, so it needs contents: write. Without either,
+    # GitHub answers 403 and the check fails on permissions, not on the program.
     permissions:
-      contents: read
+      contents: write
       actions: read
     steps:
       - uses: actions/checkout@v4
