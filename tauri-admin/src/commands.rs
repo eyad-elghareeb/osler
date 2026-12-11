@@ -188,6 +188,16 @@ pub fn version() -> String {
     crate::VERSION.to_string()
 }
 
+/// What content the open instance holds, and what is wrong with it. Read-only:
+/// it walks the instance's content folder and writes nothing.
+#[tauri::command]
+pub async fn content_report(state: State<'_, ProjectRoot>) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    tauri::async_runtime::spawn_blocking(move || Ok(crate::content::report(&root)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Is there a newer release of this app? Check and notify only: it reports the
 /// version, its date and the release page, and installs nothing.
 #[tauri::command]

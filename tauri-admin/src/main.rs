@@ -38,6 +38,7 @@ fn main() {
             // Project / picker
             commands::version,
             commands::update_check,
+            commands::content_report,
             commands::set_project_root,
             commands::project_state,
             // File CRUD
