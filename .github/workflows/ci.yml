@@ -236,6 +236,9 @@ jobs:
       - name: The git words and the setup banner explain themselves
         run: node --test tauri-admin/scripts/check-first-use-git.test.mjs
 
+      - name: Field labels are sentence case everywhere
+        run: node --test tauri-admin/scripts/check-label-case.test.mjs
+
       - name: A folder that is not an instance is refused once
         run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
       - name: Update says so when there is no shared history

@@ -187,7 +187,7 @@
       "build.status.done": "Done (exit {code})",
       "build.status.stopped": "Stopped",
       "build.status.failed": "Failed (exit {code})",
-      "build.empty": "Nothing has run yet. Press Run build to check the site compiles, or Run start to see it running. What the run says appears here.",
+      "build.empty": "Nothing has run yet. Press Run build to check the site compiles, or Run start to see it running. The log lines and the preview appear here.",
       "build.note": "Build uses bun if available, otherwise npm.",
 
       "git.title": "Git",
@@ -1499,7 +1499,7 @@
       "build.status.done": "تم (خروج {code})",
       "build.status.stopped": "موقوف",
       "build.status.failed": "فشل (خروج {code})",
-      "build.empty": "مفيش تشغيل لسه. اضغط \"ابنِ الموقع\" عشان تتأكد إن الموقع بيتبني، أو \"شغّل الموقع\" عشان تشوفه شغال. اللي بيقوله التشغيل بيظهر هنا.",
+      "build.empty": "مفيش تشغيل لسه. اضغط \"ابنِ الموقع\" عشان تتأكد إن الموقع بيتبني، أو \"شغّل الموقع\" عشان تشوفه شغال. سطور السجل والمعاينة هيظهروا هنا.",
       "build.note": "يستخدم البناء bun إذا كان متاحًا، وإلا npm.",
 
       "git.title": "Git",

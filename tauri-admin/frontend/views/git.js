@@ -238,7 +238,7 @@
     ));
 
     // Status table
-    wrap.appendChild(el("div", { class: "label", style: { marginTop: "0.5rem", textTransform: "none", letterSpacing: "normal", fontSize: "0.8125rem" } }, t("git.status")));
+    wrap.appendChild(el("div", { class: "label", style: { marginTop: "0.5rem" } }, t("git.status")));
     wrap.appendChild(note(t("git.termWorkingTree")));
     const summary = el("div", { id: "git-status-summary", style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "0.5rem" } }, "…");
     wrap.appendChild(summary);
