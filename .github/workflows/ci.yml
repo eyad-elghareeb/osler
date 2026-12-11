@@ -206,6 +206,8 @@ jobs:
 
       - name: The instance updater speaks the window's language
         run: node --test tauri-admin/scripts/check-updater-words.test.mjs
+      - name: A lost connection reads as a lost connection
+        run: node --test tauri-admin/scripts/check-network-errors.test.mjs
 
   # Tauri compiles different code per platform, so a Windows-only or macOS-only
   # break used to survive every pull request and surface at a release tag. This

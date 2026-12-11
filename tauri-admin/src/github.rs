@@ -391,6 +391,23 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
+/// What a person sees when GitHub cannot be reached at all.
+///
+/// ureq's own text ("Network Error: error sending request for url (...)") is
+/// English, technical and unactionable, and the views show backend errors as
+/// they arrive. One sentence here, translated by the window, and the technical
+/// detail stays out of the toast.
+pub(crate) const NETWORK_ERROR: &str = "Could not reach GitHub. Check this computer's connection and try again.";
+
+/// A failed request is either "GitHub answered with a status", which callers
+/// already turn into a plain sentence, or "GitHub was never reached".
+fn request_failure(verb: &str, error: ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(_, _) => format!("GitHub {} failed: {}", verb, error),
+        ureq::Error::Transport(_) => NETWORK_ERROR.to_string(),
+    }
+}
+
 fn authed_get(url: &str, token: &str) -> Result<ureq::Response, String> {
     agent()
         .get(url)
@@ -399,7 +416,7 @@ fn authed_get(url: &str, token: &str) -> Result<ureq::Response, String> {
         .set("X-GitHub-Api-Version", "2022-11-28")
         .set("User-Agent", "osler-admin-tauri")
         .call()
-        .map_err(|e| format!("GitHub GET failed: {}", e))
+        .map_err(|e| request_failure("GET", e))
 }
 
 fn authed_post(url: &str, token: &str, body: &Value) -> Result<ureq::Response, String> {
@@ -411,7 +428,7 @@ fn authed_post(url: &str, token: &str, body: &Value) -> Result<ureq::Response, S
         .set("User-Agent", "osler-admin-tauri")
         .set("Content-Type", "application/json")
         .send_string(&body.to_string())
-        .map_err(|e| format!("GitHub POST failed: {}", e))
+        .map_err(|e| request_failure("POST", e))
 }
 
 fn authed_put(url: &str, token: &str, body: &Value) -> Result<ureq::Response, String> {
@@ -423,7 +440,7 @@ fn authed_put(url: &str, token: &str, body: &Value) -> Result<ureq::Response, St
         .set("User-Agent", "osler-admin-tauri")
         .set("Content-Type", "application/json")
         .send_string(&body.to_string())
-        .map_err(|e| format!("GitHub PUT failed: {}", e))
+        .map_err(|e| request_failure("PUT", e))
 }
 
 fn authed_patch(url: &str, token: &str, body: &Value) -> Result<ureq::Response, String> {
@@ -435,7 +452,7 @@ fn authed_patch(url: &str, token: &str, body: &Value) -> Result<ureq::Response, 
         .set("User-Agent", "osler-admin-tauri")
         .set("Content-Type", "application/json")
         .send_string(&body.to_string())
-        .map_err(|e| format!("GitHub PATCH failed: {}", e))
+        .map_err(|e| request_failure("PATCH", e))
 }
 
 /// A JSON GET against the GitHub API with or without a token, so a window that
@@ -450,7 +467,7 @@ pub(crate) fn get_json_optional_token(url: &str, token: Option<&str>) -> Result<
             .set("X-GitHub-Api-Version", "2022-11-28")
             .set("User-Agent", "osler-admin-tauri")
             .call()
-            .map_err(|e| format!("GitHub GET failed: {}", e))?,
+            .map_err(|e| request_failure("GET", e))?,
     };
     response_to_json(resp)
 }

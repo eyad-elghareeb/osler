@@ -9,7 +9,7 @@
   "use strict";
 
   const { invoke, toast, helpers } = window.OslerAdmin;
-  const { el, svgIcon, t, formatWhen, missingDeploySettings } = helpers;
+  const { el, svgIcon, t, formatWhen, missingDeploySettings, errorText } = helpers;
 
   let targets = [];
   let state = {}; // database -> { pending, applied, checked, backup, busy }
@@ -181,7 +181,7 @@
       rememberGh(database);
       toast(t("migrations.githubDispatched", { action, repo: gh.repo.trim() }), "success", 7000);
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
     } finally {
       gh.busy = false;
       render();
@@ -215,7 +215,7 @@
         }
       }
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
     } finally {
       gh.busy = false;
       render();
@@ -235,7 +235,7 @@
       toast(t("migrations.bookmarkDone", { database }), "success");
       s.bookmarks = (res && res.history) || [];
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 8000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 8000);
     } finally {
       s.busy = false;
       render();
@@ -282,7 +282,7 @@
       if (cloud.configured) toast(t("migrations.cloudSaved", { bucket: cloud.bucket }), "success");
       await loadCloud();
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
     }
   }
 
@@ -294,7 +294,7 @@
       toast(t("migrations.cloudUploaded", { name: entry.name, bucket: res.bucket }), "success", 7000);
       await loadCloud();
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
     } finally {
       cloud.busy = false;
       renderCloud();
@@ -315,7 +315,7 @@
       }
       await loadCloud();
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
     } finally {
       cloud.busy = false;
       renderCloud();
@@ -436,7 +436,7 @@
       try {
         await ensureRestoreProof();
       } catch (e) {
-        toast(t("toast.error", { msg: String(e) }), "error", 9000);
+        toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
       } finally {
         btn.disabled = false;
         await loadRestoreProof();
@@ -486,7 +486,7 @@
       }
       await loadBackups(database);
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
     } finally {
       s.busy = false;
       render();
@@ -519,7 +519,7 @@
       }
       await loadBackups(database);
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     } finally {
       s.busy = false;
       render();
@@ -536,7 +536,7 @@
       s.applied = res.applied || [];
       s.checked = true;
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     } finally {
       s.busy = false;
       render();
@@ -553,7 +553,7 @@
       toast(t("migrations.backupDone", { database }), "success");
       await loadBackups(database);
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     } finally {
       s.busy = false;
       render();
@@ -573,7 +573,7 @@
       toast(t("migrations.applied", { database }), "success");
       await checkStatus(database);
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     } finally {
       s.busy = false;
       render();
@@ -604,7 +604,7 @@
       const res = await invoke("d1_undo_points", { limit: 5 });
       points = (res && res.points) || [];
     } catch (e) {
-      box.textContent = t("toast.error", { msg: String(e) });
+      box.textContent = t("toast.error", { msg: errorText(e) });
       return;
     }
     box.textContent = "";
@@ -633,7 +633,7 @@
             toast(t("migrations.restoreBookmarkBefore", { bookmark: res.beforeBookmark }), "info", 9000);
           }
         } catch (e) {
-          toast(t("toast.error", { msg: String(e) }), "error");
+          toast(t("toast.error", { msg: errorText(e) }), "error");
         } finally {
           btn.disabled = false;
           await loadUndoPoints();
@@ -890,7 +890,7 @@
         await loadTargets();
         render();
       } catch (e) {
-        toast(t("toast.error", { msg: String(e) }), "error");
+        toast(t("toast.error", { msg: errorText(e) }), "error");
       }
     });
     header.appendChild(refresh);
@@ -919,7 +919,7 @@
     try {
       await loadTargets();
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     }
     render();
     await loadUndoPoints();

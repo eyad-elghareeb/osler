@@ -12,7 +12,7 @@
   "use strict";
 
   const { invoke, toast, helpers, requireProject } = window.OslerAdmin;
-  const { el, svgIcon, escapeHtml, t, runState, missingDeploySettings } = helpers;
+  const { el, svgIcon, escapeHtml, t, runState, missingDeploySettings, errorText } = helpers;
 
   /* ─── Provider metadata ──────────────────────────────────────────── */
   //
@@ -178,7 +178,7 @@
       rerenderProviderCard(provider.id);
       updateDeployPanel();
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     }
   }
 
@@ -209,7 +209,7 @@
       rerenderProviderCard(provider.id);
       updateDeployPanel();
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     }
   }
 
@@ -230,7 +230,7 @@
       startPolling();
       updateDeployPanel();
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     }
   }
 
@@ -630,7 +630,7 @@
       if (status && status !== "completed") startActionsPolling();
       else stopActionsPolling();
     } catch (e) {
-      if (!silent) toast(t("toast.error", { msg: String(e) }), "error");
+      if (!silent) toast(t("toast.error", { msg: errorText(e) }), "error");
       stopActionsPolling();
     }
   }
@@ -681,7 +681,7 @@
       renderActionsStatus();
       setTimeout(() => refreshActionsStatus(true), 4000);
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     }
   }
 
@@ -811,7 +811,7 @@
       await loadSetupState();
       renderSetupPanel();
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     }
   }
 
@@ -872,7 +872,7 @@
       renderSetupPanel();
     } catch (e) {
       input.value = "";
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     }
   }
 
@@ -1022,7 +1022,7 @@
         toast(t("deploy.pagesStarted"), "success");
         startPolling();
       } catch (e) {
-        toast(t("toast.error", { msg: String(e) }), "error");
+        toast(t("toast.error", { msg: errorText(e) }), "error");
       }
     });
     cliActions.appendChild(pagesBtn);
@@ -1034,7 +1034,7 @@
         toast(t("deploy.workerStarted"), "success");
         startPolling();
       } catch (e) {
-        toast(t("toast.error", { msg: String(e) }), "error");
+        toast(t("toast.error", { msg: errorText(e) }), "error");
       }
     });
     cliActions.appendChild(workerBtn);
