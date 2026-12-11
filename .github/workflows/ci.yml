@@ -209,6 +209,9 @@ jobs:
       - name: A lost connection reads as a lost connection
         run: node --test tauri-admin/scripts/check-network-errors.test.mjs
 
+      - name: A write that stops halfway says what was already saved
+        run: node --test tauri-admin/scripts/check-partial-writes.test.mjs
+
       - name: A folder that is not an instance is refused once
         run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
       - name: Update says so when there is no shared history
