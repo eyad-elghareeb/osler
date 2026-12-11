@@ -7,7 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use osler_admin_lib::commands::{ProjectRoot, RunnerState};
-use osler_admin_lib::{cf_limits, commands, config, core_sync, credential_health, d1, deploy, diagnostics, github, health, instance_updater, instances, prereq, setup, worker_logs};
+use osler_admin_lib::{cf_limits, commands, config, core_sync, credential_health, d1, deploy, diagnostics, github, health, instance_updater, instances, prereq, r2_backup, setup, worker_logs};
 use std::sync::Arc;
 
 /// Run one command line and return the exit code, or None when there is no
@@ -105,6 +105,10 @@ fn main() {
             d1::d1_restore_bookmark,
             d1::d1_restore_proof,
             d1::d1_rehearse_restore,
+            r2_backup::r2_backup_status,
+            r2_backup::r2_backup_set_bucket,
+            r2_backup::r2_backup_upload,
+            r2_backup::r2_backup_prune,
             d1::d1_record_bookmark,
             // Instances — the list of Osler instances on this computer
             instances::instances_list,

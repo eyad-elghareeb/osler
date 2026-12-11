@@ -18,6 +18,7 @@ pub mod health;
 pub mod instances;
 pub mod instance_updater;
 pub mod prereq;
+pub mod r2_backup;
 pub mod runner;
 pub mod setup;
 pub mod upstream;
