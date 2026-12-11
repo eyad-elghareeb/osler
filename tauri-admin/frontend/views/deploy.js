@@ -12,7 +12,7 @@
   "use strict";
 
   const { invoke, toast, helpers, requireProject } = window.OslerAdmin;
-  const { el, svgIcon, escapeHtml, t } = helpers;
+  const { el, svgIcon, escapeHtml, t, runState } = helpers;
 
   /* ─── Provider metadata ──────────────────────────────────────────── */
   //
@@ -528,8 +528,7 @@
         ? "var(--danger)"
         : "var(--info)";
     const line = el("div", { style: { display: "flex", gap: "0.625rem", alignItems: "center", flexWrap: "wrap", fontSize: "0.8125rem" } });
-    line.appendChild(el("span", { style: { fontWeight: "600", color } },
-      (run.status || "") + (run.conclusion ? " · " + run.conclusion : "")));
+    line.appendChild(el("span", { style: { fontWeight: "600", color } }, runState(run.status, run.conclusion)));
     if (run.number) line.appendChild(el("span", { style: { color: "var(--text-muted)" } }, "#" + run.number));
     if (run.branch) line.appendChild(el("span", { style: { color: "var(--text-muted)" } }, run.branch));
     if (run.htmlUrl) {
@@ -548,8 +547,7 @@
       const card = el("div", { style: { border: "1px solid var(--border)", borderRadius: "6px", padding: "0.5rem 0.625rem" } });
       const head = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "0.8125rem" } });
       head.appendChild(el("span", { style: { fontWeight: "600" } }, job.name || ""));
-      head.appendChild(el("span", { style: { color: "var(--text-muted)" } },
-        (job.status || "") + (job.conclusion ? " · " + job.conclusion : "")));
+      head.appendChild(el("span", { style: { color: "var(--text-muted)" } }, runState(job.status, job.conclusion)));
       card.appendChild(head);
       const steps = (job.steps || []).filter((step) => step.status !== "queued");
       if (steps.length) {
@@ -577,7 +575,26 @@
     if (!box) return;
     box.innerHTML = "";
     box.appendChild(actionsStatusLine(actionsRun && actionsRun.run));
+    box.appendChild(actionsRefusalNote(actionsRun));
     box.appendChild(actionsJobsBlock(actionsRun));
+  }
+
+  // A run GitHub refuses before it starts fails with a job that has no steps,
+  // so the jobs list is empty and the window used to show "failed" with nothing
+  // else. The production environment only accepts one branch; a dispatch from
+  // any other branch is rejected before the first step runs.
+  function actionsRefusalNote(data) {
+    const run = data && data.run;
+    if (!run || !data.noSteps || run.conclusion !== "failure") return el("div", {});
+    return el("div", {
+      style: {
+        marginTop: "0.625rem",
+        padding: "0.625rem 0.75rem",
+        border: "1px solid color-mix(in oklch, var(--danger) 45%, transparent)",
+        borderRadius: "6px",
+        fontSize: "0.8125rem",
+      },
+    }, t("run.refusedBeforeStart", { branch: run.branch || actionsTarget.ref || "" }));
   }
 
   function stopActionsPolling() {

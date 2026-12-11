@@ -291,7 +291,31 @@
           found: true,
           run: { number: 12, branch: "main", status: "completed", conclusion: "success", htmlUrl: "https://github.com/example/osler/actions/runs/1" },
           jobs: [],
+          noSteps: false,
           bookmark: "0000000a-00000000-0000-0000-000000000000",
+        };
+      // A run GitHub refused before it started: the production environment only
+      // accepts one branch, so the job failed with no steps at all. Shaped like
+      // the real payload from eyad-elghareeb/osler run 48776683333.
+      case "gh_deploy_run_status":
+        return {
+          found: true,
+          run: {
+            id: 48776683333,
+            number: 41,
+            branch: "dev",
+            status: "completed",
+            conclusion: "failure",
+            event: "workflow_dispatch",
+            htmlUrl: "https://github.com/example/osler/actions/runs/48776683333",
+            title: "Deploy",
+          },
+          jobs: [
+            { name: "Guard: known target, main only, production switch", status: "completed", conclusion: "failure", htmlUrl: "", steps: [] },
+          ],
+          noSteps: true,
+          headSha: "0000000000000000000000000000000000000000",
+          bookmark: null,
         };
       case "deploy_status":
         return { running: false, success: true, logs: [{ stream: "info", text: "Ready", ts: Date.now() }], error: "" };
@@ -759,6 +783,19 @@
         } catch (e) {
           return new Date(value * 1000).toLocaleString();
         }
+      },
+      // A workflow run's state, in the window's own language. GitHub's words
+      // ("completed · failure") are English enums, and "failure" alone says
+      // nothing about why. An enum this window has no word for is shown as it
+      // came rather than hidden.
+      runState(status, conclusion) {
+        const say = (prefix, value) => {
+          if (!value) return "";
+          const key = prefix + "." + value;
+          const text = t(key);
+          return text === key ? value : text;
+        };
+        return [say("run.status", status), say("run.conclusion", conclusion)].filter(Boolean).join(" · ");
       },
       // The prerequisite checks build their detail line in Rust, in English.
       // Both places that show it (the Prerequisites view and step 1 of the
