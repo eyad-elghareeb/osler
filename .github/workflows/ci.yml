@@ -215,6 +215,9 @@ jobs:
       - name: Every Cloud services field says where its value comes from
         run: node --test tauri-admin/scripts/check-cloud-services-help.test.mjs
 
+      - name: The Cloud services page is groups, not a numbered wizard
+        run: node --test tauri-admin/scripts/check-cloud-services-sections.test.mjs
+
       - name: A folder that is not an instance is refused once
         run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
       - name: Update says so when there is no shared history
