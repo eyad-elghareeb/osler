@@ -148,6 +148,11 @@
       // The Migrations view is mostly backend data, so the preview mode needs
       // a small, fixed sample of it; otherwise the view is a blank card.
       case "instances_list":
+        // ?empty=1 shows the list as a brand-new window sees it, which is the
+        // only way to look at the first-run panel without wiping a real list.
+        if (preview && new URLSearchParams(window.location.search).get("empty") === "1") {
+          return { instances: [] };
+        }
         return preview
           ? {
               instances: [
@@ -635,6 +640,16 @@
     register("wizard", window.OslerAdminViews.wizard);
 
     wcInit();
+
+    // The sidebar's version is static text in the HTML, so it went stale the
+    // moment a release was cut. Ask the backend for the real one; a backend
+    // that cannot answer leaves the fallback in place.
+    invoke("version")
+      .then((v) => {
+        const node = document.getElementById("app-version");
+        if (node && typeof v === "string" && v) node.textContent = "v" + v;
+      })
+      .catch(() => {});
 
     // Initial state fetch
     refreshProjectState().then(async () => {
