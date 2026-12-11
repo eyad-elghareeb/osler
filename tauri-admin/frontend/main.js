@@ -164,10 +164,13 @@
         if (preview && new URLSearchParams(window.location.search).get("empty") === "1") {
           return { instances: [] };
         }
+        // ?nolink=1 shows the list with no instance linked to a repository,
+        // which is the state the Update on GitHub button has to be honest about.
+        const noLink = preview && previewFlag("nolink");
         return preview
           ? {
               instances: [
-                { path: "/tmp/osler-preview-project", name: "osler-preview-project", addedAt: 1, exists: true, isInstance: true, coreVersion: null, repo: "eyad/osler-site", branch: "main" },
+                { path: "/tmp/osler-preview-project", name: "osler-preview-project", addedAt: 1, exists: true, isInstance: true, coreVersion: null, repo: noLink ? "" : "eyad/osler-site", branch: "main" },
                 { path: "/srv/osler-second", name: "osler-second", addedAt: 2, exists: false, isInstance: false, coreVersion: null, repo: "", branch: "main" },
               ],
             }
