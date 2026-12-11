@@ -14,6 +14,8 @@
 use crate::core_sync::DEFAULT_REPO;
 use crate::github;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -105,6 +107,8 @@ pub fn newest_release(releases: &Value) -> Option<Value> {
                                 "name": name,
                                 "url": asset.get("browser_download_url").and_then(Value::as_str).unwrap_or(""),
                                 "size": asset.get("size").and_then(Value::as_u64).unwrap_or(0),
+                                "id": asset.get("id").and_then(Value::as_u64).unwrap_or(0),
+                                "digest": asset.get("digest").and_then(Value::as_str).unwrap_or(""),
                             }))
                         })
                         .collect::<Vec<Value>>()
@@ -180,6 +184,8 @@ pub fn pick_asset(assets: &Value, platform: &str) -> Option<Value> {
                 "name": name,
                 "url": asset.get("browser_download_url").and_then(Value::as_str).unwrap_or(""),
                 "size": asset.get("size").and_then(Value::as_u64).unwrap_or(0),
+                "id": asset.get("id").and_then(Value::as_u64).unwrap_or(0),
+                "digest": asset.get("digest").and_then(Value::as_str).unwrap_or(""),
                 "kind": asset_kind(name),
             }));
         }
@@ -239,28 +245,125 @@ pub fn fetch(current: &str, token: Option<&str>) -> Result<Value, String> {
     Ok(describe(&releases, current))
 }
 
-/// Download one asset into the user's Downloads folder and hand back where it
-/// landed. Nothing is installed and nothing is replaced: the file is written,
-/// and the window opens it.
+/// The digest GitHub publishes for an asset, as lowercase hex, or `None` when
+/// it publishes none. An asset without one cannot be checked, and a file that
+/// cannot be checked is never run.
+pub fn asset_sha256(asset: &Value) -> Option<String> {
+    let digest = asset.get("digest").and_then(Value::as_str)?.trim();
+    let hex = digest.strip_prefix("sha256:")?;
+    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(hex.to_ascii_lowercase())
+}
+
+/// Whether what arrived is the file GitHub described. Every refusal is a code
+/// the window translates; nothing is moved and nothing is opened on any of
+/// them. The caller deletes the temporary file.
+pub fn verify_asset(asset: &Value, got_size: u64, got_sha256: &str) -> Result<(), String> {
+    let expected = asset_sha256(asset).ok_or_else(|| "update_unverified_no_digest".to_string())?;
+    let size = asset.get("size").and_then(Value::as_u64).unwrap_or(0);
+    if size == 0 {
+        return Err("update_unverified_no_size".to_string());
+    }
+    if got_size != size {
+        return Err(format!("update_size_mismatch:{}:{}", got_size, size));
+    }
+    if !got_sha256.eq_ignore_ascii_case(&expected) {
+        return Err("update_digest_mismatch".to_string());
+    }
+    Ok(())
+}
+
+/// Download the resolved asset into a private temporary file, hashing as it
+/// streams, and only move it into place once it is the file GitHub described.
 ///
-/// `name` is used as a file name and nothing else - the directory part of
-/// whatever GitHub reports is stripped, so a hostile name cannot write outside
-/// the folder it belongs in.
-pub fn download_asset(url: &str, name: &str, dir: &Path) -> Result<(PathBuf, u64), String> {
+/// The request is built from the asset's id inside this repository, never from
+/// a URL the window supplied, so there is no string a caller can point
+/// somewhere else.
+pub fn download_verified(
+    asset: &Value,
+    dir: &Path,
+    token: Option<&str>,
+) -> Result<(PathBuf, u64, String), String> {
+    let id = asset.get("id").and_then(Value::as_u64).unwrap_or(0);
+    if id == 0 {
+        return Err("update_no_file_id".to_string());
+    }
+    let name = asset.get("name").and_then(Value::as_str).unwrap_or("");
     let safe = Path::new(name)
         .file_name()
         .and_then(|n| n.to_str())
         .filter(|n| !n.is_empty())
-        .ok_or_else(|| "The release asset has no usable file name.".to_string())?;
-    let dest = dir.join(safe);
-    let resp = ureq::get(url)
+        .ok_or_else(|| "update_no_file_name".to_string())?
+        .to_string();
+    // Refuse before touching the network when there is nothing to check against.
+    if asset_sha256(asset).is_none() {
+        return Err("update_unverified_no_digest".to_string());
+    }
+    if asset.get("size").and_then(Value::as_u64).unwrap_or(0) == 0 {
+        return Err("update_unverified_no_size".to_string());
+    }
+
+    let url = format!("{}/repos/{}/releases/assets/{}", github::API_BASE, DEFAULT_REPO, id);
+    let mut request = ureq::get(&url)
         .set("User-Agent", "osler-admin-tauri")
-        .call()
-        .map_err(|e| format!("Could not download the update: {}", e))?;
+        .set("Accept", "application/octet-stream");
+    if let Some(token) = token.map(str::trim).filter(|t| !t.is_empty()) {
+        request = request.set("Authorization", &format!("token {}", token));
+    }
+
+    let tmp = dir.join(format!(".{}.part", safe));
+    let resp = match request.call() {
+        Ok(resp) => resp,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("update_download_failed:{}", e));
+        }
+    };
     let mut reader = resp.into_reader();
-    let mut file = std::fs::File::create(&dest).map_err(|e| format!("Could not save the update: {e}"))?;
-    let bytes = std::io::copy(&mut reader, &mut file).map_err(|e| format!("Could not save the update: {e}"))?;
+    let mut file = std::fs::File::create(&tmp).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("update_download_failed:{}", e)
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total: u64 = 0;
+    loop {
+        let read = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) => {
+                drop(file);
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("update_download_failed:{}", e));
+            }
+        };
+        hasher.update(&buf[..read]);
+        if let Err(e) = file.write_all(&buf[..read]) {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("update_download_failed:{}", e));
+        }
+        total += read as u64;
+    }
     drop(file);
+
+    let got = format!("{:x}", hasher.finalize());
+    if let Err(refusal) = verify_asset(asset, total, &got) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(refusal);
+    }
+
+    let dest = dir.join(&safe);
+    if std::fs::rename(&tmp, &dest).is_err() {
+        // A rename across filesystems fails; copy then drop the temporary file.
+        if let Err(e) = std::fs::copy(&tmp, &dest) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("update_download_failed:{}", e));
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
     // An AppImage only runs if it is executable; every other kind is opened by
     // the system, which does not care.
     #[cfg(unix)]
@@ -268,25 +371,33 @@ pub fn download_asset(url: &str, name: &str, dir: &Path) -> Result<(PathBuf, u64
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755));
     }
-    Ok((dest, bytes))
+    Ok((dest, total, got))
 }
 
-/// Download the release asset this platform would use, then open it: the
-/// installer runs, the AppImage runs, a package is handed to the system, and an
-/// archive is shown in its folder because unpacking it is the person's step.
+/// Download and verify this platform's asset for the newest release, then open
+/// it: the installer runs, the AppImage runs, a package is handed to the
+/// system, and an archive is shown in its folder because unpacking it is the
+/// person's step.
+///
+/// Nothing here comes from the window: the release is resolved from
+/// `DEFAULT_REPO`, the file is chosen from that release's own asset list, and
+/// the request is built from the asset's id. A file that cannot be verified is
+/// never opened.
 #[tauri::command]
-pub async fn app_update_fetch(app: AppHandle, name: String, url: String) -> Result<Value, String> {
-    if url.trim().is_empty() {
-        return Err("This release has no downloadable file for this platform.".to_string());
+pub async fn app_update_install(app: AppHandle, token: Option<String>) -> Result<Value, String> {
+    let info = fetch(crate::VERSION, token.as_deref())?;
+    let asset = info.get("picked").cloned().unwrap_or(Value::Null);
+    if asset.is_null() {
+        return Err("update_no_asset".to_string());
     }
     let dir = app
         .path()
         .download_dir()
         .or_else(|_| app.path().home_dir())
         .unwrap_or_else(|_| std::env::temp_dir());
-    let (path, bytes) = download_asset(url.trim(), &name, &dir)?;
-    let kind = asset_kind(&name);
-    let opened = match kind {
+    let (path, bytes, sha256) = download_verified(&asset, &dir, token.as_deref())?;
+    let kind = asset.get("kind").and_then(Value::as_str).unwrap_or("archive").to_string();
+    let opened = match kind.as_str() {
         // A macOS archive is not an update: it is a file he has to unpack and
         // allow. Showing him where it landed is the honest end of that road.
         "archive" => {
@@ -303,23 +414,34 @@ pub async fn app_update_fetch(app: AppHandle, name: String, url: String) -> Resu
         "bytes": bytes,
         "kind": kind,
         "opened": opened,
+        "verified": true,
+        "sha256": sha256,
+        "version": info.get("latest").cloned().unwrap_or(Value::Null),
     }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{describe, is_newer, newest_release, pick_asset, version_from_tag};
+    use super::{
+        asset_sha256, describe, download_verified, is_newer, newest_release, pick_asset, verify_asset, version_from_tag,
+    };
     use serde_json::json;
+
+    const SHA: &str = "sha256:4f82a3a9cd76356222d10217c6e13a9c1627f31881d07409c5870b6e7a96c961";
 
     fn release_assets() -> serde_json::Value {
         json!([
-            { "name": "Osler.Instance.Manager_0.4.4_x64-setup.exe", "browser_download_url": "u-exe", "size": 10 },
-            { "name": "Osler.Instance.Manager_0.4.4_x64_en-US.msi", "browser_download_url": "u-msi", "size": 11 },
-            { "name": "osler-admin_0.4.4_amd64.AppImage", "browser_download_url": "u-appimage", "size": 12 },
-            { "name": "osler-admin_0.4.4_amd64.deb", "browser_download_url": "u-deb", "size": 13 },
-            { "name": "osler-admin-admin-v0.4.4-macos-portable.tar.gz", "browser_download_url": "u-mac", "size": 14 },
-            { "name": "cli-evidence.txt", "browser_download_url": "u-txt", "size": 1 }
+            { "id": 101, "name": "Osler.Instance.Manager_0.4.4_x64-setup.exe", "browser_download_url": "u-exe", "size": 10, "digest": SHA },
+            { "id": 102, "name": "Osler.Instance.Manager_0.4.4_x64_en-US.msi", "browser_download_url": "u-msi", "size": 11, "digest": SHA },
+            { "id": 103, "name": "osler-admin_0.4.4_amd64.AppImage", "browser_download_url": "u-appimage", "size": 12, "digest": SHA },
+            { "id": 104, "name": "osler-admin_0.4.4_amd64.deb", "browser_download_url": "u-deb", "size": 13, "digest": SHA },
+            { "id": 105, "name": "osler-admin-admin-v0.4.4-macos-portable.tar.gz", "browser_download_url": "u-mac", "size": 14, "digest": SHA },
+            { "id": 106, "name": "cli-evidence.txt", "browser_download_url": "u-txt", "size": 1, "digest": SHA }
         ])
+    }
+
+    fn hex_of(sha: &str) -> String {
+        sha.trim_start_matches("sha256:").to_string()
     }
 
     #[test]
@@ -437,5 +559,72 @@ mod tests {
         assert_eq!(out["newer"], json!(false));
         assert_eq!(out["none"], json!(true));
         assert_eq!(out["latest"], json!(""));
+    }
+
+    #[test]
+    fn the_picked_asset_carries_the_id_and_digest_the_download_needs() {
+        let picked = pick_asset(&release_assets(), "windows").expect("an asset");
+        assert_eq!(picked["id"], json!(101));
+        assert_eq!(picked["digest"], json!(SHA));
+    }
+
+    #[test]
+    fn a_matching_file_is_accepted() {
+        let asset = pick_asset(&release_assets(), "windows").expect("an asset");
+        assert!(verify_asset(&asset, 10, &hex_of(SHA)).is_ok());
+        // Uppercase hex from a different implementation is still the same digest.
+        assert!(verify_asset(&asset, 10, &hex_of(SHA).to_uppercase()).is_ok());
+    }
+
+    #[test]
+    fn a_digest_that_does_not_match_is_refused() {
+        let asset = pick_asset(&release_assets(), "windows").expect("an asset");
+        let wrong = "0".repeat(64);
+        assert_eq!(verify_asset(&asset, 10, &wrong), Err("update_digest_mismatch".to_string()));
+    }
+
+    #[test]
+    fn a_truncated_download_is_refused_before_the_digest_is_even_considered() {
+        let asset = pick_asset(&release_assets(), "windows").expect("an asset");
+        assert_eq!(
+            verify_asset(&asset, 4, &hex_of(SHA)),
+            Err("update_size_mismatch:4:10".to_string())
+        );
+    }
+
+    #[test]
+    fn an_asset_with_no_digest_is_unverified_and_refused() {
+        let asset = json!({ "id": 7, "name": "thing.exe", "size": 10, "digest": "" });
+        assert_eq!(asset_sha256(&asset), None);
+        assert_eq!(verify_asset(&asset, 10, &hex_of(SHA)), Err("update_unverified_no_digest".to_string()));
+    }
+
+    #[test]
+    fn a_digest_of_the_wrong_shape_is_not_a_digest() {
+        for bad in ["sha256:abc", "sha512:0000", "4f82a3a9", "sha256:zz82a3a9cd76356222d10217c6e13a9c1627f31881d07409c5870b6e7a96c961"] {
+            let asset = json!({ "id": 7, "name": "thing.exe", "size": 10, "digest": bad });
+            assert_eq!(asset_sha256(&asset), None, "{} was accepted as a digest", bad);
+        }
+    }
+
+    #[test]
+    fn an_asset_with_no_size_is_unverified_and_refused() {
+        let asset = json!({ "id": 7, "name": "thing.exe", "size": 0, "digest": SHA });
+        assert_eq!(verify_asset(&asset, 0, &hex_of(SHA)), Err("update_unverified_no_size".to_string()));
+    }
+
+    #[test]
+    fn a_download_is_refused_before_any_request_when_it_could_not_be_checked() {
+        // No network is touched here: these refusals happen first, and the
+        // error codes are what the window translates.
+        let dir = std::env::temp_dir();
+        let no_digest = json!({ "id": 7, "name": "thing.exe", "size": 10, "digest": "" });
+        assert_eq!(download_verified(&no_digest, &dir, None), Err("update_unverified_no_digest".to_string()));
+        let no_size = json!({ "id": 7, "name": "thing.exe", "size": 0, "digest": SHA });
+        assert_eq!(download_verified(&no_size, &dir, None), Err("update_unverified_no_size".to_string()));
+        let no_id = json!({ "id": 0, "name": "thing.exe", "size": 10, "digest": SHA });
+        assert_eq!(download_verified(&no_id, &dir, None), Err("update_no_file_id".to_string()));
+        let no_name = json!({ "id": 7, "name": "", "size": 10, "digest": SHA });
+        assert_eq!(download_verified(&no_name, &dir, None), Err("update_no_file_name".to_string()));
     }
 }

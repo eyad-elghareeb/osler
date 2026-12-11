@@ -74,14 +74,48 @@ export function checkAppUpdate({ settingsJs, i18n, libRs, commandsRs, cargoToml,
   if (!/"picked":\s*pick_asset/.test(appUpdateRs)) {
     problems.push("update_check no longer reports which asset this platform would use");
   }
-  if (!/invoke\("app_update_fetch"/.test(settingsJs)) {
-    problems.push("the About card no longer offers the one-click download");
+  // The window asks for the update and sends nothing. A name or a url from the
+  // frontend would make the picker above a boundary it is not.
+  if (!/invoke\("app_update_install",\s*\{\s*\}\)/.test(settingsJs)) {
+    problems.push("the About card no longer asks the backend to install the update");
   }
-  if (!/fetched\.name/.test(settingsJs) || !/fetched\.url/.test(settingsJs)) {
-    problems.push("the card no longer passes the release's own asset name and url");
+  if (/invoke\("app_update_(fetch|install)"[^)]*\b(name|url)\b/.test(settingsJs)) {
+    problems.push("the card hands the backend a name or a url: the release must be resolved in Rust");
   }
   if (/https:\/\/github\.com\/[^"]*\/releases\/download\//.test(settingsJs)) {
     problems.push("the card builds a download url itself instead of using the asset's own");
+  }
+  if (!/pub async fn app_update_install\(app: AppHandle, token: Option<String>\)/.test(appUpdateRs)) {
+    problems.push("app_update_install no longer takes only the window handle and an optional token");
+  }
+  if (/app_update_fetch/.test(appUpdateRs) || /app_update_fetch/.test(settingsJs)) {
+    problems.push("the old command that downloaded whatever url it was handed is still there");
+  }
+  // Verification, before anything is opened.
+  if (!/pub fn asset_sha256\(/.test(appUpdateRs)) {
+    problems.push("the digest GitHub publishes is no longer read");
+  }
+  if (!/pub fn verify_asset\(/.test(appUpdateRs)) {
+    problems.push("nothing decides whether the download is the file GitHub described");
+  }
+  if (!/pub fn download_verified\(/.test(appUpdateRs)) {
+    problems.push("the download is no longer the verified one");
+  }
+  if (!/releases\/assets\/\{\}/.test(appUpdateRs)) {
+    problems.push("the file is no longer fetched by its asset id from this repository");
+  }
+  if (!/update_digest_mismatch/.test(appUpdateRs) || !/update_size_mismatch/.test(appUpdateRs)) {
+    problems.push("a mismatch or a short file is no longer a refusal");
+  }
+  if (!/update_unverified_no_digest/.test(appUpdateRs)) {
+    problems.push("an asset with no digest is no longer refused");
+  }
+  if (!/settings\.about\.verified/.test(settingsJs)) {
+    problems.push("the window no longer says what was verified");
+  }
+  for (const key of ["settings.about.verified", "settings.about.refusedDigest", "settings.about.refusedNoDigest"]) {
+    const values = [...i18n.matchAll(new RegExp(`"${key.replace(/\./g, "\\.")}":\\s*"([^"]*)"`, "g"))].map((m) => m[1]);
+    if (values.length < 2) problems.push(`${key} is missing a translation: found ${values.length} of 2`);
   }
   if (!/settings\.about\.noAsset/.test(settingsJs)) {
     problems.push("the card no longer says when the release has no build for this platform");

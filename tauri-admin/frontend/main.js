@@ -226,12 +226,15 @@
           : { checked: false, error: "not in preview" };
       // ?noasset=1 shows the card when this release has nothing for the
       // platform: the button must not appear and the line must say why.
-      case "app_update_fetch":
+      case "app_update_install":
         return {
           path: "/tmp/osler-downloads/Osler.Instance.Manager_0.4.5_x64-setup.exe",
           bytes: 8123456,
           kind: "installer",
           opened: "file",
+          verified: true,
+          sha256: "4f82a3a9cd76356222d10217c6e13a9c1627f31881d07409c5870b6e7a96c961",
+          version: "0.4.5",
         };
       case "credential_health":
         // One working credential and one refused, so both lines can be looked at

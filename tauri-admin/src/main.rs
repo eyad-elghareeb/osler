@@ -38,7 +38,7 @@ fn main() {
             // Project / picker
             commands::version,
             commands::update_check,
-            app_update::app_update_fetch,
+            app_update::app_update_install,
             commands::content_report,
             github::gh_environment_policy,
             commands::set_project_root,
