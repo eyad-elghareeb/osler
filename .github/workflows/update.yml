@@ -92,6 +92,22 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # Two repositories with no shared commit cannot be merged at all, and
+          # git's own words for that ("refusing to merge unrelated histories")
+          # read like a conflict. They are not: an instance that was made by
+          # copying files instead of forking or cloning will never take updates
+          # this way, and the person needs to be told that, not sent to resolve
+          # a conflict that does not exist.
+          if ! git merge-base HEAD "upstream/${BRANCH}" > /dev/null 2>&1; then
+            {
+              echo "### No shared history"
+              echo ""
+              echo "\`${GITHUB_REPOSITORY}\` and \`${UPSTREAM}\` have no commit in common, so there is nothing to merge."
+              echo "An instance that was made by copying files instead of cloning or forking cannot take updates this way."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::This repository and ${UPSTREAM} have no commit in common, so there is nothing to merge. An instance that was made by copying files instead of cloning or forking cannot take updates this way: copy the changes you want by hand, or start a fresh instance from the template."
+            exit 1
+          fi
           head="update/from-${BRANCH}-${GITHUB_RUN_NUMBER}"
           git checkout -B "${head}" "origin/${BRANCH}"
           if ! git merge --no-edit "upstream/${BRANCH}"; then
