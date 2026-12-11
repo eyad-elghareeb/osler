@@ -39,6 +39,7 @@ fn main() {
             commands::version,
             commands::update_check,
             commands::content_report,
+            github::gh_environment_policy,
             commands::set_project_root,
             commands::project_state,
             // File CRUD

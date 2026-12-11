@@ -1880,6 +1880,85 @@ pub fn gh_update_run_status(
     )
 }
 
+/// Which branches the repository's `production` environment accepts.
+///
+/// A job that declares that environment is rejected before it starts when its
+/// branch is not allowed, and GitHub reports that as a failure with no steps and
+/// no log - there is nothing for the window to show. Reading the policy first
+/// turns a mystery failure into one sentence before anything is dispatched.
+pub(crate) fn environment_branches(token: &str, owner: &str, repo: &str, environment: &str) -> Result<Value, String> {
+    let url = format!(
+        "{}/repos/{}/{}/environments/{}",
+        GH_API_BASE, owner, repo, environment
+    );
+    let body: Value = response_to_json(authed_get(&url, token)?)?;
+    let policy = body.get("deployment_branch_policy").cloned().unwrap_or(json!(null));
+    let custom = policy
+        .get("custom_branch_policies")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let protected_only = policy
+        .get("protected_branches")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut branches: Vec<String> = Vec::new();
+    if custom {
+        let list_url = format!(
+            "{}/repos/{}/{}/environments/{}/deployment-branch-policies",
+            GH_API_BASE, owner, repo, environment
+        );
+        if let Ok(resp) = authed_get(&list_url, token) {
+            if let Ok(list) = response_to_json(resp) {
+                if let Some(items) = list.get("branch_policies").and_then(Value::as_array) {
+                    for item in items {
+                        if let Some(name) = item.get("name").and_then(Value::as_str) {
+                            branches.push(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(json!({
+        "environment": environment,
+        "exists": body.get("name").is_some(),
+        // `restricted` is the honest summary: something has to be checked before
+        // dispatching. `branches` is what it accepts, when it names them.
+        "restricted": custom || protected_only,
+        "protectedOnly": protected_only,
+        "branches": branches,
+    }))
+}
+
+/// The `production` environment's branch policy, for the cards that dispatch
+/// into it.
+#[tauri::command]
+pub fn gh_environment_policy(
+    owner: String,
+    repo: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
+    if owner.is_empty() || repo.is_empty() {
+        return Err("Choose the repository before checking its environment.".to_string());
+    }
+    match environment_branches(&token, &owner, &repo, "production") {
+        Ok(v) => Ok(v),
+        // A repository with no `production` environment has no restriction to
+        // report; the dispatch will say whatever GitHub says.
+        Err(e) if http_status_from_message(&e) == Some(404) => Ok(json!({
+            "environment": "production",
+            "exists": false,
+            "restricted": false,
+            "protectedOnly": false,
+            "branches": Vec::<String>::new(),
+        })),
+        Err(e) => Err(e),
+    }
+}
+
 /// Start a migration run on GitHub instead of running wrangler here.
 #[tauri::command]
 pub fn gh_dispatch_migration(

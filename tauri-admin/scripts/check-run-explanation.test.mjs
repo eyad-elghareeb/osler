@@ -58,6 +58,20 @@ test("the translator is required to look up the keys", () => {
   assert.match(checkRunExplanation(broken).join("; "), /no longer looks up run\.status/);
 });
 
+test("a card that dispatches before checking the branch is caught", () => {
+  const broken = {
+    ...files,
+    migrationsJs: files.migrationsJs.replace("const refusal = await branchRefusal(target, gh.ref.trim());", 'const refusal = "";'),
+  };
+  assert.match(checkRunExplanation(broken).join("; "), /dispatches without checking the branch/);
+});
+
+test("losing the policy command is caught", () => {
+  const broken = { ...files, githubRs: files.githubRs.replace(/gh_environment_policy/g, "gh_env_policy") };
+  const found = checkRunExplanation(broken).join("; ");
+  assert.match(found, /no longer exposes the production environment/);
+});
+
 test("every state GitHub can send has a word", () => {
   for (const value of [...RUN_STATES.status, ...RUN_STATES.conclusion]) {
     assert.match(files.i18n, new RegExp(`"run\\.(status|conclusion)\\.${value}":`), value);
