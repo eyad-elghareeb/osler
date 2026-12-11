@@ -12,7 +12,7 @@
  */
 
 export const DB_NAME = "osler-db-v1";
-const DB_VERSION = 10;
+const DB_VERSION = 11;
 
 let dbInstance: IDBDatabase | null = null;
 let dbReady: Promise<IDBDatabase> | null = null;
@@ -142,6 +142,13 @@ export function openDB(): Promise<IDBDatabase> {
       // only. Same generic shape as the progress store; hydration covers it.
       if (!db.objectStoreNames.contains("trackerRecords")) {
         db.createObjectStore("trackerRecords", { keyPath: "key" });
+      }
+      // v11: reading annotations — one record per annotation, `{ key, value }`
+      // with key = annotation id. Local-only in the draft: the worker's
+      // SYNC_KINDS list is the other half of a synced kind, so this store is
+      // not pushed anywhere until that change lands.
+      if (!db.objectStoreNames.contains("annotations")) {
+        db.createObjectStore("annotations", { keyPath: "key" });
       }
       // v6: retire session-bound stores — written drafts and qbank highlights
       // live inside the session record (active + saved), never per-pack stores.
