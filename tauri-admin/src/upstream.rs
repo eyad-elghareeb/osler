@@ -163,6 +163,22 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_comparison_falls_back_to_the_recorded_commit_without_a_count() {
+        // GitHub refuses to compare two repositories with no shared history.
+        let behind = behind_from_compare(404, r#"{"message":"Not Found"}"#);
+        assert_eq!(behind, None);
+        // The folder was last updated to a commit that is not main's tip, so
+        // there is something to say even though the distance is unknown.
+        assert_eq!(
+            verdict(behind, Some("abc123"), Some("def456")),
+            Some(("behind", None)),
+            "a fresh repository must still earn a badge, without a made-up count"
+        );
+        // And when the recorded commit is main's tip, there is nothing to say.
+        assert_eq!(verdict(behind, Some("abc123"), Some("abc123")), Some(("current", None)));
+    }
+
+    #[test]
     fn without_a_comparison_the_recorded_commit_decides() {
         assert_eq!(verdict(None, Some("abc"), Some("abc")), Some(("current", None)));
         assert_eq!(verdict(None, Some("abc"), Some("def")), Some(("behind", None)));

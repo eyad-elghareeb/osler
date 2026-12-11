@@ -37,6 +37,14 @@
     return out;
   }
 
+  // Which sentence a badge uses. GitHub's count is exact, so it is shown;
+  // without it the app knows only that the recorded commit is not main's tip,
+  // and says that instead of inventing a number.
+  function badgeKey(state) {
+    if (!state) return null;
+    return typeof state.behind === "number" ? "instances.upstreamAheadCount" : "instances.upstreamMoved";
+  }
+
   function stateFor(path) {
     const key = norm(path);
     return key && badges[key] ? badges[key] : null;
@@ -78,12 +86,12 @@
     return pending;
   }
 
-  const api = { start, stateFor, subscribe, badgesFrom };
+  const api = { start, stateFor, subscribe, badgesFrom, badgeKey };
 
   if (typeof window !== "undefined") {
     window.OslerAdminUpstream = api;
   }
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { badgesFrom };
+    module.exports = { badgesFrom, badgeKey };
   }
 })();

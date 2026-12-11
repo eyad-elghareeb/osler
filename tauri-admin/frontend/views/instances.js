@@ -248,9 +248,7 @@
             color: "var(--warning, var(--info))",
             background: "rgba(250, 204, 21, 0.14)",
           },
-        }, ahead.behind === null
-          ? t("instances.upstreamAhead")
-          : t("instances.upstreamAheadCount", { count: String(ahead.behind) })));
+        }, t(window.OslerAdminUpstream.badgeKey(ahead), { count: String(ahead.behind) })));
       }
       if (row.coreVersion) {
         top.appendChild(el("code", { style: { fontSize: "0.6875rem", color: "var(--text-muted)" } },
