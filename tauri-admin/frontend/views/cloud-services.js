@@ -45,6 +45,24 @@
       return node;
     }
 
+    // A reason often repeats the step the sentence already named ("the Worker
+    // redeploy failed: The Worker redeploy did not complete"). Cut that lead so
+    // the sentence names the step once.
+    function reasonWithoutLead(reason, leads) {
+      let text = String(reason == null ? "" : reason).trim();
+      for (const lead of leads) {
+        const phrase = String(lead || "").trim();
+        if (!phrase) continue;
+        const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const strip = new RegExp("^\\s*" + escaped + "\\s*[.:;,\\-\u2014]*\\s*", "i");
+        if (strip.test(text)) {
+          text = text.replace(strip, "").trim();
+          break;
+        }
+      }
+      return text;
+    }
+
     function field(label, value, placeholder, type = "text") {
       const input = el("input", { type, class: "input", value, placeholder, style: { width: "100%" } });
       const node = el("label", { style: { display: "block", marginBottom: "0.75rem" } },
@@ -139,10 +157,10 @@
         originOut.style.color = "var(--success)";
         toast(t("services.worker.redeployed"), "success");
       } catch (error) {
-        const msg = String(error);
+        const reason = reasonWithoutLead(error, [t("services.worker.redeployFailed")]) || t("services.reasonNoDetail");
         originOut.textContent = originSaved
-          ? t("services.worker.originSavedDeployFailed", { msg })
-          : t("services.worker.originNotSaved", { msg });
+          ? t("services.worker.originSavedDeployFailed", { msg: reason })
+          : t("services.worker.originNotSaved", { msg: reason });
         originOut.style.color = "var(--danger)";
       } finally {
         originBtn.disabled = false;
@@ -220,7 +238,8 @@
         tsSecret.input.value = "";
       } catch (error) {
         const msg = String(error);
-        toast(secretWritten ? t("services.turnstile.secretSavedConfigFailed", { msg }) : t("toast.error", { msg }), "error");
+        const reason = reasonWithoutLead(error, []) || msg;
+        toast(secretWritten ? t("services.turnstile.secretSavedConfigFailed", { msg: reason }) : t("toast.error", { msg }), "error");
       } finally {
         tsOnBtn.disabled = false;
       }
@@ -239,7 +258,8 @@
         toast(t("services.turnstile.disabled"), "success");
       } catch (error) {
         const msg = String(error);
-        toast(secretRemoved ? t("services.turnstile.secretRemovedConfigFailed", { msg }) : t("toast.error", { msg }), "error");
+        const reason = reasonWithoutLead(error, []) || msg;
+        toast(secretRemoved ? t("services.turnstile.secretRemovedConfigFailed", { msg: reason }) : t("toast.error", { msg }), "error");
       } finally {
         tsOffBtn.disabled = false;
       }
