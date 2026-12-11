@@ -47,7 +47,22 @@ export function checkNetworkErrors({ githubRs, mainJs, deployJs, migrationsJs, i
     }
   }
 
-  for (const key of ["error.githubUnreachable", "error.githubNotSignedIn"]) {
+  if (!/GitHub refused to start the workflow/.test(githubRs)) {
+    problems.push("github.rs no longer explains a refused workflow dispatch");
+  }
+  if (!/Actions write and Contents read/.test(githubRs)) {
+    problems.push("the refusal no longer says which permission to check");
+  }
+  if (!/GitHub refused to start the workflow/.test(mainJs)) {
+    problems.push("helpers.errorText no longer recognises the refused-workflow sentence");
+  }
+
+  for (const key of [
+    "error.githubUnreachable",
+    "error.githubNotSignedIn",
+    "error.githubWorkflowRefused",
+    "error.githubSettingsRefused",
+  ]) {
     const escaped = key.replace(/\./g, "\\.");
     const values = [...i18n.matchAll(new RegExp(`"${escaped}":\\s*"([^"]*)"`, "g"))].map((m) => m[1]);
     if (values.length < 2) {

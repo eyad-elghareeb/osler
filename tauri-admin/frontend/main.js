@@ -800,6 +800,8 @@
         const text = String(error || "");
         if (/^Could not reach GitHub/.test(text)) return t("error.githubUnreachable");
         if (/^Not signed in to GitHub/.test(text)) return t("error.githubNotSignedIn");
+        if (/^GitHub refused to start the workflow/.test(text)) return t("error.githubWorkflowRefused");
+        if (/^The signed-in GitHub account is not allowed to change/.test(text)) return t("error.githubSettingsRefused");
         return text;
       },
       // What a dispatch needs from this repository that it does not have, by

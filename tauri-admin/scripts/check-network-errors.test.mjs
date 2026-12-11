@@ -42,6 +42,14 @@ test("a card that prints the raw error again is caught", () => {
   assert.match(found, /still prints a raw backend error/);
 });
 
+test("a refusal that stops naming the permission is caught", () => {
+  const broken = {
+    ...files,
+    githubRs: files.githubRs.replace("a fine-grained token needs Actions write and Contents read on this repository, and a classic token needs the workflow scope", "check your permissions"),
+  };
+  assert.match(checkNetworkErrors(broken).join("; "), /no longer says which permission to check/);
+});
+
 test("a missing Arabic sentence is caught", () => {
   const broken = { ...files, i18n: files.i18n.replace('"error.githubUnreachable": "مش عارف أوصل لـ GitHub. اتأكد من اتصال الجهاز وجرّب تاني.",', "") };
   assert.match(checkNetworkErrors(broken).join("; "), /error\.githubUnreachable is missing a translation/);
