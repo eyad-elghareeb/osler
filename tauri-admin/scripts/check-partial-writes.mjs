@@ -80,5 +80,15 @@ export function checkPartialWrites({ cloudServices, i18n }) {
     }
   }
 
+  // A sentence that already names the step must not name it again in the
+  // reason: "the Worker redeploy failed: The Worker redeploy did not complete".
+  if (!/function reasonWithoutLead\(/.test(cloudServices)) {
+    problems.push("the repeated-reason cutter is gone, so a sentence can stutter");
+  }
+  const cut = [...cloudServices.matchAll(/reasonWithoutLead\(error,/g)].length;
+  if (cut < 3) {
+    problems.push(`only ${cut} of the three handlers cut a reason that repeats the step`);
+  }
+
   return problems;
 }
