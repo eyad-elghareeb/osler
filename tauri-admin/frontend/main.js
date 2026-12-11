@@ -788,6 +788,20 @@
           return new Date(value * 1000).toLocaleString();
         }
       },
+      // A backend error, in the window's language where the window knows it.
+      //
+      // The Rust side answers with a sentence, and the views show it as it
+      // arrives. Two of those sentences are ones a person will actually hit and
+      // can act on - GitHub unreachable, not signed in - so they are recognised
+      // here and said in the reader's language. Anything else is shown as it
+      // came, because inventing a translation for an unknown failure would hide
+      // what it said.
+      errorText(error) {
+        const text = String(error || "");
+        if (/^Could not reach GitHub/.test(text)) return t("error.githubUnreachable");
+        if (/^Not signed in to GitHub/.test(text)) return t("error.githubNotSignedIn");
+        return text;
+      },
       // What a dispatch needs from this repository that it does not have, by
       // name. The deploy and migrate workflows read their credential and their
       // project names from the repository's settings, and when one is missing
