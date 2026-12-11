@@ -53,6 +53,7 @@ declare module "pdfjs-dist/web/pdf_viewer.mjs" {
       textLayerMode?: number;
       annotationEditorMode?: number;
       annotationEditorHighlightColors?: string;
+      enableHighlightFloatingButton?: boolean;
     });
     pagesCount: number;
     currentPageNumber: number;

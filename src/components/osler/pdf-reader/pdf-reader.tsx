@@ -111,17 +111,33 @@ export function PdfReader({ url, title }: PdfReaderProps) {
           // throws inside its editor layer and the layer silently never draws.
           annotationEditorHighlightColors:
             "yellow=#fef08a,green=#86efac,blue=#93c5fd,pink=#fbcfe8",
+          // Its floating "Highlight" button is hidden with the rest of its
+          // chrome, so the selection itself has to be the gesture: without
+          // this, selecting text in highlight mode would do nothing at all.
+          enableHighlightFloatingButton: false,
         });
         linkService.setViewer(viewer);
+
+        // Fit ourselves rather than asking pdf.js for "page-width": its
+        // measurement runs against a container that may not have laid out yet,
+        // and a page that is a few pixels too wide scrolls sideways, which is
+        // the one thing a document must never do.
+        const fitNow = () => {
+          const width = container.clientWidth;
+          if (!width || !firstPageWidth.current) return;
+          const next = fitScale({ width: firstPageWidth.current, height: 0 }, width);
+          if (Math.abs(viewer.currentScale - next) > 0.001) viewer.currentScale = next;
+          setScale(viewer.currentScale);
+        };
 
         eventBus.on("pagesinit", () => {
           if (cancelled) return;
           const first = viewer.getPageView(0);
           firstPageWidth.current = first?.viewport?.width ?? 0;
-          viewer.currentScaleValue = "page-width";
-          setScale(viewer.currentScale);
           setPageCount(viewer.pagesCount);
           setStatus("ready");
+          fitNow();
+          requestAnimationFrame(fitNow);
           attachInkSlots(container);
         });
         eventBus.on("pagechanging", (event: { pageNumber: number }) => {
@@ -246,6 +262,19 @@ export function PdfReader({ url, title }: PdfReaderProps) {
           box-shadow: 0 1px 2px rgba(0,0,0,.18), 0 8px 24px rgba(0,0,0,.12);
           overflow: hidden;
         }
+        /* pdf.js leaves a freshly drawn highlight selected, which frames it in
+           a blue outline. A finished highlight should be flat colour: the
+           frame only appears when the pencil comes back to it. */
+        .osler-pdf-reader .annotationEditorLayer .highlightEditor,
+        .osler-pdf-reader .annotationEditorLayer .highlightEditor *,
+        .osler-pdf-reader .annotationEditorLayer .highlightEditor::before,
+        .osler-pdf-reader .annotationEditorLayer .highlightEditor *::before {
+          outline: none !important;
+          border: none !important;
+        }
+        .osler-pdf-reader .annotationEditorLayer .highlightEditor:hover {
+          box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.45) !important;
+        }
         .osler-pdf-ink-slot {
           position: absolute;
           inset: 0;
@@ -254,15 +283,19 @@ export function PdfReader({ url, title }: PdfReaderProps) {
         }
       `}</style>
 
-      <div
-        ref={containerRef}
-        className="osler-pdf-scroll relative flex-1 min-h-0 overflow-auto overscroll-contain"
-        style={{ touchAction: "pan-y pinch-zoom", WebkitOverflowScrolling: "touch" }}
-        aria-label={title}
-      >
-        <div ref={viewerRef} className="pdfViewer" />
+      <div className="relative flex-1 min-h-0">
+        {/* pdf.js refuses a scroll container that is not absolutely
+            positioned: it measures the pages against it. */}
+        <div
+          ref={containerRef}
+          className="osler-pdf-scroll absolute inset-0 overflow-auto overscroll-contain"
+          style={{ touchAction: "pan-y pinch-zoom", WebkitOverflowScrolling: "touch" }}
+          aria-label={title}
+        >
+          <div ref={viewerRef} className="pdfViewer" />
+        </div>
         {status === "loading" && (
-          <div className="absolute inset-0 flex items-center justify-center">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <p className="text-xs text-muted-foreground">{t("pdf.reader.loading")}</p>
           </div>
         )}
@@ -298,7 +331,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
               className="flex h-9 items-center gap-1 rounded-full px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted/70 hover:text-foreground"
             >
               <Rows3 className="size-4" />
-              {Math.round(scale * 100)}%
+              {fitWidth ? t("pdf.reader.fit") : `${Math.round(scale * 100)}%`}
             </button>
             <button
               type="button"

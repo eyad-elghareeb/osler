@@ -1021,6 +1021,7 @@ export const en = {
     "qbank.notes.folders.confirmYes": "Delete",
     "qbank.notes.folders.keep": "Keep",
     "notes.page.subtitle": "Write your notes and keep them organized in folders.",
+    "pdf.reader.fit": "Fit",
     "pdf.reader.loading": "Opening the document",
     "pdf.reader.failed": "This PDF did not open",
     "pdf.reader.failedDesc": "The file could not be read here. Open it in a new tab from the download button instead.",

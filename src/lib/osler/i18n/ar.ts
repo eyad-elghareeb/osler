@@ -1021,6 +1021,7 @@ export const ar = {
     "qbank.notes.folders.confirmYes": "حذف",
     "qbank.notes.folders.keep": "إبقاء",
     "notes.page.subtitle": "اكتب ملاحظاتك ونظّمها في مجلدات.",
+    "pdf.reader.fit": "ملاءمة",
     "pdf.reader.loading": "الملف بيتفتح",
     "pdf.reader.failed": "الـPDF مش راضي يفتح",
     "pdf.reader.failedDesc": "الملف مش مقروء هنا. افتحه في تاب جديد من زرار التنزيل.",
