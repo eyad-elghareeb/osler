@@ -202,11 +202,23 @@
         },
       });
       strip.appendChild(dot);
-      strip.appendChild(el("span", {},
-        (done ? t("config.wizard.done") : t("config.wizard.pending")) +
-        (w.completedAt ? " · " + w.completedAt : "") +
-        " · schema v" + (cfg.schemaVersion ?? 1)
-      ));
+      const stripText = el("span", {},
+        (done ? t("config.wizard.done") : t("config.wizard.pendingPlain")) +
+        (w.completedAt ? " · " + w.completedAt : "")
+      );
+      strip.appendChild(stripText);
+      // The file's own version, kept visible but second: he never needs it to
+      // finish setup, and a version number alone tells him nothing.
+      strip.appendChild(el("span", { style: { color: "var(--text-muted)", fontSize: "0.75rem", marginInlineStart: "0.5rem" } },
+        t("config.wizard.schema", { version: String(cfg.schemaVersion ?? 1) })));
+      if (!done) {
+        const finish = el("button", { class: "btn btn-sm", style: { marginInlineStart: "0.75rem" }, type: "button" }, t("config.wizard.finish"));
+        finish.addEventListener("click", () => {
+          window.__oslerStartTab = "wizard";
+          window.OslerAdmin.navigate("start");
+        });
+        strip.appendChild(finish);
+      }
       wrap.appendChild(strip);
     })();
     wrap.appendChild(body);

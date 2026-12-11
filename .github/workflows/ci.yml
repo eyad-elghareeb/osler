@@ -233,6 +233,9 @@ jobs:
       - name: Every site field says what it feeds and what an empty one costs
         run: node --test tauri-admin/scripts/check-config-field-help.test.mjs
 
+      - name: The git words and the setup banner explain themselves
+        run: node --test tauri-admin/scripts/check-first-use-git.test.mjs
+
       - name: A folder that is not an instance is refused once
         run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
       - name: Update says so when there is no shared history
