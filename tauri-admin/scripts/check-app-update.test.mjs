@@ -40,15 +40,43 @@ test("dropping the disclaimer is caught", () => {
   assert.match(checkAppUpdate(broken).join("; "), /no longer says the window does not install/);
 });
 
+test("a card that hands the backend a url is caught", () => {
+  const broken = {
+    ...files,
+    settingsJs: files.settingsJs.replace(
+      'invoke("app_update_install", {})',
+      'invoke("app_update_install", { url: fetched.url })',
+    ),
+  };
+  const found = checkAppUpdate(broken).join("; ");
+  assert.match(found, /hands the backend a name or a url/);
+  assert.match(found, /no longer asks the backend to install the update/);
+});
+
 test("a card that builds its own download url is caught", () => {
   const broken = {
     ...files,
     settingsJs: files.settingsJs.replace(
-      'invoke("app_update_fetch", { name: fetched.name, url: fetched.url })',
-      'invoke("app_update_fetch", { name: fetched.name, url: "https://github.com/x/y/releases/download/v1/setup.exe" })',
+      'invoke("app_update_install", {})',
+      'invoke("app_update_install", { name: fetched.name, url: "https://github.com/x/y/releases/download/v1/setup.exe" })',
     ),
   };
   assert.match(checkAppUpdate(broken).join("; "), /builds a download url itself/);
+});
+
+test("dropping the digest check is caught", () => {
+  const broken = { ...files, appUpdateRs: files.appUpdateRs.replaceAll("verify_asset", "check_asset") };
+  assert.match(checkAppUpdate(broken).join("; "), /nothing decides whether the download is the file GitHub described/);
+});
+
+test("downloading without verifying is caught", () => {
+  const broken = { ...files, appUpdateRs: files.appUpdateRs.replaceAll("download_verified", "download_asset") };
+  assert.match(checkAppUpdate(broken).join("; "), /no longer the verified one/);
+});
+
+test("fetching by asset id instead of a supplied url is caught", () => {
+  const broken = { ...files, appUpdateRs: files.appUpdateRs.replace("releases/assets/{}", "releases/download/tag/file") };
+  assert.match(checkAppUpdate(broken).join("; "), /no longer fetched by its asset id/);
 });
 
 test("dropping the asset picker is caught", () => {

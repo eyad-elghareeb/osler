@@ -180,6 +180,20 @@
 
     // What actually happened, in the card's own words. Never "updated": the
     // app wrote a file and opened it, and the installer does the rest.
+    // Refusals arrive as codes so both languages can say them. Anything else is
+    // a transport failure and keeps its detail.
+    function updateRefusal(error) {
+      const raw = String(error);
+      if (raw.startsWith("update_unverified_no_digest")) return t("settings.about.refusedNoDigest");
+      if (raw.startsWith("update_unverified_no_size")) return t("settings.about.refusedNoSize");
+      if (raw.startsWith("update_size_mismatch")) return t("settings.about.refusedSize");
+      if (raw.startsWith("update_digest_mismatch")) return t("settings.about.refusedDigest");
+      if (raw.startsWith("update_no_asset")) return t("settings.about.refusedNoAsset");
+      if (raw.startsWith("update_no_file_id") || raw.startsWith("update_no_file_name")) return t("settings.about.refusedNoFile");
+      if (raw.startsWith("update_download_failed:")) return raw.slice("update_download_failed:".length).trim();
+      return raw;
+    }
+
     function downloadResult(res, kind) {
       const path = (res && res.path) || "";
       if (!res || res.opened === "none") return t("settings.about.downloadedNotOpened", { path });
@@ -204,10 +218,14 @@
       fetchBtn.disabled = true;
       aboutResult.textContent = t("settings.about.downloading");
       try {
-        const res = await invoke("app_update_fetch", { name: fetched.name, url: fetched.url });
-        aboutResult.textContent = downloadResult(res, fetched.kind);
+        // The window sends nothing: the backend resolves the release, fetches
+        // the asset by its id and checks it against the digest GitHub published
+        // before anything is opened.
+        const res = await invoke("app_update_install", {});
+        const checked = t("settings.about.verified", { short: String((res && res.sha256) || "").slice(0, 12) });
+        aboutResult.textContent = checked + " " + downloadResult(res, fetched.kind);
       } catch (e) {
-        aboutResult.textContent = t("settings.about.failed", { msg: String(e) });
+        aboutResult.textContent = t("settings.about.failed", { msg: updateRefusal(e) });
       } finally {
         fetchBtn.disabled = false;
       }
