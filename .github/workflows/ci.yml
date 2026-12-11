@@ -169,6 +169,11 @@ jobs:
       - name: Cloud copies ask before pruning
         run: node --test tauri-admin/scripts/check-cloud-backups.test.mjs
 
+      # The wizard's step chips must read in the window's language, not print
+      # their constant English labels.
+      - name: The wizard's steps are translated
+        run: node --test tauri-admin/scripts/check-wizard-labels.test.mjs
+
   # Tauri compiles different code per platform, so a Windows-only or macOS-only
   # break used to survive every pull request and surface at a release tag. This
   # job compiles and tests the admin app on the other platforms, on every pull
