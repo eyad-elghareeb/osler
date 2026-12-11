@@ -33,6 +33,14 @@ getrandom = "0.2"
 sha2 = "0.10"
 dryoc = { version = "0.7.2", default-features = false }
 
+# The command-line binary. Separate from the desktop app on purpose: the app is
+# built with `windows_subsystem = "windows"`, which has no console, so a release
+# build of the app cannot print to a shell. This one can, and it runs the same
+# command code.
+[[bin]]
+name = "osler"
+path = "src/bin/osler.rs"
+
 [features]
 # This feature is used for production builds or when a dev server is not specified, DO NOT REMOVE!!
 custom-protocol = ["tauri/custom-protocol"]

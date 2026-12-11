@@ -112,6 +112,26 @@ jobs:
       - name: Build
         run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
 
+      # The command-line binary is the one that can print to a shell. Prove it
+      # answers, refuses a bad command line with a non-zero exit, and says why.
+      - name: Command line binary answers a shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path tauri-admin/Cargo.toml --bin osler
+          BIN=tauri-admin/target/debug/osler
+          OUT="$("$BIN" --help)"
+          echo "$OUT" | head -4
+          echo "$OUT" | grep -q "Commands:"
+          set +e
+          "$BIN" deploy >/tmp/osler-out.txt 2>/tmp/osler-err.txt
+          CODE=$?
+          set -e
+          echo "exit=$CODE"
+          cat /tmp/osler-err.txt
+          test "$CODE" -eq 2
+          grep -q -- "--instance" /tmp/osler-err.txt
+
       # The app ships an English + Arabic dictionary; the two tables must stay
       # key-for-key identical or one language silently loses a label.
       - name: i18n parity
@@ -145,6 +165,27 @@ jobs:
 
       - name: Build
         run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
+
+      # The desktop app is a windowed program with no console, so this binary is
+      # the only one that can print to PowerShell or cmd. A green compile is not
+      # the proof: this runs it and reads what it wrote.
+      - name: Command line binary answers a shell
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path tauri-admin/Cargo.toml --bin osler
+          BIN=tauri-admin/target/debug/osler.exe
+          OUT="$("$BIN" --help)"
+          echo "$OUT" | head -4
+          echo "$OUT" | grep -q "Commands:"
+          set +e
+          "$BIN" deploy >/tmp/osler-out.txt 2>/tmp/osler-err.txt
+          CODE=$?
+          set -e
+          echo "exit=$CODE"
+          cat /tmp/osler-err.txt
+          test "$CODE" -eq 2
+          grep -q -- "--instance" /tmp/osler-err.txt
 
   # Apple Silicon and Intel are separate runners and separate builds. macOS
   # runners are metered separately, and a repository without an allowance has

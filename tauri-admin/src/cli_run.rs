@@ -122,6 +122,52 @@ fn workflow_file(name: &str) -> Result<&'static str, String> {
     }
 }
 
+/// Run the process's command line and return the exit code. This is the whole
+/// of the command-line program, shared by both binaries: the desktop app calls
+/// it before opening a window, and `osler` calls it and nothing else.
+///
+/// It lives here, in the library, because the desktop binary is built as a
+/// Windows GUI program (`windows_subsystem = "windows"`): it has no console, so
+/// its stdout goes nowhere in a release build. The `osler` binary has a console,
+/// and both run exactly this code.
+pub fn main_entry(args: Vec<String>) -> i32 {
+    use crate::cli::{self, Parsed};
+    match cli::parse(&args) {
+        Ok(Parsed::Help) => {
+            println!("{}", cli::USAGE);
+            0
+        }
+        Ok(Parsed::Run(request)) => {
+            let config_dir = config_dir(APP_IDENTIFIER);
+            match run(request.clone(), config_dir.as_deref()) {
+                Ok(outcome) => {
+                    if request.json {
+                        let printed = serde_json::to_string_pretty(&outcome.json)
+                            .unwrap_or_else(|_| outcome.json.to_string());
+                        println!("{}", printed);
+                    } else {
+                        println!("{}", outcome.text);
+                    }
+                    0
+                }
+                Err(message) => {
+                    eprintln!("{}", message);
+                    1
+                }
+            }
+        }
+        Err(message) => {
+            eprintln!("{}", message);
+            2
+        }
+    }
+}
+
+/// The arguments after the program name.
+pub fn arguments() -> Vec<String> {
+    std::env::args().skip(1).collect()
+}
+
 /// Run one parsed command line. Nothing here asks a question: a command either
 /// has everything it needs or is refused with the reason.
 pub fn run(request: Request, config_dir: Option<&Path>) -> Result<Outcome, String> {
