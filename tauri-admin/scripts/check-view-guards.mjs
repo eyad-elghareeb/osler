@@ -26,7 +26,10 @@ const NOTICES = ["git.nothingStaged", "git.stageAllScope"];
 
 function words(i18n, key) {
   const escaped = key.replace(/\./g, "\\.");
-  return [...i18n.matchAll(new RegExp(`"${escaped}":\\s*"([^"]*)"`, "g"))].map((m) => m[1]);
+  // A value can carry an escaped quote, so the capture steps over them.
+  return [...i18n.matchAll(new RegExp(`"${escaped}":\\s*"((?:[^"\\\\]|\\\\.)*)"`, "g"))].map((m) =>
+    m[1].replace(/\\"/g, '"'),
+  );
 }
 
 export function checkViewGuards({ gitJs, buildJs, i18n }) {
@@ -62,6 +65,27 @@ export function checkViewGuards({ gitJs, buildJs, i18n }) {
   }
   if (!/build\.clearConfirm/.test(buildJs) || !/window\.confirm\(t\("build\.clearConfirm"\)\)/.test(buildJs)) {
     problems.push("Clear no longer asks before it wipes the log");
+  }
+
+  // An empty state that only reports emptiness leaves him on a dead end. Each
+  // one names the action that fills it.
+  const emptyChecks = [
+    ["git.empty", "git.stageAll"],
+    ["build.empty", "build.runBuild"],
+  ];
+  for (const [emptyKey, actionKey] of emptyChecks) {
+    const empty = words(i18n, emptyKey);
+    const action = words(i18n, actionKey);
+    if (empty.length < 2 || action.length < 2) {
+      problems.push(`${emptyKey} or ${actionKey} is missing a translation`);
+      continue;
+    }
+    for (let i = 0; i < 2; i += 1) {
+      const plainAction = action[i].replace(/\s*\((git [a-z]+|git)\)\s*$/, "").trim();
+      if (!empty[i].includes(plainAction)) {
+        problems.push(`${emptyKey} does not name the next step ("${plainAction}")`);
+      }
+    }
   }
 
   for (const key of [...QUESTIONS, ...NOTICES]) {
