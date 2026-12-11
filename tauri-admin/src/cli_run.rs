@@ -168,9 +168,102 @@ pub fn arguments() -> Vec<String> {
     std::env::args().skip(1).collect()
 }
 
+/// One line per command, appended to the instance's `.osler-admin/audit.log`.
+///
+/// A command line is meant to be run by an agent as much as by a person, and an
+/// agent's own account of what it did is not evidence. This file is: what ran,
+/// on which instance, against which ref, when, and how it ended. It holds no
+/// credential - the token is never passed in here, and the reply is reduced to
+/// the run number and its address rather than stored whole.
+pub fn audit_record(request: &Request, at: u64, result: &Result<Outcome, String>) -> Value {
+    match result {
+        Ok(outcome) => {
+            let run = outcome.json.get("run").cloned().unwrap_or(Value::Null);
+            let number = run
+                .get("id")
+                .cloned()
+                .or_else(|| run.get("number").cloned())
+                .or_else(|| outcome.json.get("runId").cloned())
+                .unwrap_or(Value::Null);
+            let url = run
+                .get("htmlUrl")
+                .cloned()
+                .or_else(|| run.get("html_url").cloned())
+                .or_else(|| outcome.json.get("htmlUrl").cloned())
+                .unwrap_or(Value::Null);
+            json!({
+                "at": at,
+                "command": request.command.name(),
+                "instance": request.instance,
+                "ref": request.git_ref.clone().unwrap_or_default(),
+                "result": "started",
+                "run": { "number": number, "url": url },
+            })
+        }
+        Err(message) => json!({
+            "at": at,
+            "command": request.command.name(),
+            "instance": request.instance,
+            "ref": request.git_ref.clone().unwrap_or_default(),
+            "result": "refused",
+            "message": message.lines().next().unwrap_or(""),
+        }),
+    }
+}
+
+/// A record as one line, which is what a log file needs.
+pub fn audit_line(record: &Value) -> String {
+    serde_json::to_string(record).unwrap_or_else(|_| String::from("{}"))
+}
+
+/// Append one line to the instance's audit log, creating it if needed.
+pub fn write_audit(folder: &Path, line: &str) -> Result<(), String> {
+    let dir = folder.join(".osler-admin");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
+    let path = dir.join("audit.log");
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| format!("Could not open {}: {}", path.display(), e))?;
+    writeln!(file, "{}", line).map_err(|e| format!("Could not write {}: {}", path.display(), e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(&path) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o600);
+            let _ = std::fs::set_permissions(&path, perms);
+        }
+    }
+    Ok(())
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Run one parsed command line and write down that it ran.
+///
+/// The line is written whatever the outcome, because a refusal is the thing an
+/// agent most often needs to be able to show. If the line cannot be written the
+/// command's own result still comes back: a log failure must not turn a
+/// finished deploy into an error that invites a second one.
+pub fn run(request: Request, config_dir: Option<&Path>) -> Result<Outcome, String> {
+    let result = run_inner(&request, config_dir);
+    let record = audit_record(&request, now_secs(), &result);
+    let _ = write_audit(Path::new(&request.instance), &audit_line(&record));
+    result
+}
+
 /// Run one parsed command line. Nothing here asks a question: a command either
 /// has everything it needs or is refused with the reason.
-pub fn run(request: Request, config_dir: Option<&Path>) -> Result<Outcome, String> {
+fn run_inner(request: &Request, config_dir: Option<&Path>) -> Result<Outcome, String> {
     let folder = PathBuf::from(&request.instance);
     if !folder.is_dir() {
         return Err(format!(
@@ -377,5 +470,89 @@ mod tests {
             describe_status("deploy", "eyad/osler-site", "main", &json!({"found": false})),
             "No deploy run has started on eyad/osler-site main."
         );
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+    use crate::cli::{Command, Request};
+
+    fn request(command: Command) -> Request {
+        Request {
+            instance: "/tmp/osler-instance".into(),
+            git_ref: Some("main".into()),
+            json: false,
+            command,
+        }
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "osler-audit-{}-{}",
+            tag,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_started_command_records_what_ran_and_where() {
+        let req = request(Command::Deploy { live: true });
+        let outcome = Outcome {
+            text: "Publishing.".into(),
+            json: json!({ "run": { "id": 42, "htmlUrl": "https://github.com/o/r/actions/runs/42" } }),
+        };
+        let record = audit_record(&req, 1_800_000_000, &Ok(outcome));
+        assert_eq!(record["command"], json!("deploy"));
+        assert_eq!(record["instance"], json!("/tmp/osler-instance"));
+        assert_eq!(record["ref"], json!("main"));
+        assert_eq!(record["result"], json!("started"));
+        assert_eq!(record["run"]["number"], json!(42));
+        assert!(record["run"]["url"].as_str().unwrap().ends_with("/42"));
+    }
+
+    #[test]
+    fn a_refusal_is_recorded_with_its_first_line_only() {
+        let req = request(Command::Status { workflow: "deploy".into() });
+        let record = audit_record(
+            &req,
+            1_800_000_000,
+            &Err("no token here\nsecond line with a path /home/someone".into()),
+        );
+        assert_eq!(record["result"], json!("refused"));
+        assert_eq!(record["command"], json!("status"));
+        let message = record["message"].as_str().unwrap();
+        assert_eq!(message, "no token here");
+        assert!(!message.contains("second line"));
+    }
+
+    #[test]
+    fn a_line_is_one_line_of_json() {
+        let req = request(Command::Migrate {
+            action: "apply".into(),
+            database: "osler-cloud".into(),
+            bookmark: None,
+        });
+        let record = audit_record(&req, 1_800_000_000, &Err("refused".into()));
+        let line = audit_line(&record);
+        assert!(!line.contains('\n'));
+        let parsed: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(parsed["command"], json!("migrate"));
+    }
+
+    #[test]
+    fn writing_appends_instead_of_replacing() {
+        let dir = temp_dir("append");
+        write_audit(&dir, r#"{"a":1}"#).unwrap();
+        write_audit(&dir, r#"{"a":2}"#).unwrap();
+        let text = std::fs::read_to_string(dir.join(".osler-admin").join("audit.log")).unwrap();
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.contains(r#"{"a":1}"#));
+        assert!(text.contains(r#"{"a":2}"#));
     }
 }

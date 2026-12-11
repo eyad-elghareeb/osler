@@ -65,3 +65,15 @@ token cannot end up in a shell history.
 `0` when the command did what it said, `1` when GitHub or the repository refused
 it, `2` when the command line itself was wrong. A refusal always names the
 argument that was wrong.
+
+## What each command leaves behind
+
+Every command writes one line to `<instance>/.osler-admin/audit.log` before it
+exits, whether it ran or was refused: the time, the command, the instance, the
+ref, and either the run number with its address or the first line of the
+refusal. The file is line-delimited JSON, created `0600`, and the folder is
+already ignored by git, so it stays on the computer that ran the command.
+
+It exists because an agent's account of what it did is not evidence. The line
+is. It never holds a credential: the token is not passed into it, and the reply
+from GitHub is reduced to the run number and its URL rather than stored whole.
