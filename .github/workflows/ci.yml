@@ -224,6 +224,9 @@ jobs:
       - name: The migrations page says nothing is broken before it asks for anything
         run: node --test tauri-admin/scripts/check-migrations-plain.test.mjs
 
+      - name: The buttons that reach outside the window ask first
+        run: node --test tauri-admin/scripts/check-view-guards.test.mjs
+
       - name: A folder that is not an instance is refused once
         run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
       - name: Update says so when there is no shared history
