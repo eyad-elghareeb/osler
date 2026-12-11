@@ -103,6 +103,31 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
   const [popoverLeft, setPopoverLeft] = React.useState<number | null>(null);
   const drag = React.useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
+  // A row that scrolls has to look scrollable. A dot cut off at the edge reads
+  // as a broken bar, so each end that has more behind it fades out.
+  const [overflowing, setOverflowing] = React.useState({ start: false, end: false, rtl: false });
+  const measureOverflow = React.useCallback(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const rtl = getComputedStyle(el).direction === "rtl";
+    const room = el.scrollWidth - el.clientWidth;
+    const at = Math.abs(el.scrollLeft);
+    const start = at > 1;
+    const end = room - at > 1;
+    setOverflowing((prev) =>
+      prev.start === start && prev.end === end && prev.rtl === rtl ? prev : { start, end, rtl },
+    );
+  }, []);
+
+  React.useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    measureOverflow();
+    const ro = new ResizeObserver(measureOverflow);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measureOverflow, edge, minimised, tool, colour, weight]);
+
   // The tip of every tool takes the armed colour; the rest of the artwork keeps
   // its own material, so a red pencil still looks like a pencil.
   const tint = {
@@ -165,6 +190,16 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
 
   const vertical = edge === "left" || edge === "right";
 
+  const fade = 18;
+  const fadeTo = overflowing.rtl ? "to left" : "to right";
+  const fadeMask = !overflowing.start && !overflowing.end
+    ? undefined
+    : overflowing.start && overflowing.end
+      ? `linear-gradient(${fadeTo}, transparent 0, #000 ${fade}px, #000 calc(100% - ${fade}px), transparent 100%)`
+      : overflowing.start
+        ? `linear-gradient(${fadeTo}, transparent 0, #000 ${fade}px)`
+        : `linear-gradient(${fadeTo}, #000 calc(100% - ${fade}px), transparent 100%)`;
+
   const edgeClass =
     edge === "bottom"
       ? "inset-x-0 bottom-3 justify-center"
@@ -205,6 +240,11 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onScroll={measureOverflow}
+            style={{
+              maskImage: vertical ? undefined : fadeMask,
+              WebkitMaskImage: vertical ? undefined : fadeMask,
+            }}
             className={
               "pointer-events-auto relative flex max-w-[calc(100vw-1rem)] items-center gap-0.5 rounded-[22px] " +
               "border border-white/10 bg-[rgba(28,34,43,.86)] px-2 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,.45)] backdrop-blur " +
