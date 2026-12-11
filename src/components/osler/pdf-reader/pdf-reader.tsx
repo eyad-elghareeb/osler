@@ -137,7 +137,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
         const task = pdfjs.getDocument({ url });
         const pdf = await task.promise;
         if (cancelled) {
-          await pdf.destroy();
+          await task.destroy();
           return;
         }
         viewer.setDocument(pdf);
