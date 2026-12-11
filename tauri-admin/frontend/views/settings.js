@@ -4,7 +4,7 @@
   "use strict";
 
   const { invoke, toast, helpers, pickProjectRoot, refreshProjectState } = window.OslerAdmin;
-  const { el, svgIcon, escapeHtml, t } = helpers;
+  const { el, svgIcon, escapeHtml, t, formatWhen } = helpers;
 
   window.OslerAdminViews = window.OslerAdminViews || {};
   window.OslerAdminViews.settings = async function (view) {
@@ -146,6 +146,70 @@
     diagCard.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.5rem", lineHeight: 1.5 } },
       t("settings.diagnostics.privacy")));
     wrap.appendChild(diagCard);
+
+    // About card: which build this is, and whether a newer one exists.
+    //
+    // Check and notify only. This window downloads nothing and installs
+    // nothing; the button opens the release page and he runs the installer the
+    // way he installed this build. Tauri's in-place updater needs a signing key
+    // that would have to be kept forever, so it is not used here.
+    const aboutCard = el("div", { class: "card", style: { marginTop: "1rem" } });
+    aboutCard.appendChild(el("div", { class: "label", style: { marginBottom: "0.5rem" } }, t("settings.section.about")));
+    const aboutLine = el("div", { style: { fontSize: "0.875rem", marginBottom: "0.5rem" } }, t("settings.about.running", { version: runningVersion() }));
+    aboutCard.appendChild(aboutLine);
+    const aboutResult = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "0.75rem", lineHeight: 1.5 } });
+    aboutCard.appendChild(aboutResult);
+    const aboutRow = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" } });
+    const checkBtn = el("button", { class: "btn btn-sm" }, t("settings.about.check"));
+    aboutRow.appendChild(checkBtn);
+    aboutCard.appendChild(aboutRow);
+    aboutCard.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.5rem", lineHeight: 1.5 } },
+      t("settings.about.manual")));
+
+    function runningVersion() {
+      const node = document.getElementById("app-version");
+      return (node && node.textContent ? node.textContent : "").replace(/^v/, "") || "—";
+    }
+
+    function showReleaseLink(url) {
+      const existing = aboutRow.querySelector("a");
+      if (existing) existing.remove();
+      if (!url) return;
+      aboutRow.appendChild(el("a", {
+        href: url,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        class: "btn btn-sm btn-primary",
+      }, t("settings.about.open") + " ↗"));
+    }
+
+    checkBtn.addEventListener("click", async () => {
+      checkBtn.disabled = true;
+      aboutResult.textContent = t("settings.about.checking");
+      try {
+        const res = await invoke("update_check");
+        if (!res || res.checked !== true) {
+          aboutResult.textContent = t("settings.about.failed", { msg: (res && res.error) || "" });
+          return;
+        }
+        if (res.newer) {
+          const when = res.published ? formatWhen(Math.floor(Date.parse(res.published) / 1000)) : "";
+          aboutResult.textContent = t("settings.about.available", { latest: res.latest, date: when });
+          showReleaseLink(res.url);
+        } else if (res.none) {
+          aboutResult.textContent = t("settings.about.noRelease", { repo: res.repo || "" });
+          showReleaseLink("");
+        } else {
+          aboutResult.textContent = t("settings.about.upToDate", { version: res.current });
+          showReleaseLink("");
+        }
+      } catch (e) {
+        aboutResult.textContent = t("settings.about.failed", { msg: String(e) });
+      } finally {
+        checkBtn.disabled = false;
+      }
+    });
+    wrap.appendChild(aboutCard);
 
     view.appendChild(wrap);
   };

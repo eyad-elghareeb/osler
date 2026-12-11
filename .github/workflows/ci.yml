@@ -190,6 +190,11 @@ jobs:
       - name: The first-run panel offers real steps
         run: node --test tauri-admin/scripts/check-first-run.test.mjs
 
+      # The update card reports a newer version and installs nothing: no key,
+      # no updater plugin, no claim that it updates itself.
+      - name: The update card only reports
+        run: node --test tauri-admin/scripts/check-app-update.test.mjs
+
   # Tauri compiles different code per platform, so a Windows-only or macOS-only
   # break used to survive every pull request and surface at a release tag. This
   # job compiles and tests the admin app on the other platforms, on every pull

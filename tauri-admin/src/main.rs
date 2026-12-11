@@ -37,6 +37,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             // Project / picker
             commands::version,
+            commands::update_check,
             commands::set_project_root,
             commands::project_state,
             // File CRUD

@@ -188,6 +188,18 @@ pub fn version() -> String {
     crate::VERSION.to_string()
 }
 
+/// Is there a newer release of this app? Check and notify only: it reports the
+/// version, its date and the release page, and installs nothing.
+#[tauri::command]
+pub async fn update_check(state: State<'_, ProjectRoot>) -> Result<Value, String> {
+    let root = state.0.lock().ok().and_then(|r| r.clone());
+    // A signed-out window is not an error: a public repository still answers.
+    let token = crate::github::require_token(root.as_deref())
+        .ok()
+        .map(|(token, _source)| token);
+    crate::app_update::fetch(crate::VERSION, token.as_deref())
+}
+
 #[tauri::command]
 pub async fn set_project_root(root: String, state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let path = PathBuf::from(&root);

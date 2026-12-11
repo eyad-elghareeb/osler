@@ -1,0 +1,51 @@
+// Run with: node --test tauri-admin/scripts/check-app-update.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { checkAppUpdate } from "./check-app-update.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const read = (p) => readFileSync(join(here, "..", p), "utf8");
+const files = {
+  settingsJs: read("frontend/views/settings.js"),
+  i18n: read("frontend/i18n.js"),
+  libRs: read("src/lib.rs"),
+  commandsRs: read("src/commands.rs"),
+  cargoToml: read("Cargo.toml"),
+  tauriConf: read("tauri.conf.json"),
+};
+
+test("the About card asks, reports and points at the release page", () => {
+  assert.deepEqual(checkAppUpdate(files), []);
+});
+
+test("a card that stops asking is caught", () => {
+  const broken = { ...files, settingsJs: files.settingsJs.replace('invoke("update_check")', 'invoke("ping")') };
+  assert.match(checkAppUpdate(broken).join("; "), /no longer asks the backend/);
+});
+
+test("a missing release-page link is caught", () => {
+  const broken = { ...files, settingsJs: files.settingsJs.replace('target: "_blank"', 'target: "_self"') };
+  assert.match(checkAppUpdate(broken).join("; "), /release page as a link/);
+});
+
+test("dropping the disclaimer is caught", () => {
+  const broken = {
+    ...files,
+    i18n: files.i18n.replace(/This window does not install updates by itself\./, "Updates are handled for you."),
+  };
+  assert.match(checkAppUpdate(broken).join("; "), /no longer says the window does not install/);
+});
+
+test("switching to the Tauri updater plugin is caught", () => {
+  const broken = { ...files, cargoToml: files.cargoToml.replace('[dependencies]', '[dependencies]\ntauri-plugin-updater = "2"') };
+  assert.match(checkAppUpdate(broken).join("; "), /updater plugin is in the build/);
+});
+
+test("an updater block in the config is caught", () => {
+  const withUpdater = { ...JSON.parse(files.tauriConf), plugins: { updater: { pubkey: "x", endpoints: ["https://example/latest.json"] } } };
+  const broken = { ...files, tauriConf: JSON.stringify(withUpdater, null, 2) };
+  assert.match(checkAppUpdate(broken).join("; "), /configures the Tauri updater/);
+});
