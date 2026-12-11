@@ -316,13 +316,60 @@
       return card;
     }
 
+    // The first thing a new window shows. An empty list with one sentence told
+    // him nothing about what to do, so this spells out the three moves in the
+    // order they make sense, and says that skipping any of them loses nothing.
+    function firstRunPanel() {
+      const card = el("div", { class: "card", style: { padding: "1.25rem" } });
+      card.appendChild(el("div", { style: { fontWeight: "600", fontSize: "1rem", marginBottom: "0.35rem" } }, t("firstRun.title")));
+      card.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "1rem" } }, t("firstRun.intro")));
+
+      const steps = [
+        { title: "firstRun.newTitle", body: "firstRun.newBody", action: "firstRun.newAction", go: () => navigate("instance") },
+        { title: "firstRun.addTitle", body: "firstRun.addBody", action: "firstRun.addAction", go: () => addFolder() },
+        { title: "firstRun.gitTitle", body: "firstRun.gitBody", action: "firstRun.gitAction", go: () => navigate("git") },
+      ];
+
+      steps.forEach((step, i) => {
+        const row = el("div", {
+          class: "first-run-step",
+          style: {
+            display: "flex", gap: "0.75rem", alignItems: "flex-start",
+            padding: "0.75rem 0",
+            borderTop: i === 0 ? "none" : "1px solid var(--border)",
+          },
+        });
+        row.appendChild(el("div", {
+          style: {
+            flex: "0 0 auto", width: "1.5rem", height: "1.5rem", borderRadius: "999px",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            background: "var(--primary-dim)", color: "var(--primary)",
+            fontSize: "0.75rem", fontWeight: "600",
+          },
+        }, String(i + 1)));
+        const text = el("div", { style: { flex: "1 1 auto" } });
+        text.appendChild(el("div", { style: { fontWeight: "600", marginBottom: "0.15rem" } }, t(step.title)));
+        text.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t(step.body)));
+        row.appendChild(text);
+        const btn = el("button", { class: "btn btn-sm" }, t(step.action));
+        btn.addEventListener("click", step.go);
+        row.appendChild(btn);
+        card.appendChild(row);
+      });
+
+      card.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.75rem" } }, t("firstRun.later")));
+      return card;
+    }
+
     function render() {
       body.innerHTML = "";
-      if (!rows.length) {
-        const card = el("div", { class: "card", style: { padding: "1.25rem" } });
-        card.appendChild(el("div", { style: { fontWeight: "600", marginBottom: "0.25rem" } }, t("instances.emptyTitle")));
-        card.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("instances.emptyBody")));
-        body.appendChild(card);
+      // With nothing in the list, "Update from main" and "Update on GitHub"
+      // have nothing to act on, so they are not offered.
+      const hasRows = rows.length > 0;
+      updateBtn.style.display = hasRows ? "" : "none";
+      ghUpdateBtn.style.display = hasRows ? "" : "none";
+      if (!hasRows) {
+        body.appendChild(firstRunPanel());
         return;
       }
       for (const row of rows) body.appendChild(rowCard(row));

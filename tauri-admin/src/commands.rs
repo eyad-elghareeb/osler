@@ -180,6 +180,14 @@ pub fn ping() -> String {
     format!("osler-admin {}", crate::VERSION)
 }
 
+/// The version the window reports in its sidebar. The static text in the HTML
+/// is only a fallback: it was left at 0.4.2 through several releases, so the
+/// window told him he was running a build he did not have.
+#[tauri::command]
+pub fn version() -> String {
+    crate::VERSION.to_string()
+}
+
 #[tauri::command]
 pub async fn set_project_root(root: String, state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let path = PathBuf::from(&root);
