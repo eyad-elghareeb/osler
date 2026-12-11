@@ -221,6 +221,9 @@ jobs:
       - name: The four borrowed words are explained once, where they first matter
         run: node --test tauri-admin/scripts/check-first-use-terms.test.mjs
 
+      - name: The migrations page says nothing is broken before it asks for anything
+        run: node --test tauri-admin/scripts/check-migrations-plain.test.mjs
+
       - name: A folder that is not an instance is refused once
         run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
       - name: Update says so when there is no shared history
