@@ -58,3 +58,8 @@ export function stepZoom(scale: number, direction: 1 | -1): number {
   const lower = [...ZOOM_STEPS].reverse().find((step) => step < current - epsilon);
   return clampScale(lower ?? bottom);
 }
+
+/** How long the document must be still before the sharp re-raster starts. Long
+ *  enough that a flick does not re-raster mid-motion, short enough that a
+ *  reader who stops to read is not left with a soft page. */
+export const SCROLL_SETTLE_MS = 160;

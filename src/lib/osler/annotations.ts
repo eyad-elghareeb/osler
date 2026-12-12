@@ -745,6 +745,11 @@ export function splitPageInkRecord(
   if (item.kind !== "ink" || item.anchor.kind !== "ink") return null;
   const strokes = item.anchor.strokes ?? [];
   if (!strokes.length) return null;
+  // One stroke is already one record: there is nothing to split, and splitting
+  // it would mint a new id on every load, so the store grew by a record and a
+  // tombstone each time the document was opened and the stroke's identity
+  // changed under sync. Only a record holding several strokes needs this.
+  if (strokes.length < 2) return null;
   const path = canonicalSourcePath(item.source.path) || item.source.path;
   // Held in a local so the narrowing survives into the callback.
   const anchor: InkAnchor = item.anchor;

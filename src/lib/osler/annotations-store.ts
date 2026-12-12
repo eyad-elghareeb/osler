@@ -47,8 +47,19 @@ function mintStrokeId(): string {
 export const ANNOTATIONS_CHANGED = "osler-annotations-changed";
 
 let cache: Annotation[] | null = null;
+/** The load in flight, so two callers arriving together share one pass. Two
+ *  passes at once each read the same rows and each migrate them, which is how
+ *  a page record ended up split twice and the duplicate pair tombstoned in the
+ *  same breath. */
+let loading: Promise<Annotation[]> | null = null;
 
-async function load(): Promise<Annotation[]> {
+function load(): Promise<Annotation[]> {
+  if (cache) return Promise.resolve(cache);
+  if (!loading) loading = readAll().finally(() => { loading = null; });
+  return loading;
+}
+
+async function readAll(): Promise<Annotation[]> {
   if (cache) return cache;
   const rows = await idbGetAll<{ key: string; value: Annotation }>(STORE);
   const stored = (rows ?? [])
@@ -89,8 +100,67 @@ async function load(): Promise<Annotation[]> {
     for (const [oldId, tombstone] of replaced) await idbPut(STORE, oldId, tombstone);
     console.info(`annotations: split ${replaced.size} page record(s) into ${extra.length} stroke record(s)`);
   }
-  cache = withIdentity.map((item) => replaced.get(item.id) ?? item).concat(extra);
+  const migrated = withIdentity.map((item) => replaced.get(item.id) ?? item).concat(extra);
+  const deduped = await collapseDuplicateStrokes(migrated);
+  cache = deduped;
   return cache;
+}
+
+/** One stroke's identity for the purpose of spotting copies of it: the same
+ *  source, the same page, the same colour, the same creation time and the same
+ *  points. A split copies the record it came from, so its copies share every
+ *  one of those; two strokes a student drew separately do not share the
+ *  creation time, however alike they look. */
+function strokeFingerprint(item: Annotation): string | null {
+  if (item.kind !== "ink" || item.anchor.kind !== "ink" || item.deletedAt) return null;
+  const strokes = item.anchor.strokes ?? [];
+  if (strokes.length !== 1) return null;
+  const stroke = strokes[0];
+  const points = stroke?.points ?? [];
+  let sum = 0;
+  for (const value of points) sum += value;
+  return [
+    canonicalSourcePath(item.source.path) || item.source.path,
+    item.anchor.page,
+    item.color ?? "",
+    item.createdAt ?? 0,
+    points.length,
+    sum.toFixed(3),
+  ].join("|");
+}
+
+/**
+ * The old split minted a new id every time a document was opened, so a device
+ * that has been used since holds the same stroke under several ids, and sync
+ * has carried them to every other device. Stopping the split does not clean
+ * that up: this collapses each set of copies to the earliest one and leaves a
+ * tombstone for the rest, so the deletion travels the same way the copies did.
+ */
+async function collapseDuplicateStrokes(items: Annotation[]): Promise<Annotation[]> {
+  const byFingerprint = new Map<string, Annotation[]>();
+  for (const item of items) {
+    const key = strokeFingerprint(item);
+    if (!key) continue;
+    const group = byFingerprint.get(key);
+    if (group) group.push(item);
+    else byFingerprint.set(key, [item]);
+  }
+  const dropped = new Map<string, Annotation>();
+  const now = Date.now();
+  for (const group of byFingerprint.values()) {
+    if (group.length < 2) continue;
+    // Earliest wins; the id breaks a tie so the same copy survives on every
+    // device that runs this.
+    const [keep, ...rest] = group.slice().sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || a.id.localeCompare(b.id));
+    for (const item of rest) {
+      if (item.id === keep.id) continue;
+      dropped.set(item.id, { ...item, note: "", updatedAt: now, deletedAt: now });
+    }
+  }
+  if (!dropped.size) return items;
+  for (const tombstone of dropped.values()) await idbPut(STORE, tombstone.id, tombstone);
+  console.info(`annotations: collapsed ${dropped.size} duplicate stroke record(s)`);
+  return items.map((item) => dropped.get(item.id) ?? item);
 }
 
 function notify(): void {
