@@ -503,7 +503,6 @@ function PdfReaderLayer({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <ContentCacheButton packId={filePath} urls={[url]} />
           <a
             href={url}
             download
