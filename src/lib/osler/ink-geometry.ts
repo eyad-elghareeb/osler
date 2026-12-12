@@ -172,6 +172,50 @@ export function widthForPressure(pressure: number, base: number, min = 0.35, max
   return base * (min + (max - min) * p);
 }
 
+/**
+ * The outline of a stroke, as a closed polygon: down one side and back up the
+ * other, each sample as wide as its pressure says. This is what turns the
+ * pressure the pen records into a line the eye can see. A single sample comes
+ * back as a small square, which draws as a dot.
+ *
+ * Points are in the caller's own units and widths come back in the same ones.
+ */
+export function strokeOutline(
+  points: Point[],
+  pressures: number[],
+  base: number,
+  min = 0.35,
+  max = 1.6,
+): Point[] {
+  if (!points.length) return [];
+  const widths = points.map((_, i) => widthForPressure(pressures[i] ?? 0.5, base, min, max) / 2);
+  if (points.length === 1) {
+    const [only] = points;
+    const half = widths[0];
+    return [
+      { x: only.x - half, y: only.y - half },
+      { x: only.x + half, y: only.y - half },
+      { x: only.x + half, y: only.y + half },
+      { x: only.x - half, y: only.y + half },
+    ];
+  }
+  const left: Point[] = [];
+  const right: Point[] = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const before = points[Math.max(0, i - 1)];
+    const after = points[Math.min(points.length - 1, i + 1)];
+    let dx = after.x - before.x;
+    let dy = after.y - before.y;
+    const length = Math.hypot(dx, dy) || 1;
+    dx /= length;
+    dy /= length;
+    const half = widths[i];
+    left.push({ x: points[i].x - dy * half, y: points[i].y + dx * half });
+    right.push({ x: points[i].x + dy * half, y: points[i].y - dx * half });
+  }
+  return [...left, ...right.reverse()];
+}
+
 /** The stroke's bounding box, for culling and for selection handles. */
 export function strokeBounds(stroke: InkStroke): { x: number; y: number; width: number; height: number } {
   const { points } = stroke;

@@ -107,6 +107,28 @@ ok(G.widthForPressure(0, 2) > 0, "no pressure still leaves a visible line");
 ok(G.widthForPressure(1, 2) > G.widthForPressure(0, 2), "more pressure is a wider line");
 near(G.widthForPressure(Number.NaN, 2), G.widthForPressure(0.5, 2), "a device with no pressure behaves as half");
 
+// ── outline ─────────────────────────────────────────────────────────────────
+const outline = G.strokeOutline(
+  [{ x: 0, y: 0 }, { x: 100, y: 0 }],
+  [0.5, 0.5],
+  10,
+);
+eq(outline.length, 4, "a two point stroke outlines to four corners");
+ok(outline.some((point) => point.y < -1), "the outline has a side above the stroke");
+ok(outline.some((point) => point.y > 1), "and a side below it");
+const tapered = G.strokeOutline(
+  [{ x: 0, y: 0 }, { x: 100, y: 0 }],
+  [0.1, 0.9],
+  10,
+);
+const halfWidths = tapered.map((point) => Math.abs(point.y));
+ok(
+  Math.max(...halfWidths) > 2 * Math.min(...halfWidths),
+  "more pressure draws a visibly wider stroke at that sample",
+);
+eq(G.strokeOutline([{ x: 5, y: 5 }], [0.5], 10).length, 4, "a tap outlines to a dot");
+eq(G.strokeOutline([], [], 10), [], "an empty stroke has no outline");
+
 // ── bounds ──────────────────────────────────────────────────────────────────
 eq(G.strokeBounds({ points: [10, 20, 30, 60, 5, 40] }), { x: 5, y: 20, width: 25, height: 40 }, "the bounding box of a stroke");
 eq(G.strokeBounds({ points: [] }), { x: 0, y: 0, width: 0, height: 0 }, "an empty stroke has an empty box");

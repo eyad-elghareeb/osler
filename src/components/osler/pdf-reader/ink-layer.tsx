@@ -23,7 +23,7 @@ import * as React from "react";
 import {
   constrainToLine,
   distanceToStroke,
-  pointInPolygon,
+  strokeOutline,
   strokeUnder,
   strokesInPolygon,
   type Point,
@@ -134,19 +134,23 @@ function widthFraction(tool: InkToolName, weight: number): number {
   return points / 612;
 }
 
+/**
+ * The stroke as a filled shape whose width follows the pressure the pen
+ * recorded, rather than a line of one thickness. This is what makes a pencil
+ * look like a pencil instead of a wire.
+ */
 function pathFor(mark: InkMark, box: PageBox): string {
-  const { points } = mark;
-  if (points.length < 4) {
-    const x = points[0] * box.width;
-    const y = points[1] * box.height;
-    // A tap is a dot: a zero-length path with a round cap draws one.
-    return `M ${x} ${y} L ${x + 0.01} ${y}`;
+  const { points, pressures } = mark;
+  const samples: Point[] = [];
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    samples.push({ x: points[i] * box.width, y: points[i + 1] * box.height });
   }
-  let d = "";
-  for (let i = 0; i < points.length; i += 2) {
-    d += `${i === 0 ? "M" : "L"} ${points[i] * box.width} ${points[i + 1] * box.height} `;
-  }
-  return d;
+  if (!samples.length) return "";
+  const outline = strokeOutline(samples, pressures ?? [], Math.max(1, mark.width * box.width));
+  if (outline.length < 3) return "";
+  let d = `M ${outline[0].x} ${outline[0].y} `;
+  for (let i = 1; i < outline.length; i += 1) d += `L ${outline[i].x} ${outline[i].y} `;
+  return `${d}Z`;
 }
 
 export function InkLayer(props: InkLayerProps) {
@@ -442,25 +446,14 @@ export function InkLayer(props: InkLayerProps) {
               <path
                 key={mark.id}
                 d={pathFor(mark, box)}
-                fill="none"
-                stroke={mark.colour}
-                strokeWidth={Math.max(1, mark.width * box.width)}
-                strokeLinecap="round"
-                strokeLinejoin="round"
+                fill={mark.colour}
+                stroke="none"
                 opacity={mark.opacity}
                 className={selected.includes(mark.id) ? "osler-ink-selected" : undefined}
               />
             ))}
             {draft && draft.page === box.page && (
-              <path
-                d={pathFor(draft, box)}
-                fill="none"
-                stroke={draft.colour}
-                strokeWidth={Math.max(1, draft.width * box.width)}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                opacity={draft.opacity}
-              />
+              <path d={pathFor(draft, box)} fill={draft.colour} stroke="none" opacity={draft.opacity} />
             )}
             {lasso && lasso.page === box.page && lasso.points.length > 3 && (
               <polygon
