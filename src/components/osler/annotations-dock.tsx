@@ -30,6 +30,7 @@ import {
   fingerprint,
   groupBySource,
   noteDraftFrom,
+  noteIdFor,
   type Annotation,
 } from "@/lib/osler/annotations";
 
@@ -240,7 +241,7 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
     const now = Date.now();
     void notes
       .save({
-        id: `note-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        id: noteIdFor(item.id),
         title: draft.title,
         body: draft.body,
         tags: draft.tags,
@@ -331,7 +332,7 @@ export function AnnotationsFromReading() {
     const draft = noteDraftFrom(item);
     const now = Date.now();
     void notes.save({
-      id: `note-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      id: noteIdFor(item.id),
       title: draft.title,
       body: draft.body,
       tags: draft.tags,

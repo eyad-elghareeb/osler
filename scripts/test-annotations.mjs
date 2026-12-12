@@ -273,6 +273,11 @@ eq(
   "cardio/stemi.md",
   "without a quote the source names the note"
 );
+// The note a mark becomes is named after the mark, so converting twice updates
+// one note instead of leaving two copies of the same words behind.
+eq(A.noteIdFor("ann-7"), "note-ann-ann-7", "the note id is the mark's id");
+eq(A.noteIdFor("ann-7"), A.noteIdFor("ann-7"), "the same mark always names the same note");
+ok(A.noteIdFor("ann-7") !== A.noteIdFor("ann-8"), "two marks name two notes");
 
 // ── grouping ────────────────────────────────────────────────────────────────
 const groups = A.groupBySource([

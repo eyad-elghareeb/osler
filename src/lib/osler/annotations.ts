@@ -531,6 +531,19 @@ export function noteDraftFrom(item: Annotation, sourceTitle?: string): NoteDraft
   return { title, body: lines.join("\n").trim(), tags: ["from-reading"] };
 }
 
+/**
+ * The note a mark becomes, named after the mark.
+ *
+ * Turning the same highlight into a note twice used to leave two notes with the
+ * same words in them, and nothing in either said which mark it came from. The
+ * id is the bridge: `notes.save` upserts by id, so converting again refreshes
+ * the one note instead of making a second, and the id itself says where the
+ * note came from.
+ */
+export function noteIdFor(annotationId: string): string {
+  return `note-ann-${annotationId}`;
+}
+
 export interface SourceGroup {
   source: AnnotationSource;
   items: Annotation[];
