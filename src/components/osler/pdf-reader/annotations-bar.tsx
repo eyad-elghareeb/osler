@@ -125,6 +125,15 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
   const [edge, setEdge] = React.useState<BarEdge>("bottom");
   const [minimised, setMinimised] = React.useState(false);
   const [popover, setPopover] = React.useState(false);
+  // On a narrow screen the full row is 709px of controls: it used to scroll
+  // inside the pill with a fade, which put a sliced colour dot at the edge and
+  // hid the rest behind a gesture nothing announced. Below this width the row
+  // carries only what a thumb reaches for — undo, redo, the pens — and the
+  // chevron opens the rest. Everything is one tap away either way; nothing is
+  // ever half off the edge.
+  const [compact, setCompact] = React.useState(false);
+  const [moreOpen, setMoreOpen] = React.useState(false);
+  const stageRef = React.useRef<HTMLDivElement>(null);
   const barRef = React.useRef<HTMLDivElement>(null);
   const toolRefs = React.useRef<Partial<Record<ToolName, HTMLButtonElement | null>>>({});
   // Where the panel sits: over the tool it belongs to, and just clear of that
@@ -137,6 +146,19 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
   // A row that scrolls has to look scrollable. A dot cut off at the edge reads
   // as a broken bar, so each end that has more behind it fades out.
   const [overflowing, setOverflowing] = React.useState({ start: false, end: false, rtl: false });
+  // The row's own budget is the width of the surface it floats on, measured
+  // rather than assumed, so a split view or a small phone both get the compact
+  // row without a breakpoint guessing at it.
+  React.useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setCompact(el.clientWidth > 0 && el.clientWidth < 560);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const measureOverflow = React.useCallback(() => {
     const el = barRef.current;
     if (!el) return;
@@ -339,6 +361,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
       className="pointer-events-none absolute inset-0 z-10"
       style={tint}
       data-osler-stage=""
+      ref={stageRef}
     >
       <style>{`
         .osler-tool-slot { display: inline-grid; place-items: center; }
@@ -373,15 +396,17 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
             onPointerUp={onPointerUp}
             onScroll={measureOverflow}
             style={{
-              maskImage: vertical ? undefined : fadeMask,
-              WebkitMaskImage: vertical ? undefined : fadeMask,
+              maskImage: vertical || compact ? undefined : fadeMask,
+              WebkitMaskImage: vertical || compact ? undefined : fadeMask,
             }}
             className={
               "pointer-events-auto relative z-10 flex max-w-[calc(100vw-1rem)] items-center gap-0.5 rounded-[22px] " +
               "bg-[rgba(34,40,50,.88)] px-2 py-[2px] shadow-[inset_0_1px_0_rgba(255,255,255,.07),0_8px_24px_rgba(0,0,0,.45)] backdrop-blur " +
               (vertical
                 ? "flex-col overflow-y-auto [scrollbar-width:none]"
-                : "overflow-x-auto [scrollbar-width:none]")
+                : compact
+                  ? "overflow-visible"
+                  : "overflow-x-auto [scrollbar-width:none]")
             }
           >
             <button
@@ -407,65 +432,126 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
             <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.06]" aria-hidden />
 
             {PEN_TOOLS.map((t) => toolButton(t, TRAY_LENGTH, TOOL_SLOT_PAD))}
-            <span className="w-1 shrink-0" aria-hidden />
-            {ICON_TOOLS.map((t) => toolButton(t, ICON_TRAY_LENGTH, ICON_SLOT_PAD))}
 
-            <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.06]" aria-hidden />
-
-            <div className="grid shrink-0 grid-cols-3 grid-rows-2 gap-1 px-1">
-              {BAR_COLOURS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => onSettings({ colour: c.hex })}
-                  aria-label={c.id}
-                  aria-pressed={colour.toLowerCase() === c.hex.toLowerCase()}
-                  className={
-                    "size-[18px] rounded-full " +
-                    (colour.toLowerCase() === c.hex.toLowerCase()
-                      ? "ring-2 ring-white/90 ring-offset-2 ring-offset-[rgba(28,34,43)]"
-                      : "")
-                  }
-                  style={{ background: c.hex }}
-                />
-              ))}
-            </div>
-
-            <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.06]" aria-hidden />
-            <button
-              type="button"
-              aria-label={labels.more}
-              title={labels.more}
-              className="grid size-8 shrink-0 place-items-center rounded-xl text-white/55"
-            >
-              <Plus className="size-4" />
-            </button>
-            <button
-              type="button"
-              aria-label={labels.more}
-              title={labels.more}
-              className="grid size-8 shrink-0 place-items-center rounded-xl text-white/55"
-            >
-              <MoreHorizontal className="size-4" />
-            </button>
-            {meta ? (
+            {!compact && (
               <>
-                <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.06]" aria-hidden />
-                <span className="flex shrink-0 items-center gap-0.5 px-1">{meta}</span>
-              </>
-            ) : null}
+                <span className="w-1 shrink-0" aria-hidden />
+                {ICON_TOOLS.map((t) => toolButton(t, ICON_TRAY_LENGTH, ICON_SLOT_PAD))}
 
-            <button
-              type="button"
-              onClick={() => setMinimised(true)}
-              aria-label={labels.minimise}
-              title={labels.minimise}
-              className="grid size-7 shrink-0 place-items-center rounded-lg text-white/40"
-            >
-              <ChevronUp className="size-3.5" />
-            </button>
+                <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.06]" aria-hidden />
+
+                <div className="grid shrink-0 grid-cols-3 grid-rows-2 gap-1 px-1">
+                  {BAR_COLOURS.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => onSettings({ colour: c.hex })}
+                      aria-label={c.id}
+                      aria-pressed={colour.toLowerCase() === c.hex.toLowerCase()}
+                      className={
+                        "size-[18px] rounded-full " +
+                        (colour.toLowerCase() === c.hex.toLowerCase()
+                          ? "ring-2 ring-white/90 ring-offset-2 ring-offset-[rgba(28,34,43)]"
+                          : "")
+                      }
+                      style={{ background: c.hex }}
+                    />
+                  ))}
+                </div>
+
+                <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.06]" aria-hidden />
+                <button
+                  type="button"
+                  aria-label={labels.more}
+                  title={labels.more}
+                  className="grid size-8 shrink-0 place-items-center rounded-xl text-white/55"
+                >
+                  <Plus className="size-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={labels.more}
+                  title={labels.more}
+                  className="grid size-8 shrink-0 place-items-center rounded-xl text-white/55"
+                >
+                  <MoreHorizontal className="size-4" />
+                </button>
+                {meta ? (
+                  <>
+                    <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.06]" aria-hidden />
+                    <span className="flex shrink-0 items-center gap-0.5 px-1">{meta}</span>
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setMinimised(true)}
+                  aria-label={labels.minimise}
+                  title={labels.minimise}
+                  className="grid size-7 shrink-0 place-items-center rounded-lg text-white/40"
+                >
+                  <ChevronUp className="size-3.5" />
+                </button>
+              </>
+            )}
+
+            {compact && (
+              <button
+                type="button"
+                onClick={() => setMoreOpen((was) => !was)}
+                aria-expanded={moreOpen}
+                aria-label={labels.more}
+                title={labels.more}
+                className="grid size-8 shrink-0 place-items-center rounded-xl text-white/55"
+              >
+                <ChevronUp className={"size-4 transition-transform " + (moreOpen ? "rotate-180" : "")} />
+              </button>
+            )}
 
           </div>
+
+          {compact && moreOpen && (
+            <div
+              className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-1/2 flex w-[196px] -translate-x-1/2 flex-col gap-2 rounded-2xl bg-[rgba(32,38,48,.97)] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,.5)]"
+              role="group"
+              aria-label={labels.more}
+            >
+              <div className="flex flex-wrap items-center gap-0.5">
+                {ICON_TOOLS.map((t) => toolButton(t, ICON_TRAY_LENGTH, ICON_SLOT_PAD))}
+              </div>
+              <div className="grid grid-cols-6 gap-1.5 border-t border-white/10 px-0.5 pt-2">
+                {BAR_COLOURS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => onSettings({ colour: c.hex })}
+                    aria-label={c.id}
+                    aria-pressed={colour.toLowerCase() === c.hex.toLowerCase()}
+                    className={
+                      "size-[18px] rounded-full " +
+                      (colour.toLowerCase() === c.hex.toLowerCase()
+                        ? "ring-2 ring-white/90 ring-offset-2 ring-offset-[rgba(32,38,48)]"
+                        : "")
+                    }
+                    style={{ background: c.hex }}
+                  />
+                ))}
+              </div>
+              {meta ? (
+                <div className="flex items-center justify-between gap-1 border-t border-white/10 pt-1.5">
+                  <span className="flex items-center gap-0.5">{meta}</span>
+                  <button
+                    type="button"
+                    onClick={() => { setMoreOpen(false); setMinimised(true); }}
+                    aria-label={labels.minimise}
+                    title={labels.minimise}
+                    className="grid size-7 shrink-0 place-items-center rounded-lg text-white/40"
+                  >
+                    <ChevronDown className="size-3.5" />
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          )}
           {popover && armed && (
               <div
               style={{
