@@ -86,19 +86,23 @@ function blade(from: number, to: number, topWidth: number, bottomWidth: number, 
 function bandPath(from: number, to: number, topWidth: number, bottomWidth: number) {
   const y0 = py(from);
   const y1 = py(to);
-  const bulge = Math.max(topWidth, bottomWidth);
-  const lT = px(halfW(topWidth));
-  const lB = px(halfW(bottomWidth));
-  const lM = px(halfW(bulge));
-  const rT = px2(halfW(topWidth));
-  const rB = px2(halfW(bottomWidth));
-  const rM = px2(halfW(bulge));
-  const dy = (y1 - y0) * 0.32;
+  // The ring sits inside the barrel's own edge rather than on it, and its ends
+  // are rounded, so it reads as a band round the pen and not as a stripe painted
+  // across it.
+  const w = Math.max(0.05, Math.min(topWidth, bottomWidth) - 0.04);
+  const half = halfW(w);
+  const l = px(half);
+  const r = px2(half);
+  const rad = Math.min((y1 - y0) * 0.34, half * 1.6);
   return [
-    `M${lT} ${y0}`,
-    `C${lM} ${y0 + dy} ${lM} ${y1 - dy} ${lB} ${y1}`,
-    `L${rB} ${y1}`,
-    `C${rM} ${y1 - dy} ${rM} ${y0 + dy} ${rT} ${y0}`,
+    `M${l} ${y0 + rad}`,
+    `Q${l} ${y0} ${l + rad} ${y0}`,
+    `L${r - rad} ${y0}`,
+    `Q${r} ${y0} ${r} ${y0 + rad}`,
+    `L${r} ${y1 - rad}`,
+    `Q${r} ${y1} ${r - rad} ${y1}`,
+    `L${l + rad} ${y1}`,
+    `Q${l} ${y1} ${l} ${y1 - rad}`,
     "Z",
   ].join(" ");
 }
@@ -106,7 +110,7 @@ function bandPath(from: number, to: number, topWidth: number, bottomWidth: numbe
 /** The material every pen is cut from: a dark barrel with a soft sheen down the
  *  left, and a band that takes the ink colour with a little roundness on it so
  *  it reads as a ring round the barrel rather than a painted stripe. */
-function penDefs(id: string, w: number) {
+function penDefs(id: string, w: number, bandFrom = 0.62, bandTo = 1) {
   return (
     <>
       <linearGradient id={`${id}-body`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={w} y2="0">
@@ -123,7 +127,7 @@ function penDefs(id: string, w: number) {
         <stop offset="0.42" stopColor="#ffffff" stopOpacity="0.02" />
         <stop offset="1" stopColor="#000000" stopOpacity="0.18" />
       </linearGradient>
-      <linearGradient id={`${id}-band`} gradientUnits="userSpaceOnUse" x1="0" y1={py(0.62)} x2="0" y2={py(1)}>
+      <linearGradient id={`${id}-band`} gradientUnits="userSpaceOnUse" x1="0" y1={py(bandFrom)} x2="0" y2={py(bandTo)}>
         <stop offset="0" stopColor="#ffffff" stopOpacity="0.26" />
         <stop offset="0.30" stopColor="#ffffff" stopOpacity="0.02" />
         <stop offset="0.72" stopColor="#000000" stopOpacity="0.06" />
@@ -148,14 +152,14 @@ const ART: Record<ToolName, Art> = {
     h: 16.0,
     body: (
       <>
-        <defs>{penDefs("pen", 5.3)}</defs>
-        <path d={nib([[0, 0.02], [0.05, 0.16], [0.10, 0.26], [0.148, 0.30]])} fill="currentColor" />
-        <path d={nib([[0, 0.02], [0.05, 0.16], [0.10, 0.26], [0.148, 0.30]])} fill="url(#pen-sheen)" />
-        <path d={taper([[0.148, 0.30], [0.26, 0.40], [0.34, 0.50], [0.42, 0.60], [0.52, 0.72], [0.60, 0.85], [0.63, 0.88]])} fill="url(#pen-body)" />
-        <path d={taper([[0.148, 0.30], [0.26, 0.40], [0.34, 0.50], [0.42, 0.60], [0.52, 0.72], [0.60, 0.85], [0.63, 0.88]])} fill="url(#pen-sheen)" />
-        <path d={bandPath(0.63, 0.73, 0.88, 0.90)} fill="currentColor" />
-        <path d={bandPath(0.63, 0.73, 0.88, 0.90)} fill="url(#pen-band)" />
-        <path d={taper([[0.72, 0.81], [1.0, 0.81]])} fill="url(#pen-body)" />
+        <defs>{penDefs("pen", 5.3, 0.56, 0.66)}</defs>
+        <path d={nib([[0, 0.02], [0.04, 0.17], [0.10, 0.25]])} fill="currentColor" />
+        <path d={nib([[0, 0.02], [0.04, 0.17], [0.10, 0.25]])} fill="url(#pen-sheen)" />
+        <path d={taper([[0.10, 0.25], [0.13, 0.09], [0.18, 0.075], [0.30, 0.075], [0.34, 0.22], [0.39, 0.52], [0.44, 0.60], [0.49, 0.68], [0.53, 0.78], [0.56, 0.88]])} fill="url(#pen-body)" />
+        <path d={taper([[0.10, 0.25], [0.13, 0.09], [0.18, 0.075], [0.30, 0.075], [0.34, 0.22], [0.39, 0.52], [0.44, 0.60], [0.49, 0.68], [0.53, 0.78], [0.56, 0.88]])} fill="url(#pen-sheen)" />
+        <path d={bandPath(0.56, 0.66, 0.88, 0.90)} fill="currentColor" />
+        <path d={bandPath(0.56, 0.66, 0.88, 0.90)} fill="url(#pen-band)" />
+        <path d={taper([[0.65, 0.74], [1.0, 0.74]])} fill="url(#pen-body)" />
       </>
     ),
   },
@@ -165,7 +169,7 @@ const ART: Record<ToolName, Art> = {
     h: 16.0,
     body: (
       <>
-        <defs>{penDefs("chisel", 5.3)}</defs>
+        <defs>{penDefs("chisel", 5.3, 0.75, 0.95)}</defs>
         <path d={blade(0.0, 0.16, 0.13, 0.26, 0.30)} fill="currentColor" />
         <path d={blade(0.0, 0.16, 0.13, 0.26, 0.30)} fill="url(#chisel-sheen)" />
         <path d={taper([[0.16, 0.26], [0.24, 0.28], [0.35, 0.30], [0.46, 0.33], [0.58, 0.40], [0.68, 0.52], [0.75, 0.66]])} fill="url(#chisel-body)" />
@@ -182,7 +186,7 @@ const ART: Record<ToolName, Art> = {
     h: 16.0,
     body: (
       <>
-        <defs>{penDefs("mono", 5.3)}</defs>
+        <defs>{penDefs("mono", 5.3, 0.81, 1.0)}</defs>
         <path d={taper(MONO_NEEDLE)} fill="currentColor" />
         <path d={taper(MONO_NEEDLE)} fill="url(#mono-sheen)" />
         <path d={taper(MONO_BARREL)} fill="url(#mono-body)" />
@@ -198,7 +202,7 @@ const ART: Record<ToolName, Art> = {
     h: 16.0,
     body: (
       <>
-        <defs>{penDefs("marker", 5.3)}</defs>
+        <defs>{penDefs("marker", 5.3, 0.75, 1.0)}</defs>
         <path d={blade(0.0, 0.25, 0.28, 0.52, 0.50)} fill="currentColor" />
         <path d={blade(0.0, 0.25, 0.28, 0.52, 0.50)} fill="url(#marker-sheen)" />
         <path d={taper([[0.25, 0.52], [0.38, 0.44], [0.52, 0.42], [0.62, 0.50], [0.70, 0.62], [0.75, 0.72]])} fill="url(#marker-body)" />
@@ -214,7 +218,7 @@ const ART: Record<ToolName, Art> = {
     h: 16.0,
     body: (
       <>
-        <defs>{penDefs("pencil", 5.3)}</defs>
+        <defs>{penDefs("pencil", 5.3, 0.72, 0.88)}</defs>
         <path d={nib([[0, 0.01], [0.04, 0.18], [0.13, 0.20]])} fill="#111115" />
         <path d={taper([[0.13, 0.20], [0.26, 0.52]])} fill="#43434c" />
         <path d={taper([[0.13, 0.20], [0.26, 0.52]])} fill="url(#pencil-sheen)" />
