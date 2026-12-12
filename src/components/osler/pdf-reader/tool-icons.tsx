@@ -135,6 +135,12 @@ function penDefs(id: string, w: number) {
 
 
 
+/** The technical pen is the one tool that is not a plain taper: a long needle
+ *  that narrows to a collar, then a barrel that flares out under it. The neck is
+ *  what makes it read as a technical pen rather than a slim cone. */
+const MONO_NEEDLE: Array<[number, number]> = [[0, 0.106], [0.10, 0.140], [0.32, 0.103], [0.52, 0.066]];
+const MONO_BARREL: Array<[number, number]> = [[0.52, 0.066], [0.60, 0.20], [0.68, 0.34], [0.75, 0.45], [0.81, 0.52]];
+
 const ART: Record<ToolName, Art> = {
   pen: {
     box: "0 0 5.3 16",
@@ -177,10 +183,10 @@ const ART: Record<ToolName, Art> = {
     body: (
       <>
         <defs>{penDefs("mono", 5.3)}</defs>
-        <path d={nib([[0, 0.17], [0.22, 0.33]])} fill="currentColor" />
-        <path d={nib([[0, 0.17], [0.22, 0.33]])} fill="url(#mono-sheen)" />
-        <path d={taper([[0.22, 0.33], [0.34, 0.34], [0.46, 0.36], [0.58, 0.40], [0.70, 0.45], [0.81, 0.52]])} fill="url(#mono-body)" />
-        <path d={taper([[0.22, 0.33], [0.34, 0.34], [0.46, 0.36], [0.58, 0.40], [0.70, 0.45], [0.81, 0.52]])} fill="url(#mono-sheen)" />
+        <path d={taper(MONO_NEEDLE)} fill="currentColor" />
+        <path d={taper(MONO_NEEDLE)} fill="url(#mono-sheen)" />
+        <path d={taper(MONO_BARREL)} fill="url(#mono-body)" />
+        <path d={taper(MONO_BARREL)} fill="url(#mono-sheen)" />
         <path d={bandPath(0.81, 1.0, 0.52, 0.56)} fill="currentColor" />
         <path d={bandPath(0.81, 1.0, 0.52, 0.56)} fill="url(#mono-band)" />
       </>
