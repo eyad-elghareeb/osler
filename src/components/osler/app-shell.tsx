@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { OslerMark } from "@/components/osler/osler-mark";
+import { applyExperimentFromUrl } from "@/lib/osler/experimental";
 
 import { readCloudSession, syncGeminiKeyFromCloud, getSyncStatus, type CloudSession } from "@/lib/osler/cloud";
 
@@ -179,6 +180,16 @@ export function AppShell({ children }: AppShellProps) {
   // Window Controls Overlay: publishes the data-wco flag on <html> so the
   // WCO-capable top bars can absorb the OS title area (see globals.css).
   useWindowControlsOverlay();
+
+  // The experiment link: `?exp=annotations` turns the feature on for this
+  // device and reloads, `?exp=` turns it off. A visit without the parameter
+  // does nothing at all, so the flag stays exactly as it was.
+  React.useEffect(() => {
+    const { changed, search } = applyExperimentFromUrl(window.location.search);
+    if (search === window.location.search) return;
+    window.history.replaceState(null, "", `${window.location.pathname}${search}${window.location.hash}`);
+    if (changed) window.location.reload();
+  }, []);
 
   // Warm every top-level route (code + data) once at idle so the first visit
   // to each view commits from cache instead of paying a mid-transition

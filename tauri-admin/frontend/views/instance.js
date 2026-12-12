@@ -783,6 +783,7 @@
             bindCheck.addEventListener("change", () => (state.email.useServiceBinding = bindCheck.checked));
             bindRow.append(bindCheck, el("span", {}, t("instance.email.binding")));
             emailCard.appendChild(bindRow);
+            emailCard.appendChild(el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", marginTop: "0.35rem", lineHeight: 1.6 } }, t("term.binding")));
           }
           card.appendChild(emailCard);
         }

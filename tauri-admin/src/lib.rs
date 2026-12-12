@@ -3,11 +3,13 @@
 // The Tauri boot lives in main.rs. This file exposes the modules so integration
 // tests can `use osler_admin_lib::*` and so cargo test has a lib target.
 
+pub mod app_update;
 pub mod cf_limits;
 pub mod cli;
 pub mod cli_run;
 pub mod commands;
 pub mod config;
+pub mod content;
 pub mod core_sync;
 pub mod credential_health;
 pub mod d1;

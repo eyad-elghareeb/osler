@@ -10,6 +10,14 @@
 
   function renderStatus(status) {
     const statusEl = document.getElementById("build-status");
+    // A Stop that does nothing is worse than no Stop: it teaches him the button
+    // is broken. It is only available while something is running.
+    const stopBtn = document.getElementById("stop-btn");
+    if (stopBtn) stopBtn.disabled = !status.running;
+    const startBtn = document.getElementById("run-start-btn");
+    if (startBtn) startBtn.disabled = !!status.running;
+    const buildBtn = document.getElementById("run-build-btn");
+    if (buildBtn) buildBtn.disabled = !!status.running;
     if (!statusEl) return;
     statusEl.innerHTML = "";
     let label = t("build.status.idle");
@@ -144,6 +152,8 @@
     });
     const clearBtn = el("button", { class: "btn btn-ghost" }, t("build.clear"));
     clearBtn.addEventListener("click", () => {
+      // What the run said is not kept anywhere else, so this asks first.
+      if (!window.confirm(t("build.clearConfirm"))) return;
       const console = document.getElementById("build-console");
       if (console) console.innerHTML = "";
     });
@@ -168,9 +178,9 @@
 
     // Tab bar — Logs | Preview
     const tabBar = el("div", { style: { display: "flex", gap: "0.25rem", marginBottom: "0.75rem", borderBottom: "1px solid var(--border)" } });
-    const logsTab = el("button", { class: "build-tab-btn active", "data-tab": "logs", style: { padding: "0.4rem 1rem", fontSize: "0.8rem", fontWeight: "500", border: "none", borderBottom: "2px solid var(--primary)", background: "none", cursor: "pointer", color: "var(--primary)" } }, "Logs");
+    const logsTab = el("button", { class: "build-tab-btn active", "data-tab": "logs", style: { padding: "0.4rem 1rem", fontSize: "0.8rem", fontWeight: "500", border: "none", borderBottom: "2px solid var(--primary)", background: "none", cursor: "pointer", color: "var(--primary)" } }, t("build.tabLogs"));
     logsTab.addEventListener("click", () => switchTab("logs"));
-    const previewTab = el("button", { class: "build-tab-btn", "data-tab": "preview", style: { padding: "0.4rem 1rem", fontSize: "0.8rem", fontWeight: "500", border: "none", borderBottom: "2px solid transparent", background: "none", cursor: "pointer", color: "var(--text-muted)" } }, "Preview");
+    const previewTab = el("button", { class: "build-tab-btn", "data-tab": "preview", style: { padding: "0.4rem 1rem", fontSize: "0.8rem", fontWeight: "500", border: "none", borderBottom: "2px solid transparent", background: "none", cursor: "pointer", color: "var(--text-muted)" } }, t("build.tabPreview"));
     previewTab.addEventListener("click", () => switchTab("preview"));
     tabBar.appendChild(logsTab);
     tabBar.appendChild(previewTab);

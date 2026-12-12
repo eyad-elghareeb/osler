@@ -29,6 +29,14 @@
         localStorage.getItem("osler-admin-preview") === "1";
     } catch {}
 
+    const previewFlag = (name) => {
+      try {
+        return new URLSearchParams(window.location.search).get(name) === "1";
+      } catch {
+        return false;
+      }
+    };
+
     const fakeRoot = "/tmp/osler-preview-project";
     switch (cmd) {
       case "ping":
@@ -39,6 +47,9 @@
               root: fakeRoot,
               hasPackageJson: true,
               hasContentDir: true,
+              // A preview window shows a real instance; the not-an-instance
+              // refusal is exercised by ?notinstance=1.
+              hasConfig: !previewFlag("notinstance"),
               gitRemote: "https://github.com/example/osler.git",
               gitBranch: "main",
             }
@@ -94,16 +105,16 @@
             { path: "cloudflare/worker/migrations/0003_content_sync.sql", status: "added", sizeDiff: 850 },
           ],
           preservedPaths: [
-            "public/osler-content/ (All question banks, flashcards, articles, images)",
-            "public/osler.config.json (Branding, site name, enabled engines)",
-            "cloudflare/worker/wrangler.toml (Database IDs & bindings)",
-            ".env / .env.local / .dev.vars (All secrets & credentials)",
-            ".git/ (Instance git history)",
+            { path: "public/osler-content/", reason: "content" },
+            { path: "public/osler.config.json", reason: "config" },
+            { path: "cloudflare/worker/wrangler.toml", reason: "bindings" },
+            { path: ".env / .env.local / .dev.vars", reason: "secrets" },
+            { path: ".git/", reason: "history" },
           ],
         };
       case "list_instance_backups":
         return [
-          { id: "backup-1723870000", timestamp: 1723870000, formattedDate: "Backup @ 1723870000s", path: "/backup/1", fileCount: 42 },
+          { id: "backup-1723870000", timestamp: 1723870000, formattedDate: "Dec 10, 2026, 9:20 PM", path: "/backup/1", fileCount: 42 },
         ];
       case "list_files":
         return preview
@@ -148,14 +159,83 @@
       // The Migrations view is mostly backend data, so the preview mode needs
       // a small, fixed sample of it; otherwise the view is a blank card.
       case "instances_list":
+        // ?empty=1 shows the list as a brand-new window sees it, which is the
+        // only way to look at the first-run panel without wiping a real list.
+        if (preview && new URLSearchParams(window.location.search).get("empty") === "1") {
+          return { instances: [] };
+        }
+        // ?nolink=1 shows the list with no instance linked to a repository,
+        // which is the state the Update on GitHub button has to be honest about.
+        const noLink = preview && previewFlag("nolink");
         return preview
           ? {
               instances: [
-                { path: "/tmp/osler-preview-project", name: "osler-preview-project", addedAt: 1, exists: true, isInstance: true, coreVersion: null, repo: "eyad/osler-site", branch: "main" },
+                { path: "/tmp/osler-preview-project", name: "osler-preview-project", addedAt: 1, exists: true, isInstance: true, coreVersion: null, repo: noLink ? "" : "eyad/osler-site", branch: "main" },
                 { path: "/srv/osler-second", name: "osler-second", addedAt: 2, exists: false, isInstance: false, coreVersion: null, repo: "", branch: "main" },
               ],
             }
           : { instances: [] };
+      case "content_report":
+        return preview
+          ? {
+              root: fakeRoot,
+              contentDir: "public/osler-content",
+              packs: 3,
+              items: 26,
+              types: [
+                { type: "qbank", present: true, items: 20, packs: [
+                  { uid: "quiz-cardiology", title: "Cardiology", path: "cardiology/", count: 12, tags: ["STEMI", "arrhythmia"], modified: 1796900000, missing: [] },
+                  { uid: "quiz-anatomy", title: "Anatomy", path: "anatomy/", count: 8, tags: ["upper limb"], modified: 1796800000, missing: ["cover.png"] },
+                ] },
+                { type: "flashcard", present: true, items: 6, packs: [
+                  { uid: "cards-pharm", title: "Pharmacology cards", path: "pharm/", count: 6, tags: [], modified: 1796700000, missing: [] },
+                ] },
+                { type: "library", present: false, items: 0, packs: [] },
+              ],
+              problems: [
+                { kind: "missing-file", where: "public/osler-content/qbank/anatomy", detail: "cover.png" },
+                { kind: "duplicate-uid", where: "quiz-cardiology", count: 2 },
+              ],
+            }
+          : null;
+      case "update_check":
+        // A newer release than the one the preview shows, so the card can be
+        // read in both its states without asking GitHub.
+        return preview
+          ? {
+              checked: true,
+              current: "0.4.4",
+              repo: "eyad-elghareeb/osler",
+              latest: "0.4.5",
+              published: "2026-12-12T09:00:00Z",
+              url: "https://github.com/eyad-elghareeb/osler/releases/tag/admin-v0.4.5",
+              newer: true,
+              platform: "windows",
+              picked: {
+                name: "Osler.Instance.Manager_0.4.5_x64-setup.exe",
+                url: "https://github.com/example/releases/download/admin-v0.4.5/setup.exe",
+                size: 8123456,
+                kind: "installer",
+              },
+              assets: [
+                { name: "Osler.Instance.Manager_0.4.5_x64-setup.exe", size: 8123456 },
+                { name: "osler-admin_0.4.5_amd64.AppImage", size: 9123456 },
+                { name: "osler-admin-admin-v0.4.5-macos-portable.tar.gz", size: 10123456 },
+              ],
+            }
+          : { checked: false, error: "not in preview" };
+      // ?noasset=1 shows the card when this release has nothing for the
+      // platform: the button must not appear and the line must say why.
+      case "app_update_install":
+        return {
+          path: "/tmp/osler-downloads/Osler.Instance.Manager_0.4.5_x64-setup.exe",
+          bytes: 8123456,
+          kind: "installer",
+          opened: "file",
+          verified: true,
+          sha256: "4f82a3a9cd76356222d10217c6e13a9c1627f31881d07409c5870b6e7a96c961",
+          version: "0.4.5",
+        };
       case "credential_health":
         // One working credential and one refused, so both lines can be looked at
         // in the preview without a GitHub or Cloudflare account.
@@ -249,7 +329,35 @@
           found: true,
           run: { number: 12, branch: "main", status: "completed", conclusion: "success", htmlUrl: "https://github.com/example/osler/actions/runs/1" },
           jobs: [],
+          noSteps: false,
           bookmark: "0000000a-00000000-0000-0000-000000000000",
+        };
+      // A run GitHub refused before it started: the production environment only
+      // accepts one branch, so the job failed with no steps at all. Shaped like
+      // the real payload from eyad-elghareeb/osler run 48776683333.
+      // The real policy on eyad-elghareeb/osler: the production environment
+      // accepts main and nothing else.
+      case "gh_environment_policy":
+        return { environment: "production", exists: true, restricted: true, protectedOnly: false, branches: ["main"] };
+      case "gh_deploy_run_status":
+        return {
+          found: true,
+          run: {
+            id: 48776683333,
+            number: 41,
+            branch: "dev",
+            status: "completed",
+            conclusion: "failure",
+            event: "workflow_dispatch",
+            htmlUrl: "https://github.com/example/osler/actions/runs/48776683333",
+            title: "Deploy",
+          },
+          jobs: [
+            { name: "Guard: known target, main only, production switch", status: "completed", conclusion: "failure", htmlUrl: "", steps: [] },
+          ],
+          noSteps: true,
+          headSha: "0000000000000000000000000000000000000000",
+          bookmark: null,
         };
       case "deploy_status":
         return { running: false, success: true, logs: [{ stream: "info", text: "Ready", ts: Date.now() }], error: "" };
@@ -425,6 +533,7 @@
     { route: "configure", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", labelKey: "nav.configure" },
     { route: "cloud-services", icon: "M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4", labelKey: "nav.cloudServices" },
     { route: "run-publish", icon: "M3.5 13.5 12 5l8.5 8.5 M5 12v8h14v-8 M12 5v15", labelKey: "nav.runPublish" },
+    { route: "content", icon: "M4 5h16M4 12h10M4 19h7", labelKey: "nav.content" },
     { route: "migrations", icon: "M4 7h16M4 12h16M4 17h10", labelKey: "nav.migrations" },
     { route: "prereq", icon: "M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", labelKey: "nav.prereqs" },
   ];
@@ -538,9 +647,21 @@
     }
   }
 
+  // A picked folder is not necessarily an instance. The generator always
+  // writes public/osler.config.json, so a folder without one was picked by
+  // mistake, and every view that needs an instance should say so once instead
+  // of failing one backend call at a time.
+  function projectIsInstance() {
+    return !!(projectState && projectState.root && projectState.hasConfig);
+  }
+
   function requireProject() {
     if (!projectState || !projectState.root) {
       toast(t("toast.notPicked"), "error");
+      return false;
+    }
+    if (!projectIsInstance()) {
+      toast(t("project.notAnInstance", { root: projectState.root }), "error", 12000);
       return false;
     }
     return true;
@@ -624,6 +745,7 @@
     register("configure", window.OslerAdminViews.configure);
     register("cloud-services", window.OslerAdminViews.cloudServices);
     register("run-publish", window.OslerAdminViews.runPublish);
+    register("content", window.OslerAdminViews.content);
     register("migrations", window.OslerAdminViews.migrations);
     register("start", window.OslerAdminViews.start);
     register("git", window.OslerAdminViews.git);
@@ -635,6 +757,16 @@
     register("wizard", window.OslerAdminViews.wizard);
 
     wcInit();
+
+    // The sidebar's version is static text in the HTML, so it went stale the
+    // moment a release was cut. Ask the backend for the real one; a backend
+    // that cannot answer leaves the fallback in place.
+    invoke("version")
+      .then((v) => {
+        const node = document.getElementById("app-version");
+        if (node && typeof v === "string" && v) node.textContent = "v" + v;
+      })
+      .catch(() => {});
 
     // Initial state fetch
     refreshProjectState().then(async () => {
@@ -705,6 +837,57 @@
         } catch (e) {
           return new Date(value * 1000).toLocaleString();
         }
+      },
+      // A backend error, in the window's language where the window knows it.
+      //
+      // The Rust side answers with a sentence, and the views show it as it
+      // arrives. Two of those sentences are ones a person will actually hit and
+      // can act on - GitHub unreachable, not signed in - so they are recognised
+      // here and said in the reader's language. Anything else is shown as it
+      // came, because inventing a translation for an unknown failure would hide
+      // what it said.
+      errorText(error) {
+        const text = String(error || "");
+        if (/^Could not reach GitHub/.test(text)) return t("error.githubUnreachable");
+        if (/^Not signed in to GitHub/.test(text)) return t("error.githubNotSignedIn");
+        if (/^GitHub refused to start the workflow/.test(text)) return t("error.githubWorkflowRefused");
+        if (/^The signed-in GitHub account is not allowed to change/.test(text)) return t("error.githubSettingsRefused");
+        return text;
+      },
+      // What a dispatch needs from this repository that it does not have, by
+      // name. The deploy and migrate workflows read their credential and their
+      // project names from the repository's settings, and when one is missing
+      // wrangler says "it's necessary to set a CLOUDFLARE_API_TOKEN environment
+      // variable" in a log nobody opens. Naming the setting before anything is
+      // dispatched is the difference between "it failed" and "set this".
+      //
+      // The names have to match the constants the backend reads
+      // (REPO_VARIABLES / ENV_VARIABLES / ENV_SECRETS in github.rs);
+      // check-run-explanation.mjs fails the build when they drift.
+      missingDeploySettings(state, kind) {
+        const has = (list, name) => Array.isArray(list) && list.indexOf(name) !== -1;
+        if (!state || state.error) return null;
+        const missing = [];
+        if (!has(state.envSecrets, "CLOUDFLARE_API_TOKEN")) missing.push("CLOUDFLARE_API_TOKEN");
+        if (!has(state.envVariables, "CF_ACCOUNT_ID")) missing.push("CF_ACCOUNT_ID");
+        if (kind === "deploy") {
+          if (!has(state.envVariables, "CF_PAGES_PROJECT")) missing.push("CF_PAGES_PROJECT");
+          if (!has(state.repoVariables, "ALLOW_PRODUCTION_DEPLOY")) missing.push("ALLOW_PRODUCTION_DEPLOY");
+        }
+        return missing;
+      },
+      // A workflow run's state, in the window's own language. GitHub's words
+      // ("completed · failure") are English enums, and "failure" alone says
+      // nothing about why. An enum this window has no word for is shown as it
+      // came rather than hidden.
+      runState(status, conclusion) {
+        const say = (prefix, value) => {
+          if (!value) return "";
+          const key = prefix + "." + value;
+          const text = t(key);
+          return text === key ? value : text;
+        };
+        return [say("run.status", status), say("run.conclusion", conclusion)].filter(Boolean).join(" · ");
       },
       // The prerequisite checks build their detail line in Rust, in English.
       // Both places that show it (the Prerequisites view and step 1 of the

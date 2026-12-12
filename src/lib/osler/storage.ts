@@ -25,6 +25,8 @@ import {
   type SchedulerConfig,
 } from "./srs";
 import { ARTICLE_BOOKMARKS_KEY, articleBookmarks, readBookmarkState } from "./article-bookmarks";
+import { annotationsStore } from "./annotations-store";
+import type { Annotation } from "./annotations";
 import { VIDEO_WATCH_EVENT, videoWatch } from "./video-watch";
 import type { VideoWatchEntry } from "./video-watch";
 import {
@@ -458,6 +460,7 @@ export const SYNC_KINDS = [
   "achievements",
   "settings",
   "tracker",
+  "annotations",
 ] as const;
 
 export type SyncKind = (typeof SYNC_KINDS)[number];
@@ -1345,6 +1348,9 @@ export const storage = {
       }
       snapshot.settings = { records: settingsRecords };
     }
+    if (shouldExport("annotations")) {
+      snapshot.annotations = { records: annotationsStore.exportRecords() as unknown as Record<string, unknown> };
+    }
     if (shouldExport("tracker")) {
       const all = tracker.records() as unknown as Record<string, unknown>;
       if (opts?.trackerIds) {
@@ -1414,6 +1420,13 @@ export const storage = {
         }
       }
       if (changed) dispatchChange("osler-article-highlights-changed");
+    }
+
+    // annotations: newest updatedAt wins per record, tombstones included, so a
+    // delete on one device is not undone by a device that never saw it.
+    const annotationRecords = snapshot.annotations?.records;
+    if (annotationRecords && typeof annotationRecords === "object") {
+      await annotationsStore.mergeRecords(annotationRecords as Record<string, Annotation>);
     }
 
     const bookmarkRecords = snapshot.bookmarks?.records;

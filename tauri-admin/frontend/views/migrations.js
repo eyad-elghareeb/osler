@@ -9,7 +9,7 @@
   "use strict";
 
   const { invoke, toast, helpers } = window.OslerAdmin;
-  const { el, svgIcon, t, formatWhen } = helpers;
+  const { el, svgIcon, t, formatWhen, missingDeploySettings, errorText } = helpers;
 
   let targets = [];
   let state = {}; // database -> { pending, applied, checked, backup, busy }
@@ -92,6 +92,48 @@
     } catch (e) {}
   }
 
+  // Empty when the branch is fine, otherwise the sentence to show. A repository
+  // with no `production` environment, or one that accepts every branch, has
+  // nothing to refuse here.
+  async function branchRefusal(target, branch) {
+    let policy = null;
+    try {
+      policy = await invoke("gh_environment_policy", { owner: target.owner, repo: target.repo });
+    } catch (e) {
+      // The check is a courtesy, not a gate: if it cannot be read, the dispatch
+      // itself still reports what GitHub says.
+      return "";
+    }
+    if (!policy || !policy.restricted) return "";
+    if (policy.protectedOnly) {
+      return t("migrations.githubProtectedOnly", { branch });
+    }
+    const allowed = policy.branches || [];
+    if (!allowed.length || allowed.includes(branch)) return "";
+    return t("migrations.githubBranchRefused", { branch, allowed: allowed.join(", ") });
+  }
+
+  // Empty when the repository has what a migration run reads from it. The
+  // workflow takes its Cloudflare token and account from the repository's
+  // production environment, so a missing one stops the run at wrangler with a
+  // message about environment variables rather than about the setting.
+  async function settingsRefusal(target) {
+    let state = null;
+    try {
+      state = await invoke("gh_deploy_setup_state", { owner: target.owner, repo: target.repo });
+    } catch (e) {
+      return "";
+    }
+    if (!state || state.error) return "";
+    if (state.environmentExists === false) {
+      return t("dispatch.missingEnvironment", { environment: state.environment || "production" });
+    }
+    const missing = missingDeploySettings(state, "migrate");
+    if (missing === null) return "";
+    if (missing.length) return t("dispatch.missingSettings", { names: missing.join(", ") });
+    return "";
+  }
+
   async function dispatchOnGitHub(database, action) {
     const gh = ghState(database);
     const target = splitRepo(gh.repo);
@@ -110,6 +152,20 @@
       }));
       if (!ok) return;
     }
+    // The workflow declares the `production` environment, and GitHub rejects a
+    // job whose branch that environment does not accept before it runs a single
+    // step - a failure with no log to read. Ask first, so the person gets a
+    // sentence instead of a red run.
+    const refusal = await branchRefusal(target, gh.ref.trim());
+    if (refusal) {
+      toast(refusal, "error", 10000);
+      return;
+    }
+    const settings = await settingsRefusal(target);
+    if (settings) {
+      toast(settings, "error", 12000);
+      return;
+    }
     gh.busy = true;
     gh.note = "";
     render();
@@ -125,7 +181,7 @@
       rememberGh(database);
       toast(t("migrations.githubDispatched", { action, repo: gh.repo.trim() }), "success", 7000);
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
     } finally {
       gh.busy = false;
       render();
@@ -159,7 +215,7 @@
         }
       }
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
     } finally {
       gh.busy = false;
       render();
@@ -179,7 +235,7 @@
       toast(t("migrations.bookmarkDone", { database }), "success");
       s.bookmarks = (res && res.history) || [];
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 8000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 8000);
     } finally {
       s.busy = false;
       render();
@@ -226,7 +282,7 @@
       if (cloud.configured) toast(t("migrations.cloudSaved", { bucket: cloud.bucket }), "success");
       await loadCloud();
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
     }
   }
 
@@ -238,7 +294,7 @@
       toast(t("migrations.cloudUploaded", { name: entry.name, bucket: res.bucket }), "success", 7000);
       await loadCloud();
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
     } finally {
       cloud.busy = false;
       renderCloud();
@@ -259,7 +315,7 @@
       }
       await loadCloud();
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
     } finally {
       cloud.busy = false;
       renderCloud();
@@ -273,6 +329,7 @@
 
     const setup = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", marginBottom: "0.625rem" } });
     setup.appendChild(el("label", { for: "cloud-bucket", style: { fontSize: "0.8125rem" } }, t("migrations.cloudBucketLabel")));
+    box.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.6, marginBottom: "0.5rem" } }, t("term.bucket")));
     const input = el("input", {
       id: "cloud-bucket",
       type: "text",
@@ -380,7 +437,7 @@
       try {
         await ensureRestoreProof();
       } catch (e) {
-        toast(t("toast.error", { msg: String(e) }), "error", 9000);
+        toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
       } finally {
         btn.disabled = false;
         await loadRestoreProof();
@@ -430,7 +487,7 @@
       }
       await loadBackups(database);
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error", 9000);
+      toast(t("toast.error", { msg: errorText(e) }), "error", 9000);
     } finally {
       s.busy = false;
       render();
@@ -463,7 +520,7 @@
       }
       await loadBackups(database);
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     } finally {
       s.busy = false;
       render();
@@ -480,7 +537,7 @@
       s.applied = res.applied || [];
       s.checked = true;
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     } finally {
       s.busy = false;
       render();
@@ -497,7 +554,7 @@
       toast(t("migrations.backupDone", { database }), "success");
       await loadBackups(database);
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     } finally {
       s.busy = false;
       render();
@@ -517,7 +574,7 @@
       toast(t("migrations.applied", { database }), "success");
       await checkStatus(database);
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     } finally {
       s.busy = false;
       render();
@@ -548,7 +605,7 @@
       const res = await invoke("d1_undo_points", { limit: 5 });
       points = (res && res.points) || [];
     } catch (e) {
-      box.textContent = t("toast.error", { msg: String(e) });
+      box.textContent = t("toast.error", { msg: errorText(e) });
       return;
     }
     box.textContent = "";
@@ -577,7 +634,7 @@
             toast(t("migrations.restoreBookmarkBefore", { bookmark: res.beforeBookmark }), "info", 9000);
           }
         } catch (e) {
-          toast(t("toast.error", { msg: String(e) }), "error");
+          toast(t("toast.error", { msg: errorText(e) }), "error");
         } finally {
           btn.disabled = false;
           await loadUndoPoints();
@@ -704,12 +761,33 @@
         number: String(run.number || ""),
         branch: run.branch || gh.ref,
       })));
-      line.appendChild(muted(run.conclusion || run.status || ""));
+      line.appendChild(muted(helpers.runState(run.status, run.conclusion)));
       if (run.htmlUrl) {
         line.appendChild(el("a", { href: run.htmlUrl, target: "_blank", rel: "noopener", style: { color: "var(--accent)" } },
           t("migrations.githubOpen")));
       }
       wrap.appendChild(line);
+      if (gh.run.reason) {
+        wrap.appendChild(el("div", {
+          style: {
+            fontSize: "0.75rem",
+            marginTop: "0.5rem",
+            padding: "0.5rem 0.625rem",
+            border: "1px solid color-mix(in oklch, var(--danger) 45%, transparent)",
+            borderRadius: "6px",
+          },
+        }, t("run.reasonPublished", { reason: gh.run.reason })));
+      } else if (gh.run.noSteps && run.conclusion === "failure") {
+        wrap.appendChild(el("div", {
+          style: {
+            fontSize: "0.75rem",
+            marginTop: "0.5rem",
+            padding: "0.5rem 0.625rem",
+            border: "1px solid color-mix(in oklch, var(--danger) 45%, transparent)",
+            borderRadius: "6px",
+          },
+        }, t("run.refusedBeforeStart", { branch: run.branch || gh.ref })));
+      }
       if (gh.run.bookmark) {
         wrap.appendChild(el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", marginTop: "0.25rem" } },
           t("migrations.githubBookmark", { bookmark: gh.run.bookmark })));
@@ -823,11 +901,17 @@
         await loadTargets();
         render();
       } catch (e) {
-        toast(t("toast.error", { msg: String(e) }), "error");
+        toast(t("toast.error", { msg: errorText(e) }), "error");
       }
     });
     header.appendChild(refresh);
     wrap.appendChild(header);
+    // The first thing this page should say is that nothing is on fire and
+    // nothing here is a one-way door.
+    wrap.appendChild(el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "flex-start", background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", padding: "0.75rem 0.875rem", marginBottom: "1rem", fontSize: "0.8125rem", lineHeight: 1.6 } },
+      svgIcon("M20 6 9 17l-5-5", 16),
+      el("span", {}, t("migrations.reassure"))
+    ));
 
     const putBack = el("section", { class: "card", style: { padding: "1.25rem", marginBottom: "1rem" } });
     putBack.append(
@@ -852,7 +936,7 @@
     try {
       await loadTargets();
     } catch (e) {
-      toast(t("toast.error", { msg: String(e) }), "error");
+      toast(t("toast.error", { msg: errorText(e) }), "error");
     }
     render();
     await loadUndoPoints();

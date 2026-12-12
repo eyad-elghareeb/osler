@@ -36,7 +36,18 @@ pub struct UpdateCheckReport {
     pub changed_count: usize,
     pub added_count: usize,
     pub files: Vec<UpdateDiffItem>,
-    pub preserved_paths: Vec<String>,
+    pub preserved_paths: Vec<PreservedPath>,
+}
+
+/// A path the updater never touches, with a reason code rather than a sentence.
+/// The reason is English prose in the window's Arabic mode if it is built here:
+/// the view translates `reason` (`content`, `config`, `bindings`, `secrets`,
+/// `history`) and shows the path as it is.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PreservedPath {
+    pub path: String,
+    pub reason: String,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -154,11 +165,11 @@ fn check_instance_update_sync(target_root: PathBuf) -> Result<UpdateCheckReport,
     }
 
     let preserved_paths = vec![
-        "public/osler-content/ (All question banks, flashcards, articles, images)".into(),
-        "public/osler.config.json (Branding, site name, enabled engines)".into(),
-        "cloudflare/worker/wrangler.toml (Database IDs & bindings)".into(),
-        ".env / .env.local / .dev.vars (All secrets & credentials)".into(),
-        ".git/ (Instance git history)".into(),
+        PreservedPath { path: "public/osler-content/".into(), reason: "content".into() },
+        PreservedPath { path: "public/osler.config.json".into(), reason: "config".into() },
+        PreservedPath { path: "cloudflare/worker/wrangler.toml".into(), reason: "bindings".into() },
+        PreservedPath { path: ".env / .env.local / .dev.vars".into(), reason: "secrets".into() },
+        PreservedPath { path: ".git/".into(), reason: "history".into() },
     ];
 
     let has_updates = changed_count > 0 || added_count > 0;

@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+/**
+ * PDF reader: `npm run test:pdf-reader`.
+ *
+ * Two halves, both of which fail quietly in a real build:
+ *
+ *  - The arithmetic around pdf.js: a page that is drawn a few pixels too wide
+ *    makes the document scroll sideways, and a zoom ladder that overshoots its
+ *    ends leaves a student pressing a button that does nothing. Neither throws.
+ *  - The wiring: pdf.js and its worker are two of the heaviest things in the
+ *    app, and importing them anywhere but inside the lazily loaded reader would
+ *    put them on the first paint of every page. The reader must also stay
+ *    behind the experiment flag, and pdf.js's own editor toolbar must stay
+ *    hidden, because the student sees one bar and it is ours.
+ */
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { createRequire } from "node:module";
+import { runNpx } from "./lib/npx.mjs";
+
+const ROOT = process.cwd();
+
+runNpx([
+  "esbuild",
+  "src/components/osler/pdf-reader/pdf-scale.ts",
+  "--bundle",
+  "--platform=node",
+  "--format=cjs",
+  "--alias:@=./src",
+  "--outfile=out/.pdf-scale.cjs",
+  "--log-level=error",
+]);
+
+const requireBundle = createRequire(import.meta.url);
+const S = requireBundle("../out/.pdf-scale.cjs");
+
+const failures = [];
+const eq = (actual, expected, label) => {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) failures.push(`${label}: expected ${b}, got ${a}`);
+};
+const ok = (value, label) => {
+  if (!value) failures.push(`${label}: expected a truthy value, got ${JSON.stringify(value)}`);
+};
+
+// ── fitting the page to the space ───────────────────────────────────────────
+const a4 = { width: 595, height: 842 };
+eq(S.fitScale(a4, 627), 1, "a viewport exactly the page width plus padding fits at 100%");
+ok(S.fitScale(a4, 400) < 1, "a narrower viewport scales the page down");
+ok(S.fitScale(a4, 1200) > 1, "a wider viewport scales the page up");
+ok(
+  a4.width * S.fitScale(a4, 400) <= 400 - S.FIT_PADDING + 0.001,
+  "a fitted page is never wider than the space it is drawn in"
+);
+eq(S.fitScale(a4, 0), 1, "a container with no width falls back to 100% instead of Infinity");
+eq(S.fitScale({ width: 0, height: 0 }, 800), 1, "a page with no size falls back to 100%");
+eq(S.fitScale(a4, 100000), S.MAX_SCALE, "a huge viewport is clamped at the ceiling");
+
+// ── the zoom ladder ─────────────────────────────────────────────────────────
+eq(S.stepZoom(1, 1), 1.25, "up from 100% is the next rung");
+eq(S.stepZoom(1, -1), 0.75, "down from 100% is the rung below");
+eq(S.stepZoom(4, 1), 4, "the top rung stays on the top rung");
+eq(S.stepZoom(0.5, -1), 0.5, "the bottom rung stays on the bottom rung");
+eq(S.stepZoom(1.0835, 1), 1.25, "up from a fit-width scale lands on the next rung");
+eq(S.stepZoom(1.0835, -1), 1, "down from a fit-width scale lands on the rung below");
+ok(S.stepZoom(2.9, 1) === 3, "up from between rungs takes the next one, not a jump to the end");
+ok(S.stepZoom(0.6, -1) === 0.5, "down from between rungs takes the rung below");
+
+eq(S.clampScale(0), S.MIN_SCALE, "zero is clamped to the floor");
+eq(S.clampScale(99), S.MAX_SCALE, "a runaway scale is clamped to the ceiling");
+eq(S.clampScale(Number.NaN), 1, "a broken scale reads as 100%, not as zero");
+
+// ── the wiring ──────────────────────────────────────────────────────────────
+const read = (path) => readFileSync(join(ROOT, path), "utf8");
+const walk = (dir) => {
+  const out = [];
+  for (const entry of readdirSync(join(ROOT, dir))) {
+    const full = join(ROOT, dir, entry);
+    if (statSync(full).isDirectory()) out.push(...walk(relative(ROOT, full)));
+    else if (/\.(ts|tsx)$/.test(entry) && !entry.endsWith(".d.ts")) out.push(relative(ROOT, full));
+  }
+  return out;
+};
+
+const READER = "src/components/osler/pdf-reader/pdf-reader.tsx";
+const reader = read(READER);
+
+ok(/import\("pdfjs-dist\/build\/pdf\.mjs"\)/.test(reader), "pdf.js is imported dynamically inside the reader");
+ok(/import\("pdfjs-dist\/web\/pdf_viewer\.mjs"\)/.test(reader), "the viewer module is imported dynamically too");
+ok(!/^import .*pdfjs-dist/m.test(reader), "the reader has no static pdf.js import of its own");
+
+const importers = walk("src").filter(
+  (file) => file !== READER && /from\s+"pdfjs-dist|import\("pdfjs-dist/.test(read(file))
+);
+eq(importers, [], "nothing else in the app imports pdf.js");
+
+ok(/annotationEditorMode/.test(reader), "the reader drives pdf.js's editor mode");
+ok(/annotationEditorHighlightColors:\s*\n?\s*"/.test(reader), "highlight colours are passed as the string pdf.js expects");
+ok(/display:\s*none\s*!important/.test(reader), "pdf.js's own editor chrome is hidden, not restyled");
+ok(/data-osler-ink-slot|oslerInkSlot/.test(reader), "an ink slot is reserved on every page for the pressure layer");
+
+const viewerHost = read("src/components/osler/pdf-viewer.tsx");
+ok(
+  /isExperimentalOn\("annotations"\)/.test(viewerHost),
+  "the reader is only reachable behind the annotations flag"
+);
+ok(
+  /dynamic\(\s*\n?\s*\(\) => import\("\.\/pdf-reader\/pdf-reader"\)/.test(viewerHost),
+  "the reader chunk is loaded on demand, not with the article page"
+);
+
+// Nothing here may write to a document or the network on its own: this is a
+// reader, and the one mutation it can make is the highlight the student asks
+// for through pdf.js's own editor.
+const writes = ["save_file", "create_file", "fetch(", "XMLHttpRequest"];
+for (const needle of writes) {
+  if (reader.includes(needle)) failures.push(`the reader should not call \`${needle}\``);
+}
+
+if (failures.length) {
+  console.error(`test:pdf-reader - FAILED (${failures.length})`);
+  for (const failure of failures) console.error(`  - ${failure}`);
+  process.exit(1);
+}
+console.log("test:pdf-reader - ok");

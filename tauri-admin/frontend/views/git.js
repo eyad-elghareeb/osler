@@ -6,6 +6,12 @@
   const { invoke, toast, helpers, requireProject } = window.OslerAdmin;
   const { el, svgIcon, escapeHtml, t } = helpers;
 
+  // Handles refresh() reaches for, set when the view mounts.
+  let commitBtnEl = null;
+  let stagedHintEl = null;
+  let lastRemote = "";
+  let lastBranch = "";
+
   async function refresh() {
     const body = document.getElementById("git-table-body");
     const remoteEl = document.getElementById("git-remote");
@@ -17,14 +23,16 @@
     let remote = "", branch = "";
     try {
       const r = await invoke("git_remote");
-      remote = r.remote || "—";
-      branch = r.branch || "—";
+      remote = r.remote || t("git.remoteNotSet");
+      branch = r.branch || t("git.branchNotSet");
     } catch (e) {
-      remote = "—";
-      branch = "—";
+      remote = t("git.remoteNotSet");
+      branch = t("git.branchNotSet");
     }
     if (remoteEl) remoteEl.textContent = remote;
     if (branchEl) branchEl.textContent = branch;
+    lastRemote = remote;
+    lastBranch = branch;
 
     let entries = [];
     try {
@@ -34,6 +42,12 @@
       if (statusSummary) statusSummary.textContent = t("toast.error", { msg: String(e) });
       return;
     }
+
+    // Nothing staged means nothing to save as a version: the button says so by
+    // being unavailable, and the line under it says what to do instead.
+    const staged = entries.filter((e) => !/^[ ?]/.test(String(e.status || ""))).length;
+    if (commitBtnEl) commitBtnEl.disabled = staged === 0;
+    if (stagedHintEl) stagedHintEl.style.display = staged === 0 ? "" : "none";
 
     if (statusSummary) {
       if (entries.length === 0) {
@@ -74,6 +88,11 @@
     }
   }
 
+  // One line, once, where a word first appears on this page.
+  function note(text) {
+    return el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.7 } }, text);
+  }
+
   function badgeClassFor(status) {
     if (!status) return "";
     const xy = status.trim();
@@ -112,7 +131,8 @@
     ));
     infoGrid.appendChild(el("div", { class: "card" },
       el("div", { class: "label", style: { marginBottom: "0.375rem" } }, t("git.branch")),
-      el("div", { id: "git-branch", style: { fontFamily: "var(--font-mono)", fontSize: "0.8125rem" } }, "…")
+      el("div", { id: "git-branch", style: { fontFamily: "var(--font-mono)", fontSize: "0.8125rem" } }, "…"),
+      note(t("git.termBranch"))
     ));
     wrap.appendChild(infoGrid);
 
@@ -157,6 +177,7 @@
     });
     commitBar.appendChild(stageAllBtn);
     const commitBtn = el("button", { class: "btn btn-primary btn-sm" }, t("git.commit"));
+    commitBtnEl = commitBtn;
     commitBtn.addEventListener("click", async () => {
       try {
         await invoke("git_commit", { message: msgInput.value });
@@ -169,6 +190,13 @@
     commitBar.appendChild(commitBtn);
     const pushBtn = el("button", { class: "btn btn-accent btn-sm" }, t("git.push"));
     pushBtn.addEventListener("click", async () => {
+      // This is the button that puts content on his live site. It asks first,
+      // and the question names what is being sent and where.
+      const named = lastRemote && lastRemote !== t("git.remoteNotSet") && lastBranch && lastBranch !== t("git.branchNotSet");
+      const ok = window.confirm(named
+        ? t("git.pushConfirm", { remote: lastRemote, branch: lastBranch })
+        : t("git.pushConfirmBare"));
+      if (!ok) return;
       try {
         await invoke("git_push");
         toast(t("git.pushDone"), "success");
@@ -179,6 +207,14 @@
     commitBar.appendChild(pushBtn);
     const pullBtn = el("button", { class: "btn btn-sm" }, t("git.pull"));
     pullBtn.addEventListener("click", async () => {
+      // Bringing the newest versions in on top of unsaved work is the one thing
+      // here that can collide with what he wrote, so the question says so.
+      const dirty = document.querySelectorAll("#git-table-body tr").length;
+      const named = lastRemote && lastRemote !== t("git.remoteNotSet") && lastBranch && lastBranch !== t("git.branchNotSet");
+      const ok = window.confirm(named
+        ? t(dirty > 0 ? "git.pullConfirmDirty" : "git.pullConfirm", { remote: lastRemote, branch: lastBranch })
+        : t(dirty > 0 ? "git.pullConfirmDirtyBare" : "git.pullConfirmBare"));
+      if (!ok) return;
       try {
         await invoke("git_pull");
         toast(t("git.pullDone"), "success");
@@ -189,16 +225,28 @@
     });
     commitBar.appendChild(pullBtn);
     wrap.appendChild(commitBar);
+    // Stage all is deliberately narrow, and says so rather than quietly
+    // including files he never looked at.
+    wrap.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", margin: "-0.5rem 0 0.5rem", lineHeight: 1.6 } }, t("git.stageAllScope")));
+    stagedHintEl = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", margin: "-0.25rem 0 0.5rem", lineHeight: 1.6 } }, t("git.nothingStaged"));
+    wrap.appendChild(stagedHintEl);
+    wrap.appendChild(el("div", { style: { margin: "0 0 1rem" } },
+      note(t("git.termStage")),
+      note(t("git.termCommit")),
+      note(t("git.termPush")),
+      note(t("git.termPull"))
+    ));
 
     // Status table
     wrap.appendChild(el("div", { class: "label", style: { marginTop: "0.5rem" } }, t("git.status")));
+    wrap.appendChild(note(t("git.termWorkingTree")));
     const summary = el("div", { id: "git-status-summary", style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "0.5rem" } }, "…");
     wrap.appendChild(summary);
 
     const table = el("table", { class: "table" });
     const thead = el("thead", {}, el("tr", {},
-      el("th", {}, "XY"),
-      el("th", {}, "Path"),
+      el("th", {}, t("git.colWhatChanged")),
+      el("th", {}, t("git.colPath")),
       el("th", { style: { textAlign: "end" } }, "")
     ));
     table.appendChild(thead);

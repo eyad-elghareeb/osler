@@ -635,14 +635,15 @@ h1, h2, h3, h4 { letter-spacing: -0.01em; }
 .textarea::placeholder { color: var(--text-dim); }
 .textarea { min-height: 80px; resize: block; font-family: inherit; }
 
+/* Field labels read as words, not as headings. Uppercase turns every label
+   into a shout and, in Arabic, letter-spacing breaks the joins between
+   letters - so this is sentence case everywhere rather than per screen. */
 .label {
   display: block;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text-muted);
   margin-bottom: 0.375rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
 .field { margin-bottom: 0.875rem; }

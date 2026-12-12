@@ -180,6 +180,36 @@ pub fn ping() -> String {
     format!("osler-admin {}", crate::VERSION)
 }
 
+/// The version the window reports in its sidebar. The static text in the HTML
+/// is only a fallback: it was left at 0.4.2 through several releases, so the
+/// window told him he was running a build he did not have.
+#[tauri::command]
+pub fn version() -> String {
+    crate::VERSION.to_string()
+}
+
+/// What content the open instance holds, and what is wrong with it. Read-only:
+/// it walks the instance's content folder and writes nothing.
+#[tauri::command]
+pub async fn content_report(state: State<'_, ProjectRoot>) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    tauri::async_runtime::spawn_blocking(move || Ok(crate::content::report(&root)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Is there a newer release of this app? Check and notify only: it reports the
+/// version, its date and the release page, and installs nothing.
+#[tauri::command]
+pub async fn update_check(state: State<'_, ProjectRoot>) -> Result<Value, String> {
+    let root = state.0.lock().ok().and_then(|r| r.clone());
+    // A signed-out window is not an error: a public repository still answers.
+    let token = crate::github::require_token(root.as_deref())
+        .ok()
+        .map(|(token, _source)| token);
+    crate::app_update::fetch(crate::VERSION, token.as_deref())
+}
+
 #[tauri::command]
 pub async fn set_project_root(root: String, state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let path = PathBuf::from(&root);
@@ -203,10 +233,16 @@ pub async fn project_state(state: State<'_, ProjectRoot>) -> Result<Value, Strin
         Some(p) => {
             let has_pkg = p.join("package.json").exists();
             let has_content = p.join("public/osler-content").is_dir();
+            // The one file every instance has and nothing else does: the
+            // generator writes it, the repo tracks it, and a folder picked by
+            // mistake never has one. The views use it to say "this is not an
+            // instance" instead of failing one call at a time.
+            let has_config = p.join("public/osler.config.json").is_file();
             Ok(json!({
                 "root": p.to_string_lossy(),
                 "hasPackageJson": has_pkg,
                 "hasContentDir": has_content,
+                "hasConfig": has_config,
                 "gitRemote": git_remote_string_pub(&p).ok(),
                 "gitBranch": git_branch_string(&p).ok(),
             }))

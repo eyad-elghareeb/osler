@@ -4,7 +4,7 @@
   "use strict";
 
   const { invoke, toast, helpers, pickProjectRoot, refreshProjectState } = window.OslerAdmin;
-  const { el, svgIcon, escapeHtml, t } = helpers;
+  const { el, svgIcon, escapeHtml, t, formatWhen } = helpers;
 
   window.OslerAdminViews = window.OslerAdminViews || {};
   window.OslerAdminViews.settings = async function (view) {
@@ -146,6 +146,143 @@
     diagCard.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.5rem", lineHeight: 1.5 } },
       t("settings.diagnostics.privacy")));
     wrap.appendChild(diagCard);
+
+    // About card: which build this is, and whether a newer one exists.
+    //
+    // Check and notify only. This window downloads nothing and installs
+    // nothing; the button opens the release page and he runs the installer the
+    // way he installed this build. Tauri's in-place updater needs a signing key
+    // that would have to be kept forever, so it is not used here.
+    const aboutCard = el("div", { class: "card", style: { marginTop: "1rem" } });
+    aboutCard.appendChild(el("div", { class: "label", style: { marginBottom: "0.5rem" } }, t("settings.section.about")));
+    const aboutLine = el("div", { style: { fontSize: "0.875rem", marginBottom: "0.5rem" } }, t("settings.about.running", { version: runningVersion() }));
+    aboutCard.appendChild(aboutLine);
+    const aboutResult = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "0.75rem", lineHeight: 1.5 } });
+    aboutCard.appendChild(aboutResult);
+    const aboutRow = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" } });
+    const checkBtn = el("button", { class: "btn btn-sm" }, t("settings.about.check"));
+    aboutRow.appendChild(checkBtn);
+
+    // One click: download this platform's asset from the release and open it.
+    // Windows runs the installer, Linux opens the AppImage, and a macOS archive
+    // is saved and shown in its folder, because there is no signed app to run.
+    const fetchBtn = el("button", { class: "btn btn-sm btn-primary", style: { display: "none" } }, "");
+    aboutRow.appendChild(fetchBtn);
+
+    let fetched = null;
+
+    function downloadLabel(kind) {
+      if (kind === "installer") return t("settings.about.downloadInstaller");
+      if (kind === "appimage") return t("settings.about.downloadAppimage");
+      if (kind === "package") return t("settings.about.downloadPackage");
+      return t("settings.about.saveArchive");
+    }
+
+    // What actually happened, in the card's own words. Never "updated": the
+    // app wrote a file and opened it, and the installer does the rest.
+    // Refusals arrive as codes so both languages can say them. Anything else is
+    // a transport failure and keeps its detail.
+    function updateRefusal(error) {
+      const raw = String(error);
+      if (raw.startsWith("update_unverified_no_digest")) return t("settings.about.refusedNoDigest");
+      if (raw.startsWith("update_unverified_no_size")) return t("settings.about.refusedNoSize");
+      if (raw.startsWith("update_size_mismatch")) return t("settings.about.refusedSize");
+      if (raw.startsWith("update_digest_mismatch")) return t("settings.about.refusedDigest");
+      if (raw.startsWith("update_no_asset")) return t("settings.about.refusedNoAsset");
+      if (raw.startsWith("update_no_file_id") || raw.startsWith("update_no_file_name")) return t("settings.about.refusedNoFile");
+      if (raw.startsWith("update_download_failed:")) return raw.slice("update_download_failed:".length).trim();
+      return raw;
+    }
+
+    function downloadResult(res, kind) {
+      const path = (res && res.path) || "";
+      if (!res || res.opened === "none") return t("settings.about.downloadedNotOpened", { path });
+      if (kind === "archive") return t("settings.about.downloadedArchive", { path });
+      if (kind === "package") return t("settings.about.downloadedPackage", { path });
+      if (kind === "appimage") return t("settings.about.downloadedAppimage", { path });
+      return t("settings.about.downloadedInstaller", { path });
+    }
+
+    function showFetchButton(picked) {
+      fetched = picked || null;
+      if (!picked) {
+        fetchBtn.style.display = "none";
+        return;
+      }
+      fetchBtn.textContent = downloadLabel(picked.kind);
+      fetchBtn.style.display = "";
+    }
+
+    fetchBtn.addEventListener("click", async () => {
+      if (!fetched) return;
+      fetchBtn.disabled = true;
+      aboutResult.textContent = t("settings.about.downloading");
+      try {
+        // The window sends nothing: the backend resolves the release, fetches
+        // the asset by its id and checks it against the digest GitHub published
+        // before anything is opened.
+        const res = await invoke("app_update_install", {});
+        const checked = t("settings.about.verified", { short: String((res && res.sha256) || "").slice(0, 12) });
+        aboutResult.textContent = checked + " " + downloadResult(res, fetched.kind);
+      } catch (e) {
+        aboutResult.textContent = t("settings.about.failed", { msg: updateRefusal(e) });
+      } finally {
+        fetchBtn.disabled = false;
+      }
+    });
+    aboutCard.appendChild(aboutRow);
+    aboutCard.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.5rem", lineHeight: 1.5 } },
+      t("settings.about.manual")));
+
+    function runningVersion() {
+      const node = document.getElementById("app-version");
+      return (node && node.textContent ? node.textContent : "").replace(/^v/, "") || "—";
+    }
+
+    function showReleaseLink(url) {
+      const existing = aboutRow.querySelector("a");
+      if (existing) existing.remove();
+      if (!url) return;
+      aboutRow.appendChild(el("a", {
+        href: url,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        class: "btn btn-sm btn-primary",
+      }, t("settings.about.open") + " ↗"));
+    }
+
+    checkBtn.addEventListener("click", async () => {
+      checkBtn.disabled = true;
+      aboutResult.textContent = t("settings.about.checking");
+      try {
+        const res = await invoke("update_check");
+        if (!res || res.checked !== true) {
+          aboutResult.textContent = t("settings.about.failed", { msg: (res && res.error) || "" });
+          return;
+        }
+        if (res.newer) {
+          const when = res.published ? formatWhen(Math.floor(Date.parse(res.published) / 1000)) : "";
+          aboutResult.textContent = t("settings.about.available", { latest: res.latest, date: when });
+          showReleaseLink(res.url);
+          showFetchButton(res.picked);
+          if (!res.picked) {
+            aboutResult.textContent += " " + t("settings.about.noAsset", { platform: res.platform || "" });
+          }
+        } else if (res.none) {
+          aboutResult.textContent = t("settings.about.noRelease", { repo: res.repo || "" });
+          showReleaseLink("");
+        } else {
+          aboutResult.textContent = t("settings.about.upToDate", { version: res.current });
+          showReleaseLink("");
+          showFetchButton(null);
+        }
+      } catch (e) {
+        aboutResult.textContent = t("settings.about.failed", { msg: String(e) });
+      } finally {
+        checkBtn.disabled = false;
+      }
+    });
+    wrap.appendChild(aboutCard);
 
     view.appendChild(wrap);
   };

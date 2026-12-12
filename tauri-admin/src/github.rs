@@ -60,6 +60,8 @@ const LOCAL_CALLBACK_PORT: u16 = 7878;
 const OAUTH_SCOPES: &str = "repo user";
 
 const GH_API_BASE: &str = "https://api.github.com";
+/// The same base, for the few callers outside this module (the update check).
+pub(crate) const API_BASE: &str = GH_API_BASE;
 const GH_OAUTH_AUTHORIZE: &str = "https://github.com/login/oauth/authorize";
 const GH_OAUTH_TOKEN: &str = "https://github.com/login/oauth/access_token";
 
@@ -389,6 +391,23 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
+/// What a person sees when GitHub cannot be reached at all.
+///
+/// ureq's own text ("Network Error: error sending request for url (...)") is
+/// English, technical and unactionable, and the views show backend errors as
+/// they arrive. One sentence here, translated by the window, and the technical
+/// detail stays out of the toast.
+pub(crate) const NETWORK_ERROR: &str = "Could not reach GitHub. Check this computer's connection and try again.";
+
+/// A failed request is either "GitHub answered with a status", which callers
+/// already turn into a plain sentence, or "GitHub was never reached".
+fn request_failure(verb: &str, error: ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(_, _) => format!("GitHub {} failed: {}", verb, error),
+        ureq::Error::Transport(_) => NETWORK_ERROR.to_string(),
+    }
+}
+
 fn authed_get(url: &str, token: &str) -> Result<ureq::Response, String> {
     agent()
         .get(url)
@@ -397,7 +416,7 @@ fn authed_get(url: &str, token: &str) -> Result<ureq::Response, String> {
         .set("X-GitHub-Api-Version", "2022-11-28")
         .set("User-Agent", "osler-admin-tauri")
         .call()
-        .map_err(|e| format!("GitHub GET failed: {}", e))
+        .map_err(|e| request_failure("GET", e))
 }
 
 fn authed_post(url: &str, token: &str, body: &Value) -> Result<ureq::Response, String> {
@@ -409,7 +428,7 @@ fn authed_post(url: &str, token: &str, body: &Value) -> Result<ureq::Response, S
         .set("User-Agent", "osler-admin-tauri")
         .set("Content-Type", "application/json")
         .send_string(&body.to_string())
-        .map_err(|e| format!("GitHub POST failed: {}", e))
+        .map_err(|e| request_failure("POST", e))
 }
 
 fn authed_put(url: &str, token: &str, body: &Value) -> Result<ureq::Response, String> {
@@ -421,7 +440,7 @@ fn authed_put(url: &str, token: &str, body: &Value) -> Result<ureq::Response, St
         .set("User-Agent", "osler-admin-tauri")
         .set("Content-Type", "application/json")
         .send_string(&body.to_string())
-        .map_err(|e| format!("GitHub PUT failed: {}", e))
+        .map_err(|e| request_failure("PUT", e))
 }
 
 fn authed_patch(url: &str, token: &str, body: &Value) -> Result<ureq::Response, String> {
@@ -433,7 +452,24 @@ fn authed_patch(url: &str, token: &str, body: &Value) -> Result<ureq::Response, 
         .set("User-Agent", "osler-admin-tauri")
         .set("Content-Type", "application/json")
         .send_string(&body.to_string())
-        .map_err(|e| format!("GitHub PATCH failed: {}", e))
+        .map_err(|e| request_failure("PATCH", e))
+}
+
+/// A JSON GET against the GitHub API with or without a token, so a window that
+/// is not signed in can still read a public repository. Anything that is not a
+/// 2xx comes back as the reason, not as an empty list.
+pub(crate) fn get_json_optional_token(url: &str, token: Option<&str>) -> Result<Value, String> {
+    let resp = match token.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(token) => authed_get(url, token)?,
+        None => agent()
+            .get(url)
+            .set("Accept", "application/vnd.github+json")
+            .set("X-GitHub-Api-Version", "2022-11-28")
+            .set("User-Agent", "osler-admin-tauri")
+            .call()
+            .map_err(|e| request_failure("GET", e))?,
+    };
+    response_to_json(resp)
 }
 
 fn response_to_json(resp: ureq::Response) -> Result<Value, String> {
@@ -1147,7 +1183,7 @@ fn dispatch_failure_message(status: Option<u16>, owner: &str, repo: &str) -> Str
             owner, repo
         ),
         Some(401) | Some(403) => format!(
-            "GitHub refused the request. The signed-in account is not allowed to start workflows on {}/{}.",
+            "GitHub refused to start the workflow on {}/{}. The token this window signed in with is probably missing a permission: a fine-grained token needs Actions write and Contents read on this repository, and a classic token needs the workflow scope. Check the token's permissions, sign in again, then retry.",
             owner, repo
         ),
         Some(422) => format!(
@@ -1662,6 +1698,29 @@ pub fn migration_inputs(action: &str, database: &str, bookmark: &str) -> Result<
 /// The workflow writes it as a commit status with a fixed context, because a
 /// job log is a zip the app cannot read. The newest matching status wins, and
 /// anything that is not shaped like a bookmark is ignored.
+/// The sentence a guard published when it refused to run anything. The app
+/// cannot read a job log, so this is the only way the reason reaches the window:
+/// the same commit-status list that carries the D1 bookmark.
+pub fn parse_run_reason(statuses: &Value) -> Option<String> {
+    let list = statuses.as_array()?;
+    // Newest first is the API's own order; the first one wins.
+    for status in list {
+        let context = status.get("context").and_then(|c| c.as_str()).unwrap_or("");
+        if context != "osler/run-reason" {
+            continue;
+        }
+        let description = status
+            .get("description")
+            .and_then(|d| d.as_str())
+            .unwrap_or("")
+            .trim();
+        if !description.is_empty() {
+            return Some(description.to_string());
+        }
+    }
+    None
+}
+
 pub fn parse_bookmark_status(statuses: &Value) -> Option<String> {
     let list = statuses.as_array()?;
     for status in list {
@@ -1742,29 +1801,47 @@ pub(crate) fn workflow_run_status(
         Ok(resp) => response_to_json(resp).map(|j| compact_jobs(&j)).unwrap_or_default(),
         Err(_) => Vec::new(),
     };
+    // A run that GitHub refused before it started has a job with no steps at
+    // all: the environment's branch policy rejects it before the runner is
+    // assigned, so there is no log to read and nothing for the window to show.
+    // Saying so is the difference between "failed, no idea why" and a sentence
+    // a person can act on.
+    let no_steps = jobs.is_empty()
+        || jobs.iter().all(|job| {
+            job.get("steps")
+                .and_then(Value::as_array)
+                .map(|steps| steps.is_empty())
+                .unwrap_or(true)
+        });
     let head_sha = run
         .get("head_sha")
         .and_then(|s| s.as_str())
         .unwrap_or("")
         .to_string();
-    let bookmark = if head_sha.is_empty() {
-        None
-    } else {
+    let mut bookmark = None;
+    let mut reason = None;
+    if !head_sha.is_empty() {
         let url = format!(
             "{}/repos/{}/{}/commits/{}/statuses?per_page=100",
             GH_API_BASE, owner, repo, head_sha
         );
-        authed_get(&url, token)
+        if let Some(statuses) = authed_get(&url, token)
             .ok()
             .and_then(|resp| response_to_json(resp).ok())
-            .and_then(|v| parse_bookmark_status(&v))
-    };
+        {
+            bookmark = parse_bookmark_status(&statuses);
+            reason = parse_run_reason(&statuses);
+        }
+    }
     Ok(json!({
         "found": true,
         "run": compact_run(&run),
         "jobs": jobs,
+        "noSteps": no_steps,
         "headSha": head_sha,
         "bookmark": bookmark,
+        // Why the run refused to do anything, when the guard said so.
+        "reason": reason,
     }))
 }
 
@@ -1846,6 +1923,85 @@ pub fn gh_update_run_status(
         UPDATE_WORKFLOW_FILE,
         git_ref.as_deref(),
     )
+}
+
+/// Which branches the repository's `production` environment accepts.
+///
+/// A job that declares that environment is rejected before it starts when its
+/// branch is not allowed, and GitHub reports that as a failure with no steps and
+/// no log - there is nothing for the window to show. Reading the policy first
+/// turns a mystery failure into one sentence before anything is dispatched.
+pub(crate) fn environment_branches(token: &str, owner: &str, repo: &str, environment: &str) -> Result<Value, String> {
+    let url = format!(
+        "{}/repos/{}/{}/environments/{}",
+        GH_API_BASE, owner, repo, environment
+    );
+    let body: Value = response_to_json(authed_get(&url, token)?)?;
+    let policy = body.get("deployment_branch_policy").cloned().unwrap_or(json!(null));
+    let custom = policy
+        .get("custom_branch_policies")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let protected_only = policy
+        .get("protected_branches")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut branches: Vec<String> = Vec::new();
+    if custom {
+        let list_url = format!(
+            "{}/repos/{}/{}/environments/{}/deployment-branch-policies",
+            GH_API_BASE, owner, repo, environment
+        );
+        if let Ok(resp) = authed_get(&list_url, token) {
+            if let Ok(list) = response_to_json(resp) {
+                if let Some(items) = list.get("branch_policies").and_then(Value::as_array) {
+                    for item in items {
+                        if let Some(name) = item.get("name").and_then(Value::as_str) {
+                            branches.push(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(json!({
+        "environment": environment,
+        "exists": body.get("name").is_some(),
+        // `restricted` is the honest summary: something has to be checked before
+        // dispatching. `branches` is what it accepts, when it names them.
+        "restricted": custom || protected_only,
+        "protectedOnly": protected_only,
+        "branches": branches,
+    }))
+}
+
+/// The `production` environment's branch policy, for the cards that dispatch
+/// into it.
+#[tauri::command]
+pub fn gh_environment_policy(
+    owner: String,
+    repo: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = root_from_state(&state);
+    let (token, _src) = require_token(root.as_deref())?;
+    let (owner, repo) = (owner.trim().to_string(), repo.trim().to_string());
+    if owner.is_empty() || repo.is_empty() {
+        return Err("Choose the repository before checking its environment.".to_string());
+    }
+    match environment_branches(&token, &owner, &repo, "production") {
+        Ok(v) => Ok(v),
+        // A repository with no `production` environment has no restriction to
+        // report; the dispatch will say whatever GitHub says.
+        Err(e) if http_status_from_message(&e) == Some(404) => Ok(json!({
+            "environment": "production",
+            "exists": false,
+            "restricted": false,
+            "protectedOnly": false,
+            "branches": Vec::<String>::new(),
+        })),
+        Err(e) => Err(e),
+    }
 }
 
 /// Start a migration run on GitHub instead of running wrangler here.
@@ -2185,5 +2341,36 @@ pub fn get_user_with_scopes(token: &str) -> (u16, String, String) {
             (code, resp.into_string().unwrap_or_default(), scopes)
         }
         Err(_) => (0, String::new(), String::new()),
+    }
+}
+
+#[cfg(test)]
+mod run_reason_tests {
+    use super::{parse_bookmark_status, parse_run_reason};
+    use serde_json::json;
+
+    fn statuses() -> serde_json::Value {
+        json!([
+            { "context": "osler/d1-bookmark", "description": "0000000a-00000000-0000-0000-000000000000" },
+            { "context": "osler/run-reason", "description": "A production deploy must run from main; this dispatch targets refs/heads/dev." }
+        ])
+    }
+
+    #[test]
+    fn the_refusal_a_guard_published_is_read_back() {
+        let reason = parse_run_reason(&statuses()).expect("a reason");
+        assert!(reason.starts_with("A production deploy must run from main"));
+        // The bookmark is still found in the same list, untouched.
+        assert_eq!(parse_bookmark_status(&statuses()).as_deref(), Some("0000000a-00000000-0000-0000-000000000000"));
+    }
+
+    #[test]
+    fn a_run_with_no_reason_reports_none() {
+        let only_bookmark = json!([{ "context": "osler/d1-bookmark", "description": "0000000a-00000000-0000-0000-000000000000" }]);
+        assert!(parse_run_reason(&only_bookmark).is_none());
+        // An empty description is not a reason.
+        let blank = json!([{ "context": "osler/run-reason", "description": "   " }]);
+        assert!(parse_run_reason(&blank).is_none());
+        assert!(parse_run_reason(&json!([])).is_none());
     }
 }

@@ -186,6 +186,76 @@ jobs:
       - name: The release proof can read what it asks for
         run: node --test tauri-admin/scripts/check-cli-proof.test.mjs
 
+      # A brand-new window has to say what to do next, in both languages.
+      - name: The first-run panel offers real steps
+        run: node --test tauri-admin/scripts/check-first-run.test.mjs
+
+      # The update card reports a newer version and installs nothing: no key,
+      # no updater plugin, no claim that it updates itself.
+      - name: The update card only reports
+        run: node --test tauri-admin/scripts/check-app-update.test.mjs
+
+      - name: The content view reports and changes nothing
+        run: node --test tauri-admin/scripts/check-content.test.mjs
+
+      - name: An instance carries the workflows the app starts
+        run: node --test tauri-admin/scripts/check-instance-workflows.test.mjs
+
+      - name: A refused run says why it was refused
+        run: node --test tauri-admin/scripts/check-run-explanation.test.mjs
+
+      - name: The instance updater speaks the window's language
+        run: node --test tauri-admin/scripts/check-updater-words.test.mjs
+      - name: A lost connection reads as a lost connection
+        run: node --test tauri-admin/scripts/check-network-errors.test.mjs
+
+      - name: A write that stops halfway says what was already saved
+        run: node --test tauri-admin/scripts/check-partial-writes.test.mjs
+
+      - name: Every Cloud services field says where its value comes from
+        run: node --test tauri-admin/scripts/check-cloud-services-help.test.mjs
+
+      - name: The Cloud services page is groups, not a numbered wizard
+        run: node --test tauri-admin/scripts/check-cloud-services-sections.test.mjs
+
+      - name: The four borrowed words are explained once, where they first matter
+        run: node --test tauri-admin/scripts/check-first-use-terms.test.mjs
+
+      - name: The migrations page says nothing is broken before it asks for anything
+        run: node --test tauri-admin/scripts/check-migrations-plain.test.mjs
+
+      - name: The buttons that reach outside the window ask first
+        run: node --test tauri-admin/scripts/check-view-guards.test.mjs
+
+      - name: A plain label leads and the technical name stays beside it
+        run: node --test tauri-admin/scripts/check-plain-labels.test.mjs
+
+      - name: Every site field says what it feeds and what an empty one costs
+        run: node --test tauri-admin/scripts/check-config-field-help.test.mjs
+
+      - name: The git words and the setup banner explain themselves
+        run: node --test tauri-admin/scripts/check-first-use-git.test.mjs
+
+      - name: Field labels are sentence case everywhere
+        run: node --test tauri-admin/scripts/check-label-case.test.mjs
+
+      - name: The content import check reads, and refuses rather than guesses
+        run: node --test tauri-admin/scripts/check-content-check.test.mjs
+
+      - name: A folder that is not an instance is refused once
+        run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
+      - name: Update says so when there is no shared history
+        run: node --test tauri-admin/scripts/check-update-history.test.mjs
+
+      - name: The repository update is the one in plain sight
+        run: node --test tauri-admin/scripts/check-instance-buttons.test.mjs
+
+      - name: A refused run publishes why, and the app reads it
+        run: node --test tauri-admin/scripts/check-run-reason.test.mjs
+
+      - name: The reason publisher never breaks a refusal
+        run: node --test scripts/run-reason.test.mjs
+
   # Tauri compiles different code per platform, so a Windows-only or macOS-only
   # break used to survive every pull request and surface at a release tag. This
   # job compiles and tests the admin app on the other platforms, on every pull
@@ -208,6 +278,22 @@ jobs:
 
       - name: Build
         run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
+
+      # A green compile says the verifier exists. This downloads a real asset
+      # from the newest published release, verifies it against the digest
+      # GitHub publishes, then tampers with that digest and requires a refusal
+      # that leaves nothing behind. It proves the code path in CI; it says
+      # nothing about the copy on his machine.
+      - name: The updater downloads and verifies a real release asset
+        shell: bash
+        env:
+          OSLER_UPDATE_SMOKE: "1"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          OUT="$(cargo test --manifest-path tauri-admin/Cargo.toml --lib update_smoke -- --nocapture 2>&1)"
+          echo "$OUT"
+          echo "$OUT" | grep -q "UPDATE SMOKE OK"
 
       # The desktop app is a windowed program with no console, so this binary is
       # the only one that can print to PowerShell or cmd. A green compile is not

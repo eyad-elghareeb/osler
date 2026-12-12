@@ -7,7 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use osler_admin_lib::commands::{ProjectRoot, RunnerState};
-use osler_admin_lib::{cf_limits, commands, config, core_sync, credential_health, d1, deploy, diagnostics, github, health, instance_updater, instances, prereq, r2_backup, setup, worker_logs};
+use osler_admin_lib::{app_update, cf_limits, commands, config, core_sync, credential_health, d1, deploy, diagnostics, github, health, instance_updater, instances, prereq, r2_backup, setup, worker_logs};
 use std::sync::Arc;
 
 /// Run one command line and return the exit code, or None when there is no
@@ -36,6 +36,11 @@ fn main() {
         .manage(RunnerState::default())
         .invoke_handler(tauri::generate_handler![
             // Project / picker
+            commands::version,
+            commands::update_check,
+            app_update::app_update_install,
+            commands::content_report,
+            github::gh_environment_policy,
             commands::set_project_root,
             commands::project_state,
             // File CRUD

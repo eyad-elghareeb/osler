@@ -40,8 +40,18 @@ test("removing the script tag is caught", () => {
   );
 });
 
+test("a badge that does nothing when pressed is caught", () => {
+  const broken = instancesJs.replace('badge.addEventListener("click"', 'badge.setAttribute("data-click"');
+  assert.match(checkUpstreamBadge({ mainJs, indexHtml, instancesJs: broken }).join("; "), /badge is not pressable/);
+});
+
+test("an update button that ignores the badge is caught", () => {
+  const broken = instancesJs.replace("const behind = linked.find(", "const behind = linked.slice(");
+  assert.match(checkUpstreamBadge({ mainJs, indexHtml, instancesJs: broken }).join("; "), /no longer prefers the instance the badge is on/);
+});
+
 test("a list that never reads the badge is caught", () => {
-  const broken = instancesJs.replace("window.OslerAdminUpstream.stateFor(", "(function(){})(");
+  const broken = instancesJs.replaceAll("window.OslerAdminUpstream.stateFor(", "(function(){})(");
   assert.match(
     checkUpstreamBadge({ mainJs, indexHtml, instancesJs: broken }).join("; "),
     /never asks for a badge/

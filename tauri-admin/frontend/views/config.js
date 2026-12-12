@@ -202,11 +202,23 @@
         },
       });
       strip.appendChild(dot);
-      strip.appendChild(el("span", {},
-        (done ? t("config.wizard.done") : t("config.wizard.pending")) +
-        (w.completedAt ? " · " + w.completedAt : "") +
-        " · schema v" + (cfg.schemaVersion ?? 1)
-      ));
+      const stripText = el("span", {},
+        (done ? t("config.wizard.done") : t("config.wizard.pendingPlain")) +
+        (w.completedAt ? " · " + w.completedAt : "")
+      );
+      strip.appendChild(stripText);
+      // The file's own version, kept visible but second: he never needs it to
+      // finish setup, and a version number alone tells him nothing.
+      strip.appendChild(el("span", { style: { color: "var(--text-muted)", fontSize: "0.75rem", marginInlineStart: "0.5rem" } },
+        t("config.wizard.schema", { version: String(cfg.schemaVersion ?? 1) })));
+      if (!done) {
+        const finish = el("button", { class: "btn btn-sm", style: { marginInlineStart: "0.75rem" }, type: "button" }, t("config.wizard.finish"));
+        finish.addEventListener("click", () => {
+          window.__oslerStartTab = "wizard";
+          window.OslerAdmin.navigate("start");
+        });
+        strip.appendChild(finish);
+      }
       wrap.appendChild(strip);
     })();
     wrap.appendChild(body);
@@ -276,6 +288,9 @@
 
     function labeled(label, inputNode, hint) {
       const cell = el("div", { style: { marginBottom: "1rem" } });
+      // Sentence case here, not the app's uppercase label: these are the fields
+      // he fills in most, and a label that shouts is harder to read than one
+      // that speaks.
       cell.appendChild(el("div", { class: "label", style: { marginBottom: "0.4rem" } }, label));
       cell.appendChild(inputNode);
       if (hint) cell.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.25rem" } }, hint));
@@ -338,13 +353,15 @@
     function renderSite(parent) {
       const card = el("div", { class: "card", style: { padding: "1.5rem" } });
       card.appendChild(el("h2", { style: { marginBottom: "0.75rem" } }, t("config.tab.site")));
-      card.appendChild(labeled(t("config.site.name"), textInput(cfg.site.name, (v) => cfg.site.name = v)));
-      card.appendChild(labeled(t("config.site.shortName"), textInput(cfg.site.shortName, (v) => cfg.site.shortName = v), t("config.site.shortNameHint")));
-      card.appendChild(labeled(t("config.site.tagline"), textInput(cfg.site.tagline, (v) => cfg.site.tagline = v)));
-      card.appendChild(labeled(t("config.site.githubRepo"), textInput(cfg.site.githubRepo, (v) => cfg.site.githubRepo = v), t("config.site.githubRepoHint")));
-      card.appendChild(labeled(t("config.site.organisation"), textInput(cfg.site.organisation, (v) => cfg.site.organisation = v)));
-      card.appendChild(labeled(t("config.site.supportEmail"), textInput(cfg.site.supportEmail || "", (v) => cfg.site.supportEmail = v)));
-      card.appendChild(labeled(t("config.site.url"), textInput(cfg.site.url || "", (v) => cfg.site.url = v), t("config.site.urlHint")));
+      // Each field says what it feeds and what happens when it is left empty.
+      // A value he has to guess at is a value he will either fear or get wrong.
+      card.appendChild(labeled(t("config.site.name"), textInput(cfg.site.name, (v) => cfg.site.name = v), t("config.site.nameHelp")));
+      card.appendChild(labeled(t("config.site.shortName"), textInput(cfg.site.shortName, (v) => cfg.site.shortName = v), t("config.site.shortNameHelp")));
+      card.appendChild(labeled(t("config.site.tagline"), textInput(cfg.site.tagline, (v) => cfg.site.tagline = v), t("config.site.taglineHelp")));
+      card.appendChild(labeled(t("config.site.githubRepo"), textInput(cfg.site.githubRepo, (v) => cfg.site.githubRepo = v), t("config.site.githubRepoHelp")));
+      card.appendChild(labeled(t("config.site.organisation"), textInput(cfg.site.organisation, (v) => cfg.site.organisation = v), t("config.site.organisationHelp")));
+      card.appendChild(labeled(t("config.site.supportEmail"), textInput(cfg.site.supportEmail || "", (v) => cfg.site.supportEmail = v), t("config.site.supportEmailHelp")));
+      card.appendChild(labeled(t("config.site.url"), textInput(cfg.site.url || "", (v) => cfg.site.url = v), t("config.site.urlHelp")));
       parent.appendChild(card);
     }
 

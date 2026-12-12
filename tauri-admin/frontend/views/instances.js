@@ -39,18 +39,34 @@
     refreshBtn.addEventListener("click", () => load());
     actions.appendChild(refreshBtn);
 
-    const updateBtn = el("button", { class: "btn btn-sm" }, t("instances.updateFromMain"));
-    updateBtn.addEventListener("click", () => planUpdates(updateBtn));
-    actions.appendChild(updateBtn);
-
-    // The same update, run in the instance's repository instead of on this
-    // computer: it merges upstream into a pull request and stops there, so the
-    // merge is a review, not a write to a folder.
-    const ghUpdateBtn = el("button", { class: "btn btn-sm" }, t("instances.updateOnGithub"));
-    ghUpdateBtn.addEventListener("click", () => updateOnGitHub(ghUpdateBtn));
+    // Updating an instance has two shapes, and they are not equally safe.
+    //
+    // The repository one opens a pull request in the instance's own repository:
+    // the merge is a review, nothing is written to this computer, and the run
+    // has a number and a log. That is the one that stays in plain sight.
+    //
+    // The local one writes the upstream changes straight into the folder. It is
+    // the right tool when the instance has no repository yet, and it is kept
+    // behind a disclosure so it is a deliberate choice rather than the button
+    // next to the other one.
+    const ghUpdateBtn = el("button", { class: "btn btn-sm btn-primary" }, t("instances.updateOnGithub"));
     actions.appendChild(ghUpdateBtn);
 
+    const advanced = el("details", { style: { marginTop: "0.5rem" } });
+    advanced.appendChild(el("summary", { style: { cursor: "pointer", fontSize: "0.8125rem", color: "var(--text-muted)" } },
+      t("instances.advanced")));
+    const localLine = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", margin: "0.5rem 0" } },
+      t("instances.updateLocalHint"));
+    advanced.appendChild(localLine);
+    const updateBtn = el("button", { class: "btn btn-sm" }, t("instances.updateFromMain"));
+    updateBtn.addEventListener("click", () => planUpdates(updateBtn));
+    advanced.appendChild(updateBtn);
+    actions.appendChild(advanced);
+
     wrap.appendChild(actions);
+
+    const needsLink = el("div", { style: { display: "none", fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "0.75rem" } }, "");
+    wrap.appendChild(needsLink);
 
     const defaultLine = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "1rem" } });
     wrap.appendChild(defaultLine);
@@ -96,13 +112,37 @@
 
     // An instance that is linked to a repository updates there. With more than
     // one linked instance the first one is used, and the button names it.
-    async function updateOnGitHub(btn) {
+    // Whether the repository button can do anything is decided by the list, not
+    // by the click: a disabled button with a reason next to it is honest, a
+    // button that toasts "link a repository first" after being pressed is not.
+    function syncRepoButton() {
       const linked = rows.filter((row) => row.repo);
-      if (!linked.length) {
+      ghUpdateBtn.disabled = linked.length === 0;
+      ghUpdateBtn.title = linked.length ? "" : t("instances.updateOnGithubNeedsRepo");
+      ghUpdateBtn.onclick = () => updateOnGitHub(updateTarget(), ghUpdateBtn);
+      needsLink.textContent = linked.length ? "" : t("instances.updateOnGithubNoLink");
+      needsLink.style.display = linked.length ? "none" : "block";
+    }
+
+    // Which instance the toolbar button acts on: the first one the launch check
+    // says is behind, because that is the badge the person just read. With
+    // nothing behind, the first linked instance, whose run will say "nothing to
+    // update" rather than pretending.
+    function updateTarget() {
+      const linked = rows.filter((row) => row.repo);
+      if (!linked.length) return null;
+      const behind = linked.find((row) => {
+        const ahead = window.OslerAdminUpstream ? window.OslerAdminUpstream.stateFor(row.path) : null;
+        return ahead && ahead.behind > 0;
+      });
+      return behind || linked[0];
+    }
+
+    async function updateOnGitHub(row, btn) {
+      if (!row || !row.repo) {
         toast(t("instances.updateOnGithubNeedsRepo"), "error", 7000);
         return;
       }
-      const row = linked[0];
       const parts = String(row.repo).split("/");
       if (parts.length !== 2) {
         toast(t("instances.updateOnGithubNeedsRepo"), "error", 7000);
@@ -238,17 +278,30 @@
       // repository. Only a real "yes" puts a badge here.
       const ahead = window.OslerAdminUpstream ? window.OslerAdminUpstream.stateFor(row.path) : null;
       if (ahead) {
-        top.appendChild(el("span", {
-          title: t("instances.upstreamTitle"),
+        // The badge is the action, not a label next to one: following it opens
+        // this instance's update in its own repository, in one click.
+        const badge = el("button", {
+          type: "button",
+          title: t("instances.upstreamAction", { name: row.name }),
           style: {
             fontSize: "0.6875rem",
             fontWeight: "600",
             padding: "0.125rem 0.5rem",
             borderRadius: "999px",
+            border: "1px solid transparent",
+            cursor: row.repo ? "pointer" : "help",
             color: "var(--warning, var(--info))",
             background: "rgba(250, 204, 21, 0.14)",
           },
-        }, t(window.OslerAdminUpstream.badgeKey(ahead), { count: String(ahead.behind) })));
+        }, t(window.OslerAdminUpstream.badgeKey(ahead), { count: String(ahead.behind) }));
+        badge.addEventListener("click", () => {
+          if (!row.repo) {
+            toast(t("instances.upstreamNeedsRepo", { name: row.name }), "error", 9000);
+            return;
+          }
+          updateOnGitHub(row, badge);
+        });
+        top.appendChild(badge);
       }
       if (row.coreVersion) {
         top.appendChild(el("code", { style: { fontSize: "0.6875rem", color: "var(--text-muted)" } },
@@ -297,6 +350,7 @@
         }
       });
       repoLine.appendChild(repoInput);
+      repoLine.appendChild(el("span", { class: "label", style: { whiteSpace: "nowrap" } }, t("instances.repoBranchLabel")));
       repoLine.appendChild(branchInput);
       repoLine.appendChild(saveRepo);
       card.appendChild(repoLine);
@@ -316,13 +370,62 @@
       return card;
     }
 
+    // The first thing a new window shows. An empty list with one sentence told
+    // him nothing about what to do, so this spells out the three moves in the
+    // order they make sense, and says that skipping any of them loses nothing.
+    function firstRunPanel() {
+      const card = el("div", { class: "card", style: { padding: "1.25rem" } });
+      card.appendChild(el("div", { style: { fontWeight: "600", fontSize: "1rem", marginBottom: "0.35rem" } }, t("firstRun.title")));
+      card.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "1rem" } }, t("firstRun.intro")));
+
+      const steps = [
+        { title: "firstRun.newTitle", body: "firstRun.newBody", action: "firstRun.newAction", go: () => navigate("instance") },
+        { title: "firstRun.addTitle", body: "firstRun.addBody", action: "firstRun.addAction", go: () => addFolder() },
+        { title: "firstRun.gitTitle", body: "firstRun.gitBody", action: "firstRun.gitAction", go: () => navigate("git") },
+      ];
+
+      steps.forEach((step, i) => {
+        const row = el("div", {
+          class: "first-run-step",
+          style: {
+            display: "flex", gap: "0.75rem", alignItems: "flex-start",
+            padding: "0.75rem 0",
+            borderTop: i === 0 ? "none" : "1px solid var(--border)",
+          },
+        });
+        row.appendChild(el("div", {
+          style: {
+            flex: "0 0 auto", width: "1.5rem", height: "1.5rem", borderRadius: "999px",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            background: "var(--primary-dim)", color: "var(--primary)",
+            fontSize: "0.75rem", fontWeight: "600",
+          },
+        }, String(i + 1)));
+        const text = el("div", { style: { flex: "1 1 auto" } });
+        text.appendChild(el("div", { style: { fontWeight: "600", marginBottom: "0.15rem" } }, t(step.title)));
+        text.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t(step.body)));
+        row.appendChild(text);
+        const btn = el("button", { class: "btn btn-sm" }, t(step.action));
+        btn.addEventListener("click", step.go);
+        row.appendChild(btn);
+        card.appendChild(row);
+      });
+
+      card.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.75rem" } }, t("firstRun.later")));
+      return card;
+    }
+
     function render() {
+
+      syncRepoButton();
       body.innerHTML = "";
-      if (!rows.length) {
-        const card = el("div", { class: "card", style: { padding: "1.25rem" } });
-        card.appendChild(el("div", { style: { fontWeight: "600", marginBottom: "0.25rem" } }, t("instances.emptyTitle")));
-        card.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("instances.emptyBody")));
-        body.appendChild(card);
+      // With nothing in the list, "Update from main" and "Update on GitHub"
+      // have nothing to act on, so they are not offered.
+      const hasRows = rows.length > 0;
+      advanced.style.display = hasRows ? "" : "none";
+      ghUpdateBtn.style.display = hasRows ? "" : "none";
+      if (!hasRows) {
+        body.appendChild(firstRunPanel());
         return;
       }
       for (const row of rows) body.appendChild(rowCard(row));

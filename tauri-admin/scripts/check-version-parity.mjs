@@ -7,7 +7,7 @@
 // has. The check is that all three agree, and that the version looks like a
 // release the tag can name.
 
-export function checkVersionParity({ tauriConf, cargoToml, cargoLock }) {
+export function checkVersionParity({ tauriConf, cargoToml, cargoLock, pages }) {
   const problems = [];
 
   const confVersion = (tauriConf.match(/"version"\s*:\s*"([^"]+)"/) || [])[1];
@@ -36,6 +36,18 @@ export function checkVersionParity({ tauriConf, cargoToml, cargoLock }) {
   }
   if (confVersion && !/^\d+\.\d+\.\d+$/.test(confVersion)) {
     problems.push(`the version ${confVersion} is not plain major.minor.patch, so admin-v${confVersion} would be a strange tag`);
+  }
+
+  // The window shows a version of its own in the sidebar. The backend
+  // overwrites it at boot, but the static text is what a preview or a failed
+  // call shows, and it sat at 0.4.2 through several releases.
+  for (const [name, html] of Object.entries(pages || {})) {
+    const shown = (html.match(/<div class="version"[^>]*>v([^<]+)<\/div>/) || [])[1];
+    if (!shown) {
+      problems.push(`${name} has no version line in its sidebar`);
+    } else if (confVersion && shown !== confVersion) {
+      problems.push(`${name} shows v${shown} while the app is ${confVersion}`);
+    }
   }
 
   return problems;

@@ -303,7 +303,7 @@ describe("mergeKind — videoProgress", () => {
 
 describe("SYNC_KINDS", () => {
   it("covers every kind merged by the worker (session-bound data rides in `sessions`)", () => {
-    expect(SYNC_KINDS).toEqual(["qbank", "flashcards", "sessions", "notes", "articleHighlights", "bookmarks", "videos", "videoProgress", "achievements", "settings", "tracker"]);
+    expect(SYNC_KINDS).toEqual(["qbank", "flashcards", "sessions", "notes", "articleHighlights", "bookmarks", "videos", "videoProgress", "achievements", "settings", "tracker", "annotations"]);
   });
 });
 
@@ -322,6 +322,30 @@ describe("mergeKind — achievements", () => {
     const r = mergeKind(doc, doc, "achievements");
     expect(r.records["first-steps"].unlockedAt).toBe(100);
     expect(r.changed).toBe(false);
+  });
+});
+
+describe("mergeKind — annotations", () => {
+  it("keeps the newer edit of the same annotation", () => {
+    const remote = { "ink-1": { id: "ink-1", updatedAt: 100, anchor: { kind: "ink" } } };
+    const local = { "ink-1": { id: "ink-1", updatedAt: 200, anchor: { kind: "ink" } } };
+    const r = mergeKind(remote, local, "annotations");
+    expect(r.records["ink-1"].updatedAt).toBe(200);
+    expect(r.changed).toBe(true);
+  });
+
+  it("keeps a delete that the other device never saw", () => {
+    const remote = { "ink-1": { id: "ink-1", updatedAt: 100 } };
+    const local = { "ink-1": { id: "ink-1", updatedAt: 300, deletedAt: 300 } };
+    const r = mergeKind(remote, local, "annotations");
+    expect(r.records["ink-1"].deletedAt).toBe(300);
+  });
+
+  it("lets a newer edit outrank an older delete", () => {
+    const remote = { "ink-1": { id: "ink-1", updatedAt: 400 } };
+    const local = { "ink-1": { id: "ink-1", updatedAt: 300, deletedAt: 300 } };
+    const r = mergeKind(remote, local, "annotations");
+    expect(r.records["ink-1"].updatedAt).toBe(400);
   });
 });
 
