@@ -42,14 +42,14 @@ const ART: Record<ToolName, Art> = {
       <defs>
         <linearGradient id="pen-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="5.6" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
         <linearGradient id="pen-sheen" gradientUnits="userSpaceOnUse" x1="1.68" y1="0" x2="4.20" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.42"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.06"/><stop offset="1" stopColor="#000000" stopOpacity="0.24"/></linearGradient>
-        <clipPath id="pen-clip"><path d="M1.10 3.00 L4.50 3.00 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
+        <clipPath id="pen-clip"><path d="M1.20 3.00 L4.40 3.00 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
       </defs>
-      <path d="M1.60 3.00 L4.00 3.00 L4.50 0.6 Q4.16 0 2.80 0 Q1.44 0 1.10 0.6 Z" fill="currentColor"/>
-      <path d="M1.60 3.00 L4.00 3.00 L4.50 0.6 Q4.16 0 2.80 0 Q1.44 0 1.10 0.6 Z" fill="url(#pen-sheen)"/>
-      <rect x="0.85" y="3.00" width="3.90" height="0.5" fill="#2b2b31"/>
-      <path d="M1.10 3.50 L4.50 3.50 L5.60 17.40 L0.00 17.40 Z" fill="url(#pen-body)"/>
-      <path d="M1.10 3.50 L4.50 3.50 L5.60 17.40 L0.00 17.40 Z" fill="url(#pen-sheen)"/>
-      <g clipPath="url(#pen-clip)"><rect x="0" y="11.70" width="5.6" height="2.60" fill="currentColor"/></g>
+      <path d="M2.05 3.00 L3.55 3.00 L3.11 0.9 Q2.95 0 2.80 0 Q2.65 0 2.48 0.9 Z" fill="currentColor"/>
+      <path d="M2.05 3.00 L3.55 3.00 L3.11 0.9 Q2.95 0 2.80 0 Q2.65 0 2.48 0.9 Z" fill="url(#pen-sheen)"/>
+      <rect x="1.02" y="3.00" width="3.56" height="0.42" fill="#2b2b31"/>
+      <path d="M1.20 3.42 L4.40 3.42 L5.60 17.40 L0.00 17.40 Z" fill="url(#pen-body)"/>
+      <path d="M1.20 3.42 L4.40 3.42 L5.60 17.40 L0.00 17.40 Z" fill="url(#pen-sheen)"/>
+      <g clipPath="url(#pen-clip)"><rect x="0" y="13.35" width="5.6" height="1.90" fill="currentColor"/></g>
       </>
     ),
   },
@@ -62,14 +62,14 @@ const ART: Record<ToolName, Art> = {
       <defs>
         <linearGradient id="chisel-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="5.6" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
         <linearGradient id="chisel-sheen" gradientUnits="userSpaceOnUse" x1="1.68" y1="0" x2="4.20" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.42"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.06"/><stop offset="1" stopColor="#000000" stopOpacity="0.24"/></linearGradient>
-        <clipPath id="chisel-clip"><path d="M0.80 2.40 L4.80 2.40 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
+        <clipPath id="chisel-clip"><path d="M0.90 2.40 L4.70 2.40 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
       </defs>
-      <path d="M1.00 2.40 L4.60 2.40 L4.80 0.6 Q4.40 0 2.80 0 Q1.20 0 0.80 0.6 Z" fill="currentColor"/>
-      <path d="M1.00 2.40 L4.60 2.40 L4.80 0.6 Q4.40 0 2.80 0 Q1.20 0 0.80 0.6 Z" fill="url(#chisel-sheen)"/>
-      <rect x="0.55" y="2.40" width="4.50" height="0.5" fill="#2b2b31"/>
-      <path d="M0.80 2.90 L4.80 2.90 L5.60 17.40 L0.00 17.40 Z" fill="url(#chisel-body)"/>
-      <path d="M0.80 2.90 L4.80 2.90 L5.60 17.40 L0.00 17.40 Z" fill="url(#chisel-sheen)"/>
-      <g clipPath="url(#chisel-clip)"><rect x="0" y="11.70" width="5.6" height="2.60" fill="currentColor"/></g>
+      <path d="M1.50 2.40 L4.10 2.40 L3.35 0.9 Q3.06 0 2.80 0 Q2.54 0 2.25 0.9 Z" fill="currentColor"/>
+      <path d="M1.50 2.40 L4.10 2.40 L3.35 0.9 Q3.06 0 2.80 0 Q2.54 0 2.25 0.9 Z" fill="url(#chisel-sheen)"/>
+      <rect x="0.72" y="2.40" width="4.16" height="0.42" fill="#2b2b31"/>
+      <path d="M0.90 2.82 L4.70 2.82 L5.60 17.40 L0.00 17.40 Z" fill="url(#chisel-body)"/>
+      <path d="M0.90 2.82 L4.70 2.82 L5.60 17.40 L0.00 17.40 Z" fill="url(#chisel-sheen)"/>
+      <g clipPath="url(#chisel-clip)"><rect x="0" y="13.35" width="5.6" height="1.90" fill="currentColor"/></g>
       </>
     ),
   },
@@ -82,14 +82,14 @@ const ART: Record<ToolName, Art> = {
       <defs>
         <linearGradient id="mono-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="5.6" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
         <linearGradient id="mono-sheen" gradientUnits="userSpaceOnUse" x1="1.68" y1="0" x2="4.20" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.42"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.06"/><stop offset="1" stopColor="#000000" stopOpacity="0.24"/></linearGradient>
-        <clipPath id="mono-clip"><path d="M1.50 3.40 L4.10 3.40 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
+        <clipPath id="mono-clip"><path d="M1.60 3.40 L4.00 3.40 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
       </defs>
-      <path d="M2.00 3.40 L3.60 3.40 L4.10 0.6 Q3.84 0 2.80 0 Q1.76 0 1.50 0.6 Z" fill="currentColor"/>
-      <path d="M2.00 3.40 L3.60 3.40 L4.10 0.6 Q3.84 0 2.80 0 Q1.76 0 1.50 0.6 Z" fill="url(#mono-sheen)"/>
-      <rect x="1.25" y="3.40" width="3.10" height="0.5" fill="#2b2b31"/>
-      <path d="M1.50 3.90 L4.10 3.90 L5.60 17.40 L0.00 17.40 Z" fill="url(#mono-body)"/>
-      <path d="M1.50 3.90 L4.10 3.90 L5.60 17.40 L0.00 17.40 Z" fill="url(#mono-sheen)"/>
-      <g clipPath="url(#mono-clip)"><rect x="0" y="11.70" width="5.6" height="2.60" fill="currentColor"/></g>
+      <path d="M2.30 3.40 L3.30 3.40 L3.01 0.9 Q2.90 0 2.80 0 Q2.70 0 2.59 0.9 Z" fill="currentColor"/>
+      <path d="M2.30 3.40 L3.30 3.40 L3.01 0.9 Q2.90 0 2.80 0 Q2.70 0 2.59 0.9 Z" fill="url(#mono-sheen)"/>
+      <rect x="1.42" y="3.40" width="2.76" height="0.42" fill="#2b2b31"/>
+      <path d="M1.60 3.82 L4.00 3.82 L5.60 17.40 L0.00 17.40 Z" fill="url(#mono-body)"/>
+      <path d="M1.60 3.82 L4.00 3.82 L5.60 17.40 L0.00 17.40 Z" fill="url(#mono-sheen)"/>
+      <g clipPath="url(#mono-clip)"><rect x="0" y="13.35" width="5.6" height="1.90" fill="currentColor"/></g>
       </>
     ),
   },
@@ -102,14 +102,14 @@ const ART: Record<ToolName, Art> = {
       <defs>
         <linearGradient id="marker-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="6.0" y2="0"><stop offset="0" stopColor="#9fb457"/><stop offset="0.12" stopColor="#d3e488"/><stop offset="0.5" stopColor="#c2d977"/><stop offset="1" stopColor="#8ea346"/></linearGradient>
         <linearGradient id="marker-sheen" gradientUnits="userSpaceOnUse" x1="1.80" y1="0" x2="4.50" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.42"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.06"/><stop offset="1" stopColor="#000000" stopOpacity="0.24"/></linearGradient>
-        <clipPath id="marker-clip"><path d="M1.20 3.00 L4.80 3.00 L6.00 17.40 L0.00 17.40 Z"/></clipPath>
+        <clipPath id="marker-clip"><path d="M1.30 3.00 L4.70 3.00 L6.00 17.40 L0.00 17.40 Z"/></clipPath>
       </defs>
-      <path d="M1.60 3.00 L4.40 3.00 L4.80 0.6 Q4.44 0 3.00 0 Q1.56 0 1.20 0.6 Z" fill="currentColor"/>
-      <path d="M1.60 3.00 L4.40 3.00 L4.80 0.6 Q4.44 0 3.00 0 Q1.56 0 1.20 0.6 Z" fill="url(#marker-sheen)"/>
-      <rect x="0.95" y="3.00" width="4.10" height="0.5" fill="#2b2b31"/>
-      <path d="M1.20 3.50 L4.80 3.50 L6.00 17.40 L0.00 17.40 Z" fill="url(#marker-body)"/>
-      <path d="M1.20 3.50 L4.80 3.50 L6.00 17.40 L0.00 17.40 Z" fill="url(#marker-sheen)"/>
-      <g clipPath="url(#marker-clip)"><rect x="0" y="11.60" width="6.0" height="2.80" fill="currentColor"/></g>
+      <path d="M2.00 3.00 L4.00 3.00 L3.42 0.9 Q3.20 0 3.00 0 Q2.80 0 2.58 0.9 Z" fill="currentColor"/>
+      <path d="M2.00 3.00 L4.00 3.00 L3.42 0.9 Q3.20 0 3.00 0 Q2.80 0 2.58 0.9 Z" fill="url(#marker-sheen)"/>
+      <rect x="1.12" y="3.00" width="3.76" height="0.42" fill="#2b2b31"/>
+      <path d="M1.30 3.42 L4.70 3.42 L6.00 17.40 L0.00 17.40 Z" fill="url(#marker-body)"/>
+      <path d="M1.30 3.42 L4.70 3.42 L6.00 17.40 L0.00 17.40 Z" fill="url(#marker-sheen)"/>
+      <g clipPath="url(#marker-clip)"><rect x="0" y="13.30" width="6.0" height="2.00" fill="currentColor"/></g>
       </>
     ),
   },
@@ -162,14 +162,14 @@ const ART: Record<ToolName, Art> = {
       <defs>
         <linearGradient id="pencil-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="5.6" y2="0"><stop offset="0" stopColor="#c9a227"/><stop offset="0.4" stopColor="#e8c766"/><stop offset="1" stopColor="#a9821c"/></linearGradient>
         <linearGradient id="pencil-sheen" gradientUnits="userSpaceOnUse" x1="1.68" y1="0" x2="4.20" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.42"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.06"/><stop offset="1" stopColor="#000000" stopOpacity="0.24"/></linearGradient>
-        <clipPath id="pencil-clip"><path d="M1.00 3.20 L4.60 3.20 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
+        <clipPath id="pencil-clip"><path d="M1.10 3.20 L4.50 3.20 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
       </defs>
-      <path d="M1.50 3.20 L4.10 3.20 L4.60 0.6 Q4.24 0 2.80 0 Q1.36 0 1.00 0.6 Z" fill="currentColor"/>
-      <path d="M1.50 3.20 L4.10 3.20 L4.60 0.6 Q4.24 0 2.80 0 Q1.36 0 1.00 0.6 Z" fill="url(#pencil-sheen)"/>
-      <rect x="0.75" y="3.20" width="4.10" height="0.5" fill="#2b2b31"/>
-      <path d="M1.00 3.70 L4.60 3.70 L5.60 17.40 L0.00 17.40 Z" fill="url(#pencil-body)"/>
-      <path d="M1.00 3.70 L4.60 3.70 L5.60 17.40 L0.00 17.40 Z" fill="url(#pencil-sheen)"/>
-      <g clipPath="url(#pencil-clip)"><rect x="0" y="11.70" width="5.6" height="2.60" fill="currentColor"/></g>
+      <path d="M1.95 3.20 L3.65 3.20 L3.16 0.9 Q2.97 0 2.80 0 Q2.63 0 2.44 0.9 Z" fill="currentColor"/>
+      <path d="M1.95 3.20 L3.65 3.20 L3.16 0.9 Q2.97 0 2.80 0 Q2.63 0 2.44 0.9 Z" fill="url(#pencil-sheen)"/>
+      <rect x="0.92" y="3.20" width="3.76" height="0.42" fill="#2b2b31"/>
+      <path d="M1.10 3.62 L4.50 3.62 L5.60 17.40 L0.00 17.40 Z" fill="url(#pencil-body)"/>
+      <path d="M1.10 3.62 L4.50 3.62 L5.60 17.40 L0.00 17.40 Z" fill="url(#pencil-sheen)"/>
+      <g clipPath="url(#pencil-clip)"><rect x="0" y="13.35" width="5.6" height="1.90" fill="currentColor"/></g>
       </>
     ),
   },
