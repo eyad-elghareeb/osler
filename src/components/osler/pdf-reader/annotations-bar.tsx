@@ -41,6 +41,7 @@ export const BAR_COLOURS: BarColour[] = [
 
 const TOOLS: { id: ToolName; label: string; live: boolean }[] = [
   { id: "pen", label: "pen", live: true },
+  { id: "chisel", label: "chisel", live: true },
   { id: "mono", label: "mono", live: true },
   { id: "marker", label: "marker", live: true },
   { id: "eraser", label: "eraser", live: true },

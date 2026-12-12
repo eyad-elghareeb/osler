@@ -129,6 +129,40 @@ ok(
 eq(G.strokeOutline([{ x: 5, y: 5 }], [0.5], 10).length, 4, "a tap outlines to a dot");
 eq(G.strokeOutline([], [], 10), [], "an empty stroke has no outline");
 
+// ── chisel nib ──────────────────────────────────────────────────────────────
+const NIB = Math.PI / 4;
+// pulling along the nib's own angle: the edge travels with the hand, so the
+// stroke comes out a hairline
+const alongNib = G.strokeOutline(
+  [{ x: 0, y: 0 }, { x: 100, y: 100 }],
+  [0.5, 0.5],
+  10,
+  1,
+  1,
+  1,
+  true,
+  NIB,
+);
+const offLine = Math.max(...alongNib.map((point) => Math.abs(point.y - point.x) / Math.SQRT2));
+ok(offLine < 0.001, "pulling along the chisel's angle draws a hairline");
+// pulling across it: the full width of the edge shows
+const acrossNib = G.strokeOutline(
+  [{ x: 0, y: 0 }, { x: 100, y: -100 }],
+  [0.5, 0.5],
+  10,
+  1,
+  1,
+  1,
+  true,
+  NIB,
+);
+const acrossOff = Math.max(...acrossNib.map((point) => Math.abs(point.y + point.x) / Math.SQRT2));
+near(acrossOff, 5, "pulling across the chisel's angle shows the whole nib", 0.01);
+ok(
+  acrossOff > offLine + 4,
+  "the same nib draws thick one way and thin the other",
+);
+
 // ── bounds ──────────────────────────────────────────────────────────────────
 eq(G.strokeBounds({ points: [10, 20, 30, 60, 5, 40] }), { x: 5, y: 20, width: 25, height: 40 }, "the bounding box of a stroke");
 eq(G.strokeBounds({ points: [] }), { x: 0, y: 0, width: 0, height: 0 }, "an empty stroke has an empty box");

@@ -21,6 +21,7 @@
 
 import * as React from "react";
 import {
+  CHISEL_ANGLE,
   PRESSURE_PROFILES,
   constrainToLine,
   distanceToStroke,
@@ -31,7 +32,7 @@ import {
 } from "@/lib/osler/ink-geometry";
 import type { InkStroke } from "@/lib/osler/annotations";
 
-export type InkToolName = "pen" | "mono" | "pencil" | "eraser" | "lasso" | "ruler";
+export type InkToolName = "pen" | "chisel" | "mono" | "pencil" | "eraser" | "lasso" | "ruler";
 
 /** The tools the layer answers for: the six that draw ink, plus the marker,
  *  whose highlights are ours too so the colour dots can reach them. */
@@ -40,7 +41,9 @@ export type LayerTool = InkToolName | "marker" | "none";
 export interface InkMark extends InkStroke {
   id: string;
   /** Which tool drew it, for its pressure profile. */
-  tool?: "pen" | "pencil" | "mono";
+  tool?: "pen" | "pencil" | "mono" | "chisel";
+  /** A chisel nib's angle, in radians. */
+  nib?: number;
   /** pdf.js page number, 1-based, as it appears in `data-page-number`. */
   page: number;
   colour: string;
@@ -147,7 +150,14 @@ function pageAt(boxes: PageBox[], container: HTMLElement, clientX: number, clien
  * zoom, and what lets the technical pen ignore the slider.
  */
 function widthFraction(tool: InkToolName, weight: number): number {
-  const points = tool === "mono" ? 0.9 : tool === "pencil" ? Math.max(0.8, weight * 0.7) : weight;
+  const points =
+    tool === "mono"
+      ? 0.9
+      : tool === "pencil"
+        ? Math.max(0.8, weight * 0.7)
+        : tool === "chisel"
+          ? weight * 1.6
+          : weight;
   return points / 612;
 }
 
@@ -285,7 +295,7 @@ export function InkLayer(props: InkLayerProps) {
         colour,
         // A ruled line is drawn with the pen's profile but must not taper
         // along its length, so it keeps the pen's range and a flat width.
-        tool: tool === "ruler" ? "pen" : (tool as "pen" | "pencil" | "mono"),
+        tool: tool === "ruler" ? "pen" : (tool as "pen" | "pencil" | "mono" | "chisel"),
         width: widthFraction(tool as InkToolName, weight),
         opacity: tool === "pencil" ? Math.min(opacity, 0.75) : tool === "mono" ? 1 : opacity,
         tapered: tool === "ruler" || !pressure ? false : undefined,

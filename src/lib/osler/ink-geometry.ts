@@ -186,11 +186,18 @@ export function widthForPressure(
  *  thin pen; the technical pen does not taper at all, which is the point of it. */
 export type PressureProfile = { min: number; max: number; curve: number; tapered: boolean };
 
-export const PRESSURE_PROFILES: Record<"pen" | "pencil" | "mono", PressureProfile> = {
+export const PRESSURE_PROFILES: Record<"pen" | "pencil" | "mono" | "chisel", PressureProfile> = {
   pen: { min: 0.3, max: 1.85, curve: 0.8, tapered: true },
   pencil: { min: 0.55, max: 1.3, curve: 0.65, tapered: true },
   mono: { min: 1, max: 1, curve: 1, tapered: false },
+  // A chisel nib's thick and thin comes from the angle of the hand, not from
+  // pressure, so pressure only changes the size of the nib a little.
+  chisel: { min: 0.72, max: 1.18, curve: 0.85, tapered: true },
 };
+
+/** The angle of a chisel nib's edge, in radians: a broad italic nib held the
+ *  way a right-handed writer holds it. */
+export const CHISEL_ANGLE = Math.PI / 4;
 
 /**
  * The outline of a stroke, as a closed polygon: down one side and back up the
@@ -208,6 +215,7 @@ export function strokeOutline(
   max = 1.6,
   curve = 1,
   tapered = true,
+  nibAngle?: number,
 ): Point[] {
   if (!points.length) return [];
   // A hand that lifts leaves almost no pressure, and a stroke that pinches to
@@ -230,17 +238,29 @@ export function strokeOutline(
   }
   const left: Point[] = [];
   const right: Point[] = [];
+  // A round nib spreads its width across the path, so the offset follows the
+  // path's normal. A chisel is a flat edge held at one angle: the offset is
+  // that fixed direction whatever the hand does, which is why pulling along
+  // the nib draws thin and pulling across it draws broad.
+  const fixed = nibAngle === undefined ? null : { x: Math.cos(nibAngle), y: Math.sin(nibAngle) };
   for (let i = 0; i < points.length; i += 1) {
-    const before = points[Math.max(0, i - 1)];
-    const after = points[Math.min(points.length - 1, i + 1)];
-    let dx = after.x - before.x;
-    let dy = after.y - before.y;
-    const length = Math.hypot(dx, dy) || 1;
-    dx /= length;
-    dy /= length;
+    let nx: number;
+    let ny: number;
+    if (fixed) {
+      nx = fixed.x;
+      ny = fixed.y;
+    } else {
+      const before = points[Math.max(0, i - 1)];
+      const after = points[Math.min(points.length - 1, i + 1)];
+      let dx = after.x - before.x;
+      let dy = after.y - before.y;
+      const length = Math.hypot(dx, dy) || 1;
+      nx = -dy / length;
+      ny = dx / length;
+    }
     const half = widths[i];
-    left.push({ x: points[i].x - dy * half, y: points[i].y + dx * half });
-    right.push({ x: points[i].x + dy * half, y: points[i].y - dx * half });
+    left.push({ x: points[i].x + nx * half, y: points[i].y + ny * half });
+    right.push({ x: points[i].x - nx * half, y: points[i].y - ny * half });
   }
   return [...left, ...right.reverse()];
 }

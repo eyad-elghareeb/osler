@@ -23,6 +23,7 @@ import { Minus, Plus, Rows3 } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./ink-layer";
 import { annotationsStore } from "@/lib/osler/annotations-store";
+import { CHISEL_ANGLE } from "@/lib/osler/ink-geometry";
 import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
 import { clampScale, fitScale, stepZoom } from "./pdf-scale";
@@ -43,7 +44,7 @@ interface ViewerHandle {
 /** The tools our own ink layer draws. pdf.js's editors stay off for all of
  *  them: it can draw a stroke but cannot answer a question about one, which is
  *  what the eraser, the lasso and the ruler are made of. */
-const INK_TOOLS: BarTool[] = ["pen", "mono", "pencil", "eraser", "lasso", "ruler", "marker"];
+const INK_TOOLS: BarTool[] = ["pen", "chisel", "mono", "pencil", "eraser", "lasso", "ruler", "marker"];
 
 function editorModeFor(pdfjs: PdfJsModule, _tool: BarTool): number {
   // Nothing goes through pdf.js's editors any more: its highlight colours are
@@ -288,6 +289,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             pressures: stroke.pressures ?? [],
             colour: stroke.color ?? item.color ?? "#1f2329",
             tool: stroke.tool ?? "pen",
+            nib: stroke.nib,
             tapered: stroke.tapered,
             width: stroke.width ?? 2 / 612,
             opacity: 1,
@@ -334,6 +336,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
               color: mark.colour,
               tool: mark.tool,
               tapered: mark.tapered,
+              nib: mark.tool === "chisel" ? CHISEL_ANGLE : undefined,
             };
           });
           const anchor: InkAnchor = {
@@ -562,6 +565,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             notYet: t("pdf.reader.tool.notYet"),
             tools: {
               pen: t("pdf.reader.tool.pen"),
+              chisel: t("pdf.reader.tool.chisel"),
               mono: t("pdf.reader.tool.mono"),
               marker: t("pdf.reader.tool.marker"),
               eraser: t("pdf.reader.tool.eraser"),

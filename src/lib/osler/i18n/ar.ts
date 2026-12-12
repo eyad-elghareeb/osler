@@ -1028,6 +1028,7 @@ export const ar = {
     "pdf.reader.tool.select": "تحديد",
     "pdf.reader.tool.highlight": "تظليل",
     "pdf.reader.tool.pen": "قلم",
+    "pdf.reader.tool.chisel": "قلم مشطوف",
     "pdf.reader.tool.mono": "قلم تقني",
     "pdf.reader.tool.marker": "ماركر",
     "pdf.reader.tool.eraser": "ممحاة",
