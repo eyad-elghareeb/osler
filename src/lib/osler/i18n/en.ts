@@ -1039,6 +1039,7 @@ export const en = {
     "pdf.reader.redo": "Redo",
     "pdf.reader.weight": "Line weight",
     "pdf.reader.opacity": "Opacity",
+    "pdf.reader.pressure": "Pressure",
     "pdf.reader.minimise": "Minimise the bar",
     "pdf.reader.expand": "Show the tools",
     "pdf.reader.more": "More",

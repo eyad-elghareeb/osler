@@ -167,10 +167,30 @@ export function constrainToLine(start: Point, end: Point, snap = true): Point {
  * leaves a visible line: a stroke that vanishes when the hand is light reads
  * as a broken tablet.
  */
-export function widthForPressure(pressure: number, base: number, min = 0.35, max = 1.6): number {
+export function widthForPressure(
+  pressure: number,
+  base: number,
+  min = 0.35,
+  max = 1.6,
+  curve = 1,
+): number {
   const p = Number.isFinite(pressure) ? Math.max(0, Math.min(1, pressure)) : 0.5;
-  return base * (min + (max - min) * p);
+  // A pencil's pressure does not travel linearly: most of the useful range is
+  // in the first half of the stroke, so a curve under 1 makes light touches
+  // already visible and keeps the firm end from turning into a blob.
+  return base * (min + (max - min) * Math.pow(p, curve));
 }
+
+/** How each tool answers the pencil. The fountain pen uses the whole range;
+ *  the pencil is narrower and softer, so it reads as graphite rather than as a
+ *  thin pen; the technical pen does not taper at all, which is the point of it. */
+export type PressureProfile = { min: number; max: number; curve: number; tapered: boolean };
+
+export const PRESSURE_PROFILES: Record<"pen" | "pencil" | "mono", PressureProfile> = {
+  pen: { min: 0.3, max: 1.85, curve: 0.8, tapered: true },
+  pencil: { min: 0.55, max: 1.3, curve: 0.65, tapered: true },
+  mono: { min: 1, max: 1, curve: 1, tapered: false },
+};
 
 /**
  * The outline of a stroke, as a closed polygon: down one side and back up the
@@ -186,9 +206,13 @@ export function strokeOutline(
   base: number,
   min = 0.35,
   max = 1.6,
+  curve = 1,
+  tapered = true,
 ): Point[] {
   if (!points.length) return [];
-  const widths = points.map((_, i) => widthForPressure(pressures[i] ?? 0.5, base, min, max) / 2);
+  const widths = points.map((_, i) =>
+    tapered ? widthForPressure(pressures[i] ?? 0.5, base, min, max, curve) / 2 : base / 2,
+  );
   if (points.length === 1) {
     const [only] = points;
     const half = widths[0];

@@ -21,6 +21,7 @@
 
 import * as React from "react";
 import {
+  PRESSURE_PROFILES,
   constrainToLine,
   distanceToStroke,
   strokeOutline,
@@ -38,12 +39,16 @@ export type LayerTool = InkToolName | "marker" | "none";
 
 export interface InkMark extends InkStroke {
   id: string;
+  /** Which tool drew it, for its pressure profile. */
+  tool?: "pen" | "pencil" | "mono";
   /** pdf.js page number, 1-based, as it appears in `data-page-number`. */
   page: number;
   colour: string;
   /** Width as a fraction of the page width, so zoom cannot change it. */
   width: number;
   opacity: number;
+  /** Whether the pressure the pen recorded changes the width of this stroke. */
+  tapered?: boolean;
 }
 
 interface PageBox {
@@ -77,6 +82,8 @@ export interface InkLayerProps {
   /** The weight slider, in points; converted to a page fraction on the way in. */
   weight: number;
   opacity: number;
+  /** Whether the pen's pressure changes the width of a stroke. */
+  pressure: boolean;
   /** The strokes themselves. The reader owns them: they are what gets saved. */
   marks: InkMark[];
   onMarks: (next: InkMark[]) => void;
@@ -146,7 +153,16 @@ function pathFor(mark: InkMark, box: PageBox): string {
     samples.push({ x: points[i] * box.width, y: points[i + 1] * box.height });
   }
   if (!samples.length) return "";
-  const outline = strokeOutline(samples, pressures ?? [], Math.max(1, mark.width * box.width));
+  const profile = PRESSURE_PROFILES[mark.tool ?? "pen"] ?? PRESSURE_PROFILES.pen;
+  const outline = strokeOutline(
+    samples,
+    pressures ?? [],
+    Math.max(1, mark.width * box.width),
+    profile.min,
+    profile.max,
+    profile.curve,
+    mark.tapered ?? profile.tapered,
+  );
   if (outline.length < 3) return "";
   let d = `M ${outline[0].x} ${outline[0].y} `;
   for (let i = 1; i < outline.length; i += 1) d += `L ${outline[i].x} ${outline[i].y} `;
@@ -154,7 +170,7 @@ function pathFor(mark: InkMark, box: PageBox): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, marks, onMarks, highlights, onHighlights, onEdited, onSelection, labels } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, marks, onMarks, highlights, onHighlights, onEdited, onSelection, labels } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
@@ -257,8 +273,12 @@ export function InkLayer(props: InkLayerProps) {
         points: [hit.u, hit.v],
         pressures: [event.pressure || 0.5],
         colour,
+        // A ruled line is drawn with the pen's profile but must not taper
+        // along its length, so it keeps the pen's range and a flat width.
+        tool: tool === "ruler" ? "pen" : (tool as "pen" | "pencil" | "mono"),
         width: widthFraction(tool as InkToolName, weight),
         opacity: tool === "pencil" ? Math.min(opacity, 0.75) : tool === "mono" ? 1 : opacity,
+        tapered: tool === "ruler" || !pressure ? false : undefined,
       };
       draftRef.current = next;
       setDraft(next);

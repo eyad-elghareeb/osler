@@ -78,6 +78,10 @@ export interface InkStroke {
   /** The stroke's own colour. Ink is the one kind where two colours sit on the
    *  same page, so the colour belongs to the stroke, not to the page. */
   color?: string;
+  /** False for a stroke that must not taper, such as the technical pen's. */
+  tapered?: boolean;
+  /** Which tool drew it, so its pressure profile survives a reload. */
+  tool?: "pen" | "pencil" | "mono";
 }
 
 /**

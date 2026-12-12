@@ -58,6 +58,9 @@ interface AnnotationsBarProps {
   onWeight: (weight: number) => void;
   opacity: number;
   onOpacity: (opacity: number) => void;
+  /** Whether the pen's pressure changes the width of a stroke. */
+  pressure: boolean;
+  onPressure: (on: boolean) => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -70,6 +73,7 @@ interface AnnotationsBarProps {
     redo: string;
     weight: string;
     opacity: string;
+    pressure: string;
     minimise: string;
     expand: string;
     more: string;
@@ -91,7 +95,7 @@ function shade(hex: string, towards: "light" | "dark", amount: number): string {
 
 export function AnnotationsBar(props: AnnotationsBarProps) {
   const {
-    tool, onTool, colour, onColour, weight, onWeight, opacity, onOpacity,
+    tool, onTool, colour, onColour, weight, onWeight, opacity, onOpacity, pressure, onPressure,
     canUndo, canRedo, onUndo, onRedo, meta, labels,
   } = props;
 
@@ -383,6 +387,33 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                     </button>
                   ))}
                 </div>
+                {(tool === "pen" || tool === "pencil") && (
+                  <button
+                    type="button"
+                    onClick={() => onPressure(!pressure)}
+                    aria-pressed={pressure}
+                    aria-label={labels.pressure}
+                    className={
+                      "mt-2 flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1 text-[10px] " +
+                      (pressure ? "bg-[rgba(79,140,255,.18)] text-white/85" : "bg-white/5 text-white/55")
+                    }
+                  >
+                    <span>{labels.pressure}</span>
+                    <span
+                      className={
+                        "h-3 w-6 rounded-full p-0.5 transition-colors " +
+                        (pressure ? "bg-[#4f8cff]" : "bg-white/25")
+                      }
+                    >
+                      <span
+                        className={
+                          "block size-2 rounded-full bg-white transition-transform " +
+                          (pressure ? "translate-x-3" : "translate-x-0")
+                        }
+                      />
+                    </span>
+                  </button>
+                )}
                 <label className="mt-2 flex items-center gap-2 text-[10px] text-white/60">
                   <span className="tabular-nums">{Math.round(opacity * 100)}%</span>
                   <input

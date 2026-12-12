@@ -100,6 +100,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
   const [colour, setColour] = React.useState("#2f6fed");
   const [weight, setWeight] = React.useState(2);
   const [opacity, setOpacity] = React.useState(0.6);
+  const [pressure, setPressure] = React.useState(true);
   const [hasEdits, setHasEdits] = React.useState(false);
   const [inkRevision, setInkRevision] = React.useState(0);
   const [inkSelection, setInkSelection] = React.useState(0);
@@ -286,6 +287,8 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             points,
             pressures: stroke.pressures ?? [],
             colour: stroke.color ?? item.color ?? "#1f2329",
+            tool: stroke.tool ?? "pen",
+            tapered: stroke.tapered,
             width: stroke.width ?? 2 / 612,
             opacity: 1,
           });
@@ -324,7 +327,14 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             for (let i = 0; i + 1 < mark.points.length; i += 2) {
               points.push(mark.points[i] * view.width, mark.points[i + 1] * view.height);
             }
-            return { points, pressures: mark.pressures, width: mark.width, color: mark.colour };
+            return {
+              points,
+              pressures: mark.pressures,
+              width: mark.width,
+              color: mark.colour,
+              tool: mark.tool,
+              tapered: mark.tapered,
+            };
           });
           const anchor: InkAnchor = {
             kind: "ink",
@@ -501,6 +511,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             colour={colour}
             weight={weight}
             opacity={opacity}
+            pressure={pressure}
             marks={inkMarks}
             onMarks={setInkMarks}
             highlights={highlights}
@@ -533,6 +544,8 @@ export function PdfReader({ url, title }: PdfReaderProps) {
           onWeight={setWeight}
           opacity={opacity}
           onOpacity={setOpacity}
+          pressure={pressure}
+          onPressure={setPressure}
           canUndo={hasEdits}
           canRedo={false}
           onUndo={() => dispatchEditorKey("z")}
@@ -542,6 +555,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             redo: t("pdf.reader.redo"),
             weight: t("pdf.reader.weight"),
             opacity: t("pdf.reader.opacity"),
+            pressure: t("pdf.reader.pressure"),
             minimise: t("pdf.reader.minimise"),
             expand: t("pdf.reader.expand"),
             more: t("pdf.reader.more"),
