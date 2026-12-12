@@ -22,14 +22,18 @@
 import * as React from "react";
 import {
   CHISEL_ANGLE,
+  DEFAULT_FIRST_PRESSURE,
   PRESSURE_PROFILES,
+  beginVelocity,
   constrainToLine,
   distanceToStroke,
   pointInPolygon,
   strokeOutline,
   strokeUnder,
   strokesInPolygon,
+  velocityPressure,
   type Point,
+  type VelocityState,
 } from "@/lib/osler/ink-geometry";
 import type { InkStroke } from "@/lib/osler/annotations";
 
@@ -214,7 +218,15 @@ export function InkLayer(props: InkLayerProps) {
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
   const [selected, setSelected] = React.useState<string[]>([]);
-  const drawing = React.useRef<{ page: number; width: number; height: number } | null>(null);
+  const drawing = React.useRef<{
+    page: number;
+    width: number;
+    height: number;
+    /** Where the width of this stroke comes from while the pointer is down. */
+    velocity: VelocityState | null;
+    /** The nib's width on screen, which is what a travel distance is measured against. */
+    nib: number;
+  } | null>(null);
   const draftRef = React.useRef<InkMark | null>(null);
   const lassoRef = React.useRef<{ page: number; points: number[] } | null>(null);
 
@@ -295,7 +307,7 @@ export function InkLayer(props: InkLayerProps) {
       if (tool === "eraser") {
         // The eraser keeps going while the pencil is down, the way a rubber
         // does: one tap is a tap, a drag clears a run of strokes.
-        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height };
+        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height, velocity: null, nib: 0 };
         eraseAt(hit.box.page, point, hit.box.width);
         event.preventDefault();
         return;
@@ -303,19 +315,34 @@ export function InkLayer(props: InkLayerProps) {
 
       if (tool === "lasso") {
         event.preventDefault();
-        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height };
+        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height, velocity: null, nib: 0 };
         lassoRef.current = { page: hit.box.page, points: [hit.u, hit.v] };
         setLasso(lassoRef.current);
         return;
       }
 
       event.preventDefault();
-      drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height };
+      // A pen that reports pressure owns the width. A finger, a trackpad and a
+      // mouse report a flat 0.5, so on those the width comes from how fast the
+      // hand moves instead: the two round pens draw broad when slow and fine
+      // when flicked. The chisel takes its width from the nib's angle and the
+      // technical pen draws one weight on purpose, so neither simulates.
+      const fromPen = event.pointerType === "pen" && event.pressure > 0;
+      const nib = Math.max(1, widthFraction(tool as InkToolName, weight) * hit.box.width);
+      const simulated = pressure && !fromPen && (tool === "pen" || tool === "pencil");
+      const first = simulated ? beginVelocity(event.clientX, event.clientY, event.timeStamp) : null;
+      drawing.current = {
+        page: hit.box.page,
+        width: hit.box.width,
+        height: hit.box.height,
+        velocity: first,
+        nib,
+      };
       const next: InkMark = {
         id: `draft-${Date.now()}`,
         page: hit.box.page,
         points: [hit.u, hit.v],
-        pressures: [event.pressure || 0.5],
+        pressures: [first ? first.pressure : event.pressure || DEFAULT_FIRST_PRESSURE],
         colour,
         // A ruled line is drawn with the pen's profile but must not taper
         // along its length, so it keeps the pen's range and a flat width.
@@ -339,7 +366,14 @@ export function InkLayer(props: InkLayerProps) {
       const rect = page.element.getBoundingClientRect();
       const u = (event.clientX - rect.left) / rect.width;
       const v = (event.clientY - rect.top) / rect.height;
-      const pressure = event.pressure || 0.5;
+      // A simulated stroke follows the hand's speed, and every pointer event
+      // advances it, including the ones too close together to keep: velocity is
+      // a property of the movement, not of the samples we store. A pen that
+      // reports its own pressure is never simulated.
+      if (box.velocity) {
+        box.velocity = velocityPressure(box.velocity, event.clientX, event.clientY, event.timeStamp, box.nib);
+      }
+      const pressure = box.velocity ? box.velocity.pressure : event.pressure || 0.5;
 
       if (tool === "eraser") {
         eraseAt(page.page, { x: u, y: v }, page.width);
