@@ -425,10 +425,25 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     [textRecord],
   );
 
-  // Whichever pen is armed becomes the one the bar is showing.
+  // Whichever pen is armed becomes the one the bar is showing, and the one
+  // before it is remembered: the pencil's double tap goes back to it.
+  const previousPen = React.useRef<AnnotationToolId>("pen");
   React.useEffect(() => {
-    if (ANNOTATION_TOOL_IDS.includes(tool as AnnotationToolId)) setLastPen(tool as AnnotationToolId);
+    if (!ANNOTATION_TOOL_IDS.includes(tool as AnnotationToolId)) return;
+    const armed = tool as AnnotationToolId;
+    setLastPen((current) => {
+      if (current !== armed) previousPen.current = current;
+      return armed;
+    });
   }, [tool]);
+
+  // Two quick taps of the pencil switch to the other pen, which is what the
+  // pencil's own double tap does in a markup app: the hand stays on the page.
+  const switchPen = React.useCallback(() => {
+    const armed = ANNOTATION_TOOL_IDS.includes(tool as AnnotationToolId) ? (tool as AnnotationToolId) : lastPen;
+    const other = previousPen.current !== armed ? previousPen.current : armed === "pen" ? "pencil" : "pen";
+    setTool(other);
+  }, [tool, lastPen]);
 
   const patchPen = React.useCallback(
     (patch: Partial<ToolSettings>) => {
@@ -974,6 +989,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             editingText={editingText}
             onPlaceText={placeText}
             onEditText={setEditingText}
+            onDoubleTap={switchPen}
             onMoveText={moveText}
             onTextMoved={commitText}
             onRemoveTexts={removeTexts}

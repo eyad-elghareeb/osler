@@ -38,6 +38,7 @@ import {
 import type { InkStroke } from "@/lib/osler/annotations";
 import { pointerMayPaint, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage, toolPlacesText } from "@/lib/osler/ink-input";
 import { textInRects, type TextSpan } from "@/lib/osler/pdf-text-selection";
+import { isDoubleTap, showsNibPreview, type PenTap } from "@/lib/osler/ink-input";
 import type { TextDirection } from "@/lib/osler/text-box";
 
 export type InkToolName = "pen" | "chisel" | "mono" | "pencil" | "eraser" | "lasso" | "ruler" | "pan";
@@ -130,6 +131,9 @@ export interface InkLayerProps {
   onPlaceText?: (page: number, u: number, v: number) => void;
   /** A tap on an existing box, to type into it. */
   onEditText?: (id: string) => void;
+  /** Two quick pencil taps in one place: the pencil's own way to change tool
+   *  without leaving the page. */
+  onDoubleTap?: () => void;
   /** A drag on an existing box, in fractions of the page since the last move.
    *  The box moves with the finger; the reader writes it when the drag ends. */
   onMoveText?: (id: string, du: number, dv: number) => void;
@@ -332,7 +336,7 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onDoubleTap, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   // Which pointers are pencils on the screen, and which one owns the stroke in
   // progress. Refs, because a stroke start re-renders the layer and the
@@ -344,6 +348,13 @@ export function InkLayer(props: InkLayerProps) {
   const panRef = React.useRef<{ id: number; x: number; y: number } | null>(null);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
+  /** Where the pencil is while it hovers, so its nib can be shown before it
+   *  lands. A pen reports its position with no button down; nothing else does. */
+  const [hover, setHover] = React.useState<{ page: number; u: number; v: number } | null>(null);
+  /** The last pencil tap, and the dot it left, so a second tap inside the
+   *  threshold is the pencil's double tap rather than two dots. */
+  const penTapRef = React.useRef<PenTap | null>(null);
+  const penTapMarkRef = React.useRef<string | null>(null);
   /** A box under the finger: where the press started, and whether it has moved
    *  far enough to be a drag rather than a tap. */
   const textDragRef = React.useRef<{ id: string; x: number; y: number; moved: boolean; pageW: number; pageH: number } | null>(null);
@@ -419,6 +430,11 @@ export function InkLayer(props: InkLayerProps) {
 
     const down = (event: PointerEvent) => {
       if (event.button !== 0 && event.pointerType === "mouse") return;
+      // A pencil that touches the page is drawing, not hovering: the nib
+      // preview belongs to the moment before the pen lands. Called
+      // unconditionally because this listener closes over the state it was
+      // created with, and React drops a set to the value it already holds.
+      setHover(null);
       // The pan tool moves the page instead of drawing on it. A finger is the
       // browser's own pan and pinch, so the layer stays out of the way; a
       // pencil and a mouse do not pan a page by themselves, so it drives them.
@@ -448,6 +464,19 @@ export function InkLayer(props: InkLayerProps) {
         return;
       }
       const pencilDown = pencilsDown.size > 0;
+      // Two quick taps of the pencil in the same place are its double tap, the
+      // gesture a student uses to change tools without leaving the page. The
+      // first tap already left a dot, so that dot goes with the switch: a
+      // double tap that painted two dots would be a mark they have to undo.
+      if (event.pointerType === "pen" && !pencilDown && isDoubleTap(penTapRef.current, { at: event.timeStamp, x: event.clientX, y: event.clientY })) {
+        const dot = penTapMarkRef.current;
+        penTapRef.current = null;
+        penTapMarkRef.current = null;
+        if (dot) onMarks(marks.filter((mark) => mark.id !== dot));
+        setHover(null);
+        onDoubleTap?.();
+        return;
+      }
       if (event.pointerType === "pen") pencilsDown.add(event.pointerId);
       // A finger moves the page, and a palm is a finger that arrives while the
       // pencil is already down. Neither is a stroke, and neither is ours to
@@ -546,6 +575,16 @@ export function InkLayer(props: InkLayerProps) {
     };
 
     const move = (event: PointerEvent) => {
+      // A pencil reports where it is before it touches. That is the only chance
+      // to show a student where the nib will land, so a hover sets the preview
+      // and stops there: nothing is drawn and the page keeps its gestures.
+      if (showsNibPreview({ pointerType: event.pointerType, down: event.buttons !== 0, tool })) {
+        const boxes = measurePages(container);
+        const hit = pageAt(boxes, container, event.clientX, event.clientY);
+        setHover(hit ? { page: hit.box.page, u: hit.u, v: hit.v } : null);
+        return;
+      }
+      setHover(null);
       const pan = panRef.current;
       if (pan && pan.id === event.pointerId) {
         container.scrollLeft -= event.clientX - pan.x;
@@ -630,7 +669,13 @@ export function InkLayer(props: InkLayerProps) {
 
     const up = (event: PointerEvent) => {
       if (panRef.current && panRef.current.id === event.pointerId) panRef.current = null;
-      if (event.pointerType === "pen") pencilsDown.delete(event.pointerId);
+      if (event.pointerType === "pen") {
+        pencilsDown.delete(event.pointerId);
+        // What the pencil just did, so a second tap can be recognised. The dot
+        // it left is remembered too, because the double tap has to take it back.
+        penTapRef.current = { at: event.timeStamp, x: event.clientX, y: event.clientY };
+        penTapMarkRef.current = null;
+      }
       if (!pointerOwnsStroke(event.pointerId, owns())) return;
       strokePointerRef.current = null;
       drawing.current = null;
@@ -738,6 +783,9 @@ export function InkLayer(props: InkLayerProps) {
       setDraft(null);
       if (!current || current.points.length < 2) return;
       onMarks([...marks, current]);
+      // A tap that left a dot: if the next pencil tap is quick enough to be a
+      // double tap, this is the dot the switch has to take back.
+      if (event.pointerType === "pen") penTapMarkRef.current = current.id;
     };
 
     container.addEventListener("pointerdown", down);
@@ -874,6 +922,26 @@ export function InkLayer(props: InkLayerProps) {
                   strokeWidth={1}
                   strokeDasharray="5 5"
                   opacity={0.9}
+                />
+              </g>
+            )}
+            {hover && hover.page === box.page && (
+              <g data-osler-nib-preview="" pointerEvents="none">
+                <circle
+                  cx={hover.u * box.width}
+                  cy={hover.v * box.height}
+                  r={Math.max(3, widthFraction(tool as InkToolName, weight) * box.width)}
+                  fill={colour}
+                  opacity={0.28}
+                />
+                <circle
+                  cx={hover.u * box.width}
+                  cy={hover.v * box.height}
+                  r={Math.max(3, widthFraction(tool as InkToolName, weight) * box.width)}
+                  fill="none"
+                  stroke={colour}
+                  strokeWidth={1}
+                  opacity={0.75}
                 />
               </g>
             )}

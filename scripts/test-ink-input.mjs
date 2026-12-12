@@ -92,6 +92,24 @@ eq(I.pointerOwnsStroke(8, 7), false, "a second pointer moving does not extend th
 eq(I.pointerOwnsStroke(8, 7), false, "a second pointer lifting does not end the stroke");
 eq(I.pointerOwnsStroke(3, null), true, "with no stroke in progress any pointer may start one");
 
+// ── the nib a hovering pencil shows ────────────────────────────────────────
+eq(I.showsNibPreview({ pointerType: "pen", down: false, tool: "pen" }), true, "a pencil hovering over the page shows its nib");
+eq(I.showsNibPreview({ pointerType: "pen", down: true, tool: "pen" }), false, "a pencil touching the page is drawing, not hovering");
+eq(I.showsNibPreview({ pointerType: "touch", down: false, tool: "pen" }), false, "a finger has no hover to show");
+eq(I.showsNibPreview({ pointerType: "mouse", down: false, tool: "pen" }), false, "nor has a mouse, which has its own cursor");
+eq(I.showsNibPreview({ pointerType: "pen", down: false, tool: "eraser" }), false, "the eraser is a gesture, so there is no nib to preview");
+eq(I.showsNibPreview({ pointerType: "pen", down: false, tool: "lasso" }), false, "nor the lasso");
+eq(I.showsNibPreview({ pointerType: "pen", down: false, tool: "pencil" }), true, "the pencil tool previews like the pen");
+
+// ── two taps that are one gesture ──────────────────────────────────────────
+const tap = (at, x, y) => ({ at, x, y });
+eq(I.isDoubleTap(null, tap(1000, 100, 100)), false, "a first tap is only a tap");
+eq(I.isDoubleTap(tap(1000, 100, 100), tap(1200, 102, 101)), true, "a second tap 200ms later in the same place is a double tap");
+eq(I.isDoubleTap(tap(1000, 100, 100), tap(1000 + I.DOUBLE_TAP_MS, 100, 100)), true, "the threshold itself still counts");
+eq(I.isDoubleTap(tap(1000, 100, 100), tap(1000 + I.DOUBLE_TAP_MS + 1, 100, 100)), false, "one millisecond past it does not");
+eq(I.isDoubleTap(tap(1000, 100, 100), tap(1100, 100 + I.DOUBLE_TAP_PX + 1, 100)), false, "two taps far apart are two dots, not a switch");
+eq(I.isDoubleTap(tap(1000, 100, 100), tap(900, 100, 100)), false, "a tap that arrives before the last one is not a double tap");
+
 if (failures.length) {
   console.error(`test-ink-input: ${failures.length} failure(s)`);
   for (const failure of failures) console.error(`  - ${failure}`);
