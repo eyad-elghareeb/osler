@@ -331,6 +331,39 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
   return `${d}Z`;
 }
 
+/** One finished mark.
+ *
+ *  Its outline is a pure function of the mark and the page box, and a mark does
+ *  not change while another stroke is being drawn, so it is computed once and
+ *  left alone. Recomputing every mark's `d` on every frame of a new stroke is
+ *  what made the old layer's cost grow with the number of marks on the page as
+ *  well as with the length of the stroke.
+ */
+const MarkPath = React.memo(function MarkPath({
+  mark,
+  box,
+  nibAngle,
+  selected,
+}: {
+  mark: InkMark;
+  box: PageBox;
+  nibAngle: number;
+  selected: boolean;
+}) {
+  const d = React.useMemo(() => pathFor(mark, box, nibAngle), [mark, box, nibAngle]);
+  return (
+    <path
+      d={d}
+      fill={mark.colour}
+      stroke={mark.colour}
+      strokeWidth={0.75}
+      strokeLinejoin="round"
+      opacity={mark.opacity}
+      className={selected ? "osler-ink-selected" : undefined}
+    />
+  );
+});
+
 export function InkLayer(props: InkLayerProps) {
   const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
@@ -362,6 +395,63 @@ export function InkLayer(props: InkLayerProps) {
   } | null>(null);
   const draftRef = React.useRef<InkMark | null>(null);
   const lassoRef = React.useRef<{ page: number; points: number[] } | null>(null);
+  /** The wet stroke: the SVG path element per page, the `d` built up as the
+   *  pencil moves, and where it last was. Written to directly on the DOM rather
+   *  than through state, because a React render per pointer sample is the thing
+   *  that made the pen feel heavy. */
+  const wetRefs = React.useRef(new Map<number, SVGPathElement>());
+  const wet = React.useRef<{ page: number; d: string; x: number; y: number; width: number } | null>(null);
+  const wetFrame = React.useRef<number | null>(null);
+
+  /** Paint the newest samples of the stroke, once per frame.
+   *
+   *  The path string is appended to, not rebuilt: one `L` per new sample, with
+   *  the width the pen reported for that sample. The finished mark is drawn
+   *  from the full outline when the stroke ends, so the wet line only has to
+   *  follow the nib closely.
+   */
+  const paintWet = React.useCallback(() => {
+    wetFrame.current = null;
+    const state = wet.current;
+    const current = draftRef.current;
+    if (!state || !current) return;
+    const path = wetRefs.current.get(state.page);
+    if (!path) return;
+    const box = pages.find((candidate) => candidate.page === state.page);
+    if (!box) return;
+    const count = Math.floor(current.points.length / 2);
+    const base = Math.max(1, current.width * box.width);
+    for (let i = Math.max(1, (current.points.length - 2) / 2 | 0); i < count; i += 1) {
+      const x = current.points[i * 2] * box.width;
+      const y = current.points[i * 2 + 1] * box.height;
+      if (Math.abs(x - state.x) < 0.01 && Math.abs(y - state.y) < 0.01) continue;
+      state.d += `L ${x.toFixed(2)} ${y.toFixed(2)} `;
+      state.x = x;
+      state.y = y;
+      const pressure = current.pressures && current.pressures.length > i ? current.pressures[i] : 0.5;
+      state.width = Math.max(0.6, base * (0.35 + pressure * 0.95));
+    }
+    path.setAttribute("d", state.d);
+    path.setAttribute("stroke-width", state.width.toFixed(2));
+  }, [pages]);
+
+  const scheduleWet = React.useCallback(() => {
+    if (wetFrame.current !== null) return;
+    wetFrame.current = requestAnimationFrame(paintWet);
+  }, [paintWet]);
+
+  const clearWet = React.useCallback(() => {
+    if (wetFrame.current !== null) {
+      cancelAnimationFrame(wetFrame.current);
+      wetFrame.current = null;
+    }
+    const state = wet.current;
+    if (state) {
+      const path = wetRefs.current.get(state.page);
+      if (path) path.setAttribute("d", "");
+    }
+    wet.current = null;
+  }, []);
 
   // Page boxes move on every zoom, reflow and render, and nothing in the DOM
   // tells us when: pdf.js writes inline styles. Measuring on the revision the
@@ -541,7 +631,19 @@ export function InkLayer(props: InkLayerProps) {
         nib: tool === "chisel" ? nibAngle : undefined,
       };
       draftRef.current = next;
+      // One render to give the wet path its colour and opacity; from here the
+      // stroke is written straight to that element.
       setDraft(next);
+      for (const [page, path] of wetRefs.current) {
+        if (page !== hit.box.page) path.setAttribute("d", "");
+      }
+      wet.current = {
+        page: hit.box.page,
+        d: `M ${(hit.u * hit.box.width).toFixed(2)} ${(hit.v * hit.box.height).toFixed(2)} `,
+        x: hit.u * hit.box.width,
+        y: hit.v * hit.box.height,
+        width: Math.max(1, next.width * hit.box.width),
+      };
       setSelected([]);
     };
 
@@ -625,10 +727,11 @@ export function InkLayer(props: InkLayerProps) {
         azimuths: tilt ? [...(current.azimuths ?? []), azimuthOf(event)] : [],
       };
       draftRef.current = next;
-      setDraft(next);
+      scheduleWet();
     };
 
     const up = (event: PointerEvent) => {
+      clearWet();
       if (panRef.current && panRef.current.id === event.pointerId) panRef.current = null;
       if (event.pointerType === "pen") pencilsDown.delete(event.pointerId);
       if (!pointerOwnsStroke(event.pointerId, owns())) return;
@@ -830,27 +933,28 @@ export function InkLayer(props: InkLayerProps) {
               }),
             )}
             {onPage.map((mark) => (
-              <path
+              <MarkPath
                 key={mark.id}
-                d={pathFor(mark, box, nibAngle)}
-                fill={mark.colour}
-                stroke={mark.colour}
-                strokeWidth={0.75}
-                strokeLinejoin="round"
-                opacity={mark.opacity}
-                className={selected.includes(mark.id) ? "osler-ink-selected" : undefined}
+                mark={mark}
+                box={box}
+                nibAngle={nibAngle}
+                selected={selected.includes(mark.id)}
               />
             ))}
-            {draft && draft.page === box.page && (
-              <path
-                d={pathFor(draft, box, nibAngle)}
-                fill={draft.colour}
-                stroke={draft.colour}
-                strokeWidth={0.75}
-                strokeLinejoin="round"
-                opacity={draft.opacity}
-              />
-            )}
+            {/* The wet stroke is one path this component writes to directly,
+                one segment per frame, so no React render happens while the
+                pencil is moving. */}
+            <path
+              ref={(node) => {
+                if (node) wetRefs.current.set(box.page, node);
+                else wetRefs.current.delete(box.page);
+              }}
+              fill="none"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity={draft?.opacity ?? 1}
+              stroke={draft?.colour ?? "transparent"}
+            />
             {/* The guide sits above the stroke: it is the straight edge being
                 drawn along, not part of the mark. Grey with a light halo so it
                 reads on white paper and over a highlight alike. */}
