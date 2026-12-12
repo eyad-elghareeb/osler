@@ -19,7 +19,7 @@
 
 import * as React from "react";
 import { ChevronDown, ChevronUp, Plus, Redo2, Undo2, MoreHorizontal } from "lucide-react";
-import { RISEN_LENGTH, ToolArt, type ToolName } from "./tool-icons";
+import { RISEN_LENGTH, ToolArt, toolSlotWidth, type ToolName } from "./tool-icons";
 
 export type BarTool = "none" | ToolName;
 export type BarEdge = "bottom" | "top" | "left" | "right";
@@ -147,6 +147,11 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
   } as React.CSSProperties;
 
   const armed = tool !== "none";
+
+  // The eight tools sit as one cluster: each slot is only as wide as its own
+  // drawing plus this much air on each side, so the row reads as a row of tools
+  // rather than eight evenly spaced boxes.
+  const TOOL_SLOT_PAD = 3;
 
   // The popover sits above the tool it belongs to, not above the bar: that is
   // what makes it feel attached to the pencil in the hand.
@@ -339,8 +344,9 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                   aria-pressed={isArmed}
                   aria-label={t.live ? labels.tools[t.id] : `${labels.tools[t.id]} — ${labels.notYet}`}
                   title={t.live ? labels.tools[t.id] : `${labels.tools[t.id]} — ${labels.notYet}`}
+                  style={{ width: Math.round(toolSlotWidth(t.id)) + TOOL_SLOT_PAD * 2, height: 34 }}
                   className={
-                    "relative grid size-[34px] shrink-0 place-items-center rounded-[14px] " +
+                    "relative grid shrink-0 place-items-center rounded-[14px] " +
                     (isArmed
                       ? "bg-[rgba(79,140,255,.18)] text-[#cfe0ff] ring-1 ring-inset ring-[rgba(79,140,255,.45)] [&_.osler-tool-slot]:opacity-25"
                       : t.live
