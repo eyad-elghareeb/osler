@@ -145,8 +145,8 @@ const ART: Record<ToolName, Art> = {
         <defs>{penDefs("pen", 5.3)}</defs>
         <path d={nib([[0, 0.15], [0.148, 0.30]])} fill="currentColor" />
         <path d={nib([[0, 0.15], [0.148, 0.30]])} fill="url(#pen-sheen)" />
-        <path d={taper([[0.148, 0.30], [0.20, 0.148], [0.26, 0.148], [0.34, 0.42], [0.42, 0.55], [0.52, 0.68], [0.60, 0.85], [0.63, 0.88]])} fill="url(#pen-body)" />
-        <path d={taper([[0.148, 0.30], [0.20, 0.148], [0.26, 0.148], [0.34, 0.42], [0.42, 0.55], [0.52, 0.68], [0.60, 0.85], [0.63, 0.88]])} fill="url(#pen-sheen)" />
+        <path d={taper([[0.148, 0.30], [0.26, 0.40], [0.34, 0.50], [0.42, 0.60], [0.52, 0.72], [0.60, 0.85], [0.63, 0.88]])} fill="url(#pen-body)" />
+        <path d={taper([[0.148, 0.30], [0.26, 0.40], [0.34, 0.50], [0.42, 0.60], [0.52, 0.72], [0.60, 0.85], [0.63, 0.88]])} fill="url(#pen-sheen)" />
         <path d={bandPath(0.63, 0.73, 0.88, 0.90)} fill="currentColor" />
         <path d={bandPath(0.63, 0.73, 0.88, 0.90)} fill="url(#pen-band)" />
         <path d={taper([[0.72, 0.81], [1.0, 0.81]])} fill="url(#pen-body)" />
@@ -162,8 +162,8 @@ const ART: Record<ToolName, Art> = {
         <defs>{penDefs("chisel", 5.3)}</defs>
         <path d={blade(0.0, 0.16, 0.16, 0.32, 0.30)} fill="currentColor" />
         <path d={blade(0.0, 0.16, 0.16, 0.32, 0.30)} fill="url(#chisel-sheen)" />
-        <path d={taper([[0.16, 0.32], [0.20, 0.12], [0.35, 0.10], [0.42, 0.30], [0.52, 0.42], [0.64, 0.55], [0.75, 0.66]])} fill="url(#chisel-body)" />
-        <path d={taper([[0.16, 0.32], [0.20, 0.12], [0.35, 0.10], [0.42, 0.30], [0.52, 0.42], [0.64, 0.55], [0.75, 0.66]])} fill="url(#chisel-sheen)" />
+        <path d={taper([[0.16, 0.32], [0.24, 0.34], [0.35, 0.36], [0.46, 0.40], [0.58, 0.48], [0.68, 0.56], [0.75, 0.66]])} fill="url(#chisel-body)" />
+        <path d={taper([[0.16, 0.32], [0.24, 0.34], [0.35, 0.36], [0.46, 0.40], [0.58, 0.48], [0.68, 0.56], [0.75, 0.66]])} fill="url(#chisel-sheen)" />
         <path d={bandPath(0.75, 0.95, 0.66, 0.70)} fill="currentColor" />
         <path d={bandPath(0.75, 0.95, 0.66, 0.70)} fill="url(#chisel-band)" />
         <path d={taper([[0.95, 0.88], [1.0, 0.88]])} fill="url(#chisel-body)" />
@@ -179,8 +179,8 @@ const ART: Record<ToolName, Art> = {
         <defs>{penDefs("mono", 5.3)}</defs>
         <path d={nib([[0, 0.17], [0.22, 0.33]])} fill="currentColor" />
         <path d={nib([[0, 0.17], [0.22, 0.33]])} fill="url(#mono-sheen)" />
-        <path d={taper([[0.22, 0.33], [0.26, 0.10], [0.38, 0.10], [0.46, 0.24], [0.58, 0.32], [0.70, 0.42], [0.81, 0.52]])} fill="url(#mono-body)" />
-        <path d={taper([[0.22, 0.33], [0.26, 0.10], [0.38, 0.10], [0.46, 0.24], [0.58, 0.32], [0.70, 0.42], [0.81, 0.52]])} fill="url(#mono-sheen)" />
+        <path d={taper([[0.22, 0.33], [0.34, 0.34], [0.46, 0.36], [0.58, 0.40], [0.70, 0.45], [0.81, 0.52]])} fill="url(#mono-body)" />
+        <path d={taper([[0.22, 0.33], [0.34, 0.34], [0.46, 0.36], [0.58, 0.40], [0.70, 0.45], [0.81, 0.52]])} fill="url(#mono-sheen)" />
         <path d={bandPath(0.81, 1.0, 0.52, 0.56)} fill="currentColor" />
         <path d={bandPath(0.81, 1.0, 0.52, 0.56)} fill="url(#mono-band)" />
       </>
@@ -195,8 +195,8 @@ const ART: Record<ToolName, Art> = {
         <defs>{penDefs("marker", 5.3)}</defs>
         <path d={blade(0.0, 0.25, 0.22, 0.50, 0.50)} fill="currentColor" />
         <path d={blade(0.0, 0.25, 0.22, 0.50, 0.50)} fill="url(#marker-sheen)" />
-        <path d={taper([[0.25, 0.50], [0.30, 0.19], [0.44, 0.19], [0.52, 0.44], [0.60, 0.60], [0.68, 0.69], [0.75, 0.72]])} fill="url(#marker-body)" />
-        <path d={taper([[0.25, 0.50], [0.30, 0.19], [0.44, 0.19], [0.52, 0.44], [0.60, 0.60], [0.68, 0.69], [0.75, 0.72]])} fill="url(#marker-sheen)" />
+        <path d={taper([[0.25, 0.50], [0.36, 0.50], [0.48, 0.52], [0.58, 0.56], [0.68, 0.64], [0.75, 0.72]])} fill="url(#marker-body)" />
+        <path d={taper([[0.25, 0.50], [0.36, 0.50], [0.48, 0.52], [0.58, 0.56], [0.68, 0.64], [0.75, 0.72]])} fill="url(#marker-sheen)" />
         <path d={bandPath(0.75, 1.0, 0.72, 0.76)} fill="currentColor" />
         <path d={bandPath(0.75, 1.0, 0.72, 0.76)} fill="url(#marker-band)" />
       </>
