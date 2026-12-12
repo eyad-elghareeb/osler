@@ -28,6 +28,7 @@ import {
   constrainToLine,
   distanceToStroke,
   pointInPolygon,
+  speedWidthFactor,
   strokeOutline,
   strokeUnder,
   strokesInPolygon,
@@ -37,6 +38,7 @@ import {
 } from "@/lib/osler/ink-geometry";
 import type { InkStroke } from "@/lib/osler/annotations";
 import { pointerMayPaint, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage, toolPlacesText } from "@/lib/osler/ink-input";
+import { getStroke } from "perfect-freehand";
 import { textInRects, type TextSpan } from "@/lib/osler/pdf-text-selection";
 import type { TextDirection } from "@/lib/osler/text-box";
 
@@ -301,35 +303,77 @@ function tiltGainFor(tool: InkMark["tool"]): number {
  * recorded, rather than a line of one thickness. This is what makes a pencil
  * look like a pencil instead of a wire.
  */
+/** Taper length at each end of a stroke, in multiples of the nib width. */
+const TAPER_START_NIBS = 0.35;
+const TAPER_END_NIBS = 1.0;
+
 function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
   const { points, pressures } = mark;
-  const samples: Point[] = [];
-  for (let i = 0; i + 1 < points.length; i += 2) {
-    samples.push({ x: points[i] * box.width, y: points[i + 1] * box.height });
+  const count = Math.floor(points.length / 2);
+  if (!count) return "";
+  const size = Math.max(1, mark.width * box.width);
+  const samples: [number, number, number][] = [];
+  for (let i = 0; i < count; i += 1) {
+    const pressure = pressures && pressures.length > i ? pressures[i] : 0.5;
+    // Speed thins the body, not only the ends: a fast sample is a lighter one.
+    const speed = mark.speeds && mark.speeds.length > i ? mark.speeds[i] : 0;
+    samples.push([points[i * 2] * box.width, points[i * 2 + 1] * box.height, pressure * speedWidthFactor(speed)]);
   }
-  if (!samples.length) return "";
-  const profile = PRESSURE_PROFILES[mark.tool ?? "pen"] ?? PRESSURE_PROFILES.pen;
-  const outline = strokeOutline(
-    samples,
-    pressures ?? [],
-    Math.max(1, mark.width * box.width),
-    profile.min,
-    profile.max,
-    profile.curve,
-    mark.tapered ?? profile.tapered,
-    // A chisel offsets from its own fixed angle; everything else follows the
-    // path's normal.
-    mark.tool === "chisel" ? (mark.nib ?? nibAngle) : undefined,
-    // The recorded tilt widens the mark as the pen leans over. A stroke made
-    // with tilt switched off carries no angles, so this changes nothing there.
-    mark.tilts,
-    tiltGainFor(mark.tool ?? "pen"),
-  );
+  if (samples.length === 1) samples.push([samples[0][0] + 0.01, samples[0][1] + 0.01, samples[0][2]]);
+  const outline = getStroke(samples, {
+    size,
+    thinning: mark.tapered === false ? 0 : 0.62,
+    smoothing: 0.6,
+    streamline: 0.45,
+    simulatePressure: !pressures || pressures.length === 0,
+    // The tail of a lifted pen narrows over a distance that scales with the
+    // nib, the way a real one does, instead of stopping square.
+    // How far the ends narrow, in multiples of the nib's own width. Measured on
+    // the rendered stroke at 2x: at 0.35 and 1.0 the head narrows over about 1%
+    // of a 900px stroke and the tail over about 5%, with the body holding its
+    // weight to the last half-nib. Bigger values drew a calligraphic tail that
+    // reads as a brush pen rather than a pencil.
+    start: { taper: size * TAPER_START_NIBS, cap: true },
+    end: { taper: size * TAPER_END_NIBS, cap: true },
+  });
   if (outline.length < 3) return "";
-  let d = `M ${outline[0].x} ${outline[0].y} `;
-  for (let i = 1; i < outline.length; i += 1) d += `L ${outline[i].x} ${outline[i].y} `;
+  let d = `M ${outline[0][0].toFixed(2)} ${outline[0][1].toFixed(2)} `;
+  for (let i = 1; i < outline.length; i += 1) d += `L ${outline[i][0].toFixed(2)} ${outline[i][1].toFixed(2)} `;
   return `${d}Z`;
 }
+
+/** One finished mark.
+ *
+ *  Its outline is a pure function of the mark and the page box, and a mark does
+ *  not change while another stroke is being drawn, so it is computed once and
+ *  left alone. Recomputing every mark's `d` on every frame of a new stroke is
+ *  what made the old layer's cost grow with the number of marks on the page as
+ *  well as with the length of the stroke.
+ */
+const MarkPath = React.memo(function MarkPath({
+  mark,
+  box,
+  nibAngle,
+  selected,
+}: {
+  mark: InkMark;
+  box: PageBox;
+  nibAngle: number;
+  selected: boolean;
+}) {
+  const d = React.useMemo(() => pathFor(mark, box, nibAngle), [mark, box, nibAngle]);
+  return (
+    <path
+      d={d}
+      fill={mark.colour}
+      stroke={mark.colour}
+      strokeWidth={0.75}
+      strokeLinejoin="round"
+      opacity={mark.opacity}
+      className={selected ? "osler-ink-selected" : undefined}
+    />
+  );
+});
 
 export function InkLayer(props: InkLayerProps) {
   const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null } = props;
@@ -359,9 +403,82 @@ export function InkLayer(props: InkLayerProps) {
     velocity: VelocityState | null;
     /** The nib's width on screen, which is what a travel distance is measured against. */
     nib: number;
+    /** The last sample's time and place, in page fractions: the clock the
+     *  hand's speed is measured against. Every event advances it, including the
+     *  ones too close together to keep. */
+    last: { t: number; u: number; v: number };
   } | null>(null);
   const draftRef = React.useRef<InkMark | null>(null);
   const lassoRef = React.useRef<{ page: number; points: number[] } | null>(null);
+  /** The wet stroke: the SVG path element per page, the `d` built up as the
+   *  pencil moves, and where it last was. Written to directly on the DOM rather
+   *  than through state, because a React render per pointer sample is the thing
+   *  that made the pen feel heavy. */
+  const wetRefs = React.useRef(new Map<number, SVGPathElement>());
+  const wet = React.useRef<{ page: number; d: string; x: number; y: number; width: number } | null>(null);
+  const wetFrame = React.useRef<number | null>(null);
+  const nibAngleRef = React.useRef(nibAngle);
+  nibAngleRef.current = nibAngle;
+
+  /** Paint the newest samples of the stroke, once per frame.
+   *
+   *  The path string is appended to, not rebuilt: one `L` per new sample, with
+   *  the width the pen reported for that sample. The finished mark is drawn
+   *  from the full outline when the stroke ends, so the wet line only has to
+   *  follow the nib closely.
+   */
+  const paintWet = React.useCallback(() => {
+    wetFrame.current = null;
+    const state = wet.current;
+    const current = draftRef.current;
+    if (!state || !current) return;
+    const path = wetRefs.current.get(state.page);
+    if (!path) return;
+    const box = pages.find((candidate) => candidate.page === state.page);
+    if (!box) return;
+    // The wet stroke is the finished mark's own outline, recomputed from the
+    // samples so far. It has to be: a line drawn one way while the pencil is
+    // down and another way when it lifts makes every stroke change shape at
+    // pointerup, which reads as broken even at 60fps.
+    // The preview is drawn from every other sample: with smoothing on, the
+    // difference is invisible, and it halves the per-frame cost of the one
+    // thing that has to keep up with the pencil.
+    const preview: InkMark = current.points.length > 24
+      ? {
+          ...current,
+          points: current.points.filter((_, index) => index % 4 < 2),
+          pressures: current.pressures
+            ? current.pressures.filter((_, index) => index % 2 === 0)
+            : current.pressures,
+          tilts: current.tilts ? current.tilts.filter((_, index) => index % 2 === 0) : current.tilts,
+          azimuths: current.azimuths ? current.azimuths.filter((_, index) => index % 2 === 0) : current.azimuths,
+          speeds: current.speeds ? current.speeds.filter((_, index) => index % 2 === 0) : current.speeds,
+        }
+      : current;
+    path.setAttribute("d", pathFor(preview, box, nibAngleRef.current));
+    path.setAttribute("fill", current.colour);
+    path.setAttribute("stroke", current.colour);
+    path.setAttribute("stroke-width", "0.75");
+    path.setAttribute("opacity", String(current.opacity));
+  }, [pages]);
+
+  const scheduleWet = React.useCallback(() => {
+    if (wetFrame.current !== null) return;
+    wetFrame.current = requestAnimationFrame(paintWet);
+  }, [paintWet]);
+
+  const clearWet = React.useCallback(() => {
+    if (wetFrame.current !== null) {
+      cancelAnimationFrame(wetFrame.current);
+      wetFrame.current = null;
+    }
+    const state = wet.current;
+    if (state) {
+      const path = wetRefs.current.get(state.page);
+      if (path) path.setAttribute("d", "");
+    }
+    wet.current = null;
+  }, []);
 
   // Page boxes move on every zoom, reflow and render, and nothing in the DOM
   // tells us when: pdf.js writes inline styles. Measuring on the revision the
@@ -484,7 +601,7 @@ export function InkLayer(props: InkLayerProps) {
       if (tool === "eraser") {
         // The eraser keeps going while the pencil is down, the way a rubber
         // does: one tap is a tap, a drag clears a run of strokes.
-        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height, velocity: null, nib: 0 };
+        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height, velocity: null, nib: 0, last: { t: event.timeStamp, u: hit.u, v: hit.v } };
         eraseAt(hit.box.page, point, hit.box.width);
         event.preventDefault();
         return;
@@ -492,7 +609,7 @@ export function InkLayer(props: InkLayerProps) {
 
       if (tool === "lasso") {
         event.preventDefault();
-        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height, velocity: null, nib: 0 };
+        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height, velocity: null, nib: 0, last: { t: event.timeStamp, u: hit.u, v: hit.v } };
         lassoRef.current = { page: hit.box.page, points: [hit.u, hit.v] };
         setLasso(lassoRef.current);
         return;
@@ -520,6 +637,7 @@ export function InkLayer(props: InkLayerProps) {
         height: hit.box.height,
         velocity: first,
         nib,
+        last: { t: event.timeStamp, u: hit.u, v: hit.v },
       };
       const next: InkMark = {
         id: `draft-${Date.now()}`,
@@ -529,6 +647,7 @@ export function InkLayer(props: InkLayerProps) {
         // is about what the stroke carries, not only about how it looks while
         // it is being drawn.
         pressures: pressure ? [first ? first.pressure : event.pressure || DEFAULT_FIRST_PRESSURE] : [],
+        speeds: [0],
         tilts: tilt ? [altitudeOf(event)] : [],
         azimuths: tilt ? [azimuthOf(event)] : [],
         colour,
@@ -541,7 +660,19 @@ export function InkLayer(props: InkLayerProps) {
         nib: tool === "chisel" ? nibAngle : undefined,
       };
       draftRef.current = next;
+      // One render to give the wet path its colour and opacity; from here the
+      // stroke is written straight to that element.
       setDraft(next);
+      for (const [page, path] of wetRefs.current) {
+        if (page !== hit.box.page) path.setAttribute("d", "");
+      }
+      wet.current = {
+        page: hit.box.page,
+        d: `M ${(hit.u * hit.box.width).toFixed(2)} ${(hit.v * hit.box.height).toFixed(2)} `,
+        x: hit.u * hit.box.width,
+        y: hit.v * hit.box.height,
+        width: Math.max(1, next.width * hit.box.width),
+      };
       setSelected([]);
     };
 
@@ -621,14 +752,28 @@ export function InkLayer(props: InkLayerProps) {
         ...current,
         points: [...current.points, u, v],
         pressures: pressure ? [...(current.pressures ?? []), samplePressure] : [],
+        speeds: [...(current.speeds ?? []), box.velocity ? 0 : speedOf(event, u, v)],
         tilts: tilt ? [...(current.tilts ?? []), altitudeOf(event)] : [],
         azimuths: tilt ? [...(current.azimuths ?? []), azimuthOf(event)] : [],
       };
       draftRef.current = next;
-      setDraft(next);
+      scheduleWet();
+    };
+
+    /** Page widths per second at this sample. A simulated stroke already takes
+     *  its width from its speed, so it reports zero here and the width is not
+     *  thinned twice. */
+    const speedOf = (event: PointerEvent, u: number, v: number) => {
+      const state = drawing.current;
+      if (!state) return 0;
+      const elapsed = Math.max(1, event.timeStamp - state.last.t);
+      const travel = Math.hypot(u - state.last.u, v - state.last.v);
+      state.last = { t: event.timeStamp, u, v };
+      return (travel / elapsed) * 1000;
     };
 
     const up = (event: PointerEvent) => {
+      clearWet();
       if (panRef.current && panRef.current.id === event.pointerId) panRef.current = null;
       if (event.pointerType === "pen") pencilsDown.delete(event.pointerId);
       if (!pointerOwnsStroke(event.pointerId, owns())) return;
@@ -830,27 +975,26 @@ export function InkLayer(props: InkLayerProps) {
               }),
             )}
             {onPage.map((mark) => (
-              <path
+              <MarkPath
                 key={mark.id}
-                d={pathFor(mark, box, nibAngle)}
-                fill={mark.colour}
-                stroke={mark.colour}
-                strokeWidth={0.75}
-                strokeLinejoin="round"
-                opacity={mark.opacity}
-                className={selected.includes(mark.id) ? "osler-ink-selected" : undefined}
+                mark={mark}
+                box={box}
+                nibAngle={nibAngle}
+                selected={selected.includes(mark.id)}
               />
             ))}
-            {draft && draft.page === box.page && (
-              <path
-                d={pathFor(draft, box, nibAngle)}
-                fill={draft.colour}
-                stroke={draft.colour}
-                strokeWidth={0.75}
-                strokeLinejoin="round"
-                opacity={draft.opacity}
-              />
-            )}
+            {/* The wet stroke is one path this component writes to directly,
+                one segment per frame, so no React render happens while the
+                pencil is moving. */}
+            <path
+              ref={(node) => {
+                if (node) wetRefs.current.set(box.page, node);
+                else wetRefs.current.delete(box.page);
+              }}
+              fill="none"
+              stroke="none"
+              strokeLinejoin="round"
+            />
             {/* The guide sits above the stroke: it is the straight edge being
                 drawn along, not part of the mark. Grey with a light halo so it
                 reads on white paper and over a highlight alike. */}

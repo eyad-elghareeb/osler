@@ -227,6 +227,21 @@ export function pressureForTravel(travel: number, nib: number): number {
   return Math.max(0, 1 - Math.min(1, Math.abs(travel) / reference));
 }
 
+/** How fast the hand moves thins the line, in page widths per second. A pencil
+ *  laid down fast leaves less graphite: the line holds its full weight up to a
+ *  normal writing speed, then falls to a floor as the hand flicks. The fall is
+ *  squared, so doubling a normal handwriting speed costs only a tenth of the
+ *  width and only a real flick reads as thin. */
+export const SPEED_THINNING = { full: 0.35, flick: 1.15, floor: 0.45 };
+
+/** The width multiplier for a hand moving at `speed`, page widths per second. */
+export function speedWidthFactor(speed: number): number {
+  const { full, flick, floor } = SPEED_THINNING;
+  if (!(speed > full)) return 1;
+  const t = Math.min(1, (speed - full) / (flick - full));
+  return 1 - (1 - floor) * t * t;
+}
+
 export interface VelocityState {
   /** The pressure the last sample was given, 0–1. */
   pressure: number;
