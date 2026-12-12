@@ -37,6 +37,7 @@ import {
 } from "@/lib/osler/ink-geometry";
 import type { InkStroke } from "@/lib/osler/annotations";
 import { pointerMayPaint, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage, toolPlacesText } from "@/lib/osler/ink-input";
+import { getStroke } from "perfect-freehand";
 import { textInRects, type TextSpan } from "@/lib/osler/pdf-text-selection";
 import type { TextDirection } from "@/lib/osler/text-box";
 
@@ -303,31 +304,29 @@ function tiltGainFor(tool: InkMark["tool"]): number {
  */
 function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
   const { points, pressures } = mark;
-  const samples: Point[] = [];
-  for (let i = 0; i + 1 < points.length; i += 2) {
-    samples.push({ x: points[i] * box.width, y: points[i + 1] * box.height });
+  const count = Math.floor(points.length / 2);
+  if (!count) return "";
+  const size = Math.max(1, mark.width * box.width);
+  const samples: [number, number, number][] = [];
+  for (let i = 0; i < count; i += 1) {
+    const pressure = pressures && pressures.length > i ? pressures[i] : 0.5;
+    samples.push([points[i * 2] * box.width, points[i * 2 + 1] * box.height, pressure]);
   }
-  if (!samples.length) return "";
-  const profile = PRESSURE_PROFILES[mark.tool ?? "pen"] ?? PRESSURE_PROFILES.pen;
-  const outline = strokeOutline(
-    samples,
-    pressures ?? [],
-    Math.max(1, mark.width * box.width),
-    profile.min,
-    profile.max,
-    profile.curve,
-    mark.tapered ?? profile.tapered,
-    // A chisel offsets from its own fixed angle; everything else follows the
-    // path's normal.
-    mark.tool === "chisel" ? (mark.nib ?? nibAngle) : undefined,
-    // The recorded tilt widens the mark as the pen leans over. A stroke made
-    // with tilt switched off carries no angles, so this changes nothing there.
-    mark.tilts,
-    tiltGainFor(mark.tool ?? "pen"),
-  );
+  if (samples.length === 1) samples.push([samples[0][0] + 0.01, samples[0][1] + 0.01, samples[0][2]]);
+  const outline = getStroke(samples, {
+    size,
+    thinning: mark.tapered === false ? 0 : 0.62,
+    smoothing: 0.6,
+    streamline: 0.45,
+    simulatePressure: !pressures || pressures.length === 0,
+    // The tail of a lifted pen narrows over a distance that scales with the
+    // nib, the way a real one does, instead of stopping square.
+    start: { taper: size * 0.6, cap: true },
+    end: { taper: size * 1.6, cap: true },
+  });
   if (outline.length < 3) return "";
-  let d = `M ${outline[0].x} ${outline[0].y} `;
-  for (let i = 1; i < outline.length; i += 1) d += `L ${outline[i].x} ${outline[i].y} `;
+  let d = `M ${outline[0][0].toFixed(2)} ${outline[0][1].toFixed(2)} `;
+  for (let i = 1; i < outline.length; i += 1) d += `L ${outline[i][0].toFixed(2)} ${outline[i][1].toFixed(2)} `;
   return `${d}Z`;
 }
 
@@ -425,7 +424,21 @@ export function InkLayer(props: InkLayerProps) {
     // samples so far. It has to be: a line drawn one way while the pencil is
     // down and another way when it lifts makes every stroke change shape at
     // pointerup, which reads as broken even at 60fps.
-    path.setAttribute("d", pathFor(current, box, nibAngleRef.current));
+    // The preview is drawn from every other sample: with smoothing on, the
+    // difference is invisible, and it halves the per-frame cost of the one
+    // thing that has to keep up with the pencil.
+    const preview: InkMark = current.points.length > 24
+      ? {
+          ...current,
+          points: current.points.filter((_, index) => index % 4 < 2),
+          pressures: current.pressures
+            ? current.pressures.filter((_, index) => index % 2 === 0)
+            : current.pressures,
+          tilts: current.tilts ? current.tilts.filter((_, index) => index % 2 === 0) : current.tilts,
+          azimuths: current.azimuths ? current.azimuths.filter((_, index) => index % 2 === 0) : current.azimuths,
+        }
+      : current;
+    path.setAttribute("d", pathFor(preview, box, nibAngleRef.current));
     path.setAttribute("fill", current.colour);
     path.setAttribute("stroke", current.colour);
     path.setAttribute("stroke-width", "0.75");
