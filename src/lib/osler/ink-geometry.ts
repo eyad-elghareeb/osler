@@ -181,6 +181,84 @@ export function widthForPressure(
   return base * (min + (max - min) * Math.pow(p, curve));
 }
 
+/**
+ * Width for a hand with no pressure sensor: a finger, a trackpad, a mouse.
+ *
+ * The idea and the shape of the numbers come from perfect-freehand (Steve
+ * Ruiz, tldraw), whose `simulatePressure` is the reference implementation of
+ * velocity-driven width: the distance the hand covers in one frame, measured
+ * in nib widths, is turned into a pressure between "broad" and "fine", and each
+ * sample eases toward that target so the width cannot jitter between samples.
+ *
+ * One part is deliberately different. perfect-freehand eases by an amount
+ * proportional to the speed itself, so a slow hand both aims high and climbs
+ * slowly: a stroke that creeps stays thin for its whole length, which is
+ * backwards for ink. The easing here is a fixed time constant instead, so the
+ * width follows the hand in about four frames whatever the speed, and a slow
+ * stroke is broad from the first centimetre.
+ */
+export const FRAME_MS = 16;
+
+/**
+ * How much of the gap to the target width one frame closes. A time constant of
+ * about two frames: fast enough that a slow stroke is at full width within the
+ * first centimetre, slow enough that a single noisy sample cannot show.
+ */
+export const WIDTH_EASING = 0.4;
+
+/** The first sample of a stroke, which a hand almost always draws slow. */
+export const DEFAULT_FIRST_PRESSURE = 0.25;
+
+/**
+ * How many nib widths a hand has to cross in one frame to draw at its finest.
+ * Twelve is about 1700 px/s for a 2 pt pen on a page at 100%: an ordinary hand
+ * writes at a fifth of that and keeps its width, and a flick crosses the whole
+ * range in a frame or two.
+ */
+export const NIB_WIDTHS_PER_FRAME = 12;
+
+/**
+ * The pressure a travel distance implies, before easing. `travel` is in the
+ * caller's units per frame and `nib` is the nib's width in the same units, so a
+ * broad tool has to be moved faster than a fine one before it starts to thin.
+ */
+export function pressureForTravel(travel: number, nib: number): number {
+  const reference = Math.max(0.5, nib) * NIB_WIDTHS_PER_FRAME;
+  return Math.max(0, 1 - Math.min(1, Math.abs(travel) / reference));
+}
+
+export interface VelocityState {
+  /** The pressure the last sample was given, 0–1. */
+  pressure: number;
+  /** Where and when that sample was, in the caller's units and milliseconds. */
+  x: number;
+  y: number;
+  time: number;
+}
+
+/** The start of a stroke: a low pressure, because a hand starts slow. */
+export function beginVelocity(x: number, y: number, time: number): VelocityState {
+  return { pressure: DEFAULT_FIRST_PRESSURE, x, y, time };
+}
+
+/**
+ * The pressure for the next sample of a stroke drawn without a sensor. Time
+ * rather than sample count decides the step, so the same hand draws the same
+ * line on a 240 Hz pencil and a 60 Hz mouse.
+ */
+export function velocityPressure(state: VelocityState, x: number, y: number, time: number, nib: number): VelocityState {
+  const elapsed = Math.max(1, time - state.time);
+  const travel = Math.hypot(x - state.x, y - state.y) * (FRAME_MS / elapsed);
+  const target = pressureForTravel(travel, nib);
+  const step = Math.min(1, WIDTH_EASING * (elapsed / FRAME_MS));
+  return {
+    pressure: state.pressure + (target - state.pressure) * step,
+    x,
+    y,
+    time,
+  };
+}
+
 /** How each tool answers the pencil. The fountain pen uses the whole range;
  *  the pencil is narrower and softer, so it reads as graphite rather than as a
  *  thin pen; the technical pen does not taper at all, which is the point of it. */
@@ -207,6 +285,16 @@ export const CHISEL_ANGLE = Math.PI / 4;
  *
  * Points are in the caller's own units and widths come back in the same ones.
  */
+/**
+ * How much wider a leaning pen draws. Upright (π/2) is 1; flat on the page (0)
+ * is 1 + gain. Apple's pencil behaves this way: held up it draws a line, laid
+ * over it shades a band.
+ */
+export function tiltWidthFactor(altitude: number, gain: number): number {
+  const a = Math.min(Math.PI / 2, Math.max(0, altitude));
+  return 1 + gain * (1 - a / (Math.PI / 2));
+}
+
 export function strokeOutline(
   points: Point[],
   pressures: number[],
@@ -216,6 +304,10 @@ export function strokeOutline(
   curve = 1,
   tapered = true,
   nibAngle?: number,
+  /** The pen's tilt, one altitude per point in radians (π/2 upright). */
+  tilts?: number[],
+  /** How much a leaning pen widens the mark: 0 ignores tilt entirely. */
+  tiltGain = 0,
 ): Point[] {
   if (!points.length) return [];
   // A hand that lifts leaves almost no pressure, and a stroke that pinches to
@@ -224,7 +316,10 @@ export function strokeOutline(
   const floor = Math.max(0.35, base * 0.18);
   const widths = points.map((_, i) => {
     const width = tapered ? widthForPressure(pressures[i] ?? 0.5, base, min, max, curve) : base;
-    return Math.max(width, floor) / 2;
+    // A pen held upright draws at its own width; laid over it spreads, which
+    // is the one thing tilt is for. No angles recorded means no change.
+    const lean = tiltGain && tilts?.length ? tiltWidthFactor(tilts[i] ?? Math.PI / 2, tiltGain) : 1;
+    return Math.max(width * lean, floor) / 2;
   });
   if (points.length === 1) {
     const [only] = points;

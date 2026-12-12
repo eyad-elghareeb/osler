@@ -18,9 +18,10 @@ import dynamic from "next/dynamic";
 import {
   Eye, Pencil, Send, CloudUpload, Copy, Download, Trash2,
   PackagePlus, Archive, Sparkles, Repeat2, Layers, FolderOpen, FolderInput, FileText,
-  Clock, Undo2, ArrowUp, ArrowDown,
+  Clock, Undo2, ArrowUp, ArrowDown, ExternalLink, Link2,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
@@ -30,6 +31,7 @@ import {
 } from "@/components/osler/admin/admin-api";
 import { r2KeyToWorkerUrl, isImageR2Key, isEpubR2Key, formatBytes } from "@/components/osler/admin/editors/image-upload";
 import { ImageLightbox } from "@/components/osler/admin/image-lightbox";
+import { pdfShelfPath } from "@/lib/osler/pdf-file";
 // epubjs only loads when an EPUB preview actually opens — same split the
 // student article modal uses.
 const EpubReader = dynamic(
@@ -322,13 +324,18 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
         </div>
       )}
 
-      {/* Quick actions */}
+      {/* Quick actions. The panel is resizable, and at its default 24% the
+          two-column grid gave each button ~135px: "Promote to managed" was
+          clipped inside its own button rather than overflowing the panel. One
+          full-width column now: the panel is resizable, so any two-column
+          arrangement only fits until someone drags the divider, and a label
+          that still does not fit wraps instead of being cut. */}
       <div className="shrink-0 space-y-1.5 p-3.5">
         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {t("admin.studio.quickActions")}
         </p>
-        <div className="grid grid-cols-2 gap-1.5">
-          <Button size="sm" className="col-span-2" onClick={() => onOpen(node)}>
+        <div className="grid grid-cols-1 gap-1.5 [&_button]:min-w-0 [&_button]:justify-start [&_button]:whitespace-normal [&_button]:text-start [&_button]:leading-tight [&_button]:h-auto [&_button]:py-1.5 [&_svg]:shrink-0">
+          <Button size="sm" className="" onClick={() => onOpen(node)}>
             <Eye className="me-1 size-3" /> {t("admin.studio.openEditor")}
           </Button>
 
@@ -337,13 +344,13 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
               had no way to reach them at all. */}
           {node.staged && canManage && (
             <>
-              <Button size="sm" variant="outline" className="col-span-2" onClick={() => props.onPublishStaged(node)} disabled={busy}>
+              <Button size="sm" variant="outline" className="" onClick={() => props.onPublishStaged(node)} disabled={busy}>
                 <Sparkles className="me-1 size-3 text-success" /> {t("admin.studio.publishStagedStudents")}
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                className="col-span-2 text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40"
+                className="text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40"
                 onClick={() => props.onDiscardStaged(node)}
                 disabled={busy}
               >
@@ -371,13 +378,13 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
             </Button>
           )}
           {node.managed && node.cloudObject?.status === "pending" && (
-            <span role="status" className="col-span-2 flex items-center gap-1.5 self-center text-2xs text-warning">
+            <span role="status" className="flex items-center gap-1.5 self-center text-2xs text-warning">
               <Clock className="size-3 shrink-0" aria-hidden />
               {t("admin.studio.pendingNeedsReview")}
             </span>
           )}
           {node.managed && node.cloudObject?.status === "rejected" && (
-            <span role="status" className="col-span-2 flex items-center gap-1.5 self-center text-2xs text-destructive">
+            <span role="status" className="flex items-center gap-1.5 self-center text-2xs text-destructive">
               <Undo2 className="size-3 shrink-0" aria-hidden />
               {t("admin.studio.rejectedNeedsResubmit")}
             </span>
@@ -528,6 +535,7 @@ const MAX_PREVIEW_CHARS = 500_000;
 
 function R2Preview({ node }: { node: ContentTreeNode }) {
   const { t } = useI18n();
+  const { toast } = useToast();
   const [body, setBody] = React.useState<string | null>(null);
   const [truncated, setTruncated] = React.useState(false);
   // Distinct from "no preview": a failed fetch (network, 403, gone key) must
@@ -631,6 +639,17 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
   // Binary artifacts (PDF) render as a compact placeholder — decoding the
   // archive as text only produces mojibake. The editor owns view/replace.
   if (isPdf) {
+    // A PDF is a document the students open from the PDFs shelf, so the studio
+    // shows where it lands there. The title is edited through the same sidecar
+    // metadata panel every other library file uses (see content-editor), which
+    // is the title the shelf and the reader render.
+    //
+    // `pdfShelfPath` owns the key-to-shelf-path rule (the pdf category, plus the
+    // Library prefix for files the move has not reached). Deriving it here with
+    // a hardcoded library prefix is what dropped both controls the moment PDFs
+    // got a category of their own.
+    const shelfPath = pdfShelfPath(node.r2Key);
+    const shelfHref = shelfPath ? `/pdfs/?article=${encodeURIComponent(shelfPath)}` : null;
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
         <FileText className="size-10 text-warning" />
@@ -638,6 +657,38 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
         <p className="text-xs text-muted-foreground">
           {node.size != null ? `${formatBytes(node.size)} · ` : ""}{t("admin.studio.previewBinaryHint")}
         </p>
+        {shelfHref && (
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+            <a
+              href={shelfHref}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <ExternalLink className="size-3.5" />
+              {t("admin.pdfs.openOnShelf")}
+            </a>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(`${window.location.origin}${shelfHref}`);
+                  toast({ title: t("admin.pdfs.copied") });
+                } catch (err) {
+                  toast({
+                    title: t("admin.pdfs.copyFailed"),
+                    description: String(err),
+                    variant: "destructive",
+                  });
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <Link2 className="size-3.5" />
+              {t("admin.pdfs.copyLink")}
+            </button>
+          </div>
+        )}
       </div>
     );
   }

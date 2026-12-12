@@ -21,6 +21,9 @@ import {
 } from "./idb-cache";
 import {
   ANNOTATION_SCHEMA,
+  canonicalSourcePath,
+  migrateSourceIdentity,
+  splitPageInkRecord,
   type Annotation,
   type AnnotationAnchor,
   type AnnotationKind,
@@ -31,6 +34,15 @@ import {
 
 const STORE = "annotations";
 
+/** A stroke's own id, minted once and then carried in its record id. */
+function mintStrokeId(): string {
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 16)
+      : Math.random().toString(36).slice(2, 12);
+  return `s${random}`;
+}
+
 /** Fired after any write, so an open reader or the Notes page re-reads. */
 export const ANNOTATIONS_CHANGED = "osler-annotations-changed";
 
@@ -39,9 +51,45 @@ let cache: Annotation[] | null = null;
 async function load(): Promise<Annotation[]> {
   if (cache) return cache;
   const rows = await idbGetAll<{ key: string; value: Annotation }>(STORE);
-  cache = (rows ?? [])
+  const stored = (rows ?? [])
     .map((row) => row?.value)
     .filter((value): value is Annotation => Boolean(value) && typeof value === "object");
+  // Records written before sources had a stable identity carry the URL the
+  // reader happened to load. Move them onto the file's own path once, here,
+  // so every read after this one is looking at one name per document.
+  const moved = new Map<string, Annotation>();
+  for (const item of stored) {
+    const next = migrateSourceIdentity(item);
+    if (next) moved.set(item.id, next);
+  }
+  if (moved.size) {
+    for (const [oldId, next] of moved) {
+      await idbPut(STORE, next.id, next);
+      if (next.id !== oldId) await idbDelete(STORE, oldId);
+    }
+    console.info(`annotations: moved ${moved.size} record(s) onto their file's path`);
+  }
+  const withIdentity = stored.map((item) => moved.get(item.id) ?? item);
+  // Ink used to be one record per page. Split those into one record per stroke
+  // once, so the sync merges strokes instead of whole pages from here on. The
+  // page record stays behind as a tombstone: a second device that has not seen
+  // this split must not resurrect the page it was.
+  const extra: Annotation[] = [];
+  const replaced = new Map<string, Annotation>();
+  for (const item of withIdentity) {
+    if (item.deletedAt) continue;
+    const parts = splitPageInkRecord(item, mintStrokeId);
+    if (!parts) continue;
+    const now = Date.now();
+    extra.push(...parts);
+    replaced.set(item.id, { ...item, note: "", updatedAt: now, deletedAt: now });
+  }
+  if (extra.length) {
+    for (const item of extra) await idbPut(STORE, item.id, item);
+    for (const [oldId, tombstone] of replaced) await idbPut(STORE, oldId, tombstone);
+    console.info(`annotations: split ${replaced.size} page record(s) into ${extra.length} stroke record(s)`);
+  }
+  cache = withIdentity.map((item) => replaced.get(item.id) ?? item).concat(extra);
   return cache;
 }
 
@@ -65,7 +113,12 @@ export const annotationsStore = {
   },
 
   async listForSource(path: string): Promise<Annotation[]> {
-    return (await annotationsStore.list()).filter((item) => item.source.path === path);
+    // Compared by identity, not by the string a caller happens to hold: a
+    // stored record may still name its source by a URL.
+    const wanted = canonicalSourcePath(path);
+    return (await annotationsStore.list()).filter(
+      (item) => canonicalSourcePath(item.source.path) === wanted,
+    );
   },
 
   async get(id: string): Promise<Annotation | null> {
@@ -78,13 +131,18 @@ export const annotationsStore = {
    *  wipe words the student wrote. */
   async save(input: NewAnnotation): Promise<Annotation> {
     const all = await load();
-    const existing = all.find((item) => item.id === input.id);
+    // Write the identity, never the URL a page was served from.
+    const path = canonicalSourcePath(input.source.path) || input.source.path;
+    const rawPath = input.source.path;
+    const id =
+      rawPath && input.id.startsWith(`${rawPath}#`) ? `${path}${input.id.slice(rawPath.length)}` : input.id;
+    const existing = all.find((item) => item.id === id);
     const now = Date.now();
     const next: Annotation = {
       schema: ANNOTATION_SCHEMA,
-      id: input.id,
+      id,
       kind: input.kind,
-      source: input.source,
+      source: { ...input.source, path },
       anchor: input.anchor,
       color: input.color,
       note: input.note ?? existing?.note,
@@ -190,6 +248,12 @@ export const annotationsStore = {
     cache = Array.from(byId.values());
     notify();
     return true;
+  },
+
+  /** Every record, tombstones included: the backup file, in one call. */
+  async backup(): Promise<Annotation[]> {
+    await load();
+    return (cache ?? []).slice();
   },
 
   /** Test seam: forget the in-memory copy so the next read hits IndexedDB. */

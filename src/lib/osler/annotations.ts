@@ -24,9 +24,12 @@
  *    resurrected by the laptop.
  */
 
+import { normaliseToolSettings, type ToolSettings } from "./annotation-tools";
+
 export const ANNOTATION_SCHEMA = 1;
 
-export type AnnotationKind = "highlight" | "note" | "ink";
+
+export type AnnotationKind = "highlight" | "note" | "ink" | "text";
 
 /** What an annotation hangs off. `path` is the site's own identity for the
  *  file (an article's relative path inside the library, an epub or pdf path). */
@@ -65,9 +68,11 @@ export interface TextAnchor {
  * same place on an iPad at 200% zoom, a phone at 40%, and a laptop at 100% with
  * the page rotated.
  *
- * `pressures`, when present, is one sample per point in 0–1. A phone with no
- * pressure support writes a constant width; the record keeps whatever the
- * device could actually measure, so nothing is invented on the other side.
+ * `pressures`, when present, is one sample per point in 0–1. A pen that reports
+ * pressure writes what it measured; a finger, a trackpad or a mouse reports a
+ * flat 0.5, so on those the layer writes a width worked out from how fast the
+ * hand moved instead. Either way the record holds the widths the stroke was
+ * drawn with, so it looks the same on the next device.
  */
 export interface InkStroke {
   points: number[];
@@ -84,6 +89,13 @@ export interface InkStroke {
   tool?: "pen" | "pencil" | "mono" | "chisel";
   /** A chisel nib's angle, in radians, when the stroke was made with one. */
   nib?: number;
+  /** The pen's tilt, one altitude per point in radians: π/2 is upright and 0 is
+   *  flat on the page. Written only for a tool whose tilt is switched on, so a
+   *  pen that ignores tilt records no angles at all. */
+  tilts?: number[];
+  /** Which way the pen leans, one azimuth per point in radians. Recorded with
+   *  the altitudes, and only when tilt is on. */
+  azimuths?: number[];
 }
 
 /**
@@ -100,6 +112,8 @@ export interface InkAnchor {
   kind: "ink";
   /** 0-based page index inside the source PDF. */
   page: number;
+  /** Where this stroke sat in the page-shaped record it was split out of. */
+  splitFrom?: number;
   /** The page box in PDF points, so a reader that never saw the original can
    *  map the strokes back onto the rendered page at any size. */
   widthPt: number;
@@ -124,9 +138,44 @@ export interface PdfRectAnchor {
   heightPt: number;
   /** `x,y,width,height` in PDF points, repeated. */
   rects: number[];
+  /** The words that were marked, as the page's text layer gave them. Without
+   *  this a note made from a highlight could only say where it was, not what
+   *  it said. */
+  quote?: string;
 }
 
-export type AnnotationAnchor = TextAnchor | InkAnchor | PdfRectAnchor;
+/**
+ * Typed text on a PDF page.
+ *
+ * Laid on the page rather than pinned to a point: the student taps where the
+ * first line should start, types, and the box wraps at a fixed width. Both the
+ * width and the font size are stored in PDF points, so the text sits in the
+ * same place and reads at the same size on an iPad at 200% zoom, a phone at
+ * 40% and a laptop at 100%. The box's height is not stored: it follows from the
+ * text, so a box cannot be saved taller than what is in it.
+ */
+export interface TextBoxAnchor {
+  kind: "textbox";
+  /** 0-based page index inside the source PDF. */
+  page: number;
+  widthPt: number;
+  heightPt: number;
+  /** The box's top-left corner, in PDF points from the page's top-left. */
+  x: number;
+  y: number;
+  /** How wide the text wraps, in PDF points. */
+  width: number;
+  /** The font size in PDF points. */
+  size: number;
+  /** Which way the page reads, recorded when the box was placed. A box in an
+   *  Arabic chapter starts at its right edge and wraps leftwards; a box written
+   *  before this was recorded has no direction and reads left to right, which
+   *  is how it was placed. */
+  dir?: "ltr" | "rtl";
+  text: string;
+}
+
+export type AnnotationAnchor = TextAnchor | InkAnchor | PdfRectAnchor | TextBoxAnchor;
 
 export interface Annotation {
   id: string;
@@ -391,6 +440,62 @@ export function inkStrokeBytes(packed: number[]): number {
   return packed.length * 5;
 }
 
+/**
+ * The identity of a source, independent of how this deployment serves it.
+ *
+ * A PDF's path used to be recorded as the URL the reader happened to load:
+ * "/osler-content/pdf/cardio/ch3.pdf" on a self-hosted instance,
+ * "https://<host>/v1/content/pdf/cardio/ch3.pdf" on a cloud one, and
+ * "content-files/pdf/cardio/ch3.pdf" as the storage key. Those are three names
+ * for one document, and marks saved under one are invisible to the other two,
+ * so a deployment change or a second device loses the student's work. What the
+ * marks belong to is the file, and that is the part after the category prefix.
+ */
+const SOURCE_PREFIXES = [
+  "/osler-content/pdf/",
+  "osler-content/pdf/",
+  "/osler-content/library/",
+  "osler-content/library/",
+  "content-files/pdf/",
+  "content-files/library/",
+  "/v1/content/pdf/",
+  "v1/content/pdf/",
+  "/v1/content/library/",
+  "v1/content/library/",
+];
+
+export function canonicalSourcePath(path: string): string {
+  let value = (path ?? "").trim();
+  if (!value) return "";
+  // A full URL: keep the path, drop the origin, the query and any fragment.
+  const scheme = value.indexOf("://");
+  if (scheme !== -1) {
+    const afterOrigin = value.slice(scheme + 3);
+    const slash = afterOrigin.indexOf("/");
+    value = slash === -1 ? "" : afterOrigin.slice(slash);
+  }
+  value = value.split("#")[0].split("?")[0];
+  for (const prefix of SOURCE_PREFIXES) {
+    const at = value.indexOf(prefix);
+    if (at !== -1) return value.slice(at + prefix.length).replace(/^\/+/, "");
+  }
+  return value.replace(/^\/+/, "");
+}
+
+/**
+ * The same record under the new identity, or null when it already has it.
+ *
+ * A record's id embeds its source path ("<path>#ink#<page>"), so the id has to
+ * move with the path or the next save would write a second copy beside it.
+ */
+export function migrateSourceIdentity(item: Annotation): Annotation | null {
+  const path = canonicalSourcePath(item.source.path);
+  if (!path || path === item.source.path) return null;
+  const oldPath = item.source.path;
+  const id = item.id.startsWith(`${oldPath}#`) ? `${path}${item.id.slice(oldPath.length)}` : item.id;
+  return { ...item, id, source: { ...item.source, path } };
+}
+
 export function liveAnnotations(items: Annotation[]): Annotation[] {
   return items.filter((item) => item && !item.deletedAt);
 }
@@ -484,6 +589,38 @@ export function totalBytes(items: Annotation[]): number {
   return items.reduce((sum, item) => sum + annotationBytes(item), 0);
 }
 
+/**
+ * Where a note made from a mark points: the PDF section at the page the mark is
+ * on, or the library at the article. The shape is the one the app's own router
+ * builds, so the link is an ordinary internal URL and works after a reload.
+ */
+/**
+ * The way back to a document, from nothing but its source.
+ *
+ * A list of marks knows which document each one came from but not which page,
+ * so this is the one place that turns a source into a route: a PDF opens the
+ * reader on its own page, an article opens the library at the passage. Used by
+ * the link in a mark's row and by the link a note carries back, so the two can
+ * never disagree about where a document lives.
+ */
+export function sourceHref(source: AnnotationSource, page?: number): string | null {
+  const path = source.path;
+  if (!path) return null;
+  const q = new URLSearchParams({ article: path });
+  if (source.type === "pdf") {
+    if (page && page > 0) q.set("page", String(page));
+    return `/pdfs/?${q.toString()}`;
+  }
+  if (source.type === "article") return `/library/?${q.toString()}`;
+  return null;
+}
+
+export function sourceLinkFor(item: Annotation): string | null {
+  const page =
+    item.anchor.kind === "rects" || item.anchor.kind === "ink" ? item.anchor.page + 1 : undefined;
+  return sourceHref(item.source, page);
+}
+
 export interface NoteDraft {
   title: string;
   body: string;
@@ -498,7 +635,11 @@ export interface NoteDraft {
  */
 export function noteDraftFrom(item: Annotation, sourceTitle?: string): NoteDraft {
   const quote =
-    item.anchor.kind === "text" ? normalizeForMatch(item.anchor.quote) : "";
+    item.anchor.kind === "text"
+      ? normalizeForMatch(item.anchor.quote)
+      : item.anchor.kind === "rects"
+        ? normalizeForMatch(item.anchor.quote ?? "")
+        : "";
   const label = sourceTitle || item.source.title || item.source.path;
   // Ink and PDF highlights have no quote to anchor to: what identifies them is
   // the page they were made on, so the note says which one.
@@ -508,7 +649,10 @@ export function noteDraftFrom(item: Annotation, sourceTitle?: string): NoteDraft
   const lines: string[] = [];
   if (quote) lines.push(`> ${quote}`, "");
   if (item.note && item.note.trim()) lines.push(item.note.trim(), "");
-  lines.push(`From: ${where}`);
+  // The way back: a link to the document, at the page the mark is on, so the
+  // note is a way into the reading rather than a copy of it.
+  const link = sourceLinkFor(item);
+  lines.push(link ? `From: [${where}](${link})` : `From: ${where}`);
 
   const title = quote
     ? quote.length > 60
@@ -519,6 +663,173 @@ export function noteDraftFrom(item: Annotation, sourceTitle?: string): NoteDraft
       : label;
 
   return { title, body: lines.join("\n").trim(), tags: ["from-reading"] };
+}
+
+/**
+ * The note a mark becomes, named after the mark.
+ *
+ * Turning the same highlight into a note twice used to leave two notes with the
+ * same words in them, and nothing in either said which mark it came from. The
+ * id is the bridge: `notes.save` upserts by id, so converting again refreshes
+ * the one note instead of making a second, and the id itself says where the
+ * note came from.
+ */
+export function noteIdFor(annotationId: string): string {
+  return `note-ann-${annotationId}`;
+}
+
+/**
+ * One record per stroke, so two devices marking the same page merge.
+ *
+ * Ink used to be one record per page holding every stroke on it, which meant
+ * the newest write won the whole page: a student who marked page 3 on the iPad
+ * and on the laptop kept whichever device saved last, and lost the other's
+ * strokes without a word. A record per stroke lets the sync merge per stroke,
+ * which is the only merge that matches how ink is actually drawn.
+ */
+export function strokeRecordId(sourcePath: string, page: number, strokeId: string): string {
+  return `${sourcePath}#ink#${page}#${strokeId}`;
+}
+
+/**
+ * The record a mark is stored under, in one place.
+ *
+ * The save path writes with this and the marks list reads with it, so a note
+ * can never be filed against an id the mark was not stored as. A highlight is
+ * one record per page, because the words on a page are one selection; ink is
+ * one record per stroke.
+ */
+export function markRecordId(
+  sourcePath: string,
+  kind: "ink" | "highlight" | "text",
+  page: number,
+  markId?: string,
+): string {
+  const token = (markId ?? "").replace(/#/g, "-");
+  if (kind === "text") return token ? `${sourcePath}#tb#${page}#${token}` : `${sourcePath}#tb#${page}`;
+  // A highlight is one record per mark, for the same reason ink is one record
+  // per stroke: two colours on one page have to merge and delete separately.
+  // Without an id it falls back to the page record, which is how the older
+  // builds stored a whole page's highlights at once.
+  if (kind === "highlight") return token ? `${sourcePath}#hl#${page}#${token}` : `${sourcePath}#hl#${page}`;
+  return strokeRecordId(sourcePath, page, token);
+}
+
+/** The mark's own id, taken back out of the record it was stored as. A record
+ *  written before highlights had ids of their own gives its page one stable
+ *  name, so a reload writes the same record rather than a new one each time. */
+export function markIdFromRecordId(recordId: string, kind: "ink" | "highlight" | "text"): string {
+  // `path#hl#page#mark` is a mark of its own; `path#hl#page` is a whole page's
+  // highlights written by an older build, and the page number is not a mark id.
+  const parts = recordId.split("#");
+  if (kind === "highlight") return parts.length >= 4 ? parts[3] : "page";
+  return parts.length >= 4 ? parts[3] : "";
+}
+
+/**
+ * The per-stroke records a page-shaped ink record becomes, or null when the
+ * record is already one stroke or holds none.
+ *
+ * A stroke id has to survive a reload, so it is minted here and stored in the
+ * record id rather than being a position in an array.
+ */
+export function splitPageInkRecord(
+  item: Annotation,
+  mintStrokeId: () => string,
+): Annotation[] | null {
+  if (item.kind !== "ink" || item.anchor.kind !== "ink") return null;
+  const strokes = item.anchor.strokes ?? [];
+  if (!strokes.length) return null;
+  const path = canonicalSourcePath(item.source.path) || item.source.path;
+  // Held in a local so the narrowing survives into the callback.
+  const anchor: InkAnchor = item.anchor;
+  const page = anchor.page + 1;
+  return strokes.map((stroke, index) => ({
+    ...item,
+    id: strokeRecordId(path, page, mintStrokeId()),
+    anchor: { ...anchor, strokes: [stroke], splitFrom: index },
+  }));
+}
+
+/**
+ * A backup of everything marked, in one file the student owns.
+ *
+ * Sync only helps a device that is signed in and online; a cleared browser, a
+ * device change or an instance without cloud has nothing to fall back on. The
+ * file is the fallback: every record, tombstones included, so a restore cannot
+ * resurrect something that was deliberately erased.
+ */
+export interface AnnotationBackup {
+  kind: "osler-annotations";
+  version: 1;
+  exportedAt: number;
+  items: Annotation[];
+  /** The pens, as they were when the file was written. Optional: a file
+   *  written before the pens had settings of their own is still a backup. */
+  tools?: Record<string, ToolSettings>;
+}
+
+export function buildBackup(
+  items: Annotation[],
+  now = Date.now(),
+  tools?: Record<string, ToolSettings>,
+): AnnotationBackup {
+  return {
+    kind: "osler-annotations",
+    version: 1,
+    exportedAt: now,
+    items: items.slice(),
+    ...(tools ? { tools } : {}),
+  };
+}
+
+export interface BackupRead {
+  /** The records that could be read, ready for import. */
+  items: Annotation[];
+  /** How many entries were not an annotation at all. */
+  skipped: number;
+  /** The pens the file carried, when it carried any. */
+  tools?: Record<string, ToolSettings>;
+  /** Set when the file is not one of ours at all. */
+  error?: "not-a-backup" | "unreadable";
+}
+
+/** Read a backup file, keeping every record that looks like one and counting
+ *  the rest. A file that is not ours is refused rather than half-imported. */
+export function parseBackup(text: string): BackupRead {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { items: [], skipped: 0, error: "unreadable" };
+  }
+  const record = parsed as Partial<AnnotationBackup> | null;
+  if (!record || record.kind !== "osler-annotations" || !Array.isArray(record.items)) {
+    return { items: [], skipped: 0, error: "not-a-backup" };
+  }
+  const items: Annotation[] = [];
+  let skipped = 0;
+  for (const entry of record.items) {
+    const item = entry as Partial<Annotation> | null;
+    const shaped =
+      item &&
+      typeof item === "object" &&
+      typeof item.id === "string" &&
+      item.id.length > 0 &&
+      (item.kind === "highlight" || item.kind === "note" || item.kind === "ink" || item.kind === "text") &&
+      typeof item.source === "object" &&
+      item.source !== null &&
+      typeof item.source.path === "string" &&
+      typeof item.anchor === "object" &&
+      item.anchor !== null;
+    if (!shaped) {
+      skipped += 1;
+      continue;
+    }
+    const path = canonicalSourcePath(item.source!.path) || item.source!.path;
+    items.push({ ...(item as Annotation), source: { ...item.source!, path } });
+  }
+  return { items, skipped, ...(record.tools ? { tools: normaliseToolSettings(record.tools) } : {}) };
 }
 
 export interface SourceGroup {

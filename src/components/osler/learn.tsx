@@ -4,6 +4,7 @@ import * as React from "react";
 import { m as Motion } from "framer-motion";
 import {
   BookOpen,
+  FileText,
   Layers,
   Stethoscope,
   PlayCircle,
@@ -15,12 +16,14 @@ import {
 import { useI18n } from "./i18n-provider";
 import type { OslerView } from "./app-shell";
 import { cn } from "@/lib/utils";
-import { flattenTree, getEngineMeta, loadCategoryTree, getCachedCategoryTree } from "@/lib/osler/content";
+import { flattenTree, getEngineMeta, loadCategoryTree, loadCategoryTreeByFolder, getCachedCategoryTree } from "@/lib/osler/content";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { storage } from "@/lib/osler/storage";
 import { notes as notesStore } from "@/lib/osler/storage";
 import { fadeUp, staggerContainer, MOTION_TRANSITION } from "@/lib/osler/motion";
 import { isEngineEnabled } from "@/lib/osler/config";
+import { isPdfPath } from "@/lib/osler/pdf-file";
+import { pdfShelfTree } from "@/lib/osler/pdfs";
 import { PageHeader } from "./ui-primitives";
 
 /**
@@ -46,7 +49,7 @@ interface LearnProps {
 }
 
 interface ModuleCardDef {
-  id: Extract<OslerView, "library" | "flashcards" | "osce" | "videos">;
+  id: Extract<OslerView, "library" | "pdfs" | "flashcards" | "osce" | "videos">;
   /** Engine plugin id used to check enabled state and pull override metadata. */
   engine: "library" | "flashcard" | "osce" | "video";
   icon: LucideIcon;
@@ -61,6 +64,16 @@ const ALL_MODULES: ModuleCardDef[] = [
     icon: BookOpen,
     titleKey: "learn.library.title",
     descKey: "learn.library.desc",
+  },
+  {
+    // PDFs are library CONTENT (same engine, same manifest) shown in their own
+    // section — see `@/lib/osler/pdfs`. Disabling the library engine hides
+    // both cards, because there would be nothing behind either of them.
+    id: "pdfs",
+    engine: "library",
+    icon: FileText,
+    titleKey: "learn.pdfs.title",
+    descKey: "learn.pdfs.desc",
   },
   {
     id: "flashcards",
@@ -110,11 +123,26 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
   );
 
   // Manifest counts and titles arrive without downloading every pack body.
+  // PDFs are counted per FILE (a library leaf holds articles and PDFs side by
+  // side), not per pack — the shelf's unit is the document. Counted off the
+  // same union the shelf renders (`pdfShelfTree`), so the card can never say a
+  // different number from the shelf it opens. On an instance where the move
+  // has not run, the PDFs are still under `library/` and are counted from
+  // there.
+  const sumPdfs = (nodes: ContentTreeNode[] | null) =>
+    nodes
+      ? flattenTree(nodes).reduce(
+          (total, node) => total + (node.files ?? []).filter((file) => isPdfPath(file)).length,
+          0,
+        )
+      : null;
+
   const [counts, setCounts] = React.useState<Record<string, number | null>>(() => {
     const sumCounts = (nodes: ContentTreeNode[] | null) =>
       nodes ? flattenTree(nodes).reduce((total, node) => total + (node.itemCount ?? node.questionCount ?? node.files?.length ?? 0), 0) : null;
     return {
       library: sumCounts(getCachedCategoryTree("library")),
+      pdfs: null,
       flashcards: sumCounts(getCachedCategoryTree("flashcard")),
       osce: sumCounts(getCachedCategoryTree("osce")),
       videos: sumCounts(getCachedCategoryTree("video")),
@@ -127,8 +155,9 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
       loadCategoryTree("flashcard"),
       loadCategoryTree("osce"),
       loadCategoryTree("video"),
+      loadCategoryTreeByFolder("pdf").catch(() => [] as ContentTreeNode[]),
     ])
-      .then(([libraryTree, flashcardTree, osceTree, videoTree]) => {
+      .then(([libraryTree, flashcardTree, osceTree, videoTree, pdfTree]) => {
         const sumCounts = (nodes: ContentTreeNode[]) =>
           flattenTree(nodes).reduce(
             (total, node) => total + (node.itemCount ?? node.questionCount ?? node.files?.length ?? 0),
@@ -137,6 +166,7 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
 
         setCounts({
           library: sumCounts(libraryTree),
+          pdfs: sumPdfs(pdfShelfTree(pdfTree, libraryTree)),
           flashcards: sumCounts(flashcardTree),
           osce: sumCounts(osceTree),
           videos: sumCounts(videoTree),

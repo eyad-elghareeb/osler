@@ -36,6 +36,7 @@ import { CONTENT_CATEGORIES, buildPrefix, parseContentPrefix, type ContentCatego
 /** Category -> the i18n key for its display name. */
 const CATEGORY_LABEL_KEY: Record<ContentCategory, string> = {
   library: "admin.studio.categoryLibrary",
+  pdf: "admin.studio.categoryPdf",
   qbank: "admin.studio.categoryQbank",
   flashcard: "admin.studio.categoryFlashcard",
   osce: "admin.studio.categoryOsce",

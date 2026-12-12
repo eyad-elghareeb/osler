@@ -36,6 +36,7 @@ const APP_ROUTES = [
   "/login/",
   "/learn/",
   "/library/",
+  "/pdfs/",
   "/qbank/",
   "/qbank/history/",
   "/flashcards/",
@@ -48,7 +49,7 @@ const APP_ROUTES = [
 ] as const;
 
 /** Content category folders whose manifests count as site data. */
-const MANIFEST_FOLDERS = ["qbank", "flashcard", "osce", "library", "videos"] as const;
+const MANIFEST_FOLDERS = ["qbank", "flashcard", "osce", "library", "pdf", "videos"] as const;
 
 /** Per-route chunk cap when discovering a route's scripts.
  *
@@ -150,6 +151,9 @@ const VIEW_DATA_WARMERS: Record<string, () => unknown[]> = {
     // open and on folder-card hover instead; the tree alone paints the hub.
   ],
   library: () => [import("./articles").then((m) => m.listAllArticles())],
+  // The PDF shelf is its own storage category now, so it warms its own
+  // manifest rather than the library article index.
+  pdfs: () => [import("./content").then((m) => m.loadCategoryTreeByFolder("pdf"))],
   // Settings panes are code-split (settings.tsx mkSection): warm every
   // section chunk so opening one never pays a first-visit chunk round trip
   // (or hits an offline gap). backup-native-section serves two panes.

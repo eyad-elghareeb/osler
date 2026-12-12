@@ -11,6 +11,7 @@
  *   flashcard/ → "flashcard"
  *   osce/      → "osce"
  *   library/   → "library"
+ *   pdf/       → "library" (the PDF shelf: own category, library-typed files)
  *   qbank/     → auto-detected from data file keys
  */
 
@@ -113,6 +114,9 @@ const FOLDER_TYPE_MAP = {
   flashcard: "flashcard",
   osce: "osce",
   library: "library",
+  // The PDF shelf: its own storage category, so its folder structure is
+  // independent of the Library's, but every file in it is a library document.
+  pdf: "library",
   videos: "video",
 };
 

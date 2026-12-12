@@ -5,14 +5,19 @@ import type { ReactNode } from "react";
 /**
  * The artwork for one tool in the mark-up bar.
  *
- * This file is the only place the drawings live. Every slot in the bar is a
- * fixed square box, and the artwork inside it is scaled to fit, so swapping the
- * set — for traced images, a commissioned set, anything — touches this file and
- * nothing else. The bar's geometry does not depend on what is drawn here.
+ * Each tool is one vector drawing, inlined here so its tip can take the ink
+ * colour: the tip path is filled with `currentColor` and the slot hands it the
+ * armed colour through CSS, which an <img> could not do. Everything else in a
+ * drawing keeps its own material. Gradient ids are prefixed per tool so all
+ * eight can sit on one page without colliding.
  *
- * The current drawings are placeholders: our own vector sketches of a nib, a
- * technical pen, a chisel marker, a rubber eraser, a lasso, a ruler and a
- * pencil. They will be replaced wholesale.
+ * Two ways to draw the same artwork:
+ *
+ *  - `tray` is the tool standing in the bar. It is drawn at its full length,
+ *    anchored by its tip, and the bar's own edge cuts its foot off, so a row of
+ *    tools reads as held in a tray rather than as seven small icons.
+ *  - otherwise the tool is drawn complete at `size`, which is what the armed
+ *    copy that rises out of the bar uses.
  */
 
 export type ToolName =
@@ -23,164 +28,366 @@ export type ToolName =
   | "eraser"
   | "lasso"
   | "ruler"
+  | "pan"
+  | "text"
   | "pencil";
 
-const ART: Record<ToolName, ReactNode> = {
-  pen: (
-    <svg viewBox="0 0 28 52" className="osler-tool-art" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
-<ellipse cx="14" cy="49.2" rx="5.8" ry="1.3" fill="#0b0f14" opacity="0.5" filter="url(#soft)"/>
-<path d="M10.4 29.4 L17.6 29.4 L17.4 43.6 C17.4 45.3 16 46.4 14 46.4 C12 46.4 10.6 45.3 10.6 43.6 Z" fill="url(#blackBody)"/>
-<rect x="9.8" y="26.6" width="8.4" height="3.4" rx="1.1" fill="url(#metDark)"/>
-<rect x="10.9" y="30.6" width="1.5" height="12" rx=".75" fill="#ffffff" opacity=".28"/>
-<path d="M14 2.2 C15.5 10 17.1 20.4 17.8 27.2 L10.2 27.2 C10.9 20.4 12.5 10 14 2.2 Z" fill="url(#ink)"/>
-<path d="M13.3 4.8 C12.5 12.4 11.6 20.4 11.2 26.8 L10.5 26.8 C11 20.4 11.9 12.4 12.7 4.8 Z" fill="#ffffff" opacity=".5"/>
-<path d="M15.3 5.2 C16.1 12.6 17 20.6 17.4 26.8 L17.7 26.8 C17.2 20.6 16.3 12.6 15.5 5.2 Z" fill="#000000" opacity=".3"/>
-<path d="M14 4.4 L14 25.6" stroke="#0d1116" strokeWidth=".9" opacity=".7"/>
-<circle cx="14" cy="13.4" r="1.5" fill="#0d1116" opacity=".7"/>
-<circle cx="13.6" cy="12.9" r=".5" fill="#ffffff" opacity=".35"/>
-</svg>
-  ),
-  chisel: (
-    <svg viewBox="0 0 28 52" className="osler-tool-art" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
-<ellipse cx="14" cy="49.2" rx="5.8" ry="1.3" fill="#0b0f14" opacity="0.5" filter="url(#soft)"/>
-<path d="M10.4 29.4 L17.6 29.4 L17.4 43.6 C17.4 45.3 16 46.4 14 46.4 C12 46.4 10.6 45.3 10.6 43.6 Z" fill="url(#blackBody)"/>
-<rect x="9.8" y="26.6" width="8.4" height="3.4" rx="1.1" fill="url(#metDark)"/>
-<rect x="10.9" y="30.6" width="1.5" height="12" rx=".75" fill="#ffffff" opacity=".28"/>
-<path d="M14.9 2.6 L19.4 25.4 L9.2 25.4 Z" fill="url(#ink)"/>
-<path d="M15.2 3.4 L18.6 24.6 L17.4 24.6 L14.4 3.4 Z" fill="#ffffff" opacity=".42"/>
-<path d="M9.2 25.4 L19.4 25.4 L19.6 27.4 L9 27.4 Z" fill="url(#metDark)"/>
-<path d="M9 27.4 L19.6 27.4 L19.4 29.2 L9.2 29.2 Z" fill="#000000" opacity=".35"/>
-</svg>
-  ),
-  mono: (
-    <svg viewBox="0 0 28 52" className="osler-tool-art" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
-<ellipse cx="14" cy="49.2" rx="5.4" ry="1.2" fill="#0b0f14" opacity="0.5" filter="url(#soft)"/>
-<path d="M13.7 2.8 L14.3 2.8 L14.3 10.6 L13.7 10.6 Z" fill="url(#ink)"/>
-<path d="M13.7 2.8 L14 2.8 L14 10.6 L13.7 10.6 Z" fill="#ffffff" opacity=".45"/>
-<rect x="12.5" y="10.4" width="3" height="3.6" rx=".8" fill="url(#metDark)"/>
-<path d="M11.2 13.8 L16.8 13.8 L16.4 44.2 C16.4 45.7 15.4 46.5 14 46.5 C12.6 46.5 11.6 45.7 11.6 44.2 Z" fill="url(#blackBody)"/>
-<rect x="11.3" y="16.2" width="5.4" height="2.8" rx=".4" fill="url(#inkBody)"/>
-<rect x="12.2" y="20" width="1.2" height="23.4" rx=".6" fill="#ffffff" opacity=".3"/>
-<rect x="15.4" y="20" width=".8" height="23.4" fill="#000000" opacity=".3"/>
-</svg>
-  ),
-  marker: (
-    <svg viewBox="0 0 28 52" className="osler-tool-art" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
-<ellipse cx="14" cy="49.2" rx="6.2" ry="1.4" fill="#0b0f14" opacity="0.5" filter="url(#soft)"/>
-<path d="M9.8 4.4 L18.2 4.4 L17.1 13.4 L10.9 13.4 Z" fill="url(#blackBody)"/>
-<path d="M10.9 4.4 L17.1 4.4 L16.5 7.4 L11.5 7.4 Z" fill="url(#ink)"/>
-<path d="M10.9 4.4 L17.1 4.4 L16.9 5.6 L11.1 5.6 Z" fill="#ffffff" opacity=".3"/>
-<path d="M10.7 13.2 L17.3 13.2 L17 43.8 C17 45.5 15.8 46.5 14 46.5 C12.2 46.5 11 45.5 11 43.8 Z" fill="url(#inkBody)"/>
-<path d="M10.7 13.2 L17.3 13.2 L17.2 16.4 L10.8 16.4 Z" fill="#000000" opacity=".18"/>
-<rect x="11.8" y="14.4" width="1.7" height="27" rx=".85" fill="#ffffff" opacity=".5"/>
-<rect x="15.6" y="14.4" width="1" height="27" fill="#000000" opacity=".22"/>
-<path d="M11.2 42.4 L16.8 42.4 L16.7 44.4 C16.7 45.6 15.6 46.5 14 46.5 C12.4 46.5 11.3 45.6 11.3 44.4 Z" fill="#20252c"/>
-</svg>
-  ),
-  eraser: (
-    <svg viewBox="0 0 28 52" className="osler-tool-art" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
-<ellipse cx="14" cy="48.8" rx="6.4" ry="1.5" fill="#0b0f14" opacity="0.5" filter="url(#soft)"/>
-<g transform="rotate(-7 14 27)">
-  <rect x="9.2" y="11.4" width="9.6" height="33" rx="4.4" fill="url(#rubber)"/>
-  <rect x="9.2" y="18.4" width="9.6" height="8.8" fill="url(#sleeve)"/>
-  <rect x="9.2" y="18.4" width="9.6" height=".8" fill="#6f7781" opacity=".45"/>
-  <rect x="9.2" y="26.4" width="9.6" height=".8" fill="#6f7781" opacity=".45"/>
-  <rect x="10.7" y="12.4" width="1.9" height="31" rx=".95" fill="#ffffff" opacity=".5"/>
-  <rect x="16.4" y="12.4" width="1.1" height="31" rx=".55" fill="#6f7781" opacity=".3"/>
+type Art = { box: string; w: number; h: number; body: ReactNode };
+
+
+/** Every drawing is laid out as fractions of its own length and width, so the
+ *  shapes can be compared with the reference bar number for number: 0 is the
+ *  tip, 1 is the foot, and a width of 1 is the widest point of the tool. */
+const TIP_Y = 0.35;
+const TIP_L = 15.65;
+const ART_W = 5.3;
+const py = (f: number) => +(TIP_Y + f * TIP_L).toFixed(3);
+const px = (half: number) => +(ART_W / 2 - half).toFixed(3);
+const px2 = (half: number) => +(ART_W / 2 + half).toFixed(3);
+const halfW = (f: number) => (f * ART_W) / 2;
+
+/** A tapered barrel through the given [length, width] points, flat at both ends. */
+function taper(points: Array<[number, number]>) {
+  const first = points[0];
+  const last = points[points.length - 1];
+  const left = [`M${px(halfW(first[1]))} ${py(first[0])}`];
+  for (const p of points.slice(1)) left.push(`L${px(halfW(p[1]))} ${py(p[0])}`);
+  const right = [`L${px2(halfW(last[1]))} ${py(last[0])}`];
+  for (const p of points.slice(0, -1).reverse()) right.push(`L${px2(halfW(p[1]))} ${py(p[0])}`);
+  return [...left, ...right, "Z"].join(" ");
+}
+
+/** A nib: a narrow column that opens in the first few pixels and then runs
+ *  nearly parallel before it meets the neck. A triangle here reads as a cap
+ *  sitting on a cone, which is exactly what the reference does not do. */
+function nib(points: Array<[number, number]>) {
+  return taper(points);
+}
+
+/** A flat blade: the chisel and the highlighter tips, cut on a slant. */
+function tipBlade(from: number, to: number, topWidth: number, bottomWidth: number) {
+  return `M${px(halfW(topWidth))} ${py(from + (to - from) * 0.28)} L${px2(halfW(topWidth))} ${py(from)} L${px2(halfW(bottomWidth))} ${py(to)} L${px(halfW(bottomWidth))} ${py(to)} Z`;
+}
+
+
+/** A flat tip cut on a slant: the reference's chisel and highlighter blades both
+ *  run up to one corner rather than ending in a level edge. */
+function blade(from: number, to: number, topWidth: number, bottomWidth: number, slant: number) {
+  return [
+    `M${px(halfW(topWidth))} ${py(from) + slant}`,
+    `L${px2(halfW(topWidth))} ${py(from)}`,
+    `L${px2(halfW(bottomWidth))} ${py(to)}`,
+    `L${px(halfW(bottomWidth))} ${py(to)}`,
+    "Z",
+  ].join(" ");
+}
+
+/** The band round the barrel: it takes the barrel's width at its top and bottom
+ *  edges and bulges slightly in between, with the ends rounded off, so it reads
+ *  as a ring round the pen rather than a painted stripe. */
+function bandPath(from: number, to: number, topWidth: number, bottomWidth: number) {
+  const y0 = py(from);
+  const y1 = py(to);
+  // The ring sits inside the barrel's own edge rather than on it, and its ends
+  // are rounded, so it reads as a band round the pen and not as a stripe painted
+  // across it.
+  const w = Math.max(0.05, Math.min(topWidth, bottomWidth) - 0.04);
+  const half = halfW(w);
+  const l = px(half);
+  const r = px2(half);
+  const rad = Math.min((y1 - y0) * 0.34, half * 1.6);
+  return [
+    `M${l} ${y0 + rad}`,
+    `Q${l} ${y0} ${l + rad} ${y0}`,
+    `L${r - rad} ${y0}`,
+    `Q${r} ${y0} ${r} ${y0 + rad}`,
+    `L${r} ${y1 - rad}`,
+    `Q${r} ${y1} ${r - rad} ${y1}`,
+    `L${l + rad} ${y1}`,
+    `Q${l} ${y1} ${l} ${y1 - rad}`,
+    "Z",
+  ].join(" ");
+}
+
+/** The material every pen is cut from: a dark barrel with a soft sheen down the
+ *  left, and a band that takes the ink colour with a little roundness on it so
+ *  it reads as a ring round the barrel rather than a painted stripe. */
+function penDefs(id: string, w: number, bandFrom = 0.62, bandTo = 1) {
+  return (
+    <>
+      <linearGradient id={`${id}-body`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={w} y2="0">
+        <stop offset="0" stopColor="#4c4c56" />
+        <stop offset="0.09" stopColor="#33333a" />
+        <stop offset="0.42" stopColor="#24242a" />
+        <stop offset="0.76" stopColor="#1b1b20" />
+        <stop offset="0.96" stopColor="#131318" />
+        <stop offset="1" stopColor="#26262c" />
+      </linearGradient>
+      <linearGradient id={`${id}-sheen`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={w * 0.62} y2="0">
+        <stop offset="0" stopColor="#ffffff" stopOpacity="0.26" />
+        <stop offset="0.14" stopColor="#ffffff" stopOpacity="0.10" />
+        <stop offset="0.42" stopColor="#ffffff" stopOpacity="0.02" />
+        <stop offset="1" stopColor="#000000" stopOpacity="0.18" />
+      </linearGradient>
+      <linearGradient id={`${id}-band`} gradientUnits="userSpaceOnUse" x1="0" y1={py(bandFrom)} x2="0" y2={py(bandTo)}>
+        <stop offset="0" stopColor="#ffffff" stopOpacity="0.26" />
+        <stop offset="0.30" stopColor="#ffffff" stopOpacity="0.02" />
+        <stop offset="0.72" stopColor="#000000" stopOpacity="0.06" />
+        <stop offset="1" stopColor="#000000" stopOpacity="0.26" />
+      </linearGradient>
+    </>
+  );
+}
+
+
+
+/** The technical pen is the one tool that is not a plain taper: a long needle
+ *  that narrows to a collar, then a barrel that flares out under it. The neck is
+ *  what makes it read as a technical pen rather than a slim cone. */
+const MONO_NEEDLE: Array<[number, number]> = [[0, 0.02], [0.04, 0.12], [0.10, 0.140], [0.32, 0.103], [0.52, 0.066]];
+const MONO_BARREL: Array<[number, number]> = [[0.52, 0.066], [0.60, 0.20], [0.68, 0.34], [0.75, 0.45], [0.81, 0.52]];
+
+const ART: Record<ToolName, Art> = {
+  pen: {
+    box: "0 0 5.3 16",
+    w: 5.3,
+    h: 16.0,
+    body: (
+      <>
+        <defs>{penDefs("pen", 5.3, 0.56, 0.66)}</defs>
+        <path d={nib([[0, 0.02], [0.04, 0.17], [0.10, 0.25]])} fill="currentColor" />
+        <path d={nib([[0, 0.02], [0.04, 0.17], [0.10, 0.25]])} fill="url(#pen-sheen)" />
+        <path d={taper([[0.10, 0.25], [0.13, 0.09], [0.18, 0.075], [0.30, 0.075], [0.34, 0.22], [0.39, 0.52], [0.44, 0.60], [0.49, 0.68], [0.53, 0.78], [0.56, 0.88]])} fill="url(#pen-body)" />
+        <path d={taper([[0.10, 0.25], [0.13, 0.09], [0.18, 0.075], [0.30, 0.075], [0.34, 0.22], [0.39, 0.52], [0.44, 0.60], [0.49, 0.68], [0.53, 0.78], [0.56, 0.88]])} fill="url(#pen-sheen)" />
+        <path d={bandPath(0.56, 0.66, 0.88, 0.90)} fill="currentColor" />
+        <path d={bandPath(0.56, 0.66, 0.88, 0.90)} fill="url(#pen-band)" />
+        <path d={taper([[0.65, 0.74], [1.0, 0.74]])} fill="url(#pen-body)" />
+      </>
+    ),
+  },
+  chisel: {
+    box: "0 0 5.3 16",
+    w: 5.3,
+    h: 16.0,
+    body: (
+      <>
+        <defs>{penDefs("chisel", 5.3, 0.75, 0.95)}</defs>
+        <path d={blade(0.0, 0.16, 0.13, 0.26, 0.30)} fill="currentColor" />
+        <path d={blade(0.0, 0.16, 0.13, 0.26, 0.30)} fill="url(#chisel-sheen)" />
+        <path d={taper([[0.16, 0.26], [0.24, 0.28], [0.35, 0.30], [0.46, 0.33], [0.58, 0.40], [0.68, 0.52], [0.75, 0.66]])} fill="url(#chisel-body)" />
+        <path d={taper([[0.16, 0.26], [0.24, 0.28], [0.35, 0.30], [0.46, 0.33], [0.58, 0.40], [0.68, 0.52], [0.75, 0.66]])} fill="url(#chisel-sheen)" />
+        <path d={bandPath(0.75, 0.95, 0.66, 0.70)} fill="currentColor" />
+        <path d={bandPath(0.75, 0.95, 0.66, 0.70)} fill="url(#chisel-band)" />
+        <path d={taper([[0.95, 0.88], [1.0, 0.88]])} fill="url(#chisel-body)" />
+      </>
+    ),
+  },
+  mono: {
+    box: "0 0 5.3 16",
+    w: 5.3,
+    h: 16.0,
+    body: (
+      <>
+        <defs>{penDefs("mono", 5.3, 0.81, 1.0)}</defs>
+        <path d={taper(MONO_NEEDLE)} fill="currentColor" />
+        <path d={taper(MONO_NEEDLE)} fill="url(#mono-sheen)" />
+        <path d={taper(MONO_BARREL)} fill="url(#mono-body)" />
+        <path d={taper(MONO_BARREL)} fill="url(#mono-sheen)" />
+        <path d={bandPath(0.81, 1.0, 0.52, 0.56)} fill="currentColor" />
+        <path d={bandPath(0.81, 1.0, 0.52, 0.56)} fill="url(#mono-band)" />
+      </>
+    ),
+  },
+  marker: {
+    box: "0 0 5.3 16",
+    w: 5.3,
+    h: 16.0,
+    body: (
+      <>
+        <defs>{penDefs("marker", 5.3, 0.75, 1.0)}</defs>
+        <path d={blade(0.0, 0.25, 0.28, 0.52, 0.50)} fill="currentColor" />
+        <path d={blade(0.0, 0.25, 0.28, 0.52, 0.50)} fill="url(#marker-sheen)" />
+        <path d={taper([[0.25, 0.52], [0.38, 0.44], [0.52, 0.42], [0.62, 0.50], [0.70, 0.62], [0.75, 0.72]])} fill="url(#marker-body)" />
+        <path d={taper([[0.25, 0.52], [0.38, 0.44], [0.52, 0.42], [0.62, 0.50], [0.70, 0.62], [0.75, 0.72]])} fill="url(#marker-sheen)" />
+        <path d={bandPath(0.75, 1.0, 0.72, 0.76)} fill="currentColor" />
+        <path d={bandPath(0.75, 1.0, 0.72, 0.76)} fill="url(#marker-band)" />
+      </>
+    ),
+  },
+  pencil: {
+    box: "0 0 5.3 16",
+    w: 5.3,
+    h: 16.0,
+    body: (
+      <>
+        <defs>{penDefs("pencil", 5.3, 0.72, 0.88)}</defs>
+        <path d={nib([[0, 0.01], [0.04, 0.18], [0.13, 0.20]])} fill="#111115" />
+        <path d={taper([[0.13, 0.20], [0.26, 0.52]])} fill="#43434c" />
+        <path d={taper([[0.13, 0.20], [0.26, 0.52]])} fill="url(#pencil-sheen)" />
+        <path d={taper([[0.26, 0.52], [0.34, 0.52]])} fill="url(#pencil-body)" />
+        <path d={taper([[0.34, 0.52], [1.0, 0.58]])} fill="url(#pencil-body)" />
+        <path d={taper([[0.34, 0.52], [1.0, 0.58]])} fill="url(#pencil-sheen)" />
+        <path d={bandPath(0.72, 0.88, 0.57, 0.57)} fill="currentColor" />
+        <path d={bandPath(0.72, 0.88, 0.57, 0.57)} fill="url(#pencil-band)" />
+      </>
+    ),
+  },
+  eraser: {
+    box: "0 0 10.5 13.5",
+    w: 10.5,
+    h: 13.5,
+    body: (
+      <>
+<g stroke="#96969c" strokeWidth="1.1" fill="none" strokeLinecap="round">
+    <rect x="0.55" y="0.55" width="9.4" height="12.4" rx="1.6"/>
+    <path d="M0.55 8.4 L9.95 8.4"/>
+  </g>
+      </>
+    ),
+  },
+  lasso: {
+    box: "0 0 10.5 13.5",
+    w: 10.5,
+    h: 13.5,
+    body: (
+      <>
+<g stroke="#96969c" strokeWidth="1.1" fill="none" strokeLinecap="round">
+    <ellipse cx="5.25" cy="4.0" rx="4.7" ry="3.45"/>
+    <path d="M7.6 7.1 C8.9 8.4 7.9 10.6 8.9 13.5" strokeWidth="0.85"/>
+  </g>
+      </>
+    ),
+  },
+  text: {
+    box: "0 0 10.5 13.5",
+    w: 10.5,
+    h: 13.5,
+    body: (
+      <>
+<g stroke="#96969c" strokeWidth="1.1" fill="none" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2.15 3.1 L8.35 3.1"/>
+    <path d="M5.25 3.1 L5.25 11.5"/>
+    <path d="M3.75 11.5 L6.75 11.5"/>
+  </g>
+      </>
+    ),
+  },
+  pan: {
+    box: "0 0 10.5 13.5",
+    w: 10.5,
+    h: 13.5,
+    body: (
+      <>
+<g stroke="#96969c" strokeWidth="1.1" fill="none" strokeLinecap="round" strokeLinejoin="round">
+  <path d="M2.15 12.95 L2.15 9.35 C 1.60 9.3 0.90 8.6 1.15 7.9 C 1.40 7.2 2.25 7.25 2.60 7.95 C 2.75 8.2 2.75 8.75 2.75 9.15 L2.15 3.90 C 2.15 2.76 3.90 2.76 3.90 3.90 L3.90 5.90 L5.40 5.90 L5.40 2.90 C 5.40 1.76 7.15 1.76 7.15 2.90 L7.15 6.10 L8.65 6.10 L8.65 3.60 C 8.65 2.46 10.40 2.46 10.40 3.60 L10.40 6.20 L10.40 9.9 C 10.40 11.7 8.50 12.95 7.50 12.95 Z"/>
 </g>
-</svg>
-  ),
-  lasso: (
-    <svg viewBox="0 0 28 52" className="osler-tool-art" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
-<path d="M14 8.4 c6.4 0 9.6 5.2 9.6 11.6 s-4.3 12.4 -9.6 12.4 -9.6 -5.9 -9.6 -12.4 3.2 -11.6 9.6 -11.6 Z"
-      fill="none" stroke="currentColor" strokeWidth="1.7" strokeDasharray="3.2 2.2"/>
-<path d="M14 32.4 c0 7.4 -5.2 7.4 -5.2 12.2" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"/>
-</svg>
-  ),
-  ruler: (
-    <svg viewBox="0 0 28 52" className="osler-tool-art" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
-<rect x="10.5" y="4.2" width="7" height="42.8" rx="1.1" fill="#e9eef4" fillOpacity=".62" stroke="#ffffff" strokeOpacity=".9" strokeWidth=".7"/>
-<rect x="11.2" y="5.2" width=".9" height="40.6" fill="#ffffff" opacity=".95"/>
-<rect x="16.3" y="5.2" width=".7" height="40.6" fill="#ffffff" opacity=".45"/>
-<g stroke="#4c545f" strokeWidth=".6" opacity=".8"><path d="M10.5 8.0 h3.6"/><path d="M10.5 10.6 h2.1"/><path d="M10.5 13.2 h2.1"/><path d="M10.5 15.8 h2.1"/><path d="M10.5 18.4 h3.6"/><path d="M10.5 21.0 h2.1"/><path d="M10.5 23.6 h2.1"/><path d="M10.5 26.2 h2.1"/><path d="M10.5 28.8 h3.6"/><path d="M10.5 31.4 h2.1"/><path d="M10.5 34.0 h2.1"/><path d="M10.5 36.6 h2.1"/><path d="M10.5 39.2 h3.6"/><path d="M10.5 41.8 h2.1"/><path d="M10.5 44.4 h2.1"/></g>
-</svg>
-  ),
-  pencil: (
-    <svg viewBox="0 0 28 52" className="osler-tool-art" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
-<ellipse cx="14" cy="49" rx="6.2" ry="1.4" fill="#0b0f14" opacity="0.5" filter="url(#soft)"/>
-<path d="M14 3.2 L17.7 12.4 L10.3 12.4 Z" fill="#f6dcb8"/>
-<path d="M14 3.2 L15.2 6.6 L12.8 6.6 Z" fill="#2b3138"/>
-<rect x="9.7" y="11.8" width="8.6" height="27.4" rx="1.1" fill="url(#wood)"/>
-<path d="M12.4 12.4 v26.4" stroke="#8a5a22" strokeWidth=".7" opacity=".45"/>
-<path d="M15.7 12.4 v26.4" stroke="#8a5a22" strokeWidth=".7" opacity=".45"/>
-<rect x="11.1" y="12.6" width="1.2" height="26" fill="#ffffff" opacity=".45"/>
-<rect x="9.7" y="39" width="8.6" height="3.2" fill="url(#metDark)"/>
-<rect x="9.7" y="42" width="8.6" height="5.2" rx="2.4" fill="#f0a6a0"/>
-<rect x="10.6" y="42.8" width="1.5" height="3.6" rx=".75" fill="#ffffff" opacity=".45"/>
-</svg>
-  ),
+      </>
+    ),
+  },
+  ruler: {
+    box: "0 0 10.5 13.5",
+    w: 10.5,
+    h: 13.5,
+    body: (
+      <>
+<g stroke="#96969c" fill="none" strokeLinecap="round">
+    <rect x="0.55" y="0.55" width="9.4" height="12.4" rx="1.2" strokeWidth="1.1"/>
+    <path d="M4.65 0.55 L4.65 12.95" strokeWidth="1.1"/>
+    <g strokeWidth="1"><path d="M0.55 2.00 L4.60 2.00"/><path d="M0.55 4.00 L3.10 4.00"/><path d="M0.55 6.00 L4.60 6.00"/><path d="M0.55 8.00 L3.10 8.00"/><path d="M0.55 10.00 L4.60 10.00"/><path d="M0.55 12.00 L3.10 12.00"/></g>
+  </g>
+      </>
+    ),
+  },
 };
 
-export function ToolArt({ name, size = 26 }: { name: ToolName; size?: number }) {
+/** How long a tool is drawn standing in the bar, in CSS pixels. Longer than the
+ *  bar is tall: the bar crops it, which is what makes the row read as a tray. */
+export const TRAY_LENGTH = 76;
+/** How long the armed tool is drawn where it stands out of the bar. */
+export const RISEN_LENGTH = 76;
+/** The height of one slot in the bar. */
+export const ROW_HEIGHT = 34;
+/** How far a standing tool is lifted above its slot, so its tip sits just under
+ *  the bar's top edge and its foot just above the bottom one, as in the
+ *  reference: the whole tool is on show rather than cropped by the bar. */
+export const TRAY_TOP = -6.5;
+
+/** The design height the drawings are cut against: the pens and the pencil are
+ *  26 units tall, and the flat tools are cut to a fraction of that in their own
+ *  viewBoxes, so every drawing is scaled by its own height rather than sharing
+ *  one length. */
+const ROW_UNIT = 26;
+
+/** Whether a tool is longer than the row, and so stands in the bar with the
+ *  bar cropping its foot. A drawing that fits sits whole in the middle instead. */
+export function toolStands(name: ToolName) {
+  return (ART[name].h * TRAY_LENGTH) / ROW_UNIT > ROW_HEIGHT;
+}
+
+/** How long the icon tools are drawn: a step shorter than the pens, so the
+ *  group on the right of the tray reads as a different kind of control. */
+export const ICON_TRAY_LENGTH = 46;
+
+/** How wide a tool stands in the tray at a given drawn length. Read from the
+ *  drawing's own viewBox, so a re-cut drawing with a bigger tip or a slimmer
+ *  body sizes itself. */
+export function toolSlotWidthAt(name: ToolName, length: number) {
+  const art = ART[name];
+  return (art.w * length) / ROW_UNIT;
+}
+
+/** How wide a tool stands in the tray. */
+export function toolSlotWidth(name: ToolName) {
+  return toolSlotWidthAt(name, TRAY_LENGTH);
+}
+
+export function ToolArt({
+  name,
+  size = 26,
+  tray = false,
+  trayLength = TRAY_LENGTH,
+}: {
+  name: ToolName;
+  size?: number;
+  tray?: boolean;
+  /** How long the tool is drawn where it stands in the tray. */
+  trayLength?: number;
+}) {
+  const art = ART[name];
+  const length = ((tray ? trayLength : size) * art.h) / ROW_UNIT;
+  const width = (length * art.w) / art.h;
+  // A long tool stands on the bar's floor with its tip up and the bar crops its
+  // foot. A drawing shorter than the row is whole, so it sits centred in it.
+  const standing = tray && length > ROW_HEIGHT;
   return (
     <span
       className="osler-tool-slot"
       aria-hidden
-      style={{ width: size, height: size }}
+      style={{
+        width: tray ? width : size,
+        height: size,
+        position: tray ? "relative" : undefined,
+        overflow: tray ? "visible" : undefined,
+        // The tip paths are filled with currentColor: this is where the armed
+        // ink colour reaches them.
+        color: "var(--osler-ink)",
+      }}
     >
-      {ART[name]}
+      <svg
+        viewBox={art.box}
+        width={width}
+        height={length}
+        fill="none"
+        style={
+          !tray
+            ? { display: "block" }
+            : standing
+              ? { position: "absolute", top: TRAY_TOP, left: "50%", transform: "translateX(-50%)", display: "block" }
+              : { position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)", display: "block" }
+        }
+      >
+        {art.body}
+      </svg>
     </span>
-  );
-}
-
-/** The shared gradients the drawings reference. Mounted once per bar. */
-export function ToolArtDefs() {
-  return (
-    <svg width="0" height="0" aria-hidden style={{ position: "absolute" }}>
-<defs>
-  <linearGradient id="met" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stopColor="#59606b"/><stop offset=".14" stopColor="#c6cdd7"/>
-    <stop offset=".32" stopColor="#fbfcfd"/><stop offset=".58" stopColor="#c2c9d3"/>
-    <stop offset=".84" stopColor="#7b838f"/><stop offset="1" stopColor="#474e58"/>
-  </linearGradient>
-  <linearGradient id="metDark" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stopColor="#343b44"/><stop offset=".28" stopColor="#9aa2ad"/>
-    <stop offset=".55" stopColor="#c8cfd8"/><stop offset="1" stopColor="#2f353d"/>
-  </linearGradient>
-  <linearGradient id="whiteBody" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stopColor="#b3bbc6"/><stop offset=".2" stopColor="#ffffff"/>
-    <stop offset=".6" stopColor="#e9edf2"/><stop offset="1" stopColor="#98a0ab"/>
-  </linearGradient>
-  <linearGradient id="ink" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stopColor="var(--osler-ink-dark, #204ba1)"/><stop offset=".3" stopColor="var(--osler-ink-light, #86abf5)"/>
-    <stop offset=".66" stopColor="var(--osler-ink, #2f6fed)"/><stop offset="1" stopColor="var(--osler-ink-dark, #204ba1)"/>
-  </linearGradient>
-  <linearGradient id="inkBody" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stopColor="var(--osler-ink-dark, #1a3c80)"/><stop offset=".28" stopColor="var(--osler-ink-light, #7fa7f6)"/>
-    <stop offset=".7" stopColor="var(--osler-ink, #2f6fed)"/><stop offset="1" stopColor="var(--osler-ink-dark, #183a7b)"/>
-  </linearGradient>
-  <linearGradient id="wood" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stopColor="#a8722f"/><stop offset=".24" stopColor="#f6d8a8"/>
-    <stop offset=".58" stopColor="#e0b071"/><stop offset="1" stopColor="#94601f"/>
-  </linearGradient>
-  <linearGradient id="glass" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stopColor="#ffffff" stopOpacity=".30"/><stop offset=".26" stopColor="#ffffff" stopOpacity=".85"/>
-    <stop offset=".62" stopColor="#ffffff" stopOpacity=".42"/><stop offset="1" stopColor="#ffffff" stopOpacity=".22"/>
-  </linearGradient>
-  <linearGradient id="blackBody" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stopColor="#1b1f25"/><stop offset=".22" stopColor="#5c636e"/>
-    <stop offset=".4" stopColor="#8b929c"/><stop offset=".7" stopColor="#33383f"/><stop offset="1" stopColor="#15181d"/>
-  </linearGradient>
-  <linearGradient id="rubber" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stopColor="#b9c0ca"/><stop offset=".2" stopColor="#fdfefe"/>
-    <stop offset=".62" stopColor="#e6eaef"/><stop offset="1" stopColor="#aeb6c0"/>
-  </linearGradient>
-  <linearGradient id="sleeve" x1="0" y1="0" x2="1" y2="0">
-    <stop offset="0" stopColor="#7c848f"/><stop offset=".24" stopColor="#d6dbe2"/>
-    <stop offset=".66" stopColor="#b6bdc6"/><stop offset="1" stopColor="#737b86"/>
-  </linearGradient>
-  <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation=".9"/></filter>
-</defs>
-    </svg>
   );
 }

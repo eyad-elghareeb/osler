@@ -18,12 +18,29 @@
 import { MAX_DOCUMENT_BYTES } from "./sync-docs";
 
 /** Kinds whose documents are segmented across multiple rows. qbank (quiz
- *  progress) and sessions (attempt history) are the per-user kinds that
- *  can outgrow one row: an unsegmented kind whose merged document passes
- *  MAX_DOCUMENT_BYTES can never sync again — the write 400s mid-loop before
- *  ANY kind of the batch is stored, starving the user's entire sync forever.
+ *  progress), sessions (attempt history) and annotations (every stroke on
+ *  every page) are the per-user kinds that can outgrow one row: an
+ *  unsegmented kind whose merged document passes MAX_DOCUMENT_BYTES can never
+ *  sync again — the write 400s mid-loop before ANY kind of the batch is
+ *  stored, starving the user's entire sync forever.
+ *
+ *  Annotations reach the ceiling sooner than they sound like they should: one
+ *  stroke of 120 points is about 2,180 bytes as a record, a densely written
+ *  page of 40 of them about 87,000, so 2,000,000 bytes is roughly 23 pages.
+ *  That is one student's week, and the failure it caused was their whole sync
+ *  stopping, not their marks going unsynced.
+ *
  *  Add further kinds here and their rows follow the same packing rules. */
-export const SEGMENTED_KINDS: ReadonlySet<string> = new Set(["qbank", "sessions", "tracker"]);
+export const SEGMENTED_KINDS: ReadonlySet<string> = new Set(["qbank", "sessions", "tracker", "annotations"]);
+
+/** Kinds that stay on their plain row while everything fits in one segment.
+ *
+ *  qbank, sessions and tracker were segmented before this existed, so their
+ *  rows are already `base:1` and keep that shape: renaming them back would
+ *  rewrite every user's rows for no gain. `annotations` was a plain kind until
+ *  it needed segmenting, so a page with a few strokes keeps exactly the row it
+ *  has today and only grows a second segment when the first one fills. */
+export const PLAIN_ROW_WHILE_SINGLE: ReadonlySet<string> = new Set(["annotations"]);
 
 export const SEGMENT_SEPARATOR = ":";
 
@@ -102,6 +119,15 @@ export function packKindSegments(
   }
   flush();
   const deleteKinds: string[] = [];
+  if (segments.length === 1 && PLAIN_ROW_WHILE_SINGLE.has(base)) {
+    // One segment's worth of records is the plain document again: same row, no
+    // numbered sibling, so a light page is stored exactly as it was before the
+    // kind was segmented. Any numbered rows an earlier, denser document left
+    // behind are deleted, or they would serve a stale copy and be counted
+    // twice against the user's quota.
+    for (let n = 1; n <= existingSegmentCount; n++) deleteKinds.push(segmentKind(base, n));
+    return { segments: [{ ...segments[0], kind: base }], deleteKinds };
+  }
   for (let n = segments.length + 1; n <= existingSegmentCount; n++) deleteKinds.push(segmentKind(base, n));
   return { segments, deleteKinds };
 }

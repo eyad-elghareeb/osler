@@ -31,6 +31,7 @@
 
 import type { ContentTreeNode } from "./types";
 import { routeFor, type OslerRouteParams } from "./navigation";
+import { isPdfPath } from "./pdf-file";
 import type { OslerView } from "@/components/osler/app-shell";
 import type { TrackerLink } from "./tracker/types";
 
@@ -65,6 +66,9 @@ export function linkToRoute(link: TrackerLink): { view: OslerView; params: Osler
     case "video":
       return { view: "videos", params: isPackUid(uid) ? { uid } : { video: uid } };
     case "library":
+      // A PDF is not a Library item any more — its own section owns it, and a
+      // link that landed in the Library would open a hub that cannot show it.
+      if (isPdfPath(uid)) return { view: "pdfs", params: { article: uid } };
       return { view: "library", params: isPackUid(uid) ? { uid } : { article: uid } };
     default:
       return null;
@@ -111,15 +115,22 @@ export function syncUrlParam(param: string, value: string | null): void {
  * (`?article=<path>`) — the shared URL opens the same page, not the pack's
  * first item. Video and library FOLDERS are packs (a folder can hold
  * several videos), so they link by pack uid (`?uid=`), which the hub resolves
- * to the pack's first item.
+ * to the pack's first item. A PDF is a Library file but not a Library *item*:
+ * it links to the PDFs section, which is the only hub that shows it.
  */
 export function routeForContentNode(
   node: Pick<ContentTreeNode, "type" | "uid"> & Partial<Pick<ContentTreeNode, "path" | "files">>,
 ): string | null {
   switch (node.type) {
     case "library": {
-      const file = node.files?.find((f) => /\.(md|html|pdf|epub)$/i.test(f));
-      if (file && node.path) return routeFor("library", { article: `${node.path}${file}` });
+      // A text article stays in the Library; a PDF links into its own section.
+      // Text wins when a folder holds both, because that is the half the
+      // Library card actually shows.
+      const files = node.files ?? [];
+      const text = files.find((f) => /\.(md|html|epub)$/i.test(f));
+      if (text && node.path) return routeFor("library", { article: `${node.path}${text}` });
+      const pdf = files.find((f) => isPdfPath(f));
+      if (pdf && node.path) return routeFor("pdfs", { article: `${node.path}${pdf}` });
       return routeFor("library", { uid: node.uid });
     }
     case "flashcard":

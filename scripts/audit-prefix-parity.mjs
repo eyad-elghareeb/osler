@@ -57,6 +57,10 @@ const ACCEPT = [
   "/content-files/qbank/cardio",
   "content-files/qbank/cardio/",
   "content-files/library/  ",
+  // The pdf category: the PDF shelf's own keyspace, and the one a copy or a
+  // verify is most likely to name by hand.
+  "content-files/pdf",
+  "content-files/pdf/cardiology/",
 ];
 for (const raw of ACCEPT) {
   const r = mod.parseContentPrefix(raw);

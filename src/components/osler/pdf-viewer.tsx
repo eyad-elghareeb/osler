@@ -21,7 +21,17 @@ const PdfReader = dynamic(
   { ssr: false }
 );
 
-export function PdfViewer({ url, title }: { url: string; title: string }) {
+export function PdfViewer({
+  url,
+  title,
+  startPage,
+  sourcePath,
+}: {
+  url: string;
+  title: string;
+  startPage?: number;
+  sourcePath?: string;
+}) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
 
@@ -29,7 +39,7 @@ export function PdfViewer({ url, title }: { url: string; title: string }) {
   // phone included: a phone cannot render a PDF in an iframe, which is why the
   // old surface offered a download instead. With the flag off nothing changes.
   if (isExperimentalOn("annotations")) {
-    return <PdfReader url={url} title={title} />;
+    return <PdfReader url={url} title={title} startPage={startPage} sourcePath={sourcePath} />;
   }
 
   if (isMobile) {

@@ -24,14 +24,29 @@ import { useI18n } from "./i18n-provider";
 import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import { isExperimentalOn } from "@/lib/osler/experimental";
 import { annotationsStore } from "@/lib/osler/annotations-store";
-import { articleHighlights, notes } from "@/lib/osler/storage";
+import { articleHighlights, notes, settings } from "@/lib/osler/storage";
 import {
+  buildBackup,
   contextAround,
   fingerprint,
   groupBySource,
   noteDraftFrom,
+  noteIdFor,
+  parseBackup,
+  reanchorAll,
+  sourceHref,
   type Annotation,
+  type AnnotationSource,
 } from "@/lib/osler/annotations";
+import {
+  DEFAULT_TOOL_SETTINGS,
+  TOOL_SETTINGS_KEY,
+  normaliseToolSettings,
+  readToolSettings,
+  serialiseToolSettings,
+  type AnnotationToolId,
+  type ToolSettings,
+} from "@/lib/osler/annotation-tools";
 
 /** The element the reader paints into; its text is the coordinate space the
  *  highlighter's offsets were measured against. */
@@ -42,8 +57,10 @@ function readArticleText(): string {
   return document.querySelector(ARTICLE_BODY_SELECTOR)?.textContent ?? "";
 }
 
-function articleHref(path: string): string {
-  return `/library/?article=${encodeURIComponent(path)}`;
+/** Where a document lives. One helper in the model owns that decision, so a
+ *  PDF mark links to the PDF reader rather than to the library. */
+function articleHref(source: AnnotationSource): string {
+  return sourceHref(source) ?? `/library/?article=${encodeURIComponent(source.path)}`;
 }
 
 function AnnotationCard({
@@ -52,12 +69,17 @@ function AnnotationCard({
   onDelete,
   onToNote,
   toNoteLabel,
+  stale = false,
+  staleLabel,
 }: {
   item: Annotation;
   onSaveNote: (id: string, note: string) => void;
   onDelete: (id: string) => void;
   onToNote: (item: Annotation) => void;
   toNoteLabel: string;
+  /** The passage this mark was made on is no longer in the article. */
+  stale?: boolean;
+  staleLabel?: string;
 }) {
   const { t } = useI18n();
   const [editing, setEditing] = React.useState(false);
@@ -70,6 +92,9 @@ function AnnotationCard({
 
   return (
     <div className="rounded-xl border border-border bg-card p-3 flex flex-col gap-2">
+      {stale && staleLabel ? (
+        <p className="text-[10px] font-medium uppercase tracking-wide text-warning">{staleLabel}</p>
+      ) : null}
       {quote ? (
         <p className="text-xs text-muted-foreground border-s-2 border-primary/40 ps-2 line-clamp-3">
           {quote}
@@ -152,6 +177,7 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
   const enabled = isExperimentalOn("annotations");
   const [items, setItems] = React.useState<Annotation[]>([]);
   const [open, setOpen] = React.useState(false);
+  const [backupNote, setBackupNote] = React.useState<string | null>(null);
   // A sheet over the reader is a modal: it has to take focus, keep Tab inside
   // it, and give focus back to the pill when it closes.
   const sheetRef = useModalFocus<HTMLDivElement>(open);
@@ -229,10 +255,21 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
 
   if (!enabled || !articlePath) return null;
 
+  // A mark whose passage is no longer in the text is kept and said out loud:
+  // content gets re-published, a sentence gets reworded, and a student's note
+  // must never disappear because of it. The list shows the mark as not found
+  // rather than dropping it, and says how many are in that state.
+  const bodyText = readArticleText();
+  const stale = new Set(bodyText ? reanchorAll(items, bodyText).stale : []);
+
   const saveNote = (id: string, note: string) => {
     void annotationsStore.updateNote(id, note).then(reload);
   };
   const remove = (id: string) => {
+    // The note made from this mark goes with it: a note left behind is prose
+    // with nothing to open it from, and its own tombstone keeps a pull from
+    // another device bringing it back.
+    void notes.delete(noteIdFor(id)).catch(() => {});
     void annotationsStore.remove(id).then(reload);
   };
   const toNote = (item: Annotation) => {
@@ -240,7 +277,7 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
     const now = Date.now();
     void notes
       .save({
-        id: `note-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        id: noteIdFor(item.id),
         title: draft.title,
         body: draft.body,
         tags: draft.tags,
@@ -294,9 +331,14 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
                     onDelete={remove}
                     onToNote={toNote}
                     toNoteLabel={t("annotations.toNote")}
+                    stale={stale.has(item.id)}
+                    staleLabel={t("annotations.staleTag")}
                   />
                 ))}
               </div>
+            )}
+            {stale.size > 0 && (
+              <p className="text-[11px] text-warning">{t("annotations.stale", { count: stale.size })}</p>
             )}
             <p className="text-[11px] text-muted-foreground">{t("annotations.localOnly")}</p>
           </div>
@@ -306,10 +348,28 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
   );
 }
 
-export function AnnotationsFromReading() {
+export function AnnotationsFromReading({ scope = "all" }: { scope?: "all" | "pdf" } = {}) {
   const { t } = useI18n();
   const enabled = isExperimentalOn("annotations");
   const [items, setItems] = React.useState<Annotation[]>([]);
+  const [backupNote, setBackupNote] = React.useState<string | null>(null);
+  // The pens, so a backup carries them and a restore puts them back. They are
+  // preferences in their own settings record, so nothing here can reach a
+  // stroke: a restore of the marks and a restore of the pens are separate
+  // writes, and neither can resurrect or re-colour the other.
+  const [pens, setPens] = React.useState<Record<AnnotationToolId, ToolSettings>>(DEFAULT_TOOL_SETTINGS);
+
+  React.useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    void settings
+      .get(TOOL_SETTINGS_KEY)
+      .then((raw) => {
+        if (!cancelled) setPens(readToolSettings(raw));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [enabled]);
 
   const reload = React.useCallback(() => {
     if (!enabled) return;
@@ -324,14 +384,27 @@ export function AnnotationsFromReading() {
 
   if (!enabled) return null;
 
-  const groups = groupBySource(items);
-  const total = items.length;
+  // The PDFs hub shows the same list narrowed to what was marked in a PDF, so
+  // a student can find a page they marked without opening the documents one by
+  // one. One component, one merge, one set of links.
+  const shown = scope === "pdf" ? items.filter((item) => item.source.type === "pdf") : items;
+  const groups = groupBySource(shown);
+  const total = shown.length;
+  const emptyText = scope === "pdf" ? t("annotations.pdfMarks.empty") : t("annotations.reading.empty");
+  // A PDF is a document, not an article: the same list, the same count, the
+  // right word for what it is counting.
+  const subtitle = scope === "pdf"
+    ? groups.length === 1
+      ? t("annotations.pdfMarks.subtitleOne", { count: total })
+      : t("annotations.pdfMarks.subtitle", { count: total, sources: groups.length })
+    : t("annotations.reading.subtitle", { count: total, sources: groups.length });
+  const openLabel = scope === "pdf" ? t("annotations.pdfMarks.open") : t("annotations.openSource");
 
   const toNote = (item: Annotation) => {
     const draft = noteDraftFrom(item);
     const now = Date.now();
     void notes.save({
-      id: `note-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      id: noteIdFor(item.id),
       title: draft.title,
       body: draft.body,
       tags: draft.tags,
@@ -340,14 +413,81 @@ export function AnnotationsFromReading() {
     });
   };
 
+  /** A file the student owns: sync only helps a device that is signed in and
+   *  online, and this is the fallback for the one that is not. */
+  const saveBackup = () => {
+    void annotationsStore.backup().then((records) => {
+      const blob = new Blob([JSON.stringify(buildBackup(records, Date.now(), { ...pens }), null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `osler-marks-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+    });
+  };
+
+  const restoreBackup = (file: File) => {
+    void file
+      .text()
+      .then((text) => parseBackup(text))
+      .then((read) => {
+        if (read.error) {
+          setBackupNote(t("annotations.backup.failed"));
+          return;
+        }
+        // A file written before the pens had settings of their own carries no
+        // pens, and that is not an error: the marks still come back.
+        if (read.tools) {
+          const restored = normaliseToolSettings(read.tools);
+          setPens(restored);
+          void settings.set(TOOL_SETTINGS_KEY, serialiseToolSettings(restored)).catch(() => {});
+        }
+        return annotationsStore.importAll(read.items).then((live) => {
+          setBackupNote(t("annotations.backup.restored", { count: live.length }));
+          reload();
+        });
+      });
+  };
+
   return (
     <section className="rounded-xl border border-border bg-card p-3 flex flex-col gap-3">
+      <div className="flex items-start justify-between gap-2">
+        <h2 className="text-sm font-semibold">
+          {scope === "pdf" ? t("annotations.pdfMarks.title") : t("annotations.reading.title")}
+        </h2>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={saveBackup}
+            className="rounded-lg px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted/60"
+          >
+            {t("annotations.backup.export")}
+          </button>
+          <label className="cursor-pointer rounded-lg px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted/60">
+            {t("annotations.backup.import")}
+            <input
+              type="file"
+              accept="application/json,.json"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) restoreBackup(file);
+                event.target.value = "";
+              }}
+            />
+          </label>
+        </div>
+      </div>
+      {backupNote && <p className="text-xs text-muted-foreground">{backupNote}</p>}
       <div>
-        <h2 className="text-sm font-semibold">{t("annotations.reading.title")}</h2>
+        <p className="sr-only">{subtitle}</p>
         <p className="text-xs text-muted-foreground">
           {total === 0
-            ? t("annotations.reading.empty")
-            : t("annotations.reading.subtitle", { count: total, sources: groups.length })}
+            ? emptyText
+            : subtitle}
         </p>
       </div>
       {groups.map((group) => (
@@ -357,10 +497,10 @@ export function AnnotationsFromReading() {
               {group.source.title || group.source.path}
             </p>
             <Link
-              href={articleHref(group.source.path)}
+              href={articleHref(group.source)}
               className="text-xs text-primary hover:underline shrink-0"
             >
-              {t("annotations.openSource")}
+              {openLabel}
             </Link>
           </div>
           {group.items.map((item) => (

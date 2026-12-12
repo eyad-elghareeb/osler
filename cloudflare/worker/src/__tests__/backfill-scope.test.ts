@@ -143,8 +143,12 @@ describe("parseBackfillScope", () => {
   });
 
   it("covers every walkable category", () => {
+    // The PDF shelf is its own storage category, so the walk, the prefix
+    // parser and the manifest rebuild all have to know it. Adding a category
+    // here without teaching `r2-keys.ts` about it (or the other way round) is
+    // already a compile error; this pins the list itself.
     expect([...BACKFILL_CATEGORIES].sort()).toEqual(
-      ["flashcard", "library", "osce", "qbank", "videos"].sort(),
+      ["flashcard", "library", "osce", "pdf", "qbank", "videos"].sort(),
     );
   });
 });

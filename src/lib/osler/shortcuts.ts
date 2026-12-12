@@ -30,6 +30,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   action("global.theme", "global", "mod+j"),
   action("global.dashboard", "global", "g d"),
   action("global.library", "global", "g l"),
+  action("global.pdfs", "global", "g b"),
   action("global.qbank", "global", "g q"),
   action("global.flashcards", "global", "g f"),
   action("global.tracker", "global", "g t"),
