@@ -43,9 +43,9 @@ const TOOLS: { id: ToolName; label: string; live: boolean }[] = [
   { id: "pen", label: "pen", live: true },
   { id: "mono", label: "mono", live: true },
   { id: "marker", label: "marker", live: true },
-  { id: "eraser", label: "eraser", live: false },
-  { id: "lasso", label: "lasso", live: false },
-  { id: "ruler", label: "ruler", live: false },
+  { id: "eraser", label: "eraser", live: true },
+  { id: "lasso", label: "lasso", live: true },
+  { id: "ruler", label: "ruler", live: true },
   { id: "pencil", label: "pencil", live: true },
 ];
 

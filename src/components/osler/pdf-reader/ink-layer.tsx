@@ -1,0 +1,383 @@
+"use client";
+
+/**
+ * Our own ink layer.
+ *
+ * pdf.js can draw a stroke but cannot answer a question about one: its ink
+ * editors hold the geometry privately, so an eraser cannot tell which stroke
+ * is under the pencil and a lasso cannot tell which strokes it looped. That is
+ * why the eraser, lasso and ruler live here, on top of the page, over a model
+ * we own.
+ *
+ * Coordinates are the page's, normalised to 0–1 across the page box, so a
+ * stroke drawn at 40% zoom on a phone and one drawn at 200% on an iPad land in
+ * the same place, and a zoom does not move the ink. Widths are stored the same
+ * way, as a fraction of the page width, so a hairline stays a hairline.
+ *
+ * The layer is pointer-driven and passive in the DOM: it never takes the
+ * pointer unless a tool that draws is armed, so reading, selecting text and
+ * scrolling the document keep working exactly as they did.
+ */
+
+import * as React from "react";
+import {
+  constrainToLine,
+  distanceToStroke,
+  pointInPolygon,
+  strokeUnder,
+  strokesInPolygon,
+  type Point,
+} from "@/lib/osler/ink-geometry";
+import type { InkStroke } from "@/lib/osler/annotations";
+
+export type InkToolName = "pen" | "mono" | "pencil" | "eraser" | "lasso" | "ruler";
+
+export interface InkMark extends InkStroke {
+  id: string;
+  /** pdf.js page number, 1-based, as it appears in `data-page-number`. */
+  page: number;
+  colour: string;
+  /** Width as a fraction of the page width, so zoom cannot change it. */
+  width: number;
+  opacity: number;
+}
+
+interface PageBox {
+  page: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface InkLayerProps {
+  /** The scrolling container that holds the pages. */
+  container: HTMLElement | null;
+  /** Bumped whenever pdf.js has rendered, scaled or reflowed a page. */
+  revision: number;
+  tool: InkToolName | "none";
+  colour: string;
+  /** The weight slider, in points; converted to a page fraction on the way in. */
+  weight: number;
+  opacity: number;
+  onEdited: () => void;
+  /** Called with the number of selected strokes, so the bar can offer delete. */
+  onSelection: (count: number) => void;
+  labels: { lassoHint: string };
+}
+
+/** Points per page box, as pdf.js lays them out inside `.pdfViewer`. */
+function measurePages(container: HTMLElement | null): PageBox[] {
+  if (!container) return [];
+  // The layer is a sibling of `.pdfViewer`, not a child of it: pdf.js empties
+  // its viewer element when it boots, so anything React put there disappears.
+  const viewer = container.querySelector<HTMLElement>(".pdfViewer");
+  const shiftX = viewer?.offsetLeft ?? 0;
+  const shiftY = viewer?.offsetTop ?? 0;
+  const boxes: PageBox[] = [];
+  for (const element of Array.from(container.querySelectorAll<HTMLElement>(".pdfViewer .page"))) {
+    const page = Number(element.dataset.pageNumber || 0);
+    if (!page) continue;
+    boxes.push({
+      page,
+      left: shiftX + element.offsetLeft,
+      top: shiftY + element.offsetTop,
+      width: element.offsetWidth,
+      height: element.offsetHeight,
+    });
+  }
+  return boxes;
+}
+
+function pageAt(boxes: PageBox[], container: HTMLElement, clientX: number, clientY: number) {
+  const base = container.getBoundingClientRect();
+  const x = clientX - base.left;
+  const y = clientY - base.top;
+  for (const box of boxes) {
+    if (x >= box.left && x <= box.left + box.width && y >= box.top && y <= box.top + box.height) {
+      return { box, u: (x - box.left) / box.width, v: (y - box.top) / box.height };
+    }
+  }
+  return null;
+}
+
+/**
+ * How wide each tool draws, as a fraction of the page width. A page is about
+ * 612 points wide, so a 2pt line is 2/612 of it: storing the fraction rather
+ * than a pixel count is what keeps the same line the same weight at every
+ * zoom, and what lets the technical pen ignore the slider.
+ */
+function widthFraction(tool: InkToolName, weight: number): number {
+  const points = tool === "mono" ? 0.9 : tool === "pencil" ? Math.max(0.8, weight * 0.7) : weight;
+  return points / 612;
+}
+
+function pathFor(mark: InkMark, box: PageBox): string {
+  const { points } = mark;
+  if (points.length < 4) {
+    const x = points[0] * box.width;
+    const y = points[1] * box.height;
+    // A tap is a dot: a zero-length path with a round cap draws one.
+    return `M ${x} ${y} L ${x + 0.01} ${y}`;
+  }
+  let d = "";
+  for (let i = 0; i < points.length; i += 2) {
+    d += `${i === 0 ? "M" : "L"} ${points[i] * box.width} ${points[i + 1] * box.height} `;
+  }
+  return d;
+}
+
+export function InkLayer(props: InkLayerProps) {
+  const { container, revision, tool, colour, weight, opacity, onEdited, onSelection, labels } = props;
+  const [pages, setPages] = React.useState<PageBox[]>([]);
+  const [marks, setMarks] = React.useState<InkMark[]>([]);
+  const [draft, setDraft] = React.useState<InkMark | null>(null);
+  const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
+  const [selected, setSelected] = React.useState<string[]>([]);
+  const drawing = React.useRef<{ page: number; width: number; height: number } | null>(null);
+
+  // Page boxes move on every zoom, reflow and render, and nothing in the DOM
+  // tells us when: pdf.js writes inline styles. Measuring on the revision the
+  // reader bumps, and on resize, covers both.
+  React.useEffect(() => {
+    const measure = () => setPages(measurePages(container));
+    measure();
+    if (!container || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [container, revision]);
+
+  const active = tool !== "none";
+
+  /** Take the nearest stroke to a point on a page, if the finger is on one. */
+  const eraseAt = React.useCallback(
+    (page: number, point: Point, width: number) => {
+      const reach = 16 / Math.max(1, width);
+      let removed = false;
+      setMarks((current) => {
+        const onPage = current.filter((mark) => mark.page === page);
+        const index = strokeUnder(
+          onPage.map((mark) => ({ points: mark.points, pressures: mark.pressures })),
+          point,
+          reach,
+        );
+        if (index < 0) return current;
+        removed = true;
+        return current.filter((mark) => mark.id !== onPage[index].id);
+      });
+      if (removed) onEdited();
+    },
+    [onEdited],
+  );
+
+  // The pointer belongs to the layer only while a tool that draws is armed.
+  // Otherwise a scroll, a text selection and a highlight all stay pdf.js's.
+  React.useEffect(() => {
+    if (!container || !active) return;
+    const style = container.style;
+    const previous = style.touchAction;
+    style.touchAction = "none";
+
+    const down = (event: PointerEvent) => {
+      if (event.button !== 0 && event.pointerType === "mouse") return;
+      const boxes = measurePages(container);
+      setPages(boxes);
+      const hit = pageAt(boxes, container, event.clientX, event.clientY);
+      if (!hit) return;
+      const point = { x: hit.u, y: hit.v };
+      const pageMarks = marks.filter((mark) => mark.page === hit.box.page);
+      const ink: InkStroke[] = pageMarks.map((mark) => ({ points: mark.points, pressures: mark.pressures }));
+
+      if (tool === "eraser") {
+        // The eraser keeps going while the pencil is down, the way a rubber
+        // does: one tap is a tap, a drag clears a run of strokes.
+        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height };
+        eraseAt(hit.box.page, point, hit.box.width);
+        event.preventDefault();
+        return;
+      }
+
+      if (tool === "lasso") {
+        event.preventDefault();
+        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height };
+        setLasso({ page: hit.box.page, points: [hit.u, hit.v] });
+        return;
+      }
+
+      event.preventDefault();
+      drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height };
+      setDraft({
+        id: `draft-${Date.now()}`,
+        page: hit.box.page,
+        points: [hit.u, hit.v],
+        pressures: [event.pressure || 0.5],
+        colour,
+        width: widthFraction(tool as InkToolName, weight),
+        opacity: tool === "pencil" ? Math.min(opacity, 0.75) : tool === "mono" ? 1 : opacity,
+      });
+      setSelected([]);
+    };
+
+    const move = (event: PointerEvent) => {
+      const box = drawing.current;
+      if (!box) return;
+      const boxes = pages.length ? pages : measurePages(container);
+      const page = boxes.find((candidate) => candidate.page === box.page);
+      if (!page) return;
+      const base = container.getBoundingClientRect();
+      const u = (event.clientX - base.left - page.left) / page.width;
+      const v = (event.clientY - base.top - page.top) / page.height;
+      const pressure = event.pressure || 0.5;
+
+      if (tool === "eraser") {
+        eraseAt(page.page, { x: u, y: v }, page.width);
+        return;
+      }
+
+      if (tool === "lasso") {
+        setLasso((current) => {
+          if (!current) return current;
+          const last = { x: current.points[current.points.length - 2], y: current.points[current.points.length - 1] };
+          // Sample densely: the even-odd test can only see points it has.
+          if (Math.hypot(u - last.x, v - last.y) < 0.004) return current;
+          return { ...current, points: [...current.points, u, v] };
+        });
+        return;
+      }
+
+      setDraft((current) => {
+        if (!current) return current;
+        if (tool === "ruler") {
+          const end = constrainToLine(
+            { x: current.points[0], y: current.points[1] },
+            { x: u, y: v },
+          );
+          return { ...current, points: [current.points[0], current.points[1], end.x, end.y], pressures: [0.5, 0.5] };
+        }
+        const lastX = current.points[current.points.length - 2];
+        const lastY = current.points[current.points.length - 1];
+        // One sample per CSS pixel of travel is already finer than the eye;
+        // more than that is bytes for nothing.
+        if (Math.hypot(u - lastX, v - lastY) < 0.0025) return current;
+        return {
+          ...current,
+          points: [...current.points, u, v],
+          pressures: [...(current.pressures ?? []), pressure],
+        };
+      });
+    };
+
+    const up = () => {
+      drawing.current = null;
+      if (tool === "lasso") {
+        setLasso((current) => {
+          if (!current) return current;
+          const polygon: Point[] = [];
+          for (let i = 0; i < current.points.length; i += 2) polygon.push({ x: current.points[i], y: current.points[i + 1] });
+          const onPage = marks.filter((mark) => mark.page === current.page);
+          const caught = strokesInPolygon(
+            onPage.map((mark) => ({ points: mark.points, pressures: mark.pressures })),
+            polygon,
+          );
+          const ids = caught.map((index) => onPage[index].id);
+          setSelected(ids);
+          onSelection(ids.length);
+          return null;
+        });
+        return;
+      }
+      setDraft((current) => {
+        if (!current) return current;
+        if (current.points.length >= 2) {
+          setMarks((all) => [...all, current]);
+          onEdited();
+        }
+        return null;
+      });
+    };
+
+    container.addEventListener("pointerdown", down);
+    container.addEventListener("pointermove", move);
+    container.addEventListener("pointerup", up);
+    container.addEventListener("pointercancel", up);
+    return () => {
+      style.touchAction = previous;
+      container.removeEventListener("pointerdown", down);
+      container.removeEventListener("pointermove", move);
+      container.removeEventListener("pointerup", up);
+      container.removeEventListener("pointercancel", up);
+    };
+  }, [container, active, tool, colour, weight, opacity, marks, pages, onEdited, onSelection, eraseAt]);
+
+  // Delete takes the lasso's strokes, the same key that removes anything else.
+  React.useEffect(() => {
+    if (!selected.length) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      event.preventDefault();
+      setMarks((current) => current.filter((mark) => !selected.includes(mark.id)));
+      setSelected([]);
+      onSelection(0);
+      onEdited();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected, onEdited, onSelection]);
+
+  const polygonPoints = (box: PageBox, points: number[]) => {
+    const out: string[] = [];
+    for (let i = 0; i < points.length; i += 2) out.push(`${points[i] * box.width},${points[i + 1] * box.height}`);
+    return out.join(" ");
+  };
+
+  return (
+    <div className="osler-ink-layer" aria-hidden={!lasso} title={lasso ? labels.lassoHint : undefined}>
+      {pages.map((box) => {
+        const onPage = marks.filter((mark) => mark.page === box.page);
+        return (
+          <svg
+            key={box.page}
+            className="osler-ink-page"
+            style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+            viewBox={`0 0 ${box.width} ${box.height}`}
+          >
+            {onPage.map((mark) => (
+              <path
+                key={mark.id}
+                d={pathFor(mark, box)}
+                fill="none"
+                stroke={mark.colour}
+                strokeWidth={Math.max(1, mark.width * box.width)}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={mark.opacity}
+                className={selected.includes(mark.id) ? "osler-ink-selected" : undefined}
+              />
+            ))}
+            {draft && draft.page === box.page && (
+              <path
+                d={pathFor(draft, box)}
+                fill="none"
+                stroke={draft.colour}
+                strokeWidth={Math.max(1, draft.width * box.width)}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={draft.opacity}
+              />
+            )}
+            {lasso && lasso.page === box.page && lasso.points.length > 3 && (
+              <polygon
+                points={polygonPoints(box, lasso.points)}
+                fill="rgba(79,140,255,.10)"
+                stroke="rgba(79,140,255,.85)"
+                strokeWidth="1.2"
+                strokeDasharray="4 4"
+              />
+            )}
+          </svg>
+        );
+      })}
+    </div>
+  );
+}

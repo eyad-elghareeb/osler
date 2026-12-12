@@ -21,6 +21,7 @@
 import * as React from "react";
 import { Minus, Plus, Rows3 } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
+import { InkLayer, type InkToolName } from "./ink-layer";
 import { useI18n } from "../i18n-provider";
 import { clampScale, fitScale, stepZoom } from "./pdf-scale";
 
@@ -35,35 +36,15 @@ interface ViewerHandle {
 
 /** The tool id pdf.js wants for each of ours. Read from the module at runtime
  *  so a version bump cannot silently change what "highlight" means. */
-const INK_TOOLS: BarTool[] = ["pen", "mono", "pencil"];
-
-/** pdf.js keeps the editor manager for its layers; that is the object its own
- *  toolbar writes ink settings to, and the only way a stroke learns them. */
-function editorManager(viewer: ViewerHandle["viewer"]) {
-  return viewer.annotationEditorUIManager ?? viewer._layerProperties?.annotationEditorUIManager ?? null;
-}
+/** The tools our own ink layer draws. pdf.js's editors stay off for all of
+ *  them: it can draw a stroke but cannot answer a question about one, which is
+ *  what the eraser, the lasso and the ruler are made of. */
+const INK_TOOLS: BarTool[] = ["pen", "mono", "pencil", "eraser", "lasso", "ruler"];
 
 function editorModeFor(pdfjs: PdfJsModule, tool: BarTool): number {
   const types = pdfjs.AnnotationEditorType;
   if (tool === "marker") return types.HIGHLIGHT;
-  if (INK_TOOLS.includes(tool)) return types.INK;
-  // Everything else (the eraser, the lasso, the ruler) is not wired yet, so
-  // pdf.js's editors stay out of the way rather than drawing the wrong thing.
   return types.NONE;
-}
-
-
-/**
- * How each ink tool draws. pdf.js stores ink without pressure, so the tools
- * differ by width and strength rather than by taper: the technical pen is a
- * fixed hairline at full strength, the pencil is the same stroke thinner and
- * lighter, and the fountain pen follows the dots in the bar.
- */
-function inkSettings(tool: BarTool, colour: string, weight: number, opacity: number) {
-  if (tool === "mono") return { colour, thickness: 1, opacity: 1 };
-  if (tool === "pencil")
-    return { colour, thickness: Math.max(0.8, weight * 0.7), opacity: Math.min(opacity, 0.7) };
-  return { colour, thickness: weight, opacity };
 }
 
 /**
@@ -115,6 +96,9 @@ export function PdfReader({ url, title }: PdfReaderProps) {
   const [weight, setWeight] = React.useState(2);
   const [opacity, setOpacity] = React.useState(0.6);
   const [hasEdits, setHasEdits] = React.useState(false);
+  const [inkRevision, setInkRevision] = React.useState(0);
+  const [inkSelection, setInkSelection] = React.useState(0);
+  const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
   const [scale, setScale] = React.useState(1);
   const [page, setPage] = React.useState(1);
   const [pageCount, setPageCount] = React.useState(0);
@@ -188,10 +172,14 @@ export function PdfReader({ url, title }: PdfReaderProps) {
           if (!cancelled) setPage(event.pageNumber);
         });
         eventBus.on("scalechanging", (event: { scale: number }) => {
-          if (!cancelled) setScale(event.scale);
+          if (cancelled) return;
+          setScale(event.scale);
+          setInkRevision((n) => n + 1);
         });
         eventBus.on("pagerendered", () => {
-          if (!cancelled) attachInkSlots(container);
+          if (cancelled) return;
+          attachInkSlots(container);
+          setInkRevision((n) => n + 1);
         });
 
         const task = pdfjs.getDocument({ url });
@@ -262,77 +250,6 @@ export function PdfReader({ url, title }: PdfReaderProps) {
     };
   }, [tool]);
 
-  // The dots and the sliders have to reach the stroke, not just the artwork in
-  // the bar: pdf.js keeps the ink defaults in its editor manager, and that is
-  // the object its own toolbar writes to.
-  React.useEffect(() => {
-    const handle = handleRef.current;
-    if (!handle || status !== "ready") return;
-    const ui = editorManager(handle.viewer);
-    const types = handle.pdfjs.AnnotationEditorParamsType;
-    if (!ui || !types) return;
-    const ink = inkSettings(tool, colour, weight, opacity);
-    ui.updateParams(types.INK_COLOR, ink.colour);
-    ui.updateParams(types.INK_THICKNESS, ink.thickness);
-    ui.updateParams(types.INK_OPACITY, ink.opacity);
-  }, [tool, colour, weight, opacity, status]);
-
-  // pdf.js keeps drawing into the same ink editor until the mode changes, so
-  // two strokes in a row become one editor: one colour, one undo step, and
-  // nothing the eraser can take away on its own. Committing after each stroke
-  // gives every stroke its own editor, its own colour and its own undo, which
-  // is what the dots and the eraser both need.
-  React.useEffect(() => {
-    const container = containerRef.current;
-    const handle = handleRef.current;
-    if (!container || !handle || status !== "ready" || !INK_TOOLS.includes(tool)) return;
-    const commit = () => {
-      const mode = editorModeFor(handle.pdfjs, tool);
-      window.requestAnimationFrame(() => {
-        if (!handleRef.current) return;
-        handle.viewer.annotationEditorMode = { mode: handle.pdfjs.AnnotationEditorType.NONE };
-        window.requestAnimationFrame(() => {
-          if (!handleRef.current) return;
-          handle.viewer.annotationEditorMode = { mode };
-        });
-      });
-    };
-    container.addEventListener("pointerup", commit);
-    container.addEventListener("pointercancel", commit);
-    return () => {
-      container.removeEventListener("pointerup", commit);
-      container.removeEventListener("pointercancel", commit);
-    };
-  }, [tool, status]);
-
-  // pdf.js keeps drawing into the same ink editor until the mode changes, so
-  // two strokes in a row become one editor: one colour, one undo step, and
-  // nothing the eraser can take away on its own. Committing after each stroke
-  // gives every stroke its own editor, its own colour and its own undo, which
-  // is what the dots and the eraser both need.
-  React.useEffect(() => {
-    const container = containerRef.current;
-    const handle = handleRef.current;
-    if (!container || !handle || status !== "ready" || !INK_TOOLS.includes(tool)) return;
-    const commit = () => {
-      const mode = editorModeFor(handle.pdfjs, tool);
-      window.requestAnimationFrame(() => {
-        if (!handleRef.current) return;
-        handle.viewer.annotationEditorMode = { mode: handle.pdfjs.AnnotationEditorType.NONE };
-        window.requestAnimationFrame(() => {
-          if (!handleRef.current) return;
-          handle.viewer.annotationEditorMode = { mode };
-        });
-      });
-    };
-    container.addEventListener("pointerup", commit);
-    container.addEventListener("pointercancel", commit);
-    return () => {
-      container.removeEventListener("pointerup", commit);
-      container.removeEventListener("pointercancel", commit);
-    };
-  }, [tool, status]);
-
   const applyScale = React.useCallback((next: number) => {
     const handle = handleRef.current;
     if (!handle) return;
@@ -400,6 +317,25 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             box-shadow: 0 0 0 1px rgba(79, 140, 255, 0.45) !important;
           }
         }
+        /* The layer sits over the pages but takes the pointer only when a tool
+           that draws is armed: reading and scrolling are untouched. */
+        .osler-pdf-reader .pdfViewer {
+          position: relative;
+        }
+        .osler-ink-layer {
+          position: absolute;
+          inset: 0;
+          pointer-events: none;
+          z-index: 3;
+        }
+        .osler-ink-page {
+          position: absolute;
+          overflow: visible;
+        }
+        .osler-ink-selected {
+          filter: drop-shadow(0 0 1px rgba(79, 140, 255, 0.9));
+          stroke-dasharray: none;
+        }
         .osler-pdf-ink-slot {
           position: absolute;
           inset: 0;
@@ -412,12 +348,26 @@ export function PdfReader({ url, title }: PdfReaderProps) {
         {/* pdf.js refuses a scroll container that is not absolutely
             positioned: it measures the pages against it. */}
         <div
-          ref={containerRef}
+          ref={(node) => {
+            containerRef.current = node;
+            setContainer(node);
+          }}
           className="osler-pdf-scroll absolute inset-0 overflow-auto overscroll-contain"
           style={{ touchAction: "pan-y pinch-zoom", WebkitOverflowScrolling: "touch" }}
           aria-label={title}
         >
           <div ref={viewerRef} className="pdfViewer" />
+          <InkLayer
+            container={container}
+            revision={inkRevision}
+            tool={INK_TOOLS.includes(tool) ? (tool as InkToolName) : "none"}
+            colour={colour}
+            weight={weight}
+            opacity={opacity}
+            onEdited={() => setHasEdits(true)}
+            onSelection={setInkSelection}
+            labels={{ lassoHint: t("pdf.reader.tool.lasso") }}
+          />
         </div>
         {status === "loading" && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
