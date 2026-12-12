@@ -18,9 +18,10 @@ import dynamic from "next/dynamic";
 import {
   Eye, Pencil, Send, CloudUpload, Copy, Download, Trash2,
   PackagePlus, Archive, Sparkles, Repeat2, Layers, FolderOpen, FolderInput, FileText,
-  Clock, Undo2, ArrowUp, ArrowDown,
+  Clock, Undo2, ArrowUp, ArrowDown, ExternalLink, Link2,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
@@ -528,6 +529,7 @@ const MAX_PREVIEW_CHARS = 500_000;
 
 function R2Preview({ node }: { node: ContentTreeNode }) {
   const { t } = useI18n();
+  const { toast } = useToast();
   const [body, setBody] = React.useState<string | null>(null);
   const [truncated, setTruncated] = React.useState(false);
   // Distinct from "no preview": a failed fetch (network, 403, gone key) must
@@ -631,6 +633,14 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
   // Binary artifacts (PDF) render as a compact placeholder — decoding the
   // archive as text only produces mojibake. The editor owns view/replace.
   if (isPdf) {
+    // A PDF is a document the students open from the PDFs shelf, so the studio
+    // shows where it lands there. The title is edited through the same sidecar
+    // metadata panel every other library file uses (see content-editor), which
+    // is the title the shelf and the reader render.
+    const shelfPath = node.r2Key?.startsWith("content-files/library/")
+      ? node.r2Key.slice("content-files/library/".length)
+      : null;
+    const shelfHref = shelfPath ? `/pdfs/?article=${encodeURIComponent(shelfPath)}` : null;
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
         <FileText className="size-10 text-warning" />
@@ -638,6 +648,38 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
         <p className="text-xs text-muted-foreground">
           {node.size != null ? `${formatBytes(node.size)} · ` : ""}{t("admin.studio.previewBinaryHint")}
         </p>
+        {shelfHref && (
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+            <a
+              href={shelfHref}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <ExternalLink className="size-3.5" />
+              {t("admin.pdfs.openOnShelf")}
+            </a>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(`${window.location.origin}${shelfHref}`);
+                  toast({ title: t("admin.pdfs.copied") });
+                } catch (err) {
+                  toast({
+                    title: t("admin.pdfs.copyFailed"),
+                    description: String(err),
+                    variant: "destructive",
+                  });
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <Link2 className="size-3.5" />
+              {t("admin.pdfs.copyLink")}
+            </button>
+          </div>
+        )}
       </div>
     );
   }
