@@ -292,6 +292,9 @@ export function InkLayer(props: InkLayerProps) {
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
   const [selected, setSelected] = React.useState<string[]>([]);
+  // The axis a ruler stroke is locked to, so the student can see the line they
+  // are drawing along rather than guessing at it. Normalised, like the marks.
+  const [rulerGuide, setRulerGuide] = React.useState<{ page: number; x1: number; y1: number; x2: number; y2: number } | null>(null);
   const drawing = React.useRef<{
     page: number;
     width: number;
@@ -395,6 +398,12 @@ export function InkLayer(props: InkLayerProps) {
         return;
       }
 
+      if (tool === "ruler") {
+        // The guide starts as a point: it takes its direction from the first
+        // movement, which is also what the stroke is constrained to.
+        setRulerGuide({ page: hit.box.page, x1: hit.u, y1: hit.v, x2: hit.u, y2: hit.v });
+      }
+
       event.preventDefault();
       // A pen that reports pressure owns the width. A finger, a trackpad and a
       // mouse report a flat 0.5, so on those the width comes from how fast the
@@ -477,6 +486,19 @@ export function InkLayer(props: InkLayerProps) {
         const next = { ...current, points: [current.points[0], current.points[1], end.x, end.y], pressures: [0.5, 0.5] };
         draftRef.current = next;
         setDraft(next);
+        // The guide runs past the stroke at both ends, the way a straight edge
+        // does: it is the line being drawn along, not the stroke itself.
+        const dx = end.x - current.points[0];
+        const dy = end.y - current.points[1];
+        const length = Math.hypot(dx, dy) || 1;
+        const overshoot = 0.09;
+        setRulerGuide({
+          page: current.page,
+          x1: current.points[0] - (dx / length) * overshoot,
+          y1: current.points[1] - (dy / length) * overshoot,
+          x2: end.x + (dx / length) * overshoot,
+          y2: end.y + (dy / length) * overshoot,
+        });
         return;
       }
       const lastX = current.points[current.points.length - 2];
@@ -497,6 +519,7 @@ export function InkLayer(props: InkLayerProps) {
 
     const up = () => {
       drawing.current = null;
+      setRulerGuide(null);
       if (tool === "marker") {
         const selection = window.getSelection();
         if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
@@ -701,6 +724,32 @@ export function InkLayer(props: InkLayerProps) {
                 strokeLinejoin="round"
                 opacity={draft.opacity}
               />
+            )}
+            {/* The guide sits above the stroke: it is the straight edge being
+                drawn along, not part of the mark. Grey with a light halo so it
+                reads on white paper and over a highlight alike. */}
+            {rulerGuide && rulerGuide.page === box.page && (
+              <g data-osler-ruler-guide="">
+                <line
+                  x1={rulerGuide.x1 * box.width}
+                  y1={rulerGuide.y1 * box.height}
+                  x2={rulerGuide.x2 * box.width}
+                  y2={rulerGuide.y2 * box.height}
+                  stroke="#ffffff"
+                  strokeWidth={2.5}
+                  opacity={0.55}
+                />
+                <line
+                  x1={rulerGuide.x1 * box.width}
+                  y1={rulerGuide.y1 * box.height}
+                  x2={rulerGuide.x2 * box.width}
+                  y2={rulerGuide.y2 * box.height}
+                  stroke="#5b6472"
+                  strokeWidth={1}
+                  strokeDasharray="5 5"
+                  opacity={0.9}
+                />
+              </g>
             )}
             {lasso && lasso.page === box.page && lasso.points.length > 3 && (
               <polygon
