@@ -149,8 +149,13 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   // longer draws anything, so its history was empty and the bar's buttons did
   // nothing. A snapshot is the whole set of marks, which is small enough that
   // keeping a hundred of them costs less than tracking deltas.
-  const past = React.useRef<{ marks: InkMark[]; highlights: HighlightMark[] }[]>([]);
-  const future = React.useRef<{ marks: InkMark[]; highlights: HighlightMark[] }[]>([]);
+  // A snapshot is everything a student can put on a page and take off again:
+  // strokes, highlights, typed boxes, and the anchors the boxes are stored as.
+  // A box that could be dragged but not undone would be the one kind of mark
+  // that has to be fixed by hand, which is worse than not moving it at all.
+  type MarksSnapshot = { marks: InkMark[]; highlights: HighlightMark[]; texts: TextMark[]; boxes: Map<string, BoxAnchor> };
+  const past = React.useRef<MarksSnapshot[]>([]);
+  const future = React.useRef<MarksSnapshot[]>([]);
   const marksRef = React.useRef<InkMark[]>([]);
   const highlightsRef = React.useRef<HighlightMark[]>([]);
   const [historyDepth, setHistoryDepth] = React.useState({ past: 0, future: 0 });
@@ -161,6 +166,8 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   const [texts, setTexts] = React.useState<TextMark[]>([]);
   const textsRef = React.useRef<TextMark[]>([]);
   const textBoxes = React.useRef<Map<string, BoxAnchor>>(new Map());
+  /** The box a drag is moving, so one drag is one undo step. */
+  const movingText = React.useRef<string | null>(null);
   const [editingText, setEditingText] = React.useState<string | null>(null);
   const [highlights, setHighlights] = React.useState<HighlightMark[]>([]);
   const inkLoaded = React.useRef(false);
@@ -218,6 +225,89 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     if (!fingerLoaded.current) return;
     void settings.set(FINGER_DRAW_KEY, fingerDraws ? "1" : "0").catch(() => {});
   }, [fingerDraws]);
+
+  // The record a typed box is stored as. One function, because three paths
+  // write it now: the end of typing, the end of a drag, and an undo that puts
+  // a box back where it was.
+  const textRecord = React.useCallback(
+    (id: string, mark: TextMark, box: BoxAnchor) => ({
+      id: markRecordId(source, "text", mark.page, id),
+      kind: "text" as const,
+      source: { type: "pdf" as const, path: source, title },
+      anchor: {
+        kind: "textbox" as const,
+        page: box.page,
+        widthPt: box.widthPt,
+        heightPt: box.heightPt,
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        size: box.size,
+        dir: box.dir,
+        text: mark.text,
+      },
+      color: mark.colour,
+    }),
+    [source, title],
+  );
+
+  // Everything on the page right now, as one snapshot.
+  const snapshotNow = React.useCallback((): MarksSnapshot => ({
+    marks: marksRef.current,
+    highlights: highlightsRef.current,
+    texts: textsRef.current,
+    boxes: new Map(textBoxes.current),
+  }), []);
+
+  const remember = React.useCallback(() => {
+    past.current.push(snapshotNow());
+    if (past.current.length > 100) past.current.shift();
+    future.current = [];
+    setHistoryDepth({ past: past.current.length, future: 0 });
+  }, [snapshotNow]);
+
+  const commit = React.useCallback((nextMarks: InkMark[], nextHighlights: HighlightMark[]) => {
+    remember();
+    marksRef.current = nextMarks;
+    highlightsRef.current = nextHighlights;
+    setInkMarks(nextMarks);
+    setHighlights(nextHighlights);
+  }, [remember]);
+
+  // Putting a snapshot back is one step for all four sets, and the boxes it
+  // restores are written back to the store: an undo that only repainted the
+  // page would come back undone on the next reload.
+  const restore = React.useCallback((snapshot: MarksSnapshot) => {
+    marksRef.current = snapshot.marks;
+    highlightsRef.current = snapshot.highlights;
+    textsRef.current = snapshot.texts;
+    textBoxes.current = new Map(snapshot.boxes);
+    setInkMarks(snapshot.marks);
+    setHighlights(snapshot.highlights);
+    setTexts(snapshot.texts);
+    for (const mark of snapshot.texts) {
+      const box = snapshot.boxes.get(mark.id);
+      if (!box) continue;
+      void annotationsStore
+        .save(textRecord(mark.id, mark, box))
+        .catch(() => {});
+    }
+    setHistoryDepth({ past: past.current.length, future: future.current.length });
+  }, []);
+
+  const undo = React.useCallback(() => {
+    const previous = past.current.pop();
+    if (!previous) return;
+    future.current.push(snapshotNow());
+    restore(previous);
+  }, [restore, snapshotNow]);
+
+  const redo = React.useCallback(() => {
+    const next = future.current.pop();
+    if (!next) return;
+    past.current.push(snapshotNow());
+    restore(next);
+  }, [restore, snapshotNow]);
 
   // A typed box: placed where the tap was, then typed into. The record is
   // written when the typing stops, and a box left empty is a box thrown away,
@@ -282,6 +372,12 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     const box = textBoxes.current.get(id);
     const mark = textsRef.current.find((candidate) => candidate.id === id);
     if (!box || !mark) return;
+    // One drag is one undo step, so the snapshot is taken when the box first
+    // moves rather than on every pointer move.
+    if (movingText.current !== id) {
+      remember();
+      movingText.current = id;
+    }
     const next = moveTextBox(box, mark.text, du * box.widthPt, dv * box.heightPt);
     textBoxes.current.set(id, next);
     textsRef.current = textsRef.current.map((candidate) =>
@@ -290,7 +386,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
         : candidate,
     );
     setTexts(textsRef.current);
-  }, []);
+  }, [remember]);
 
   // Deleting boxes the student selected: the records go with them, because a
   // box hidden only in this state would come back on the next reload.
@@ -312,6 +408,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   const commitText = React.useCallback(
     (id: string) => {
       setEditingText(null);
+      movingText.current = null;
       const mark = textsRef.current.find((candidate) => candidate.id === id);
       const box = textBoxes.current.get(id);
       if (!mark || !box) return;
@@ -323,28 +420,9 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
         void annotationsStore.remove(recordId).catch(() => {});
         return;
       }
-      void annotationsStore
-        .save({
-          id: recordId,
-          kind: "text",
-          source: { type: "pdf", path: source, title },
-          anchor: {
-            kind: "textbox",
-            page: box.page,
-            widthPt: box.widthPt,
-            heightPt: box.heightPt,
-            x: box.x,
-            y: box.y,
-            width: box.width,
-            size: box.size,
-            dir: box.dir,
-            text: mark.text,
-          },
-          color: mark.colour,
-        })
-        .catch(() => {});
+      void annotationsStore.save(textRecord(id, mark, box)).catch(() => {});
     },
-    [source, title],
+    [textRecord],
   );
 
   // Whichever pen is armed becomes the one the bar is showing.
@@ -748,39 +826,6 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     void annotationsStore
       .updateNote(recordId, note)
       .catch(() => setNotesRevision((n) => n + 1));
-  }, []);
-
-  const commit = React.useCallback((nextMarks: InkMark[], nextHighlights: HighlightMark[]) => {
-    past.current.push({ marks: marksRef.current, highlights: highlightsRef.current });
-    if (past.current.length > 100) past.current.shift();
-    future.current = [];
-    marksRef.current = nextMarks;
-    highlightsRef.current = nextHighlights;
-    setInkMarks(nextMarks);
-    setHighlights(nextHighlights);
-    setHistoryDepth({ past: past.current.length, future: 0 });
-  }, []);
-
-  const undo = React.useCallback(() => {
-    const previous = past.current.pop();
-    if (!previous) return;
-    future.current.push({ marks: marksRef.current, highlights: highlightsRef.current });
-    marksRef.current = previous.marks;
-    highlightsRef.current = previous.highlights;
-    setInkMarks(previous.marks);
-    setHighlights(previous.highlights);
-    setHistoryDepth({ past: past.current.length, future: future.current.length });
-  }, []);
-
-  const redo = React.useCallback(() => {
-    const next = future.current.pop();
-    if (!next) return;
-    past.current.push({ marks: marksRef.current, highlights: highlightsRef.current });
-    marksRef.current = next.marks;
-    highlightsRef.current = next.highlights;
-    setInkMarks(next.marks);
-    setHighlights(next.highlights);
-    setHistoryDepth({ past: past.current.length, future: future.current.length });
   }, []);
 
   // The marks list: going to a page, and taking one mark off it. A delete is a
