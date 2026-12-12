@@ -511,7 +511,13 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
 
           {compact && moreOpen && (
             <div
-              className="pointer-events-auto absolute bottom-[calc(100%+8px)] left-1/2 flex w-[196px] -translate-x-1/2 flex-col gap-2 rounded-2xl bg-[rgba(32,38,48,.97)] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,.5)]"
+              // Placed with an inline style, like the tool popover: a Tailwind
+              // arbitrary value cannot carry `calc(100% + 8px)` (calc needs
+              // spaces around the +), so the class form silently drops the
+              // offset and the panel lands at the bar's top edge and runs off
+              // the bottom of the screen.
+              style={{ bottom: "calc(100% + 8px)", left: "50%", transform: "translateX(-50%)" }}
+              className="pointer-events-auto absolute z-30 flex w-[212px] flex-col gap-2 rounded-2xl bg-[rgba(32,38,48,.97)] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,.5)]"
               role="group"
               aria-label={labels.more}
             >
@@ -537,7 +543,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                 ))}
               </div>
               {meta ? (
-                <div className="flex items-center justify-between gap-1 border-t border-white/10 pt-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1 border-t border-white/10 pt-1.5 [&_span]:whitespace-nowrap">
                   <span className="flex items-center gap-0.5">{meta}</span>
                   <button
                     type="button"
