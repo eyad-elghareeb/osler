@@ -54,23 +54,6 @@ function editorModeFor(pdfjs: PdfJsModule, _tool: BarTool): number {
 }
 
 /**
- * Undo and redo belong to pdf.js's editor: it keeps the history, and a second
- * stack of ours would drift from it. Its editor listens for the same shortcuts
- * a keyboard sends, so the buttons dispatch those instead of reimplementing it.
- */
-function dispatchEditorKey(key: string, shift = false): void {
-  window.dispatchEvent(
-    new KeyboardEvent("keydown", {
-      key,
-      ctrlKey: true,
-      metaKey: true,
-      shiftKey: shift,
-      bubbles: true,
-    })
-  );
-}
-
-/**
  * Reserve a transparent layer over every rendered page for the pressure ink
  * that lands next. Empty today; the point is that the page geometry, the
  * coordinate space and the pointer routing are already in the DOM.
@@ -103,9 +86,17 @@ export function PdfReader({ url, title }: PdfReaderProps) {
   const [opacity, setOpacity] = React.useState(0.6);
   const [pressure, setPressure] = React.useState(true);
   const [nibAngle, setNibAngle] = React.useState(Math.PI / 4);
-  const [hasEdits, setHasEdits] = React.useState(false);
   const [inkRevision, setInkRevision] = React.useState(0);
   const [inkSelection, setInkSelection] = React.useState(0);
+  // Undo and redo belong to the marks now: pdf.js used to own them, but it no
+  // longer draws anything, so its history was empty and the bar's buttons did
+  // nothing. A snapshot is the whole set of marks, which is small enough that
+  // keeping a hundred of them costs less than tracking deltas.
+  const past = React.useRef<{ marks: InkMark[]; highlights: HighlightMark[] }[]>([]);
+  const future = React.useRef<{ marks: InkMark[]; highlights: HighlightMark[] }[]>([]);
+  const marksRef = React.useRef<InkMark[]>([]);
+  const highlightsRef = React.useRef<HighlightMark[]>([]);
+  const [historyDepth, setHistoryDepth] = React.useState({ past: 0, future: 0 });
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
   const [inkMarks, setInkMarks] = React.useState<InkMark[]>([]);
   const [highlights, setHighlights] = React.useState<HighlightMark[]>([]);
@@ -299,6 +290,11 @@ export function PdfReader({ url, title }: PdfReaderProps) {
         }
       }
       if (cancelled) return;
+      marksRef.current = marks;
+      highlightsRef.current = found;
+      past.current = [];
+      future.current = [];
+      setHistoryDepth({ past: 0, future: 0 });
       setInkMarks(marks);
       setHighlights(found);
       inkLoaded.current = true;
@@ -408,6 +404,39 @@ export function PdfReader({ url, title }: PdfReaderProps) {
     }, 700);
     return () => window.clearTimeout(timer);
   }, [inkMarks, highlights, status, url, title]);
+
+  const commit = React.useCallback((nextMarks: InkMark[], nextHighlights: HighlightMark[]) => {
+    past.current.push({ marks: marksRef.current, highlights: highlightsRef.current });
+    if (past.current.length > 100) past.current.shift();
+    future.current = [];
+    marksRef.current = nextMarks;
+    highlightsRef.current = nextHighlights;
+    setInkMarks(nextMarks);
+    setHighlights(nextHighlights);
+    setHistoryDepth({ past: past.current.length, future: 0 });
+  }, []);
+
+  const undo = React.useCallback(() => {
+    const previous = past.current.pop();
+    if (!previous) return;
+    future.current.push({ marks: marksRef.current, highlights: highlightsRef.current });
+    marksRef.current = previous.marks;
+    highlightsRef.current = previous.highlights;
+    setInkMarks(previous.marks);
+    setHighlights(previous.highlights);
+    setHistoryDepth({ past: past.current.length, future: future.current.length });
+  }, []);
+
+  const redo = React.useCallback(() => {
+    const next = future.current.pop();
+    if (!next) return;
+    past.current.push({ marks: marksRef.current, highlights: highlightsRef.current });
+    marksRef.current = next.marks;
+    highlightsRef.current = next.highlights;
+    setInkMarks(next.marks);
+    setHighlights(next.highlights);
+    setHistoryDepth({ past: past.current.length, future: future.current.length });
+  }, []);
 
   const applyScale = React.useCallback((next: number) => {
     const handle = handleRef.current;
@@ -526,10 +555,9 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             pressure={pressure}
             nibAngle={nibAngle}
             marks={inkMarks}
-            onMarks={setInkMarks}
+            onMarks={(next) => commit(next, highlightsRef.current)}
             highlights={highlights}
-            onHighlights={setHighlights}
-            onEdited={() => setHasEdits(true)}
+            onHighlights={(next) => commit(marksRef.current, next)}
             onSelection={setInkSelection}
             labels={{ lassoHint: t("pdf.reader.tool.lasso") }}
           />
@@ -561,10 +589,10 @@ export function PdfReader({ url, title }: PdfReaderProps) {
           onPressure={setPressure}
           nibAngle={nibAngle}
           onNibAngle={setNibAngle}
-          canUndo={hasEdits}
-          canRedo={false}
-          onUndo={() => dispatchEditorKey("z")}
-          onRedo={() => dispatchEditorKey("z", true)}
+          canUndo={historyDepth.past > 0}
+          canRedo={historyDepth.future > 0}
+          onUndo={undo}
+          onRedo={redo}
           labels={{
             undo: t("pdf.reader.undo"),
             redo: t("pdf.reader.redo"),
