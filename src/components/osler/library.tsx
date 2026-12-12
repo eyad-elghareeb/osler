@@ -60,6 +60,7 @@ import { EmptyState as SharedEmptyState, ComingSoonState, ContentUnavailableStat
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useArticleHighlighter } from "@/hooks/use-article-highlighter";
+import { AnnotationsDock } from "./annotations-dock";
 import { useOslerTheme } from "./theme-provider";
 import { useI18n } from "./i18n-provider";
 import { useLightbox } from "./lightbox-provider";
@@ -923,6 +924,9 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
         onExport={handleExportArticlePdf}
       />
       {notesPanel}
+      {/* Experimental: reading annotations. Renders nothing unless the
+          experiment is on for this device. */}
+      <AnnotationsDock articlePath={activeFile ?? null} />
       {reportDialog}
       <WalkthroughDialog
         tour="library"

@@ -1,0 +1,319 @@
+#!/usr/bin/env node
+/**
+ * Reading annotations: `npm run test:annotations`.
+ *
+ * `src/lib/osler/annotations.ts` holds the decisions an annotation depends on
+ * long after it was made, and every one of them fails quietly:
+ *
+ *  - where a saved annotation lands in the text as it is NOW. Content is
+ *    re-published; an editor inserts a sentence above a passage and every
+ *    offset below it moves. Landing on the wrong sentence looks like success.
+ *  - which annotations could not be placed at all. They must be reported, not
+ *    dropped: a student's note disappearing because a paragraph was reworded
+ *    is the one failure this feature cannot have.
+ *  - the union of two replicas, where a delete on one device must not be
+ *    resurrected by the other.
+ *  - how big ink is, since handwriting that does not fit the sync document is
+ *    handwriting that silently stops syncing.
+ *  - the flag, which must read as OFF everywhere it has not been turned on.
+ *
+ * The DOM half needs a browser; these decisions do not.
+ */
+import { createRequire } from "node:module";
+import { runNpx } from "./lib/npx.mjs";
+
+runNpx([
+  "esbuild",
+  "src/lib/osler/annotations.ts",
+  "--bundle",
+  "--platform=node",
+  "--format=cjs",
+  "--alias:@=./src",
+  "--outfile=out/.annotations.cjs",
+  "--log-level=error",
+]);
+
+runNpx([
+  "esbuild",
+  "src/lib/osler/experimental.ts",
+  "--bundle",
+  "--platform=node",
+  "--format=cjs",
+  "--alias:@=./src",
+  "--outfile=out/.experimental.cjs",
+  "--log-level=error",
+]);
+
+const requireBundle = createRequire(import.meta.url);
+const A = requireBundle("../out/.annotations.cjs");
+const X = requireBundle("../out/.experimental.cjs");
+
+const failures = [];
+const eq = (actual, expected, label) => {
+  const a = JSON.stringify(actual);
+  const b = JSON.stringify(expected);
+  if (a !== b) failures.push(`${label}: expected ${b}, got ${a}`);
+};
+const ok = (value, label) => {
+  if (!value) failures.push(`${label}: expected a truthy value, got ${JSON.stringify(value)}`);
+};
+
+// ── the bridge into Notes ───────────────────────────────────────────────────
+const pdfHighlight = {
+  id: "hl-1",
+  kind: "highlight",
+  source: { type: "pdf", path: "pdfs/cardio.pdf", title: "Cardiology" },
+  anchor: { kind: "rects", page: 2, widthPt: 612, heightPt: 792, rects: [10, 20, 30, 12] },
+  color: "#fef08a",
+  createdAt: 1,
+  updatedAt: 1,
+  schema: 1,
+};
+const pdfDraft = A.noteDraftFrom(pdfHighlight);
+ok(pdfDraft.title.includes("p.3"), "a highlight with no quote is titled by its page");
+ok(pdfDraft.body.includes("Cardiology, page 3"), "the note says which page the mark is on");
+ok(!pdfDraft.body.includes("undefined"), "no placeholder text leaks into the note");
+
+// ── fingerprint ─────────────────────────────────────────────────────────────
+const body = "Ischaemic heart disease presents with chest pain. The pain radiates.";
+eq(
+  A.fingerprint(body),
+  A.fingerprint("Ischaemic heart disease presents with chest pain.\n\n   The pain radiates.  "),
+  "whitespace is not a content change"
+);
+ok(A.fingerprint(body) !== A.fingerprint(body + " And more."), "an added sentence changes the fingerprint");
+ok(A.fingerprint("") !== "", "an empty text still has a fingerprint");
+ok(A.fingerprint(body).length < 20, "the fingerprint stays short enough to ride in every record");
+
+// ── placing a text anchor ───────────────────────────────────────────────────
+const anchor = {
+  kind: "text",
+  quote: "The pain radiates",
+  start: body.indexOf("The pain radiates"),
+  end: body.indexOf("The pain radiates") + "The pain radiates".length,
+};
+eq(
+  A.placeTextAnchor(anchor, body),
+  { start: body.indexOf("The pain radiates"), end: body.indexOf("The pain radiates") + "The pain radiates".length },
+  "unchanged text uses the recorded offsets"
+);
+
+const shifted = "A new opening sentence. " + body;
+const placed = A.placeTextAnchor(anchor, shifted);
+eq(shifted.slice(placed.start, placed.end), "The pain radiates", "a passage moved by an insert is re-found by its quote");
+ok(placed.start !== anchor.start, "and it does not keep the stale offset");
+
+// The same sentence twice: the recorded surroundings pick the right copy.
+const twice = "Pain radiates to the arm. Pain radiates to the jaw.";
+const ctxAnchor = {
+  kind: "text",
+  quote: "Pain radiates",
+  start: twice.indexOf("Pain radiates"),
+  end: twice.indexOf("Pain radiates") + "Pain radiates".length,
+  before: "",
+  after: " to the arm",
+};
+eq(
+  A.placeTextAnchor(ctxAnchor, twice),
+  { start: 0, end: 13 },
+  "recorded context keeps the first copy"
+);
+const secondAt = twice.indexOf("Pain radiates", 1);
+const secondAnchor = { ...ctxAnchor, start: secondAt, before: ". ", after: " to the jaw" };
+eq(
+  A.placeTextAnchor(secondAnchor, twice),
+  { start: secondAt, end: secondAt + "Pain radiates".length },
+  "recorded context keeps the second copy even when offsets are stale"
+);
+// The marked copy moves far from its old offset while another copy lands near
+// it: only the recorded context can tell them apart. This is the case an
+// edited article actually produces (a paragraph reordered above a passage).
+const beforeEdit =
+  "Notes. Pain radiates to the arm. " + "x".repeat(97) + "Notes. Pain radiates to the jaw.";
+const jawStart = beforeEdit.indexOf("Pain radiates", beforeEdit.indexOf("Pain radiates") + 1);
+const movedAnchor = {
+  kind: "text",
+  quote: "Pain radiates",
+  start: jawStart,
+  end: jawStart + "Pain radiates".length,
+  before: "Notes. ",
+  after: " to the jaw",
+};
+const afterEdit =
+  "Notes. Pain radiates to the jaw. " + "y".repeat(100) + "Notes. Pain radiates to the arm.";
+const jawNow = afterEdit.indexOf("Pain radiates");
+eq(
+  A.placeTextAnchor(movedAnchor, afterEdit),
+  { start: jawNow, end: jawNow + "Pain radiates".length },
+  "context follows the passage when the nearest copy is the wrong one"
+);
+
+// Without usable context the copy nearest the old offset wins, not the first.
+const noContext = { kind: "text", quote: "Pain radiates", start: secondAt, end: secondAt + "Pain radiates".length };
+eq(
+  A.placeTextAnchor(noContext, twice),
+  { start: secondAt, end: secondAt + "Pain radiates".length },
+  "with no context the nearest copy wins"
+);
+
+eq(A.placeTextAnchor(anchor, "Nothing about the heart here."), null, "a removed passage is reported, not guessed");
+eq(A.placeTextAnchor({ kind: "text", quote: "", start: 0, end: 0 }, body), null, "an empty quote places nowhere");
+
+// ── what could not be placed ────────────────────────────────────────────────
+const items = [
+  { id: "a1", kind: "highlight", source: { type: "article", path: "cardio/stemi.md" }, anchor, createdAt: 1, updatedAt: 1, schema: 1 },
+  { id: "a2", kind: "highlight", source: { type: "article", path: "cardio/stemi.md" }, anchor: { kind: "text", quote: "gone entirely", start: 5, end: 18 }, createdAt: 2, updatedAt: 2, schema: 1 },
+  { id: "a3", kind: "ink", source: { type: "pdf", path: "cardio/ecg.pdf" }, anchor: { kind: "ink", page: 0, width: 1000, height: 1414, strokes: [{ points: [0, 0, 10, 10] }] }, createdAt: 3, updatedAt: 3, schema: 1 },
+  { id: "a4", kind: "highlight", source: { type: "article", path: "cardio/stemi.md" }, anchor, createdAt: 4, updatedAt: 4, deletedAt: 4, schema: 1 },
+];
+const re = A.reanchorAll(items, body);
+eq(re.placed.map((p) => p.id), ["a1"], "live text anchors are placed");
+eq(re.stale, ["a2"], "a lost passage is reported once, by id");
+ok(!re.placed.some((p) => p.id === "a3"), "ink is not placed as text");
+ok(!re.placed.some((p) => p.id === "a4"), "a tombstone is not painted");
+
+// ── merging two replicas ────────────────────────────────────────────────────
+const live = { id: "m1", kind: "highlight", source: { type: "article", path: "a.md" }, anchor, note: "old words", createdAt: 1, updatedAt: 10, schema: 1 };
+const newer = { ...live, note: "new words", updatedAt: 20 };
+eq(A.mergeAnnotations([live], [newer]).find((m) => m.id === "m1").note, "new words", "the newer copy wins");
+eq(A.mergeAnnotations([newer], [live]).find((m) => m.id === "m1").note, "new words", "whichever side it arrives from");
+const tomb = { ...live, note: "", deletedAt: 30, updatedAt: 30 };
+const merged = A.mergeAnnotations([live], [tomb]);
+eq(merged.length, 1, "a delete and a live copy are one record");
+ok(merged[0].deletedAt === 30, "the delete out-ranks the older live copy");
+eq(A.liveAnnotations(merged).length, 0, "and it reads as gone");
+ok(A.mergeAnnotations([], [live, { ...live, id: "m2", createdAt: 5 }]).map((m) => m.id).join(",") === "m1,m2", "the union is ordered by when it was made");
+ok(A.mergeAnnotations([{ bad: true }], [live]).length === 1, "a record without an id is dropped, not merged");
+
+// ── ink ─────────────────────────────────────────────────────────────────────
+const straight = [0, 0, 10, 10, 20, 20, 30, 30, 40, 40];
+eq(A.compactStroke(straight, 2), [0, 0, 40, 40], "a straight line keeps its ends only");
+const corner = [0, 0, 10, 0, 20, 0, 20, 10, 20, 20];
+eq(A.compactStroke(corner, 2), [0, 0, 20, 0, 20, 20], "a corner survives thinning");
+eq(A.compactStroke([1, 2, 3, 4], 5), [1, 2, 3, 4], "a two-point stroke is kept whole");
+eq(A.compactStroke([], 2), [], "an empty stroke stays empty");
+ok(A.compactStroke(corner, 0).length >= corner.length, "zero tolerance drops nothing");
+ok(A.compactStroke(straight, 2).length % 2 === 0, "thinning never leaves a dangling coordinate");
+
+// Ink size, since a sync document is 2 MB for everything a student marked.
+const ink = { id: "i1", kind: "ink", source: { type: "pdf", path: "ecg.pdf" }, anchor: { kind: "ink", page: 0, widthPt: 595, heightPt: 842, strokes: [{ points: A.compactStroke(new Array(2000).fill(0).map((_, i) => (i % 2 ? (i / 2) % 1000 : 500),), 3) }] }, createdAt: 1, updatedAt: 1, schema: 1 };
+ok(A.annotationBytes(ink) > 0, "an annotation has a measurable size");
+ok(A.totalBytes([ink, live]) > A.annotationBytes(ink), "totals add up");
+ok(A.totalBytes([]) === 0, "an empty list is zero bytes");
+
+// ── page space: the same ink on every device ────────────────────────────────
+// An iPad at 200% zoom, a phone at 40% and a laptop rotated must all resolve a
+// stored stroke to the same place on the page. This mapping is the only thing
+// that decides it, so it is pinned here.
+const A4 = { widthPt: 595, heightPt: 842 };
+const atOrigin = { left: 0, top: 0, width: 595, height: 842 };
+const centre = A.toPagePoint(297.5, 421, atOrigin, A4, 0);
+ok(Math.abs(centre.x - 297.5) < 0.5 && Math.abs(centre.y - 421) < 0.5, "the centre of the viewport is the centre of the page");
+
+const zoomedIn = { left: 100, top: 50, width: 1190, height: 1684 };
+const zoomed = A.toPagePoint(100 + 595, 50 + 842, zoomedIn, A4, 0);
+ok(Math.abs(zoomed.x - 297.5) < 0.5 && Math.abs(zoomed.y - 421) < 0.5, "zoom does not move the point on the page");
+
+const rotated = A.toPagePoint(0.25 * 595, 0.5 * 842, atOrigin, A4, 90);
+ok(Math.abs(rotated.x - 297.5) < 0.5 && Math.abs(rotated.y - 631.5) < 0.5, "a rotated page maps through the page's own corner");
+
+for (const rotation of [0, 90, 180, 270]) {
+  const source = { x: 123.4, y: 456.7 };
+  const display = A.toDisplayPoint(source, atOrigin, A4, rotation);
+  const back = A.toPagePoint(display.clientX, display.clientY, atOrigin, A4, rotation);
+  ok(
+    Math.abs(back.x - source.x) < 0.5 && Math.abs(back.y - source.y) < 0.5,
+    `screen and page space round-trip at ${rotation} degrees`
+  );
+}
+
+const samples = [
+  { x: 10.25, y: 20.5, pressure: 0.4 },
+  { x: 300, y: 400, pressure: 0.9 },
+  { x: 594, y: 841, pressure: 1 },
+];
+const packed = A.encodeInkStroke(samples, A4);
+eq(packed.length, samples.length * 3, "each sample costs three numbers");
+const decoded = A.decodeInkStroke(packed, A4);
+ok(Math.abs(decoded[1].x - 300) < 0.05 && Math.abs(decoded[1].y - 400) < 0.05, "packing keeps the point within a fraction of a point");
+ok(Math.abs(decoded[1].pressure - 0.9) < 0.01, "packing keeps the pressure");
+eq(A.inkStrokeBytes(packed), packed.length * 5, "a packed sample costs five bytes");
+ok(
+  A.encodeInkStroke([{ x: -50, y: 5000 }], A4).every((n) => n >= 0 && n <= 65535),
+  "a sample outside the page is clamped, not wrapped"
+);
+
+// ── into Notes ──────────────────────────────────────────────────────────────
+const withNote = { ...live, note: "Ask about the second-line drugs.", anchor: { ...anchor, quote: "The pain radiates to the jaw and arm" } };
+const draft = A.noteDraftFrom(withNote, "STEMI");
+eq(draft.title, "The pain radiates to the jaw and arm", "the quote is the note title");
+ok(draft.body.startsWith("> The pain radiates to the jaw and arm"), "the quote stays a blockquote");
+ok(draft.body.includes("Ask about the second-line drugs."), "the student's words are kept");
+ok(draft.body.trimEnd().endsWith("From: STEMI"), "the last line names where it came from");
+ok(draft.tags.includes("from-reading"), "the note is tagged so it can be found");
+const longQuote = A.noteDraftFrom({ ...withNote, anchor: { ...anchor, quote: "x".repeat(120) } });
+ok(longQuote.title.length <= 60, "a long quote is shortened for the title");
+eq(
+  A.noteDraftFrom({
+    ...withNote,
+    anchor: { ...anchor, quote: "" },
+    source: { type: "article", path: "cardio/stemi.md" },
+  }).title,
+  "cardio/stemi.md",
+  "without a quote the source names the note"
+);
+
+// ── grouping ────────────────────────────────────────────────────────────────
+const groups = A.groupBySource([
+  { ...live, id: "g1", source: { type: "article", path: "a.md" }, createdAt: 1, updatedAt: 1 },
+  { ...live, id: "g2", source: { type: "article", path: "a.md" }, createdAt: 2, updatedAt: 2 },
+  { ...live, id: "g3", source: { type: "article", path: "b.md" }, createdAt: 3, updatedAt: 9 },
+  { ...live, id: "g4", source: { type: "article", path: "b.md" }, createdAt: 4, updatedAt: 4, deletedAt: 4 },
+]);
+eq(groups.length, 2, "two sources make two groups");
+eq(groups[0].source.path, "b.md", "the most recently touched source is first");
+eq(groups[0].items.length, 1, "a tombstone is not listed");
+eq(groups[1].items.map((i) => i.id), ["g1", "g2"], "items stay in the order they were made");
+
+// ── the flag ────────────────────────────────────────────────────────────────
+eq(X.isExperimentalOn("annotations"), false, "with no window the experiment is off");
+
+// ── the experiment link ─────────────────────────────────────────────────────
+// A device's own list lives in localStorage; this is a stand-in for one.
+const store = new Map();
+const listeners = [];
+globalThis.window = {
+  localStorage: {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, v),
+    removeItem: (k) => store.delete(k),
+  },
+  dispatchEvent: (event) => listeners.push(event),
+};
+
+eq(X.applyExperimentFromUrl("").changed, false, "a visit without the parameter changes nothing");
+eq(X.applyExperimentFromUrl("?foo=1").search, "?foo=1", "an unrelated query is left exactly as it was");
+eq(X.isExperimentalOn("annotations"), false, "and the experiment stays off");
+eq(X.applyExperimentFromUrl("?exp=nonsense").changed, false, "a name the build does not know turns nothing on");
+eq(X.isExperimentalOn("annotations"), false, "an unknown name leaves the flag off");
+const on = X.applyExperimentFromUrl("?exp=annotations");
+eq(on.changed, true, "the link turns the experiment on");
+eq(on.search, "", "the parameter is taken out of the address");
+eq(X.isExperimentalOn("annotations"), true, "and the device now has it on");
+eq(X.applyExperimentFromUrl("?exp=annotations").changed, false, "opening the same link twice does not reload twice");
+const off = X.applyExperimentFromUrl("?exp=");
+eq(off.changed, true, "an empty value turns the device's experiments off");
+eq(X.isExperimentalOn("annotations"), false, "and the flag is off again");
+eq(X.applyExperimentFromUrl("?exp=&keep=1").search, "?keep=1", "other parameters survive the cleanup");
+delete globalThis.window;
+
+eq(X.EXPERIMENTAL_FEATURES.includes("annotations"), true, "the feature is registered by name");
+eq(typeof X.setExperimentalOn, "function", "the flag can be turned on deliberately");
+
+// ── report ──────────────────────────────────────────────────────────────────
+if (failures.length) {
+  console.error(`test-annotations: ${failures.length} failure(s)`);
+  for (const failure of failures) console.error(`  - ${failure}`);
+  process.exit(1);
+}
+console.log("test-annotations: all checks passed");

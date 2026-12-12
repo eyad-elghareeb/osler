@@ -1,0 +1,385 @@
+"use client";
+
+/**
+ * The two surfaces of the annotations experiment:
+ *
+ *  - `AnnotationsDock` sits over the Library reader: one pill that opens the
+ *    list of what this student has written on the article in front of them,
+ *    plus the note editor. It also mirrors a newly painted highlight into an
+ *    annotation, which is the save path: a highlight alone is a colour, an
+ *    annotation is a thing you can come back to.
+ *  - `AnnotationsFromReading` sits on the Notes hub: everything marked, grouped
+ *    by the article it came from, with a way back to the passage and a way to
+ *    turn it into a real note.
+ *
+ * Both are mounted unconditionally by their hosts and return `null` unless the
+ * experiment is on, so the shipped app runs no part of this when the flag is
+ * off — no store is opened, no listener is added.
+ */
+
+import * as React from "react";
+import Link from "next/link";
+import { NotebookPen, X } from "lucide-react";
+import { useI18n } from "./i18n-provider";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
+import { isExperimentalOn } from "@/lib/osler/experimental";
+import { annotationsStore } from "@/lib/osler/annotations-store";
+import { articleHighlights, notes } from "@/lib/osler/storage";
+import {
+  contextAround,
+  fingerprint,
+  groupBySource,
+  noteDraftFrom,
+  type Annotation,
+} from "@/lib/osler/annotations";
+
+/** The element the reader paints into; its text is the coordinate space the
+ *  highlighter's offsets were measured against. */
+const ARTICLE_BODY_SELECTOR = ".library-article";
+
+function readArticleText(): string {
+  if (typeof document === "undefined") return "";
+  return document.querySelector(ARTICLE_BODY_SELECTOR)?.textContent ?? "";
+}
+
+function articleHref(path: string): string {
+  return `/library/?article=${encodeURIComponent(path)}`;
+}
+
+function AnnotationCard({
+  item,
+  onSaveNote,
+  onDelete,
+  onToNote,
+  toNoteLabel,
+}: {
+  item: Annotation;
+  onSaveNote: (id: string, note: string) => void;
+  onDelete: (id: string) => void;
+  onToNote: (item: Annotation) => void;
+  toNoteLabel: string;
+}) {
+  const { t } = useI18n();
+  const [editing, setEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState(item.note ?? "");
+  const quote = item.anchor.kind === "text" ? item.anchor.quote : "";
+  // A mark on a PDF has no quote to show: the page is what identifies it, so
+  // the card says which page instead of showing nothing.
+  const page =
+    item.anchor.kind === "rects" || item.anchor.kind === "ink" ? item.anchor.page + 1 : null;
+
+  return (
+    <div className="rounded-xl border border-border bg-card p-3 flex flex-col gap-2">
+      {quote ? (
+        <p className="text-xs text-muted-foreground border-s-2 border-primary/40 ps-2 line-clamp-3">
+          {quote}
+        </p>
+      ) : page ? (
+        <p className="text-xs text-muted-foreground border-s-2 border-primary/40 ps-2">
+          {t("annotations.page", { page })}
+        </p>
+      ) : null}
+      {editing ? (
+        <div className="flex flex-col gap-2">
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={t("annotations.note.placeholder")}
+            rows={3}
+            className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onSaveNote(item.id, draft);
+                setEditing(false);
+              }}
+              className="h-8 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground"
+            >
+              {t("annotations.note.save")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(item.note ?? "");
+                setEditing(false);
+              }}
+              className="h-8 rounded-lg px-3 text-xs font-medium text-muted-foreground hover:text-foreground"
+            >
+              {t("annotations.cancel")}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {item.note ? (
+            <p className="text-sm whitespace-pre-wrap">{item.note}</p>
+          ) : (
+            <p className="text-xs text-muted-foreground">{t("annotations.note.empty")}</p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="h-8 rounded-lg border border-border px-3 text-xs font-medium hover:bg-muted/60"
+            >
+              {item.note ? t("annotations.note.edit") : t("annotations.note.add")}
+            </button>
+            <button
+              type="button"
+              onClick={() => onToNote(item)}
+              className="h-8 rounded-lg border border-border px-3 text-xs font-medium hover:bg-muted/60"
+            >
+              {toNoteLabel}
+            </button>
+            <button
+              type="button"
+              onClick={() => onDelete(item.id)}
+              className="h-8 rounded-lg px-3 text-xs font-medium text-muted-foreground hover:text-destructive"
+            >
+              {t("annotations.delete")}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function AnnotationsDock({ articlePath }: { articlePath: string | null }) {
+  const { t } = useI18n();
+  const enabled = isExperimentalOn("annotations");
+  const [items, setItems] = React.useState<Annotation[]>([]);
+  const [open, setOpen] = React.useState(false);
+  // A sheet over the reader is a modal: it has to take focus, keep Tab inside
+  // it, and give focus back to the pill when it closes.
+  const sheetRef = useModalFocus<HTMLDivElement>(open);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
+  const reload = React.useCallback(() => {
+    if (!enabled || !articlePath) return;
+    annotationsStore
+      .listForSource(articlePath)
+      .then(setItems)
+      .catch(() => setItems([]));
+  }, [enabled, articlePath]);
+
+  React.useEffect(() => {
+    reload();
+  }, [reload]);
+
+  // The save path: a highlight painted in the reader becomes an annotation.
+  // Existing ids are skipped, so re-running this can never overwrite a note
+  // the student wrote on that passage.
+  React.useEffect(() => {
+    if (!enabled || !articlePath) return;
+    let cancelled = false;
+
+    const mirror = async () => {
+      const highlights = articleHighlights.get(articlePath);
+      if (!highlights.length) return;
+      const existing = await annotationsStore.listForSource(articlePath);
+      const known = new Set(existing.map((item) => item.id));
+      const bodyText = readArticleText();
+      const sourcePrint = bodyText ? fingerprint(bodyText) : undefined;
+      for (const highlight of highlights) {
+        if (cancelled) return;
+        const id = `hl:${articlePath}:${highlight.id}`;
+        if (known.has(id)) continue;
+        const range = highlight.ranges?.[0];
+        const start = typeof range?.start === "number" ? range.start : -1;
+        const end = typeof range?.end === "number" ? range.end : -1;
+        const context = contextAround(bodyText, start, end);
+        await annotationsStore.save({
+          id,
+          kind: "highlight",
+          source: { type: "article", path: articlePath, fingerprint: sourcePrint },
+          anchor: {
+            kind: "text",
+            quote: highlight.text,
+            start,
+            end,
+            before: context.before,
+            after: context.after,
+          },
+          color: highlight.color,
+        });
+      }
+      if (!cancelled) reload();
+    };
+
+    void mirror();
+    window.addEventListener("osler-article-highlights-changed", mirror);
+    window.addEventListener("osler-annotations-changed", reload);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("osler-article-highlights-changed", mirror);
+      window.removeEventListener("osler-annotations-changed", reload);
+    };
+  }, [enabled, articlePath, reload]);
+
+  if (!enabled || !articlePath) return null;
+
+  const saveNote = (id: string, note: string) => {
+    void annotationsStore.updateNote(id, note).then(reload);
+  };
+  const remove = (id: string) => {
+    void annotationsStore.remove(id).then(reload);
+  };
+  const toNote = (item: Annotation) => {
+    const draft = noteDraftFrom(item);
+    const now = Date.now();
+    void notes
+      .save({
+        id: `note-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        title: draft.title,
+        body: draft.body,
+        tags: draft.tags,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .then(() => setOpen(false));
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="fixed bottom-24 end-4 z-40 flex h-11 items-center gap-2 rounded-full border border-border bg-card px-4 text-xs font-medium shadow-lg hover:bg-muted/60"
+      >
+        <NotebookPen className="size-4" />
+        {t("annotations.dock.button", { count: items.length })}
+      </button>
+
+      {open && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6">
+          <div
+            ref={sheetRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("annotations.dock.title")}
+            className="flex max-h-[80vh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-t-2xl border border-border bg-background p-4 sm:rounded-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold">{t("annotations.dock.title")}</h2>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label={t("annotations.close")}
+                className="size-8 rounded-lg hover:bg-muted/60 flex items-center justify-center"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            {items.length === 0 ? (
+              <p className="text-xs text-muted-foreground">{t("annotations.dock.empty")}</p>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {items.map((item) => (
+                  <AnnotationCard
+                    key={item.id}
+                    item={item}
+                    onSaveNote={saveNote}
+                    onDelete={remove}
+                    onToNote={toNote}
+                    toNoteLabel={t("annotations.toNote")}
+                  />
+                ))}
+              </div>
+            )}
+            <p className="text-[11px] text-muted-foreground">{t("annotations.localOnly")}</p>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function AnnotationsFromReading() {
+  const { t } = useI18n();
+  const enabled = isExperimentalOn("annotations");
+  const [items, setItems] = React.useState<Annotation[]>([]);
+
+  const reload = React.useCallback(() => {
+    if (!enabled) return;
+    annotationsStore.list().then(setItems).catch(() => setItems([]));
+  }, [enabled]);
+
+  React.useEffect(() => {
+    reload();
+    window.addEventListener("osler-annotations-changed", reload);
+    return () => window.removeEventListener("osler-annotations-changed", reload);
+  }, [reload]);
+
+  if (!enabled) return null;
+
+  const groups = groupBySource(items);
+  const total = items.length;
+
+  const toNote = (item: Annotation) => {
+    const draft = noteDraftFrom(item);
+    const now = Date.now();
+    void notes.save({
+      id: `note-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      title: draft.title,
+      body: draft.body,
+      tags: draft.tags,
+      createdAt: now,
+      updatedAt: now,
+    });
+  };
+
+  return (
+    <section className="rounded-xl border border-border bg-card p-3 flex flex-col gap-3">
+      <div>
+        <h2 className="text-sm font-semibold">{t("annotations.reading.title")}</h2>
+        <p className="text-xs text-muted-foreground">
+          {total === 0
+            ? t("annotations.reading.empty")
+            : t("annotations.reading.subtitle", { count: total, sources: groups.length })}
+        </p>
+      </div>
+      {groups.map((group) => (
+        <div key={`${group.source.type}:${group.source.path}`} className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium truncate">
+              {group.source.title || group.source.path}
+            </p>
+            <Link
+              href={articleHref(group.source.path)}
+              className="text-xs text-primary hover:underline shrink-0"
+            >
+              {t("annotations.openSource")}
+            </Link>
+          </div>
+          {group.items.map((item) => (
+            <AnnotationCard
+              key={item.id}
+              item={item}
+              onSaveNote={(id, note) => {
+                void annotationsStore.updateNote(id, note).then(reload);
+              }}
+              onDelete={(id) => {
+                void annotationsStore.remove(id).then(reload);
+              }}
+              onToNote={toNote}
+              toNoteLabel={t("annotations.toNote")}
+            />
+          ))}
+        </div>
+      ))}
+      <p className="text-[11px] text-muted-foreground">{t("annotations.localOnly")}</p>
+    </section>
+  );
+}

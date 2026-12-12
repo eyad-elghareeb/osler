@@ -50,6 +50,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { PageHeader, SectionHeading, EmptyState, LoadingState } from "./ui-primitives";
+import { AnnotationsFromReading } from "./annotations-dock";
 import { NavigationStack } from "./navigation-stack";
 import { useI18n } from "./i18n-provider";
 import { cn } from "@/lib/utils";
@@ -987,6 +988,9 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
           />
           <div className="mt-5 flex flex-col gap-3">
             {Toolbar({ folderId: null, notes: notesHere, tags, scope: "root" })}
+            {/* Experimental: what the student marked while reading. Renders
+                nothing unless the experiment is on for this device. */}
+            <AnnotationsFromReading />
             {creatingFolder && <FolderCreateRow />}
             {selectMode && SelectionStrip(notesHere)}
           </div>
