@@ -77,6 +77,10 @@ interface AnnotationsBarProps {
   /** Each pen's own ink colour, so every tip in the tray shows the colour that
    *  pen will draw with rather than the one in the hand. */
   toolColours?: Partial<Record<ToolName, string>>;
+  /** Whether a finger draws, and the switch that changes it. Global, not per
+   *  pen: it is about the hand, not the tool. */
+  fingerDraws: boolean;
+  onFingerDraws: (on: boolean) => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -92,6 +96,8 @@ interface AnnotationsBarProps {
     pressure: string;
     tilt: string;
     nibAngle: string;
+    finger: string;
+    fingerHint: string;
     minimise: string;
     expand: string;
     more: string;
@@ -112,7 +118,7 @@ function shade(hex: string, towards: "light" | "dark", amount: number): string {
 }
 
 export function AnnotationsBar(props: AnnotationsBarProps) {
-  const { tool, onTool, settings, onSettings, toolColours, canUndo, canRedo, onUndo, onRedo, meta, labels } = props;
+  const { tool, onTool, settings, onSettings, toolColours, fingerDraws, onFingerDraws, canUndo, canRedo, onUndo, onRedo, meta, labels } = props;
   const { colour, size, opacity, pressure, tilt, nibAngle } = settings;
 
   const [edge, setEdge] = React.useState<BarEdge>("bottom");
@@ -512,6 +518,10 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                     {switchRow(labels.tilt, tilt, () => onSettings({ tilt: !tilt }))}
                   </>
                 )}
+                <div className="border-t border-white/10 pt-1.5">
+                  {switchRow(labels.finger, fingerDraws, () => onFingerDraws(!fingerDraws))}
+                  <p className="px-1 pt-1 text-[9px] leading-tight text-white/45">{labels.fingerHint}</p>
+                </div>
                 <label className="flex items-center gap-2 text-[10px] text-white/60">
                   <span className="w-7 shrink-0 tabular-nums">{Math.round(opacity * 100)}%</span>
                   <input

@@ -30,6 +30,7 @@ import { canonicalSourcePath, markIdFromRecordId, markRecordId, noteIdFor } from
 import {
   ANNOTATION_TOOL_IDS,
   DEFAULT_TOOL_SETTINGS,
+  FINGER_DRAW_KEY,
   TOOL_SETTINGS_KEY,
   readToolSettings,
   serialiseToolSettings,
@@ -182,6 +183,28 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     // they cannot touch a stroke.
     void settings.set(TOOL_SETTINGS_KEY, serialiseToolSettings(toolSettings)).catch(() => {});
   }, [toolSettings]);
+  // A finger that draws is a preference of its own, and it is off until it is
+  // turned on: on a phone or a tablet without a pencil it is the only way to
+  // write, and on one with a pencil it is the palm's way in.
+  const [fingerDraws, setFingerDraws] = React.useState(false);
+  const fingerLoaded = React.useRef(false);
+  React.useEffect(() => {
+    let cancelled = false;
+    void settings
+      .get(FINGER_DRAW_KEY)
+      .then((raw) => {
+        if (cancelled) return;
+        fingerLoaded.current = true;
+        setFingerDraws(raw === "1");
+      })
+      .catch(() => { fingerLoaded.current = true; });
+    return () => { cancelled = true; };
+  }, []);
+  React.useEffect(() => {
+    if (!fingerLoaded.current) return;
+    void settings.set(FINGER_DRAW_KEY, fingerDraws ? "1" : "0").catch(() => {});
+  }, [fingerDraws]);
+
   // Whichever pen is armed becomes the one the bar is showing.
   React.useEffect(() => {
     if (ANNOTATION_TOOL_IDS.includes(tool as AnnotationToolId)) setLastPen(tool as AnnotationToolId);
@@ -738,6 +761,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             opacity={activePen.opacity}
             pressure={activePen.pressure}
             tilt={activePen.tilt}
+            fingerDraws={fingerDraws}
             nibAngle={activePen.nibAngle}
             marks={inkMarks}
             onMarks={(next) => commit(next, highlightsRef.current)}
@@ -833,6 +857,8 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             marker: toolSettings.marker.colour,
             pencil: toolSettings.pencil.colour,
           }}
+          fingerDraws={fingerDraws}
+          onFingerDraws={setFingerDraws}
           canUndo={historyDepth.past > 0}
           canRedo={historyDepth.future > 0}
           onUndo={undo}
@@ -849,6 +875,8 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             expand: t("pdf.reader.expand"),
             more: t("pdf.reader.more"),
             notYet: t("pdf.reader.tool.notYet"),
+            finger: t("pdf.reader.finger"),
+            fingerHint: t("pdf.reader.fingerHint"),
             tools: {
               pen: t("pdf.reader.tool.pen"),
               chisel: t("pdf.reader.tool.chisel"),

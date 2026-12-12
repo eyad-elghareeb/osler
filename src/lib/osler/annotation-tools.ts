@@ -35,6 +35,10 @@ export interface ToolSettings {
 
 /** Where the record lives. A settings key, so it syncs with the rest of the
  *  student's preferences and never enters the annotations store. */
+/** Whether a finger draws. Off unless the student turns it on: a finger is how
+ *  the page is moved on every device that has one. */
+export const FINGER_DRAW_KEY = "osler.annotation.finger";
+
 export const TOOL_SETTINGS_KEY = "annotations:tools:v1";
 
 export const DEFAULT_TOOL_SETTINGS: Record<AnnotationToolId, ToolSettings> = {

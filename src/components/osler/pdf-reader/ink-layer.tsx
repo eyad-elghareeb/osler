@@ -102,6 +102,11 @@ export interface InkLayerProps {
   pressure: boolean;
   /** Whether the pen's tilt is recorded with the stroke. */
   tilt: boolean;
+  /** The student's own switch: with it on a finger paints with the armed tool
+   *  and the page holds its gestures, so the page is moved with the pan tool.
+   *  Off by default, because on every device with a finger the finger is how
+   *  the page moves. */
+  fingerDraws?: boolean;
   /** The chisel nib's angle in radians, for new strokes. */
   nibAngle: number;
   /** The strokes themselves. The reader owns them: they are what gets saved. */
@@ -288,7 +293,7 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   // Which pointers are pencils on the screen, and which one owns the stroke in
   // progress. Refs, because a stroke start re-renders the layer and the
@@ -368,7 +373,7 @@ export function InkLayer(props: InkLayerProps) {
     const owns = () => strokePointerRef.current;
     // Only the tools a finger works need the page's own gestures held off. With
     // a pen armed the page keeps its pan and pinch, so a hand can still scroll.
-    if (toolHoldsPageGestures(tool)) style.touchAction = "none";
+    if (toolHoldsPageGestures(tool, fingerDraws)) style.touchAction = "none";
 
     const down = (event: PointerEvent) => {
       if (event.button !== 0 && event.pointerType === "mouse") return;
@@ -386,7 +391,7 @@ export function InkLayer(props: InkLayerProps) {
       // A finger moves the page, and a palm is a finger that arrives while the
       // pencil is already down. Neither is a stroke, and neither is ours to
       // preventDefault: leaving it alone is what keeps the page scrolling.
-      if (!pointerMayPaint({ pointerType: event.pointerType, tool, pencilDown })) return;
+      if (!pointerMayPaint({ pointerType: event.pointerType, tool, pencilDown, fingerDraws })) return;
       strokePointerRef.current = event.pointerId;
       const boxes = measurePages(container);
       setPages(boxes);
@@ -678,7 +683,7 @@ export function InkLayer(props: InkLayerProps) {
       container.removeEventListener("pointerup", up);
       container.removeEventListener("pointercancel", up);
     };
-  }, [container, active, tool, colour, weight, opacity, nibAngle, marks, highlights, onMarks, onHighlights, pages, onSelection, eraseAt]);
+  }, [container, active, tool, colour, weight, opacity, nibAngle, fingerDraws, marks, highlights, onMarks, onHighlights, pages, onSelection, eraseAt]);
 
   // Removing a selection: the Delete key on a keyboard, and the same action
   // handed up so a touch device has a way to do it too.
