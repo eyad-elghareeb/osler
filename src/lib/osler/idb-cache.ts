@@ -144,9 +144,9 @@ export function openDB(): Promise<IDBDatabase> {
         db.createObjectStore("trackerRecords", { keyPath: "key" });
       }
       // v11: reading annotations — one record per annotation, `{ key, value }`
-      // with key = annotation id. Local-only in the draft: the worker's
-      // SYNC_KINDS list is the other half of a synced kind, so this store is
-      // not pushed anywhere until that change lands.
+      // with key = annotation id. Synced as the `annotations` kind: newest
+      // `updatedAt` wins per record and deletes leave tombstones, so a stroke
+      // erased on the iPad stays erased on the laptop.
       if (!db.objectStoreNames.contains("annotations")) {
         db.createObjectStore("annotations", { keyPath: "key" });
       }

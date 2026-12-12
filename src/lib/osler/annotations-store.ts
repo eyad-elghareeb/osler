@@ -6,10 +6,11 @@
  * `{ key, value }` shape the rest of the app's stores use, so the existing
  * cache, backup and hydration plumbing can pick them up unchanged.
  *
- * Deliberately NOT a synced kind yet: the worker's SYNC_KINDS list is the
- * other half of that contract (`cloudflare/worker/src/sync-docs.ts`), and a
- * client that starts pushing a kind the worker does not accept loses the
- * write. Local-only until that change lands, and the UI says so.
+ * Synced as the `annotations` kind. The worker's SYNC_KINDS list is the other
+ * half of that contract (`cloudflare/worker/src/sync-docs.ts`): the two must
+ * change together, or a client that pushes a kind the worker does not accept
+ * loses the write. Merging is newest-`updatedAt`-wins per record with
+ * tombstones, so a delete on one device outranks the copy on the other.
  */
 
 import {
@@ -149,6 +150,46 @@ export const annotationsStore = {
     cache = merged;
     notify();
     return liveAnnotations(merged);
+  },
+
+  /**
+   * Every record, tombstones included, keyed by id: the shape the sync
+   * protocol stores per kind. Reads the cache the app already loaded, so a
+   * push never waits on IndexedDB.
+   */
+  exportRecords(): Record<string, Annotation> {
+    const out: Record<string, Annotation> = {};
+    for (const item of cache ?? []) out[item.id] = item;
+    return out;
+  },
+
+  /** Make sure the cache is warm before an export. */
+  async ready(): Promise<void> {
+    await load();
+  },
+
+  /**
+   * Merge a snapshot from another device: newest `updatedAt` wins per record,
+   * tombstones included, so a delete on the iPad is not resurrected by the
+   * laptop that never saw it. Returns true when anything changed locally.
+   */
+  async mergeRecords(records: Record<string, Annotation>): Promise<boolean> {
+    const current = await load();
+    const byId = new Map(current.map((item) => [item.id, item]));
+    const writes: Annotation[] = [];
+    for (const [id, incoming] of Object.entries(records)) {
+      if (!incoming || typeof incoming !== "object") continue;
+      if (!incoming.id) continue;
+      const local = byId.get(id);
+      if (local && (local.updatedAt ?? 0) >= (incoming.updatedAt ?? 0)) continue;
+      byId.set(id, incoming);
+      writes.push(incoming);
+    }
+    if (!writes.length) return false;
+    for (const item of writes) await idbPut(STORE, item.id, item);
+    cache = Array.from(byId.values());
+    notify();
+    return true;
   },
 
   /** Test seam: forget the in-memory copy so the next read hits IndexedDB. */

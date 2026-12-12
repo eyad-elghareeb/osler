@@ -1,4 +1,5 @@
 import { swapLocalWithCloud } from "./cloud-swap";
+import { annotationsStore } from "./annotations-store";
 import { getConfig, loadConfig } from "@/lib/osler/config";
 import {
   fetchTextWithTimeout,
@@ -665,6 +666,9 @@ export async function mergeNow(session: CloudSession): Promise<void> {
   for (const kind of SYNC_KINDS) {
     if (serverTimestamps[kind] > 0) headers[`x-sync-since-${kind}`] = String(serverTimestamps[kind]);
   }
+  // Annotations are read from an in-memory copy; make sure it is warm before
+  // exporting, or a device that never opened the dock would push an empty kind.
+  await annotationsStore.ready();
   const payload = storage.exportSyncSnapshot(SYNC_KINDS.filter(pullableKind));
   await request("/v1/sync", {
     method: "PUT",
@@ -1293,6 +1297,7 @@ const EVENT_TO_KIND: Record<string, SyncKind> = {
   "osler-settings-changed": "settings",
   "osler-quiz-settings-changed": "settings",
   "osler-tracker-changed": "tracker",
+  "osler-annotations-changed": "annotations",
 };
 
 export function getSyncQuota(): { usedBytes: number; limitBytes: number } | null {
