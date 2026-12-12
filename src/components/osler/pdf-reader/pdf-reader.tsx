@@ -19,7 +19,7 @@
  */
 
 import * as React from "react";
-import { Minus, Plus, Rows3 } from "lucide-react";
+import { Minus, Plus, Rows3, X } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./ink-layer";
 import { MarksPanel } from "./marks-panel";
@@ -117,6 +117,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   const activePen = toolSettings[penInHand];
   const [inkRevision, setInkRevision] = React.useState(0);
   const [inkSelection, setInkSelection] = React.useState(0);
+  const selectionActions = React.useRef<{ remove: () => void; clear: () => void } | null>(null);
   // Whether the list of this document's marks is open.
   const [marksOpen, setMarksOpen] = React.useState(false);
   // The note each mark carries, by the record the mark is stored as. Read from
@@ -725,9 +726,35 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             onHighlights={(next) => commit(marksRef.current, next)}
             onReplace={(next) => commit(next.marks, next.highlights)}
             onSelection={setInkSelection}
+            onSelectionActions={(actions) => { selectionActions.current = actions; }}
             labels={{ lassoHint: t("pdf.reader.tool.lasso") }}
           />
         </div>
+        {inkSelection > 0 && (
+          <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
+            <div className="pointer-events-auto flex items-center gap-1 rounded-full bg-[rgba(28,34,43,.94)] px-2 py-1 text-xs text-white/85 shadow-[0_8px_24px_rgba(0,0,0,.35)] backdrop-blur">
+              <span className="px-1 tabular-nums text-white/60">
+                {t("pdf.reader.selection", { count: inkSelection })}
+              </span>
+              <button
+                type="button"
+                onClick={() => selectionActions.current?.remove()}
+                className="rounded-full bg-[#e2564b] px-2.5 py-1 text-[11px] font-medium text-white"
+              >
+                {t("pdf.reader.selectionDelete")}
+              </button>
+              <button
+                type="button"
+                onClick={() => selectionActions.current?.clear()}
+                aria-label={t("pdf.reader.selectionClear")}
+                title={t("pdf.reader.selectionClear")}
+                className="grid size-6 place-items-center rounded-full text-white/50 hover:text-white/80"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
         {status === "ready" && (
           <MarksPanel
             rows={markRows(source, inkMarks, highlights, notes)}

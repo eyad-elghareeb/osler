@@ -113,6 +113,9 @@ export interface InkLayerProps {
   onReplace: (next: { marks: InkMark[]; highlights: HighlightMark[] }) => void;
   /** Called with the number of selected strokes, so the bar can offer delete. */
   onSelection: (count: number) => void;
+  /** The actions a selection offers, handed up to the reader. A key is not an
+   *  affordance on an iPad, which has no Delete. */
+  onSelectionActions?: (actions: { remove: () => void; clear: () => void } | null) => void;
   labels: { lassoHint: string };
 }
 
@@ -284,7 +287,7 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, marks, onMarks, highlights, onHighlights, onReplace, onSelection, labels } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
@@ -605,22 +608,41 @@ export function InkLayer(props: InkLayerProps) {
     };
   }, [container, active, tool, colour, weight, opacity, nibAngle, marks, highlights, onMarks, onHighlights, pages, onSelection, eraseAt]);
 
-  // Delete takes the lasso's strokes, the same key that removes anything else.
+  // Removing a selection: the Delete key on a keyboard, and the same action
+  // handed up so a touch device has a way to do it too.
+  const removeSelected = React.useCallback(() => {
+    if (!selected.length) return;
+    onReplace({
+      marks: marks.filter((mark) => !selected.includes(mark.id)),
+      highlights: highlights.filter((mark) => !selected.includes(mark.id)),
+    });
+    setSelected([]);
+    onSelection(0);
+  }, [selected, marks, highlights, onReplace, onSelection]);
+
+  const clearSelected = React.useCallback(() => {
+    setSelected([]);
+    onSelection(0);
+  }, [onSelection]);
+
   React.useEffect(() => {
     if (!selected.length) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Delete" && event.key !== "Backspace") return;
       event.preventDefault();
-      onReplace({
-        marks: marks.filter((mark) => !selected.includes(mark.id)),
-        highlights: highlights.filter((mark) => !selected.includes(mark.id)),
-      });
-      setSelected([]);
-      onSelection(0);
+      removeSelected();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, marks, highlights, onReplace, onSelection]);
+  }, [selected, removeSelected]);
+
+  // Hand the actions up whenever the selection changes, and take them back when
+  // it empties, so the reader only shows the chip while there is something to
+  // act on.
+  React.useEffect(() => {
+    if (!onSelectionActions) return;
+    onSelectionActions(selected.length ? { remove: removeSelected, clear: clearSelected } : null);
+  }, [selected, removeSelected, clearSelected, onSelectionActions]);
 
   const polygonPoints = (box: PageBox, points: number[]) => {
     const out: string[] = [];
