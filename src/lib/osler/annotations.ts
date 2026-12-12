@@ -77,6 +77,11 @@ export interface TextAnchor {
 export interface InkStroke {
   points: number[];
   pressures?: number[];
+  /** How fast the hand was moving at each sample, in page widths per second.
+   *  A pencil drawn fast lays down a lighter line, so the width follows this as
+   *  well as the pressure. Optional: strokes recorded before it existed draw
+   *  exactly as they did. */
+  speeds?: number[];
   /** How wide this stroke was drawn, as a fraction of the page width, so a
    *  hairline stays a hairline at every zoom and after a reload. */
   width?: number;
@@ -740,6 +745,11 @@ export function splitPageInkRecord(
   if (item.kind !== "ink" || item.anchor.kind !== "ink") return null;
   const strokes = item.anchor.strokes ?? [];
   if (!strokes.length) return null;
+  // One stroke is already one record: there is nothing to split, and splitting
+  // it would mint a new id on every load, so the store grew by a record and a
+  // tombstone each time the document was opened and the stroke's identity
+  // changed under sync. Only a record holding several strokes needs this.
+  if (strokes.length < 2) return null;
   const path = canonicalSourcePath(item.source.path) || item.source.path;
   // Held in a local so the narrowing survives into the callback.
   const anchor: InkAnchor = item.anchor;

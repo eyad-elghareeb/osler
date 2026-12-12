@@ -216,7 +216,6 @@ const SHARED = [
  *  a drift report is meaningful rather than assumed — and asserted below, so
  *  this list cannot rot into a cover for real drift. */
 const EXPECTED_DIFFERENT = {
-  "package.json": "deploy:pages targets a different Pages project; the build chain differs",
   "cloudflare/worker/wrangler.toml": "real D1 ids, live bindings, per-instance origins and Turnstile",
 };
 
