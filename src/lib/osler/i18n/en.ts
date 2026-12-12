@@ -1589,6 +1589,7 @@ export const en = {
     "pdfs.title": "PDFs",
     "pdfs.subtitle": "Books, guidelines and lecture handouts, filed by folder.",
     "pdfs.summary": "{files} files · {folders} folders",
+    "pdfs.recent.title": "Continue reading",
     "pdfs.search.placeholder": "Search PDFs and folders",
     "pdfs.search.clear": "Clear the search",
     "pdfs.search.results": "{n} matches",

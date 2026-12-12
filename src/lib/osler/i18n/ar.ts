@@ -1589,6 +1589,7 @@ export const ar = {
     "pdfs.title": "ملفات PDF",
     "pdfs.subtitle": "الكتب والمراجع والمحاضرات، مرتبة في فولدرات زي الفلاش كاردز.",
     "pdfs.summary": "{files} ملف · {folders} فولدر",
+    "pdfs.recent.title": "كمّل من حيث وقفت",
     "pdfs.search.placeholder": "ابحث في ملفات PDF والفولدرات",
     "pdfs.search.clear": "امسح البحث",
     "pdfs.search.results": "{n} نتيجة",

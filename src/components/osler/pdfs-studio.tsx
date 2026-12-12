@@ -26,6 +26,7 @@ import {
   type ArticleMeta,
 } from "@/lib/osler/articles";
 import { flattenTree, loadCategoryTreeByFolder } from "@/lib/osler/content";
+import { readPdfRecents, recordPdfRecent, type PdfRecent } from "@/lib/osler/pdf-recents";
 import {
   buildPdfTree,
   countPdfFolders,
@@ -99,6 +100,9 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
    *  matches from the whole tree, because the reason to search is that you do
    *  not know which folder the document is in. */
   const [query, setQuery] = React.useState("");
+  /** Documents this device opened recently, most recent first. Read once on
+   *  mount so the shelf can offer to continue instead of starting cold. */
+  const [recents, setRecents] = React.useState<PdfRecent[]>(() => readPdfRecents());
 
   // The open folders, outermost first — one NavigationStack layer each.
   const [folderPath, setFolderPath] = React.useState<string[]>([]);
@@ -184,6 +188,37 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
     [shelf, trimmedQuery],
   );
 
+  /** The title the shelf shows for a file, so a recent entry carries the same
+   *  name the card did (sidecar title included) rather than a file name. */
+  const titleOfFile = React.useCallback(
+    (file: string): string => {
+      const walk = (nodes: ContentTreeNode[]): string | null => {
+        for (const node of nodes) {
+          if (node.uid === file && node.items.length === 0) return node.title;
+          const found = node.items.length > 0 ? walk(node.items) : null;
+          if (found) return found;
+        }
+        return null;
+      };
+      return walk(shelf) ?? file.split("/").pop() ?? file;
+    },
+    [shelf],
+  );
+
+  /** Recents that still exist on this shelf: a deleted or renamed document must
+   *  not leave a dead card offering to reopen it. */
+  const liveRecents = React.useMemo(() => {
+    const present = new Set<string>();
+    const walk = (nodes: ContentTreeNode[]) => {
+      for (const node of nodes) {
+        if (node.items.length === 0) present.add(node.uid);
+        else walk(node.items);
+      }
+    };
+    walk(shelf);
+    return recents.filter((recent) => present.has(recent.file));
+  }, [recents, shelf]);
+
   /** Root → node chain for a uid, used to land a deep link inside its folder. */
   const chainFor = React.useCallback(
     (uid: string): ContentTreeNode[] => {
@@ -209,10 +244,20 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
       // back returns to that folder instead of the root shelf.
       if (chain.length > 1) setFolderPath(chain.slice(0, -1).map((node) => node.uid));
       setActiveFile(file);
+      // Remember the document, not the page: the reader cannot report a page
+      // back (on desktop it is the browser's own viewer in an iframe), so the
+      // most the app can honestly offer is "you were reading this".
+      setRecents(
+        recordPdfRecent({
+          file,
+          category: fileCategory[file] ?? "pdf",
+          title: titleOfFile(file),
+        }),
+      );
       // The address bar is the share target — a reload reopens the same PDF.
       syncUrlParam("article", file);
     },
-    [chainFor],
+    [chainFor, fileCategory, titleOfFile],
   );
 
   const closeFile = React.useCallback(() => {
@@ -389,6 +434,27 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
                 placeholder={t("pdfs.search.placeholder")}
                 clearLabel={t("pdfs.search.clear")}
               />
+              {!trimmedQuery && liveRecents.length > 0 && (
+                <div className="mb-5">
+                  <p className="mb-2 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+                    {t("pdfs.recent.title")}
+                  </p>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                    {liveRecents.slice(0, 3).map((recent) => (
+                      <ShelfCard
+                        key={`recent-${recent.category}-${recent.file}`}
+                        title={recent.title}
+                        isFolder={false}
+                        meta={recent.file.includes("/")
+                          ? recent.file.slice(0, recent.file.lastIndexOf("/")).split("/").filter(Boolean).join(" / ")
+                          : t("pdfs.rootFolder")}
+                        onOpen={() => openFile(recent.file)}
+                        link={routeFor("pdfs", { article: recent.file })}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
               {trimmedQuery ? (
                 <>
                   <p className="mb-4 text-2xs font-medium uppercase tracking-wider text-muted-foreground tabular-nums">
