@@ -2,14 +2,18 @@
 
 /**
  * PdfViewer — shared PDF surface for every article reader (library reader,
- * floating article modal). Desktop renders the browser's native PDF viewer
- * in an iframe; phones get an open/download CTA instead, since mobile
- * browsers don't render PDFs in iframes.
+ * floating article modal).
+ *
+ * The reader is the surface now, on every device. What follows it here is the
+ * fallback, kept because a document that will not open in the reader is still
+ * a document the student may be able to open by tapping a button: the
+ * browser's own viewer in an iframe on a desktop, and an open/download pair on
+ * a phone, which cannot render a PDF in an iframe at all.
  */
 
+import * as React from "react";
 import dynamic from "next/dynamic";
 import { FileText, ExternalLink, Download } from "lucide-react";
-import { isExperimentalOn } from "@/lib/osler/experimental";
 import { useI18n } from "./i18n-provider";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { haptic } from "@/lib/osler/native";
@@ -34,12 +38,23 @@ export function PdfViewer({
 }) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
+  // A document the reader could not open drops to the fallback below rather
+  // than leaving the student on an error screen with no way to their file.
+  // The failure is remembered against the document it belongs to, so opening
+  // a different document in the same surface starts on the reader again.
+  const [failedFor, setFailedFor] = React.useState<string | null>(null);
+  const failed = failedFor === url;
 
-  // The experimental reader replaces the browser's viewer on every device,
-  // phone included: a phone cannot render a PDF in an iframe, which is why the
-  // old surface offered a download instead. With the flag off nothing changes.
-  if (isExperimentalOn("annotations")) {
-    return <PdfReader url={url} title={title} startPage={startPage} sourcePath={sourcePath} />;
+  if (!failed) {
+    return (
+      <PdfReader
+        url={url}
+        title={title}
+        startPage={startPage}
+        sourcePath={sourcePath}
+        onFailed={() => setFailedFor(url)}
+      />
+    );
   }
 
   if (isMobile) {

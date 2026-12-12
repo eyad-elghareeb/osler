@@ -187,7 +187,8 @@
     "test:ink-geometry": "node scripts/test-ink-geometry.mjs",
     "test:ink-input": "node scripts/test-ink-input.mjs",
     "test:text-box": "node scripts/test-text-box.mjs",
-    "test:csp-connect": "node scripts/test-csp-connect.mjs"
+    "test:csp-connect": "node scripts/test-csp-connect.mjs",
+    "test:pdf-viewer-default": "node scripts/test-pdf-viewer-default.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",
