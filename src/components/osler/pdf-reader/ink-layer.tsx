@@ -213,6 +213,17 @@ function widthFraction(tool: InkToolName, weight: number): number {
 }
 
 /**
+ * How much a leaning pen widens what it draws. A pencil answers the lean most,
+ * the way a graphite edge laid flat shades a band; a technical pen answers
+ * none, because it draws one weight on purpose.
+ */
+function tiltGainFor(tool: InkMark["tool"]): number {
+  if (tool === "pencil") return 1.1;
+  if (tool === "pen") return 0.7;
+  return 0;
+}
+
+/**
  * The stroke as a filled shape whose width follows the pressure the pen
  * recorded, rather than a line of one thickness. This is what makes a pencil
  * look like a pencil instead of a wire.
@@ -236,6 +247,10 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
     // A chisel offsets from its own fixed angle; everything else follows the
     // path's normal.
     mark.tool === "chisel" ? (mark.nib ?? nibAngle) : undefined,
+    // The recorded tilt widens the mark as the pen leans over. A stroke made
+    // with tilt switched off carries no angles, so this changes nothing there.
+    mark.tilts,
+    tiltGainFor(mark.tool ?? "pen"),
   );
   if (outline.length < 3) return "";
   let d = `M ${outline[0].x} ${outline[0].y} `;

@@ -285,6 +285,16 @@ export const CHISEL_ANGLE = Math.PI / 4;
  *
  * Points are in the caller's own units and widths come back in the same ones.
  */
+/**
+ * How much wider a leaning pen draws. Upright (π/2) is 1; flat on the page (0)
+ * is 1 + gain. Apple's pencil behaves this way: held up it draws a line, laid
+ * over it shades a band.
+ */
+export function tiltWidthFactor(altitude: number, gain: number): number {
+  const a = Math.min(Math.PI / 2, Math.max(0, altitude));
+  return 1 + gain * (1 - a / (Math.PI / 2));
+}
+
 export function strokeOutline(
   points: Point[],
   pressures: number[],
@@ -294,6 +304,10 @@ export function strokeOutline(
   curve = 1,
   tapered = true,
   nibAngle?: number,
+  /** The pen's tilt, one altitude per point in radians (π/2 upright). */
+  tilts?: number[],
+  /** How much a leaning pen widens the mark: 0 ignores tilt entirely. */
+  tiltGain = 0,
 ): Point[] {
   if (!points.length) return [];
   // A hand that lifts leaves almost no pressure, and a stroke that pinches to
@@ -302,7 +316,10 @@ export function strokeOutline(
   const floor = Math.max(0.35, base * 0.18);
   const widths = points.map((_, i) => {
     const width = tapered ? widthForPressure(pressures[i] ?? 0.5, base, min, max, curve) : base;
-    return Math.max(width, floor) / 2;
+    // A pen held upright draws at its own width; laid over it spreads, which
+    // is the one thing tilt is for. No angles recorded means no change.
+    const lean = tiltGain && tilts?.length ? tiltWidthFactor(tilts[i] ?? Math.PI / 2, tiltGain) : 1;
+    return Math.max(width * lean, floor) / 2;
   });
   if (points.length === 1) {
     const [only] = points;
