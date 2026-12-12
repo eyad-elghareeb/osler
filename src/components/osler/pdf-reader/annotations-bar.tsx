@@ -56,21 +56,26 @@ const ICON_TOOLS: { id: ToolName; label: string; live: boolean }[] = [
   { id: "ruler", label: "ruler", live: true },
 ];
 
+/** What one pen keeps for itself. The bar never holds these: it shows the
+ *  armed tool's set and hands back the one field that changed. */
+export interface BarSettings {
+  colour: string;
+  size: number;
+  opacity: number;
+  pressure: boolean;
+  tilt: boolean;
+  nibAngle: number;
+}
+
 interface AnnotationsBarProps {
   tool: BarTool;
   onTool: (tool: BarTool) => void;
-  colour: string;
-  onColour: (hex: string) => void;
-  weight: number;
-  onWeight: (weight: number) => void;
-  opacity: number;
-  onOpacity: (opacity: number) => void;
-  /** Whether the pen's pressure changes the width of a stroke. */
-  pressure: boolean;
-  onPressure: (on: boolean) => void;
-  /** The chisel nib's angle in radians. */
-  nibAngle: number;
-  onNibAngle: (angle: number) => void;
+  /** The armed tool's own settings, or the last pen's when no pen is armed. */
+  settings: BarSettings;
+  onSettings: (patch: Partial<BarSettings>) => void;
+  /** Each pen's own ink colour, so every tip in the tray shows the colour that
+   *  pen will draw with rather than the one in the hand. */
+  toolColours?: Partial<Record<ToolName, string>>;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -84,6 +89,7 @@ interface AnnotationsBarProps {
     weight: string;
     opacity: string;
     pressure: string;
+    tilt: string;
     nibAngle: string;
     minimise: string;
     expand: string;
@@ -105,11 +111,8 @@ function shade(hex: string, towards: "light" | "dark", amount: number): string {
 }
 
 export function AnnotationsBar(props: AnnotationsBarProps) {
-  const {
-    tool, onTool, colour, onColour, weight, onWeight, opacity, onOpacity, pressure, onPressure,
-    nibAngle, onNibAngle,
-    canUndo, canRedo, onUndo, onRedo, meta, labels,
-  } = props;
+  const { tool, onTool, settings, onSettings, toolColours, canUndo, canRedo, onUndo, onRedo, meta, labels } = props;
+  const { colour, size, opacity, pressure, tilt, nibAngle } = settings;
 
   const [edge, setEdge] = React.useState<BarEdge>("bottom");
   const [minimised, setMinimised] = React.useState(false);
@@ -146,7 +149,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
     const ro = new ResizeObserver(measureOverflow);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [measureOverflow, edge, minimised, tool, colour, weight]);
+  }, [measureOverflow, edge, minimised, tool, colour, size]);
 
   // The tip of every tool takes the armed colour; the rest of the artwork keeps
   // its own material, so a red pencil still looks like a pencil.
@@ -162,6 +165,36 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
   // the ruler have nothing to set, and a panel with a weight row they ignore
   // would be a row of controls that do not do anything.
   const hasOptions = (id: ToolName) => PEN_TOOLS.some((t) => t.id === id);
+
+  // One switch row. Two of them (pressure, tilt) have to look identical, so
+  // the shape is written once.
+  const switchRow = (label: string, on: boolean, toggle: () => void) => (
+    <button
+      key={label}
+      type="button"
+      onClick={toggle}
+      aria-pressed={on}
+      aria-label={label}
+      className={
+        "flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1 text-[10px] " +
+        (on ? "bg-[rgba(79,140,255,.18)] text-white/85" : "bg-white/5 text-white/55")
+      }
+    >
+      <span>{label}</span>
+      <span
+        className={
+          "h-3 w-6 rounded-full p-0.5 transition-colors " + (on ? "bg-[#4f8cff]" : "bg-white/25")
+        }
+      >
+        <span
+          className={
+            "block size-2 rounded-full bg-white transition-transform " +
+            (on ? "translate-x-3" : "translate-x-0")
+          }
+        />
+      </span>
+    </button>
+  );
 
   // The pens sit as one cluster: each slot is only as wide as its own drawing
   // plus this much air on each side, so the row reads as a row of tools rather
@@ -188,7 +221,13 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
         aria-pressed={isArmed}
         aria-label={t.live ? labels.tools[t.id] : `${labels.tools[t.id]} — ${labels.notYet}`}
         title={t.live ? labels.tools[t.id] : `${labels.tools[t.id]} — ${labels.notYet}`}
-        style={{ width: Math.round(toolSlotWidthAt(t.id, length)) + pad * 2, height: ROW_HEIGHT }}
+        style={{
+          width: Math.round(toolSlotWidthAt(t.id, length)) + pad * 2,
+          height: ROW_HEIGHT,
+          ...(toolColours?.[t.id]
+            ? ({ "--osler-ink": toolColours[t.id] } as React.CSSProperties)
+            : {}),
+        }}
         className={
           "relative grid shrink-0 place-items-center rounded-[14px] " +
           (isArmed
@@ -236,7 +275,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [popover, armed, tool, edge, weight, colour]);
+  }, [popover, armed, tool, edge, size, colour]);
 
   // Drag anywhere on the bar's own background to move it to an edge.
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -370,7 +409,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => onColour(c.hex)}
+                  onClick={() => onSettings({ colour: c.hex })}
                   aria-label={c.id}
                   aria-pressed={colour.toLowerCase() === c.hex.toLowerCase()}
                   className={
@@ -436,12 +475,12 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                     <button
                       key={w}
                       type="button"
-                      onClick={() => onWeight(w)}
+                      onClick={() => onSettings({ size: w })}
                       aria-label={`${labels.weight} ${w}`}
-                      aria-pressed={weight === w}
+                      aria-pressed={size === w}
                       className={
                         "grid h-7 place-items-center rounded-lg " +
-                        (weight === w ? "bg-white/15" : "")
+                        (size === w ? "bg-white/15" : "")
                       }
                     >
                       <span
@@ -460,38 +499,17 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                       max={75}
                       step={5}
                       value={Math.round((nibAngle * 180) / Math.PI)}
-                      onChange={(e) => onNibAngle((Number(e.target.value) * Math.PI) / 180)}
+                      onChange={(e) => onSettings({ nibAngle: (Number(e.target.value) * Math.PI) / 180 })}
                       aria-label={labels.nibAngle}
                       className="h-1 min-w-0 flex-1 accent-[#4f8cff]"
                     />
                   </label>
                 )}
                 {(tool === "pen" || tool === "pencil") && (
-                  <button
-                    type="button"
-                    onClick={() => onPressure(!pressure)}
-                    aria-pressed={pressure}
-                    aria-label={labels.pressure}
-                    className={
-                      "flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1 text-[10px] " +
-                      (pressure ? "bg-[rgba(79,140,255,.18)] text-white/85" : "bg-white/5 text-white/55")
-                    }
-                  >
-                    <span>{labels.pressure}</span>
-                    <span
-                      className={
-                        "h-3 w-6 rounded-full p-0.5 transition-colors " +
-                        (pressure ? "bg-[#4f8cff]" : "bg-white/25")
-                      }
-                    >
-                      <span
-                        className={
-                          "block size-2 rounded-full bg-white transition-transform " +
-                          (pressure ? "translate-x-3" : "translate-x-0")
-                        }
-                      />
-                    </span>
-                  </button>
+                  <>
+                    {switchRow(labels.pressure, pressure, () => onSettings({ pressure: !pressure }))}
+                    {switchRow(labels.tilt, tilt, () => onSettings({ tilt: !tilt }))}
+                  </>
                 )}
                 <label className="flex items-center gap-2 text-[10px] text-white/60">
                   <span className="w-7 shrink-0 tabular-nums">{Math.round(opacity * 100)}%</span>
@@ -500,7 +518,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                     min={10}
                     max={100}
                     value={Math.round(opacity * 100)}
-                    onChange={(e) => onOpacity(Number(e.target.value) / 100)}
+                    onChange={(e) => onSettings({ opacity: Number(e.target.value) / 100 })}
                     aria-label={labels.opacity}
                     className="h-1 min-w-0 flex-1 accent-[#4f8cff]"
                   />

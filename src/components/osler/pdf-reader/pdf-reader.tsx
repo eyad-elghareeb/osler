@@ -24,6 +24,16 @@ import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./ink-layer";
 import { annotationsStore } from "@/lib/osler/annotations-store";
 import { canonicalSourcePath, strokeRecordId } from "@/lib/osler/annotations";
+import {
+  ANNOTATION_TOOL_IDS,
+  DEFAULT_TOOL_SETTINGS,
+  TOOL_SETTINGS_KEY,
+  readToolSettings,
+  serialiseToolSettings,
+  type AnnotationToolId,
+  type ToolSettings,
+} from "@/lib/osler/annotation-tools";
+import { settings } from "@/lib/osler/storage";
 
 import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
@@ -93,11 +103,16 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
 
   const [status, setStatus] = React.useState<"loading" | "ready" | "failed">("loading");
   const [tool, setTool] = React.useState<BarTool>("none");
-  const [colour, setColour] = React.useState("#2f6fed");
-  const [weight, setWeight] = React.useState(2);
-  const [opacity, setOpacity] = React.useState(0.6);
-  const [pressure, setPressure] = React.useState(true);
-  const [nibAngle, setNibAngle] = React.useState(Math.PI / 4);
+  // Each pen keeps its own size, colour, opacity and switches. The bar shows
+  // the armed pen's set; with no pen in hand it shows the last one used, so
+  // the colour dots never go blank between strokes.
+  const [toolSettings, setToolSettings] =
+    React.useState<Record<AnnotationToolId, ToolSettings>>(DEFAULT_TOOL_SETTINGS);
+  const [lastPen, setLastPen] = React.useState<AnnotationToolId>("pen");
+  const penInHand: AnnotationToolId = ANNOTATION_TOOL_IDS.includes(tool as AnnotationToolId)
+    ? (tool as AnnotationToolId)
+    : lastPen;
+  const activePen = toolSettings[penInHand];
   const [inkRevision, setInkRevision] = React.useState(0);
   const [inkSelection, setInkSelection] = React.useState(0);
   // A write that failed is the one thing the reader must not hide: the marks
@@ -128,6 +143,41 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   // starts, it is not a page the reader keeps jumping back to.
   const startPageRef = React.useRef(startPage);
   startPageRef.current = startPage;
+
+  // The pens are preferences, not records: they load once, and they are written
+  // back only after that load, so a first visit cannot overwrite what is stored
+  // with the defaults it started from.
+  const pensLoaded = React.useRef(false);
+  React.useEffect(() => {
+    let cancelled = false;
+    void settings
+      .get(TOOL_SETTINGS_KEY)
+      .then((raw) => {
+        if (cancelled) return;
+        pensLoaded.current = true;
+        setToolSettings(readToolSettings(raw));
+      })
+      .catch(() => { pensLoaded.current = true; });
+    return () => { cancelled = true; };
+  }, []);
+  React.useEffect(() => {
+    if (!pensLoaded.current) return;
+    // The pens are preferences: one settings record, never an annotation
+    // record, so a sync merge or a restore of the marks cannot touch them and
+    // they cannot touch a stroke.
+    void settings.set(TOOL_SETTINGS_KEY, serialiseToolSettings(toolSettings)).catch(() => {});
+  }, [toolSettings]);
+  // Whichever pen is armed becomes the one the bar is showing.
+  React.useEffect(() => {
+    if (ANNOTATION_TOOL_IDS.includes(tool as AnnotationToolId)) setLastPen(tool as AnnotationToolId);
+  }, [tool]);
+
+  const patchPen = React.useCallback(
+    (patch: Partial<ToolSettings>) => {
+      setToolSettings((prev) => ({ ...prev, [penInHand]: { ...prev[penInHand], ...patch } }));
+    },
+    [penInHand],
+  );
 
   // Load pdf.js, mount the viewer, and keep it alive for the life of the page.
   React.useEffect(() => {
@@ -315,6 +365,8 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             page: page.page + 1,
             points,
             pressures: stroke.pressures ?? [],
+            tilts: stroke.tilts ?? [],
+            azimuths: stroke.azimuths ?? [],
             colour: stroke.color ?? item.color ?? "#1f2329",
             tool: stroke.tool ?? "pen",
             nib: stroke.nib,
@@ -361,6 +413,8 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
           const stroke: InkStroke = {
             points,
             pressures: mark.pressures,
+            tilts: mark.tilts,
+            azimuths: mark.azimuths,
             width: mark.width,
             color: mark.colour,
             tool: mark.tool,
@@ -592,11 +646,12 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             container={container}
             revision={inkRevision}
             tool={INK_TOOLS.includes(tool) ? (tool as LayerTool) : "none"}
-            colour={colour}
-            weight={weight}
-            opacity={opacity}
-            pressure={pressure}
-            nibAngle={nibAngle}
+            colour={activePen.colour}
+            weight={activePen.size}
+            opacity={activePen.opacity}
+            pressure={activePen.pressure}
+            tilt={activePen.tilt}
+            nibAngle={activePen.nibAngle}
             marks={inkMarks}
             onMarks={(next) => commit(next, highlightsRef.current)}
             highlights={highlights}
@@ -630,16 +685,15 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
         <AnnotationsBar
           tool={tool}
           onTool={setTool}
-          colour={colour}
-          onColour={setColour}
-          weight={weight}
-          onWeight={setWeight}
-          opacity={opacity}
-          onOpacity={setOpacity}
-          pressure={pressure}
-          onPressure={setPressure}
-          nibAngle={nibAngle}
-          onNibAngle={setNibAngle}
+          settings={activePen}
+          onSettings={patchPen}
+          toolColours={{
+            pen: toolSettings.pen.colour,
+            chisel: toolSettings.chisel.colour,
+            mono: toolSettings.mono.colour,
+            marker: toolSettings.marker.colour,
+            pencil: toolSettings.pencil.colour,
+          }}
           canUndo={historyDepth.past > 0}
           canRedo={historyDepth.future > 0}
           onUndo={undo}
@@ -650,6 +704,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             weight: t("pdf.reader.weight"),
             opacity: t("pdf.reader.opacity"),
             pressure: t("pdf.reader.pressure"),
+            tilt: t("pdf.reader.tilt"),
             nibAngle: t("pdf.reader.nibAngle"),
             minimise: t("pdf.reader.minimise"),
             expand: t("pdf.reader.expand"),

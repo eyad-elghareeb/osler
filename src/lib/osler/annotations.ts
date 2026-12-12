@@ -24,7 +24,10 @@
  *    resurrected by the laptop.
  */
 
+import { normaliseToolSettings, type ToolSettings } from "./annotation-tools";
+
 export const ANNOTATION_SCHEMA = 1;
+
 
 export type AnnotationKind = "highlight" | "note" | "ink";
 
@@ -86,6 +89,13 @@ export interface InkStroke {
   tool?: "pen" | "pencil" | "mono" | "chisel";
   /** A chisel nib's angle, in radians, when the stroke was made with one. */
   nib?: number;
+  /** The pen's tilt, one altitude per point in radians: π/2 is upright and 0 is
+   *  flat on the page. Written only for a tool whose tilt is switched on, so a
+   *  pen that ignores tilt records no angles at all. */
+  tilts?: number[];
+  /** Which way the pen leans, one azimuth per point in radians. Recorded with
+   *  the altitudes, and only when tilt is on. */
+  azimuths?: number[];
 }
 
 /**
@@ -675,10 +685,23 @@ export interface AnnotationBackup {
   version: 1;
   exportedAt: number;
   items: Annotation[];
+  /** The pens, as they were when the file was written. Optional: a file
+   *  written before the pens had settings of their own is still a backup. */
+  tools?: Record<string, ToolSettings>;
 }
 
-export function buildBackup(items: Annotation[], now = Date.now()): AnnotationBackup {
-  return { kind: "osler-annotations", version: 1, exportedAt: now, items: items.slice() };
+export function buildBackup(
+  items: Annotation[],
+  now = Date.now(),
+  tools?: Record<string, ToolSettings>,
+): AnnotationBackup {
+  return {
+    kind: "osler-annotations",
+    version: 1,
+    exportedAt: now,
+    items: items.slice(),
+    ...(tools ? { tools } : {}),
+  };
 }
 
 export interface BackupRead {
@@ -686,6 +709,8 @@ export interface BackupRead {
   items: Annotation[];
   /** How many entries were not an annotation at all. */
   skipped: number;
+  /** The pens the file carried, when it carried any. */
+  tools?: Record<string, ToolSettings>;
   /** Set when the file is not one of ours at all. */
   error?: "not-a-backup" | "unreadable";
 }
@@ -725,7 +750,7 @@ export function parseBackup(text: string): BackupRead {
     const path = canonicalSourcePath(item.source!.path) || item.source!.path;
     items.push({ ...(item as Annotation), source: { ...item.source!, path } });
   }
-  return { items, skipped };
+  return { items, skipped, ...(record.tools ? { tools: normaliseToolSettings(record.tools) } : {}) };
 }
 
 export interface SourceGroup {

@@ -24,7 +24,7 @@ import { useI18n } from "./i18n-provider";
 import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import { isExperimentalOn } from "@/lib/osler/experimental";
 import { annotationsStore } from "@/lib/osler/annotations-store";
-import { articleHighlights, notes } from "@/lib/osler/storage";
+import { articleHighlights, notes, settings } from "@/lib/osler/storage";
 import {
   buildBackup,
   contextAround,
@@ -35,6 +35,15 @@ import {
   parseBackup,
   type Annotation,
 } from "@/lib/osler/annotations";
+import {
+  DEFAULT_TOOL_SETTINGS,
+  TOOL_SETTINGS_KEY,
+  normaliseToolSettings,
+  readToolSettings,
+  serialiseToolSettings,
+  type AnnotationToolId,
+  type ToolSettings,
+} from "@/lib/osler/annotation-tools";
 
 /** The element the reader paints into; its text is the coordinate space the
  *  highlighter's offsets were measured against. */
@@ -315,6 +324,23 @@ export function AnnotationsFromReading() {
   const enabled = isExperimentalOn("annotations");
   const [items, setItems] = React.useState<Annotation[]>([]);
   const [backupNote, setBackupNote] = React.useState<string | null>(null);
+  // The pens, so a backup carries them and a restore puts them back. They are
+  // preferences in their own settings record, so nothing here can reach a
+  // stroke: a restore of the marks and a restore of the pens are separate
+  // writes, and neither can resurrect or re-colour the other.
+  const [pens, setPens] = React.useState<Record<AnnotationToolId, ToolSettings>>(DEFAULT_TOOL_SETTINGS);
+
+  React.useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    void settings
+      .get(TOOL_SETTINGS_KEY)
+      .then((raw) => {
+        if (!cancelled) setPens(readToolSettings(raw));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [enabled]);
 
   const reload = React.useCallback(() => {
     if (!enabled) return;
@@ -349,7 +375,7 @@ export function AnnotationsFromReading() {
    *  online, and this is the fallback for the one that is not. */
   const saveBackup = () => {
     void annotationsStore.backup().then((records) => {
-      const blob = new Blob([JSON.stringify(buildBackup(records), null, 2)], {
+      const blob = new Blob([JSON.stringify(buildBackup(records, Date.now(), { ...pens }), null, 2)], {
         type: "application/json",
       });
       const url = URL.createObjectURL(blob);
@@ -369,6 +395,13 @@ export function AnnotationsFromReading() {
         if (read.error) {
           setBackupNote(t("annotations.backup.failed"));
           return;
+        }
+        // A file written before the pens had settings of their own carries no
+        // pens, and that is not an error: the marks still come back.
+        if (read.tools) {
+          const restored = normaliseToolSettings(read.tools);
+          setPens(restored);
+          void settings.set(TOOL_SETTINGS_KEY, serialiseToolSettings(restored)).catch(() => {});
         }
         return annotationsStore.importAll(read.items).then((live) => {
           setBackupNote(t("annotations.backup.restored", { count: live.length }));

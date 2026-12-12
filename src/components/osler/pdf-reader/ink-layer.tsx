@@ -98,6 +98,8 @@ export interface InkLayerProps {
   opacity: number;
   /** Whether the pen's pressure changes the width of a stroke. */
   pressure: boolean;
+  /** Whether the pen's tilt is recorded with the stroke. */
+  tilt: boolean;
   /** The chisel nib's angle in radians, for new strokes. */
   nibAngle: number;
   /** The strokes themselves. The reader owns them: they are what gets saved. */
@@ -111,6 +113,35 @@ export interface InkLayerProps {
   /** Called with the number of selected strokes, so the bar can offer delete. */
   onSelection: (count: number) => void;
   labels: { lassoHint: string };
+}
+
+/**
+ * How far the pen is leaning, in radians from the page: π/2 is upright, 0 is
+ * flat. iPadOS reports `altitudeAngle` straight from the pencil; a browser that
+ * only reports tiltX/tiltY gets the same angle worked out from the two.
+ */
+function altitudeOf(event: PointerEvent): number {
+  const tilted = event as PointerEvent & { altitudeAngle?: number; tiltX?: number; tiltY?: number };
+  if (typeof tilted.altitudeAngle === "number" && Number.isFinite(tilted.altitudeAngle)) {
+    return tilted.altitudeAngle;
+  }
+  if (typeof tilted.tiltX === "number" && typeof tilted.tiltY === "number") {
+    const tilt = Math.hypot(tilted.tiltX, tilted.tiltY);
+    return Math.max(0, Math.PI / 2 - (tilt * Math.PI) / 180);
+  }
+  return Math.PI / 2;
+}
+
+/** Which way the pen leans, in radians, measured the same two ways. */
+function azimuthOf(event: PointerEvent): number {
+  const tilted = event as PointerEvent & { azimuthAngle?: number; tiltX?: number; tiltY?: number };
+  if (typeof tilted.azimuthAngle === "number" && Number.isFinite(tilted.azimuthAngle)) {
+    return tilted.azimuthAngle;
+  }
+  if (typeof tilted.tiltX === "number" && typeof tilted.tiltY === "number") {
+    return Math.atan2(tilted.tiltY, tilted.tiltX);
+  }
+  return 0;
 }
 
 /** Is the finger inside one of a highlight's boxes? */
@@ -213,7 +244,7 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, nibAngle, marks, onMarks, highlights, onHighlights, onReplace, onSelection, labels } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, marks, onMarks, highlights, onHighlights, onReplace, onSelection, labels } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
@@ -342,7 +373,12 @@ export function InkLayer(props: InkLayerProps) {
         id: `draft-${Date.now()}`,
         page: hit.box.page,
         points: [hit.u, hit.v],
-        pressures: [first ? first.pressure : event.pressure || DEFAULT_FIRST_PRESSURE],
+        // A tool with pressure or tilt switched off records neither: the switch
+        // is about what the stroke carries, not only about how it looks while
+        // it is being drawn.
+        pressures: pressure ? [first ? first.pressure : event.pressure || DEFAULT_FIRST_PRESSURE] : [],
+        tilts: tilt ? [altitudeOf(event)] : [],
+        azimuths: tilt ? [azimuthOf(event)] : [],
         colour,
         // A ruled line is drawn with the pen's profile but must not taper
         // along its length, so it keeps the pen's range and a flat width.
@@ -373,7 +409,7 @@ export function InkLayer(props: InkLayerProps) {
       if (box.velocity) {
         box.velocity = velocityPressure(box.velocity, event.clientX, event.clientY, event.timeStamp, box.nib);
       }
-      const pressure = box.velocity ? box.velocity.pressure : event.pressure || 0.5;
+      const samplePressure = box.velocity ? box.velocity.pressure : event.pressure || 0.5;
 
       if (tool === "eraser") {
         eraseAt(page.page, { x: u, y: v }, page.width);
@@ -408,7 +444,9 @@ export function InkLayer(props: InkLayerProps) {
       const next: InkMark = {
         ...current,
         points: [...current.points, u, v],
-        pressures: [...(current.pressures ?? []), pressure],
+        pressures: pressure ? [...(current.pressures ?? []), samplePressure] : [],
+        tilts: tilt ? [...(current.tilts ?? []), altitudeOf(event)] : [],
+        azimuths: tilt ? [...(current.azimuths ?? []), azimuthOf(event)] : [],
       };
       draftRef.current = next;
       setDraft(next);

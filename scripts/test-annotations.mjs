@@ -35,6 +35,17 @@ runNpx([
 
 runNpx([
   "esbuild",
+  "src/lib/osler/annotation-tools.ts",
+  "--bundle",
+  "--platform=node",
+  "--format=cjs",
+  "--alias:@=./src",
+  "--outfile=out/.annotation-tools.cjs",
+  "--log-level=error",
+]);
+
+runNpx([
+  "esbuild",
   "src/lib/osler/experimental.ts",
   "--bundle",
   "--platform=node",
@@ -46,6 +57,7 @@ runNpx([
 
 const requireBundle = createRequire(import.meta.url);
 const A = requireBundle("../out/.annotations.cjs");
+const T = requireBundle("../out/.annotation-tools.cjs");
 const X = requireBundle("../out/.experimental.cjs");
 
 const failures = [];
@@ -181,6 +193,30 @@ eq(
   "pdfs/cardio.pdf",
   "a restored record is filed under its document, not a URL",
 );
+
+// The pens are preferences, and a backup carries them beside the marks, never
+// inside them: a restore of the marks and a restore of the pens are two writes
+// that cannot reach each other.
+const pens = {
+  pen: { colour: "#8b5cf6", size: 3, opacity: 0.5, pressure: false, tilt: true, nibAngle: 0.6 },
+  marker: { colour: "#f2b01e", size: 3, opacity: 0.45, pressure: false, tilt: false, nibAngle: 0.7853981633974483 },
+};
+const withPens = A.buildBackup([pdfHighlight], 99, pens);
+eq(Object.keys(withPens.tools).length, 2, "the file carries the pens it was given");
+eq(withPens.items.length, 1, "and still carries the marks, unchanged");
+eq(withPens.items[0].id, pdfHighlight.id, "no mark is rewritten by a pen");
+const pensBack = A.parseBackup(JSON.stringify(withPens));
+eq(pensBack.tools.pen.colour, "#8b5cf6", "a pen's colour survives the round trip");
+eq(pensBack.tools.pen.size, 3, "and its size");
+eq(pensBack.tools.pen.pressure, false, "and a switch that was off");
+eq(pensBack.tools.marker.tilt, false, "every pen, not just the first");
+eq(pensBack.items.length, 1, "and the marks come back with them");
+eq(A.parseBackup(JSON.stringify(backup)).tools, undefined, "a file written before the pens existed is still a backup");
+const odd = A.parseBackup(JSON.stringify({ ...backup, tools: { pen: { colour: "not a colour", size: 99, opacity: -3 } } }));
+eq(odd.tools.pen.colour, T.DEFAULT_TOOL_SETTINGS.pen.colour, "a colour that is not one falls back rather than landing in a stroke");
+eq(odd.tools.pen.size, 3, "a size out of range is clamped to the largest there is");
+eq(odd.tools.pen.opacity, 0.1, "and an opacity out of range to the faintest");
+eq(Object.keys(odd.tools).length, 5, "a file that names one pen still restores a complete set");
 
 // ── fingerprint ─────────────────────────────────────────────────────────────
 const body = "Ischaemic heart disease presents with chest pain. The pain radiates.";

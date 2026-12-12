@@ -1045,6 +1045,7 @@ export const ar = {
     "pdf.reader.weight": "تخانة الخط",
     "pdf.reader.opacity": "الشفافية",
     "pdf.reader.pressure": "الضغط",
+    "pdf.reader.tilt": "الميل",
     "pdf.reader.nibAngle": "زاوية القلم",
     "pdf.reader.minimise": "صغّر الشريط",
     "pdf.reader.expand": "اعرض الأدوات",
