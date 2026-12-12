@@ -47,8 +47,19 @@ function mintStrokeId(): string {
 export const ANNOTATIONS_CHANGED = "osler-annotations-changed";
 
 let cache: Annotation[] | null = null;
+/** The load in flight, so two callers arriving together share one pass. Two
+ *  passes at once each read the same rows and each migrate them, which is how
+ *  a page record ended up split twice and the duplicate pair tombstoned in the
+ *  same breath. */
+let loading: Promise<Annotation[]> | null = null;
 
-async function load(): Promise<Annotation[]> {
+function load(): Promise<Annotation[]> {
+  if (cache) return Promise.resolve(cache);
+  if (!loading) loading = readAll().finally(() => { loading = null; });
+  return loading;
+}
+
+async function readAll(): Promise<Annotation[]> {
   if (cache) return cache;
   const rows = await idbGetAll<{ key: string; value: Annotation }>(STORE);
   const stored = (rows ?? [])
