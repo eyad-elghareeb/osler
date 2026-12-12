@@ -150,6 +150,7 @@
     "test:article-html-direction": "node scripts/test-article-html-direction.mjs",
     "test:article-tree": "node scripts/test-article-tree.mjs",
     "test:pdf-shelf": "node scripts/test-pdf-shelf.mjs",
+    "migrate:pdfs": "node scripts/migrate-pdfs-to-category.mjs",
     "test:haptics": "node scripts/test-haptics.mjs",
     "test:motion": "node scripts/test-motion.mjs",
     "test:view-transitions": "node scripts/test-view-transitions.mjs",
