@@ -255,6 +255,63 @@ eq(A.markRecordId("cardio/ch1.pdf", "highlight", 3), "cardio/ch1.pdf#hl#3", "a h
 eq(A.markIdFromRecordId("cardio/ch1.pdf#hl#3#hl-17-3", "highlight"), "hl-17-3", "a highlight mark reads its own id back out of its record");
 eq(A.markIdFromRecordId("cardio/ch1.pdf#hl#3", "highlight"), "page", "an older page record gives one stable name, not a new one every reload");
 
+// ── two devices, one document ───────────────────────────────────────────────
+// The merge is what a sync pull does: union of both replicas, newest
+// `updatedAt` wins per record, tombstones are ordinary records. These are the
+// sequences that decide whether a student loses work, so they are pinned here
+// rather than left to a device to discover.
+const inkOn = (id, updatedAt, extra = {}) => ({
+  schema: 1,
+  id,
+  kind: "ink",
+  source: { type: "pdf", path: "cardio/ch1.pdf" },
+  anchor: { kind: "ink", page: 2, widthPt: 612, heightPt: 792, strokes: [{ points: [10, 10, 20, 20] }] },
+  createdAt: 1,
+  updatedAt,
+  ...extra,
+});
+const ipad = [inkOn("cardio/ch1.pdf#ink#3#a", 10)];
+const laptop = [inkOn("cardio/ch1.pdf#ink#3#b", 12)];
+const both = A.mergeAnnotations(ipad, laptop);
+eq(both.length, 2, "a stroke drawn on each device survives the merge, not one of them");
+eq(A.liveAnnotations(both).length, 2, "and both are live");
+const deleted = A.mergeAnnotations(
+  [{ ...inkOn("cardio/ch1.pdf#ink#3#a", 20), deletedAt: 20 }],
+  [inkOn("cardio/ch1.pdf#ink#3#a", 15, { note: "written before the delete" })],
+);
+eq(deleted.length, 1, "a delete and an edit of the same stroke are one record, not two");
+eq(Boolean(deleted[0].deletedAt), true, "and the later delete outranks the older edit");
+eq(
+  A.liveAnnotations(deleted).length,
+  0,
+  "so the device that still had the stroke cannot resurrect it",
+);
+const editedAfter = A.mergeAnnotations(
+  [{ ...inkOn("cardio/ch1.pdf#ink#3#a", 20), deletedAt: 20 }],
+  [inkOn("cardio/ch1.pdf#ink#3#a", 30, { note: "restored by hand" })],
+);
+eq(
+  A.liveAnnotations(editedAfter).length,
+  1,
+  "an edit made after a delete wins, which is the rule and worth knowing: newest write wins",
+);
+const mergedNote = A.mergeAnnotations(
+  [inkOn("cardio/ch1.pdf#ink#3#a", 10, { note: "jaw pain" })],
+  [inkOn("cardio/ch1.pdf#ink#3#a", 10)],
+);
+eq(mergedNote[0].note, "jaw pain", "a note written on one device is still on the stroke after a merge");
+const twoColours = A.mergeAnnotations(
+  [{ schema: 1, id: "cardio/ch1.pdf#hl#3#a", kind: "highlight", source: { type: "pdf", path: "cardio/ch1.pdf" }, anchor: { kind: "rects", page: 2, rects: [1, 2, 3, 4] }, color: "#2f6fed", createdAt: 1, updatedAt: 5 }],
+  [{ schema: 1, id: "cardio/ch1.pdf#hl#3#b", kind: "highlight", source: { type: "pdf", path: "cardio/ch1.pdf" }, anchor: { kind: "rects", page: 2, rects: [5, 6, 7, 8] }, color: "#f2b01e", createdAt: 1, updatedAt: 6 }],
+);
+eq(twoColours.length, 2, "two highlight colours on one page, one from each device, both survive");
+eq(twoColours.map((item) => item.color).sort().join(","), "#2f6fed,#f2b01e", "each keeps its own colour");
+const legacy = A.mergeAnnotations(
+  [{ schema: 1, id: "cardio/ch1.pdf#hl#3", kind: "highlight", source: { type: "pdf", path: "cardio/ch1.pdf" }, anchor: { kind: "rects", page: 2, rects: [1, 2, 3, 4] }, color: "#1f9d55", createdAt: 1, updatedAt: 1 }],
+  [twoColours[0]],
+);
+eq(legacy.length, 2, "an older whole-page highlight record is not lost in the merge; the reader retires it once its mark is written again");
+
 // ── the way back to a document ─────────────────────────────────────────────
 const pdfSource = { type: "pdf", path: "cardio/ch1.pdf", title: "Ch1" };
 const articleSource = { type: "article", path: "cardio/notes.md", title: "Notes" };
