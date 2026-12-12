@@ -102,6 +102,8 @@ export interface InkAnchor {
   kind: "ink";
   /** 0-based page index inside the source PDF. */
   page: number;
+  /** Where this stroke sat in the page-shaped record it was split out of. */
+  splitFrom?: number;
   /** The page box in PDF points, so a reader that never saw the original can
    *  map the strokes back onto the rendered page at any size. */
   widthPt: number;
@@ -620,6 +622,44 @@ export function noteDraftFrom(item: Annotation, sourceTitle?: string): NoteDraft
  */
 export function noteIdFor(annotationId: string): string {
   return `note-ann-${annotationId}`;
+}
+
+/**
+ * One record per stroke, so two devices marking the same page merge.
+ *
+ * Ink used to be one record per page holding every stroke on it, which meant
+ * the newest write won the whole page: a student who marked page 3 on the iPad
+ * and on the laptop kept whichever device saved last, and lost the other's
+ * strokes without a word. A record per stroke lets the sync merge per stroke,
+ * which is the only merge that matches how ink is actually drawn.
+ */
+export function strokeRecordId(sourcePath: string, page: number, strokeId: string): string {
+  return `${sourcePath}#ink#${page}#${strokeId}`;
+}
+
+/**
+ * The per-stroke records a page-shaped ink record becomes, or null when the
+ * record is already one stroke or holds none.
+ *
+ * A stroke id has to survive a reload, so it is minted here and stored in the
+ * record id rather than being a position in an array.
+ */
+export function splitPageInkRecord(
+  item: Annotation,
+  mintStrokeId: () => string,
+): Annotation[] | null {
+  if (item.kind !== "ink" || item.anchor.kind !== "ink") return null;
+  const strokes = item.anchor.strokes ?? [];
+  if (!strokes.length) return null;
+  const path = canonicalSourcePath(item.source.path) || item.source.path;
+  // Held in a local so the narrowing survives into the callback.
+  const anchor: InkAnchor = item.anchor;
+  const page = anchor.page + 1;
+  return strokes.map((stroke, index) => ({
+    ...item,
+    id: strokeRecordId(path, page, mintStrokeId()),
+    anchor: { ...anchor, strokes: [stroke], splitFrom: index },
+  }));
 }
 
 export interface SourceGroup {

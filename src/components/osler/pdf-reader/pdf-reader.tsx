@@ -23,7 +23,7 @@ import { Minus, Plus, Rows3 } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./ink-layer";
 import { annotationsStore } from "@/lib/osler/annotations-store";
-import { canonicalSourcePath } from "@/lib/osler/annotations";
+import { canonicalSourcePath, strokeRecordId } from "@/lib/osler/annotations";
 
 import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
@@ -294,6 +294,10 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
         const page = item.anchor;
         const width = page.widthPt || 612;
         const height = page.heightPt || 792;
+        // A record is one stroke now, so its id is the stroke's own id: the
+        // same stroke keeps the same id across reloads and devices.
+        const strokeId = item.id.includes("#") ? item.id.slice(item.id.lastIndexOf("#") + 1) : item.id;
+        const count = (page.strokes ?? []).length;
         for (const [index, stroke] of (page.strokes ?? []).entries()) {
           const points: number[] = [];
           for (let i = 0; i + 1 < stroke.points.length; i += 2) {
@@ -301,7 +305,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
           }
           if (points.length < 2) continue;
           marks.push({
-            id: `${item.id}#${index}`,
+            id: count > 1 ? `${strokeId}-${index}` : strokeId,
             page: page.page + 1,
             points,
             pressures: stroke.pressures ?? [],
@@ -338,43 +342,39 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
       const handle = handleRef.current;
       if (!handle) return;
       void (async () => {
-        const byPage = new Map<number, InkMark[]>();
+        // One record per stroke, so two devices marking the same page merge
+        // instead of the newest write taking the whole page.
+        const kept = new Set<string>();
         for (const mark of inkMarks) {
-          const list = byPage.get(mark.page) ?? [];
-          list.push(mark);
-          byPage.set(mark.page, list);
-        }
-        for (const [page, pageMarks] of byPage) {
-          const proxy = await handle.pdf.getPage(page);
+          const proxy = await handle.pdf.getPage(mark.page);
           const view = proxy.getViewport({ scale: 1 });
-          const strokes: InkStroke[] = pageMarks.map((mark) => {
-            const points: number[] = [];
-            for (let i = 0; i + 1 < mark.points.length; i += 2) {
-              points.push(mark.points[i] * view.width, mark.points[i + 1] * view.height);
-            }
-            return {
-              points,
-              pressures: mark.pressures,
-              width: mark.width,
-              color: mark.colour,
-              tool: mark.tool,
-              tapered: mark.tapered,
-              nib: mark.nib,
-            };
-          });
-          const anchor: InkAnchor = {
-            kind: "ink",
-            page: page - 1,
-            widthPt: view.width,
-            heightPt: view.height,
-            strokes,
+          const points: number[] = [];
+          for (let i = 0; i + 1 < mark.points.length; i += 2) {
+            points.push(mark.points[i] * view.width, mark.points[i + 1] * view.height);
+          }
+          const stroke: InkStroke = {
+            points,
+            pressures: mark.pressures,
+            width: mark.width,
+            color: mark.colour,
+            tool: mark.tool,
+            tapered: mark.tapered,
+            nib: mark.nib,
           };
+          const id = strokeRecordId(source, mark.page, mark.id.replace(/#/g, "-"));
+          kept.add(id);
           await annotationsStore.save({
-            id: `${source}#ink#${page}`,
+            id,
             kind: "ink",
             source: { type: "pdf", path: source, title },
-            anchor,
-            color: pageMarks[0]?.colour,
+            anchor: {
+              kind: "ink",
+              page: mark.page - 1,
+              widthPt: view.width,
+              heightPt: view.height,
+              strokes: [stroke],
+            },
+            color: mark.colour,
           });
         }
         const byPageHighlight = new Map<number, HighlightMark[]>();
@@ -414,7 +414,8 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
         }
         const existing = await annotationsStore.listForSource(source);
         for (const item of existing) {
-          if (item.kind === "ink" && item.anchor.kind === "ink" && !byPage.has(item.anchor.page + 1)) {
+          // An erased stroke loses its record, which is the whole record now.
+          if (item.kind === "ink" && !kept.has(item.id)) {
             await annotationsStore.remove(item.id);
           }
           if (

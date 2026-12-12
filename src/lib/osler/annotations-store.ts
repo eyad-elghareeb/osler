@@ -23,6 +23,7 @@ import {
   ANNOTATION_SCHEMA,
   canonicalSourcePath,
   migrateSourceIdentity,
+  splitPageInkRecord,
   type Annotation,
   type AnnotationAnchor,
   type AnnotationKind,
@@ -32,6 +33,15 @@ import {
 } from "./annotations";
 
 const STORE = "annotations";
+
+/** A stroke's own id, minted once and then carried in its record id. */
+function mintStrokeId(): string {
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 16)
+      : Math.random().toString(36).slice(2, 12);
+  return `s${random}`;
+}
 
 /** Fired after any write, so an open reader or the Notes page re-reads. */
 export const ANNOTATIONS_CHANGED = "osler-annotations-changed";
@@ -59,7 +69,27 @@ async function load(): Promise<Annotation[]> {
     }
     console.info(`annotations: moved ${moved.size} record(s) onto their file's path`);
   }
-  cache = stored.map((item) => moved.get(item.id) ?? item);
+  const withIdentity = stored.map((item) => moved.get(item.id) ?? item);
+  // Ink used to be one record per page. Split those into one record per stroke
+  // once, so the sync merges strokes instead of whole pages from here on. The
+  // page record stays behind as a tombstone: a second device that has not seen
+  // this split must not resurrect the page it was.
+  const extra: Annotation[] = [];
+  const replaced = new Map<string, Annotation>();
+  for (const item of withIdentity) {
+    if (item.deletedAt) continue;
+    const parts = splitPageInkRecord(item, mintStrokeId);
+    if (!parts) continue;
+    const now = Date.now();
+    extra.push(...parts);
+    replaced.set(item.id, { ...item, note: "", updatedAt: now, deletedAt: now });
+  }
+  if (extra.length) {
+    for (const item of extra) await idbPut(STORE, item.id, item);
+    for (const [oldId, tombstone] of replaced) await idbPut(STORE, oldId, tombstone);
+    console.info(`annotations: split ${replaced.size} page record(s) into ${extra.length} stroke record(s)`);
+  }
+  cache = withIdentity.map((item) => replaced.get(item.id) ?? item).concat(extra);
   return cache;
 }
 

@@ -126,6 +126,39 @@ eq(movedRecord.source.path, "pdfs/cardio.pdf", "a legacy record moves onto its f
 eq(movedRecord.id, "pdfs/cardio.pdf#ink#2", "and its id moves with it");
 eq(A.migrateSourceIdentity(movedRecord), null, "a record is migrated once, not every load");
 
+// ── one record per stroke ───────────────────────────────────────────────────
+// Ink used to be one record per page, so two devices marking the same page kept
+// whichever saved last. A record per stroke is what lets the sync merge.
+const pageRecord = {
+  ...pdfHighlight,
+  id: "pdfs/cardio.pdf#ink#3",
+  kind: "ink",
+  source: { type: "pdf", path: "pdfs/cardio.pdf", title: "Cardiology" },
+  anchor: {
+    kind: "ink",
+    page: 2,
+    widthPt: 612,
+    heightPt: 792,
+    strokes: [
+      { points: [10, 20, 30, 40], pressures: [0.5, 0.5] },
+      { points: [50, 60, 70, 80], pressures: [0.4, 0.4] },
+    ],
+  },
+};
+let minted = 0;
+const parts = A.splitPageInkRecord(pageRecord, () => `s${(minted += 1)}`);
+eq(parts.length, 2, "a page of two strokes becomes two records");
+eq(parts[0].id, "pdfs/cardio.pdf#ink#3#s1", "each record is named after its stroke");
+eq(parts[0].anchor.strokes.length, 1, "and holds exactly one stroke");
+eq(parts[1].anchor.page, 2, "the page stays the same page");
+eq(parts[1].anchor.splitFrom, 1, "and remembers where it sat in the old record");
+eq(
+  A.splitPageInkRecord({ ...pageRecord, anchor: { ...pageRecord.anchor, strokes: [] } }, () => "x"),
+  null,
+  "a record with no strokes is not split",
+);
+eq(A.strokeRecordId("pdfs/cardio.pdf", 3, "s1"), "pdfs/cardio.pdf#ink#3#s1", "the record id names the source, page and stroke");
+
 // ── fingerprint ─────────────────────────────────────────────────────────────
 const body = "Ischaemic heart disease presents with chest pain. The pain radiates.";
 eq(
