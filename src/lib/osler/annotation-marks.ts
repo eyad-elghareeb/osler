@@ -57,7 +57,7 @@ export function markRows(
     });
   }
   for (const mark of highlights) {
-    const recordId = markRecordId(source, "highlight", mark.page);
+    const recordId = markRecordId(source, "highlight", mark.page, mark.id);
     rows.push({
       id: mark.id,
       page: mark.page,

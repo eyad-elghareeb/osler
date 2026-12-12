@@ -244,13 +244,16 @@ eq(rows.length, 4, "a highlight with no words is still a row: it is still a mark
 eq(M.markRows("cardio/ch1.pdf", [], []).length, 0, "a document with nothing marked lists nothing");
 eq(M.markRows("cardio/ch1.pdf", [inkA], []).length, 1, "ink alone still lists");
 eq(rows[0].recordId, "cardio/ch1.pdf#ink#2#b", "a row carries the record the mark is stored as");
-eq(rows[1].recordId, "cardio/ch1.pdf#hl#2", "a highlight is one record per page");
+eq(rows[1].recordId, "cardio/ch1.pdf#hl#2#c", "a highlight is one record per mark, like a stroke");
+eq(rows[2].recordId, "cardio/ch1.pdf#hl#2#d", "two highlights on one page keep their own records");
 const noted = M.markRows("cardio/ch1.pdf", [inkA], [], { "cardio/ch1.pdf#ink#10#a": "  come back to this  " });
 eq(noted[0].note, "come back to this", "a note is attached to the row it belongs to, trimmed");
 eq(M.markRows("cardio/ch1.pdf", [inkA], [], { "cardio/ch1.pdf#ink#10#a": "   " })[0].note, undefined, "a blank note is no note");
 eq(M.markRows("cardio/ch1.pdf", [inkA], [], { "somewhere/else.pdf#ink#10#a": "x" })[0].note, undefined, "a note filed under another document's record does not land here");
 eq(A.markRecordId("cardio/ch1.pdf", "ink", 3, "s1#2"), "cardio/ch1.pdf#ink#3#s1-2", "an id with a hash in it is made safe, the same way the save path does");
-eq(A.markRecordId("cardio/ch1.pdf", "highlight", 3), "cardio/ch1.pdf#hl#3", "and a highlight record id has no stroke in it");
+eq(A.markRecordId("cardio/ch1.pdf", "highlight", 3), "cardio/ch1.pdf#hl#3", "a highlight with no mark id falls back to the older page record");
+eq(A.markIdFromRecordId("cardio/ch1.pdf#hl#3#hl-17-3", "highlight"), "hl-17-3", "a highlight mark reads its own id back out of its record");
+eq(A.markIdFromRecordId("cardio/ch1.pdf#hl#3", "highlight"), "page", "an older page record gives one stable name, not a new one every reload");
 
 // ── the way back to a document ─────────────────────────────────────────────
 const pdfSource = { type: "pdf", path: "cardio/ch1.pdf", title: "Ch1" };

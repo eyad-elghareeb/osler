@@ -674,8 +674,24 @@ export function markRecordId(
   page: number,
   markId?: string,
 ): string {
-  if (kind === "highlight") return `${sourcePath}#hl#${page}`;
-  return strokeRecordId(sourcePath, page, (markId ?? "").replace(/#/g, "-"));
+  const token = (markId ?? "").replace(/#/g, "-");
+  // A highlight is one record per mark, for the same reason ink is one record
+  // per stroke: two colours on one page have to merge and delete separately.
+  // Without an id it falls back to the page record, which is how the older
+  // builds stored a whole page's highlights at once.
+  if (kind === "highlight") return token ? `${sourcePath}#hl#${page}#${token}` : `${sourcePath}#hl#${page}`;
+  return strokeRecordId(sourcePath, page, token);
+}
+
+/** The mark's own id, taken back out of the record it was stored as. A record
+ *  written before highlights had ids of their own gives its page one stable
+ *  name, so a reload writes the same record rather than a new one each time. */
+export function markIdFromRecordId(recordId: string, kind: "ink" | "highlight"): string {
+  // `path#hl#page#mark` is a mark of its own; `path#hl#page` is a whole page's
+  // highlights written by an older build, and the page number is not a mark id.
+  const parts = recordId.split("#");
+  if (kind === "highlight") return parts.length >= 4 ? parts[3] : "page";
+  return parts.length >= 4 ? parts[3] : "";
 }
 
 /**

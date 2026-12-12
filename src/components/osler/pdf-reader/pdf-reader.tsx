@@ -25,7 +25,7 @@ import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./in
 import { MarksPanel } from "./marks-panel";
 import { markRows } from "@/lib/osler/annotation-marks";
 import { annotationsStore } from "@/lib/osler/annotations-store";
-import { canonicalSourcePath, markRecordId } from "@/lib/osler/annotations";
+import { canonicalSourcePath, markIdFromRecordId, markRecordId } from "@/lib/osler/annotations";
 import {
   ANNOTATION_TOOL_IDS,
   DEFAULT_TOOL_SETTINGS,
@@ -130,6 +130,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   // The mark object each stroke was last written from, so a save writes the
   // strokes that changed rather than every stroke on every change.
   const savedMarks = React.useRef(new Map<string, InkMark>());
+  const savedHighlights = React.useRef(new Map<string, HighlightMark>());
   // Undo and redo belong to the marks now: pdf.js used to own them, but it no
   // longer draws anything, so its history was empty and the bar's buttons did
   // nothing. A snapshot is the whole set of marks, which is small enough that
@@ -346,7 +347,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
         }
         if (!rects.length) continue;
         found.push({
-          id: item.id,
+          id: markIdFromRecordId(item.id, "highlight"),
           page: page.page + 1,
           rects,
           colour: item.color ?? "#fef08a",
@@ -452,40 +453,44 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
         for (const id of Array.from(savedMarks.current.keys())) {
           if (!inkMarks.some((mark) => mark.id === id)) savedMarks.current.delete(id);
         }
-        const byPageHighlight = new Map<number, HighlightMark[]>();
+        // One record per highlight mark, not per page: two colours on the same
+        // page have to merge and delete separately, the same rule the strokes
+        // follow. A page record written by an older build is left for the
+        // removal pass below, which tombstones it once its mark is saved again.
+        const keptHighlights = new Set<string>();
         for (const mark of highlights) {
-          const list = byPageHighlight.get(mark.page) ?? [];
-          list.push(mark);
-          byPageHighlight.set(mark.page, list);
-        }
-        for (const [page, pageMarks] of byPageHighlight) {
-          const proxy = await handle.pdf.getPage(page);
+          const proxy = await handle.pdf.getPage(mark.page);
           const view = proxy.getViewport({ scale: 1 });
           const rects: number[] = [];
-          for (const mark of pageMarks) {
-            for (let i = 0; i + 3 < mark.rects.length; i += 4) {
-              rects.push(
-                mark.rects[i] * view.width,
-                mark.rects[i + 1] * view.height,
-                mark.rects[i + 2] * view.width,
-                mark.rects[i + 3] * view.height,
-              );
-            }
+          for (let i = 0; i + 3 < mark.rects.length; i += 4) {
+            rects.push(
+              mark.rects[i] * view.width,
+              mark.rects[i + 1] * view.height,
+              mark.rects[i + 2] * view.width,
+              mark.rects[i + 3] * view.height,
+            );
           }
+          const id = markRecordId(source, "highlight", mark.page, mark.id);
+          keptHighlights.add(id);
+          if (savedHighlights.current.get(mark.id) === mark) continue;
           await annotationsStore.save({
-            id: markRecordId(source, "highlight", page),
+            id,
             kind: "highlight",
             source: { type: "pdf", path: source, title },
             anchor: {
               kind: "rects",
-              page: page - 1,
+              page: mark.page - 1,
               widthPt: view.width,
               heightPt: view.height,
               rects,
-              quote: pageMarks.map((mark) => mark.quote).filter(Boolean).join(" ") || undefined,
+              quote: mark.quote || undefined,
             },
-            color: pageMarks[0]?.colour,
+            color: mark.colour,
           });
+          savedHighlights.current.set(mark.id, mark);
+        }
+        for (const id of Array.from(savedHighlights.current.keys())) {
+          if (!highlights.some((mark) => mark.id === id)) savedHighlights.current.delete(id);
         }
         const existing = await annotationsStore.listForSource(source);
         for (const item of existing) {
@@ -493,11 +498,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
           if (item.kind === "ink" && !kept.has(item.id)) {
             await annotationsStore.remove(item.id);
           }
-          if (
-            item.kind === "highlight" &&
-            item.anchor.kind === "rects" &&
-            !byPageHighlight.has(item.anchor.page + 1)
-          ) {
+          if (item.kind === "highlight" && !keptHighlights.has(item.id)) {
             await annotationsStore.remove(item.id);
           }
         }
