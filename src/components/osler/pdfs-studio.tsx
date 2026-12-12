@@ -30,6 +30,7 @@ import type { ContentTreeNode } from "@/lib/osler/types";
 import { findNodeByUid } from "@/lib/osler/content";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
+import { AnnotationsFromReading } from "./annotations-dock";
 import { useI18n } from "./i18n-provider";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
@@ -44,6 +45,9 @@ interface PdfsStudioProps {
   initialArticle?: string;
   /** A library PACK uid from `?uid=` — opens that pack's PDF. */
   initialPackUid?: string;
+  /** The page to open on, from `&page=` — a note made from a mark carries the
+   *  page it was made on, and following it back should land there. */
+  initialPage?: number;
 }
 
 /** Every PDF URL under a display node — the offline cache's unit. */
@@ -53,7 +57,7 @@ function pdfUrlsUnder(node: ContentTreeNode): string[] {
     : node.items.flatMap(pdfUrlsUnder);
 }
 
-export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps = {}) {
+export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: PdfsStudioProps = {}) {
   const { rtl, t, lang } = useI18n();
   const { navigate } = useOslerRouter();
 
@@ -304,6 +308,12 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                 {shelf.map(renderCard)}
               </div>
+              {/* Everything marked in a PDF, across documents, so a page is
+                  findable without opening each file in turn. Renders nothing
+                  unless the annotations experiment is on. */}
+              <div className="mt-6">
+                <AnnotationsFromReading scope="pdf" />
+              </div>
             </>
           )}
         </div>
@@ -353,6 +363,7 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
       title={activeArticle.title}
       filePath={activeFile}
       url={activeArticle.fileUrl}
+      startPage={initialPage}
       onBack={closeFile}
     />
   ) : (
@@ -457,11 +468,13 @@ function PdfReaderLayer({
   title,
   filePath,
   url,
+  startPage,
   onBack,
 }: {
   title: string;
   filePath: string;
   url: string;
+  startPage?: number;
   onBack: () => void;
 }) {
   const { t } = useI18n();
@@ -512,7 +525,7 @@ function PdfReaderLayer({
           </a>
         </div>
       </header>
-      <PdfViewer url={url} title={title} />
+      <PdfViewer url={url} title={title} startPage={startPage} sourcePath={filePath} />
     </div>
   );
 }

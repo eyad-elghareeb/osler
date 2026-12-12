@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 
+import { MAX_DOCUMENT_BYTES } from "../sync-docs";
 import {
+  PLAIN_ROW_WHILE_SINGLE,
   SEGMENT_SOFT_CAP_BYTES,
   SEGMENTED_KINDS,
   baseKindOfRow,
@@ -91,6 +93,70 @@ describe("sync orchestrator: packing", () => {
     const { segments, deleteKinds } = packKindSegments("qbank", {}, 2);
     expect(segments).toHaveLength(0);
     expect(deleteKinds).toEqual(["qbank:1", "qbank:2"]);
+  });
+});
+
+describe("sync orchestrator: annotations past the document ceiling", () => {
+  /** A record shaped like the ones the reader stores, padded to a realistic
+   *  stroke: 40 points of packed ink is about 900 bytes on the wire. */
+  const stroke = (i: number) => ({
+    id: `chapter-1.pdf#ink#1#s${i}`,
+    kind: "ink",
+    source: { type: "pdf", path: "cardiology/chapter-1.pdf" },
+    anchor: { kind: "ink", page: 0, widthPt: 612, heightPt: 792, points: Array.from({ length: 120 }, (_, n) => 65535 - n * 37 - i) },
+    color: "#1b1f24",
+    createdAt: 1765000000000 + i,
+    updatedAt: 1765000000000 + i,
+    schema: 1,
+  });
+
+  it("is segmented now, so a dense document can never wedge the whole sync", () => {
+    expect(SEGMENTED_KINDS.has("annotations")).toBe(true);
+    expect(isSegmentRow("annotations:2")).toBe(true);
+    expect(baseKindOfRow("annotations:2")).toBe("annotations");
+  });
+
+  it("packs a document past MAX_DOCUMENT_BYTES into segments that reassemble to the same records", () => {
+    // A student's week: enough strokes that the whole document passes the
+    // 2MB ceiling the unsegmented path threw on.
+    const records: Record<string, unknown> = {};
+    for (let i = 0; i < 2_600; i++) records[`chapter-1.pdf#ink#1#s${i}`] = stroke(i);
+    const whole = JSON.stringify(records);
+    expect(encoder.encode(whole).length).toBeGreaterThan(MAX_DOCUMENT_BYTES);
+
+    const { segments } = packKindSegments("annotations", records);
+    expect(segments.length).toBeGreaterThan(1);
+    // Every segment is under the ceiling on its own — that is the whole point:
+    // each one is a row the store accepts.
+    for (const segment of segments) {
+      expect(encoder.encode(segment.json).length).toBeLessThanOrEqual(MAX_DOCUMENT_BYTES);
+      expect(segment.kind).toMatch(/^annotations:\d+$/);
+    }
+    // Nothing is lost and nothing is stored twice: reading the segments back
+    // gives exactly the records that went in.
+    const reassembled: Record<string, unknown> = {};
+    for (const segment of segments) Object.assign(reassembled, JSON.parse(segment.json));
+    expect(Object.keys(reassembled).sort()).toEqual(Object.keys(records).sort());
+    expect(reassembled).toEqual(records);
+  });
+
+  it("keeps a light document on the plain row, so nothing changes for a few strokes", () => {
+    const records = { "chapter-1.pdf#ink#1#s1": stroke(1), "chapter-1.pdf#ink#1#s2": stroke(2) };
+    const { segments, deleteKinds } = packKindSegments("annotations", records);
+    expect(segments).toHaveLength(1);
+    expect(segments[0].kind).toBe("annotations");
+    expect(isSegmentRow(segments[0].kind)).toBe(false);
+    expect(JSON.parse(segments[0].json)).toEqual(records);
+    expect(deleteKinds).toEqual([]);
+    // qbank and the rest keep the numbered rows they have always had.
+    expect(PLAIN_ROW_WHILE_SINGLE.has("qbank")).toBe(false);
+    expect(packKindSegments("qbank", { a: { v: 1 } }).segments[0].kind).toBe("qbank:1");
+  });
+
+  it("deletes the numbered rows when a document shrinks back to one segment", () => {
+    const { segments, deleteKinds } = packKindSegments("annotations", { "chapter-1.pdf#ink#1#s1": stroke(1) }, 3);
+    expect(segments.map((s) => s.kind)).toEqual(["annotations"]);
+    expect(deleteKinds).toEqual(["annotations:1", "annotations:2", "annotations:3"]);
   });
 });
 

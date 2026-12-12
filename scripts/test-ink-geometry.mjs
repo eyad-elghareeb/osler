@@ -163,6 +163,63 @@ ok(
   "the same nib draws thick one way and thin the other",
 );
 
+// ── width from the hand's speed ────────────────────────────────────────────
+// A finger, a trackpad and a mouse have no pressure sensor, so the width comes
+// from velocity. These pin the two halves of it down: the width a travel
+// distance implies, and the easing that keeps it from jittering.
+const PEN_NIB = 700 * (2 / 612);
+eq(G.pressureForTravel(0, PEN_NIB), 1, "a hand that has not moved draws at full width");
+eq(G.pressureForTravel(G.NIB_WIDTHS_PER_FRAME * PEN_NIB, PEN_NIB), 0, "twelve nib widths in a frame is the finest line");
+eq(G.pressureForTravel(1e6, PEN_NIB), 0, "a travel past the range is still inside 0–1");
+ok(
+  G.pressureForTravel(4, PEN_NIB) > G.pressureForTravel(20, PEN_NIB),
+  "more travel in the same frame means a thinner line",
+);
+ok(
+  G.pressureForTravel(20, PEN_NIB * 4) > G.pressureForTravel(20, PEN_NIB),
+  "a broad nib has to be moved faster before it thins",
+);
+
+// The same hand, once creeping and once flicked, on a 2 pt pen.
+const draw = (pxPerSecond, milliseconds, msPerSample = 8) => {
+  let state = G.beginVelocity(0, 0, 0);
+  const perSample = (pxPerSecond / 1000) * msPerSample;
+  const samples = Math.round(milliseconds / msPerSample);
+  for (let i = 1; i <= samples; i += 1) {
+    state = G.velocityPressure(state, perSample * i, 0, i * msPerSample, PEN_NIB);
+  }
+  return state.pressure;
+};
+const creeping = draw(80, 1000);
+const writing = draw(300, 1000);
+const quick = draw(700, 1000);
+const flicked = draw(2000, 200);
+ok(
+  creeping > writing && writing > quick && quick > flicked,
+  `faster hands draw thinner (${creeping.toFixed(2)} > ${writing.toFixed(2)} > ${quick.toFixed(2)} > ${flicked.toFixed(2)})`,
+);
+ok(creeping > 0.9, `a slow stroke draws broad (${creeping.toFixed(3)})`);
+ok(writing > 0.75, `ordinary writing keeps most of its width (${writing.toFixed(3)})`);
+ok(flicked < 0.1, `a flick thins out (${flicked.toFixed(3)})`);
+ok(creeping <= 1 && flicked >= 0, "simulated pressure stays inside 0–1");
+// A stroke that stops moving thickens, which is what a pen resting on paper does.
+const stopped = G.velocityPressure({ pressure: flicked, x: 0, y: 0, time: 0 }, 0, 0, 16, PEN_NIB);
+ok(stopped.pressure > flicked, "stopping the hand thickens the line");
+// A sample that arrives in the same millisecond must not divide by zero.
+ok(Number.isFinite(G.velocityPressure(G.beginVelocity(0, 0, 5), 3, 4, 5, PEN_NIB).pressure), "two samples in the same millisecond still give a width");
+// The same speed at three sample rates: the width must not depend on how often
+// the device reports, only on the hand.
+const atRate = (msPerSample) => {
+  let state = G.beginVelocity(0, 0, 0);
+  const perSample = (400 / 1000) * msPerSample;
+  for (let i = 1; i <= Math.round(400 / msPerSample); i += 1) {
+    state = G.velocityPressure(state, perSample * i, 0, i * msPerSample, PEN_NIB);
+  }
+  return state.pressure;
+};
+near(atRate(8), atRate(4), "the same hand at 125 Hz and 250 Hz draws the same width", 0.01);
+near(atRate(16), atRate(4), "the same hand at 60 Hz draws the same width too", 0.02);
+
 // ── bounds ──────────────────────────────────────────────────────────────────
 eq(G.strokeBounds({ points: [10, 20, 30, 60, 5, 40] }), { x: 5, y: 20, width: 25, height: 40 }, "the bounding box of a stroke");
 eq(G.strokeBounds({ points: [] }), { x: 0, y: 0, width: 0, height: 0 }, "an empty stroke has an empty box");

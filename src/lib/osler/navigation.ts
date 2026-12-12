@@ -96,6 +96,8 @@ export interface OslerRouteParams {
   /** QBank hub tab to land on ("content" | "create" | "tracker" | "exams"). */
   tab?: string;
   article?: string;
+  /** A PDF opened at a page, so a note made from a mark lands where it was made. */
+  page?: number;
   video?: string;
   section?: string;
   thread?: string;
@@ -156,6 +158,8 @@ export function routeFor(
       const q = new URLSearchParams();
       if (params?.uid) q.set("uid", params.uid);
       if (params?.article) q.set("article", params.article);
+      // `page` = the page to open on. A note made from a mark links back here.
+      if (params?.page) q.set("page", String(params.page));
       return q.size > 0 ? `/pdfs/?${q.toString()}` : "/pdfs/";
     }
     case "osce":
