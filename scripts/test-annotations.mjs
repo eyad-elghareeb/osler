@@ -159,6 +159,29 @@ eq(
 );
 eq(A.strokeRecordId("pdfs/cardio.pdf", 3, "s1"), "pdfs/cardio.pdf#ink#3#s1", "the record id names the source, page and stroke");
 
+// ── the backup file ─────────────────────────────────────────────────────────
+// Sync only helps a device that is signed in and online; this file is what a
+// student has when it is not. It has to round-trip exactly and refuse anything
+// that is not one of ours, rather than importing half a file.
+const backup = A.buildBackup([pdfHighlight, { ...pdfHighlight, id: "hl-2", deletedAt: 5, updatedAt: 5 }], 1234);
+eq(backup.kind, "osler-annotations", "the file says what it is");
+eq(backup.version, 1, "and which version");
+eq(backup.items.length, 2, "it carries every record, tombstones included");
+const reread = A.parseBackup(JSON.stringify(backup));
+eq(reread.error, undefined, "a backup reads back without an error");
+eq(reread.items.length, 2, "with every record");
+eq(reread.items[1].deletedAt, 5, "a tombstone survives the round trip, so a restore cannot resurrect it");
+eq(A.parseBackup("not json").error, "unreadable", "a file that is not JSON is refused");
+eq(A.parseBackup(JSON.stringify({ hello: 1 })).error, "not-a-backup", "so is JSON that is not ours");
+const mixed = A.parseBackup(JSON.stringify({ ...backup, items: [pdfHighlight, { id: "x" }, 7, null] }));
+eq(mixed.items.length, 1, "entries that are not annotations are left out");
+eq(mixed.skipped, 3, "and counted rather than silently dropped");
+eq(
+  A.parseBackup(JSON.stringify({ ...backup, items: [{ ...pdfHighlight, source: { type: "pdf", path: "/osler-content/pdf/pdfs/cardio.pdf" } }] })).items[0].source.path,
+  "pdfs/cardio.pdf",
+  "a restored record is filed under its document, not a URL",
+);
+
 // ── fingerprint ─────────────────────────────────────────────────────────────
 const body = "Ischaemic heart disease presents with chest pain. The pain radiates.";
 eq(
