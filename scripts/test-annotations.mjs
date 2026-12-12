@@ -46,6 +46,17 @@ runNpx([
 
 runNpx([
   "esbuild",
+  "src/lib/osler/annotation-marks.ts",
+  "--bundle",
+  "--platform=node",
+  "--format=cjs",
+  "--alias:@=./src",
+  "--outfile=out/.annotation-marks.cjs",
+  "--log-level=error",
+]);
+
+runNpx([
+  "esbuild",
   "src/lib/osler/experimental.ts",
   "--bundle",
   "--platform=node",
@@ -58,6 +69,7 @@ runNpx([
 const requireBundle = createRequire(import.meta.url);
 const A = requireBundle("../out/.annotations.cjs");
 const T = requireBundle("../out/.annotation-tools.cjs");
+const M = requireBundle("../out/.annotation-marks.cjs");
 const X = requireBundle("../out/.experimental.cjs");
 
 const failures = [];
@@ -217,6 +229,20 @@ eq(odd.tools.pen.colour, T.DEFAULT_TOOL_SETTINGS.pen.colour, "a colour that is n
 eq(odd.tools.pen.size, 3, "a size out of range is clamped to the largest there is");
 eq(odd.tools.pen.opacity, 0.1, "and an opacity out of range to the faintest");
 eq(Object.keys(odd.tools).length, 5, "a file that names one pen still restores a complete set");
+
+// ── the list of a document's marks ─────────────────────────────────────────
+const inkA = { id: "a", page: 10, colour: "#2f6fed" };
+const inkB = { id: "b", page: 2, colour: "#1f2329" };
+const hlC = { id: "c", page: 2, colour: "#f2b01e", quote: "  chest pain  " };
+const hlD = { id: "d", page: 2, colour: "#f2b01e", quote: "   " };
+const rows = M.markRows([inkA, inkB], [hlC, hlD]);
+eq(rows.map((r) => r.page), [2, 2, 2, 10], "pages come out in numeric order, not string order");
+eq(rows.map((r) => r.kind), ["ink", "highlight", "highlight", "ink"], "the ink on a page comes before its highlights");
+eq(rows[1].quote, "chest pain", "a quote is trimmed for the row");
+eq(rows[2].quote, undefined, "an empty quote leaves the row with nothing to show, rather than blank spaces");
+eq(rows.length, 4, "a highlight with no words is still a row: it is still a mark on the page");
+eq(M.markRows([], []).length, 0, "a document with nothing marked lists nothing");
+eq(M.markRows([inkA], []).length, 1, "ink alone still lists");
 
 // ── fingerprint ─────────────────────────────────────────────────────────────
 const body = "Ischaemic heart disease presents with chest pain. The pain radiates.";

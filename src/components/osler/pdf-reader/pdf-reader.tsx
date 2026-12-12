@@ -22,6 +22,8 @@ import * as React from "react";
 import { Minus, Plus, Rows3 } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./ink-layer";
+import { MarksPanel } from "./marks-panel";
+import { markRows } from "@/lib/osler/annotation-marks";
 import { annotationsStore } from "@/lib/osler/annotations-store";
 import { canonicalSourcePath, strokeRecordId } from "@/lib/osler/annotations";
 import {
@@ -115,6 +117,8 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   const activePen = toolSettings[penInHand];
   const [inkRevision, setInkRevision] = React.useState(0);
   const [inkSelection, setInkSelection] = React.useState(0);
+  // Whether the list of this document's marks is open.
+  const [marksOpen, setMarksOpen] = React.useState(false);
   // A write that failed is the one thing the reader must not hide: the marks
   // are still on the page, but they are not on the disk yet.
   const [saveFailed, setSaveFailed] = React.useState(false);
@@ -535,6 +539,27 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     setHistoryDepth({ past: past.current.length, future: future.current.length });
   }, []);
 
+  // The marks list: going to a page, and taking one mark off it. A delete is a
+  // commit like any other, so it is one undo away and the save pass writes the
+  // tombstone for the record it left behind.
+  const goToPage = React.useCallback((page: number) => {
+    const handle = handleRef.current;
+    if (!handle) return;
+    if (page < 1 || page > handle.viewer.pagesCount) return;
+    handle.viewer.currentPageNumber = page;
+    setPage(page);
+  }, []);
+
+  const removeMark = React.useCallback(
+    (id: string) => {
+      commit(
+        marksRef.current.filter((mark) => mark.id !== id),
+        highlightsRef.current.filter((mark) => mark.id !== id),
+      );
+    },
+    [commit],
+  );
+
   const applyScale = React.useCallback((next: number) => {
     const handle = handleRef.current;
     if (!handle) return;
@@ -661,8 +686,26 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             labels={{ lassoHint: t("pdf.reader.tool.lasso") }}
           />
         </div>
-        {saveFailed && status === "ready" && (
-          <div role="status" className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
+        {status === "ready" && (
+          <MarksPanel
+            rows={markRows(inkMarks, highlights)}
+            open={marksOpen}
+            onToggle={() => setMarksOpen((was) => !was)}
+            onJump={goToPage}
+            onDelete={removeMark}
+            labels={{
+              title: t("pdf.reader.marks"),
+              empty: t("pdf.reader.marks.empty"),
+              page: t("pdf.reader.marks.page"),
+              ink: t("pdf.reader.marks.ink"),
+              highlight: t("pdf.reader.marks.highlight"),
+              go: t("pdf.reader.marks.go"),
+              remove: t("pdf.reader.marks.remove"),
+              close: t("pdf.reader.marks.close"),
+            }}
+          />
+        )}
+        {saveFailed && status === "ready" && (          <div role="status" className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
             <p className="rounded-full bg-warning-soft px-3 py-1 text-xs font-medium text-warning">
               {t("pdf.reader.saveFailed")}
             </p>
