@@ -49,7 +49,7 @@ const ART: Record<ToolName, Art> = {
       <rect x="1.16" y="2.98" width="3.28" height="0.22" fill="#2b2b31"/>
       <path d="M1.20 3.42 L4.40 3.42 L5.60 17.40 L0.00 17.40 Z" fill="url(#pen-body)"/>
       <path d="M1.20 3.42 L4.40 3.42 L5.60 17.40 L0.00 17.40 Z" fill="url(#pen-sheen)"/>
-      <g clipPath="url(#pen-clip)"><rect x="0" y="13.35" width="5.6" height="1.90" fill="currentColor"/></g>
+      <g clipPath="url(#pen-clip)"><rect x="0" y="13.05" width="5.6" height="1.68" fill="currentColor"/></g>
       </>
     ),
   },
@@ -69,7 +69,7 @@ const ART: Record<ToolName, Art> = {
       <rect x="0.86" y="2.38" width="3.88" height="0.22" fill="#2b2b31"/>
       <path d="M0.90 2.82 L4.70 2.82 L5.60 17.40 L0.00 17.40 Z" fill="url(#chisel-body)"/>
       <path d="M0.90 2.82 L4.70 2.82 L5.60 17.40 L0.00 17.40 Z" fill="url(#chisel-sheen)"/>
-      <g clipPath="url(#chisel-clip)"><rect x="0" y="13.35" width="5.6" height="1.90" fill="currentColor"/></g>
+      <g clipPath="url(#chisel-clip)"><rect x="0" y="13.05" width="5.6" height="1.68" fill="currentColor"/></g>
       </>
     ),
   },
@@ -89,7 +89,7 @@ const ART: Record<ToolName, Art> = {
       <rect x="1.56" y="3.38" width="2.48" height="0.22" fill="#2b2b31"/>
       <path d="M1.60 3.82 L4.00 3.82 L5.60 17.40 L0.00 17.40 Z" fill="url(#mono-body)"/>
       <path d="M1.60 3.82 L4.00 3.82 L5.60 17.40 L0.00 17.40 Z" fill="url(#mono-sheen)"/>
-      <g clipPath="url(#mono-clip)"><rect x="0" y="13.35" width="5.6" height="1.90" fill="currentColor"/></g>
+      <g clipPath="url(#mono-clip)"><rect x="0" y="13.05" width="5.6" height="1.68" fill="currentColor"/></g>
       </>
     ),
   },
@@ -109,7 +109,7 @@ const ART: Record<ToolName, Art> = {
       <rect x="1.26" y="2.98" width="3.48" height="0.22" fill="#2b2b31"/>
       <path d="M1.30 3.42 L4.70 3.42 L6.00 17.40 L0.00 17.40 Z" fill="url(#marker-body)"/>
       <path d="M1.30 3.42 L4.70 3.42 L6.00 17.40 L0.00 17.40 Z" fill="url(#marker-sheen)"/>
-      <g clipPath="url(#marker-clip)"><rect x="0" y="13.30" width="6.0" height="2.00" fill="currentColor"/></g>
+      <g clipPath="url(#marker-clip)"><rect x="0" y="12.93" width="6.0" height="1.80" fill="currentColor"/></g>
       </>
     ),
   },
@@ -169,7 +169,7 @@ const ART: Record<ToolName, Art> = {
       <rect x="1.06" y="3.18" width="3.48" height="0.22" fill="#2b2b31"/>
       <path d="M1.10 3.62 L4.50 3.62 L5.60 17.40 L0.00 17.40 Z" fill="url(#pencil-body)"/>
       <path d="M1.10 3.62 L4.50 3.62 L5.60 17.40 L0.00 17.40 Z" fill="url(#pencil-sheen)"/>
-      <g clipPath="url(#pencil-clip)"><rect x="0" y="13.35" width="5.6" height="1.90" fill="currentColor"/></g>
+      <g clipPath="url(#pencil-clip)"><rect x="0" y="13.05" width="5.6" height="1.68" fill="currentColor"/></g>
       </>
     ),
   },
