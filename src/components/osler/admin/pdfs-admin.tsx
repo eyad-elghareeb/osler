@@ -241,7 +241,7 @@ export function PdfsAdmin() {
       actions={
         <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
           <RotateCcw className={cn("size-3.5 me-1.5", loading && "animate-spin")} />
-          {t("common.retry")}
+          {t("admin.pdfs.refresh")}
         </Button>
       }
     >
@@ -261,7 +261,7 @@ export function PdfsAdmin() {
           />
         </div>
         <span className="text-xs text-muted-foreground tabular-nums">
-          {t("admin.pdfs.count", { n: filtered.length })}
+          {filtered.length === 1 ? t("admin.pdfs.countOne") : t("admin.pdfs.count", { n: filtered.length })}
         </span>
       </div>
 
@@ -294,7 +294,9 @@ export function PdfsAdmin() {
                   {folder || t("admin.pdfs.rootFolder")}
                 </h2>
                 <span className="ms-auto text-2xs text-muted-foreground tabular-nums">
-                  {t("admin.pdfs.folderCount", { n: items.length })}
+                  {items.length === 1
+                    ? t("admin.pdfs.folderCountOne")
+                    : t("admin.pdfs.folderCount", { n: items.length })}
                 </span>
               </header>
               <ul className="divide-y divide-border">
