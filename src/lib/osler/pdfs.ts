@@ -139,6 +139,52 @@ export function pdfShelfTree(
 }
 
 /**
+ * Display order for shelf siblings.
+ *
+ * Two rules, in this order:
+ *   1. An admin's explicit `order` wins, so a hand-arranged folder list stays
+ *      hand-arranged.
+ *   2. Everything else compares titles through a collator, not by code point.
+ *      The manifest arrives in storage order, which for a folder named in
+ *      Arabic means UTF-8 byte order: `ة` lands nowhere near `ه`, `أ` sorts
+ *      after `ي`, and an Arabic folder lands after every Latin one. A
+ *      collator puts an Arabic name where an Arabic reader looks for it, and
+ *      keeps a mixed Latin/Arabic list stable instead of interleaving it by
+ *      code point.
+ */
+export function sortPdfNodes(nodes: ContentTreeNode[], locale?: string): ContentTreeNode[] {
+  const collator = titleCollator(locale);
+  return nodes
+    .map((node) => (node.items.length > 0 ? { ...node, items: sortPdfNodes(node.items, locale) } : node))
+    .sort((a, b) => {
+      const aOrder = a.order ?? Number.POSITIVE_INFINITY;
+      const bOrder = b.order ?? Number.POSITIVE_INFINITY;
+      if (aOrder !== bOrder) return aOrder - bOrder;
+      return collator.compare(a.title ?? "", b.title ?? "");
+    });
+}
+
+/**
+ * Locale-aware title compare, one collator per language.
+ *
+ * `numeric` keeps "Lecture 2" before "Lecture 10"; `base` ignores case so a
+ * lowercase folder is not parked after every capitalised one. The locale is the
+ * UI language, because which script reads first is a property of the reader:
+ * Arabic sorts before Latin in the Arabic UI and after it in the English one,
+ * and inside either language every name sorts by its own alphabet.
+ */
+function titleCollator(locale?: string): Intl.Collator {
+  const key = locale ?? "";
+  const cached = TITLE_COLLATORS.get(key);
+  if (cached) return cached;
+  const collator = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
+  TITLE_COLLATORS.set(key, collator);
+  return collator;
+}
+
+const TITLE_COLLATORS = new Map<string, Intl.Collator>();
+
+/**
  * The display tree for the PDFs hub: folders preserved, one leaf per PDF file.
  *
  * Same shape the Library hub uses (`buildArticleDisplayTree`), so a PDF opens
@@ -148,8 +194,10 @@ export function pdfShelfTree(
 export function buildPdfTree(
   tree: ContentTreeNode[],
   articles: ArticleMeta[],
+  /** UI language, for the display order. */
+  locale?: string,
 ): ContentTreeNode[] {
-  return buildArticleDisplayTree(pdfOnlyTree(tree), pdfArticles(articles));
+  return sortPdfNodes(buildArticleDisplayTree(pdfOnlyTree(tree), pdfArticles(articles)), locale);
 }
 
 /** How many PDFs a display node holds (a leaf is one file). */

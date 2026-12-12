@@ -21,7 +21,7 @@ runNpx([
 const requireBundle = createRequire(import.meta.url);
 const {
   isPdfPath, pdfArticles, textArticles, pdfOnlyTree, withoutPdfFiles, buildPdfTree, countPdfs, countPdfFolders,
-  pdfShelfPath, mergeContentTrees, pdfShelfTree,
+  pdfShelfPath, mergeContentTrees, pdfShelfTree, sortPdfNodes,
 } = requireBundle("../out/.pdfs.cjs");
 
 const failures = [];
@@ -107,6 +107,51 @@ eq(union.length, 2, "a top-level folder from either side is kept");
 eq(union[0].items.map((n) => n.path), ["cardiology/acute/", "cardiology/chronic/"], "subfolders merge under the shared parent");
 eq(union[1].path, "ent/", "a folder only the library has still appears");
 eq(mergeContentTrees([], []), [], "two empty trees merge to nothing");
+
+// --- display order, including Arabic folder names ---------------------------
+// The manifest arrives in storage order, so an Arabic folder used to land after
+// every Latin one and its own letters sat in byte order. The shelf sorts with a
+// collator instead, and an admin's explicit order still wins.
+const mixedShelf = [
+  leaf("قلب/", "قلب", ["a.pdf"]),
+  leaf("peds/", "أطفال", ["b.pdf"]),
+  leaf("ent/", "ENT", ["c.pdf"]),
+  leaf("gi/", "الجهاز الهضمي", ["d.pdf"]),
+  leaf("med/", "باطنة", ["e.pdf"]),
+  leaf("chest/", "صدر", ["f.pdf"]),
+];
+eq(
+  sortPdfNodes(mixedShelf, "ar").map((n) => n.title),
+  ["أطفال", "الجهاز الهضمي", "باطنة", "صدر", "قلب", "ENT"],
+  "in the Arabic UI an Arabic folder name comes first and sorts by its own alphabet",
+);
+eq(
+  sortPdfNodes(mixedShelf, "en").map((n) => n.title),
+  ["ENT", "أطفال", "الجهاز الهضمي", "باطنة", "صدر", "قلب"],
+  "in the English UI the Latin folder leads, and the Arabic names still sort by their alphabet",
+);
+eq(
+  sortPdfNodes(mixedShelf, "ar").map((n) => n.uid),
+  sortPdfNodes(mixedShelf, "ar").map((n) => n.uid),
+  "the order is stable across runs",
+);
+
+const ordered = sortPdfNodes([
+  { ...leaf("b/", "باطنة", ["b.pdf"]), order: 2 },
+  { ...leaf("a/", "Anatomy", ["a.pdf"]), order: 1 },
+  leaf("c/", "قلب", ["c.pdf"]),
+]).map((n) => n.title);
+eq(ordered, ["Anatomy", "باطنة", "قلب"], "an explicit order still wins, and unordered nodes come after the ordered ones");
+
+const nested = sortPdfNodes([
+  folder("year/", "السنة", [leaf("year/b/", "قلب", ["b.pdf"]), leaf("year/a/", "أطفال", ["a.pdf"])]),
+]);
+eq(nested[0].items.map((n) => n.title), ["أطفال", "قلب"], "subfolders are sorted too, not only the top level");
+eq(
+  sortPdfNodes([leaf("x/", "Lecture 10", ["x.pdf"]), leaf("y/", "Lecture 2", ["y.pdf"])]).map((n) => n.title),
+  ["Lecture 2", "Lecture 10"],
+  "numbers compare by value, so Lecture 2 comes before Lecture 10",
+);
 
 // --- article list split ----------------------------------------------------
 const articles = [

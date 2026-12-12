@@ -54,7 +54,7 @@ function pdfUrlsUnder(node: ContentTreeNode): string[] {
 }
 
 export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps = {}) {
-  const { rtl, t } = useI18n();
+  const { rtl, t, lang } = useI18n();
   const { navigate } = useOslerRouter();
 
   const [tree, setTree] = React.useState<ContentTreeNode[]>([]);
@@ -107,7 +107,9 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
     return () => window.removeEventListener("osler-content-invalidated", handler);
   }, [load]);
 
-  const shelf = React.useMemo(() => buildPdfTree(tree, articles), [tree, articles]);
+  // The UI language also decides the display order: Arabic names first in the
+  // Arabic UI, and each name sorted by its own alphabet either way.
+  const shelf = React.useMemo(() => buildPdfTree(tree, articles, lang), [tree, articles, lang]);
 
   /** Root → node chain for a uid, used to land a deep link inside its folder. */
   const chainFor = React.useCallback(
@@ -325,7 +327,7 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
           <PageHeader
             eyebrow={t("pdfs.eyebrow")}
             eyebrowIcon={FileText}
-            title={folder.title}
+            title={<bdi>{folder.title}</bdi>}
             subtitle={t("pdfs.count.pdfs", { n: countPdfs(folder) })}
             actions={
               <ContentCacheButton packId={folder.uid} urls={pdfUrlsUnder(folder)} />
@@ -427,9 +429,15 @@ function ShelfCard({
           <FileText className="size-4" />
         </span>
       )}
+      {/* Content, not UI copy: a folder or file name the admin typed. `<bdi>`
+          is what the rest of the app uses for that (notes, tickets, question
+          stems): it isolates the name's own direction so an Arabic name or a
+          mixed one ("ECG القلب") reads in the order it was written, while the
+          card's alignment and the count under it stay with the page. Putting
+          `dir` on the block instead flipped the count to "PDFs 2". */}
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 text-sm font-semibold leading-snug" title={title}>
-          {title}
+          <bdi>{title}</bdi>
         </span>
         <span className="mt-0.5 block truncate text-2xs text-muted-foreground">{meta}</span>
       </span>
@@ -473,11 +481,11 @@ function PdfReaderLayer({
         </button>
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold" title={title}>
-            {title}
+            <bdi>{title}</bdi>
           </h2>
           {folder && (
             <p className="truncate text-2xs text-muted-foreground">
-              {folder.replace(/-/g, " ")}
+              <bdi>{folder.replace(/-/g, " ")}</bdi>
             </p>
           )}
         </div>
