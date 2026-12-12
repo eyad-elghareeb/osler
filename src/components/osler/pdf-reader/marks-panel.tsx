@@ -23,6 +23,9 @@ export type { MarkRow };
 
 export interface MarksPanelProps {
   rows: MarkRow[];
+  /** False until this document's marks have been read off the disk, so the chip
+   *  does not say "0" for the second or two a big document takes to load. */
+  ready: boolean;
   open: boolean;
   onToggle: () => void;
   onJump: (page: number) => void;
@@ -48,7 +51,7 @@ export interface MarksPanelProps {
   };
 }
 
-export function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, onExport, labels }: MarksPanelProps) {
+export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNote, onExport, labels }: MarksPanelProps) {
   // Which row's note is being written, and what has been typed so far. Only one
   // at a time: two open fields on a list this short is a way to lose a sentence.
   const [editing, setEditing] = React.useState<string | null>(null);
@@ -74,9 +77,13 @@ export function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, onE
         className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-[rgba(28,34,43,.9)] px-3 py-1.5 text-xs font-medium text-[#cfe0ff] shadow-[0_8px_24px_rgba(0,0,0,.35)] backdrop-blur"
       >
         {labels.title}
-        <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] tabular-nums text-white/70">
-          {count}
-        </span>
+        {ready ? (
+          <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] tabular-nums text-white/70">
+            {count}
+          </span>
+        ) : (
+          <span className="h-1 w-4 animate-pulse rounded-full bg-white/20" aria-hidden />
+        )}
       </button>
       {open && (
         <div className="pointer-events-auto flex max-h-[70vh] w-72 flex-col overflow-hidden rounded-2xl bg-[rgba(28,34,43,.96)] shadow-[0_14px_34px_rgba(0,0,0,.45)] backdrop-blur">

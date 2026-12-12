@@ -121,6 +121,9 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   const selectionActions = React.useRef<{ remove: () => void; clear: () => void } | null>(null);
   // Whether the list of this document's marks is open.
   const [marksOpen, setMarksOpen] = React.useState(false);
+  // False until the document's marks have been read: a chip that says zero
+  // while a big document loads reads as "your marks are gone".
+  const [marksReady, setMarksReady] = React.useState(false);
   // The note each mark carries, by the record the mark is stored as. Read from
   // the store rather than kept beside the marks: a note belongs to the record,
   // so it survives a reload, a restore and a merge from another device.
@@ -397,6 +400,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
       setInkMarks(marks);
       setHighlights(found);
       inkLoaded.current = true;
+      setMarksReady(true);
     })();
     return () => {
       cancelled = true;
@@ -773,6 +777,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
         {status === "ready" && (
           <MarksPanel
             rows={markRows(source, inkMarks, highlights, notes)}
+            ready={marksReady}
             open={marksOpen}
             onToggle={() => setMarksOpen((was) => !was)}
             onJump={goToPage}
