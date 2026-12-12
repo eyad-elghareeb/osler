@@ -102,8 +102,12 @@ ok(/data-osler-ink-slot|oslerInkSlot/.test(reader), "an ink slot is reserved on 
 
 const viewerHost = read("src/components/osler/pdf-viewer.tsx");
 ok(
-  /isExperimentalOn\("annotations"\)/.test(viewerHost),
-  "the reader is only reachable behind the annotations flag"
+  !/isExperimentalOn/.test(viewerHost),
+  "the reader is the surface for everyone, with no flag to turn on first"
+);
+ok(
+  /onFailed=/.test(viewerHost),
+  "and a document it cannot open drops to a way the student can still read it"
 );
 ok(
   /dynamic\(\s*\n?\s*\(\) => import\("\.\/pdf-reader\/pdf-reader"\)/.test(viewerHost),

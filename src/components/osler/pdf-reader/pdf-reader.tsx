@@ -102,9 +102,13 @@ export interface PdfReaderProps {
    *  that, not to the URL this page was served from, so they survive a change
    *  of origin or deployment. */
   sourcePath?: string;
+  /** The document could not be opened here. The caller decides what the
+   *  student sees instead; the reader's own error is the last resort for a
+   *  caller that offers nothing. */
+  onFailed?: () => void;
 }
 
-export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps) {
+export function PdfReader({ url, title, startPage, sourcePath, onFailed }: PdfReaderProps) {
   // What marks are filed under. Falls back to the URL for a caller that has no
   // path, which the store then canonicalises.
   const source = React.useMemo(() => canonicalSourcePath(sourcePath ?? url) || url, [sourcePath, url]);
@@ -114,6 +118,10 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   const handleRef = React.useRef<ViewerHandle | null>(null);
 
   const [status, setStatus] = React.useState<"loading" | "ready" | "failed">("loading");
+  // The failure callback, held in a ref so a new identity from the caller does
+  // not tear down and re-boot the document.
+  const onFailedRef = React.useRef(onFailed);
+  onFailedRef.current = onFailed;
   const [tool, setTool] = React.useState<BarTool>("none");
   // Each pen keeps its own size, colour, opacity and switches. The bar shows
   // the armed pen's set; with no pen in hand it shows the last one used, so
@@ -549,6 +557,10 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
         if (!cancelled) {
           console.error("[osler/pdf-reader] could not open the document", error);
           setStatus("failed");
+          // A student who cannot read the document here may still be able to
+          // read it by tapping a button, so the caller is told before the
+          // reader settles on its own error screen.
+          onFailedRef.current?.();
         }
       }
     };
