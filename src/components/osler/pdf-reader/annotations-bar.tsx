@@ -267,7 +267,11 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
           to { opacity: 1; transform: translateY(0); }
         }
         .osler-riser { animation: osler-rise 180ms cubic-bezier(.2,.8,.2,1); }
-        .osler-tool-slot > svg { width: 100%; height: 100%; display: block; }
+        /* The artwork brings its own size: a standing tool is drawn at the tray
+           length, which is taller than the row, and the bar crops its foot. A
+           blanket width/height here would size it to the row instead and the
+           tray crop would never happen. */
+        .osler-tool-slot > svg { display: block; }
       `}</style>
       <div className={"absolute flex p-2 " + edgeClass} style={{ position: "absolute" }}>
         {minimised ? (

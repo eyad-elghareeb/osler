@@ -250,6 +250,12 @@ export const annotationsStore = {
     return true;
   },
 
+  /** Every record, tombstones included: the backup file, in one call. */
+  async backup(): Promise<Annotation[]> {
+    await load();
+    return (cache ?? []).slice();
+  },
+
   /** Test seam: forget the in-memory copy so the next read hits IndexedDB. */
   resetCacheForTests(): void {
     cache = null;

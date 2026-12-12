@@ -662,6 +662,72 @@ export function splitPageInkRecord(
   }));
 }
 
+/**
+ * A backup of everything marked, in one file the student owns.
+ *
+ * Sync only helps a device that is signed in and online; a cleared browser, a
+ * device change or an instance without cloud has nothing to fall back on. The
+ * file is the fallback: every record, tombstones included, so a restore cannot
+ * resurrect something that was deliberately erased.
+ */
+export interface AnnotationBackup {
+  kind: "osler-annotations";
+  version: 1;
+  exportedAt: number;
+  items: Annotation[];
+}
+
+export function buildBackup(items: Annotation[], now = Date.now()): AnnotationBackup {
+  return { kind: "osler-annotations", version: 1, exportedAt: now, items: items.slice() };
+}
+
+export interface BackupRead {
+  /** The records that could be read, ready for import. */
+  items: Annotation[];
+  /** How many entries were not an annotation at all. */
+  skipped: number;
+  /** Set when the file is not one of ours at all. */
+  error?: "not-a-backup" | "unreadable";
+}
+
+/** Read a backup file, keeping every record that looks like one and counting
+ *  the rest. A file that is not ours is refused rather than half-imported. */
+export function parseBackup(text: string): BackupRead {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { items: [], skipped: 0, error: "unreadable" };
+  }
+  const record = parsed as Partial<AnnotationBackup> | null;
+  if (!record || record.kind !== "osler-annotations" || !Array.isArray(record.items)) {
+    return { items: [], skipped: 0, error: "not-a-backup" };
+  }
+  const items: Annotation[] = [];
+  let skipped = 0;
+  for (const entry of record.items) {
+    const item = entry as Partial<Annotation> | null;
+    const shaped =
+      item &&
+      typeof item === "object" &&
+      typeof item.id === "string" &&
+      item.id.length > 0 &&
+      (item.kind === "highlight" || item.kind === "note" || item.kind === "ink") &&
+      typeof item.source === "object" &&
+      item.source !== null &&
+      typeof item.source.path === "string" &&
+      typeof item.anchor === "object" &&
+      item.anchor !== null;
+    if (!shaped) {
+      skipped += 1;
+      continue;
+    }
+    const path = canonicalSourcePath(item.source!.path) || item.source!.path;
+    items.push({ ...(item as Annotation), source: { ...item.source!, path } });
+  }
+  return { items, skipped };
+}
+
 export interface SourceGroup {
   source: AnnotationSource;
   items: Annotation[];
