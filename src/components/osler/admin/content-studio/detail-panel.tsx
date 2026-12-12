@@ -323,12 +323,17 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
         </div>
       )}
 
-      {/* Quick actions */}
-      <div className="shrink-0 space-y-1.5 p-3.5">
+      {/* Quick actions. The panel is resizable, and at its default 24% the
+          two-column grid gave each button ~135px: "Promote to managed" was
+          clipped inside its own button rather than overflowing the panel. The
+          grid is a container now: two columns only once each has room for the
+          longest label (26rem of container), one full-width column below that,
+          and a label that still does not fit wraps instead of being cut. */}
+      <div className="@container shrink-0 space-y-1.5 p-3.5">
         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {t("admin.studio.quickActions")}
         </p>
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-1 gap-1.5 @[26rem]:grid-cols-2 [&_button]:min-w-0 [&_button]:justify-start [&_button]:whitespace-normal [&_button]:text-start [&_button]:leading-tight [&_button]:h-auto [&_button]:py-1.5 [&_svg]:shrink-0">
           <Button size="sm" className="col-span-2" onClick={() => onOpen(node)}>
             <Eye className="me-1 size-3" /> {t("admin.studio.openEditor")}
           </Button>
