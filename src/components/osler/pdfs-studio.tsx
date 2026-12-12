@@ -16,7 +16,7 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { ArrowLeft, ChevronRight, FileText, Folder, Loader2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, Download, ExternalLink, FileText, Folder, Loader2 } from "lucide-react";
 import {
   articlesFromManifestTree,
   loadArticleContent,
@@ -35,6 +35,8 @@ import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
 import { NavigationStack } from "./navigation-stack";
 import { PdfViewer } from "./pdf-viewer";
+import { ContentCacheButton } from "./content-cache-button";
+import { contentFileUrl } from "@/lib/osler/content-url";
 import { ContentUnavailableState, EmptyState, HubSkeleton, PageHeader } from "./ui-primitives";
 
 interface PdfsStudioProps {
@@ -42,6 +44,13 @@ interface PdfsStudioProps {
   initialArticle?: string;
   /** A library PACK uid from `?uid=` — opens that pack's PDF. */
   initialPackUid?: string;
+}
+
+/** Every PDF URL under a display node — the offline cache's unit. */
+function pdfUrlsUnder(node: ContentTreeNode): string[] {
+  return node.items.length === 0
+    ? [contentFileUrl("library", node.uid)]
+    : node.items.flatMap(pdfUrlsUnder);
 }
 
 export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps = {}) {
@@ -307,6 +316,9 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
             eyebrowIcon={FileText}
             title={folder.title}
             subtitle={t("pdfs.count.pdfs", { n: countPdfs(folder) })}
+            actions={
+              <ContentCacheButton packId={folder.uid} urls={pdfUrlsUnder(folder)} />
+            }
           />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
             {folder.items.map(renderCard)}
@@ -457,6 +469,28 @@ function PdfReaderLayer({
               {folder.replace(/-/g, " ")}
             </p>
           )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <ContentCacheButton packId={filePath} urls={[url]} />
+          <a
+            href={url}
+            download
+            className="osler-icon-btn flex size-9 items-center justify-center"
+            title={t("library.pdfDownload")}
+            aria-label={t("library.pdfDownload")}
+          >
+            <Download className="size-4" />
+          </a>
+          <a
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            className="osler-icon-btn flex size-9 items-center justify-center"
+            title={t("library.pdfOpen")}
+            aria-label={t("library.pdfOpen")}
+          >
+            <ExternalLink className="size-4" />
+          </a>
         </div>
       </header>
       <PdfViewer url={url} title={title} />
