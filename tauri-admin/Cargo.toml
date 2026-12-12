@@ -1,6 +1,6 @@
 [package]
 name = "osler-admin"
-version = "0.4.4"
+version = "0.5.0"
 # The crate has two binaries: the window (src/main.rs) and the console program
 # (src/bin/osler.rs). Without this, `tauri build` cannot tell which is the app
 # and fails with "failed to find main binary", which is what broke the first
