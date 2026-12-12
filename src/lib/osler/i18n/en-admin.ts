@@ -1404,6 +1404,8 @@ export const enAdmin = {
     "admin.studio.renameNeedsFolderDesc": "A path with no category folder (for example \"article.md\") is not part of the library, so the file would vanish from every student view. Include a folder, like \"library/cardiology/article.md\".",
     "admin.studio.move.draftUnsupported": "{name} is an unpublished draft with no file to move. Publish it first, or set its folder in the editor.",
     "admin.studio.move.noKey": "no storage key",
+    "admin.studio.move.pdfCategoryLocked": "PDFs in this section can only move to other folders in PDFs.",
+    "admin.studio.move.pdfMixedSelection": "Select only items in PDFs to move them together.",
     "admin.studio.move.folderCategoryLocked": "Folders cannot change category; the Worker only moves them within one. Move the files individually to change category.",
     "admin.studio.move.intoItself": "{name} cannot be moved into itself or into one of its own subfolders.",
     "admin.studio.move.skippedLongKeys": "{n} file(s) of {name} were skipped: their names are too long for the new location. Shorten them and move again.",

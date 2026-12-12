@@ -68,6 +68,7 @@ import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type Vital
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
+import { deletePdfDocumentOrKey, movePdfDocument, pdfDocumentMetaKey } from "./pdf-storage";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
 import { copyPackAssets, withMissingReferences, type AssetCopyResult } from "./pack-assets";
 import {
@@ -7807,7 +7808,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const key = (url.searchParams.get("key") || "").trim();
       if (!key) return json({ error: "key required" }, 400, origin, log);
       if (!key.startsWith("content-files/") && !key.startsWith("content-manifests/") && !key.startsWith("content-staging/")) return json({ error: "Only content-files/, content-staging/ and content-manifests/ keys" }, 400, origin, log);
-      await env.CONTENT.delete(key);
+      await deletePdfDocumentOrKey(env.CONTENT, key);
       // Deletes propagate like writes: a removed pack must move the version
       // (and refresh the manifest) or clients keep serving it from cache.
       // Manifest-key deletes bump without regenerating, preserving the
@@ -7910,12 +7911,18 @@ function parseAuditDetail(raw: unknown): unknown {
       if (from === to) return json({ ok: true, from, to }, 200, origin, log);
       if (!from.startsWith("content-files/") || !to.startsWith("content-files/")) return json({ error: "Only content-files/ keys" }, 400, origin, log);
       if (from.includes("..") || from.includes("\\") || to.includes("..") || to.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
-      const src = await env.CONTENT.get(from);
-      if (!src || !src.body) return json({ error: "Source key not found" }, 404, origin, log);
-      const ct2 = guessImageContentType(to);
-      // Streamed copy — a rename must work on 200 MB+ packs, not just images.
-      await env.CONTENT.put(to, src.body, { httpMetadata: { contentType: ct2 } });
-      await env.CONTENT.delete(from);
+      if (pdfDocumentMetaKey(from)) {
+        const result = await movePdfDocument(env.CONTENT, from, to);
+        if (result === "invalid") return json({ error: "Choose a valid .pdf destination in the PDFs category" }, 400, origin, log);
+        if (result === "missing") return json({ error: "Source key not found" }, 404, origin, log);
+        if (result === "conflict") return json({ error: "A PDF or its metadata already exists at that destination" }, 409, origin, log);
+      } else {
+        const src = await env.CONTENT.get(from);
+        if (!src || !src.body) return json({ error: "Source key not found" }, 404, origin, log);
+        // Streamed copy: a rename must work on 200 MB+ packs, not just images.
+        await env.CONTENT.put(to, src.body, { httpMetadata: { contentType: guessImageContentType(to) } });
+        await env.CONTENT.delete(from);
+      }
       // Re-point the managed record whose published copy lived at `from`.
       // Without this, R2 and D1 desynchronize: the manifest follows the file,
       // but content_objects.published_r2_key still names the old key, so the
@@ -9405,7 +9412,7 @@ function parseAuditDetail(raw: unknown): unknown {
         // Remove the student-facing hybrid copy so a deleted object stops
         // being served from content-files/.
         if (pubKey && env.CONTENT) {
-          try { await env.CONTENT.delete(pubKey); } catch (e) { console.error("delete r2 cleanup failed:", e); }
+          try { await deletePdfDocumentOrKey(env.CONTENT, pubKey); } catch (e) { console.error("delete r2 cleanup failed:", e); }
         }
         await env.DB.prepare("DELETE FROM content_objects WHERE id = ?").bind(objectId).run();
         if (pubKey && pubKey.startsWith("content-files/")) {

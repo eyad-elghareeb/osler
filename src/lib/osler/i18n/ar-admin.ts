@@ -1404,6 +1404,8 @@ export const arAdmin = {
     "admin.studio.renameNeedsFolderDesc": "المسار الذي لا يحتوي على مجلد تصنيف (مثل \"article.md\") ليس جزءًا من المكتبة، لذا سيختفي الملف من كل عروض الطلاب. أضف مجلدًا، مثل \"library/cardiology/article.md\".",
     "admin.studio.move.draftUnsupported": "{name} مسودة غير منشورة ليس لها ملف لنقله. انشرها أولًا، أو حدّد مجلدها من المحرّر.",
     "admin.studio.move.noKey": "لا يوجد مفتاح تخزين",
+    "admin.studio.move.pdfCategoryLocked": "ملفات القسم ده ممكن تتنقل لمجلد تاني جوّه قسم الـ PDF بس.",
+    "admin.studio.move.pdfMixedSelection": "علشان تنقل كذا عنصر مع بعض، اختارهم كلهم من قسم الـ PDF.",
     "admin.studio.move.folderCategoryLocked": "المجلدات لا يمكنها تغيير الفئة؛ الخادم ينقلها داخل فئة واحدة فقط. انقل الملفات فرادى لتغيير الفئة.",
     "admin.studio.move.intoItself": "لا يمكن نقل {name} إلى نفسه أو إلى أحد مجلداته الفرعية.",
     "admin.studio.move.skippedLongKeys": "تم تخطي {n} ملف من {name}: أسماؤها طويلة جدًا بحيث لا تناسب الموقع الجديد. اختصرها ثم انقل مجددًا.",

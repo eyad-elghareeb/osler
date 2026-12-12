@@ -208,20 +208,17 @@ export function DeleteConfirmDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {first?.kind === "folder"
-              ? t("admin.content.deleteFolderTitle")
-              : t("admin.content.deleteR2Title")}
+            {many
+              ? t("admin.studio.deleteBatch.title", { n: String(nodes.length) })
+              : first?.kind === "folder"
+                ? t("admin.content.deleteFolderTitle")
+                : t("admin.content.deleteR2Title")}
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="min-w-0 space-y-1.5">
               {many ? (
                 <>
-                  {/* A batch selection must say so and enumerate what it will
-                      touch. The old single-key wording made a 5-node delete
-                      read as a 1-node delete. */}
-                  <p className="font-medium text-foreground tabular-nums">
-                    {t("admin.studio.deleteBatch.title", { n: String(nodes.length) })}
-                  </p>
+
                   <ul className="max-h-40 min-w-0 max-w-full space-y-0.5 overflow-x-hidden overflow-y-auto text-xs">
                     {nodes.slice(0, 12).map((n) => (
                       <li key={n.id} className="max-w-full truncate font-mono">{n.name}</li>
@@ -273,7 +270,12 @@ export function DeleteConfirmDialog({
         <AlertDialogFooter>
           <AlertDialogCancel onClick={onClose} disabled={busy}>{t("common.cancel")}</AlertDialogCancel>
           <AlertDialogAction
-            onClick={onConfirm}
+            onClick={(event) => {
+              // Radix Actions normally close immediately. The controlled
+              // dialog closes only after the batch has actually finished.
+              event.preventDefault();
+              if (!busy) void onConfirm();
+            }}
             disabled={busy}
             className={buttonVariants({ variant: "destructive" })}
           >

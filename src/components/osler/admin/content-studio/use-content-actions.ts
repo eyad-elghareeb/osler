@@ -800,6 +800,13 @@ export function useContentActions({
               failures.push(t("admin.studio.move.stagedUnsupported", { name: node.name }));
               continue;
             }
+            const sourceCategory = stripKeyspace(rawKey).split("/")[0];
+            const destinationCategory = destClean.split("/")[0];
+            if ((sourceCategory === "pdf" && destinationCategory !== "pdf") ||
+                (destinationCategory === "pdf" && !/\.pdf$/i.test(node.name))) {
+              failures.push(t("admin.studio.move.crossCategoryUnsupported", { name: node.name }));
+              continue;
+            }
             await adminApi.renameR2Key(rawKey, `content-files/${destClean}/${node.name}`)
               .then((res) => { if (res.manifestStale) staleManifest = true; });
             movedCount++;

@@ -1713,7 +1713,8 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       <MoveContentDialog
         open={dialog.moveOpen}
         onClose={actions.closeMoveDialog}
-        targetNodes={dialog.moveNodes}        categoryFolder={currentCategory?.folder ?? "library"}
+        targetNodes={dialog.moveNodes}
+        categoryFolder={currentCategory?.folder ?? "library"}
         unifiedTree={unifiedTree}
         onConfirmMove={actions.confirmMove}
       />

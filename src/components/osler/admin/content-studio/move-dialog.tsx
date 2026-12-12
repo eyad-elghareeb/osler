@@ -33,7 +33,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
-import { CATEGORIES, folderPathOf, type CategoryDef, isDraftsFolder } from "./types";
+import { CATEGORIES, folderPathOf, isDraftsFolder, stripKeyspace } from "./types";
 import { folderRowCls } from "./ui";
 
 export interface MoveContentDialogProps {
@@ -57,26 +57,28 @@ export function MoveContentDialog({
   const [selectedCategory, setSelectedCategory] = React.useState<string>(categoryFolder || "library");
   const [subfolderPath, setSubfolderPath] = React.useState("");
   const [busy, setBusy] = React.useState(false);
-  /** True when any selected node is a folder: folders cannot cross categories
-   *  (r2-rename-prefix rejects it), so the destination category is pinned.
-   *  This used to require *every* node to be a folder, so a mixed folder+file
-   *  selection kept the category picker enabled and let the folder member be
-   *  aimed at a guaranteed 400. */
-  const onlyFolders = targetNodes.length > 0 && targetNodes.some((n) => n.kind === "folder");
+  // For PDF selections, derive the category from the actual items. In the
+  // all-category tree the current rail can be unset even when both files
+  // were picked under PDFs, and falling back to Library would misfile them.
+  const pdfNodes = targetNodes.filter((node) => stripKeyspace(node.r2Key).split("/")[0] === "pdf");
+  const pdfSelection = pdfNodes.length > 0;
+  const mixedPdfSelection = pdfSelection && pdfNodes.length !== targetNodes.length;
+  const hasFolder = targetNodes.some((node) => node.kind === "folder");
+  const defaultCategory = pdfSelection ? "pdf" : categoryFolder || "library";
+  const destinationCategory = pdfSelection ? "pdf" : selectedCategory;
 
-  // Update selected category when dialog opens
   React.useEffect(() => {
     if (open) {
-      setSelectedCategory(categoryFolder || "library");
+      setSelectedCategory(defaultCategory);
       setSubfolderPath("");
       setBusy(false);
     }
-  }, [open, categoryFolder]);
+  }, [open, defaultCategory]);
 
   // Extract all existing folders for the selected category
   // Must be declared before any early returns to satisfy Rules of Hooks
   const categoryFolders = React.useMemo<{ path: string; label: string; depth: number }[]>(() => {
-    const root = unifiedTree.find((n) => n.id === `unified-root-${selectedCategory}`);
+    const root = unifiedTree.find((n) => n.id === `unified-root-${destinationCategory}`);
     if (!root) return [];
 
     const list: { path: string; label: string; depth: number }[] = [];
@@ -86,9 +88,9 @@ export function MoveContentDialog({
         if (item.kind === "folder" && !isDraftsFolder(item)) {
           const rawRel = folderPathOf(item);
           // Strip category prefix from path
-          const relPath = rawRel.startsWith(`${selectedCategory}/`)
-            ? rawRel.slice(selectedCategory.length + 1)
-            : rawRel === selectedCategory
+          const relPath = rawRel.startsWith(`${destinationCategory}/`)
+            ? rawRel.slice(destinationCategory.length + 1)
+            : rawRel === destinationCategory
               ? ""
               : rawRel;
 
@@ -106,7 +108,7 @@ export function MoveContentDialog({
 
     collectFolders(root, 0);
     return list;
-  }, [unifiedTree, selectedCategory]);
+  }, [unifiedTree, destinationCategory]);
 
   // Early return AFTER all hooks
   if (!open || targetNodes.length === 0) return null;
@@ -115,13 +117,14 @@ export function MoveContentDialog({
   const singleName = targetNodes[0]?.name || "";
 
   const cleanDestination = subfolderPath.trim().replace(/^\/+/, "").replace(/\/+$/, "");
-  const fullDestinationPath = cleanDestination ? `${selectedCategory}/${cleanDestination}` : selectedCategory;
+  const fullDestinationPath = cleanDestination ? `${destinationCategory}/${cleanDestination}` : destinationCategory;
   // Flagged inline so a typo fails HERE with a readable message, not as a
   // worker 400 ("Invalid key") after the dialog closes. Same rule as the
   // folder fields (no `..`, no backslash, no control characters).
   const destinationInvalid = cleanDestination.includes("..") || cleanDestination.includes("\\") || hasControlChars(cleanDestination);
 
   async function handleMove() {
+    if (busy || destinationInvalid || mixedPdfSelection) return;
     haptic("light");
     setBusy(true);
     try {
@@ -135,8 +138,8 @@ export function MoveContentDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-md max-h-[85dvh] flex flex-col gap-0 p-0 overflow-hidden">
+    <Dialog open={open} onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogContent showCloseButton={!busy} className="max-w-[min(28rem,calc(100%-2rem))] max-h-[85dvh] flex flex-col gap-0 p-0 overflow-hidden">
         <DialogHeader className="shrink-0 p-4 pb-3">
           <DialogTitle className="flex items-center gap-2 text-base">
             <FolderInput className="size-4 text-primary" />
@@ -151,20 +154,20 @@ export function MoveContentDialog({
               : t("admin.studio.move.desc", { name: singleName })}
           </p>
 
+          {mixedPdfSelection && (
+            <p role="alert" className="text-xs text-destructive">{t("admin.studio.move.pdfMixedSelection")}</p>
+          )}
+
           {/* Category Selector */}
           <div className="space-y-1.5">
             <label htmlFor="move-category" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              {t("admin.studio.categoryLibrary")}
+              {t("admin.studio.folder.category")}
             </label>
-            {/* A folder cannot change category: r2-rename-prefix rejects the
-                move outright when the two sides name different categories, so
-                offering a second category for a folder selection guaranteed a
-                failure with no warning. Single files can cross categories, so
-                the select stays fully enabled for them. */}
+
             <Select
-              value={selectedCategory}
+              value={destinationCategory}
               onValueChange={(val) => { setSelectedCategory(val); setSubfolderPath(""); }}
-              disabled={onlyFolders}
+              disabled={hasFolder || pdfSelection}
             >
               <SelectTrigger id="move-category" className="h-8 text-xs">
                 <SelectValue />
@@ -177,9 +180,9 @@ export function MoveContentDialog({
                 ))}
               </SelectContent>
             </Select>
-            {onlyFolders && (
+            {(hasFolder || pdfSelection) && (
               <p className="text-2xs text-muted-foreground">
-                {t("admin.studio.move.folderCategoryLocked")}
+                {t(pdfSelection ? "admin.studio.move.pdfCategoryLocked" : "admin.studio.move.folderCategoryLocked")}
               </p>
             )}
           </div>
@@ -244,8 +247,8 @@ export function MoveContentDialog({
             <label htmlFor="move-subfolder" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("admin.studio.move.destinationFolder")}
             </label>
-            <div className="flex items-center gap-1 min-w-0 overflow-hidden rounded-md border border-border bg-background px-2 py-1 font-mono text-xs text-muted-foreground">
-              <span className="shrink-0 text-primary font-semibold">{selectedCategory}/</span>
+            <div dir="ltr" className="flex items-center gap-1 min-w-0 overflow-hidden rounded-md border border-border bg-background px-2 py-1 font-mono text-xs text-muted-foreground">
+              <span className="shrink-0 text-primary font-semibold">{destinationCategory}/</span>
               <Input
                 id="move-subfolder"
                 value={subfolderPath}
@@ -264,7 +267,7 @@ export function MoveContentDialog({
           <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>
             {t("common.cancel")}
           </Button>
-          <Button size="sm" onClick={handleMove} disabled={busy || destinationInvalid}>
+          <Button size="sm" onClick={handleMove} disabled={busy || destinationInvalid || mixedPdfSelection}>
             {busy ? (
               <>
                 <Loader2 className="me-1.5 size-3.5 animate-spin" />
