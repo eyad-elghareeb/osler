@@ -1,9 +1,11 @@
 /** Per-route executed-script totals from out/*.html (post-round-2 check). */
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 
-const outDir = "D:/Study/Projects/osler/out";
+/** The build output of the repository this script lives in. */
+const outDir = process.env.OUT_DIR ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../out");
 if (!fs.existsSync(outDir)) {
   console.error("out/ missing — run the build first");
   process.exit(1);

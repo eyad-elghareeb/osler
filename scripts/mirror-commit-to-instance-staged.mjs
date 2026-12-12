@@ -19,10 +19,19 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const OSLER = process.env.OSLER_ROOT ?? "D:/Study/Projects/osler";
-const MU61 = process.env.MU61_ROOT ?? "D:/Study/Projects/osler-mu61";
+/** The upstream tree is the repository this script lives in. */
+const OSLER = process.env.OSLER_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** The instance is a separate checkout, and there is no honest guess for where
+ *  it is on someone's disk: it has to be given. */
+const MU61 = process.env.MU61_ROOT;
+if (!MU61) {
+  console.error("MU61_ROOT must point at the instance checkout to mirror into.");
+  process.exit(2);
+}
 const APPLY = process.argv.includes("--apply");
 
 /** Per-instance files that must never be overwritten by a mirror. */
