@@ -36,6 +36,7 @@ const APP_ROUTES = [
   "/login/",
   "/learn/",
   "/library/",
+  "/pdfs/",
   "/qbank/",
   "/qbank/history/",
   "/flashcards/",
@@ -150,6 +151,9 @@ const VIEW_DATA_WARMERS: Record<string, () => unknown[]> = {
     // open and on folder-card hover instead; the tree alone paints the hub.
   ],
   library: () => [import("./articles").then((m) => m.listAllArticles())],
+  // The PDFs shelf reads the same library index, filtered to .pdf — one warm
+  // serves both, so navigating between them never re-walks the manifest.
+  pdfs: () => [import("./articles").then((m) => m.listAllArticles())],
   // Settings panes are code-split (settings.tsx mkSection): warm every
   // section chunk so opening one never pays a first-visit chunk round trip
   // (or hits an offline gap). backup-native-section serves two panes.

@@ -122,6 +122,8 @@ import type { TicketContext } from "@/lib/osler/support";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, absoluteDeepLink, syncUrlParam } from "@/lib/osler/deep-link";
 import { findNodeByUid } from "@/lib/osler/content";
+import { textArticles, withoutPdfFiles } from "@/lib/osler/pdfs";
+import { isPdfPath } from "@/lib/osler/pdf-file";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 import { AUTHORED_FRAME_SANDBOX } from "@/lib/osler/frame-sandbox";
 import { PdfViewer } from "./pdf-viewer";
@@ -321,10 +323,13 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     return () => window.removeEventListener("osler-content-invalidated", handler);
   }, [loadLibraryData]);
 
-  // Use the same folder-preserving shape as the in-session article picker.
+  // PDFs have their own section, so this hub browses the text articles only —
+  // the same folder-preserving shape as the in-session article picker, with
+  // every `.pdf` (and any folder left empty without them) pruned out.
+  const visibleArticles = React.useMemo(() => textArticles(allArticles), [allArticles]);
   const displayTree = React.useMemo(
-    () => buildArticleDisplayTree(tree, allArticles),
-    [tree, allArticles],
+    () => buildArticleDisplayTree(withoutPdfFiles(tree), visibleArticles),
+    [tree, visibleArticles],
   );
 
   // Load full article content when activeFile changes
@@ -351,24 +356,36 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     return () => window.removeEventListener("osler-bookmarks-changed", reload);
   }, []);
 
-  // Open initial article
+  // Open initial article. A PDF belongs to the PDFs section now, so a link
+  // that still points at one is forwarded there instead of opening a reader
+  // this hub no longer shows.
   React.useEffect(() => {
-    if (initialArticleId) {
-      setActiveFile(initialArticleId);
-      setSidebarOpen(false);
+    if (!initialArticleId) return;
+    if (isPdfPath(initialArticleId)) {
+      navigate("pdfs", { article: initialArticleId });
+      return;
     }
-  }, [initialArticleId]);
+    setActiveFile(initialArticleId);
+    setSidebarOpen(false);
+  }, [initialArticleId, navigate]);
 
   // Open a library PACK (`?uid=`) — the id the content tree, the tracker and
   // the curriculum attach. A pack leaf holds one article file; open it.
   React.useEffect(() => {
     if (!initialPackUid || tree.length === 0) return;
     const node = findNodeByUid(tree, initialPackUid);
-    const file = node?.files?.find((f) => /\.(md|html|pdf|epub)$/i.test(f));
-    if (!node || !file) return;
+    const files = node?.files ?? [];
+    const file = files.find((f) => /\.(md|html|epub)$/i.test(f));
+    const pdf = files.find((f) => isPdfPath(f));
+    if (!node) return;
+    if (!file && pdf) {
+      navigate("pdfs", { article: `${node.path}${pdf}` });
+      return;
+    }
+    if (!file) return;
     setActiveFile(`${node.path}${file}`);
     setSidebarOpen(false);
-  }, [initialPackUid, tree]);
+  }, [initialPackUid, tree, navigate]);
 
   const openArticleByFile = React.useCallback((filePath: string) => {
     setActiveFile(filePath);
@@ -604,8 +621,8 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
   }, [hlCtrl.onRemove, hlCtrl.highlights, hlCtrl.highlightMode, hlCtrl.tool, openLightbox]);
 
   const bookmarkedArticles = React.useMemo(
-    () => allArticles.filter((a) => bookmarks.has(a.file)),
-    [bookmarks, allArticles]
+    () => visibleArticles.filter((a) => bookmarks.has(a.file)),
+    [bookmarks, visibleArticles]
   );
 
   const notesPanel = (
@@ -627,7 +644,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
       home={
         <MobileHub
           tree={displayTree}
-          allArticles={allArticles}
+          allArticles={visibleArticles}
           bookmarks={bookmarks}
           bookmarkedArticles={bookmarkedArticles}
           activeFile={activeFile}
@@ -753,8 +770,8 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
             >
               <SidebarContent
                 tree={displayTree}
-                articleCount={allArticles.length}
-                allArticles={allArticles}
+                articleCount={visibleArticles.length}
+                allArticles={visibleArticles}
                 activeFile={activeFile}
                 onOpenArticle={openArticleByFile}
                 bookmarks={bookmarks}
@@ -775,8 +792,8 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
       <aside className="hidden md:flex flex-col w-72 shrink-0 border-e border-border bg-sidebar">
         <SidebarContent
           tree={displayTree}
-          articleCount={allArticles.length}
-          allArticles={allArticles}
+          articleCount={visibleArticles.length}
+          allArticles={visibleArticles}
           activeFile={activeFile}
           onOpenArticle={openArticleByFile}
           bookmarks={bookmarks}
@@ -910,7 +927,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
         ) : (
           <EmptyState
             onOpen={openArticleByFile}
-            allArticles={allArticles}
+            allArticles={visibleArticles}
           />
         )}
       </main>

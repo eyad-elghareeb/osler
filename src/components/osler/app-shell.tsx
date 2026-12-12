@@ -77,6 +77,7 @@ export type OslerView =
   | "dashboard"
   | "learn"
   | "library"
+  | "pdfs"
   | "qbank"
   | "flashcards"
   | "osce"
@@ -94,6 +95,7 @@ export type OslerView =
 export const LEARN_SUBVIEWS: ReadonlySet<OslerView> = new Set([
   "learn",
   "library",
+  "pdfs",
   "flashcards",
   "osce",
   "videos",
@@ -112,6 +114,7 @@ const VIEW_ORDER: OslerView[] = [
   "qbank",
   "learn",
   "library",
+  "pdfs",
   "flashcards",
   "osce",
   "videos",
@@ -427,6 +430,7 @@ export function AppShell({ children }: AppShellProps) {
         break;
       case "global.dashboard": navigate("dashboard"); break;
       case "global.library": navigate("library"); break;
+      case "global.pdfs": navigate("pdfs"); break;
       case "global.qbank": navigate("qbank"); break;
       case "global.flashcards": navigate("flashcards"); break;
       case "global.tracker": navigate("study-tracker"); break;

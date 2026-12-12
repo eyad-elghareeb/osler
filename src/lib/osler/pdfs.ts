@@ -1,0 +1,95 @@
+/**
+ * The PDF shelf — which files belong to the PDFs section and which stay in the
+ * Library.
+ *
+ * PDFs used to be listed inside the Library hub next to the text articles, so
+ * a folder tree full of notes and books read as one undifferentiated pile. The
+ * PDFs section is a VIEW split, not a content move: the files still live under
+ * `public/osler-content/library/`, so the manifests, the admin Content Studio,
+ * every existing `?article=` deep link and the service-worker cache keep
+ * working untouched.
+ *
+ * Everything that decides "is this a PDF, and where does it go" lives here, so
+ * the Library and the PDFs hub can never disagree about which side a file is
+ * on.
+ */
+
+import { buildArticleDisplayTree, type ArticleMeta } from "./articles";
+import { isPdfPath } from "./pdf-file";
+import type { ContentTreeNode } from "./types";
+
+export { isPdfPath };
+
+/** The PDF entries of an article list. */
+export function pdfArticles(articles: ArticleMeta[]): ArticleMeta[] {
+  return articles.filter((article) => article.contentType === "pdf");
+}
+
+/** The text entries of an article list — everything the Library still shows. */
+export function textArticles(articles: ArticleMeta[]): ArticleMeta[] {
+  return articles.filter((article) => article.contentType !== "pdf");
+}
+
+/**
+ * A copy of the tree holding only the files `keep` accepts.
+ *
+ * A leaf that loses all its files is dropped, and so is a folder that ends up
+ * with neither files nor children — an empty folder row is noise, and a leaf
+ * with no files renders as a blank card.
+ */
+function pruneTree(
+  tree: ContentTreeNode[],
+  keep: (file: string) => boolean,
+): ContentTreeNode[] {
+  const out: ContentTreeNode[] = [];
+  for (const node of tree) {
+    const files = (node.files ?? []).filter(keep);
+    if (node.items.length === 0) {
+      if (files.length > 0) out.push({ ...node, files });
+      continue;
+    }
+    const items = pruneTree(node.items, keep);
+    if (items.length === 0 && files.length === 0) continue;
+    out.push({ ...node, files, items });
+  }
+  return out;
+}
+
+/** The library tree with only its PDF files — the PDFs section's tree. */
+export function pdfOnlyTree(tree: ContentTreeNode[]): ContentTreeNode[] {
+  return pruneTree(tree, isPdfPath);
+}
+
+/** The library tree with its PDF files removed — what the Library browses. */
+export function withoutPdfFiles(tree: ContentTreeNode[]): ContentTreeNode[] {
+  return pruneTree(tree, (file) => !isPdfPath(file));
+}
+
+/**
+ * The display tree for the PDFs hub: folders preserved, one leaf per PDF file.
+ *
+ * Same shape the Library hub uses (`buildArticleDisplayTree`), so a PDF opens
+ * from the folder it was filed in and a folder that holds a single PDF reads
+ * as that PDF rather than as a one-item folder.
+ */
+export function buildPdfTree(
+  tree: ContentTreeNode[],
+  articles: ArticleMeta[],
+): ContentTreeNode[] {
+  return buildArticleDisplayTree(pdfOnlyTree(tree), pdfArticles(articles));
+}
+
+/** How many PDFs a display node holds (a leaf is one file). */
+export function countPdfs(node: ContentTreeNode): number {
+  return node.items.length === 0
+    ? 1
+    : node.items.reduce((total, child) => total + countPdfs(child), 0);
+}
+
+/** How many folders a display tree holds. */
+export function countPdfFolders(tree: ContentTreeNode[]): number {
+  return tree.reduce(
+    (total, node) => total + (node.items.length > 0 ? 1 + countPdfFolders(node.items) : 0),
+    0,
+  );
+}

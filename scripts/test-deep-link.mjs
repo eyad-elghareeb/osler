@@ -62,6 +62,11 @@ eq(linkToRoute({ kind: "video", uid: "video-a" }), { view: "videos", params: { u
 eq(linkToRoute({ kind: "video", uid: "video-a::raw-1" }), { view: "videos", params: { video: "video-a::raw-1" } }, "video item opens the item");
 eq(linkToRoute({ kind: "library", uid: "library-a" }), { view: "library", params: { uid: "library-a" } }, "library pack opens the pack");
 eq(linkToRoute({ kind: "library", uid: "library-a/notes.md" }), { view: "library", params: { article: "library-a/notes.md" } }, "article opens the article");
+eq(
+  linkToRoute({ kind: "library", uid: "library-a/ENT book.pdf" }),
+  { view: "pdfs", params: { article: "library-a/ENT book.pdf" } },
+  "a PDF link opens the PDFs section, not the Library",
+);
 eq(linkToRoute({ kind: "external", url: "https://example.test" }), null, "external has no app route");
 eq(linkToRoute({ kind: "nonsense", uid: "x" }), null, "unknown kind has no route");
 eq(linkToRoute({ kind: "video" }), { view: "videos", params: { video: "" } }, "missing uid does not throw");
@@ -81,8 +86,13 @@ eq(
 );
 eq(
   routeForContentNode({ type: "library", uid: "library-a", path: "library-a/", files: ["cover.png", "guide.pdf", "notes.md"] }),
-  "/library/?article=library-a%2Fguide.pdf",
-  "library leaf skips non-article files",
+  "/library/?article=library-a%2Fnotes.md",
+  "a leaf holding both opens its text article, and still skips images",
+);
+eq(
+  routeForContentNode({ type: "library", uid: "library-a", path: "library-a/", files: ["guide.pdf"] }),
+  "/pdfs/?article=library-a%2Fguide.pdf",
+  "a PDF leaf links into the PDFs section",
 );
 eq(
   routeForContentNode({ type: "library", uid: "library-a", files: ["cover.png"] }),
