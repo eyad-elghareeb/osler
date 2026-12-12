@@ -39,6 +39,7 @@ import {
   type ToolSettings,
 } from "@/lib/osler/annotation-tools";
 import { notes as notesStore, settings } from "@/lib/osler/storage";
+import { toolDrawsInk } from "@/lib/osler/ink-input";
 
 import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
@@ -106,9 +107,12 @@ export interface PdfReaderProps {
    *  student sees instead; the reader's own error is the last resort for a
    *  caller that offers nothing. */
   onFailed?: () => void;
+  /** Told when a tool that puts ink on the page is in the hand, so the host
+   *  can hold its own horizontal gestures off while the pencil works. */
+  onDrawingChange?: (drawing: boolean) => void;
 }
 
-export function PdfReader({ url, title, startPage, sourcePath, onFailed }: PdfReaderProps) {
+export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawingChange }: PdfReaderProps) {
   // What marks are filed under. Falls back to the URL for a caller that has no
   // path, which the store then canonicalises.
   const source = React.useMemo(() => canonicalSourcePath(sourcePath ?? url) || url, [sourcePath, url]);
@@ -123,6 +127,13 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed }: PdfRe
   const onFailedRef = React.useRef(onFailed);
   onFailedRef.current = onFailed;
   const [tool, setTool] = React.useState<BarTool>("none");
+  // A tool that puts ink on the page holds the page's own horizontal gestures
+  // off while it is in the hand: a pencil stroke must never be read as a swipe
+  // back. The host owns that gesture, so it is told rather than guessed.
+  const drawingTool = toolDrawsInk(tool);
+  React.useEffect(() => {
+    onDrawingChange?.(drawingTool);
+  }, [drawingTool, onDrawingChange]);
   // Each pen keeps its own size, colour, opacity and switches. The bar shows
   // the armed pen's set; with no pen in hand it shows the last one used, so
   // the colour dots never go blank between strokes.
