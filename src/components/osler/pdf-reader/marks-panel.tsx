@@ -63,7 +63,7 @@ export function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, lab
   };
 
   return (
-    <div className="pointer-events-none absolute inset-y-3 right-3 z-20 flex flex-col items-end gap-2">
+    <div className="pointer-events-none absolute inset-y-3 end-3 z-20 flex flex-col items-end gap-2">
       <button
         type="button"
         onClick={onToggle}
@@ -110,7 +110,7 @@ export function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, lab
                       type="button"
                       onClick={() => onJump(row.page)}
                       title={labels.go}
-                      className="block w-full text-left"
+                      className="block w-full text-start"
                     >
                       <span className="block text-[11px] tabular-nums text-white/50">
                         {labels.page.replace("{page}", String(row.page))}
@@ -150,7 +150,7 @@ export function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, lab
                       <button
                         type="button"
                         onClick={() => startNote(row)}
-                        className="mt-0.5 block w-full truncate text-left text-[11px] italic text-white/60"
+                        className="mt-0.5 block w-full truncate text-start text-[11px] italic text-white/60"
                       >
                         {row.note}
                       </button>

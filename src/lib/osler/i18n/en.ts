@@ -1088,6 +1088,8 @@ export const en = {
     "annotations.backup.restored": "Restored {count} marks.",
     "annotations.backup.failed": "That file is not a marks backup.",
     "annotations.localOnly": "Stored on this device only, until annotation sync ships.",
+    "annotations.stale": "{count} marks could not be found in this version of the article. They are kept.",
+    "annotations.staleTag": "Not in this version",
     "notes.page.section.folders": "Folders",
     "notes.page.subfolders": "Subfolders",
     "notes.page.section.notes": "Notes",

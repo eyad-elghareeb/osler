@@ -1088,6 +1088,8 @@ export const ar = {
     "annotations.backup.restored": "تم رجوع {count} علامة.",
     "annotations.backup.failed": "الملف ده مش نسخة احتياطية للعلامات.",
     "annotations.localOnly": "متخزنة على الجهاز ده بس لحد ما مزامنة الملاحظات تخلص.",
+    "annotations.stale": "{count} علامات لم يتم العثور عليها في هذه النسخة من المقال. محفوظة كما هي.",
+    "annotations.staleTag": "غير موجودة في هذه النسخة",
     "notes.page.section.folders": "المجلدات",
     "notes.page.subfolders": "المجلدات الفرعية",
     "notes.page.section.notes": "الملاحظات",

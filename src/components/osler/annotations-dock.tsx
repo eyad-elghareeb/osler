@@ -33,6 +33,7 @@ import {
   noteDraftFrom,
   noteIdFor,
   parseBackup,
+  reanchorAll,
   sourceHref,
   type Annotation,
   type AnnotationSource,
@@ -68,12 +69,17 @@ function AnnotationCard({
   onDelete,
   onToNote,
   toNoteLabel,
+  stale = false,
+  staleLabel,
 }: {
   item: Annotation;
   onSaveNote: (id: string, note: string) => void;
   onDelete: (id: string) => void;
   onToNote: (item: Annotation) => void;
   toNoteLabel: string;
+  /** The passage this mark was made on is no longer in the article. */
+  stale?: boolean;
+  staleLabel?: string;
 }) {
   const { t } = useI18n();
   const [editing, setEditing] = React.useState(false);
@@ -86,6 +92,9 @@ function AnnotationCard({
 
   return (
     <div className="rounded-xl border border-border bg-card p-3 flex flex-col gap-2">
+      {stale && staleLabel ? (
+        <p className="text-[10px] font-medium uppercase tracking-wide text-warning">{staleLabel}</p>
+      ) : null}
       {quote ? (
         <p className="text-xs text-muted-foreground border-s-2 border-primary/40 ps-2 line-clamp-3">
           {quote}
@@ -246,6 +255,13 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
 
   if (!enabled || !articlePath) return null;
 
+  // A mark whose passage is no longer in the text is kept and said out loud:
+  // content gets re-published, a sentence gets reworded, and a student's note
+  // must never disappear because of it. The list shows the mark as not found
+  // rather than dropping it, and says how many are in that state.
+  const bodyText = readArticleText();
+  const stale = new Set(bodyText ? reanchorAll(items, bodyText).stale : []);
+
   const saveNote = (id: string, note: string) => {
     void annotationsStore.updateNote(id, note).then(reload);
   };
@@ -311,9 +327,14 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
                     onDelete={remove}
                     onToNote={toNote}
                     toNoteLabel={t("annotations.toNote")}
+                    stale={stale.has(item.id)}
+                    staleLabel={t("annotations.staleTag")}
                   />
                 ))}
               </div>
+            )}
+            {stale.size > 0 && (
+              <p className="text-[11px] text-warning">{t("annotations.stale", { count: stale.size })}</p>
             )}
             <p className="text-[11px] text-muted-foreground">{t("annotations.localOnly")}</p>
           </div>
