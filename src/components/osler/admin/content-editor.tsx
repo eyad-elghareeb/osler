@@ -1226,7 +1226,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       .replace(/^content\//, "")
       .replace(/^\/+/, "");
     const cat = clean.split("/")[0];
-    if (cat && ["library", "qbank", "flashcard", "osce", "videos"].includes(cat)) {
+    if (cat && ["library", "pdf", "qbank", "flashcard", "osce", "videos"].includes(cat)) {
       adminApi.regenerateManifest(cat).then(() => {
         clearContentCache();
         invalidateContentVersion();

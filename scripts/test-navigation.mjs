@@ -49,6 +49,7 @@ const eq = (actual, expected, label) => {
 eq(routeFor("dashboard"), "/", "the dashboard is the site root");
 eq(routeFor("learn"), "/learn/", "learn keeps its trailing slash");
 eq(routeFor("library"), "/library/", "library with no params has no query string");
+eq(routeFor("pdfs"), "/pdfs/", "pdfs with no params has no query string");
 eq(routeFor("qbank"), "/qbank/", "qbank with no params has no query string");
 eq(routeFor("flashcards"), "/flashcards/", "flashcards with no params");
 eq(routeFor("osce"), "/osce/", "osce with no params");
@@ -72,6 +73,10 @@ eq(
   "the article path is encoded and follows the uid",
 );
 eq(routeFor("library", { article: "stemi.md" }), "/library/?article=stemi.md", "an article with no pack still opens");
+
+// --- pdfs ------------------------------------------------------------------
+eq(routeFor("pdfs", { article: "ent/ENT E-book.pdf" }), "/pdfs/?article=ent%2FENT+E-book.pdf", "a PDF path is encoded");
+eq(routeFor("pdfs", { uid: "library-a" }), "/pdfs/?uid=library-a", "a PDF pack uid is carried in the query");
 
 // --- qbank -----------------------------------------------------------------
 eq(routeFor("qbank", { uid: "pack-1" }), "/qbank/?uid=pack-1", "a qbank pack uid");
@@ -153,7 +158,7 @@ eq(directionFor("not-a-view", "settings"), "backward", "and left backward");
 // --- the order itself ------------------------------------------------------
 eq(VIEW_ORDER[0], "dashboard", "the dashboard leads the order");
 eq(new Set(VIEW_ORDER).size, VIEW_ORDER.length, "the order has no duplicates");
-eq(VIEW_ORDER.length, 11, "every top-level view is in the order (update this when a view is added)");
+eq(VIEW_ORDER.length, 12, "every top-level view is in the order (update this when a view is added)");
 
 if (failures.length) {
   console.error(`test:navigation - ${failures.length} failure(s)`);

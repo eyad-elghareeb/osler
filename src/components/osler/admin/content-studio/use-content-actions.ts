@@ -338,7 +338,7 @@ export function useContentActions({
       .replace(/^content\//, "")
       .replace(/^\/+/, "");
     const cat = clean.split("/")[0];
-    if (cat && ["library", "qbank", "flashcard", "osce", "videos"].includes(cat)) {
+    if (cat && ["library", "pdf", "qbank", "flashcard", "osce", "videos"].includes(cat)) {
       adminApi.regenerateManifest(cat).then(() => {
         invalidateLocalCaches();
       }).catch((err) => {
@@ -514,12 +514,12 @@ export function useContentActions({
   }
 
   // ── Path validation ───────────────────────────────────────────────────
-  /** The five R2 keyspaces that own a manifest. A path whose first segment is
+  /** The R2 keyspaces that own a manifest. A path whose first segment is
    *  not one of these belongs to no category, so no manifest lists it and the
    *  explorer never renders it - an invisible orphan. Checking only for a "/"
    *  let "foo/bar.json" through, which is the same failure one segment
    *  deeper. */
-  const CONTENT_CATEGORIES = ["library", "qbank", "flashcard", "osce", "videos"] as const;
+  const CONTENT_CATEGORIES = ["library", "pdf", "qbank", "flashcard", "osce", "videos"] as const;
 
   /** The category a new/renamed path lands in, or null if it lands nowhere. */
   function categoryOfPath(raw: string): string | null {

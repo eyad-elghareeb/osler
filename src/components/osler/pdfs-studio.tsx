@@ -1,0 +1,518 @@
+"use client";
+
+/**
+ * PdfsStudio — the PDFs section.
+ *
+ * PDFs used to sit inside the Library hub mixed in with the text articles, so
+ * finding "the ENT book" meant scrolling a tree full of notes. They now have
+ * their own shelf: the `pdf` storage category, browsed with the flashcard hub's
+ * drill-down navigation (one NavigationStack layer per folder, swipe-back pops
+ * one level, a PDF opens as its own layer on top). The Library keeps the text
+ * articles — see `@/lib/osler/pdfs` for the split.
+ *
+ * The shelf also reads any PDFs still filed under `library/`, so an instance
+ * where the one-time move has not run shows its documents instead of an empty
+ * shelf. See `pdfShelfTree`.
+ */
+
+import * as React from "react";
+import { m as Motion } from "framer-motion";
+import { ArrowLeft, ChevronRight, Download, ExternalLink, FileText, Folder, Loader2 } from "lucide-react";
+import {
+  articlesFromManifestTree,
+  loadPdfContent,
+  type Article,
+  type ArticleMeta,
+} from "@/lib/osler/articles";
+import { loadCategoryTreeByFolder } from "@/lib/osler/content";
+import { buildPdfTree, countPdfFolders, countPdfs, isPdfPath, pdfShelfTree } from "@/lib/osler/pdfs";
+import type { ContentTreeNode } from "@/lib/osler/types";
+import { findNodeByUid } from "@/lib/osler/content";
+import { cn } from "@/lib/utils";
+import { haptic } from "@/lib/osler/native";
+import { useI18n } from "./i18n-provider";
+import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
+import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
+import { NavigationStack } from "./navigation-stack";
+import { PdfViewer } from "./pdf-viewer";
+import { ContentCacheButton } from "./content-cache-button";
+import { contentFileUrl } from "@/lib/osler/content-url";
+import { ContentUnavailableState, EmptyState, HubSkeleton, PageHeader } from "./ui-primitives";
+
+interface PdfsStudioProps {
+  /** A PDF's file path from `?article=` (relative to the pdf category root). */
+  initialArticle?: string;
+  /** A library PACK uid from `?uid=` — opens that pack's PDF. */
+  initialPackUid?: string;
+}
+
+/** Every PDF URL under a display node — the offline cache's unit. */
+function pdfUrlsUnder(node: ContentTreeNode): string[] {
+  return node.items.length === 0
+    ? [contentFileUrl("pdf", node.uid)]
+    : node.items.flatMap(pdfUrlsUnder);
+}
+
+export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps = {}) {
+  const { rtl, t, lang } = useI18n();
+  const { navigate } = useOslerRouter();
+
+  const [tree, setTree] = React.useState<ContentTreeNode[]>([]);
+  const [articles, setArticles] = React.useState<ArticleMeta[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState(false);
+
+  // The open folders, outermost first — one NavigationStack layer each.
+  const [folderPath, setFolderPath] = React.useState<string[]>([]);
+  const [activeFile, setActiveFile] = React.useState<string | null>(null);
+  const [activeArticle, setActiveArticle] = React.useState<Article | null>(null);
+  const [articleError, setArticleError] = React.useState(false);
+  const [articleAttempt, setArticleAttempt] = React.useState(0);
+
+  // Paint from the manifest first (titles + folders, no body fetches), then
+  // let the full article walk replace it with real metadata. Same order as the
+  // Library hub, so the two sections load at the same speed.
+  //
+  // Two manifests, not one: the shelf is the `pdf` category UNION whatever PDFs
+  // are still filed under `library/`. An instance where the move has not run
+  // would otherwise open an empty shelf and look like the documents were lost.
+  // The library manifest is memoised by the content layer, so an instance that
+  // has already migrated pays nothing for the second read.
+  const load = React.useCallback(() => {
+    setLoadError(false);
+    const settle = (folder: string) =>
+      loadCategoryTreeByFolder(folder)
+        .then((next) => ({ tree: next, error: null as unknown }))
+        .catch((error: unknown) => ({ tree: [] as ContentTreeNode[], error }));
+
+    Promise.all([settle("pdf"), settle("library")]).then(([pdfSide, librarySide]) => {
+      const next = pdfShelfTree(pdfSide.tree, librarySide.tree);
+      setTree(next);
+      setArticles(articlesFromManifestTree(next));
+      setLoading(false);
+      // An instance that has never had a PDF has no pdf manifest yet. That is an
+      // empty shelf, not a broken one, so a missing manifest is never an error.
+      // Only both halves failing for a reason other than "not there" is a shelf
+      // that cannot be read at all.
+      const broken = (side: { error: unknown }) =>
+        !!side.error && !String(side.error instanceof Error ? side.error.message : side.error).includes("404");
+      setLoadError(broken(pdfSide) && broken(librarySide));
+    });
+  }, []);
+
+  React.useEffect(() => {
+    load();
+    const handler = () => load();
+    window.addEventListener("osler-content-invalidated", handler);
+    return () => window.removeEventListener("osler-content-invalidated", handler);
+  }, [load]);
+
+  // The UI language also decides the display order: Arabic names first in the
+  // Arabic UI, and each name sorted by its own alphabet either way.
+  const shelf = React.useMemo(() => buildPdfTree(tree, articles, lang), [tree, articles, lang]);
+
+  /** Root → node chain for a uid, used to land a deep link inside its folder. */
+  const chainFor = React.useCallback(
+    (uid: string): ContentTreeNode[] => {
+      const walk = (nodes: ContentTreeNode[], trail: ContentTreeNode[]): ContentTreeNode[] | null => {
+        for (const node of nodes) {
+          if (node.uid === uid) return [...trail, node];
+          if (node.items.length === 0) continue;
+          const found = walk(node.items, [...trail, node]);
+          if (found) return found;
+        }
+        return null;
+      };
+      return walk(shelf, []) ?? [];
+    },
+    [shelf],
+  );
+
+  const openFile = React.useCallback(
+    (file: string) => {
+      haptic("light");
+      const chain = chainFor(file);
+      // Land the reader on top of the folder the PDF was filed in, so going
+      // back returns to that folder instead of the root shelf.
+      if (chain.length > 1) setFolderPath(chain.slice(0, -1).map((node) => node.uid));
+      setActiveFile(file);
+      // The address bar is the share target — a reload reopens the same PDF.
+      syncUrlParam("article", file);
+    },
+    [chainFor],
+  );
+
+  const closeFile = React.useCallback(() => {
+    haptic("selection");
+    setActiveFile(null);
+    setActiveArticle(null);
+    syncUrlParam("article", null);
+  }, []);
+
+  React.useEffect(() => {
+    if (!activeFile) {
+      setActiveArticle(null);
+      setArticleError(false);
+      return;
+    }
+    let cancelled = false;
+    setArticleError(false);
+    loadPdfContent(activeFile)
+      .then((article) => {
+        if (cancelled) return;
+        setActiveArticle(article);
+        if (!article) setArticleError(true);
+      })
+      .catch(() => {
+        if (!cancelled) setArticleError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeFile, articleAttempt]);
+
+  // A link to a text article belongs in the Library — send it there rather
+  // than opening a PDF shelf that cannot show it.
+  React.useEffect(() => {
+    if (initialArticle && !isPdfPath(initialArticle)) {
+      navigate("library", { article: initialArticle });
+    }
+  }, [initialArticle, navigate]);
+
+  // `?article=` opens that PDF (and the folder that holds it).
+  React.useEffect(() => {
+    if (!initialArticle || !isPdfPath(initialArticle) || activeFile) return;
+    setActiveFile(initialArticle);
+    const chain = chainFor(initialArticle);
+    if (chain.length > 1) setFolderPath(chain.slice(0, -1).map((node) => node.uid));
+  }, [initialArticle, activeFile, chainFor]);
+
+  // `?uid=` is a library PACK — open the PDF filed in it.
+  React.useEffect(() => {
+    if (!initialPackUid || activeFile || tree.length === 0) return;
+    const node = findNodeByUid(tree, initialPackUid);
+    const file = node?.files?.find((name) => isPdfPath(name));
+    if (node && file) openFile(`${node.path}${file}`);
+  }, [initialPackUid, activeFile, tree, openFile]);
+
+  // Folders re-resolve against the latest tree so an admin publish can never
+  // leave the stack pointing at a folder that no longer exists.
+  const pathNodes = React.useMemo(
+    () =>
+      folderPath
+        .map((uid) => findNodeByUid(shelf, uid))
+        .filter((node): node is ContentTreeNode => node !== null),
+    [folderPath, shelf],
+  );
+
+  React.useEffect(() => {
+    if (pathNodes.length !== folderPath.length) {
+      setFolderPath(pathNodes.map((node) => node.uid));
+    }
+  }, [pathNodes, folderPath.length]);
+
+  const pushFolder = React.useCallback((node: ContentTreeNode) => {
+    haptic("selection");
+    setFolderPath((path) => (path[path.length - 1] === node.uid ? path : [...path, node.uid]));
+  }, []);
+
+  const popFolder = React.useCallback((depth?: number) => {
+    haptic("selection");
+    setFolderPath((path) => path.slice(0, depth ?? -1));
+  }, []);
+
+  // One layer pops per back gesture: the reader first, then the folder.
+  const popOne = React.useCallback(() => {
+    if (activeFile) {
+      closeFile();
+      return;
+    }
+    popFolder();
+  }, [activeFile, closeFile, popFolder]);
+
+  // Escape closes the open PDF — the same "leave the reader" key the article
+  // reader binds, so the two readers behave alike.
+  React.useEffect(() => {
+    if (!activeFile) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeFile();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activeFile, closeFile]);
+
+  const totalPdfs = React.useMemo(
+    () => shelf.reduce((total, node) => total + countPdfs(node), 0),
+    [shelf],
+  );
+  const totalFolders = React.useMemo(() => countPdfFolders(shelf), [shelf]);
+
+  const renderCard = (node: ContentTreeNode) => {
+    const isFolder = node.items.length > 0;
+    const folderName = node.path
+      ? node.path.split("/").filter(Boolean).pop()?.replace(/-/g, " ") ?? ""
+      : t("pdfs.rootFolder");
+    return (
+      <ShelfCard
+        key={node.uid}
+        title={node.title}
+        isFolder={isFolder}
+        meta={
+          isFolder
+            ? t("pdfs.count.pdfs", { n: countPdfs(node) })
+            : folderName
+        }
+        onOpen={() => (isFolder ? pushFolder(node) : openFile(node.uid))}
+        link={isFolder ? null : routeFor("pdfs", { article: node.uid })}
+      />
+    );
+  };
+
+  const renderShelf = () => {
+    if (loading && shelf.length === 0) {
+      return <HubSkeleton statCount={2} cardCount={6} />;
+    }
+    if (loadError && shelf.length === 0) {
+      return (
+        <div className="osler-page">
+          <div className="osler-page__inner">
+            <ContentUnavailableState onRetry={load} />
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="osler-page">
+        <div className="osler-page__inner">
+          <PageHeader
+            eyebrow={t("pdfs.eyebrow")}
+            eyebrowIcon={FileText}
+            title={t("pdfs.title")}
+            subtitle={t("pdfs.subtitle")}
+          />
+          {shelf.length === 0 ? (
+            <EmptyState
+              icon={FileText}
+              title={t("pdfs.empty.title")}
+              description={t("pdfs.empty.body")}
+            />
+          ) : (
+            <>
+              <p className="mb-4 text-2xs font-medium uppercase tracking-wider text-muted-foreground tabular-nums">
+                {t("pdfs.summary", { files: totalPdfs, folders: totalFolders })}
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                {shelf.map(renderCard)}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderFolder = (folder: ContentTreeNode, depth: number) => {
+    const backLabel =
+      depth > 0 ? pathNodes[depth - 1]?.title ?? t("pdfs.back") : t("pdfs.back");
+    return (
+      <div key={folder.uid} className="osler-page">
+        <div className="osler-page__inner">
+          <button
+            onClick={() => popFolder(depth)}
+            className="mb-3 flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <ArrowLeft className="size-3.5 rtl-flip-x" />
+            {backLabel}
+          </button>
+          <PageHeader
+            eyebrow={t("pdfs.eyebrow")}
+            eyebrowIcon={FileText}
+            title={<bdi>{folder.title}</bdi>}
+            subtitle={t("pdfs.count.pdfs", { n: countPdfs(folder) })}
+            actions={
+              <ContentCacheButton packId={folder.uid} urls={pdfUrlsUnder(folder)} />
+            }
+          />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+            {folder.items.map(renderCard)}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const readerLayer = !activeFile ? null : articleError ? (
+    <div key="pdf-unavailable" className="osler-page">
+      <div className="osler-page__inner">
+        <ContentUnavailableState onRetry={() => setArticleAttempt((n) => n + 1)} />
+      </div>
+    </div>
+  ) : activeArticle?.fileUrl ? (
+    <PdfReaderLayer
+      key="pdf-reader"
+      title={activeArticle.title}
+      filePath={activeFile}
+      url={activeArticle.fileUrl}
+      onBack={closeFile}
+    />
+  ) : (
+    <div key="pdf-loading" className="grid h-full place-items-center bg-background">
+      <Loader2 className="size-6 animate-spin text-muted-foreground" aria-hidden />
+    </div>
+  );
+
+  return (
+    // WEBKIT-FLEX-HEIGHT FIX: flex sizing down to the stack, not `h-full`.
+    <Motion.div className="flex min-h-0 w-full flex-1 flex-col">
+      <NavigationStack
+        className="flex-1 min-h-0"
+        homeClassName=""
+        subpageClassName=""
+        rtl={rtl}
+        home={renderShelf()}
+        subpage={[
+          ...pathNodes.map((folder, depth) => renderFolder(folder, depth)),
+          readerLayer,
+        ]}
+        onBack={popOne}
+      />
+    </Motion.div>
+  );
+}
+
+/**
+ * One shelf row: a folder you drill into, or a PDF you open.
+ *
+ * The two must be unmistakable at a glance, because they do different things:
+ * a folder goes one level deeper, a PDF opens the reader. So the folder keeps
+ * a square chip and a chevron, and the PDF gets a page-shaped chip with a
+ * dog-ear and a plain "Open" verb instead of a chevron. A chevron on a PDF
+ * promised another level and then opened a document.
+ */
+function ShelfCard({
+  title,
+  isFolder,
+  meta,
+  onOpen,
+  link,
+}: {
+  title: string;
+  isFolder: boolean;
+  meta: string;
+  onOpen: () => void;
+  /** Canonical deep link, so the context menu can copy/share this PDF. */
+  link: string | null;
+}) {
+  const { t } = useI18n();
+  return (
+    <Motion.button
+      type="button"
+      onClick={onOpen}
+      whileHover={{ y: -2 }}
+      whileTap={{ scale: 0.995 }}
+      aria-label={isFolder ? title : `${title}, ${t("pdfs.open")}`}
+      {...ctxLinkAttrs(link, title)}
+      className="osler-fade-in group flex items-center gap-3 rounded-xl border border-border bg-card p-4 text-start transition-colors hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {isFolder ? (
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary">
+          <Folder className="size-5" />
+        </span>
+      ) : (
+        /* A page, not a square: taller than wide, with the corner folded. */
+        <span className="relative flex h-11 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[5px] border border-warning/30 bg-warning-soft text-warning">
+          <span
+            aria-hidden
+            className="absolute end-0 top-0 size-2.5 bg-background"
+            style={{ clipPath: "polygon(0 0, 100% 100%, 0 100%)" }}
+          />
+          <FileText className="size-4" />
+        </span>
+      )}
+      {/* Content, not UI copy: a folder or file name the admin typed. `<bdi>`
+          is what the rest of the app uses for that (notes, tickets, question
+          stems): it isolates the name's own direction so an Arabic name or a
+          mixed one ("ECG القلب") reads in the order it was written, while the
+          card's alignment and the count under it stay with the page. Putting
+          `dir` on the block instead flipped the count to "PDFs 2". */}
+      <span className="min-w-0 flex-1">
+        <span className="line-clamp-2 text-sm font-semibold leading-snug" title={title}>
+          <bdi>{title}</bdi>
+        </span>
+        <span className="mt-0.5 block truncate text-2xs text-muted-foreground">{meta}</span>
+      </span>
+      {isFolder ? (
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-muted-foreground rtl-flip-x" />
+      ) : (
+        <span className="shrink-0 text-2xs font-semibold uppercase tracking-wider text-primary-bright">
+          {t("pdfs.open")}
+        </span>
+      )}
+    </Motion.button>
+  );
+}
+
+/** The open PDF: a back bar that names the document, then the reader itself. */
+function PdfReaderLayer({
+  title,
+  filePath,
+  url,
+  onBack,
+}: {
+  title: string;
+  filePath: string;
+  url: string;
+  onBack: () => void;
+}) {
+  const { t } = useI18n();
+  const folder = filePath.includes("/")
+    ? filePath.slice(0, filePath.lastIndexOf("/")).split("/").filter(Boolean).pop()
+    : "";
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 safe-pt">
+        <button
+          onClick={onBack}
+          aria-label={t("pdfs.reader.back")}
+          title={t("pdfs.reader.back")}
+          className="osler-icon-btn flex size-9 shrink-0 items-center justify-center"
+        >
+          <ArrowLeft className="size-4 rtl-flip-x" />
+        </button>
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate text-sm font-semibold" title={title}>
+            <bdi>{title}</bdi>
+          </h2>
+          {folder && (
+            <p className="truncate text-2xs text-muted-foreground">
+              <bdi>{folder.replace(/-/g, " ")}</bdi>
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <ContentCacheButton packId={filePath} urls={[url]} />
+          <a
+            href={url}
+            download
+            className="osler-icon-btn flex size-9 items-center justify-center"
+            title={t("library.pdfDownload")}
+            aria-label={t("library.pdfDownload")}
+          >
+            <Download className="size-4" />
+          </a>
+          <a
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            className="osler-icon-btn flex size-9 items-center justify-center"
+            title={t("library.pdfOpen")}
+            aria-label={t("library.pdfOpen")}
+          >
+            <ExternalLink className="size-4" />
+          </a>
+        </div>
+      </header>
+      <PdfViewer url={url} title={title} />
+    </div>
+  );
+}

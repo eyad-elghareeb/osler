@@ -20,6 +20,7 @@ const CATEGORY_TABLE = {
   flashcard: "flashcard",
   osce: "osce",
   library: "library",
+  pdf: "library",
   videos: "video",
 } as const;
 
@@ -44,6 +45,7 @@ export const CATEGORY_TO_DEFAULT_TYPE: Record<string, string | undefined> = {
   flashcard: "flashcard",
   osce: "osce",
   library: "library",
+  pdf: "library",
   videos: "video",
 };
 
