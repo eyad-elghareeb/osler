@@ -20,7 +20,12 @@ const MU61 = process.env.MU61_ROOT ?? "D:/Study/Projects/osler-mu61";
 const APPLY = process.argv.includes("--apply");
 
 /** Per-instance files that must never be overwritten by a mirror. */
-const INSTANCE_OWNED = ["package.json", "cloudflare/worker/wrangler.toml"];
+const INSTANCE_OWNED = ["package.json", "cloudflare/worker/wrangler.toml", ".github/workflows/ci.yml"];
+
+/** Upstream-only paths: an instance deliberately does not carry the desktop
+ *  admin app or its release, so a mirror must not put them back. Prefixes end
+ *  in "/" and match a directory. */
+const UPSTREAM_ONLY = ["tauri-admin/", ".github/workflows/release.yml"];
 
 const git = (repo, args) =>
   execFileSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: 1 << 28 });
@@ -50,6 +55,11 @@ for (const f of files) {
   if (INSTANCE_OWNED.includes(f)) {
     skipped.push(f);
     console.log(`  SKIP (instance-owned)  ${f}`);
+    continue;
+  }
+  if (UPSTREAM_ONLY.some((prefix) => f === prefix || f.startsWith(prefix))) {
+    skipped.push(f);
+    console.log(`  SKIP (upstream only)   ${f}`);
     continue;
   }
   const dest = join(MU61, f);

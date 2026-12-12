@@ -119,7 +119,6 @@ const SHARED = [
   "docs/rclone-direct-upload.md",
   "docs/plan-upload-manifest-conversion-chapters.md",
   "eslint.config.mjs",
-  "tauri-admin/scripts/check-i18n-parity.mjs",
   // Added after a real drift escaped: a NEW shared file that only one instance
   // has is invisible to a fixed list, and the instance missing it fails to
   // build. Listing it here makes the next omission a reported failure.
@@ -218,6 +217,22 @@ const SHARED = [
 const EXPECTED_DIFFERENT = {
   "package.json": "deploy:pages targets a different Pages project; the build chain differs",
   "cloudflare/worker/wrangler.toml": "real D1 ids, live bindings, per-instance origins and Turnstile",
+  ".github/workflows/ci.yml": "the admin-app job builds tauri-admin/, which an instance does not carry",
+};
+
+/**
+ * Files that exist upstream and deliberately do NOT exist in an instance.
+ *
+ * The desktop admin app is the tool that creates and deploys an instance, so
+ * its source belongs to the upstream tree only: an instance is the web app plus
+ * its deploy path. Deleting these is what the cut is; listing them is what makes
+ * the deletion the intended state rather than something a later mirror puts
+ * back. Asserted below in both directions, so the list cannot rot.
+ */
+const INSTANCE_ABSENT = {
+  "tauri-admin/tauri.conf.json": "the desktop admin app is not part of an instance",
+  "tauri-admin/scripts/check-i18n-parity.mjs": "the desktop admin app is not part of an instance",
+  ".github/workflows/release.yml": "the admin app's own release; upstream only",
 };
 
 /**
@@ -305,6 +320,22 @@ for (const [f, why] of Object.entries(DATA_ONLY_DIFFERENT)) {
     console.error(`\naudit:instance-parity — ${f} is registered as data-only but osler-mu61 has no override entry\n`);
     process.exit(1);
   }
+}
+
+// An instance must NOT carry the upstream-only files. If one reappears, a
+// mirror copied it back in and the cut has been undone without anyone saying so.
+const reappeared = Object.entries(INSTANCE_ABSENT).filter(([f]) => existsSync(join(MU61, f)));
+if (reappeared.length) {
+  console.error("\naudit:instance-parity — upstream-only files are back in the instance\n");
+  for (const [f, why] of reappeared) console.error(`  ${f}  — ${why}`);
+  process.exit(1);
+}
+for (const [f, why] of Object.entries(INSTANCE_ABSENT)) {
+  if (!existsSync(join(OSLER, f))) {
+    console.error(`\naudit:instance-parity — ${f} is listed as upstream-only but is missing upstream too`);
+    process.exit(1);
+  }
+  console.log(`  absent in instance   ${f}  — ${why}`);
 }
 
 if (absent.length) {
