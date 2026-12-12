@@ -98,3 +98,80 @@ export function boxRect(box: BoxAnchor, text: string) {
     height: boxHeight(text, box.width, box.size) / box.heightPt,
   };
 }
+
+/** A typed box as the record it is stored as, in the same shape the strokes and
+ *  the highlights use: one annotation per box, so a box can be moved, edited
+ *  and deleted on its own and two devices cannot overwrite each other's.
+ *
+ *  `id` is minted by the caller and carried in the record id, exactly as a
+ *  stroke's is, so the same box keeps the same name across a reload. */
+export function textAnnotation(input: {
+  source: { type: "pdf"; path: string; title?: string };
+  box: BoxAnchor;
+  text: string;
+  colour: string;
+  id: string;
+  now: number;
+}) {
+  const { source, box, text, colour, id, now } = input;
+  return {
+    id,
+    kind: "text" as const,
+    source,
+    anchor: {
+      kind: "textbox" as const,
+      page: box.page,
+      widthPt: box.widthPt,
+      heightPt: box.heightPt,
+      x: box.x,
+      y: box.y,
+      width: box.width,
+      size: box.size,
+      text,
+    },
+    color: colour,
+    createdAt: now,
+    updatedAt: now,
+    schema: 1,
+  };
+}
+
+/** A record read back into the box it draws, or null when the record is not a
+ *  typed box or has no geometry. An empty one is a box the student opened and
+ *  left; it is still returned, because the reader has to show it so it can be
+ *  typed into or thrown away. */
+export function readTextBox(item: {
+  kind?: string;
+  anchor?: unknown;
+  color?: string;
+}): { box: BoxAnchor; text: string; colour: string } | null {
+  const anchor = item?.anchor as Partial<{
+    kind: string; page: number; widthPt: number; heightPt: number;
+    x: number; y: number; width: number; size: number; text: string;
+  }> | null;
+  if (item?.kind !== "text" || !anchor || anchor.kind !== "textbox") return null;
+  if (
+    typeof anchor.page !== "number" ||
+    typeof anchor.widthPt !== "number" ||
+    typeof anchor.heightPt !== "number" ||
+    typeof anchor.x !== "number" ||
+    typeof anchor.y !== "number" ||
+    typeof anchor.width !== "number" ||
+    typeof anchor.size !== "number"
+  ) {
+    return null;
+  }
+  return {
+    box: {
+      page: anchor.page,
+      widthPt: anchor.widthPt,
+      heightPt: anchor.heightPt,
+      x: anchor.x,
+      y: anchor.y,
+      width: anchor.width,
+      size: anchor.size,
+    },
+    text: typeof anchor.text === "string" ? anchor.text : "",
+    colour: typeof item.color === "string" && item.color ? item.color : "#000000",
+  };
+}

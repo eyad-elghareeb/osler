@@ -84,6 +84,31 @@ ok(Math.abs(rect.left - box.x / 612) < 1e-9, "the drawn box is the anchor as a f
 ok(Math.abs(rect.top - box.y / 792) < 1e-9, "and the same for its height");
 ok(rect.width > 0 && rect.height > 0, "the drawn box has a size");
 
+
+// ── the record a box is stored as ──────────────────────────────────────────
+const record = T.textAnnotation({
+  source: { type: "pdf", path: "cardiology.pdf", title: "Cardiology" },
+  box,
+  text: "afterload first",
+  colour: "#2f6fed",
+  id: "tb-1",
+  now: 1000,
+});
+eq(record.kind, "text", "a typed box is its own kind of annotation");
+eq(record.anchor.kind, "textbox", "and carries a textbox anchor");
+eq(record.anchor.page, 0, "on its page");
+eq(record.anchor.text, "afterload first", "with its words in the record");
+eq([record.createdAt, record.updatedAt], [1000, 1000], "and one timestamp for both, until it is edited");
+const back = T.readTextBox(record);
+ok(back !== null, "a stored box reads back");
+eq(back.text, "afterload first", "with its words");
+eq(back.colour, "#2f6fed", "and its colour");
+eq(back.box.x, box.x, "and the corner it was placed at");
+eq(T.readTextBox({ kind: "ink", anchor: { kind: "ink" } }), null, "a stroke does not read back as a box");
+eq(T.readTextBox({ kind: "text", anchor: { kind: "textbox" } }), null, "a box with no geometry is refused rather than drawn at zero");
+const empty = T.readTextBox({ ...record, anchor: { ...record.anchor, text: "" } });
+ok(empty !== null && empty.text === "", "an empty box still reads back, so it can be typed into or thrown away");
+
 if (failures.length) {
   console.error(`test-text-box: ${failures.length} failure(s)`);
   for (const failure of failures) console.error(`  - ${failure}`);
