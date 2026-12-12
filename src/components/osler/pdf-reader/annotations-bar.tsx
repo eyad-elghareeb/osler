@@ -517,7 +517,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
               // offset and the panel lands at the bar's top edge and runs off
               // the bottom of the screen.
               style={{ bottom: "calc(100% + 8px)", left: "50%", transform: "translateX(-50%)" }}
-              className="pointer-events-auto absolute z-30 flex w-[212px] flex-col gap-2 rounded-2xl bg-[rgba(32,38,48,.97)] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,.5)]"
+              className="pointer-events-auto absolute z-30 flex w-[212px] flex-col gap-2 rounded-2xl bg-[#20262f] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,.5)]"
               role="group"
               aria-label={labels.more}
             >
@@ -566,7 +566,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                 bottom: `calc(100% + ${popoverAt.gap}px)`,
                 ...(popoverAt.left === null ? {} : { left: popoverAt.left, transform: "translateX(-50%)" }),
               }}
-              className="pointer-events-auto absolute z-30 flex w-[152px] flex-col gap-2 rounded-2xl bg-[rgba(32,38,48,.97)] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,.5)]">
+              className="pointer-events-auto absolute z-30 flex w-[152px] flex-col gap-2 rounded-2xl bg-[#20262f] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,.5)]">
                 {/* Only the rows this tool has. The panel is as tall as its own
                     controls, so a tool without a pressure row carries no band
                     where that row would have been. */}
