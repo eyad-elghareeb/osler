@@ -36,6 +36,7 @@ import {
   type VelocityState,
 } from "@/lib/osler/ink-geometry";
 import type { InkStroke } from "@/lib/osler/annotations";
+import { textInRects, type TextSpan } from "@/lib/osler/pdf-text-selection";
 
 export type InkToolName = "pen" | "chisel" | "mono" | "pencil" | "eraser" | "lasso" | "ruler";
 
@@ -142,6 +143,30 @@ function azimuthOf(event: PointerEvent): number {
     return Math.atan2(tilted.tiltY, tilted.tiltX);
   }
   return 0;
+}
+
+/** The page's text layer as boxes and words, normalised to the page's own box,
+ *  which is the space a highlight's rects are stored in. */
+function textSpansOf(box: PageBox): TextSpan[] {
+  const pageRect = box.element.getBoundingClientRect();
+  if (!pageRect.width || !pageRect.height) return [];
+  const spans: TextSpan[] = [];
+  for (const span of Array.from(box.element.querySelectorAll<HTMLElement>(".textLayer span"))) {
+    const text = span.textContent ?? "";
+    if (!text.trim()) continue;
+    const rect = span.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) continue;
+    spans.push({
+      box: {
+        x: (rect.left - pageRect.left) / pageRect.width,
+        y: (rect.top - pageRect.top) / pageRect.height,
+        w: rect.width / pageRect.width,
+        h: rect.height / pageRect.height,
+      },
+      text,
+    });
+  }
+  return spans;
 }
 
 /** Is the finger inside one of a highlight's boxes? */
@@ -514,13 +539,19 @@ export function InkLayer(props: InkLayerProps) {
         if (!perPage.size) return;
         const added: HighlightMark[] = [];
         for (const [page, rects] of perPage) {
+          // The words under this mark's own boxes, not the whole selection: a
+          // selection that runs over a page break would otherwise quote the
+          // other page's half on both marks.
+          const box = boxes.find((candidate) => candidate.page === page);
+          const spans = box ? textSpansOf(box) : [];
+          const quote = textInRects(spans, rects) || (perPage.size === 1 ? text : "");
           added.push({
             id: `hl-${Date.now()}-${page}`,
             page,
             rects,
             colour,
             opacity: Math.min(opacity, 0.6),
-            quote: text,
+            quote: quote || undefined,
           });
         }
         onHighlights([...highlights, ...added]);

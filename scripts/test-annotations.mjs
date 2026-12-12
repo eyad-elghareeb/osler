@@ -57,6 +57,17 @@ runNpx([
 
 runNpx([
   "esbuild",
+  "src/lib/osler/pdf-text-selection.ts",
+  "--bundle",
+  "--platform=node",
+  "--format=cjs",
+  "--alias:@=./src",
+  "--outfile=out/.pdf-text-selection.cjs",
+  "--log-level=error",
+]);
+
+runNpx([
+  "esbuild",
   "src/lib/osler/experimental.ts",
   "--bundle",
   "--platform=node",
@@ -70,6 +81,7 @@ const requireBundle = createRequire(import.meta.url);
 const A = requireBundle("../out/.annotations.cjs");
 const T = requireBundle("../out/.annotation-tools.cjs");
 const M = requireBundle("../out/.annotation-marks.cjs");
+const S = requireBundle("../out/.pdf-text-selection.cjs");
 const X = requireBundle("../out/.experimental.cjs");
 
 const failures = [];
@@ -311,6 +323,44 @@ const legacy = A.mergeAnnotations(
   [twoColours[0]],
 );
 eq(legacy.length, 2, "an older whole-page highlight record is not lost in the merge; the reader retires it once its mark is written again");
+
+// ── the words under a highlight ─────────────────────────────────────────────
+// Two lines of one paragraph, then a line on the next page's column.
+const lineA = { box: { x: 0.10, y: 0.20, w: 0.60, h: 0.02 }, text: "Ischaemic heart disease is the leading cause" };
+const lineB = { box: { x: 0.10, y: 0.23, w: 0.55, h: 0.02 }, text: "of death worldwide." };
+const other = { box: { x: 0.10, y: 0.50, w: 0.60, h: 0.02 }, text: "A line nobody marked" };
+const pageTwo = { box: { x: 0.10, y: 0.20, w: 0.60, h: 0.02 }, text: "Atypical presentations are common" };
+eq(
+  S.textInRects([lineA, lineB, other], [0.10, 0.195, 0.60, 0.06]),
+  "Ischaemic heart disease is the leading cause of death worldwide.",
+  "a highlight over two lines quotes both of them, in reading order",
+);
+eq(
+  S.textInRects([lineA, lineB], [0.10, 0.195, 0.60, 0.03]),
+  "Ischaemic heart disease is the leading cause",
+  "and only the lines it actually covers",
+);
+eq(
+  S.textInRects([lineA, lineB], [0.40, 0.195, 0.30, 0.06]),
+  "Ischaemic heart disease is the leading cause of death worldwide.",
+  "a highlight that starts halfway along a line still quotes the line it marks",
+);
+eq(
+  S.textInRects([lineA, lineB, other], [0.10, 0.70, 0.60, 0.06]),
+  "",
+  "a mark over a blank part of the page quotes nothing rather than the nearest line",
+);
+eq(
+  S.textInRects([pageTwo], [0.10, 0.195, 0.60, 0.06]),
+  "Atypical presentations are common",
+  "and the caller decides which page's spans a mark is measured against, so a second page's mark quotes its own words",
+);
+eq(S.textInRects([lineA], []), "", "a mark with no boxes quotes nothing");
+eq(
+  S.textInRects([{ box: { x: 0.1, y: 0.2, w: 0.3, h: 0.02 }, text: "   " }], [0.1, 0.19, 0.6, 0.06]),
+  "",
+  "a blank span is not a quote",
+);
 
 // ── the way back to a document ─────────────────────────────────────────────
 const pdfSource = { type: "pdf", path: "cardio/ch1.pdf", title: "Ch1" };
