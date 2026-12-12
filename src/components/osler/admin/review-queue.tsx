@@ -39,7 +39,7 @@ import { StudentPreviewDialog } from "@/components/osler/admin/student-preview-d
 /** Category folders surfaced in the review queue's staged-uploads section.
  *  Mirrors the Content hub's unified browser so both views agree on the
  *  student-facing keyspaces. */
-const REVIEW_CATEGORIES = ["library", "qbank", "flashcard", "osce", "videos"];
+const REVIEW_CATEGORIES = ["library", "pdf", "qbank", "flashcard", "osce", "videos"];
 
 type BatchKind = "approve" | "reject" | "publish" | "discard";
 

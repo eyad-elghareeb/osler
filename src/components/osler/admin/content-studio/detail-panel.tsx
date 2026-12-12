@@ -31,6 +31,7 @@ import {
 } from "@/components/osler/admin/admin-api";
 import { r2KeyToWorkerUrl, isImageR2Key, isEpubR2Key, formatBytes } from "@/components/osler/admin/editors/image-upload";
 import { ImageLightbox } from "@/components/osler/admin/image-lightbox";
+import { pdfShelfPath } from "@/lib/osler/pdf-file";
 // epubjs only loads when an EPUB preview actually opens — same split the
 // student article modal uses.
 const EpubReader = dynamic(
@@ -642,9 +643,12 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
     // shows where it lands there. The title is edited through the same sidecar
     // metadata panel every other library file uses (see content-editor), which
     // is the title the shelf and the reader render.
-    const shelfPath = node.r2Key?.startsWith("content-files/library/")
-      ? node.r2Key.slice("content-files/library/".length)
-      : null;
+    //
+    // `pdfShelfPath` owns the key-to-shelf-path rule (the pdf category, plus the
+    // Library prefix for files the move has not reached). Deriving it here with
+    // a hardcoded library prefix is what dropped both controls the moment PDFs
+    // got a category of their own.
+    const shelfPath = pdfShelfPath(node.r2Key);
     const shelfHref = shelfPath ? `/pdfs/?article=${encodeURIComponent(shelfPath)}` : null;
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">

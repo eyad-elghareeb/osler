@@ -3,11 +3,12 @@
  * Library.
  *
  * PDFs used to be listed inside the Library hub next to the text articles, so
- * a folder tree full of notes and books read as one undifferentiated pile. The
- * PDFs section is a VIEW split, not a content move: the files still live under
- * `public/osler-content/library/`, so the manifests, the admin Content Studio,
- * every existing `?article=` deep link and the service-worker cache keep
- * working untouched.
+ * a folder tree full of notes and books read as one undifferentiated pile.
+ * They now live in their own storage category (`content-files/pdf/`) with their
+ * own rail entry in the Content Studio, so a PDF folder structure never has to
+ * answer to the Library's. The shelf reads that category's tree; a PDF that the
+ * one-time move has not reached yet is still under `content-files/library/`,
+ * which is why the Library keeps filtering PDFs out of its own tree.
  *
  * Everything that decides "is this a PDF, and where does it go" lives here, so
  * the Library and the PDFs hub can never disagree about which side a file is
@@ -18,7 +19,7 @@ import { buildArticleDisplayTree, type ArticleMeta } from "./articles";
 import { isPdfPath } from "./pdf-file";
 import type { ContentTreeNode } from "./types";
 
-export { isPdfPath };
+export { isPdfPath, pdfShelfPath, PDF_KEY_PREFIXES } from "./pdf-file";
 
 /** The PDF entries of an article list. */
 export function pdfArticles(articles: ArticleMeta[]): ArticleMeta[] {

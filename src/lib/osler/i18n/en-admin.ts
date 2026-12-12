@@ -1289,7 +1289,7 @@ export const enAdmin = {
     "admin.studio.categoryLibrary": "Library",
     "admin.studio.categoryPdf": "PDFs",
     "admin.studio.categoryPdfDesc": "Books, guidelines and handouts, in their own folders",
-    "admin.studio.categoryLibraryDesc": "Markdown articles, PDFs, HTML",
+    "admin.studio.categoryLibraryDesc": "Markdown articles and HTML",
     "admin.studio.categoryQbank": "Q-Bank",
     "admin.studio.categoryQbankDesc": "MCQs and clinical vignettes",
     "admin.studio.categoryFlashcard": "Flashcards",

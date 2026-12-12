@@ -39,7 +39,7 @@ import { contentFileUrl } from "@/lib/osler/content-url";
 import { ContentUnavailableState, EmptyState, HubSkeleton, PageHeader } from "./ui-primitives";
 
 interface PdfsStudioProps {
-  /** A PDF's file path from `?article=` (relative to the library root). */
+  /** A PDF's file path from `?article=` (relative to the pdf category root). */
   initialArticle?: string;
   /** A library PACK uid from `?uid=` — opens that pack's PDF. */
   initialPackUid?: string;

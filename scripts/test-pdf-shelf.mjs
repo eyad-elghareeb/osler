@@ -21,6 +21,7 @@ runNpx([
 const requireBundle = createRequire(import.meta.url);
 const {
   isPdfPath, pdfArticles, textArticles, pdfOnlyTree, withoutPdfFiles, buildPdfTree, countPdfs, countPdfFolders,
+  pdfShelfPath,
 } = requireBundle("../out/.pdfs.cjs");
 
 const failures = [];
@@ -40,6 +41,20 @@ eq(isPdfPath("ent/notes.md"), false, "a markdown article is not a pdf");
 eq(isPdfPath("ent/guidelines.pdf.txt"), false, "a pdf name inside another extension is not a pdf");
 eq(isPdfPath(null), false, "a null path is not a pdf");
 eq(isPdfPath(""), false, "an empty path is not a pdf");
+
+// --- the shelf link a studio row copies ------------------------------------
+// The studio's "Open on the PDFs shelf" / "Copy shelf link" controls are built
+// from this, so a null here means the PDF is in the studio with no way to reach
+// it on the shelf. The category move is what broke it: the rule used to know
+// only the Library prefix.
+eq(pdfShelfPath("content-files/pdf/cardiology/gold.pdf"), "cardiology/gold.pdf", "a pdf-category key maps to its path inside the category");
+eq(pdfShelfPath("content-files/pdf/gold.pdf"), "gold.pdf", "a pdf at the category root maps to its bare file name");
+eq(pdfShelfPath("content-files/library/ent/ENT E-book.pdf"), "ent/ENT E-book.pdf", "a not-yet-moved library PDF maps to the same relative path");
+eq(pdfShelfPath("content-files/pdf/cardiology/gold.pdf.meta.json"), null, "a sidecar is not a PDF to open");
+eq(pdfShelfPath("content-files/qbank/pack.json"), null, "a non-PDF key gets no shelf link");
+eq(pdfShelfPath("content-files/pdf/"), null, "a folder key gets no shelf link");
+eq(pdfShelfPath(null), null, "a node with no key gets no shelf link");
+eq(pdfShelfPath("content-files/staging/gold.pdf"), null, "a key outside the two categories gets no shelf link");
 
 // --- article list split ----------------------------------------------------
 const articles = [

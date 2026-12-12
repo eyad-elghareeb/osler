@@ -1289,7 +1289,7 @@ export const arAdmin = {
     "admin.studio.categoryLibrary": "المكتبة",
     "admin.studio.categoryPdf": "ملفات PDF",
     "admin.studio.categoryPdfDesc": "كتب ومراجع ومحاضرات، في فولدرات مستقلة",
-    "admin.studio.categoryLibraryDesc": "مقالات Markdown و PDF و HTML",
+    "admin.studio.categoryLibraryDesc": "مقالات Markdown و HTML",
     "admin.studio.categoryQbank": "بنك الأسئلة",
     "admin.studio.categoryQbankDesc": "أسئلة اختيار من متعدد وحالات سريرية",
     "admin.studio.categoryFlashcard": "البطاقات التعليمية",

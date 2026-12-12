@@ -13,7 +13,7 @@
  */
 
 /** Mirrors BACKFILL_CATEGORIES in the worker. */
-export const CONTENT_CATEGORIES = ["qbank", "flashcard", "osce", "library", "videos"] as const;
+export const CONTENT_CATEGORIES = ["qbank", "flashcard", "osce", "library", "pdf", "videos"] as const;
 export type ContentCategory = (typeof CONTENT_CATEGORIES)[number];
 
 /** Mirrors MAX_PREFIX_CHARS in the worker. R2 caps a key at 1024 bytes and a
