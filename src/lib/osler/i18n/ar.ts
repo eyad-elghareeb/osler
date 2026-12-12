@@ -1026,6 +1026,7 @@ export const ar = {
     "notes.page.subtitle": "اكتب ملاحظاتك ونظّمها في مجلدات.",
     "pdf.reader.fit": "ملاءمة",
     "pdf.reader.loading": "الملف بيتفتح",
+    "pdf.reader.saveFailed": "مش قادر أحفظ العلامات",
     "pdf.reader.failed": "الـPDF مش راضي يفتح",
     "pdf.reader.failedDesc": "الملف مش مقروء هنا. افتحه في تاب جديد من زرار التنزيل.",
     "pdf.reader.tool.select": "تحديد",

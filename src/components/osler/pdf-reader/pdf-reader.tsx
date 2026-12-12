@@ -100,6 +100,12 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   const [nibAngle, setNibAngle] = React.useState(Math.PI / 4);
   const [inkRevision, setInkRevision] = React.useState(0);
   const [inkSelection, setInkSelection] = React.useState(0);
+  // A write that failed is the one thing the reader must not hide: the marks
+  // are still on the page, but they are not on the disk yet.
+  const [saveFailed, setSaveFailed] = React.useState(false);
+  // The mark object each stroke was last written from, so a save writes the
+  // strokes that changed rather than every stroke on every change.
+  const savedMarks = React.useRef(new Map<string, InkMark>());
   // Undo and redo belong to the marks now: pdf.js used to own them, but it no
   // longer draws anything, so its history was empty and the bar's buttons did
   // nothing. A snapshot is the whole set of marks, which is small enough that
@@ -341,7 +347,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     const timer = window.setTimeout(() => {
       const handle = handleRef.current;
       if (!handle) return;
-      void (async () => {
+      const runSave = async () => {
         // One record per stroke, so two devices marking the same page merge
         // instead of the newest write taking the whole page.
         const kept = new Set<string>();
@@ -363,6 +369,8 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
           };
           const id = strokeRecordId(source, mark.page, mark.id.replace(/#/g, "-"));
           kept.add(id);
+          // Already on disk, unchanged since: nothing to write.
+          if (savedMarks.current.get(mark.id) === mark) continue;
           await annotationsStore.save({
             id,
             kind: "ink",
@@ -376,6 +384,10 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             },
             color: mark.colour,
           });
+          savedMarks.current.set(mark.id, mark);
+        }
+        for (const id of Array.from(savedMarks.current.keys())) {
+          if (!inkMarks.some((mark) => mark.id === id)) savedMarks.current.delete(id);
         }
         const byPageHighlight = new Map<number, HighlightMark[]>();
         for (const mark of highlights) {
@@ -426,7 +438,12 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             await annotationsStore.remove(item.id);
           }
         }
-      })();
+      };
+      // One retry before saying anything: a locked upgrade or a disk that was
+      // momentarily full should not cost the student their stroke.
+      void runSave()
+        .then(() => setSaveFailed(false))
+        .catch(() => runSave().then(() => setSaveFailed(false)).catch(() => setSaveFailed(true)));
     }, 700);
     return () => window.clearTimeout(timer);
   }, [inkMarks, highlights, status, url, title]);
@@ -589,6 +606,13 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             labels={{ lassoHint: t("pdf.reader.tool.lasso") }}
           />
         </div>
+        {saveFailed && status === "ready" && (
+          <div role="status" className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
+            <p className="rounded-full bg-warning-soft px-3 py-1 text-xs font-medium text-warning">
+              {t("pdf.reader.saveFailed")}
+            </p>
+          </div>
+        )}
         {status === "loading" && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <p className="text-xs text-muted-foreground">{t("pdf.reader.loading")}</p>
