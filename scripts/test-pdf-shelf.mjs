@@ -153,6 +153,58 @@ eq(
   "numbers compare by value, so Lecture 2 comes before Lecture 10",
 );
 
+// --- sort modes -------------------------------------------------------------
+// The shelf offers three orders, and the one that must never break is the
+// admin's: an explicit `order` is a decision, not a default to be overridden by
+// a view preference.
+const sortable = [
+  leaf("z.pdf", "Zebra", ["z.pdf"]),
+  folder("a/", "Anatomy", [leaf("a/b.pdf", "Bones", ["b.pdf"])]),
+  leaf("m.pdf", "Midwifery", ["m.pdf"]),
+];
+
+eq(
+  sortPdfNodes(sortable, "en", "name").map((n) => n.title),
+  ["Anatomy", "Midwifery", "Zebra"],
+  "by name, folders and documents interleaved",
+);
+eq(
+  sortPdfNodes(sortable, "en", "folders").map((n) => n.title),
+  ["Anatomy", "Midwifery", "Zebra"],
+  "folders first, then the documents by name",
+);
+eq(
+  sortPdfNodes([
+    leaf("z.pdf", "Zebra", ["z.pdf"]),
+    folder("a/", "Anatomy", [leaf("a/b.pdf", "Bones", ["b.pdf"])]),
+  ], "en", "folders").map((n) => n.title),
+  ["Anatomy", "Zebra"],
+  "and the folder still leads when its name sorts last",
+);
+eq(
+  sortPdfNodes(sortable, "en", "recent", new Map([["z.pdf", 0], ["m.pdf", 1]])).map((n) => n.title),
+  ["Zebra", "Midwifery", "Anatomy"],
+  "recent puts the opened documents first, in the order they were opened",
+);
+eq(
+  sortPdfNodes(sortable, "en", "recent", new Map()).map((n) => n.title),
+  ["Anatomy", "Midwifery", "Zebra"],
+  "with nothing opened, recent falls back to name order",
+);
+eq(
+  sortPdfNodes(
+    [
+      { ...leaf("z.pdf", "Zebra", ["z.pdf"]), order: 1 },
+      leaf("m.pdf", "Midwifery", ["m.pdf"]),
+    ],
+    "en",
+    "recent",
+    new Map([["m.pdf", 0]]),
+  ).map((n) => n.title),
+  ["Zebra", "Midwifery"],
+  "an explicit admin order still wins over recency",
+);
+
 // --- shelf search -----------------------------------------------------------
 // The point of searching a shelf is that the student does not know which folder
 // the document is in, so a hit has to carry the folder trail with it, and an

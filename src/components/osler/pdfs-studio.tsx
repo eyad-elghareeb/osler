@@ -17,7 +17,19 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { ArrowLeft, ChevronRight, Download, ExternalLink, FileText, Folder, Loader2, Search, X } from "lucide-react";
+import {
+  ArrowDownUp,
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  FileText,
+  Folder,
+  Loader2,
+  Search,
+  X,
+} from "lucide-react";
 import {
   articlesFromManifestTree,
   loadNodeArticles,
@@ -35,9 +47,17 @@ import {
   pdfLeaves,
   pdfShelfTree,
   searchPdfShelf,
+  type PdfSortMode,
 } from "@/lib/osler/pdfs";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { findNodeByUid } from "@/lib/osler/content";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "./i18n-provider";
@@ -103,6 +123,7 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
   /** Documents this device opened recently, most recent first. Read once on
    *  mount so the shelf can offer to continue instead of starting cold. */
   const [recents, setRecents] = React.useState<PdfRecent[]>(() => readPdfRecents());
+  const [sortMode, setSortMode] = React.useState<PdfSortMode>("name");
 
   // The open folders, outermost first — one NavigationStack layer each.
   const [folderPath, setFolderPath] = React.useState<string[]>([]);
@@ -179,8 +200,27 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
   }, [load]);
 
   // The UI language also decides the display order: Arabic names first in the
-  // Arabic UI, and each name sorted by its own alphabet either way.
-  const shelf = React.useMemo(() => buildPdfTree(tree, articles, lang), [tree, articles, lang]);
+  // Arabic UI, and each name sorted by its own alphabet either way. The mode is
+  // the student's choice, and "recent" ranks by this device's own history.
+  const recentRank = React.useMemo(() => {
+    const rank = new Map<string, number>();
+    recents.forEach((recent, index) => rank.set(recent.file, index));
+    return rank;
+  }, [recents]);
+
+  const shelf = React.useMemo(
+    () => buildPdfTree(tree, articles, lang, sortMode, recentRank),
+    [tree, articles, lang, sortMode, recentRank],
+  );
+
+  const sortOptions = React.useMemo(
+    () => [
+      { mode: "name" as PdfSortMode, label: t("pdfs.sortName") },
+      { mode: "folders" as PdfSortMode, label: t("pdfs.sortFolders") },
+      { mode: "recent" as PdfSortMode, label: t("pdfs.sortRecent") },
+    ],
+    [t],
+  );
 
   const trimmedQuery = query.trim();
   const hits = React.useMemo(
@@ -428,12 +468,22 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
             />
           ) : (
             <>
-              <ShelfSearch
-                value={query}
-                onChange={setQuery}
-                placeholder={t("pdfs.search.placeholder")}
-                clearLabel={t("pdfs.search.clear")}
-              />
+              <div className="mb-4 flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <ShelfSearch
+                    value={query}
+                    onChange={setQuery}
+                    placeholder={t("pdfs.search.placeholder")}
+                    clearLabel={t("pdfs.search.clear")}
+                  />
+                </div>
+                <ShelfSort
+                  mode={sortMode}
+                  onChange={setSortMode}
+                  label={t("pdfs.sort")}
+                  options={sortOptions}
+                />
+              </div>
               {!trimmedQuery && liveRecents.length > 0 && (
                 <div className="mb-5">
                   <p className="mb-2 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -531,7 +581,15 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
             title={<bdi>{folder.title}</bdi>}
             subtitle={t("pdfs.count.pdfs", { n: countPdfs(folder) })}
             actions={
-              <ContentCacheButton packId={folder.uid} urls={pdfUrlsUnder(folder)} />
+              <div className="flex items-center gap-2">
+                <ContentCacheButton packId={folder.uid} urls={pdfUrlsUnder(folder)} />
+                <ShelfSort
+                  mode={sortMode}
+                  onChange={setSortMode}
+                  label={t("pdfs.sort")}
+                  options={sortOptions}
+                />
+              </div>
             }
           />
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
@@ -578,6 +636,52 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
         onBack={popOne}
       />
     </Motion.div>
+  );
+}
+
+/**
+ * The shelf's sort control.
+ *
+ * Same idiom as the videos hub (icon + current mode, a menu of the rest) so a
+ * student meets one sorting control across the app. The modes are the ones the
+ * shelf can honestly offer: the manifest carries no dates, so "newest" would be
+ * a guess — "recent" ranks what this device actually opened.
+ */
+function ShelfSort({
+  mode,
+  onChange,
+  label,
+  options,
+}: {
+  mode: PdfSortMode;
+  onChange: (next: PdfSortMode) => void;
+  label: string;
+  options: { mode: PdfSortMode; label: string }[];
+}) {
+  const current = options.find((option) => option.mode === mode)?.label ?? label;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" className="h-10 shrink-0 gap-1.5" aria-label={label}>
+          <ArrowDownUp className="size-3.5" />
+          <span className="hidden sm:inline">{current}</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {options.map((option) => (
+          <DropdownMenuItem
+            key={option.mode}
+            onClick={() => {
+              haptic("selection");
+              onChange(option.mode);
+            }}
+          >
+            {option.label}
+            {mode === option.mode && <Check className="size-3.5 ms-auto" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

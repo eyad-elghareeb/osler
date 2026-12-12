@@ -139,27 +139,57 @@ export function pdfShelfTree(
 }
 
 /**
- * Display order for shelf siblings.
+ * How the shelf orders a level.
  *
- * Two rules, in this order:
- *   1. An admin's explicit `order` wins, so a hand-arranged folder list stays
- *      hand-arranged.
- *   2. Everything else compares titles through a collator, not by code point.
- *      The manifest arrives in storage order, which for a folder named in
- *      Arabic means UTF-8 byte order: `ة` lands nowhere near `ه`, `أ` sorts
- *      after `ي`, and an Arabic folder lands after every Latin one. A
- *      collator puts an Arabic name where an Arabic reader looks for it, and
- *      keeps a mixed Latin/Arabic list stable instead of interleaving it by
- *      code point.
+ * `name` is the default an Arabic or English reader expects from a folder list;
+ * `folders` keeps the folders on top so a deep tree stays navigable; `recent`
+ * floats the documents this device opened last, which is the one order the
+ * shelf can know that the manifest cannot.
  */
-export function sortPdfNodes(nodes: ContentTreeNode[], locale?: string): ContentTreeNode[] {
+export type PdfSortMode = "name" | "folders" | "recent";
+
+/** Display order for shelf siblings.
+ *
+ * An admin's explicit `order` wins in every mode: it is a decision someone made
+ * on purpose, and no view preference should quietly undo it. Within that:
+ *
+ *   - `name` compares titles through a collator, not by code point. The manifest
+ *     arrives in storage order, which for a folder named in Arabic means UTF-8
+ *     byte order: `ة` lands nowhere near `ه`, `أ` sorts after `ي`, and an Arabic
+ *     folder lands after every Latin one.
+ *   - `folders` puts branches before documents, then compares by name.
+ *   - `recent` ranks the documents this device opened, most recent first, and
+ *     leaves everything else in name order behind them.
+ */
+export function sortPdfNodes(
+  nodes: ContentTreeNode[],
+  locale?: string,
+  mode: PdfSortMode = "name",
+  /** uid → rank, 0 being the most recently opened document. */
+  recentRank?: Map<string, number>,
+): ContentTreeNode[] {
   const collator = titleCollator(locale);
   return nodes
-    .map((node) => (node.items.length > 0 ? { ...node, items: sortPdfNodes(node.items, locale) } : node))
+    .map((node) =>
+      node.items.length > 0 ? { ...node, items: sortPdfNodes(node.items, locale, mode, recentRank) } : node,
+    )
     .sort((a, b) => {
       const aOrder = a.order ?? Number.POSITIVE_INFINITY;
       const bOrder = b.order ?? Number.POSITIVE_INFINITY;
       if (aOrder !== bOrder) return aOrder - bOrder;
+
+      if (mode === "folders") {
+        const aBranch = a.items.length > 0 ? 0 : 1;
+        const bBranch = b.items.length > 0 ? 0 : 1;
+        if (aBranch !== bBranch) return aBranch - bBranch;
+      }
+
+      if (mode === "recent") {
+        const aRank = recentRank?.get(a.uid) ?? Number.POSITIVE_INFINITY;
+        const bRank = recentRank?.get(b.uid) ?? Number.POSITIVE_INFINITY;
+        if (aRank !== bRank) return aRank - bRank;
+      }
+
       return collator.compare(a.title ?? "", b.title ?? "");
     });
 }
@@ -196,8 +226,15 @@ export function buildPdfTree(
   articles: ArticleMeta[],
   /** UI language, for the display order. */
   locale?: string,
+  mode: PdfSortMode = "name",
+  recentRank?: Map<string, number>,
 ): ContentTreeNode[] {
-  return sortPdfNodes(buildArticleDisplayTree(pdfOnlyTree(tree), pdfArticles(articles)), locale);
+  return sortPdfNodes(
+    buildArticleDisplayTree(pdfOnlyTree(tree), pdfArticles(articles)),
+    locale,
+    mode,
+    recentRank,
+  );
 }
 
 /**
