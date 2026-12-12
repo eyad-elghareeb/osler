@@ -62,6 +62,9 @@ interface AnnotationsBarProps {
   /** Whether the pen's pressure changes the width of a stroke. */
   pressure: boolean;
   onPressure: (on: boolean) => void;
+  /** The chisel nib's angle in radians. */
+  nibAngle: number;
+  onNibAngle: (angle: number) => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -75,6 +78,7 @@ interface AnnotationsBarProps {
     weight: string;
     opacity: string;
     pressure: string;
+    nibAngle: string;
     minimise: string;
     expand: string;
     more: string;
@@ -97,6 +101,7 @@ function shade(hex: string, towards: "light" | "dark", amount: number): string {
 export function AnnotationsBar(props: AnnotationsBarProps) {
   const {
     tool, onTool, colour, onColour, weight, onWeight, opacity, onOpacity, pressure, onPressure,
+    nibAngle, onNibAngle,
     canUndo, canRedo, onUndo, onRedo, meta, labels,
   } = props;
 
@@ -388,6 +393,21 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                     </button>
                   ))}
                 </div>
+                {tool === "chisel" && (
+                  <label className="mt-2 flex items-center gap-2 text-[10px] text-white/60">
+                    <span className="tabular-nums">{Math.round((nibAngle * 180) / Math.PI)}°</span>
+                    <input
+                      type="range"
+                      min={15}
+                      max={75}
+                      step={5}
+                      value={Math.round((nibAngle * 180) / Math.PI)}
+                      onChange={(e) => onNibAngle((Number(e.target.value) * Math.PI) / 180)}
+                      aria-label={labels.nibAngle}
+                      className="h-1 w-24 accent-[#4f8cff]"
+                    />
+                  </label>
+                )}
                 {(tool === "pen" || tool === "pencil") && (
                   <button
                     type="button"

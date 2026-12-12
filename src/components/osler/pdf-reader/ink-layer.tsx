@@ -91,6 +91,8 @@ export interface InkLayerProps {
   opacity: number;
   /** Whether the pen's pressure changes the width of a stroke. */
   pressure: boolean;
+  /** The chisel nib's angle in radians, for new strokes. */
+  nibAngle: number;
   /** The strokes themselves. The reader owns them: they are what gets saved. */
   marks: InkMark[];
   onMarks: (next: InkMark[]) => void;
@@ -156,7 +158,7 @@ function widthFraction(tool: InkToolName, weight: number): number {
       : tool === "pencil"
         ? Math.max(0.8, weight * 0.7)
         : tool === "chisel"
-          ? weight * 1.6
+          ? weight * 1.9
           : weight;
   return points / 612;
 }
@@ -166,7 +168,7 @@ function widthFraction(tool: InkToolName, weight: number): number {
  * recorded, rather than a line of one thickness. This is what makes a pencil
  * look like a pencil instead of a wire.
  */
-function pathFor(mark: InkMark, box: PageBox): string {
+function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
   const { points, pressures } = mark;
   const samples: Point[] = [];
   for (let i = 0; i + 1 < points.length; i += 2) {
@@ -182,6 +184,9 @@ function pathFor(mark: InkMark, box: PageBox): string {
     profile.max,
     profile.curve,
     mark.tapered ?? profile.tapered,
+    // A chisel offsets from its own fixed angle; everything else follows the
+    // path's normal.
+    mark.tool === "chisel" ? (mark.nib ?? nibAngle) : undefined,
   );
   if (outline.length < 3) return "";
   let d = `M ${outline[0].x} ${outline[0].y} `;
@@ -190,7 +195,7 @@ function pathFor(mark: InkMark, box: PageBox): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, marks, onMarks, highlights, onHighlights, onEdited, onSelection, labels } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, nibAngle, marks, onMarks, highlights, onHighlights, onEdited, onSelection, labels } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
@@ -299,6 +304,7 @@ export function InkLayer(props: InkLayerProps) {
         width: widthFraction(tool as InkToolName, weight),
         opacity: tool === "pencil" ? Math.min(opacity, 0.75) : tool === "mono" ? 1 : opacity,
         tapered: tool === "ruler" || !pressure ? false : undefined,
+        nib: tool === "chisel" ? nibAngle : undefined,
       };
       draftRef.current = next;
       setDraft(next);
@@ -444,7 +450,7 @@ export function InkLayer(props: InkLayerProps) {
       container.removeEventListener("pointerup", up);
       container.removeEventListener("pointercancel", up);
     };
-  }, [container, active, tool, colour, weight, opacity, marks, highlights, onMarks, onHighlights, pages, onEdited, onSelection, eraseAt]);
+  }, [container, active, tool, colour, weight, opacity, nibAngle, marks, highlights, onMarks, onHighlights, pages, onEdited, onSelection, eraseAt]);
 
   // Delete takes the lasso's strokes, the same key that removes anything else.
   React.useEffect(() => {
@@ -499,7 +505,7 @@ export function InkLayer(props: InkLayerProps) {
             {onPage.map((mark) => (
               <path
                 key={mark.id}
-                d={pathFor(mark, box)}
+                d={pathFor(mark, box, nibAngle)}
                 fill={mark.colour}
                 stroke={mark.colour}
                 strokeWidth={0.75}
@@ -510,7 +516,7 @@ export function InkLayer(props: InkLayerProps) {
             ))}
             {draft && draft.page === box.page && (
               <path
-                d={pathFor(draft, box)}
+                d={pathFor(draft, box, nibAngle)}
                 fill={draft.colour}
                 stroke={draft.colour}
                 strokeWidth={0.75}

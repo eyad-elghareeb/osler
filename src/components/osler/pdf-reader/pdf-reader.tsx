@@ -23,7 +23,7 @@ import { Minus, Plus, Rows3 } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./ink-layer";
 import { annotationsStore } from "@/lib/osler/annotations-store";
-import { CHISEL_ANGLE } from "@/lib/osler/ink-geometry";
+
 import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
 import { clampScale, fitScale, stepZoom } from "./pdf-scale";
@@ -102,6 +102,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
   const [weight, setWeight] = React.useState(2);
   const [opacity, setOpacity] = React.useState(0.6);
   const [pressure, setPressure] = React.useState(true);
+  const [nibAngle, setNibAngle] = React.useState(Math.PI / 4);
   const [hasEdits, setHasEdits] = React.useState(false);
   const [inkRevision, setInkRevision] = React.useState(0);
   const [inkSelection, setInkSelection] = React.useState(0);
@@ -336,7 +337,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
               color: mark.colour,
               tool: mark.tool,
               tapered: mark.tapered,
-              nib: mark.tool === "chisel" ? CHISEL_ANGLE : undefined,
+              nib: mark.nib,
             };
           });
           const anchor: InkAnchor = {
@@ -515,6 +516,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             weight={weight}
             opacity={opacity}
             pressure={pressure}
+            nibAngle={nibAngle}
             marks={inkMarks}
             onMarks={setInkMarks}
             highlights={highlights}
@@ -549,6 +551,8 @@ export function PdfReader({ url, title }: PdfReaderProps) {
           onOpacity={setOpacity}
           pressure={pressure}
           onPressure={setPressure}
+          nibAngle={nibAngle}
+          onNibAngle={setNibAngle}
           canUndo={hasEdits}
           canRedo={false}
           onUndo={() => dispatchEditorKey("z")}
@@ -559,6 +563,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             weight: t("pdf.reader.weight"),
             opacity: t("pdf.reader.opacity"),
             pressure: t("pdf.reader.pressure"),
+            nibAngle: t("pdf.reader.nibAngle"),
             minimise: t("pdf.reader.minimise"),
             expand: t("pdf.reader.expand"),
             more: t("pdf.reader.more"),

@@ -1041,6 +1041,7 @@ export const en = {
     "pdf.reader.weight": "Line weight",
     "pdf.reader.opacity": "Opacity",
     "pdf.reader.pressure": "Pressure",
+    "pdf.reader.nibAngle": "Nib angle",
     "pdf.reader.minimise": "Minimise the bar",
     "pdf.reader.expand": "Show the tools",
     "pdf.reader.more": "More",
