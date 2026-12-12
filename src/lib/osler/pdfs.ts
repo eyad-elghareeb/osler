@@ -219,6 +219,57 @@ export function pdfLeaves(nodes: ContentTreeNode[]): ContentTreeNode[] {
   return out;
 }
 
+/**
+ * Fold a title down to something a search box can compare.
+ *
+ * Arabic needs this or a search feels broken: `أطفال` and `اطفال` are the same
+ * word typed two ways, `مستشفى` and `مستشفي` likewise, and harakat are optional
+ * in everything a student types. Latin accents and case fold the same way, so
+ * `Röntgen` matches `rontgen`.
+ */
+export function normalizePdfText(value: string): string {
+  return value
+    .normalize("NFKD")
+    // Harakat, tanwin, shadda, sukun and the superscript alef: nobody types
+    // them into a search box.
+    .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]/g, "")
+    .replace(/[\u0622\u0623\u0625\u0671]/g, "\u0627") // آ أ إ ٱ → ا
+    .replace(/\u0649/g, "\u064A") // ى → ي
+    .replace(/\u0629/g, "\u0647") // ة → ه
+    .replace(/\u0640/g, "") // tatweel
+    .replace(/[\u0300-\u036F]/g, "") // Latin diacritics left by NFKD
+    .toLowerCase()
+    .trim();
+}
+
+/** One shelf search hit: the node to show and the folder trail it sits in. */
+export interface PdfSearchHit {
+  node: ContentTreeNode;
+  /** Folder titles from the shelf root to the node's parent, outermost first. */
+  trail: string[];
+}
+
+/**
+ * Every node on the shelf whose title matches, folders included.
+ *
+ * The shelf is a display tree, so a match deep inside a folder is reachable
+ * only by drilling; searching flattens it and hands back the trail so the card
+ * can say where the document lives.
+ */
+export function searchPdfShelf(nodes: ContentTreeNode[], query: string): PdfSearchHit[] {
+  const needle = normalizePdfText(query);
+  if (!needle) return [];
+  const hits: PdfSearchHit[] = [];
+  const walk = (list: ContentTreeNode[], trail: string[]) => {
+    for (const node of list) {
+      if (normalizePdfText(node.title ?? "").includes(needle)) hits.push({ node, trail });
+      if (node.items.length > 0) walk(node.items, [...trail, node.title ?? ""]);
+    }
+  };
+  walk(nodes, []);
+  return hits;
+}
+
 /** How many PDFs a display node holds (a leaf is one file). */
 export function countPdfs(node: ContentTreeNode): number {
   return node.items.length === 0

@@ -17,7 +17,7 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { ArrowLeft, ChevronRight, Download, ExternalLink, FileText, Folder, Loader2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, Download, ExternalLink, FileText, Folder, Loader2, Search, X } from "lucide-react";
 import {
   articlesFromManifestTree,
   loadNodeArticles,
@@ -26,7 +26,15 @@ import {
   type ArticleMeta,
 } from "@/lib/osler/articles";
 import { flattenTree, loadCategoryTreeByFolder } from "@/lib/osler/content";
-import { buildPdfTree, countPdfFolders, countPdfs, isPdfPath, pdfLeaves, pdfShelfTree } from "@/lib/osler/pdfs";
+import {
+  buildPdfTree,
+  countPdfFolders,
+  countPdfs,
+  isPdfPath,
+  pdfLeaves,
+  pdfShelfTree,
+  searchPdfShelf,
+} from "@/lib/osler/pdfs";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { findNodeByUid } from "@/lib/osler/content";
 import { cn } from "@/lib/utils";
@@ -87,6 +95,10 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
   // relative path can sit in `pdf/` or still in `library/`, and the reader has
   // to ask the right one for the document and its sidecar.
   const [fileCategory, setFileCategory] = React.useState<Record<string, string>>({});
+  /** Shelf search. Empty means browsing; anything else replaces the grid with
+   *  matches from the whole tree, because the reason to search is that you do
+   *  not know which folder the document is in. */
+  const [query, setQuery] = React.useState("");
 
   // The open folders, outermost first — one NavigationStack layer each.
   const [folderPath, setFolderPath] = React.useState<string[]>([]);
@@ -165,6 +177,12 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
   // The UI language also decides the display order: Arabic names first in the
   // Arabic UI, and each name sorted by its own alphabet either way.
   const shelf = React.useMemo(() => buildPdfTree(tree, articles, lang), [tree, articles, lang]);
+
+  const trimmedQuery = query.trim();
+  const hits = React.useMemo(
+    () => (trimmedQuery ? searchPdfShelf(shelf, trimmedQuery) : []),
+    [shelf, trimmedQuery],
+  );
 
   /** Root → node chain for a uid, used to land a deep link inside its folder. */
   const chainFor = React.useCallback(
@@ -271,6 +289,18 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
     setFolderPath((path) => (path[path.length - 1] === node.uid ? path : [...path, node.uid]));
   }, []);
 
+  /** Open a folder that a search found, at its real depth rather than as if it
+   *  sat at the root: back then walks up the tree the student was shown. */
+  const openFolderHit = React.useCallback(
+    (uid: string) => {
+      haptic("selection");
+      const chain = chainFor(uid);
+      if (chain.length > 0) setFolderPath(chain.map((node) => node.uid));
+      setQuery("");
+    },
+    [chainFor],
+  );
+
   const popFolder = React.useCallback((depth?: number) => {
     haptic("selection");
     setFolderPath((path) => path.slice(0, depth ?? -1));
@@ -353,12 +383,62 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
             />
           ) : (
             <>
-              <p className="mb-4 text-2xs font-medium uppercase tracking-wider text-muted-foreground tabular-nums">
-                {t("pdfs.summary", { files: totalPdfs, folders: totalFolders })}
-              </p>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                {shelf.map(renderCard)}
-              </div>
+              <ShelfSearch
+                value={query}
+                onChange={setQuery}
+                placeholder={t("pdfs.search.placeholder")}
+                clearLabel={t("pdfs.search.clear")}
+              />
+              {trimmedQuery ? (
+                <>
+                  <p className="mb-4 text-2xs font-medium uppercase tracking-wider text-muted-foreground tabular-nums">
+                    {t("pdfs.search.results", { n: hits.length })}
+                  </p>
+                  {hits.length === 0 ? (
+                    <EmptyState
+                      icon={Search}
+                      title={t("pdfs.search.empty.title")}
+                      description={t("pdfs.search.empty.body", { query: trimmedQuery })}
+                    />
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                      {hits.map((hit) => (
+                        <ShelfCard
+                          key={`hit-${hit.node.uid}`}
+                          title={hit.node.title}
+                          isFolder={hit.node.items.length > 0}
+                          meta={
+                            hit.node.items.length > 0
+                              ? t("pdfs.count.pdfs", { n: countPdfs(hit.node) })
+                              : hit.trail.length > 0
+                                ? hit.trail.join(" / ")
+                                : t("pdfs.rootFolder")
+                          }
+                          onOpen={() =>
+                            hit.node.items.length > 0
+                              ? openFolderHit(hit.node.uid)
+                              : openFile(hit.node.uid)
+                          }
+                          link={
+                            hit.node.items.length > 0
+                              ? null
+                              : routeFor("pdfs", { article: hit.node.uid })
+                          }
+                        />
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="mb-4 text-2xs font-medium uppercase tracking-wider text-muted-foreground tabular-nums">
+                    {t("pdfs.summary", { files: totalPdfs, folders: totalFolders })}
+                  </p>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                    {shelf.map(renderCard)}
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>
@@ -432,6 +512,56 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
         onBack={popOne}
       />
     </Motion.div>
+  );
+}
+
+/**
+ * The shelf's search field.
+ *
+ * A plain input rather than the app's command palette: the question here is
+ * "which folder did I file this book in", so the answer stays on the shelf and
+ * a hit can be opened without leaving the section.
+ */
+function ShelfSearch({
+  value,
+  onChange,
+  placeholder,
+  clearLabel,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  placeholder: string;
+  clearLabel: string;
+}) {
+  return (
+    <div className="relative mb-4">
+      <Search
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-muted-foreground"
+      />
+      <input
+        type="search"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onChange("");
+        }}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        className="h-10 w-full rounded-xl border border-border bg-card ps-9 pe-9 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:appearance-none"
+      />
+      {value.length > 0 && (
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          aria-label={clearLabel}
+          title={clearLabel}
+          className="osler-icon-btn absolute inset-y-0 end-1.5 my-auto flex size-7 items-center justify-center"
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
+    </div>
   );
 }
 

@@ -21,7 +21,7 @@ runNpx([
 const requireBundle = createRequire(import.meta.url);
 const {
   isPdfPath, pdfArticles, textArticles, pdfOnlyTree, withoutPdfFiles, buildPdfTree, countPdfs, countPdfFolders,
-  pdfShelfPath, mergeContentTrees, pdfShelfTree, sortPdfNodes, pdfLeaves,
+  pdfShelfPath, mergeContentTrees, pdfShelfTree, sortPdfNodes, pdfLeaves, normalizePdfText, searchPdfShelf,
 } = requireBundle("../out/.pdfs.cjs");
 
 const failures = [];
@@ -152,6 +152,57 @@ eq(
   ["Lecture 2", "Lecture 10"],
   "numbers compare by value, so Lecture 2 comes before Lecture 10",
 );
+
+// --- shelf search -----------------------------------------------------------
+// The point of searching a shelf is that the student does not know which folder
+// the document is in, so a hit has to carry the folder trail with it, and an
+// Arabic query has to match however it is typed: with or without hamza, with or
+// without harakat, and with ة or ه.
+eq(normalizePdfText("أطفال"), normalizePdfText("اطفال"), "hamza is optional in a query");
+eq(normalizePdfText("مستشفى"), normalizePdfText("مستشفي"), "alef maqsura matches ya");
+eq(normalizePdfText("ملاحظة"), normalizePdfText("ملاحظه"), "ta marbuta matches ha");
+eq(normalizePdfText("مُحَاضَرَة"), normalizePdfText("محاضرة"), "harakat are ignored");
+eq(normalizePdfText("Röntgen"), normalizePdfText("rontgen"), "Latin accents fold");
+eq(normalizePdfText("  GOLD  "), "gold", "case and padding are trimmed");
+
+// Folders that hold a single PDF collapse into that PDF (the shelf's own rule),
+// so the fixture keeps two documents in the folders it wants to search for.
+const searchable = buildPdfTree([
+  folder("cardiology/", "Cardiology", [], ["gold-2026.pdf", "nice-2023.pdf"]),
+  folder("ent/", "ENT", [folder("ent/head-neck/", "Head and neck", [], ["anatomy.pdf", "exam.pdf"])]),
+  folder("أطفال/", "أطفال", [], ["vaccines.pdf", "schedule.pdf"]),
+], [
+  { file: "cardiology/gold-2026.pdf", title: "GOLD 2026", contentType: "pdf" },
+  { file: "cardiology/nice-2023.pdf", title: "NICE 2023", contentType: "pdf" },
+  { file: "ent/head-neck/anatomy.pdf", title: "Anatomy of the neck", contentType: "pdf" },
+  { file: "ent/head-neck/exam.pdf", title: "Neck examination", contentType: "pdf" },
+  { file: "أطفال/vaccines.pdf", title: "جدول التطعيمات", contentType: "pdf" },
+  { file: "أطفال/schedule.pdf", title: "Schedule", contentType: "pdf" },
+]);
+
+eq(searchPdfShelf(searchable, ""), [], "an empty query is not a search");
+eq(searchPdfShelf(searchable, "   "), [], "whitespace is not a search either");
+eq(
+  searchPdfShelf(searchable, "neck").map((hit) => hit.node.title),
+  ["Head and neck", "Anatomy of the neck", "Neck examination"],
+  "a hit deep in a folder is found from the root, and the folder itself matches too",
+);
+eq(
+  searchPdfShelf(searchable, "neck").find((hit) => hit.node.title === "Anatomy of the neck")?.trail,
+  ["ENT", "Head and neck"],
+  "the hit carries the trail it sits in, so the card can say where it lives",
+);
+eq(
+  searchPdfShelf(searchable, "اطفال").map((hit) => hit.node.title),
+  ["أطفال"],
+  "an Arabic folder is found without typing the hamza",
+);
+eq(
+  searchPdfShelf(searchable, "جدول").map((hit) => hit.node.title),
+  ["جدول التطعيمات"],
+  "and an Arabic document title is found the same way",
+);
+eq(searchPdfShelf(searchable, "zzz"), [], "no match is an empty list, not everything");
 
 // --- which leaves carry a PDF ----------------------------------------------
 // The shelf asks these leaves for their sidecar titles, so a leaf with only
