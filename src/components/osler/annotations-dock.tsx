@@ -266,6 +266,10 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
     void annotationsStore.updateNote(id, note).then(reload);
   };
   const remove = (id: string) => {
+    // The note made from this mark goes with it: a note left behind is prose
+    // with nothing to open it from, and its own tombstone keeps a pull from
+    // another device bringing it back.
+    void notes.delete(noteIdFor(id)).catch(() => {});
     void annotationsStore.remove(id).then(reload);
   };
   const toNote = (item: Annotation) => {

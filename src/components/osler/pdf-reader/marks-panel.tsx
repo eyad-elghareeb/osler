@@ -26,7 +26,7 @@ export interface MarksPanelProps {
   open: boolean;
   onToggle: () => void;
   onJump: (page: number) => void;
-  onDelete: (id: string) => void;
+  onDelete: (row: MarkRow) => void;
   /** Write the note on a mark's own record. An empty string clears it. */
   onNote: (recordId: string, note: string) => void;
   labels: {
@@ -166,7 +166,7 @@ export function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, lab
                   </div>
                   <button
                     type="button"
-                    onClick={() => onDelete(row.id)}
+                    onClick={() => onDelete(row)}
                     aria-label={labels.remove}
                     title={labels.remove}
                     className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-lg text-white/30 hover:text-white/70"

@@ -25,7 +25,7 @@ import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./in
 import { MarksPanel } from "./marks-panel";
 import { markRows } from "@/lib/osler/annotation-marks";
 import { annotationsStore } from "@/lib/osler/annotations-store";
-import { canonicalSourcePath, markIdFromRecordId, markRecordId } from "@/lib/osler/annotations";
+import { canonicalSourcePath, markIdFromRecordId, markRecordId, noteIdFor } from "@/lib/osler/annotations";
 import {
   ANNOTATION_TOOL_IDS,
   DEFAULT_TOOL_SETTINGS,
@@ -35,7 +35,7 @@ import {
   type AnnotationToolId,
   type ToolSettings,
 } from "@/lib/osler/annotation-tools";
-import { settings } from "@/lib/osler/storage";
+import { notes as notesStore, settings } from "@/lib/osler/storage";
 
 import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
@@ -589,11 +589,15 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   }, []);
 
   const removeMark = React.useCallback(
-    (id: string) => {
+    (row: { id: string; recordId: string }) => {
       commit(
-        marksRef.current.filter((mark) => mark.id !== id),
-        highlightsRef.current.filter((mark) => mark.id !== id),
+        marksRef.current.filter((mark) => mark.id !== row.id),
+        highlightsRef.current.filter((mark) => mark.id !== row.id),
       );
+      // A note made from this mark is about this mark. Left behind it becomes a
+      // page of prose with nothing to open it from, so it goes with the mark,
+      // as a tombstone, the same way the mark's own record does.
+      void notesStore.delete(noteIdFor(row.recordId)).catch(() => {});
     },
     [commit],
   );
