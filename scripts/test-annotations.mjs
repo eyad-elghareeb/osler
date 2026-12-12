@@ -84,6 +84,21 @@ const pdfDraft = A.noteDraftFrom(pdfHighlight);
 ok(pdfDraft.title.includes("p.3"), "a highlight with no quote is titled by its page");
 ok(pdfDraft.body.includes("Cardiology, page 3"), "the note says which page the mark is on");
 ok(!pdfDraft.body.includes("undefined"), "no placeholder text leaks into the note");
+// The way back: the note points at the PDF, at the page the mark is on, in the
+// same URL shape the app's own router builds.
+eq(A.sourceLinkFor(pdfHighlight), "/pdfs/?article=pdfs%2Fcardio.pdf&page=3", "a PDF mark links to its page");
+eq(A.sourceLinkFor(quotedHighlight), "/pdfs/?article=pdfs%2Fcardio.pdf&page=3", "and the link is the same with or without a quote");
+ok(pdfDraft.body.includes("](/pdfs/?article=pdfs%2Fcardio.pdf&page=3)"), "the note body carries that link");
+eq(
+  A.sourceLinkFor({ ...pdfHighlight, source: { type: "article", path: "cardio/stemi.md" }, anchor: { kind: "text", quote: "x", start: 0, end: 1 } }),
+  "/library/?article=cardio%2Fstemi.md",
+  "an article mark links to the article, with no page",
+);
+eq(
+  A.sourceLinkFor({ ...pdfHighlight, source: { type: "epub", path: "book.epub" } }),
+  null,
+  "a source with no section of its own gets no link",
+);
 
 // ── fingerprint ─────────────────────────────────────────────────────────────
 const body = "Ischaemic heart disease presents with chest pain. The pain radiates.";
@@ -260,7 +275,7 @@ const draft = A.noteDraftFrom(withNote, "STEMI");
 eq(draft.title, "The pain radiates to the jaw and arm", "the quote is the note title");
 ok(draft.body.startsWith("> The pain radiates to the jaw and arm"), "the quote stays a blockquote");
 ok(draft.body.includes("Ask about the second-line drugs."), "the student's words are kept");
-ok(draft.body.trimEnd().endsWith("From: STEMI"), "the last line names where it came from");
+ok(draft.body.includes("From: [STEMI](/library/?article="), "the last line names where it came from, as a link back to it");
 ok(draft.tags.includes("from-reading"), "the note is tagged so it can be found");
 const longQuote = A.noteDraftFrom({ ...withNote, anchor: { ...anchor, quote: "x".repeat(120) } });
 ok(longQuote.title.length <= 60, "a long quote is shortened for the title");

@@ -490,6 +490,25 @@ export function totalBytes(items: Annotation[]): number {
   return items.reduce((sum, item) => sum + annotationBytes(item), 0);
 }
 
+/**
+ * Where a note made from a mark points: the PDF section at the page the mark is
+ * on, or the library at the article. The shape is the one the app's own router
+ * builds, so the link is an ordinary internal URL and works after a reload.
+ */
+export function sourceLinkFor(item: Annotation): string | null {
+  const path = item.source.path;
+  if (!path) return null;
+  const q = new URLSearchParams({ article: path });
+  if (item.source.type === "pdf") {
+    const page =
+      item.anchor.kind === "rects" || item.anchor.kind === "ink" ? item.anchor.page + 1 : null;
+    if (page) q.set("page", String(page));
+    return `/pdfs/?${q.toString()}`;
+  }
+  if (item.source.type === "article") return `/library/?${q.toString()}`;
+  return null;
+}
+
 export interface NoteDraft {
   title: string;
   body: string;
@@ -518,7 +537,10 @@ export function noteDraftFrom(item: Annotation, sourceTitle?: string): NoteDraft
   const lines: string[] = [];
   if (quote) lines.push(`> ${quote}`, "");
   if (item.note && item.note.trim()) lines.push(item.note.trim(), "");
-  lines.push(`From: ${where}`);
+  // The way back: a link to the document, at the page the mark is on, so the
+  // note is a way into the reading rather than a copy of it.
+  const link = sourceLinkFor(item);
+  lines.push(link ? `From: [${where}](${link})` : `From: ${where}`);
 
   const title = quote
     ? quote.length > 60

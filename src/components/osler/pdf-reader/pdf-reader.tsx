@@ -71,9 +71,13 @@ function attachInkSlots(container: HTMLElement): void {
 export interface PdfReaderProps {
   url: string;
   title: string;
+  /** The page to open on, 1-based. A note made from a mark carries the page it
+   *  was made on, and following it back should land on that page rather than
+   *  at the top of the document. */
+  startPage?: number;
 }
 
-export function PdfReader({ url, title }: PdfReaderProps) {
+export function PdfReader({ url, title, startPage }: PdfReaderProps) {
   const { t } = useI18n();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const viewerRef = React.useRef<HTMLDivElement | null>(null);
@@ -106,6 +110,10 @@ export function PdfReader({ url, title }: PdfReaderProps) {
   const [pageCount, setPageCount] = React.useState(0);
   const [fitWidth, setFitWidth] = React.useState(true);
   const firstPageWidth = React.useRef<number>(0);
+  // Read once, when the pages first lay out: the prop says where the document
+  // starts, it is not a page the reader keeps jumping back to.
+  const startPageRef = React.useRef(startPage);
+  startPageRef.current = startPage;
 
   // Load pdf.js, mount the viewer, and keep it alive for the life of the page.
   React.useEffect(() => {
@@ -169,6 +177,15 @@ export function PdfReader({ url, title }: PdfReaderProps) {
           fitNow();
           requestAnimationFrame(fitNow);
           attachInkSlots(container);
+          // Jump after the fit, so the page is at its final height when the
+          // scroll happens and the reader lands on the page rather than near it.
+          const wanted = startPageRef.current ?? 0;
+          if (wanted > 1 && wanted <= viewer.pagesCount) {
+            requestAnimationFrame(() => {
+              if (cancelled) return;
+              viewer.currentPageNumber = wanted;
+            });
+          }
         });
         eventBus.on("pagechanging", (event: { pageNumber: number }) => {
           if (!cancelled) setPage(event.pageNumber);

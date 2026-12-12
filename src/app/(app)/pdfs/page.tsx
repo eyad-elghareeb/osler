@@ -8,7 +8,9 @@ import { HubSkeleton } from "@/components/osler/ui-primitives";
 
 /**
  * PDFs hub + reader, driven by `?article=<file>` (an exact PDF) or
- * `?uid=<pack uid>` (a library pack — opens the PDF filed in it).
+ * `?uid=<pack uid>` (a library pack — opens the PDF filed in it). `&page=N`
+ * opens that PDF on that page, which is how a note made from a mark comes
+ * back to the page it was made on.
  * Static export friendly: no dynamic route, no `_redirects` fallback needed.
  * `useSearchParams` is wrapped in `<Suspense>` so the page prerenders cleanly.
  */
@@ -25,5 +27,13 @@ function PdfsView() {
   const params = useSearchParams();
   const article = params.get("article");
   const uid = params.get("uid");
-  return <PdfsStudio initialArticle={article ?? undefined} initialPackUid={uid ?? undefined} />;
+  // A page that is not a page number is not worth an error: open at the top.
+  const page = Number.parseInt(params.get("page") ?? "", 10);
+  return (
+    <PdfsStudio
+      initialArticle={article ?? undefined}
+      initialPackUid={uid ?? undefined}
+      initialPage={Number.isFinite(page) && page > 1 ? page : undefined}
+    />
+  );
 }
