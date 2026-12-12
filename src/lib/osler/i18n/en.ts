@@ -1030,7 +1030,7 @@ export const en = {
     "pdf.reader.failedDesc": "The file could not be read here. Open it in a new tab from the download button instead.",
     "pdf.reader.tool.select": "Select",
     "pdf.reader.tool.highlight": "Highlight",
-    "pdf.reader.tool.pen": "Pen",
+    "pdf.reader.tool.pen": "Round pen",
     "pdf.reader.tool.chisel": "Chisel nib",
     "pdf.reader.tool.mono": "Technical pen",
     "pdf.reader.tool.marker": "Marker",

@@ -1030,7 +1030,7 @@ export const ar = {
     "pdf.reader.failedDesc": "الملف مش مقروء هنا. افتحه في تاب جديد من زرار التنزيل.",
     "pdf.reader.tool.select": "تحديد",
     "pdf.reader.tool.highlight": "تظليل",
-    "pdf.reader.tool.pen": "قلم",
+    "pdf.reader.tool.pen": "قلم مدور",
     "pdf.reader.tool.chisel": "قلم مشطوف",
     "pdf.reader.tool.mono": "قلم تقني",
     "pdf.reader.tool.marker": "ماركر",

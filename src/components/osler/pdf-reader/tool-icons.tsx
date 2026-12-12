@@ -40,16 +40,18 @@ const ART: Record<ToolName, ReactNode> = {
 <circle cx="13.6" cy="12.9" r=".5" fill="#ffffff" opacity=".35"/>
 </svg>
   ),
+  // The chisel has to be unmistakable next to the round pen at 26px: a short,
+  // wide body and a flat blade held at an angle, not another slim nib.
   chisel: (
     <svg viewBox="0 0 28 52" className="osler-tool-art" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
-<ellipse cx="14" cy="49.2" rx="5.8" ry="1.3" fill="#0b0f14" opacity="0.5" filter="url(#soft)"/>
-<path d="M10.4 29.4 L17.6 29.4 L17.4 43.6 C17.4 45.3 16 46.4 14 46.4 C12 46.4 10.6 45.3 10.6 43.6 Z" fill="url(#blackBody)"/>
-<rect x="9.8" y="26.6" width="8.4" height="3.4" rx="1.1" fill="url(#metDark)"/>
-<rect x="10.9" y="30.6" width="1.5" height="12" rx=".75" fill="#ffffff" opacity=".28"/>
-<path d="M14.9 2.6 L19.4 25.4 L9.2 25.4 Z" fill="url(#ink)"/>
-<path d="M15.2 3.4 L18.6 24.6 L17.4 24.6 L14.4 3.4 Z" fill="#ffffff" opacity=".42"/>
-<path d="M9.2 25.4 L19.4 25.4 L19.6 27.4 L9 27.4 Z" fill="url(#metDark)"/>
-<path d="M9 27.4 L19.6 27.4 L19.4 29.2 L9.2 29.2 Z" fill="#000000" opacity=".35"/>
+<ellipse cx="14" cy="49" rx="7" ry="1.5" fill="#0b0f14" opacity="0.5" filter="url(#soft)"/>
+<path d="M8.6 22.6 L19.4 22.6 L18.8 43.4 C18.8 45.4 16.8 46.6 14 46.6 C11.2 46.6 9.2 45.4 9.2 43.4 Z" fill="url(#inkBody)"/>
+<rect x="8.4" y="20.4" width="11.2" height="3.2" rx="1" fill="url(#metDark)"/>
+<rect x="9.6" y="24" width="1.6" height="16" rx=".8" fill="#ffffff" opacity=".26"/>
+<path d="M6.6 5.4 L21.4 11.2 L21.4 20.2 L6.6 20.2 Z" fill="url(#ink)"/>
+<path d="M6.6 5.4 L21.4 11.2 L21.4 13.2 L6.6 7.6 Z" fill="#ffffff" opacity=".45"/>
+<path d="M6.6 20.2 L21.4 20.2 L21.4 22.4 L6.6 22.4 Z" fill="url(#metDark)"/>
+<path d="M21.4 11.2 L21.4 20.2 L18.9 20.2 L18.9 12.2 Z" fill="#000000" opacity=".28"/>
 </svg>
   ),
   mono: (
