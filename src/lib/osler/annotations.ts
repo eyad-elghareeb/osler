@@ -103,7 +103,24 @@ export interface InkAnchor {
   bytes?: number;
 }
 
-export type AnnotationAnchor = TextAnchor | InkAnchor;
+/**
+ * A highlight on a PDF page. A PDF has no reliable text offsets to anchor to
+ * (its text is laid out, not marked up), so a highlight is a set of boxes on
+ * the page, in the page's own points, one box per line it covers. Storing the
+ * boxes rather than the selected words is also what lets a highlight be
+ * recoloured or widened later without finding the text again.
+ */
+export interface PdfRectAnchor {
+  kind: "rects";
+  /** 0-based page index inside the source PDF. */
+  page: number;
+  widthPt: number;
+  heightPt: number;
+  /** `x,y,width,height` in PDF points, repeated. */
+  rects: number[];
+}
+
+export type AnnotationAnchor = TextAnchor | InkAnchor | PdfRectAnchor;
 
 export interface Annotation {
   id: string;

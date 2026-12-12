@@ -32,6 +32,10 @@ import type { InkStroke } from "@/lib/osler/annotations";
 
 export type InkToolName = "pen" | "mono" | "pencil" | "eraser" | "lasso" | "ruler";
 
+/** The tools the layer answers for: the six that draw ink, plus the marker,
+ *  whose highlights are ours too so the colour dots can reach them. */
+export type LayerTool = InkToolName | "marker" | "none";
+
 export interface InkMark extends InkStroke {
   id: string;
   /** pdf.js page number, 1-based, as it appears in `data-page-number`. */
@@ -50,12 +54,25 @@ interface PageBox {
   height: number;
 }
 
+/** A text highlight on a page: one box per line it covers, normalised the same
+ *  way ink is. Ours rather than pdf.js's, because pdf.js fixes its highlight
+ *  colours when the viewer is built, so the dots in the bar could never reach
+ *  a mark that was already on the page. */
+export interface HighlightMark {
+  id: string;
+  page: number;
+  /** `x,y,width,height` as fractions of the page box, repeated per line. */
+  rects: number[];
+  colour: string;
+  opacity: number;
+}
+
 export interface InkLayerProps {
   /** The scrolling container that holds the pages. */
   container: HTMLElement | null;
   /** Bumped whenever pdf.js has rendered, scaled or reflowed a page. */
   revision: number;
-  tool: InkToolName | "none";
+  tool: LayerTool;
   colour: string;
   /** The weight slider, in points; converted to a page fraction on the way in. */
   weight: number;
@@ -63,6 +80,8 @@ export interface InkLayerProps {
   /** The strokes themselves. The reader owns them: they are what gets saved. */
   marks: InkMark[];
   onMarks: (next: InkMark[]) => void;
+  highlights: HighlightMark[];
+  onHighlights: (next: HighlightMark[]) => void;
   onEdited: () => void;
   /** Called with the number of selected strokes, so the bar can offer delete. */
   onSelection: (count: number) => void;
@@ -131,7 +150,7 @@ function pathFor(mark: InkMark, box: PageBox): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, marks, onMarks, onEdited, onSelection, labels } = props;
+  const { container, revision, tool, colour, weight, opacity, marks, onMarks, highlights, onHighlights, onEdited, onSelection, labels } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
@@ -177,7 +196,7 @@ export function InkLayer(props: InkLayerProps) {
     if (!container || !active) return;
     const style = container.style;
     const previous = style.touchAction;
-    style.touchAction = "none";
+    if (tool !== "marker") style.touchAction = "none";
 
     const down = (event: PointerEvent) => {
       if (event.button !== 0 && event.pointerType === "mouse") return;
@@ -186,6 +205,26 @@ export function InkLayer(props: InkLayerProps) {
       const hit = pageAt(boxes, container, event.clientX, event.clientY);
       if (!hit) return;
       const point = { x: hit.u, y: hit.v };
+
+      if (tool === "marker") {
+        const target = highlights.find(
+          (mark) =>
+            mark.page === hit.box.page &&
+            Array.from({ length: mark.rects.length / 4 }, (_, i) => i).some((i) => {
+              const [x, y, w, h] = mark.rects.slice(i * 4, i * 4 + 4);
+              return hit.u >= x && hit.u <= x + w && hit.v >= y && hit.v <= y + h;
+            }),
+        );
+        if (target) {
+          // The dots reach a mark that is already on the page: this is the
+          // thing pdf.js could not do.
+          event.preventDefault();
+          onHighlights(highlights.map((mark) => (mark.id === target.id ? { ...mark, colour } : mark)));
+          onEdited();
+          return;
+        }
+        return;
+      }
       const pageMarks = marks.filter((mark) => mark.page === hit.box.page);
       const ink: InkStroke[] = pageMarks.map((mark) => ({ points: mark.points, pressures: mark.pressures }));
 
@@ -274,6 +313,43 @@ export function InkLayer(props: InkLayerProps) {
 
     const up = () => {
       drawing.current = null;
+      if (tool === "marker") {
+        const selection = window.getSelection();
+        if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
+        const base = container.getBoundingClientRect();
+        const boxes = measurePages(container);
+        const perPage = new Map<number, number[]>();
+        for (const rect of Array.from(selection.getRangeAt(0).getClientRects())) {
+          if (rect.width < 1 || rect.height < 1) continue;
+          const x = rect.left - base.left;
+          const y = rect.top - base.top;
+          const box = boxes.find(
+            (candidate) =>
+              x >= candidate.left - 2 &&
+              x <= candidate.left + candidate.width + 2 &&
+              y >= candidate.top - 2 &&
+              y <= candidate.top + candidate.height + 2,
+          );
+          if (!box) continue;
+          const list = perPage.get(box.page) ?? [];
+          list.push(
+            (x - box.left) / box.width,
+            (y - box.top) / box.height,
+            rect.width / box.width,
+            rect.height / box.height,
+          );
+          perPage.set(box.page, list);
+        }
+        if (!perPage.size) return;
+        const added: HighlightMark[] = [];
+        for (const [page, rects] of perPage) {
+          added.push({ id: `hl-${Date.now()}-${page}`, page, rects, colour, opacity: Math.min(opacity, 0.6) });
+        }
+        onHighlights([...highlights, ...added]);
+        onEdited();
+        selection.removeAllRanges();
+        return;
+      }
       if (tool === "lasso") {
         const current = lassoRef.current;
         lassoRef.current = null;
@@ -310,7 +386,7 @@ export function InkLayer(props: InkLayerProps) {
       container.removeEventListener("pointerup", up);
       container.removeEventListener("pointercancel", up);
     };
-  }, [container, active, tool, colour, weight, opacity, marks, pages, onEdited, onSelection, eraseAt]);
+  }, [container, active, tool, colour, weight, opacity, marks, highlights, onMarks, onHighlights, pages, onEdited, onSelection, eraseAt]);
 
   // Delete takes the lasso's strokes, the same key that removes anything else.
   React.useEffect(() => {
@@ -337,6 +413,7 @@ export function InkLayer(props: InkLayerProps) {
     <div className="osler-ink-layer" aria-hidden={!lasso} title={lasso ? labels.lassoHint : undefined}>
       {pages.map((box) => {
         const onPage = marks.filter((mark) => mark.page === box.page);
+        const highlightsOnPage = highlights.filter((mark) => mark.page === box.page);
         return (
           <svg
             key={box.page}
@@ -344,6 +421,23 @@ export function InkLayer(props: InkLayerProps) {
             style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
             viewBox={`0 0 ${box.width} ${box.height}`}
           >
+            {highlightsOnPage.map((mark) =>
+              Array.from({ length: mark.rects.length / 4 }, (_, i) => {
+                const [x, y, w, h] = mark.rects.slice(i * 4, i * 4 + 4);
+                return (
+                  <rect
+                    key={`${mark.id}-${i}`}
+                    x={x * box.width}
+                    y={y * box.height}
+                    width={w * box.width}
+                    height={h * box.height}
+                    fill={mark.colour}
+                    opacity={mark.opacity}
+                    rx={1}
+                  />
+                );
+              }),
+            )}
             {onPage.map((mark) => (
               <path
                 key={mark.id}

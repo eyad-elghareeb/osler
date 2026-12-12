@@ -21,7 +21,7 @@
 import * as React from "react";
 import { Minus, Plus, Rows3 } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
-import { InkLayer, type InkMark, type InkToolName } from "./ink-layer";
+import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./ink-layer";
 import { annotationsStore } from "@/lib/osler/annotations-store";
 import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
@@ -43,12 +43,13 @@ interface ViewerHandle {
 /** The tools our own ink layer draws. pdf.js's editors stay off for all of
  *  them: it can draw a stroke but cannot answer a question about one, which is
  *  what the eraser, the lasso and the ruler are made of. */
-const INK_TOOLS: BarTool[] = ["pen", "mono", "pencil", "eraser", "lasso", "ruler"];
+const INK_TOOLS: BarTool[] = ["pen", "mono", "pencil", "eraser", "lasso", "ruler", "marker"];
 
-function editorModeFor(pdfjs: PdfJsModule, tool: BarTool): number {
-  const types = pdfjs.AnnotationEditorType;
-  if (tool === "marker") return types.HIGHLIGHT;
-  return types.NONE;
+function editorModeFor(pdfjs: PdfJsModule, _tool: BarTool): number {
+  // Nothing goes through pdf.js's editors any more: its highlight colours are
+  // fixed when the viewer is built, so the dots could never reach a mark that
+  // is already on the page. Our layer owns ink and highlights both.
+  return pdfjs.AnnotationEditorType.NONE;
 }
 
 /**
@@ -104,6 +105,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
   const [inkSelection, setInkSelection] = React.useState(0);
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
   const [inkMarks, setInkMarks] = React.useState<InkMark[]>([]);
+  const [highlights, setHighlights] = React.useState<HighlightMark[]>([]);
   const inkLoaded = React.useRef(false);
   const [scale, setScale] = React.useState(1);
   const [page, setPage] = React.useState(1);
@@ -234,29 +236,6 @@ export function PdfReader({ url, title }: PdfReaderProps) {
     handle.viewer.annotationEditorMode = { mode: editorModeFor(handle.pdfjs, tool) };
   }, [tool, status]);
 
-  // pdf.js keeps the highlight it just drew selected. Its selection paints an
-  // outline, and on a touch screen the pointer never leaves the highlight, so
-  // the hover ring would stick too: a finished mark then looks framed. Clear
-  // the selection the moment the stroke ends, which is what tapping elsewhere
-  // does, and keep the tool armed.
-  React.useEffect(() => {
-    const container = containerRef.current;
-    if (!container || tool !== "marker") return;
-    const clear = () => {
-      window.requestAnimationFrame(() => {
-        if (container.querySelector(".annotationEditorLayer .highlightEditor")) setHasEdits(true);
-        if (!container.querySelector(".annotationEditorLayer .selectedEditor")) return;
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      });
-    };
-    container.addEventListener("pointerup", clear);
-    container.addEventListener("pointercancel", clear);
-    return () => {
-      container.removeEventListener("pointerup", clear);
-      container.removeEventListener("pointercancel", clear);
-    };
-  }, [tool]);
-
   // Ink is stored per page, in the page's own points, so it comes back in the
   // same place at the same widths after a reload, a zoom or a different screen.
   React.useEffect(() => {
@@ -266,6 +245,30 @@ export function PdfReader({ url, title }: PdfReaderProps) {
     void (async () => {
       const items = await annotationsStore.listForSource(url);
       const marks: InkMark[] = [];
+      const found: HighlightMark[] = [];
+      for (const item of items) {
+        if (item.kind !== "highlight" || item.anchor.kind !== "rects") continue;
+        const page = item.anchor;
+        const width = page.widthPt || 612;
+        const height = page.heightPt || 792;
+        const rects: number[] = [];
+        for (let i = 0; i + 3 < page.rects.length; i += 4) {
+          rects.push(
+            page.rects[i] / width,
+            page.rects[i + 1] / height,
+            page.rects[i + 2] / width,
+            page.rects[i + 3] / height,
+          );
+        }
+        if (!rects.length) continue;
+        found.push({
+          id: item.id,
+          page: page.page + 1,
+          rects,
+          colour: item.color ?? "#fef08a",
+          opacity: 0.6,
+        });
+      }
       for (const item of items) {
         if (item.kind !== "ink" || item.anchor.kind !== "ink") continue;
         const page = item.anchor;
@@ -290,6 +293,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
       }
       if (cancelled) return;
       setInkMarks(marks);
+      setHighlights(found);
       inkLoaded.current = true;
     })();
     return () => {
@@ -337,16 +341,51 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             color: pageMarks[0]?.colour,
           });
         }
+        const byPageHighlight = new Map<number, HighlightMark[]>();
+        for (const mark of highlights) {
+          const list = byPageHighlight.get(mark.page) ?? [];
+          list.push(mark);
+          byPageHighlight.set(mark.page, list);
+        }
+        for (const [page, pageMarks] of byPageHighlight) {
+          const proxy = await handle.pdf.getPage(page);
+          const view = proxy.getViewport({ scale: 1 });
+          const rects: number[] = [];
+          for (const mark of pageMarks) {
+            for (let i = 0; i + 3 < mark.rects.length; i += 4) {
+              rects.push(
+                mark.rects[i] * view.width,
+                mark.rects[i + 1] * view.height,
+                mark.rects[i + 2] * view.width,
+                mark.rects[i + 3] * view.height,
+              );
+            }
+          }
+          await annotationsStore.save({
+            id: `${url}#hl#${page}`,
+            kind: "highlight",
+            source: { type: "pdf", path: url, title },
+            anchor: { kind: "rects", page: page - 1, widthPt: view.width, heightPt: view.height, rects },
+            color: pageMarks[0]?.colour,
+          });
+        }
         const existing = await annotationsStore.listForSource(url);
         for (const item of existing) {
-          if (item.kind !== "ink" || item.anchor.kind !== "ink") continue;
-          if (byPage.has(item.anchor.page + 1)) continue;
-          await annotationsStore.remove(item.id);
+          if (item.kind === "ink" && item.anchor.kind === "ink" && !byPage.has(item.anchor.page + 1)) {
+            await annotationsStore.remove(item.id);
+          }
+          if (
+            item.kind === "highlight" &&
+            item.anchor.kind === "rects" &&
+            !byPageHighlight.has(item.anchor.page + 1)
+          ) {
+            await annotationsStore.remove(item.id);
+          }
         }
       })();
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [inkMarks, status, url, title]);
+  }, [inkMarks, highlights, status, url, title]);
 
   const applyScale = React.useCallback((next: number) => {
     const handle = handleRef.current;
@@ -458,12 +497,14 @@ export function PdfReader({ url, title }: PdfReaderProps) {
           <InkLayer
             container={container}
             revision={inkRevision}
-            tool={INK_TOOLS.includes(tool) ? (tool as InkToolName) : "none"}
+            tool={INK_TOOLS.includes(tool) ? (tool as LayerTool) : "none"}
             colour={colour}
             weight={weight}
             opacity={opacity}
             marks={inkMarks}
             onMarks={setInkMarks}
+            highlights={highlights}
+            onHighlights={setHighlights}
             onEdited={() => setHasEdits(true)}
             onSelection={setInkSelection}
             labels={{ lassoHint: t("pdf.reader.tool.lasso") }}
