@@ -19,7 +19,7 @@
 
 import * as React from "react";
 import { ChevronDown, ChevronUp, Plus, Redo2, Undo2, MoreHorizontal } from "lucide-react";
-import { ToolArt, ToolArtDefs, type ToolName } from "./tool-icons";
+import { RISEN_LENGTH, ToolArt, type ToolName } from "./tool-icons";
 
 export type BarTool = "none" | ToolName;
 export type BarEdge = "bottom" | "top" | "left" | "right";
@@ -160,6 +160,34 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
     setPopoverLeft(t.left - host.left + t.width / 2);
   }, [popover, tool]);
 
+  // Where the armed tool stands, so its full-length copy can rise out of the
+  // bar at exactly that spot. The bar clips, so the copy's foot is hidden
+  // behind the bar's own edge and the tool reads as standing in a tray.
+  const [riser, setRiser] = React.useState<React.CSSProperties | null>(null);
+  React.useLayoutEffect(() => {
+    const bar = barRef.current;
+    const button = tool === "none" ? null : toolRefs.current[tool as ToolName];
+    if (!bar || !button) {
+      setRiser(null);
+      return;
+    }
+    const host = (bar.parentElement ?? bar).getBoundingClientRect();
+    const t = button.getBoundingClientRect();
+    const b = bar.getBoundingClientRect();
+    if (edge === "left" || edge === "right") {
+      // A bar on a side edge is a column with only a few pixels of screen to its
+      // outside, so a tool stepping out would be cut off by the window. It keeps
+      // its slot there instead; the armed slot is still the one lit up.
+      setRiser(null);
+      return;
+    }
+    setRiser({
+      left: t.left - host.left + t.width / 2,
+      bottom: host.bottom - b.top - 16,
+      transform: "translateX(-50%)",
+    });
+  }, [tool, edge, minimised, weight]);
+
   const pick = (id: ToolName) => {
     if (id === tool) {
       setPopover(false);
@@ -225,9 +253,15 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
       style={tint}
       data-osler-stage=""
     >
-      <ToolArtDefs />
       <style>{`
         .osler-tool-slot { display: inline-grid; place-items: center; }
+        /* The armed tool leaves the tray: it appears at full length above the
+           bar, at the slot it came from, and rises into place. */
+        @keyframes osler-rise {
+          from { opacity: 0; transform: translateY(12px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        .osler-riser { animation: osler-rise 180ms cubic-bezier(.2,.8,.2,1); }
         .osler-tool-slot > svg { width: 100%; height: 100%; display: block; }
       `}</style>
       <div className={"absolute flex p-2 " + edgeClass} style={{ position: "absolute" }}>
@@ -243,6 +277,14 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
             <ChevronDown className="size-3.5" />
           </button>
         ) : (
+          <>
+          {armed && riser && (
+            <div className="pointer-events-none absolute z-0" style={riser} aria-hidden>
+              <div className="osler-riser">
+                <ToolArt name={tool as ToolName} size={RISEN_LENGTH} />
+              </div>
+            </div>
+          )}
           <div
             ref={barRef}
             role="toolbar"
@@ -256,7 +298,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
               WebkitMaskImage: vertical ? undefined : fadeMask,
             }}
             className={
-              "pointer-events-auto relative flex max-w-[calc(100vw-1rem)] items-center gap-0.5 rounded-[22px] " +
+              "pointer-events-auto relative z-10 flex max-w-[calc(100vw-1rem)] items-center gap-0.5 rounded-[22px] " +
               "border border-white/10 bg-[rgba(28,34,43,.86)] px-2 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,.45)] backdrop-blur " +
               (vertical
                 ? "flex-col overflow-y-auto [scrollbar-width:none]"
@@ -300,13 +342,13 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                   className={
                     "relative grid size-[34px] shrink-0 place-items-center rounded-[14px] " +
                     (isArmed
-                      ? "bg-[rgba(79,140,255,.18)] text-[#cfe0ff] ring-1 ring-inset ring-[rgba(79,140,255,.45)]"
+                      ? "bg-[rgba(79,140,255,.18)] text-[#cfe0ff] ring-1 ring-inset ring-[rgba(79,140,255,.45)] [&_.osler-tool-slot]:opacity-25"
                       : t.live
                         ? "text-white/70 hover:bg-white/5"
                         : "text-white/25")
                   }
                 >
-                  <ToolArt name={t.id} size={26} />
+                  <ToolArt name={t.id} size={26} tray={!vertical} />
                 </button>
               );
             })}
@@ -367,10 +409,9 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
             </button>
 
           </div>
-        )}
-        {popover && armed && (
+          {popover && armed && (
               <div style={popoverLeft === null ? undefined : { left: popoverLeft, transform: "translateX(-50%)" }}
-              className="pointer-events-auto absolute bottom-[calc(100%+6px)] z-30 w-max rounded-2xl border border-white/10 bg-[rgba(32,38,48,.97)] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,.5)]">
+              className="pointer-events-auto absolute bottom-[calc(100%+70px)] z-30 w-max rounded-2xl border border-white/10 bg-[rgba(32,38,48,.97)] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,.5)]">
                 <div className="flex items-end gap-1.5">
                   {[1, 2, 3].map((w) => (
                     <button
@@ -449,6 +490,8 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                 </label>
               </div>
             )}
+          </>
+        )}
       </div>
     </div>
   );
