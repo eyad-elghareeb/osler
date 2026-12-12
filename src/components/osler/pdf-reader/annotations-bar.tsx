@@ -41,12 +41,12 @@ export const BAR_COLOURS: BarColour[] = [
 
 const TOOLS: { id: ToolName; label: string; live: boolean }[] = [
   { id: "pen", label: "pen", live: true },
-  { id: "mono", label: "mono", live: false },
+  { id: "mono", label: "mono", live: true },
   { id: "marker", label: "marker", live: true },
   { id: "eraser", label: "eraser", live: false },
   { id: "lasso", label: "lasso", live: false },
   { id: "ruler", label: "ruler", live: false },
-  { id: "pencil", label: "pencil", live: false },
+  { id: "pencil", label: "pencil", live: true },
 ];
 
 interface AnnotationsBarProps {

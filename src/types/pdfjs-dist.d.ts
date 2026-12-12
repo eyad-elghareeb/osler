@@ -22,6 +22,15 @@ declare module "pdfjs-dist/build/pdf.mjs" {
     INK: number;
     SIGNATURE: number;
   };
+  /** The values pdf.js expects in `updateParams`. Same numbers as its own
+   *  toolbar sends, so they cannot drift from the editor's idea of a colour. */
+  export const AnnotationEditorParamsType: {
+    INK_COLOR: number;
+    INK_THICKNESS: number;
+    INK_OPACITY: number;
+    HIGHLIGHT_COLOR: number;
+    HIGHLIGHT_THICKNESS: number;
+  };
   export interface PdfDocumentProxy {
     numPages: number;
     destroy(): Promise<void>;
@@ -44,6 +53,16 @@ declare module "pdfjs-dist/web/pdf_viewer.mjs" {
     setViewer(viewer: PDFViewer): void;
     setDocument(pdf: unknown, hash?: string | null): void;
   }
+  export interface EditorManager {
+    updateParams(type: number, value: unknown): void;
+    getEditors(pageIndex: number): Iterable<InkEditorLike>;
+    setSelected(editor: InkEditorLike): void;
+    delete(): void;
+  }
+  export interface InkEditorLike {
+    pageIndex: number;
+    div: HTMLElement | null;
+  }
   export class PDFViewer {
     constructor(options: {
       container: HTMLElement;
@@ -60,6 +79,12 @@ declare module "pdfjs-dist/web/pdf_viewer.mjs" {
     currentScale: number;
     currentScaleValue: string;
     annotationEditorMode: { mode: number };
+    /** pdf.js's editor manager: the object its own toolbar talks to. It is how
+     *  a stroke learns its colour, thickness and strength. The viewer keeps it
+     *  behind `_layerProperties`; the direct field is typed too because the
+     *  name has been both things across versions. */
+    annotationEditorUIManager?: EditorManager | null;
+    _layerProperties?: { annotationEditorUIManager?: EditorManager | null };
     setDocument(pdf: unknown): void;
     getPageView(index: number): { viewport: { width: number; height: number } } | undefined;
   }

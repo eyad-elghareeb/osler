@@ -35,11 +35,35 @@ interface ViewerHandle {
 
 /** The tool id pdf.js wants for each of ours. Read from the module at runtime
  *  so a version bump cannot silently change what "highlight" means. */
+const INK_TOOLS: BarTool[] = ["pen", "mono", "pencil"];
+
+/** pdf.js keeps the editor manager for its layers; that is the object its own
+ *  toolbar writes ink settings to, and the only way a stroke learns them. */
+function editorManager(viewer: ViewerHandle["viewer"]) {
+  return viewer.annotationEditorUIManager ?? viewer._layerProperties?.annotationEditorUIManager ?? null;
+}
+
 function editorModeFor(pdfjs: PdfJsModule, tool: BarTool): number {
   const types = pdfjs.AnnotationEditorType;
   if (tool === "marker") return types.HIGHLIGHT;
-  if (tool === "pen") return types.INK;
+  if (INK_TOOLS.includes(tool)) return types.INK;
+  // Everything else (the eraser, the lasso, the ruler) is not wired yet, so
+  // pdf.js's editors stay out of the way rather than drawing the wrong thing.
   return types.NONE;
+}
+
+
+/**
+ * How each ink tool draws. pdf.js stores ink without pressure, so the tools
+ * differ by width and strength rather than by taper: the technical pen is a
+ * fixed hairline at full strength, the pencil is the same stroke thinner and
+ * lighter, and the fountain pen follows the dots in the bar.
+ */
+function inkSettings(tool: BarTool, colour: string, weight: number, opacity: number) {
+  if (tool === "mono") return { colour, thickness: 1, opacity: 1 };
+  if (tool === "pencil")
+    return { colour, thickness: Math.max(0.8, weight * 0.7), opacity: Math.min(opacity, 0.7) };
+  return { colour, thickness: weight, opacity };
 }
 
 /**
@@ -237,6 +261,77 @@ export function PdfReader({ url, title }: PdfReaderProps) {
       container.removeEventListener("pointercancel", clear);
     };
   }, [tool]);
+
+  // The dots and the sliders have to reach the stroke, not just the artwork in
+  // the bar: pdf.js keeps the ink defaults in its editor manager, and that is
+  // the object its own toolbar writes to.
+  React.useEffect(() => {
+    const handle = handleRef.current;
+    if (!handle || status !== "ready") return;
+    const ui = editorManager(handle.viewer);
+    const types = handle.pdfjs.AnnotationEditorParamsType;
+    if (!ui || !types) return;
+    const ink = inkSettings(tool, colour, weight, opacity);
+    ui.updateParams(types.INK_COLOR, ink.colour);
+    ui.updateParams(types.INK_THICKNESS, ink.thickness);
+    ui.updateParams(types.INK_OPACITY, ink.opacity);
+  }, [tool, colour, weight, opacity, status]);
+
+  // pdf.js keeps drawing into the same ink editor until the mode changes, so
+  // two strokes in a row become one editor: one colour, one undo step, and
+  // nothing the eraser can take away on its own. Committing after each stroke
+  // gives every stroke its own editor, its own colour and its own undo, which
+  // is what the dots and the eraser both need.
+  React.useEffect(() => {
+    const container = containerRef.current;
+    const handle = handleRef.current;
+    if (!container || !handle || status !== "ready" || !INK_TOOLS.includes(tool)) return;
+    const commit = () => {
+      const mode = editorModeFor(handle.pdfjs, tool);
+      window.requestAnimationFrame(() => {
+        if (!handleRef.current) return;
+        handle.viewer.annotationEditorMode = { mode: handle.pdfjs.AnnotationEditorType.NONE };
+        window.requestAnimationFrame(() => {
+          if (!handleRef.current) return;
+          handle.viewer.annotationEditorMode = { mode };
+        });
+      });
+    };
+    container.addEventListener("pointerup", commit);
+    container.addEventListener("pointercancel", commit);
+    return () => {
+      container.removeEventListener("pointerup", commit);
+      container.removeEventListener("pointercancel", commit);
+    };
+  }, [tool, status]);
+
+  // pdf.js keeps drawing into the same ink editor until the mode changes, so
+  // two strokes in a row become one editor: one colour, one undo step, and
+  // nothing the eraser can take away on its own. Committing after each stroke
+  // gives every stroke its own editor, its own colour and its own undo, which
+  // is what the dots and the eraser both need.
+  React.useEffect(() => {
+    const container = containerRef.current;
+    const handle = handleRef.current;
+    if (!container || !handle || status !== "ready" || !INK_TOOLS.includes(tool)) return;
+    const commit = () => {
+      const mode = editorModeFor(handle.pdfjs, tool);
+      window.requestAnimationFrame(() => {
+        if (!handleRef.current) return;
+        handle.viewer.annotationEditorMode = { mode: handle.pdfjs.AnnotationEditorType.NONE };
+        window.requestAnimationFrame(() => {
+          if (!handleRef.current) return;
+          handle.viewer.annotationEditorMode = { mode };
+        });
+      });
+    };
+    container.addEventListener("pointerup", commit);
+    container.addEventListener("pointercancel", commit);
+    return () => {
+      container.removeEventListener("pointerup", commit);
+      container.removeEventListener("pointercancel", commit);
+    };
+  }, [tool, status]);
 
   const applyScale = React.useCallback((next: number) => {
     const handle = handleRef.current;
