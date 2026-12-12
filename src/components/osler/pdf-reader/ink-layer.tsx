@@ -367,12 +367,24 @@ export function InkLayer(props: InkLayerProps) {
           });
           if (!box) continue;
           const boxRect = box.element.getBoundingClientRect();
+          // A selection that runs over a page break also produces rects for the
+          // blocks between the lines. Clamping to the page and dropping the
+          // ones that are a block rather than a line keeps a highlight the
+          // height of the text it marks instead of flooding the page.
+          const left = Math.max(rect.left, boxRect.left);
+          const top = Math.max(rect.top, boxRect.top);
+          const right = Math.min(rect.right, boxRect.right);
+          const bottom = Math.min(rect.bottom, boxRect.bottom);
+          const width = right - left;
+          const height = bottom - top;
+          if (width < 2 || height < 2) continue;
+          if (height > boxRect.height * 0.12) continue;
           const list = perPage.get(box.page) ?? [];
           list.push(
-            (rect.left - boxRect.left) / boxRect.width,
-            (rect.top - boxRect.top) / boxRect.height,
-            rect.width / boxRect.width,
-            rect.height / boxRect.height,
+            (left - boxRect.left) / boxRect.width,
+            (top - boxRect.top) / boxRect.height,
+            width / boxRect.width,
+            height / boxRect.height,
           );
           perPage.set(box.page, list);
         }
