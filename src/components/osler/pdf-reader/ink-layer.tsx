@@ -876,7 +876,7 @@ export function InkLayer(props: InkLayerProps) {
                           height: "100%",
                           font: `${size}px/1.35 ui-sans-serif, system-ui, sans-serif`,
                           color: mark.colour,
-                          background: "rgba(255,255,255,.94)",
+                          background: "rgba(255,255,255,.985)",
                           border: "1px solid rgba(79,140,255,.85)",
                           borderRadius: 2,
                           padding: 0,
@@ -898,7 +898,7 @@ export function InkLayer(props: InkLayerProps) {
                           // A typed box sits on a page that already has words on
                           // it, so it carries its own plate: without one the text
                           // lands on the printed line and neither can be read.
-                          background: "rgba(255,255,255,.86)",
+                          background: "rgba(255,255,255,.985)",
                           borderRadius: 3,
                           padding: "1px 3px",
                           cursor: "text",
