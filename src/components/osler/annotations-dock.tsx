@@ -26,11 +26,13 @@ import { isExperimentalOn } from "@/lib/osler/experimental";
 import { annotationsStore } from "@/lib/osler/annotations-store";
 import { articleHighlights, notes } from "@/lib/osler/storage";
 import {
+  buildBackup,
   contextAround,
   fingerprint,
   groupBySource,
   noteDraftFrom,
   noteIdFor,
+  parseBackup,
   type Annotation,
 } from "@/lib/osler/annotations";
 
@@ -153,6 +155,7 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
   const enabled = isExperimentalOn("annotations");
   const [items, setItems] = React.useState<Annotation[]>([]);
   const [open, setOpen] = React.useState(false);
+  const [backupNote, setBackupNote] = React.useState<string | null>(null);
   // A sheet over the reader is a modal: it has to take focus, keep Tab inside
   // it, and give focus back to the pill when it closes.
   const sheetRef = useModalFocus<HTMLDivElement>(open);
@@ -311,6 +314,7 @@ export function AnnotationsFromReading() {
   const { t } = useI18n();
   const enabled = isExperimentalOn("annotations");
   const [items, setItems] = React.useState<Annotation[]>([]);
+  const [backupNote, setBackupNote] = React.useState<string | null>(null);
 
   const reload = React.useCallback(() => {
     if (!enabled) return;
@@ -341,10 +345,68 @@ export function AnnotationsFromReading() {
     });
   };
 
+  /** A file the student owns: sync only helps a device that is signed in and
+   *  online, and this is the fallback for the one that is not. */
+  const saveBackup = () => {
+    void annotationsStore.backup().then((records) => {
+      const blob = new Blob([JSON.stringify(buildBackup(records), null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `osler-marks-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+    });
+  };
+
+  const restoreBackup = (file: File) => {
+    void file
+      .text()
+      .then((text) => parseBackup(text))
+      .then((read) => {
+        if (read.error) {
+          setBackupNote(t("annotations.backup.failed"));
+          return;
+        }
+        return annotationsStore.importAll(read.items).then((live) => {
+          setBackupNote(t("annotations.backup.restored", { count: live.length }));
+          reload();
+        });
+      });
+  };
+
   return (
     <section className="rounded-xl border border-border bg-card p-3 flex flex-col gap-3">
-      <div>
+      <div className="flex items-start justify-between gap-2">
         <h2 className="text-sm font-semibold">{t("annotations.reading.title")}</h2>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={saveBackup}
+            className="rounded-lg px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted/60"
+          >
+            {t("annotations.backup.export")}
+          </button>
+          <label className="cursor-pointer rounded-lg px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted/60">
+            {t("annotations.backup.import")}
+            <input
+              type="file"
+              accept="application/json,.json"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) restoreBackup(file);
+                event.target.value = "";
+              }}
+            />
+          </label>
+        </div>
+      </div>
+      {backupNote && <p className="text-xs text-muted-foreground">{backupNote}</p>}
+      <div>
+        <p className="sr-only">{t("annotations.reading.subtitle", { count: total, sources: groups.length })}</p>
         <p className="text-xs text-muted-foreground">
           {total === 0
             ? t("annotations.reading.empty")
