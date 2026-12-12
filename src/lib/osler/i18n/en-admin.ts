@@ -1287,6 +1287,8 @@ export const enAdmin = {
     "admin.studio.validationIssues": "{n} issue(s)",
     "admin.studio.lastSaved": "Saved {time}",
     "admin.studio.categoryLibrary": "Library",
+    "admin.studio.categoryPdf": "PDFs",
+    "admin.studio.categoryPdfDesc": "Books, guidelines and handouts, in their own folders",
     "admin.studio.categoryLibraryDesc": "Markdown articles, PDFs, HTML",
     "admin.studio.categoryQbank": "Q-Bank",
     "admin.studio.categoryQbankDesc": "MCQs and clinical vignettes",

@@ -928,6 +928,49 @@ export async function loadArticleContent(filePath: string): Promise<Article | nu
   return cacheParsedArticle(key, article);
 }
 
+/**
+ * Load one PDF from the PDF shelf's own storage category.
+ *
+ * The shelf is a category of its own (`pdf/`), so it cannot go through the
+ * library article loader: the base URL and the sidecar path both belong to a
+ * different folder. Everything else is the same shape a library PDF has.
+ */
+export async function loadPdfContent(filePath: string): Promise<Article | null> {
+  const key = `pdf::${articleCacheKey(filePath)}`;
+  const hit = articleHtmlCache.get(key);
+  if (hit) return hit;
+  const base = contentFileUrl("pdf", "");
+  const shell: Article = {
+    file: filePath.split("/").pop() ?? "",
+    title: (filePath.split("/").pop() ?? "").replace(/\.pdf$/i, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+    content: "",
+    html: "",
+    fileUrl: `${base}${filePath}`,
+    lang: "en",
+    contentType: "pdf",
+  };
+  try {
+    const res = await fetchWithLocalFallback(
+      contentFileUrl("pdf", pdfSidecarPathFor(filePath)),
+      localContentUrl("pdf", pdfSidecarPathFor(filePath)),
+    );
+    if (res.ok) {
+      const parsed = JSON.parse(await res.text());
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        applySidecarMeta(shell, parsed as ArticleSidecarMeta);
+      }
+    }
+  } catch {
+    // No sidecar is the normal case: the file name is the title.
+  }
+  return cacheParsedArticle(key, shell);
+}
+
+/** `<file>.pdf` → `<file>.meta.json` beside it. */
+function pdfSidecarPathFor(filePath: string): string {
+  return filePath.replace(/\.[^./]+$/, ".meta.json");
+}
+
 /** Best-effort lookup of a content node's `lang` for a given article path. */
 async function lookupNodeLangForFile(filePath: string): Promise<ContentLang | undefined> {
   try {

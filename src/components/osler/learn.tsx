@@ -16,7 +16,7 @@ import {
 import { useI18n } from "./i18n-provider";
 import type { OslerView } from "./app-shell";
 import { cn } from "@/lib/utils";
-import { flattenTree, getEngineMeta, loadCategoryTree, getCachedCategoryTree } from "@/lib/osler/content";
+import { flattenTree, getEngineMeta, loadCategoryTree, loadCategoryTreeByFolder, getCachedCategoryTree } from "@/lib/osler/content";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { storage } from "@/lib/osler/storage";
 import { notes as notesStore } from "@/lib/osler/storage";
@@ -137,7 +137,7 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
       nodes ? flattenTree(nodes).reduce((total, node) => total + (node.itemCount ?? node.questionCount ?? node.files?.length ?? 0), 0) : null;
     return {
       library: sumCounts(getCachedCategoryTree("library")),
-      pdfs: sumPdfs(getCachedCategoryTree("library")),
+      pdfs: null,
       flashcards: sumCounts(getCachedCategoryTree("flashcard")),
       osce: sumCounts(getCachedCategoryTree("osce")),
       videos: sumCounts(getCachedCategoryTree("video")),
@@ -150,8 +150,9 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
       loadCategoryTree("flashcard"),
       loadCategoryTree("osce"),
       loadCategoryTree("video"),
+      loadCategoryTreeByFolder("pdf").catch(() => [] as ContentTreeNode[]),
     ])
-      .then(([libraryTree, flashcardTree, osceTree, videoTree]) => {
+      .then(([libraryTree, flashcardTree, osceTree, videoTree, pdfTree]) => {
         const sumCounts = (nodes: ContentTreeNode[]) =>
           flattenTree(nodes).reduce(
             (total, node) => total + (node.itemCount ?? node.questionCount ?? node.files?.length ?? 0),
@@ -160,7 +161,7 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
 
         setCounts({
           library: sumCounts(libraryTree),
-          pdfs: sumPdfs(libraryTree),
+          pdfs: sumPdfs(pdfTree),
           flashcards: sumCounts(flashcardTree),
           osce: sumCounts(osceTree),
           videos: sumCounts(videoTree),

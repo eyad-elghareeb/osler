@@ -255,6 +255,17 @@ export async function loadCategoryTree(type: EngineType): Promise<ContentTreeNod
 }
 
 /**
+ * Load a category's manifest tree by its FOLDER name.
+ *
+ * For categories that are not an engine type: the PDF shelf has its own
+ * storage category (`pdf/`) and its own folder structure, but its documents
+ * are library content, so there is no `EngineType` to look it up by.
+ */
+export async function loadCategoryTreeByFolder(folder: string): Promise<ContentTreeNode[]> {
+  return loadManifestTree(folder);
+}
+
+/**
  * Synchronous getter for category trees already resolved into memory.
  * Used by tab views on mount to render immediately without flashing a skeleton.
  */

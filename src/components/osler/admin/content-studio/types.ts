@@ -11,7 +11,7 @@
  */
 
 import type { LucideIcon } from "lucide-react";
-import { BookOpen, Brain, Stethoscope, Video, ListChecks } from "lucide-react";
+import { BookOpen, FileText, Brain, Stethoscope, Video, ListChecks } from "lucide-react";
 import type { ContentType } from "@/components/osler/admin/admin-api";
 
 // Re-exported so every studio module can import the node shape from one place.
@@ -54,6 +54,17 @@ export const CATEGORIES: CategoryDef[] = [
     contentType: "library",
     icon: BookOpen,
     accent: "violet",
+  },
+  {
+    // The PDF shelf keeps its own storage category: its folder structure is
+    // independent of the Library's, which is why it is a rail entry of its own
+    // rather than a corner of the library tree.
+    folder: "pdf",
+    labelKey: "admin.studio.categoryPdf",
+    descKey: "admin.studio.categoryPdfDesc",
+    contentType: "library",
+    icon: FileText,
+    accent: "amber",
   },
   {
     folder: "qbank",

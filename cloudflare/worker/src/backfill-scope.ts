@@ -8,7 +8,7 @@
 import { workerOpBudget, type PlanEnv } from "./worker-plan";
 
 /** Categories the backfill is allowed to walk. */
-export const BACKFILL_CATEGORIES = ["qbank", "flashcard", "osce", "library", "videos"] as const;
+export const BACKFILL_CATEGORIES = ["qbank", "flashcard", "osce", "library", "pdf", "videos"] as const;
 
 export interface BackfillScope {
   /** Normalized R2 prefix, always ending in "/". */

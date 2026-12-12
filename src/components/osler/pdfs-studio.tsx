@@ -19,12 +19,11 @@ import { m as Motion } from "framer-motion";
 import { ArrowLeft, ChevronRight, Download, ExternalLink, FileText, Folder, Loader2 } from "lucide-react";
 import {
   articlesFromManifestTree,
-  loadArticleContent,
-  loadArticleTree,
-  listAllArticles,
+  loadPdfContent,
   type Article,
   type ArticleMeta,
 } from "@/lib/osler/articles";
+import { loadCategoryTreeByFolder } from "@/lib/osler/content";
 import { buildPdfTree, countPdfFolders, countPdfs, isPdfPath } from "@/lib/osler/pdfs";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { findNodeByUid } from "@/lib/osler/content";
@@ -49,7 +48,7 @@ interface PdfsStudioProps {
 /** Every PDF URL under a display node — the offline cache's unit. */
 function pdfUrlsUnder(node: ContentTreeNode): string[] {
   return node.items.length === 0
-    ? [contentFileUrl("library", node.uid)]
+    ? [contentFileUrl("pdf", node.uid)]
     : node.items.flatMap(pdfUrlsUnder);
 }
 
@@ -74,19 +73,24 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
   // Library hub, so the two sections load at the same speed.
   const load = React.useCallback(() => {
     setLoadError(false);
-    loadArticleTree()
+    loadCategoryTreeByFolder("pdf")
       .then((next) => {
         setTree(next);
         setArticles(articlesFromManifestTree(next));
         setLoading(false);
       })
-      .catch(() => {
-        setLoadError(true);
+      .catch((err) => {
         setLoading(false);
+        // An instance that has never had a PDF has no pdf manifest yet. That
+        // is an empty shelf, not a broken one, so it gets the empty state
+        // instead of a retry panel that can never succeed.
+        if (String(err instanceof Error ? err.message : err).includes("404")) {
+          setTree([]);
+          setArticles([]);
+          return;
+        }
+        setLoadError(true);
       });
-    listAllArticles()
-      .then(setArticles)
-      .catch(() => setLoadError(true));
   }, []);
 
   React.useEffect(() => {
@@ -144,7 +148,7 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
     }
     let cancelled = false;
     setArticleError(false);
-    loadArticleContent(activeFile)
+    loadPdfContent(activeFile)
       .then((article) => {
         if (cancelled) return;
         setActiveArticle(article);
