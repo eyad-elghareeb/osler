@@ -22,7 +22,7 @@ import * as React from "react";
 import { Minus, Plus, Rows3, X } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool, type TextMark } from "./ink-layer";
-import { pageDirection, placeTextBox, readTextBox, type BoxAnchor } from "@/lib/osler/text-box";
+import { boxHeight, moveTextBox, pageDirection, placeTextBox, readTextBox, type BoxAnchor } from "@/lib/osler/text-box";
 import { MarksPanel } from "./marks-panel";
 import { markRows } from "@/lib/osler/annotation-marks";
 import { digestFilename, marksMarkdown } from "@/lib/osler/annotation-export";
@@ -61,6 +61,13 @@ interface ViewerHandle {
  *  them: it can draw a stroke but cannot answer a question about one, which is
  *  what the eraser, the lasso and the ruler are made of. */
 const INK_TOOLS: BarTool[] = ["pen", "chisel", "mono", "pencil", "eraser", "lasso", "ruler", "pan", "text", "marker"];
+
+/** A box's height as a fraction of its page: the same arithmetic the layer
+ *  needs to draw it, so a lasso and a tap use the rectangle that is on screen
+ *  rather than a guess from the number of characters. */
+function boxHeightFraction(box: BoxAnchor, text: string): number {
+  return boxHeight(text, box.width, box.size) / box.heightPt;
+}
 
 function editorModeFor(pdfjs: PdfJsModule, _tool: BarTool): number {
   // Nothing goes through pdf.js's editors any more: its highlight colours are
@@ -249,6 +256,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
         size: box.size / box.heightPt,
         text: "",
         colour: activePen.colour,
+        height: boxHeightFraction(box, ""),
         dir: box.dir,
       };
       textsRef.current = [...textsRef.current, mark];
@@ -259,9 +267,47 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   );
 
   const changeText = React.useCallback((id: string, text: string) => {
-    textsRef.current = textsRef.current.map((mark) => (mark.id === id ? { ...mark, text } : mark));
+    const box = textBoxes.current.get(id);
+    textsRef.current = textsRef.current.map((mark) =>
+      mark.id === id
+        ? { ...mark, text, ...(box ? { height: boxHeightFraction(box, text) } : {}) }
+        : mark,
+    );
     setTexts(textsRef.current);
   }, []);
+
+  // A box moved by a drag: the anchor is what the box is stored as, so it moves
+  // with the mark and the record is written when the finger lifts.
+  const moveText = React.useCallback((id: string, du: number, dv: number) => {
+    const box = textBoxes.current.get(id);
+    const mark = textsRef.current.find((candidate) => candidate.id === id);
+    if (!box || !mark) return;
+    const next = moveTextBox(box, mark.text, du * box.widthPt, dv * box.heightPt);
+    textBoxes.current.set(id, next);
+    textsRef.current = textsRef.current.map((candidate) =>
+      candidate.id === id
+        ? { ...candidate, left: next.x / next.widthPt, top: next.y / next.heightPt }
+        : candidate,
+    );
+    setTexts(textsRef.current);
+  }, []);
+
+  // Deleting boxes the student selected: the records go with them, because a
+  // box hidden only in this state would come back on the next reload.
+  const removeTexts = React.useCallback(
+    (ids: string[]) => {
+      if (!ids.length) return;
+      const gone = textsRef.current.filter((mark) => ids.includes(mark.id));
+      if (!gone.length) return;
+      textsRef.current = textsRef.current.filter((mark) => !ids.includes(mark.id));
+      setTexts(textsRef.current);
+      for (const mark of gone) {
+        textBoxes.current.delete(mark.id);
+        void annotationsStore.remove(markRecordId(source, "text", mark.page, mark.id)).catch(() => {});
+      }
+    },
+    [source],
+  );
 
   const commitText = React.useCallback(
     (id: string) => {
@@ -532,6 +578,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
           size: read.box.size / read.box.heightPt,
           text: read.text,
           colour: read.colour,
+          height: boxHeightFraction(read.box, read.text),
           dir: read.box.dir,
         });
       }
@@ -882,6 +929,9 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             editingText={editingText}
             onPlaceText={placeText}
             onEditText={setEditingText}
+            onMoveText={moveText}
+            onTextMoved={commitText}
+            onRemoveTexts={removeTexts}
             onTextChange={changeText}
             onTextCommit={commitText}
             nibAngle={activePen.nibAngle}

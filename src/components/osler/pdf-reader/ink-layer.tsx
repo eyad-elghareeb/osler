@@ -130,6 +130,14 @@ export interface InkLayerProps {
   onPlaceText?: (page: number, u: number, v: number) => void;
   /** A tap on an existing box, to type into it. */
   onEditText?: (id: string) => void;
+  /** A drag on an existing box, in fractions of the page since the last move.
+   *  The box moves with the finger; the reader writes it when the drag ends. */
+  onMoveText?: (id: string, du: number, dv: number) => void;
+  /** The drag ended: the box is where the student put it, so it can be saved. */
+  onTextMoved?: (id: string) => void;
+  /** Boxes the student deleted, so the reader can drop their records. A box is
+   *  a mark like a stroke, so a lasso and the Delete key take it too. */
+  onRemoveTexts?: (ids: string[]) => void;
   onTextChange?: (id: string, text: string) => void;
   onTextCommit?: (id: string) => void;
   /** The box being typed into, if any. */
@@ -147,6 +155,9 @@ export interface TextMark {
   size: number;
   text: string;
   colour: string;
+  /** How tall the box is, as a fraction of its page, so a lasso can tell
+   *  whether it looped the box and a tap can tell whether it landed on one. */
+  height: number;
   /** Which way the box reads: the page's own direction, recorded when the box
    *  was placed, so a box in an Arabic chapter keeps its right-to-left lines
    *  after a reload and on another device. */
@@ -321,7 +332,7 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onTextChange, onTextCommit, editingText = null } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   // Which pointers are pencils on the screen, and which one owns the stroke in
   // progress. Refs, because a stroke start re-renders the layer and the
@@ -333,6 +344,9 @@ export function InkLayer(props: InkLayerProps) {
   const panRef = React.useRef<{ id: number; x: number; y: number } | null>(null);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
+  /** A box under the finger: where the press started, and whether it has moved
+   *  far enough to be a drag rather than a tap. */
+  const textDragRef = React.useRef<{ id: string; x: number; y: number; moved: boolean; pageW: number; pageH: number } | null>(null);
   const [selected, setSelected] = React.useState<string[]>([]);
   // The axis a ruler stroke is locked to, so the student can see the line they
   // are drawing along rather than guessing at it. Normalised, like the marks.
@@ -409,6 +423,12 @@ export function InkLayer(props: InkLayerProps) {
       // browser's own pan and pinch, so the layer stays out of the way; a
       // pencil and a mouse do not pan a page by themselves, so it drives them.
       if (toolPlacesText(tool)) {
+        // A press that landed on a box belongs to the box: it decides for
+        // itself whether it was a tap (open the editor) or a drag (move it).
+        // This listener sits on the layer, so it runs before the box's own
+        // React handler; it has to stand aside rather than guess.
+        const target = event.target as Element | null;
+        if (target?.closest?.("foreignObject")) return;
         const boxes = measurePages(container);
         setPages(boxes);
         const hit = pageAt(boxes, container, event.clientX, event.clientY);
@@ -702,6 +722,13 @@ export function InkLayer(props: InkLayerProps) {
           });
           if (inside) ids.push(mark.id);
         }
+        // A typed box is a mark like the rest: a loop around it selects it, so
+        // one gesture and one Delete key take whatever the student drew.
+        for (const mark of texts) {
+          if (mark.page !== current.page) continue;
+          const centre = { x: mark.left + mark.width / 2, y: mark.top + mark.height / 2 };
+          if (pointInPolygon(polygon, centre)) ids.push(mark.id);
+        }
         setSelected(ids);
         onSelection(ids.length);
         return;
@@ -734,9 +761,13 @@ export function InkLayer(props: InkLayerProps) {
       marks: marks.filter((mark) => !selected.includes(mark.id)),
       highlights: highlights.filter((mark) => !selected.includes(mark.id)),
     });
+    // A box in the selection goes with it. The reader drops the records: a box
+    // only hidden here would come back on the next reload.
+    const boxes = texts.filter((mark) => selected.includes(mark.id)).map((mark) => mark.id);
+    if (boxes.length) onRemoveTexts?.(boxes);
     setSelected([]);
     onSelection(0);
-  }, [selected, marks, highlights, onReplace, onSelection]);
+  }, [selected, marks, highlights, texts, onReplace, onRemoveTexts, onSelection]);
 
   const clearSelected = React.useCallback(() => {
     setSelected([]);
@@ -859,14 +890,13 @@ export function InkLayer(props: InkLayerProps) {
               .filter((mark) => mark.page === box.page)
               .map((mark) => {
                 const size = mark.size * box.height;
-                const lines = Math.max(1, mark.text.split("\n").length + Math.floor(mark.text.length / 30));
                 return (
                   <foreignObject
                     key={mark.id}
                     x={mark.left * box.width}
                     y={mark.top * box.height}
                     width={mark.width * box.width}
-                    height={size * 1.35 * Math.max(2, lines)}
+                    height={Math.max(mark.height * box.height, size * 1.35 * 1.2)}
                     style={{ overflow: "visible" }}
                   >
                     {editingText === mark.id ? (
@@ -896,7 +926,48 @@ export function InkLayer(props: InkLayerProps) {
                       <div
                         onPointerDown={(event) => {
                           event.stopPropagation();
-                          onEditText?.(mark.id);
+                          // A press on a box can become a drag or stay a tap.
+                          // The pointer is captured so the box keeps following a
+                          // finger that leaves its own rectangle, and which one
+                          // it was is decided by how far it went.
+                          try {
+                            event.currentTarget.setPointerCapture(event.pointerId);
+                          } catch {
+                            // A pointer that is already gone, or a synthetic one:
+                            // the drag still works without the capture.
+                          }
+                          textDragRef.current = {
+                            id: mark.id,
+                            x: event.clientX,
+                            y: event.clientY,
+                            moved: false,
+                            pageW: box.width,
+                            pageH: box.height,
+                          };
+                        }}
+                        onPointerMove={(event) => {
+                          const drag = textDragRef.current;
+                          if (!drag || drag.id !== mark.id) return;
+                          const dx = event.clientX - drag.x;
+                          const dy = event.clientY - drag.y;
+                          if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+                          drag.moved = true;
+                          drag.x = event.clientX;
+                          drag.y = event.clientY;
+                          onMoveText?.(mark.id, dx / drag.pageW, dy / drag.pageH);
+                        }}
+                        onPointerUp={(event) => {
+                          const drag = textDragRef.current;
+                          textDragRef.current = null;
+                          if (!drag || drag.id !== mark.id) return;
+                          event.stopPropagation();
+                          if (drag.moved) onTextMoved?.(mark.id);
+                          else onEditText?.(mark.id);
+                        }}
+                        onPointerCancel={() => {
+                          const drag = textDragRef.current;
+                          textDragRef.current = null;
+                          if (drag?.moved) onTextMoved?.(drag.id);
                         }}
                         dir={mark.dir}
                         style={{
@@ -911,6 +982,7 @@ export function InkLayer(props: InkLayerProps) {
                           borderRadius: 3,
                           padding: "1px 3px",
                           cursor: "text",
+                          boxShadow: selected.includes(mark.id) ? "0 0 0 1.5px rgba(79,140,255,.9)" : undefined,
                         }}
                       >
                         {mark.text}
