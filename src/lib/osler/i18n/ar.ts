@@ -1585,7 +1585,7 @@ export const ar = {
     "settings.ai.liveTranscriptsDesc":
       "إظهار النص على الشاشة أثناء وضع الصوت المباشر. مغلق افتراضيًا؛ يوفر حصة Live API ويبقي المحادثة صوتية فقط، مثل وضع صوت ChatGPT.",
 
-    "pdfs.eyebrow": "المكتبة",
+    "pdfs.eyebrow": "المستندات الدراسية",
     "pdfs.title": "ملفات PDF",
     "pdfs.subtitle": "الكتب والمراجع والمحاضرات، مرتبة في فولدرات زي الفلاش كاردز.",
     "pdfs.summary": "{files} ملف · {folders} فولدر",
@@ -1593,6 +1593,7 @@ export const ar = {
     "pdfs.rootFolder": "جذر المكتبة",
     "pdfs.back": "كل ملفات PDF",
     "pdfs.reader.back": "رجوع لملفات PDF",
+    "pdfs.open": "افتح",
     "pdfs.empty.title": "مفيش ملفات PDF لسه",
     "pdfs.empty.body": "ضيف أي ملف .pdf في فولدر من المكتبة وهتلاقيه هنا.",
     "library.title": "مكتبة المقالات",

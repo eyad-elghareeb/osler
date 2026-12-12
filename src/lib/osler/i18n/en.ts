@@ -1585,7 +1585,7 @@ export const en = {
     "settings.ai.liveTranscriptsDesc":
       "Show on-screen text during Live voice mode. Off by default; saves Live API quota and keeps the conversation purely audio, like ChatGPT voice mode.",
 
-    "pdfs.eyebrow": "Library",
+    "pdfs.eyebrow": "Study documents",
     "pdfs.title": "PDFs",
     "pdfs.subtitle": "Books, guidelines and lecture handouts, filed by folder.",
     "pdfs.summary": "{files} files · {folders} folders",
@@ -1593,6 +1593,7 @@ export const en = {
     "pdfs.rootFolder": "Library root",
     "pdfs.back": "All PDFs",
     "pdfs.reader.back": "Back to PDFs",
+    "pdfs.open": "Open",
     "pdfs.empty.title": "No PDFs yet",
     "pdfs.empty.body": "Add a .pdf to any library folder and it appears here.",
     "library.title": "Article Library",

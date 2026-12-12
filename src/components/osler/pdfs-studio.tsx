@@ -279,7 +279,7 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
               <p className="mb-4 text-2xs font-medium uppercase tracking-wider text-muted-foreground tabular-nums">
                 {t("pdfs.summary", { files: totalPdfs, folders: totalFolders })}
               </p>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                 {shelf.map(renderCard)}
               </div>
             </>
@@ -308,7 +308,7 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
             title={folder.title}
             subtitle={t("pdfs.count.pdfs", { n: countPdfs(folder) })}
           />
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
             {folder.items.map(renderCard)}
           </div>
         </div>
@@ -355,7 +355,15 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
   );
 }
 
-/** One shelf row: a folder you drill into, or a PDF you open. */
+/**
+ * One shelf row: a folder you drill into, or a PDF you open.
+ *
+ * The two must be unmistakable at a glance, because they do different things:
+ * a folder goes one level deeper, a PDF opens the reader. So the folder keeps
+ * a square chip and a chevron, and the PDF gets a page-shaped chip with a
+ * dog-ear and a plain "Open" verb instead of a chevron. A chevron on a PDF
+ * promised another level and then opened a document.
+ */
 function ShelfCard({
   title,
   isFolder,
@@ -370,32 +378,45 @@ function ShelfCard({
   /** Canonical deep link, so the context menu can copy/share this PDF. */
   link: string | null;
 }) {
+  const { t } = useI18n();
   return (
     <Motion.button
       type="button"
       onClick={onOpen}
       whileHover={{ y: -2 }}
       whileTap={{ scale: 0.995 }}
+      aria-label={isFolder ? title : `${title}, ${t("pdfs.open")}`}
       {...ctxLinkAttrs(link, title)}
       className="osler-fade-in group flex items-center gap-3 rounded-xl border border-border bg-card p-4 text-start transition-colors hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <span
-        className={cn(
-          "flex size-11 shrink-0 items-center justify-center rounded-xl border",
-          isFolder
-            ? "border-primary/20 bg-primary/10 text-primary"
-            : "border-warning/25 bg-warning-soft text-warning",
-        )}
-      >
-        {isFolder ? <Folder className="size-5" /> : <FileText className="size-5" />}
-      </span>
+      {isFolder ? (
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary">
+          <Folder className="size-5" />
+        </span>
+      ) : (
+        /* A page, not a square: taller than wide, with the corner folded. */
+        <span className="relative flex h-11 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[5px] border border-warning/30 bg-warning-soft text-warning">
+          <span
+            aria-hidden
+            className="absolute end-0 top-0 size-2.5 bg-background"
+            style={{ clipPath: "polygon(0 0, 100% 100%, 0 100%)" }}
+          />
+          <FileText className="size-4" />
+        </span>
+      )}
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 text-sm font-semibold leading-snug" title={title}>
           {title}
         </span>
         <span className="mt-0.5 block truncate text-2xs text-muted-foreground">{meta}</span>
       </span>
-      <ChevronRight className="size-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-muted-foreground rtl-flip-x" />
+      {isFolder ? (
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-muted-foreground rtl-flip-x" />
+      ) : (
+        <span className="shrink-0 text-2xs font-semibold uppercase tracking-wider text-primary-bright">
+          {t("pdfs.open")}
+        </span>
+      )}
     </Motion.button>
   );
 }
