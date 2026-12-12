@@ -359,6 +359,13 @@ export const TRAY_LENGTH = 60;
 /** How long the armed tool is drawn where it stands out of the bar. */
 export const RISEN_LENGTH = 76;
 
+/** How wide a tool stands in the tray. Read from the drawing's own viewBox, so
+ *  a re-cut drawing with a bigger tip or a slimmer body sizes itself. */
+export function toolSlotWidth(name: ToolName) {
+  const art = ART[name];
+  return (TRAY_LENGTH * art.w) / art.h;
+}
+
 export function ToolArt({
   name,
   size = 26,
@@ -376,7 +383,7 @@ export function ToolArt({
       className="osler-tool-slot"
       aria-hidden
       style={{
-        width: size,
+        width: tray ? width : size,
         height: size,
         position: tray ? "relative" : undefined,
         overflow: tray ? "visible" : undefined,
