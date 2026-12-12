@@ -100,7 +100,6 @@ export interface InkLayerProps {
   onMarks: (next: InkMark[]) => void;
   highlights: HighlightMark[];
   onHighlights: (next: HighlightMark[]) => void;
-  onEdited: () => void;
   /** Called with the number of selected strokes, so the bar can offer delete. */
   onSelection: (count: number) => void;
   labels: { lassoHint: string };
@@ -197,7 +196,7 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, nibAngle, marks, onMarks, highlights, onHighlights, onEdited, onSelection, labels } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, nibAngle, marks, onMarks, highlights, onHighlights, onSelection, labels } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
@@ -232,9 +231,8 @@ export function InkLayer(props: InkLayerProps) {
       );
       if (index < 0) return;
       onMarks(marks.filter((mark) => mark.id !== onPage[index].id));
-      onEdited();
     },
-    [marks, onMarks, onEdited],
+    [marks, onMarks],
   );
 
   // The pointer belongs to the layer only while a tool that draws is armed.
@@ -267,7 +265,6 @@ export function InkLayer(props: InkLayerProps) {
           // thing pdf.js could not do.
           event.preventDefault();
           onHighlights(highlights.map((mark) => (mark.id === target.id ? { ...mark, colour } : mark)));
-          onEdited();
           return;
         }
         return;
@@ -420,7 +417,6 @@ export function InkLayer(props: InkLayerProps) {
           });
         }
         onHighlights([...highlights, ...added]);
-        onEdited();
         selection.removeAllRanges();
         return;
       }
@@ -446,7 +442,6 @@ export function InkLayer(props: InkLayerProps) {
       setDraft(null);
       if (!current || current.points.length < 2) return;
       onMarks([...marks, current]);
-      onEdited();
     };
 
     container.addEventListener("pointerdown", down);
@@ -460,7 +455,7 @@ export function InkLayer(props: InkLayerProps) {
       container.removeEventListener("pointerup", up);
       container.removeEventListener("pointercancel", up);
     };
-  }, [container, active, tool, colour, weight, opacity, nibAngle, marks, highlights, onMarks, onHighlights, pages, onEdited, onSelection, eraseAt]);
+  }, [container, active, tool, colour, weight, opacity, nibAngle, marks, highlights, onMarks, onHighlights, pages, onSelection, eraseAt]);
 
   // Delete takes the lasso's strokes, the same key that removes anything else.
   React.useEffect(() => {
@@ -471,11 +466,10 @@ export function InkLayer(props: InkLayerProps) {
       onMarks(marks.filter((mark) => !selected.includes(mark.id)));
       setSelected([]);
       onSelection(0);
-      onEdited();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, marks, onMarks, onEdited, onSelection]);
+  }, [selected, marks, onMarks, onSelection]);
 
   const polygonPoints = (box: PageBox, points: number[]) => {
     const out: string[] = [];
