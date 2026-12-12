@@ -30,6 +30,7 @@ import type { ContentTreeNode } from "@/lib/osler/types";
 import { findNodeByUid } from "@/lib/osler/content";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
+import { AnnotationsFromReading } from "./annotations-dock";
 import { useI18n } from "./i18n-provider";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
@@ -306,6 +307,12 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                 {shelf.map(renderCard)}
+              </div>
+              {/* Everything marked in a PDF, across documents, so a page is
+                  findable without opening each file in turn. Renders nothing
+                  unless the annotations experiment is on. */}
+              <div className="mt-6">
+                <AnnotationsFromReading scope="pdf" />
               </div>
             </>
           )}

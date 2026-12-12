@@ -344,7 +344,7 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
   );
 }
 
-export function AnnotationsFromReading() {
+export function AnnotationsFromReading({ scope = "all" }: { scope?: "all" | "pdf" } = {}) {
   const { t } = useI18n();
   const enabled = isExperimentalOn("annotations");
   const [items, setItems] = React.useState<Annotation[]>([]);
@@ -380,8 +380,21 @@ export function AnnotationsFromReading() {
 
   if (!enabled) return null;
 
-  const groups = groupBySource(items);
-  const total = items.length;
+  // The PDFs hub shows the same list narrowed to what was marked in a PDF, so
+  // a student can find a page they marked without opening the documents one by
+  // one. One component, one merge, one set of links.
+  const shown = scope === "pdf" ? items.filter((item) => item.source.type === "pdf") : items;
+  const groups = groupBySource(shown);
+  const total = shown.length;
+  const emptyText = scope === "pdf" ? t("annotations.pdfMarks.empty") : t("annotations.reading.empty");
+  // A PDF is a document, not an article: the same list, the same count, the
+  // right word for what it is counting.
+  const subtitle = scope === "pdf"
+    ? groups.length === 1
+      ? t("annotations.pdfMarks.subtitleOne", { count: total })
+      : t("annotations.pdfMarks.subtitle", { count: total, sources: groups.length })
+    : t("annotations.reading.subtitle", { count: total, sources: groups.length });
+  const openLabel = scope === "pdf" ? t("annotations.pdfMarks.open") : t("annotations.openSource");
 
   const toNote = (item: Annotation) => {
     const draft = noteDraftFrom(item);
@@ -438,7 +451,9 @@ export function AnnotationsFromReading() {
   return (
     <section className="rounded-xl border border-border bg-card p-3 flex flex-col gap-3">
       <div className="flex items-start justify-between gap-2">
-        <h2 className="text-sm font-semibold">{t("annotations.reading.title")}</h2>
+        <h2 className="text-sm font-semibold">
+          {scope === "pdf" ? t("annotations.pdfMarks.title") : t("annotations.reading.title")}
+        </h2>
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -464,11 +479,11 @@ export function AnnotationsFromReading() {
       </div>
       {backupNote && <p className="text-xs text-muted-foreground">{backupNote}</p>}
       <div>
-        <p className="sr-only">{t("annotations.reading.subtitle", { count: total, sources: groups.length })}</p>
+        <p className="sr-only">{subtitle}</p>
         <p className="text-xs text-muted-foreground">
           {total === 0
-            ? t("annotations.reading.empty")
-            : t("annotations.reading.subtitle", { count: total, sources: groups.length })}
+            ? emptyText
+            : subtitle}
         </p>
       </div>
       {groups.map((group) => (
@@ -481,7 +496,7 @@ export function AnnotationsFromReading() {
               href={articleHref(group.source)}
               className="text-xs text-primary hover:underline shrink-0"
             >
-              {t("annotations.openSource")}
+              {openLabel}
             </Link>
           </div>
           {group.items.map((item) => (
