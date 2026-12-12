@@ -52,6 +52,27 @@ ok(bottom.y + bottom.size <= 792, "a tap at the foot keeps the box's first line 
 const corner = T.placeTextBox({ x: 0, y: 0 }, PAGE);
 eq([corner.x, corner.y], [T.TEXT_BOX_MARGIN_PT, T.TEXT_BOX_MARGIN_PT], "a tap in the corner stops at the margin");
 
+// ── which way the page reads ───────────────────────────────────────────────
+eq(T.pageDirection("Ischaemic heart disease is the leading cause"), "ltr", "an English page reads left to right");
+eq(T.pageDirection("الفصل الأول: أمراض القلب"), "rtl", "an Arabic page reads right to left");
+eq(T.pageDirection(""), "ltr", "a page with no text is left to right");
+eq(T.pageDirection("1234 5678 - 90% (a)"), "ltr", "digits and punctuation say nothing either way");
+eq(T.pageDirection("ECG 12-lead troponin: التروبونين"), "ltr", "a mostly Latin page with one Arabic word stays left to right");
+eq(T.pageDirection("التروبونين troponin"), "rtl", "and a mostly Arabic page with one Latin word reads right to left");
+
+// ── placing a box on a right-to-left page ──────────────────────────────────
+const rtl = T.placeTextBox({ x: 400, y: 400 }, PAGE, "rtl");
+eq(rtl.dir, "rtl", "the box carries the page's direction");
+ok(Math.abs(rtl.x + rtl.width - 400) < 0.001, "the tap is the box's right edge, which is where the page starts");
+eq(rtl.y, 400, "and the box still opens downwards from the tap");
+eq(T.placeTextBox({ x: 400, y: 400 }, PAGE).dir, "ltr", "a box placed without a direction reads left to right");
+const rtlRight = T.placeTextBox({ x: 611, y: 400 }, PAGE, "rtl");
+ok(rtlRight.x + rtlRight.width <= 612 - T.TEXT_BOX_MARGIN_PT + 0.001, "a right-to-left box tapped at the right edge stays on the page");
+const rtlLeft = T.placeTextBox({ x: 2, y: 400 }, PAGE, "rtl");
+ok(rtlLeft.x >= T.TEXT_BOX_MARGIN_PT - 0.001, "and one tapped at the left edge stops at the margin instead of hanging off it");
+const ltrSameTap = T.placeTextBox({ x: 2, y: 400 }, PAGE, "ltr");
+ok(Math.abs(ltrSameTap.x - T.TEXT_BOX_MARGIN_PT) < 0.001, "while a left-to-right box on the same tap opens to the right of it");
+
 // ── how tall the box is ────────────────────────────────────────────────────
 const box = { ...mid };
 const oneLine = T.boxHeight("hello", box.width, box.size);
@@ -104,6 +125,19 @@ ok(back !== null, "a stored box reads back");
 eq(back.text, "afterload first", "with its words");
 eq(back.colour, "#2f6fed", "and its colour");
 eq(back.box.x, box.x, "and the corner it was placed at");
+eq(back.box.dir, "ltr", "and the direction it was placed with");
+const rtlRecord = T.textAnnotation({
+  source: { type: "pdf", path: "cardiology-ar.pdf" },
+  box: rtl,
+  text: "التروبونين عالي الحساسية",
+  colour: "#2f6fed",
+  id: "tb-2",
+  now: 1000,
+});
+eq(T.readTextBox(rtlRecord).box.dir, "rtl", "a box placed on an Arabic page reads back right to left");
+const legacy = { ...record, anchor: { ...record.anchor } };
+delete legacy.anchor.dir;
+eq(T.readTextBox(legacy).box.dir, "ltr", "a box stored before the direction was recorded reads left to right");
 eq(T.readTextBox({ kind: "ink", anchor: { kind: "ink" } }), null, "a stroke does not read back as a box");
 eq(T.readTextBox({ kind: "text", anchor: { kind: "textbox" } }), null, "a box with no geometry is refused rather than drawn at zero");
 const empty = T.readTextBox({ ...record, anchor: { ...record.anchor, text: "" } });

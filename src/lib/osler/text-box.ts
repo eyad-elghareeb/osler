@@ -20,6 +20,31 @@ export const TEXT_BOX_SIZE_FRACTION = 0.021;
 /** The tightest a box may be dragged to the page's edges, in points. */
 export const TEXT_BOX_MARGIN_PT = 6;
 
+/** Which way a page reads. A box takes the page's direction rather than the
+ *  student's: in an Arabic chapter the box grows leftwards from the tap and its
+ *  lines start at the right edge, because that is where the page's own words
+ *  start. */
+export type TextDirection = "ltr" | "rtl";
+
+/** Hebrew, Arabic, Syriac, Thaana, NKo and the Arabic presentation forms. */
+const RTL_LETTER =
+  /[\u0590-\u05FF\u0600-\u06FF\u0700-\u074F\u0750-\u077F\u0780-\u07BF\u07C0-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
+const LTR_LETTER = /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/;
+
+/** The direction a page reads in, from its own text. Digits, punctuation and
+ *  whitespace say nothing either way, so a page of numbers stays left to right
+ *  and a page whose letters are mostly Arabic reads right to left. A page with
+ *  no letters at all is left to right, which is what a blank page looks like. */
+export function pageDirection(text: string): TextDirection {
+  let rtl = 0;
+  let ltr = 0;
+  for (const character of text) {
+    if (RTL_LETTER.test(character)) rtl += 1;
+    else if (LTR_LETTER.test(character)) ltr += 1;
+  }
+  return rtl > ltr ? "rtl" : "ltr";
+}
+
 export interface BoxAnchor {
   page: number;
   widthPt: number;
@@ -28,6 +53,7 @@ export interface BoxAnchor {
   y: number;
   width: number;
   size: number;
+  dir: TextDirection;
 }
 
 function clamp(value: number, low: number, high: number): number {
@@ -35,20 +61,26 @@ function clamp(value: number, low: number, high: number): number {
   return Math.min(Math.max(value, low), high);
 }
 
-/** A new box, placed so its top-left corner is at the tap and its width stays
- *  on the page. A tap near the right edge opens the box to the left of the
- *  finger instead of hanging it off the page, which is what a person expects
- *  and what a fixed width would not do. */
+/** A new box, placed so the corner the page starts at is under the tap and its
+ *  width stays on the page. On a left-to-right page that corner is the top-left
+ *  and the box opens to the right of the finger; on a right-to-left page it is
+ *  the top-right and the box opens to the left, so the first word typed lands
+ *  where a reader looks for the start of a line. Either way a tap too near the
+ *  edge the box would run off is opened the other way instead of hanging off
+ *  the sheet, which is what a person expects and what a fixed width would not
+ *  do. */
 export function placeTextBox(
   point: { x: number; y: number },
   page: { widthPt: number; heightPt: number; page: number },
+  dir: TextDirection = "ltr",
 ): BoxAnchor {
   const width = Math.max(24, page.widthPt * TEXT_BOX_WIDTH_FRACTION);
   const size = Math.max(6, page.widthPt * TEXT_BOX_SIZE_FRACTION);
   const margin = TEXT_BOX_MARGIN_PT;
-  const x = clamp(point.x, margin, Math.max(margin, page.widthPt - width - margin));
+  const left = dir === "rtl" ? point.x - width : point.x;
+  const x = clamp(left, margin, Math.max(margin, page.widthPt - width - margin));
   const y = clamp(point.y, margin, Math.max(margin, page.heightPt - size - margin));
-  return { page: page.page, widthPt: page.widthPt, heightPt: page.heightPt, x, y, width, size };
+  return { page: page.page, widthPt: page.widthPt, heightPt: page.heightPt, x, y, width, size, dir };
 }
 
 /** How tall a box is for the text in it. One line is one size, and every line
@@ -127,6 +159,7 @@ export function textAnnotation(input: {
       y: box.y,
       width: box.width,
       size: box.size,
+      dir: box.dir,
       text,
     },
     color: colour,
@@ -147,7 +180,7 @@ export function readTextBox(item: {
 }): { box: BoxAnchor; text: string; colour: string } | null {
   const anchor = item?.anchor as Partial<{
     kind: string; page: number; widthPt: number; heightPt: number;
-    x: number; y: number; width: number; size: number; text: string;
+    x: number; y: number; width: number; size: number; dir: string; text: string;
   }> | null;
   if (item?.kind !== "text" || !anchor || anchor.kind !== "textbox") return null;
   if (
@@ -170,6 +203,9 @@ export function readTextBox(item: {
       y: anchor.y,
       width: anchor.width,
       size: anchor.size,
+      // A box written before the page's direction was recorded reads left to
+      // right, which is how it was placed.
+      dir: anchor.dir === "rtl" ? "rtl" : "ltr",
     },
     text: typeof anchor.text === "string" ? anchor.text : "",
     colour: typeof item.color === "string" && item.color ? item.color : "#000000",

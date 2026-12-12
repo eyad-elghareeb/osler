@@ -22,7 +22,7 @@ import * as React from "react";
 import { Minus, Plus, Rows3, X } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool, type TextMark } from "./ink-layer";
-import { placeTextBox, readTextBox, type BoxAnchor } from "@/lib/osler/text-box";
+import { pageDirection, placeTextBox, readTextBox, type BoxAnchor } from "@/lib/osler/text-box";
 import { MarksPanel } from "./marks-panel";
 import { markRows } from "@/lib/osler/annotation-marks";
 import { digestFilename, marksMarkdown } from "@/lib/osler/annotation-export";
@@ -219,11 +219,24 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     async (page: number, u: number, v: number) => {
       const handle = handleRef.current;
       if (!handle) return;
-      const proxy = await handle.pdf.getPage(page);
+      // Only these two questions are asked of the page here, so only these two
+      // are named: the size the box is stored in, and the text that says which
+      // way the page reads.
+      const proxy = (await handle.pdf.getPage(page)) as unknown as {
+        getViewport(options: { scale: number }): { width: number; height: number };
+        getTextContent(): Promise<{ items: Array<{ str?: string }> }>;
+      };
       const view = proxy.getViewport({ scale: 1 });
+      // The box reads the way the page reads, so an Arabic chapter gets a box
+      // that starts at the right edge and wraps leftwards. The page's own text
+      // says which way that is; a page it cannot be read from stays left to
+      // right, which is what it looked like before.
+      const content = await proxy.getTextContent().catch(() => null);
+      const dir = pageDirection((content?.items ?? []).map((item) => item.str ?? "").join(" "));
       const box = placeTextBox(
         { x: u * view.width, y: v * view.height },
         { widthPt: view.width, heightPt: view.height, page: page - 1 },
+        dir,
       );
       const id = `t${Date.now().toString(36)}`;
       textBoxes.current.set(id, box);
@@ -236,6 +249,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
         size: box.size / box.heightPt,
         text: "",
         colour: activePen.colour,
+        dir: box.dir,
       };
       textsRef.current = [...textsRef.current, mark];
       setTexts(textsRef.current);
@@ -277,6 +291,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             y: box.y,
             width: box.width,
             size: box.size,
+            dir: box.dir,
             text: mark.text,
           },
           color: mark.colour,
@@ -517,6 +532,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
           size: read.box.size / read.box.heightPt,
           text: read.text,
           colour: read.colour,
+          dir: read.box.dir,
         });
       }
       textsRef.current = boxes;

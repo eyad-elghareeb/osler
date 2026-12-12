@@ -167,6 +167,11 @@ export interface TextBoxAnchor {
   width: number;
   /** The font size in PDF points. */
   size: number;
+  /** Which way the page reads, recorded when the box was placed. A box in an
+   *  Arabic chapter starts at its right edge and wraps leftwards; a box written
+   *  before this was recorded has no direction and reads left to right, which
+   *  is how it was placed. */
+  dir?: "ltr" | "rtl";
   text: string;
 }
 

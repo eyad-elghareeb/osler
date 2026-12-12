@@ -38,6 +38,7 @@ import {
 import type { InkStroke } from "@/lib/osler/annotations";
 import { pointerMayPaint, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage, toolPlacesText } from "@/lib/osler/ink-input";
 import { textInRects, type TextSpan } from "@/lib/osler/pdf-text-selection";
+import type { TextDirection } from "@/lib/osler/text-box";
 
 export type InkToolName = "pen" | "chisel" | "mono" | "pencil" | "eraser" | "lasso" | "ruler" | "pan";
 
@@ -146,6 +147,10 @@ export interface TextMark {
   size: number;
   text: string;
   colour: string;
+  /** Which way the box reads: the page's own direction, recorded when the box
+   *  was placed, so a box in an Arabic chapter keeps its right-to-left lines
+   *  after a reload and on another device. */
+  dir: TextDirection;
 }
 
 /**
@@ -871,6 +876,7 @@ export function InkLayer(props: InkLayerProps) {
                         onChange={(e) => onTextChange?.(mark.id, e.target.value)}
                         onBlur={() => onTextCommit?.(mark.id)}
                         aria-label="text"
+                        dir={mark.dir}
                         style={{
                           width: "100%",
                           height: "100%",
@@ -883,6 +889,7 @@ export function InkLayer(props: InkLayerProps) {
                           margin: 0,
                           resize: "none",
                           outline: "none",
+                          textAlign: mark.dir === "rtl" ? "right" : "left",
                         }}
                       />
                     ) : (
@@ -891,10 +898,12 @@ export function InkLayer(props: InkLayerProps) {
                           event.stopPropagation();
                           onEditText?.(mark.id);
                         }}
+                        dir={mark.dir}
                         style={{
                           whiteSpace: "pre-wrap",
                           font: `${size}px/1.35 ui-sans-serif, system-ui, sans-serif`,
                           color: mark.colour,
+                          textAlign: mark.dir === "rtl" ? "right" : "left",
                           // A typed box sits on a page that already has words on
                           // it, so it carries its own plate: without one the text
                           // lands on the printed line and neither can be read.
