@@ -210,9 +210,14 @@ export function strokeOutline(
   tapered = true,
 ): Point[] {
   if (!points.length) return [];
-  const widths = points.map((_, i) =>
-    tapered ? widthForPressure(pressures[i] ?? 0.5, base, min, max, curve) / 2 : base / 2,
-  );
+  // A hand that lifts leaves almost no pressure, and a stroke that pinches to
+  // nothing closes on itself with a ragged tail. A floor of a fifth of the
+  // base width keeps the tip fine without letting it tear.
+  const floor = Math.max(0.35, base * 0.18);
+  const widths = points.map((_, i) => {
+    const width = tapered ? widthForPressure(pressures[i] ?? 0.5, base, min, max, curve) : base;
+    return Math.max(width, floor) / 2;
+  });
   if (points.length === 1) {
     const [only] = points;
     const half = widths[0];

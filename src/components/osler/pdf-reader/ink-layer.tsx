@@ -53,10 +53,14 @@ export interface InkMark extends InkStroke {
 
 interface PageBox {
   page: number;
+  /** Position inside the scrolled content, for drawing. */
   left: number;
   top: number;
   width: number;
   height: number;
+  /** The page element itself, for hit-testing: a scrolled container moves the
+   *  page under the finger, and only the element knows where it is now. */
+  element: HTMLElement;
 }
 
 /** A text highlight on a page: one box per line it covers, normalised the same
@@ -113,20 +117,26 @@ function measurePages(container: HTMLElement | null): PageBox[] {
       top: shiftY + element.offsetTop,
       width: element.offsetWidth,
       height: element.offsetHeight,
+      element,
     });
   }
   return boxes;
 }
 
 function pageAt(boxes: PageBox[], container: HTMLElement, clientX: number, clientY: number) {
-  const base = container.getBoundingClientRect();
-  const x = clientX - base.left;
-  const y = clientY - base.top;
   for (const box of boxes) {
-    if (x >= box.left && x <= box.left + box.width && y >= box.top && y <= box.top + box.height) {
-      return { box, u: (x - box.left) / box.width, v: (y - box.top) / box.height };
+    // The page's own rect, so scrolling the document does not move the ink.
+    const rect = box.element.getBoundingClientRect();
+    if (
+      clientX >= rect.left &&
+      clientX <= rect.right &&
+      clientY >= rect.top &&
+      clientY <= rect.bottom
+    ) {
+      return { box, u: (clientX - rect.left) / rect.width, v: (clientY - rect.top) / rect.height };
     }
   }
+  void container;
   return null;
 }
 
@@ -291,9 +301,9 @@ export function InkLayer(props: InkLayerProps) {
       const boxes = pages.length ? pages : measurePages(container);
       const page = boxes.find((candidate) => candidate.page === box.page);
       if (!page) return;
-      const base = container.getBoundingClientRect();
-      const u = (event.clientX - base.left - page.left) / page.width;
-      const v = (event.clientY - base.top - page.top) / page.height;
+      const rect = page.element.getBoundingClientRect();
+      const u = (event.clientX - rect.left) / rect.width;
+      const v = (event.clientY - rect.top) / rect.height;
       const pressure = event.pressure || 0.5;
 
       if (tool === "eraser") {
@@ -340,27 +350,29 @@ export function InkLayer(props: InkLayerProps) {
       if (tool === "marker") {
         const selection = window.getSelection();
         if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
-        const base = container.getBoundingClientRect();
         const boxes = measurePages(container);
         const perPage = new Map<number, number[]>();
         for (const rect of Array.from(selection.getRangeAt(0).getClientRects())) {
           if (rect.width < 1 || rect.height < 1) continue;
-          const x = rect.left - base.left;
-          const y = rect.top - base.top;
-          const box = boxes.find(
-            (candidate) =>
-              x >= candidate.left - 2 &&
-              x <= candidate.left + candidate.width + 2 &&
-              y >= candidate.top - 2 &&
-              y <= candidate.top + candidate.height + 2,
-          );
+          // A selection that runs over a page break has rects on both pages,
+          // so each rect is placed on whichever page it actually sits on.
+          const box = boxes.find((candidate) => {
+            const boxRect = candidate.element.getBoundingClientRect();
+            return (
+              rect.left >= boxRect.left - 2 &&
+              rect.left <= boxRect.right + 2 &&
+              rect.top >= boxRect.top - 2 &&
+              rect.top <= boxRect.bottom + 2
+            );
+          });
           if (!box) continue;
+          const boxRect = box.element.getBoundingClientRect();
           const list = perPage.get(box.page) ?? [];
           list.push(
-            (x - box.left) / box.width,
-            (y - box.top) / box.height,
-            rect.width / box.width,
-            rect.height / box.height,
+            (rect.left - boxRect.left) / boxRect.width,
+            (rect.top - boxRect.top) / boxRect.height,
+            rect.width / boxRect.width,
+            rect.height / boxRect.height,
           );
           perPage.set(box.page, list);
         }
@@ -467,13 +479,22 @@ export function InkLayer(props: InkLayerProps) {
                 key={mark.id}
                 d={pathFor(mark, box)}
                 fill={mark.colour}
-                stroke="none"
+                stroke={mark.colour}
+                strokeWidth={0.75}
+                strokeLinejoin="round"
                 opacity={mark.opacity}
                 className={selected.includes(mark.id) ? "osler-ink-selected" : undefined}
               />
             ))}
             {draft && draft.page === box.page && (
-              <path d={pathFor(draft, box)} fill={draft.colour} stroke="none" opacity={draft.opacity} />
+              <path
+                d={pathFor(draft, box)}
+                fill={draft.colour}
+                stroke={draft.colour}
+                strokeWidth={0.75}
+                strokeLinejoin="round"
+                opacity={draft.opacity}
+              />
             )}
             {lasso && lasso.page === box.page && lasso.points.length > 3 && (
               <polygon
