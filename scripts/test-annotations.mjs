@@ -69,6 +69,17 @@ const pdfHighlight = {
   updatedAt: 1,
   schema: 1,
 };
+const quotedHighlight = {
+  ...pdfHighlight,
+  anchor: { ...pdfHighlight.anchor, quote: "Risk factors include smoking, hypertension." },
+};
+const quotedDraft = A.noteDraftFrom(quotedHighlight);
+ok(
+  quotedDraft.body.includes("> Risk factors include smoking, hypertension."),
+  "a note from a PDF highlight quotes the words that were marked",
+);
+ok(quotedDraft.title.startsWith("Risk factors"), "and is titled by them, like a text highlight");
+ok(quotedDraft.body.includes("Cardiology, page 3"), "while still naming the page");
 const pdfDraft = A.noteDraftFrom(pdfHighlight);
 ok(pdfDraft.title.includes("p.3"), "a highlight with no quote is titled by its page");
 ok(pdfDraft.body.includes("Cardiology, page 3"), "the note says which page the mark is on");

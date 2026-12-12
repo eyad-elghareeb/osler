@@ -270,6 +270,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
           rects,
           colour: item.color ?? "#fef08a",
           opacity: 0.6,
+          quote: page.quote,
         });
       }
       for (const item of items) {
@@ -379,7 +380,14 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             id: `${url}#hl#${page}`,
             kind: "highlight",
             source: { type: "pdf", path: url, title },
-            anchor: { kind: "rects", page: page - 1, widthPt: view.width, heightPt: view.height, rects },
+            anchor: {
+              kind: "rects",
+              page: page - 1,
+              widthPt: view.width,
+              heightPt: view.height,
+              rects,
+              quote: pageMarks.map((mark) => mark.quote).filter(Boolean).join(" ") || undefined,
+            },
             color: pageMarks[0]?.colour,
           });
         }

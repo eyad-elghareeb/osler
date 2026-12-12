@@ -77,6 +77,8 @@ export interface HighlightMark {
   rects: number[];
   colour: string;
   opacity: number;
+  /** The words under the boxes, so a note made from this mark can quote them. */
+  quote?: string;
 }
 
 export interface InkLayerProps {
@@ -368,6 +370,7 @@ export function InkLayer(props: InkLayerProps) {
         if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
         const boxes = measurePages(container);
         const perPage = new Map<number, number[]>();
+        const text = selection.toString().replace(/\s+/g, " ").trim();
         for (const rect of Array.from(selection.getRangeAt(0).getClientRects())) {
           if (rect.width < 1 || rect.height < 1) continue;
           // A selection that runs over a page break has rects on both pages,
@@ -407,7 +410,14 @@ export function InkLayer(props: InkLayerProps) {
         if (!perPage.size) return;
         const added: HighlightMark[] = [];
         for (const [page, rects] of perPage) {
-          added.push({ id: `hl-${Date.now()}-${page}`, page, rects, colour, opacity: Math.min(opacity, 0.6) });
+          added.push({
+            id: `hl-${Date.now()}-${page}`,
+            page,
+            rects,
+            colour,
+            opacity: Math.min(opacity, 0.6),
+            quote: text,
+          });
         }
         onHighlights([...highlights, ...added]);
         onEdited();
