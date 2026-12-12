@@ -79,6 +79,12 @@
   #  · connect-src wss://0.peerjs.com / wss://broker.emqx.io — P2P sync
   #    (PeerJS signaling + MQTT relay).
   #  · connect-src generativelanguage.googleapis.com — AI assistant (REST + WS).
+  #  · connect-src blob:  — the PDF reader fetches the document itself, and a
+  #    PDF the student imported is held in the browser, so its URL is a blob.
+  #    Without this the fetch is refused before a byte is read and the reader
+  #    shows "This PDF did not open". A blob URL can only be minted by the
+  #    page's own code from bytes it already holds, so this grants nothing
+  #    beyond reading the app's own files.
   #  · frame-src https:  — YouTube + Invidious video embeds (Invidious host is
   #    configurable via NEXT_PUBLIC_INVIDIOUS_HOST, so a scheme source is used).
   #    Tighten to your fixed hosts once they are stable.
@@ -87,4 +93,4 @@
   #  · font-src blob:   — embedded EPUB fonts are extracted to blob URLs.
   #  · frame-src blob:  — the EPUB book reader (epubjs renders each spine
   #    section into a same-origin blob: iframe with scripts disabled).
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com https://www.youtube.com; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: https:; font-src 'self' data: blob:; connect-src 'self' https://*.workers.dev wss://*.workers.dev https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com https://challenges.cloudflare.com https://0.peerjs.com wss://0.peerjs.com wss://broker.emqx.io:8084; media-src 'self' blob: https:; frame-src https://www.youtube.com https://www.youtube-nocookie.com https://challenges.cloudflare.com https: blob:; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com https://www.youtube.com; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: https:; font-src 'self' data: blob:; connect-src 'self' blob: https://*.workers.dev wss://*.workers.dev https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com https://challenges.cloudflare.com https://0.peerjs.com wss://0.peerjs.com wss://broker.emqx.io:8084; media-src 'self' blob: https:; frame-src https://www.youtube.com https://www.youtube-nocookie.com https://challenges.cloudflare.com https: blob:; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
