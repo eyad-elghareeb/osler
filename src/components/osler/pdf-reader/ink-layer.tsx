@@ -139,6 +139,9 @@ export interface InkLayerProps {
   onMoveText?: (id: string, du: number, dv: number) => void;
   /** The drag ended: the box is where the student put it, so it can be saved. */
   onTextMoved?: (id: string) => void;
+  /** A drag of a box's corner, in fractions of the page width since the last
+   *  move. The box wraps to the new width; the height follows from the text. */
+  onResizeText?: (id: string, du: number) => void;
   /** Boxes the student deleted, so the reader can drop their records. A box is
    *  a mark like a stroke, so a lasso and the Delete key take it too. */
   onRemoveTexts?: (ids: string[]) => void;
@@ -336,7 +339,7 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onDoubleTap, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onDoubleTap, onMoveText, onTextMoved, onResizeText, onRemoveTexts, onTextChange, onTextCommit, editingText = null } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   // Which pointers are pencils on the screen, and which one owns the stroke in
   // progress. Refs, because a stroke start re-renders the layer and the
@@ -357,7 +360,7 @@ export function InkLayer(props: InkLayerProps) {
   const penTapMarkRef = React.useRef<string | null>(null);
   /** A box under the finger: where the press started, and whether it has moved
    *  far enough to be a drag rather than a tap. */
-  const textDragRef = React.useRef<{ id: string; x: number; y: number; moved: boolean; pageW: number; pageH: number } | null>(null);
+  const textDragRef = React.useRef<{ id: string; x: number; y: number; moved: boolean; pageW: number; pageH: number; mode: "move" | "resize" } | null>(null);
   const [selected, setSelected] = React.useState<string[]>([]);
   // The axis a ruler stroke is locked to, so the student can see the line they
   // are drawing along rather than guessing at it. Normalised, like the marks.
@@ -444,7 +447,10 @@ export function InkLayer(props: InkLayerProps) {
         // This listener sits on the layer, so it runs before the box's own
         // React handler; it has to stand aside rather than guess.
         const target = event.target as Element | null;
-        if (target?.closest?.("foreignObject")) return;
+        // A press on a box, or on the handle that resizes one, belongs to that
+        // control. This listener runs before their own handlers, so it stands
+        // aside rather than placing a new box under the student's finger.
+        if (target?.closest?.("foreignObject") || target?.closest?.("[data-osler-text-handle]")) return;
         const boxes = measurePages(container);
         setPages(boxes);
         const hit = pageAt(boxes, container, event.clientX, event.clientY);
@@ -925,6 +931,65 @@ export function InkLayer(props: InkLayerProps) {
                 />
               </g>
             )}
+            {toolPlacesText(tool) &&
+              texts
+                .filter((mark) => mark.page === box.page && mark.id !== editingText)
+                .map((mark) => {
+                  const cx = (mark.dir === "rtl" ? mark.left : mark.left + mark.width) * box.width;
+                  const cy = (mark.top + mark.height) * box.height;
+                  return (
+                    <g key={`handle-${mark.id}`} data-osler-text-handle={mark.id}>
+                      <circle cx={cx} cy={cy} r={10} fill="rgba(79,140,255,.10)" pointerEvents="none" />
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={5}
+                        fill="#ffffff"
+                        stroke="rgba(79,140,255,.95)"
+                        strokeWidth={1.5}
+                        style={{ cursor: "nwse-resize", touchAction: "none" }}
+                        onPointerDown={(event) => {
+                          event.stopPropagation();
+                          try {
+                            event.currentTarget.setPointerCapture(event.pointerId);
+                          } catch {
+                            // A pointer that is already gone, or a synthetic one.
+                          }
+                          textDragRef.current = {
+                            id: mark.id,
+                            x: event.clientX,
+                            y: event.clientY,
+                            moved: false,
+                            pageW: box.width,
+                            pageH: box.height,
+                            mode: "resize",
+                          };
+                        }}
+                        onPointerMove={(event) => {
+                          const drag = textDragRef.current;
+                          if (!drag || drag.id !== mark.id || drag.mode !== "resize") return;
+                          const dx = event.clientX - drag.x;
+                          if (!drag.moved && Math.abs(dx) < 3) return;
+                          drag.moved = true;
+                          drag.x = event.clientX;
+                          // A right-to-left box grows the other way, so the drag
+                          // that makes it wider is the one towards the left.
+                          onResizeText?.(mark.id, (mark.dir === "rtl" ? -dx : dx) / drag.pageW);
+                        }}
+                        onPointerUp={() => {
+                          const drag = textDragRef.current;
+                          textDragRef.current = null;
+                          if (drag && drag.moved) onTextMoved?.(drag.id);
+                        }}
+                        onPointerCancel={() => {
+                          const drag = textDragRef.current;
+                          textDragRef.current = null;
+                          if (drag?.moved) onTextMoved?.(drag.id);
+                        }}
+                      />
+                    </g>
+                  );
+                })}
             {hover && hover.page === box.page && (
               <g data-osler-nib-preview="" pointerEvents="none">
                 <circle
@@ -1011,6 +1076,7 @@ export function InkLayer(props: InkLayerProps) {
                             moved: false,
                             pageW: box.width,
                             pageH: box.height,
+                            mode: "move",
                           };
                         }}
                         onPointerMove={(event) => {

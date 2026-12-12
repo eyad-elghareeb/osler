@@ -99,6 +99,23 @@ const pushed = T.moveTextBox(box, "hello", 5000, 5000);
 ok(pushed.x + pushed.width <= 612 - T.TEXT_BOX_MARGIN_PT + 0.001, "a box cannot be dragged off the right edge");
 ok(pushed.y <= 792 - T.TEXT_BOX_MARGIN_PT, "nor off the bottom");
 
+// ── resizing it ────────────────────────────────────────────────────────────
+const grown = T.resizeTextBox(box, 60);
+eq(grown.x, box.x, "a wider box keeps the edge the page starts at");
+ok(Math.abs(grown.width - (box.width + 60)) < 0.001, "and is wider by the drag");
+const shrunk = T.resizeTextBox(box, -10000);
+ok(Math.abs(shrunk.width - Math.max(24, box.size * T.TEXT_BOX_MIN_WIDTH_FACTOR)) < 0.001, "a box cannot be dragged narrower than it can be read");
+eq(shrunk.x, box.x, "and shrinking does not move it either");
+const wide = T.resizeTextBox(box, 10000);
+ok(wide.x + wide.width <= 612 - T.TEXT_BOX_MARGIN_PT + 0.001, "a box cannot be dragged past the page's margin");
+const rtlGrown = T.resizeTextBox(rtl, 60);
+ok(Math.abs(rtlGrown.x + rtlGrown.width - (rtl.x + rtl.width)) < 0.001, "a right-to-left box grows leftwards, so its right edge stays put");
+ok(rtlGrown.x < rtl.x, "which means its left edge moves");
+const wrapped = "the quick brown fox jumps over the lazy dog and keeps on running";
+const tall = T.boxHeight(wrapped, 200, 12);
+const short = T.boxHeight(wrapped, 400, 12);
+ok(short < tall, "a wider box is a shorter one, because the text re-wraps");
+
 // ── where it is drawn ──────────────────────────────────────────────────────
 const rect = T.boxRect(box, "hello");
 ok(Math.abs(rect.left - box.x / 612) < 1e-9, "the drawn box is the anchor as a fraction of the page");

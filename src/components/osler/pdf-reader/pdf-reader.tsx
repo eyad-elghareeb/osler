@@ -22,7 +22,7 @@ import * as React from "react";
 import { Minus, Plus, Rows3, X } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool, type TextMark } from "./ink-layer";
-import { boxHeight, moveTextBox, pageDirection, placeTextBox, readTextBox, type BoxAnchor } from "@/lib/osler/text-box";
+import { boxHeight, moveTextBox, pageDirection, placeTextBox, readTextBox, resizeTextBox, type BoxAnchor } from "@/lib/osler/text-box";
 import { MarksPanel } from "./marks-panel";
 import { markRows } from "@/lib/osler/annotation-marks";
 import { digestFilename, marksMarkdown } from "@/lib/osler/annotation-export";
@@ -383,6 +383,31 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     textsRef.current = textsRef.current.map((candidate) =>
       candidate.id === id
         ? { ...candidate, left: next.x / next.widthPt, top: next.y / next.heightPt }
+        : candidate,
+    );
+    setTexts(textsRef.current);
+  }, [remember]);
+
+  // A box resized by dragging its corner: the width changes, the height follows
+  // from the text, and the record is written when the drag ends.
+  const resizeText = React.useCallback((id: string, du: number) => {
+    const box = textBoxes.current.get(id);
+    const mark = textsRef.current.find((candidate) => candidate.id === id);
+    if (!box || !mark) return;
+    if (movingText.current !== id) {
+      remember();
+      movingText.current = id;
+    }
+    const next = resizeTextBox(box, du * box.widthPt);
+    textBoxes.current.set(id, next);
+    textsRef.current = textsRef.current.map((candidate) =>
+      candidate.id === id
+        ? {
+            ...candidate,
+            left: next.x / next.widthPt,
+            width: next.width / next.widthPt,
+            height: boxHeightFraction(next, candidate.text),
+          }
         : candidate,
     );
     setTexts(textsRef.current);
@@ -992,6 +1017,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             onDoubleTap={switchPen}
             onMoveText={moveText}
             onTextMoved={commitText}
+            onResizeText={resizeText}
             onRemoveTexts={removeTexts}
             onTextChange={changeText}
             onTextCommit={commitText}
