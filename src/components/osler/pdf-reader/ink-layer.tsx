@@ -36,6 +36,7 @@ import {
   type VelocityState,
 } from "@/lib/osler/ink-geometry";
 import type { InkStroke } from "@/lib/osler/annotations";
+import { pointerMayPaint, pointerOwnsStroke, toolHoldsPageGestures } from "@/lib/osler/ink-input";
 import { textInRects, type TextSpan } from "@/lib/osler/pdf-text-selection";
 
 export type InkToolName = "pen" | "chisel" | "mono" | "pencil" | "eraser" | "lasso" | "ruler";
@@ -289,6 +290,12 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
 export function InkLayer(props: InkLayerProps) {
   const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
+  // Which pointers are pencils on the screen, and which one owns the stroke in
+  // progress. Refs, because a stroke start re-renders the layer and the
+  // listeners are re-subscribed: a palm that arrived before the pencil has to
+  // still be a palm afterwards.
+  const pencilsRef = React.useRef<Set<number>>(new Set());
+  const strokePointerRef = React.useRef<number | null>(null);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
   const [selected, setSelected] = React.useState<string[]>([]);
@@ -350,10 +357,26 @@ export function InkLayer(props: InkLayerProps) {
     if (!container || !active) return;
     const style = container.style;
     const previous = style.touchAction;
-    if (tool !== "marker") style.touchAction = "none";
+    // The pencils on the screen and the pointer that owns the stroke in
+    // progress live in refs, not in this closure: starting a stroke re-measures
+    // the pages, which re-renders and re-subscribes these listeners, and a palm
+    // that arrived before the pencil would otherwise be forgotten half a
+    // gesture later.
+    const pencilsDown = pencilsRef.current;
+    const owns = () => strokePointerRef.current;
+    // Only the tools a finger works need the page's own gestures held off. With
+    // a pen armed the page keeps its pan and pinch, so a hand can still scroll.
+    if (toolHoldsPageGestures(tool)) style.touchAction = "none";
 
     const down = (event: PointerEvent) => {
       if (event.button !== 0 && event.pointerType === "mouse") return;
+      const pencilDown = pencilsDown.size > 0;
+      if (event.pointerType === "pen") pencilsDown.add(event.pointerId);
+      // A finger moves the page, and a palm is a finger that arrives while the
+      // pencil is already down. Neither is a stroke, and neither is ours to
+      // preventDefault: leaving it alone is what keeps the page scrolling.
+      if (!pointerMayPaint({ pointerType: event.pointerType, tool, pencilDown })) return;
+      strokePointerRef.current = event.pointerId;
       const boxes = measurePages(container);
       setPages(boxes);
       const hit = pageAt(boxes, container, event.clientX, event.clientY);
@@ -448,6 +471,9 @@ export function InkLayer(props: InkLayerProps) {
     const move = (event: PointerEvent) => {
       const box = drawing.current;
       if (!box) return;
+      // A palm sliding across the page while the pencil writes is not the hand
+      // drawing: only the pointer that started the stroke moves it.
+      if (!pointerOwnsStroke(event.pointerId, owns())) return;
       const boxes = pages.length ? pages : measurePages(container);
       const page = boxes.find((candidate) => candidate.page === box.page);
       if (!page) return;
@@ -517,7 +543,10 @@ export function InkLayer(props: InkLayerProps) {
       setDraft(next);
     };
 
-    const up = () => {
+    const up = (event: PointerEvent) => {
+      if (event.pointerType === "pen") pencilsDown.delete(event.pointerId);
+      if (!pointerOwnsStroke(event.pointerId, owns())) return;
+      strokePointerRef.current = null;
       drawing.current = null;
       setRulerGuide(null);
       if (tool === "marker") {
