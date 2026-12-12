@@ -19,7 +19,7 @@
 
 import * as React from "react";
 import { ChevronDown, ChevronUp, Plus, Redo2, Undo2, MoreHorizontal } from "lucide-react";
-import { ROW_HEIGHT, ToolArt, toolSlotWidth, toolStands, type ToolName } from "./tool-icons";
+import { ICON_TRAY_LENGTH, ROW_HEIGHT, TRAY_LENGTH, ToolArt, toolSlotWidthAt, type ToolName } from "./tool-icons";
 
 export type BarTool = "none" | ToolName;
 export type BarEdge = "bottom" | "top" | "left" | "right";
@@ -39,15 +39,21 @@ export const BAR_COLOURS: BarColour[] = [
   { id: "violet", hex: "#8b5cf6" },
 ];
 
-const TOOLS: { id: ToolName; label: string; live: boolean }[] = [
+/** The pens, left to right. */
+const PEN_TOOLS: { id: ToolName; label: string; live: boolean }[] = [
   { id: "pen", label: "pen", live: true },
   { id: "chisel", label: "chisel", live: true },
   { id: "mono", label: "mono", live: true },
   { id: "marker", label: "marker", live: true },
+  { id: "pencil", label: "pencil", live: true },
+];
+
+/** The tools drawn as line icons rather than pens. They do a different job, so
+ *  they sit together on the right of the pens and are drawn a step smaller. */
+const ICON_TOOLS: { id: ToolName; label: string; live: boolean }[] = [
   { id: "eraser", label: "eraser", live: true },
   { id: "lasso", label: "lasso", live: true },
   { id: "ruler", label: "ruler", live: true },
-  { id: "pencil", label: "pencil", live: true },
 ];
 
 interface AnnotationsBarProps {
@@ -110,7 +116,11 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
   const [popover, setPopover] = React.useState(false);
   const barRef = React.useRef<HTMLDivElement>(null);
   const toolRefs = React.useRef<Partial<Record<ToolName, HTMLButtonElement | null>>>({});
-  const [popoverLeft, setPopoverLeft] = React.useState<number | null>(null);
+  // Where the panel sits: over the tool it belongs to, and just clear of that
+  // tool's own tip. Both are measured from the bar rather than assumed, so a
+  // re-cut drawing that stands taller moves the panel up with it and no band of
+  // empty bar is left under the panel.
+  const [popoverAt, setPopoverAt] = React.useState<{ left: number | null; gap: number }>({ left: null, gap: 24 });
   const drag = React.useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   // A row that scrolls has to look scrollable. A dot cut off at the edge reads
@@ -148,10 +158,50 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
 
   const armed = tool !== "none";
 
-  // The eight tools sit as one cluster: each slot is only as wide as its own
-  // drawing plus this much air on each side, so the row reads as a row of tools
-  // rather than eight evenly spaced boxes.
+  // A tool with no options of its own opens no panel: the eraser, the lasso and
+  // the ruler have nothing to set, and a panel with a weight row they ignore
+  // would be a row of controls that do not do anything.
+  const hasOptions = (id: ToolName) => PEN_TOOLS.some((t) => t.id === id);
+
+  // The pens sit as one cluster: each slot is only as wide as its own drawing
+  // plus this much air on each side, so the row reads as a row of tools rather
+  // than eight evenly spaced boxes. The icon tools take a narrower slot and a
+  // smaller drawing, which is what separates the two groups.
   const TOOL_SLOT_PAD = 3;
+  const ICON_SLOT_PAD = 2.5;
+
+  // One tool button. The slot's width comes from the drawing's own viewBox, so
+  // a re-cut drawing sizes itself and the bar's layout follows it.
+  const toolButton = (
+    t: { id: ToolName; label: string; live: boolean },
+    length: number,
+    pad: number,
+  ) => {
+    const isArmed = tool === t.id;
+    return (
+      <button
+        key={t.id}
+        ref={(el) => { toolRefs.current[t.id] = el; }}
+        type="button"
+        onClick={() => (t.live ? pick(t.id) : undefined)}
+        disabled={!t.live}
+        aria-pressed={isArmed}
+        aria-label={t.live ? labels.tools[t.id] : `${labels.tools[t.id]} — ${labels.notYet}`}
+        title={t.live ? labels.tools[t.id] : `${labels.tools[t.id]} — ${labels.notYet}`}
+        style={{ width: Math.round(toolSlotWidthAt(t.id, length)) + pad * 2, height: ROW_HEIGHT }}
+        className={
+          "relative grid shrink-0 place-items-center rounded-[14px] " +
+          (isArmed
+            ? "bg-white/10 text-[#cfe0ff]"
+            : t.live
+              ? "text-white/70 hover:bg-white/5"
+              : "text-white/25")
+        }
+      >
+        <ToolArt name={t.id} size={26} tray={!vertical} trayLength={length} />
+      </button>
+    );
+  };
 
   // The popover sits above the tool it belongs to, not above the bar: that is
   // what makes it feel attached to the pencil in the hand.
@@ -163,8 +213,30 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
       return;
     }
     onTool(id);
-    setPopover(true);
+    setPopover(hasOptions(id));
   };
+
+  React.useEffect(() => {
+    if (!popover || !armed) return;
+    const place = () => {
+      const bar = barRef.current;
+      const button = toolRefs.current[tool as ToolName];
+      const host = bar?.parentElement;
+      if (!bar || !button || !host) return;
+      const b = bar.getBoundingClientRect();
+      const t = button.getBoundingClientRect();
+      const art = button.querySelector("svg");
+      const a = art?.getBoundingClientRect();
+      const h = host.getBoundingClientRect();
+      // Clear the drawing's own tip when it stands out of the tray, and leave a
+      // hair of air above the bar when it does not.
+      const stand = a ? Math.max(0, Math.round(b.top - a.top)) : 0;
+      setPopoverAt({ left: Math.round(t.left + t.width / 2 - h.left), gap: stand + 6 });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [popover, armed, tool, edge, weight, colour]);
 
   // Drag anywhere on the bar's own background to move it to an edge.
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -287,32 +359,9 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
             </button>
             <span className="mx-1 h-5 w-px shrink-0 bg-white/10" aria-hidden />
 
-            {TOOLS.map((t) => {
-              const isArmed = tool === t.id;
-              return (
-                <button
-                  key={t.id}
-                  ref={(el) => { toolRefs.current[t.id] = el; }}
-                  type="button"
-                  onClick={() => (t.live ? pick(t.id) : undefined)}
-                  disabled={!t.live}
-                  aria-pressed={isArmed}
-                  aria-label={t.live ? labels.tools[t.id] : `${labels.tools[t.id]} — ${labels.notYet}`}
-                  title={t.live ? labels.tools[t.id] : `${labels.tools[t.id]} — ${labels.notYet}`}
-                  style={{ width: Math.round(toolSlotWidth(t.id)) + TOOL_SLOT_PAD * 2, height: ROW_HEIGHT }}
-                  className={
-                    "relative grid shrink-0 place-items-center rounded-[14px] " +
-                    (isArmed
-                      ? "bg-white/10 text-[#cfe0ff]"
-                      : t.live
-                        ? "text-white/70 hover:bg-white/5"
-                        : "text-white/25")
-                  }
-                >
-                  <ToolArt name={t.id} size={26} tray={!vertical} />
-                </button>
-              );
-            })}
+            {PEN_TOOLS.map((t) => toolButton(t, TRAY_LENGTH, TOOL_SLOT_PAD))}
+            <span className="w-1 shrink-0" aria-hidden />
+            {ICON_TOOLS.map((t) => toolButton(t, ICON_TRAY_LENGTH, ICON_SLOT_PAD))}
 
             <span className="mx-1 h-5 w-px shrink-0 bg-white/10" aria-hidden />
 
@@ -371,9 +420,18 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
 
           </div>
           {popover && armed && (
-              <div style={popoverLeft === null ? undefined : { left: popoverLeft, transform: "translateX(-50%)" }}
-              className="pointer-events-auto absolute bottom-[calc(100%+70px)] z-30 w-max rounded-2xl bg-[rgba(32,38,48,.97)] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,.5)]">
-                <div className="flex items-end gap-1.5">
+              <div
+              style={{
+                // The panel clears the armed tool's own tip, so the gap above the
+                // bar is the tool's height and not a fixed band of empty space.
+                bottom: `calc(100% + ${popoverAt.gap}px)`,
+                ...(popoverAt.left === null ? {} : { left: popoverAt.left, transform: "translateX(-50%)" }),
+              }}
+              className="pointer-events-auto absolute z-30 flex w-[152px] flex-col gap-2 rounded-2xl bg-[rgba(32,38,48,.97)] p-2.5 shadow-[0_14px_34px_rgba(0,0,0,.5)]">
+                {/* Only the rows this tool has. The panel is as tall as its own
+                    controls, so a tool without a pressure row carries no band
+                    where that row would have been. */}
+                <div className="grid grid-cols-3 gap-1">
                   {[1, 2, 3].map((w) => (
                     <button
                       key={w}
@@ -382,7 +440,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                       aria-label={`${labels.weight} ${w}`}
                       aria-pressed={weight === w}
                       className={
-                        "grid h-7 w-8 place-items-center rounded-lg " +
+                        "grid h-7 place-items-center rounded-lg " +
                         (weight === w ? "bg-white/15" : "")
                       }
                     >
@@ -394,8 +452,8 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                   ))}
                 </div>
                 {tool === "chisel" && (
-                  <label className="mt-2 flex items-center gap-2 text-[10px] text-white/60">
-                    <span className="tabular-nums">{Math.round((nibAngle * 180) / Math.PI)}°</span>
+                  <label className="flex items-center gap-2 text-[10px] text-white/60">
+                    <span className="w-7 shrink-0 tabular-nums">{Math.round((nibAngle * 180) / Math.PI)}°</span>
                     <input
                       type="range"
                       min={15}
@@ -404,7 +462,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                       value={Math.round((nibAngle * 180) / Math.PI)}
                       onChange={(e) => onNibAngle((Number(e.target.value) * Math.PI) / 180)}
                       aria-label={labels.nibAngle}
-                      className="h-1 w-24 accent-[#4f8cff]"
+                      className="h-1 min-w-0 flex-1 accent-[#4f8cff]"
                     />
                   </label>
                 )}
@@ -415,7 +473,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                     aria-pressed={pressure}
                     aria-label={labels.pressure}
                     className={
-                      "mt-2 flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1 text-[10px] " +
+                      "flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1 text-[10px] " +
                       (pressure ? "bg-[rgba(79,140,255,.18)] text-white/85" : "bg-white/5 text-white/55")
                     }
                   >
@@ -435,8 +493,8 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                     </span>
                   </button>
                 )}
-                <label className="mt-2 flex items-center gap-2 text-[10px] text-white/60">
-                  <span className="tabular-nums">{Math.round(opacity * 100)}%</span>
+                <label className="flex items-center gap-2 text-[10px] text-white/60">
+                  <span className="w-7 shrink-0 tabular-nums">{Math.round(opacity * 100)}%</span>
                   <input
                     type="range"
                     min={10}
@@ -444,7 +502,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                     value={Math.round(opacity * 100)}
                     onChange={(e) => onOpacity(Number(e.target.value) / 100)}
                     aria-label={labels.opacity}
-                    className="h-1 w-24 accent-[#4f8cff]"
+                    className="h-1 min-w-0 flex-1 accent-[#4f8cff]"
                   />
                 </label>
               </div>

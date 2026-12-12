@@ -195,24 +195,37 @@ export function toolStands(name: ToolName) {
   return (ART[name].h * TRAY_LENGTH) / ROW_UNIT > ROW_HEIGHT;
 }
 
-/** How wide a tool stands in the tray. Read from the drawing's own viewBox, so
- *  a re-cut drawing with a bigger tip or a slimmer body sizes itself. */
-export function toolSlotWidth(name: ToolName) {
+/** How long the icon tools are drawn: a step shorter than the pens, so the
+ *  group on the right of the tray reads as a different kind of control. */
+export const ICON_TRAY_LENGTH = 46;
+
+/** How wide a tool stands in the tray at a given drawn length. Read from the
+ *  drawing's own viewBox, so a re-cut drawing with a bigger tip or a slimmer
+ *  body sizes itself. */
+export function toolSlotWidthAt(name: ToolName, length: number) {
   const art = ART[name];
-  return (art.w * TRAY_LENGTH) / ROW_UNIT;
+  return (art.w * length) / ROW_UNIT;
+}
+
+/** How wide a tool stands in the tray. */
+export function toolSlotWidth(name: ToolName) {
+  return toolSlotWidthAt(name, TRAY_LENGTH);
 }
 
 export function ToolArt({
   name,
   size = 26,
   tray = false,
+  trayLength = TRAY_LENGTH,
 }: {
   name: ToolName;
   size?: number;
   tray?: boolean;
+  /** How long the tool is drawn where it stands in the tray. */
+  trayLength?: number;
 }) {
   const art = ART[name];
-  const length = ((tray ? TRAY_LENGTH : size) * art.h) / ROW_UNIT;
+  const length = ((tray ? trayLength : size) * art.h) / ROW_UNIT;
   const width = (length * art.w) / art.h;
   // A long tool stands on the bar's floor with its tip up and the bar crops its
   // foot. A drawing shorter than the row is whole, so it sits centred in it.
