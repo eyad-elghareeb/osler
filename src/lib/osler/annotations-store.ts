@@ -21,6 +21,8 @@ import {
 } from "./idb-cache";
 import {
   ANNOTATION_SCHEMA,
+  canonicalSourcePath,
+  migrateSourceIdentity,
   type Annotation,
   type AnnotationAnchor,
   type AnnotationKind,
@@ -39,9 +41,25 @@ let cache: Annotation[] | null = null;
 async function load(): Promise<Annotation[]> {
   if (cache) return cache;
   const rows = await idbGetAll<{ key: string; value: Annotation }>(STORE);
-  cache = (rows ?? [])
+  const stored = (rows ?? [])
     .map((row) => row?.value)
     .filter((value): value is Annotation => Boolean(value) && typeof value === "object");
+  // Records written before sources had a stable identity carry the URL the
+  // reader happened to load. Move them onto the file's own path once, here,
+  // so every read after this one is looking at one name per document.
+  const moved = new Map<string, Annotation>();
+  for (const item of stored) {
+    const next = migrateSourceIdentity(item);
+    if (next) moved.set(item.id, next);
+  }
+  if (moved.size) {
+    for (const [oldId, next] of moved) {
+      await idbPut(STORE, next.id, next);
+      if (next.id !== oldId) await idbDelete(STORE, oldId);
+    }
+    console.info(`annotations: moved ${moved.size} record(s) onto their file's path`);
+  }
+  cache = stored.map((item) => moved.get(item.id) ?? item);
   return cache;
 }
 
@@ -65,7 +83,12 @@ export const annotationsStore = {
   },
 
   async listForSource(path: string): Promise<Annotation[]> {
-    return (await annotationsStore.list()).filter((item) => item.source.path === path);
+    // Compared by identity, not by the string a caller happens to hold: a
+    // stored record may still name its source by a URL.
+    const wanted = canonicalSourcePath(path);
+    return (await annotationsStore.list()).filter(
+      (item) => canonicalSourcePath(item.source.path) === wanted,
+    );
   },
 
   async get(id: string): Promise<Annotation | null> {
@@ -78,13 +101,18 @@ export const annotationsStore = {
    *  wipe words the student wrote. */
   async save(input: NewAnnotation): Promise<Annotation> {
     const all = await load();
-    const existing = all.find((item) => item.id === input.id);
+    // Write the identity, never the URL a page was served from.
+    const path = canonicalSourcePath(input.source.path) || input.source.path;
+    const rawPath = input.source.path;
+    const id =
+      rawPath && input.id.startsWith(`${rawPath}#`) ? `${path}${input.id.slice(rawPath.length)}` : input.id;
+    const existing = all.find((item) => item.id === id);
     const now = Date.now();
     const next: Annotation = {
       schema: ANNOTATION_SCHEMA,
-      id: input.id,
+      id,
       kind: input.kind,
-      source: input.source,
+      source: { ...input.source, path },
       anchor: input.anchor,
       color: input.color,
       note: input.note ?? existing?.note,

@@ -397,6 +397,62 @@ export function inkStrokeBytes(packed: number[]): number {
   return packed.length * 5;
 }
 
+/**
+ * The identity of a source, independent of how this deployment serves it.
+ *
+ * A PDF's path used to be recorded as the URL the reader happened to load:
+ * "/osler-content/pdf/cardio/ch3.pdf" on a self-hosted instance,
+ * "https://<host>/v1/content/pdf/cardio/ch3.pdf" on a cloud one, and
+ * "content-files/pdf/cardio/ch3.pdf" as the storage key. Those are three names
+ * for one document, and marks saved under one are invisible to the other two,
+ * so a deployment change or a second device loses the student's work. What the
+ * marks belong to is the file, and that is the part after the category prefix.
+ */
+const SOURCE_PREFIXES = [
+  "/osler-content/pdf/",
+  "osler-content/pdf/",
+  "/osler-content/library/",
+  "osler-content/library/",
+  "content-files/pdf/",
+  "content-files/library/",
+  "/v1/content/pdf/",
+  "v1/content/pdf/",
+  "/v1/content/library/",
+  "v1/content/library/",
+];
+
+export function canonicalSourcePath(path: string): string {
+  let value = (path ?? "").trim();
+  if (!value) return "";
+  // A full URL: keep the path, drop the origin, the query and any fragment.
+  const scheme = value.indexOf("://");
+  if (scheme !== -1) {
+    const afterOrigin = value.slice(scheme + 3);
+    const slash = afterOrigin.indexOf("/");
+    value = slash === -1 ? "" : afterOrigin.slice(slash);
+  }
+  value = value.split("#")[0].split("?")[0];
+  for (const prefix of SOURCE_PREFIXES) {
+    const at = value.indexOf(prefix);
+    if (at !== -1) return value.slice(at + prefix.length).replace(/^\/+/, "");
+  }
+  return value.replace(/^\/+/, "");
+}
+
+/**
+ * The same record under the new identity, or null when it already has it.
+ *
+ * A record's id embeds its source path ("<path>#ink#<page>"), so the id has to
+ * move with the path or the next save would write a second copy beside it.
+ */
+export function migrateSourceIdentity(item: Annotation): Annotation | null {
+  const path = canonicalSourcePath(item.source.path);
+  if (!path || path === item.source.path) return null;
+  const oldPath = item.source.path;
+  const id = item.id.startsWith(`${oldPath}#`) ? `${path}${item.id.slice(oldPath.length)}` : item.id;
+  return { ...item, id, source: { ...item.source, path } };
+}
+
 export function liveAnnotations(items: Annotation[]): Annotation[] {
   return items.filter((item) => item && !item.deletedAt);
 }

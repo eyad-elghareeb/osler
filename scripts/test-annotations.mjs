@@ -100,6 +100,32 @@ eq(
   "a source with no section of its own gets no link",
 );
 
+// ── the identity of a source ────────────────────────────────────────────────
+// One document, three names: a self-hosted URL, a cloud URL and a storage key.
+// Marks have to be filed under the file, not under whichever name the reader
+// happened to hold, or a deployment change loses them.
+eq(A.canonicalSourcePath("/osler-content/pdf/cardio/ch3.pdf"), "cardio/ch3.pdf", "a bundled PDF path");
+eq(
+  A.canonicalSourcePath("https://osler.test/v1/content/pdf/cardio/ch3.pdf?x=1#p2"),
+  "cardio/ch3.pdf",
+  "a cloud PDF URL, without its origin, query or fragment",
+);
+eq(A.canonicalSourcePath("content-files/pdf/cardio/ch3.pdf"), "cardio/ch3.pdf", "a storage key");
+eq(A.canonicalSourcePath("/osler-content/library/cardio/stemi.md"), "cardio/stemi.md", "a bundled article path");
+eq(A.canonicalSourcePath("cardio/stemi.md"), "cardio/stemi.md", "an article path is already an identity");
+eq(A.canonicalSourcePath(""), "", "no path is no identity");
+// The same document under two names lands on one record, and the id moves with
+// the path so the next save cannot leave a second copy behind.
+const legacyRecord = {
+  ...pdfHighlight,
+  id: "/osler-content/pdf/pdfs/cardio.pdf#ink#2",
+  source: { type: "pdf", path: "/osler-content/pdf/pdfs/cardio.pdf", title: "Cardiology" },
+};
+const movedRecord = A.migrateSourceIdentity(legacyRecord);
+eq(movedRecord.source.path, "pdfs/cardio.pdf", "a legacy record moves onto its file's path");
+eq(movedRecord.id, "pdfs/cardio.pdf#ink#2", "and its id moves with it");
+eq(A.migrateSourceIdentity(movedRecord), null, "a record is migrated once, not every load");
+
 // ── fingerprint ─────────────────────────────────────────────────────────────
 const body = "Ischaemic heart disease presents with chest pain. The pain radiates.";
 eq(

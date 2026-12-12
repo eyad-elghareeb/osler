@@ -23,6 +23,7 @@ import { Minus, Plus, Rows3 } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./ink-layer";
 import { annotationsStore } from "@/lib/osler/annotations-store";
+import { canonicalSourcePath } from "@/lib/osler/annotations";
 
 import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
@@ -75,9 +76,16 @@ export interface PdfReaderProps {
    *  was made on, and following it back should land on that page rather than
    *  at the top of the document. */
   startPage?: number;
+  /** The file's path inside its category ("cardio/ch3.pdf"). Marks belong to
+   *  that, not to the URL this page was served from, so they survive a change
+   *  of origin or deployment. */
+  sourcePath?: string;
 }
 
-export function PdfReader({ url, title, startPage }: PdfReaderProps) {
+export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps) {
+  // What marks are filed under. Falls back to the URL for a caller that has no
+  // path, which the store then canonicalises.
+  const source = React.useMemo(() => canonicalSourcePath(sourcePath ?? url) || url, [sourcePath, url]);
   const { t } = useI18n();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const viewerRef = React.useRef<HTMLDivElement | null>(null);
@@ -254,7 +262,7 @@ export function PdfReader({ url, title, startPage }: PdfReaderProps) {
     let cancelled = false;
     inkLoaded.current = false;
     void (async () => {
-      const items = await annotationsStore.listForSource(url);
+      const items = await annotationsStore.listForSource(source);
       const marks: InkMark[] = [];
       const found: HighlightMark[] = [];
       for (const item of items) {
@@ -362,9 +370,9 @@ export function PdfReader({ url, title, startPage }: PdfReaderProps) {
             strokes,
           };
           await annotationsStore.save({
-            id: `${url}#ink#${page}`,
+            id: `${source}#ink#${page}`,
             kind: "ink",
-            source: { type: "pdf", path: url, title },
+            source: { type: "pdf", path: source, title },
             anchor,
             color: pageMarks[0]?.colour,
           });
@@ -390,9 +398,9 @@ export function PdfReader({ url, title, startPage }: PdfReaderProps) {
             }
           }
           await annotationsStore.save({
-            id: `${url}#hl#${page}`,
+            id: `${source}#hl#${page}`,
             kind: "highlight",
-            source: { type: "pdf", path: url, title },
+            source: { type: "pdf", path: source, title },
             anchor: {
               kind: "rects",
               page: page - 1,
@@ -404,7 +412,7 @@ export function PdfReader({ url, title, startPage }: PdfReaderProps) {
             color: pageMarks[0]?.colour,
           });
         }
-        const existing = await annotationsStore.listForSource(url);
+        const existing = await annotationsStore.listForSource(source);
         for (const item of existing) {
           if (item.kind === "ink" && item.anchor.kind === "ink" && !byPage.has(item.anchor.page + 1)) {
             await annotationsStore.remove(item.id);

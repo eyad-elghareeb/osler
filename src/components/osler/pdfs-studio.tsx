@@ -518,7 +518,7 @@ function PdfReaderLayer({
           </a>
         </div>
       </header>
-      <PdfViewer url={url} title={title} startPage={startPage} />
+      <PdfViewer url={url} title={title} startPage={startPage} sourcePath={filePath} />
     </div>
   );
 }
