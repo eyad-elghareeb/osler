@@ -558,6 +558,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             onMarks={(next) => commit(next, highlightsRef.current)}
             highlights={highlights}
             onHighlights={(next) => commit(marksRef.current, next)}
+            onReplace={(next) => commit(next.marks, next.highlights)}
             onSelection={setInkSelection}
             labels={{ lassoHint: t("pdf.reader.tool.lasso") }}
           />
