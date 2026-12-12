@@ -181,6 +181,84 @@ export function widthForPressure(
   return base * (min + (max - min) * Math.pow(p, curve));
 }
 
+/**
+ * Width for a hand with no pressure sensor: a finger, a trackpad, a mouse.
+ *
+ * The idea and the shape of the numbers come from perfect-freehand (Steve
+ * Ruiz, tldraw), whose `simulatePressure` is the reference implementation of
+ * velocity-driven width: the distance the hand covers in one frame, measured
+ * in nib widths, is turned into a pressure between "broad" and "fine", and each
+ * sample eases toward that target so the width cannot jitter between samples.
+ *
+ * One part is deliberately different. perfect-freehand eases by an amount
+ * proportional to the speed itself, so a slow hand both aims high and climbs
+ * slowly: a stroke that creeps stays thin for its whole length, which is
+ * backwards for ink. The easing here is a fixed time constant instead, so the
+ * width follows the hand in about four frames whatever the speed, and a slow
+ * stroke is broad from the first centimetre.
+ */
+export const FRAME_MS = 16;
+
+/**
+ * How much of the gap to the target width one frame closes. A time constant of
+ * about two frames: fast enough that a slow stroke is at full width within the
+ * first centimetre, slow enough that a single noisy sample cannot show.
+ */
+export const WIDTH_EASING = 0.4;
+
+/** The first sample of a stroke, which a hand almost always draws slow. */
+export const DEFAULT_FIRST_PRESSURE = 0.25;
+
+/**
+ * How many nib widths a hand has to cross in one frame to draw at its finest.
+ * Twelve is about 1700 px/s for a 2 pt pen on a page at 100%: an ordinary hand
+ * writes at a fifth of that and keeps its width, and a flick crosses the whole
+ * range in a frame or two.
+ */
+export const NIB_WIDTHS_PER_FRAME = 12;
+
+/**
+ * The pressure a travel distance implies, before easing. `travel` is in the
+ * caller's units per frame and `nib` is the nib's width in the same units, so a
+ * broad tool has to be moved faster than a fine one before it starts to thin.
+ */
+export function pressureForTravel(travel: number, nib: number): number {
+  const reference = Math.max(0.5, nib) * NIB_WIDTHS_PER_FRAME;
+  return Math.max(0, 1 - Math.min(1, Math.abs(travel) / reference));
+}
+
+export interface VelocityState {
+  /** The pressure the last sample was given, 0–1. */
+  pressure: number;
+  /** Where and when that sample was, in the caller's units and milliseconds. */
+  x: number;
+  y: number;
+  time: number;
+}
+
+/** The start of a stroke: a low pressure, because a hand starts slow. */
+export function beginVelocity(x: number, y: number, time: number): VelocityState {
+  return { pressure: DEFAULT_FIRST_PRESSURE, x, y, time };
+}
+
+/**
+ * The pressure for the next sample of a stroke drawn without a sensor. Time
+ * rather than sample count decides the step, so the same hand draws the same
+ * line on a 240 Hz pencil and a 60 Hz mouse.
+ */
+export function velocityPressure(state: VelocityState, x: number, y: number, time: number, nib: number): VelocityState {
+  const elapsed = Math.max(1, time - state.time);
+  const travel = Math.hypot(x - state.x, y - state.y) * (FRAME_MS / elapsed);
+  const target = pressureForTravel(travel, nib);
+  const step = Math.min(1, WIDTH_EASING * (elapsed / FRAME_MS));
+  return {
+    pressure: state.pressure + (target - state.pressure) * step,
+    x,
+    y,
+    time,
+  };
+}
+
 /** How each tool answers the pencil. The fountain pen uses the whole range;
  *  the pencil is narrower and softer, so it reads as graphite rather than as a
  *  thin pen; the technical pen does not taper at all, which is the point of it. */

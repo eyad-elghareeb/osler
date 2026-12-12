@@ -65,9 +65,11 @@ export interface TextAnchor {
  * same place on an iPad at 200% zoom, a phone at 40%, and a laptop at 100% with
  * the page rotated.
  *
- * `pressures`, when present, is one sample per point in 0–1. A phone with no
- * pressure support writes a constant width; the record keeps whatever the
- * device could actually measure, so nothing is invented on the other side.
+ * `pressures`, when present, is one sample per point in 0–1. A pen that reports
+ * pressure writes what it measured; a finger, a trackpad or a mouse reports a
+ * flat 0.5, so on those the layer writes a width worked out from how fast the
+ * hand moved instead. Either way the record holds the widths the stroke was
+ * drawn with, so it looks the same on the next device.
  */
 export interface InkStroke {
   points: number[];
