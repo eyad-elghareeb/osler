@@ -72,6 +72,12 @@ export interface TextAnchor {
 export interface InkStroke {
   points: number[];
   pressures?: number[];
+  /** How wide this stroke was drawn, as a fraction of the page width, so a
+   *  hairline stays a hairline at every zoom and after a reload. */
+  width?: number;
+  /** The stroke's own colour. Ink is the one kind where two colours sit on the
+   *  same page, so the colour belongs to the stroke, not to the page. */
+  color?: string;
 }
 
 /**

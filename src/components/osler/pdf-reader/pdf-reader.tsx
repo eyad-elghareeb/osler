@@ -21,7 +21,9 @@
 import * as React from "react";
 import { Minus, Plus, Rows3 } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
-import { InkLayer, type InkToolName } from "./ink-layer";
+import { InkLayer, type InkMark, type InkToolName } from "./ink-layer";
+import { annotationsStore } from "@/lib/osler/annotations-store";
+import type { InkAnchor, InkStroke } from "@/lib/osler/annotations";
 import { useI18n } from "../i18n-provider";
 import { clampScale, fitScale, stepZoom } from "./pdf-scale";
 
@@ -31,6 +33,8 @@ type ViewerModule = typeof import("pdfjs-dist/web/pdf_viewer.mjs");
 interface ViewerHandle {
   pdfjs: PdfJsModule;
   viewer: InstanceType<ViewerModule["PDFViewer"]>;
+  /** The document, for page sizes: ink is stored in the page's own points. */
+  pdf: Awaited<ReturnType<PdfJsModule["getDocument"]>["promise"]>;
   destroy: () => void;
 }
 
@@ -99,6 +103,8 @@ export function PdfReader({ url, title }: PdfReaderProps) {
   const [inkRevision, setInkRevision] = React.useState(0);
   const [inkSelection, setInkSelection] = React.useState(0);
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
+  const [inkMarks, setInkMarks] = React.useState<InkMark[]>([]);
+  const inkLoaded = React.useRef(false);
   const [scale, setScale] = React.useState(1);
   const [page, setPage] = React.useState(1);
   const [pageCount, setPageCount] = React.useState(0);
@@ -194,6 +200,7 @@ export function PdfReader({ url, title }: PdfReaderProps) {
         handle = {
           pdfjs,
           viewer,
+          pdf,
           destroy: () => {
             try {
               viewer.setDocument(null);
@@ -249,6 +256,97 @@ export function PdfReader({ url, title }: PdfReaderProps) {
       container.removeEventListener("pointercancel", clear);
     };
   }, [tool]);
+
+  // Ink is stored per page, in the page's own points, so it comes back in the
+  // same place at the same widths after a reload, a zoom or a different screen.
+  React.useEffect(() => {
+    if (status !== "ready") return;
+    let cancelled = false;
+    inkLoaded.current = false;
+    void (async () => {
+      const items = await annotationsStore.listForSource(url);
+      const marks: InkMark[] = [];
+      for (const item of items) {
+        if (item.kind !== "ink" || item.anchor.kind !== "ink") continue;
+        const page = item.anchor;
+        const width = page.widthPt || 612;
+        const height = page.heightPt || 792;
+        for (const [index, stroke] of (page.strokes ?? []).entries()) {
+          const points: number[] = [];
+          for (let i = 0; i + 1 < stroke.points.length; i += 2) {
+            points.push(stroke.points[i] / width, stroke.points[i + 1] / height);
+          }
+          if (points.length < 2) continue;
+          marks.push({
+            id: `${item.id}#${index}`,
+            page: page.page + 1,
+            points,
+            pressures: stroke.pressures ?? [],
+            colour: stroke.color ?? item.color ?? "#1f2329",
+            width: stroke.width ?? 2 / 612,
+            opacity: 1,
+          });
+        }
+      }
+      if (cancelled) return;
+      setInkMarks(marks);
+      inkLoaded.current = true;
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [status, url]);
+
+  // Saving waits for the hand to stop: a stroke is one write, not one per
+  // pointer move. A page with no strokes loses its record, so an erased page
+  // stays erased after a reload instead of coming back.
+  React.useEffect(() => {
+    if (status !== "ready" || !inkLoaded.current) return;
+    const timer = window.setTimeout(() => {
+      const handle = handleRef.current;
+      if (!handle) return;
+      void (async () => {
+        const byPage = new Map<number, InkMark[]>();
+        for (const mark of inkMarks) {
+          const list = byPage.get(mark.page) ?? [];
+          list.push(mark);
+          byPage.set(mark.page, list);
+        }
+        for (const [page, pageMarks] of byPage) {
+          const proxy = await handle.pdf.getPage(page);
+          const view = proxy.getViewport({ scale: 1 });
+          const strokes: InkStroke[] = pageMarks.map((mark) => {
+            const points: number[] = [];
+            for (let i = 0; i + 1 < mark.points.length; i += 2) {
+              points.push(mark.points[i] * view.width, mark.points[i + 1] * view.height);
+            }
+            return { points, pressures: mark.pressures, width: mark.width, color: mark.colour };
+          });
+          const anchor: InkAnchor = {
+            kind: "ink",
+            page: page - 1,
+            widthPt: view.width,
+            heightPt: view.height,
+            strokes,
+          };
+          await annotationsStore.save({
+            id: `${url}#ink#${page}`,
+            kind: "ink",
+            source: { type: "pdf", path: url, title },
+            anchor,
+            color: pageMarks[0]?.colour,
+          });
+        }
+        const existing = await annotationsStore.listForSource(url);
+        for (const item of existing) {
+          if (item.kind !== "ink" || item.anchor.kind !== "ink") continue;
+          if (byPage.has(item.anchor.page + 1)) continue;
+          await annotationsStore.remove(item.id);
+        }
+      })();
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [inkMarks, status, url, title]);
 
   const applyScale = React.useCallback((next: number) => {
     const handle = handleRef.current;
@@ -364,6 +462,8 @@ export function PdfReader({ url, title }: PdfReaderProps) {
             colour={colour}
             weight={weight}
             opacity={opacity}
+            marks={inkMarks}
+            onMarks={setInkMarks}
             onEdited={() => setHasEdits(true)}
             onSelection={setInkSelection}
             labels={{ lassoHint: t("pdf.reader.tool.lasso") }}

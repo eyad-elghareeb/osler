@@ -33,6 +33,7 @@ declare module "pdfjs-dist/build/pdf.mjs" {
   };
   export interface PdfDocumentProxy {
     numPages: number;
+    getPage(pageNumber: number): Promise<{ getViewport(options: { scale: number }): { width: number; height: number } }>;
     destroy(): Promise<void>;
   }
   export interface PdfLoadingTask {

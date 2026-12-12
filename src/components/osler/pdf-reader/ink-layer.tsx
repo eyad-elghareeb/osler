@@ -60,6 +60,9 @@ export interface InkLayerProps {
   /** The weight slider, in points; converted to a page fraction on the way in. */
   weight: number;
   opacity: number;
+  /** The strokes themselves. The reader owns them: they are what gets saved. */
+  marks: InkMark[];
+  onMarks: (next: InkMark[]) => void;
   onEdited: () => void;
   /** Called with the number of selected strokes, so the bar can offer delete. */
   onSelection: (count: number) => void;
@@ -128,13 +131,14 @@ function pathFor(mark: InkMark, box: PageBox): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, onEdited, onSelection, labels } = props;
+  const { container, revision, tool, colour, weight, opacity, marks, onMarks, onEdited, onSelection, labels } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
-  const [marks, setMarks] = React.useState<InkMark[]>([]);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
   const [selected, setSelected] = React.useState<string[]>([]);
   const drawing = React.useRef<{ page: number; width: number; height: number } | null>(null);
+  const draftRef = React.useRef<InkMark | null>(null);
+  const lassoRef = React.useRef<{ page: number; points: number[] } | null>(null);
 
   // Page boxes move on every zoom, reflow and render, and nothing in the DOM
   // tells us when: pdf.js writes inline styles. Measuring on the revision the
@@ -154,21 +158,17 @@ export function InkLayer(props: InkLayerProps) {
   const eraseAt = React.useCallback(
     (page: number, point: Point, width: number) => {
       const reach = 16 / Math.max(1, width);
-      let removed = false;
-      setMarks((current) => {
-        const onPage = current.filter((mark) => mark.page === page);
-        const index = strokeUnder(
-          onPage.map((mark) => ({ points: mark.points, pressures: mark.pressures })),
-          point,
-          reach,
-        );
-        if (index < 0) return current;
-        removed = true;
-        return current.filter((mark) => mark.id !== onPage[index].id);
-      });
-      if (removed) onEdited();
+      const onPage = marks.filter((mark) => mark.page === page);
+      const index = strokeUnder(
+        onPage.map((mark) => ({ points: mark.points, pressures: mark.pressures })),
+        point,
+        reach,
+      );
+      if (index < 0) return;
+      onMarks(marks.filter((mark) => mark.id !== onPage[index].id));
+      onEdited();
     },
-    [onEdited],
+    [marks, onMarks, onEdited],
   );
 
   // The pointer belongs to the layer only while a tool that draws is armed.
@@ -201,13 +201,14 @@ export function InkLayer(props: InkLayerProps) {
       if (tool === "lasso") {
         event.preventDefault();
         drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height };
-        setLasso({ page: hit.box.page, points: [hit.u, hit.v] });
+        lassoRef.current = { page: hit.box.page, points: [hit.u, hit.v] };
+        setLasso(lassoRef.current);
         return;
       }
 
       event.preventDefault();
       drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height };
-      setDraft({
+      const next: InkMark = {
         id: `draft-${Date.now()}`,
         page: hit.box.page,
         points: [hit.u, hit.v],
@@ -215,7 +216,9 @@ export function InkLayer(props: InkLayerProps) {
         colour,
         width: widthFraction(tool as InkToolName, weight),
         opacity: tool === "pencil" ? Math.min(opacity, 0.75) : tool === "mono" ? 1 : opacity,
-      });
+      };
+      draftRef.current = next;
+      setDraft(next);
       setSelected([]);
     };
 
@@ -236,65 +239,64 @@ export function InkLayer(props: InkLayerProps) {
       }
 
       if (tool === "lasso") {
-        setLasso((current) => {
-          if (!current) return current;
-          const last = { x: current.points[current.points.length - 2], y: current.points[current.points.length - 1] };
-          // Sample densely: the even-odd test can only see points it has.
-          if (Math.hypot(u - last.x, v - last.y) < 0.004) return current;
-          return { ...current, points: [...current.points, u, v] };
-        });
+        const current = lassoRef.current;
+        if (!current) return;
+        const last = { x: current.points[current.points.length - 2], y: current.points[current.points.length - 1] };
+        // Sample densely: the even-odd test can only see points it has.
+        if (Math.hypot(u - last.x, v - last.y) < 0.004) return;
+        lassoRef.current = { ...current, points: [...current.points, u, v] };
+        setLasso(lassoRef.current);
         return;
       }
 
-      setDraft((current) => {
-        if (!current) return current;
-        if (tool === "ruler") {
-          const end = constrainToLine(
-            { x: current.points[0], y: current.points[1] },
-            { x: u, y: v },
-          );
-          return { ...current, points: [current.points[0], current.points[1], end.x, end.y], pressures: [0.5, 0.5] };
-        }
-        const lastX = current.points[current.points.length - 2];
-        const lastY = current.points[current.points.length - 1];
-        // One sample per CSS pixel of travel is already finer than the eye;
-        // more than that is bytes for nothing.
-        if (Math.hypot(u - lastX, v - lastY) < 0.0025) return current;
-        return {
-          ...current,
-          points: [...current.points, u, v],
-          pressures: [...(current.pressures ?? []), pressure],
-        };
-      });
+      const current = draftRef.current;
+      if (!current) return;
+      if (tool === "ruler") {
+        const end = constrainToLine({ x: current.points[0], y: current.points[1] }, { x: u, y: v });
+        const next = { ...current, points: [current.points[0], current.points[1], end.x, end.y], pressures: [0.5, 0.5] };
+        draftRef.current = next;
+        setDraft(next);
+        return;
+      }
+      const lastX = current.points[current.points.length - 2];
+      const lastY = current.points[current.points.length - 1];
+      // One sample per CSS pixel of travel is already finer than the eye;
+      // more than that is bytes for nothing.
+      if (Math.hypot(u - lastX, v - lastY) < 0.0025) return;
+      const next: InkMark = {
+        ...current,
+        points: [...current.points, u, v],
+        pressures: [...(current.pressures ?? []), pressure],
+      };
+      draftRef.current = next;
+      setDraft(next);
     };
 
     const up = () => {
       drawing.current = null;
       if (tool === "lasso") {
-        setLasso((current) => {
-          if (!current) return current;
-          const polygon: Point[] = [];
-          for (let i = 0; i < current.points.length; i += 2) polygon.push({ x: current.points[i], y: current.points[i + 1] });
-          const onPage = marks.filter((mark) => mark.page === current.page);
-          const caught = strokesInPolygon(
-            onPage.map((mark) => ({ points: mark.points, pressures: mark.pressures })),
-            polygon,
-          );
-          const ids = caught.map((index) => onPage[index].id);
-          setSelected(ids);
-          onSelection(ids.length);
-          return null;
-        });
+        const current = lassoRef.current;
+        lassoRef.current = null;
+        setLasso(null);
+        if (!current) return;
+        const polygon: Point[] = [];
+        for (let i = 0; i < current.points.length; i += 2) polygon.push({ x: current.points[i], y: current.points[i + 1] });
+        const onPage = marks.filter((mark) => mark.page === current.page);
+        const caught = strokesInPolygon(
+          onPage.map((mark) => ({ points: mark.points, pressures: mark.pressures })),
+          polygon,
+        );
+        const ids = caught.map((index) => onPage[index].id);
+        setSelected(ids);
+        onSelection(ids.length);
         return;
       }
-      setDraft((current) => {
-        if (!current) return current;
-        if (current.points.length >= 2) {
-          setMarks((all) => [...all, current]);
-          onEdited();
-        }
-        return null;
-      });
+      const current = draftRef.current;
+      draftRef.current = null;
+      setDraft(null);
+      if (!current || current.points.length < 2) return;
+      onMarks([...marks, current]);
+      onEdited();
     };
 
     container.addEventListener("pointerdown", down);
@@ -316,14 +318,14 @@ export function InkLayer(props: InkLayerProps) {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Delete" && event.key !== "Backspace") return;
       event.preventDefault();
-      setMarks((current) => current.filter((mark) => !selected.includes(mark.id)));
+      onMarks(marks.filter((mark) => !selected.includes(mark.id)));
       setSelected([]);
       onSelection(0);
       onEdited();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, onEdited, onSelection]);
+  }, [selected, marks, onMarks, onEdited, onSelection]);
 
   const polygonPoints = (box: PageBox, points: number[]) => {
     const out: string[] = [];
