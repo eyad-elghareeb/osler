@@ -648,6 +648,24 @@ export function strokeRecordId(sourcePath: string, page: number, strokeId: strin
 }
 
 /**
+ * The record a mark is stored under, in one place.
+ *
+ * The save path writes with this and the marks list reads with it, so a note
+ * can never be filed against an id the mark was not stored as. A highlight is
+ * one record per page, because the words on a page are one selection; ink is
+ * one record per stroke.
+ */
+export function markRecordId(
+  sourcePath: string,
+  kind: "ink" | "highlight",
+  page: number,
+  markId?: string,
+): string {
+  if (kind === "highlight") return `${sourcePath}#hl#${page}`;
+  return strokeRecordId(sourcePath, page, (markId ?? "").replace(/#/g, "-"));
+}
+
+/**
  * The per-stroke records a page-shaped ink record becomes, or null when the
  * record is already one stroke or holds none.
  *

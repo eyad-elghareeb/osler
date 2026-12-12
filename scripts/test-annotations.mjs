@@ -235,14 +235,22 @@ const inkA = { id: "a", page: 10, colour: "#2f6fed" };
 const inkB = { id: "b", page: 2, colour: "#1f2329" };
 const hlC = { id: "c", page: 2, colour: "#f2b01e", quote: "  chest pain  " };
 const hlD = { id: "d", page: 2, colour: "#f2b01e", quote: "   " };
-const rows = M.markRows([inkA, inkB], [hlC, hlD]);
+const rows = M.markRows("cardio/ch1.pdf", [inkA, inkB], [hlC, hlD]);
 eq(rows.map((r) => r.page), [2, 2, 2, 10], "pages come out in numeric order, not string order");
 eq(rows.map((r) => r.kind), ["ink", "highlight", "highlight", "ink"], "the ink on a page comes before its highlights");
 eq(rows[1].quote, "chest pain", "a quote is trimmed for the row");
 eq(rows[2].quote, undefined, "an empty quote leaves the row with nothing to show, rather than blank spaces");
 eq(rows.length, 4, "a highlight with no words is still a row: it is still a mark on the page");
-eq(M.markRows([], []).length, 0, "a document with nothing marked lists nothing");
-eq(M.markRows([inkA], []).length, 1, "ink alone still lists");
+eq(M.markRows("cardio/ch1.pdf", [], []).length, 0, "a document with nothing marked lists nothing");
+eq(M.markRows("cardio/ch1.pdf", [inkA], []).length, 1, "ink alone still lists");
+eq(rows[0].recordId, "cardio/ch1.pdf#ink#2#b", "a row carries the record the mark is stored as");
+eq(rows[1].recordId, "cardio/ch1.pdf#hl#2", "a highlight is one record per page");
+const noted = M.markRows("cardio/ch1.pdf", [inkA], [], { "cardio/ch1.pdf#ink#10#a": "  come back to this  " });
+eq(noted[0].note, "come back to this", "a note is attached to the row it belongs to, trimmed");
+eq(M.markRows("cardio/ch1.pdf", [inkA], [], { "cardio/ch1.pdf#ink#10#a": "   " })[0].note, undefined, "a blank note is no note");
+eq(M.markRows("cardio/ch1.pdf", [inkA], [], { "somewhere/else.pdf#ink#10#a": "x" })[0].note, undefined, "a note filed under another document's record does not land here");
+eq(A.markRecordId("cardio/ch1.pdf", "ink", 3, "s1#2"), "cardio/ch1.pdf#ink#3#s1-2", "an id with a hash in it is made safe, the same way the save path does");
+eq(A.markRecordId("cardio/ch1.pdf", "highlight", 3), "cardio/ch1.pdf#hl#3", "and a highlight record id has no stroke in it");
 
 // ── fingerprint ─────────────────────────────────────────────────────────────
 const body = "Ischaemic heart disease presents with chest pain. The pain radiates.";

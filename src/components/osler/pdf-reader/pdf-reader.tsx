@@ -25,7 +25,7 @@ import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./in
 import { MarksPanel } from "./marks-panel";
 import { markRows } from "@/lib/osler/annotation-marks";
 import { annotationsStore } from "@/lib/osler/annotations-store";
-import { canonicalSourcePath, strokeRecordId } from "@/lib/osler/annotations";
+import { canonicalSourcePath, markRecordId } from "@/lib/osler/annotations";
 import {
   ANNOTATION_TOOL_IDS,
   DEFAULT_TOOL_SETTINGS,
@@ -119,6 +119,11 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   const [inkSelection, setInkSelection] = React.useState(0);
   // Whether the list of this document's marks is open.
   const [marksOpen, setMarksOpen] = React.useState(false);
+  // The note each mark carries, by the record the mark is stored as. Read from
+  // the store rather than kept beside the marks: a note belongs to the record,
+  // so it survives a reload, a restore and a merge from another device.
+  const [notes, setNotes] = React.useState<Record<string, string>>({});
+  const [notesRevision, setNotesRevision] = React.useState(0);
   // A write that failed is the one thing the reader must not hide: the marks
   // are still on the page, but they are not on the disk yet.
   const [saveFailed, setSaveFailed] = React.useState(false);
@@ -425,7 +430,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             tapered: mark.tapered,
             nib: mark.nib,
           };
-          const id = strokeRecordId(source, mark.page, mark.id.replace(/#/g, "-"));
+          const id = markRecordId(source, "ink", mark.page, mark.id);
           kept.add(id);
           // Already on disk, unchanged since: nothing to write.
           if (savedMarks.current.get(mark.id) === mark) continue;
@@ -468,7 +473,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             }
           }
           await annotationsStore.save({
-            id: `${source}#hl#${page}`,
+            id: markRecordId(source, "highlight", page),
             kind: "highlight",
             source: { type: "pdf", path: source, title },
             anchor: {
@@ -500,11 +505,43 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
       // One retry before saying anything: a locked upgrade or a disk that was
       // momentarily full should not cost the student their stroke.
       void runSave()
-        .then(() => setSaveFailed(false))
+        .then(() => { setSaveFailed(false); setNotesRevision((n) => n + 1); })
         .catch(() => runSave().then(() => setSaveFailed(false)).catch(() => setSaveFailed(true)));
     }, 700);
     return () => window.clearTimeout(timer);
   }, [inkMarks, highlights, status, url, title]);
+
+  // Read the notes off this document's records. Cheap enough to redo after each
+  // save pass, and it means a note written on the iPad shows up here as soon as
+  // the sync brings the record over.
+  React.useEffect(() => {
+    if (status !== "ready") return;
+    let cancelled = false;
+    void annotationsStore
+      .listForSource(source)
+      .then((items) => {
+        if (cancelled) return;
+        const next: Record<string, string> = {};
+        for (const item of items) {
+          if (item.note && item.note.trim()) next[item.id] = item.note;
+        }
+        setNotes(next);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [source, status, notesRevision]);
+
+  const writeNote = React.useCallback((recordId: string, note: string) => {
+    setNotes((prev) => {
+      const next = { ...prev };
+      if (note) next[recordId] = note;
+      else delete next[recordId];
+      return next;
+    });
+    void annotationsStore
+      .updateNote(recordId, note)
+      .catch(() => setNotesRevision((n) => n + 1));
+  }, []);
 
   const commit = React.useCallback((nextMarks: InkMark[], nextHighlights: HighlightMark[]) => {
     past.current.push({ marks: marksRef.current, highlights: highlightsRef.current });
@@ -688,11 +725,12 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
         </div>
         {status === "ready" && (
           <MarksPanel
-            rows={markRows(inkMarks, highlights)}
+            rows={markRows(source, inkMarks, highlights, notes)}
             open={marksOpen}
             onToggle={() => setMarksOpen((was) => !was)}
             onJump={goToPage}
             onDelete={removeMark}
+            onNote={writeNote}
             labels={{
               title: t("pdf.reader.marks"),
               empty: t("pdf.reader.marks.empty"),
@@ -702,6 +740,10 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
               go: t("pdf.reader.marks.go"),
               remove: t("pdf.reader.marks.remove"),
               close: t("pdf.reader.marks.close"),
+              note: t("pdf.reader.marks.note"),
+              noteSave: t("pdf.reader.marks.noteSave"),
+              noteCancel: t("pdf.reader.marks.noteCancel"),
+              notePlaceholder: t("pdf.reader.marks.notePlaceholder"),
             }}
           />
         )}
