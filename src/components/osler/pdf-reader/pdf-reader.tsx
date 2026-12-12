@@ -1060,7 +1060,10 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             containerRef.current = node;
             setContainer(node);
           }}
-          className="osler-pdf-scroll absolute inset-0 overflow-auto overscroll-contain"
+          // `osler-page` is how the shared hide-on-scroll controller finds a
+          // scroller; `!pb-0` keeps the app's mobile tab-bar reserve out of the
+          // document, which already sits above that bar.
+          className="osler-pdf-scroll osler-page absolute inset-0 overflow-auto overscroll-contain !pb-0"
           style={{ touchAction: "pan-y pinch-zoom", WebkitOverflowScrolling: "touch" }}
           aria-label={title}
         >
