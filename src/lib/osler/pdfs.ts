@@ -40,16 +40,30 @@ export function textArticles(articles: ArticleMeta[]): ArticleMeta[] {
 function pruneTree(
   tree: ContentTreeNode[],
   keep: (file: string) => boolean,
+  /**
+   * Whether a node that never had any file of its own survives.
+   *
+   * The Library keeps such a node: an empty folder is not a PDF decision, and
+   * dropping it here would change a tree the split has no business touching.
+   * The shelf drops it, because a folder with nothing to open is noise.
+   */
+  keepEmptyNodes: boolean,
 ): ContentTreeNode[] {
   const out: ContentTreeNode[] = [];
   for (const node of tree) {
+    // "Was empty" and "became empty" are different: only the second is this
+    // module's decision, and only the caller decides whether it is dropped.
+    const wasEmpty = (node.files ?? []).length === 0 && node.items.length === 0;
     const files = (node.files ?? []).filter(keep);
     if (node.items.length === 0) {
-      if (files.length > 0) out.push({ ...node, files });
+      if (files.length > 0 || (wasEmpty && keepEmptyNodes)) out.push({ ...node, files });
       continue;
     }
-    const items = pruneTree(node.items, keep);
-    if (items.length === 0 && files.length === 0) continue;
+    const items = pruneTree(node.items, keep, keepEmptyNodes);
+    if (items.length === 0 && files.length === 0) {
+      if (wasEmpty && keepEmptyNodes) out.push({ ...node, files, items });
+      continue;
+    }
     out.push({ ...node, files, items });
   }
   return out;
@@ -57,12 +71,12 @@ function pruneTree(
 
 /** The library tree with only its PDF files — the PDFs section's tree. */
 export function pdfOnlyTree(tree: ContentTreeNode[]): ContentTreeNode[] {
-  return pruneTree(tree, isPdfPath);
+  return pruneTree(tree, isPdfPath, false);
 }
 
 /** The library tree with its PDF files removed — what the Library browses. */
 export function withoutPdfFiles(tree: ContentTreeNode[]): ContentTreeNode[] {
-  return pruneTree(tree, (file) => !isPdfPath(file));
+  return pruneTree(tree, (file) => !isPdfPath(file), true);
 }
 
 /**
