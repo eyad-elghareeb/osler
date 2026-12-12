@@ -200,6 +200,25 @@ export function buildPdfTree(
   return sortPdfNodes(buildArticleDisplayTree(pdfOnlyTree(tree), pdfArticles(articles)), locale);
 }
 
+/**
+ * The leaves of a raw category tree that hold at least one PDF.
+ *
+ * These are the nodes whose sidecars carry a title, so the shelf can ask the
+ * article loader for real metadata once per leaf instead of walking the whole
+ * library.
+ */
+export function pdfLeaves(nodes: ContentTreeNode[]): ContentTreeNode[] {
+  const out: ContentTreeNode[] = [];
+  const walk = (list: ContentTreeNode[]) => {
+    for (const node of list) {
+      if (node.items.length > 0) walk(node.items);
+      else if ((node.files ?? []).some(isPdfPath)) out.push(node);
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
 /** How many PDFs a display node holds (a leaf is one file). */
 export function countPdfs(node: ContentTreeNode): number {
   return node.items.length === 0

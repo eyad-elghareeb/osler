@@ -21,7 +21,7 @@ runNpx([
 const requireBundle = createRequire(import.meta.url);
 const {
   isPdfPath, pdfArticles, textArticles, pdfOnlyTree, withoutPdfFiles, buildPdfTree, countPdfs, countPdfFolders,
-  pdfShelfPath, mergeContentTrees, pdfShelfTree, sortPdfNodes,
+  pdfShelfPath, mergeContentTrees, pdfShelfTree, sortPdfNodes, pdfLeaves,
 } = requireBundle("../out/.pdfs.cjs");
 
 const failures = [];
@@ -152,6 +152,19 @@ eq(
   ["Lecture 2", "Lecture 10"],
   "numbers compare by value, so Lecture 2 comes before Lecture 10",
 );
+
+// --- which leaves carry a PDF ----------------------------------------------
+// The shelf asks these leaves for their sidecar titles, so a leaf with only
+// markdown must never be in the list: it would cost a request and answer with
+// an article title the shelf cannot show.
+const rawTree = [
+  folder("cardiology/", "Cardiology", [], ["gold.pdf", "notes.md"]),
+  folder("ent/", "ENT", [folder("ent/head-neck/", "Head and neck", [], ["anatomy.pdf"])]),
+  leaf("pharm/", "Pharmacology", ["antibiotics.md"]),
+  folder("empty/", "Empty", []),
+];
+eq(pdfLeaves(rawTree).map((n) => n.uid), ["cardiology/", "ent/head-neck/"], "only the leaves that hold a PDF are listed");
+eq(pdfLeaves([]), [], "an empty tree has no leaves");
 
 // --- article list split ----------------------------------------------------
 const articles = [

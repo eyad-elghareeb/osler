@@ -115,9 +115,16 @@ export function articleSidecarPathFor(filePath: string): string {
 // we don't want every listAllArticles() run to re-request the same 404s.
 const sidecarCache = new Map<string, ArticleSidecarMeta | null>();
 
-async function fetchSidecarMeta(filePath: string): Promise<ArticleSidecarMeta | null> {
+async function fetchSidecarMeta(
+  filePath: string,
+  category: string = "library",
+): Promise<ArticleSidecarMeta | null> {
   const sidePath = articleSidecarPathFor(filePath);
-  if (sidecarCache.has(sidePath)) return sidecarCache.get(sidePath)!;
+  // The category is part of the cache key: the same relative path can exist in
+  // two categories (a PDF the move has not reached, and its migrated copy), so
+  // a cache keyed on the path alone would answer one with the other's title.
+  const cacheKey = `${category}::${sidePath}`;
+  if (sidecarCache.has(cacheKey)) return sidecarCache.get(cacheKey)!;
   let result: ArticleSidecarMeta | null = null;
   try {
     // Cloud instances read the Worker copy (the admin writes sidecars there;
@@ -125,8 +132,8 @@ async function fetchSidecarMeta(filePath: string): Promise<ArticleSidecarMeta | 
     // Chrome logs even when caught). Self-hosted instances without a Worker
     // resolve both URLs to the same local file and skip the duplicate. Either
     // way a missing sidecar costs at most one logged 404.
-    const remoteUrl = contentFileUrl("library", sidePath);
-    const localUrl = localContentUrl("library", sidePath);
+    const remoteUrl = contentFileUrl(category, sidePath);
+    const localUrl = localContentUrl(category, sidePath);
     const orderedUrls =
       remoteUrl !== localUrl ? [remoteUrl, localUrl] : [localUrl];
     let res: Response | null = null;
@@ -153,7 +160,7 @@ async function fetchSidecarMeta(filePath: string): Promise<ArticleSidecarMeta | 
       }
     }
   } catch {}
-  sidecarCache.set(sidePath, result);
+  sidecarCache.set(cacheKey, result);
   return result;
 }
 
@@ -596,7 +603,7 @@ async function fetchLibraryText(filePath: string): Promise<string | null> {
 }
 
 /** Fetch and parse metadata from files in a leaf node (md, pdf, html). */
-async function loadLeafMeta(node: ContentTreeNode): Promise<ArticleMeta[]> {
+async function loadLeafMeta(node: ContentTreeNode, category: string = "library"): Promise<ArticleMeta[]> {
   await loadConfig();
   const files = node.files ?? [];
   const results = await Promise.all(
@@ -615,7 +622,7 @@ async function loadLeafMeta(node: ContentTreeNode): Promise<ArticleMeta[]> {
         // A PDF is managed exactly like an article: the admin PDF shelf writes
         // `<file>.meta.json`, so its title has to be read here or the shelf
         // would show a file name the admin cannot change.
-        applySidecarMeta(meta, await fetchSidecarMeta(filePath));
+        applySidecarMeta(meta, await fetchSidecarMeta(filePath, category));
         return meta;
       }
 
@@ -797,7 +804,9 @@ export async function listAllArticles(): Promise<ArticleMeta[]> {
       // Set unconditionally, including for an empty result: `has(uid)` is how
       // loadNodeArticles knows a node was already walked, so omitting empties
       // would make it re-fetch that node's bodies on every call.
-      built.set(leaf.uid, metas);
+      // Keyed the same way loadNodeArticles looks it up: the category prefix
+      // keeps the Library walk from answering for a PDF-category leaf.
+      built.set(`library::${leaf.uid}`, metas);
       all.push(...metas);
     }
     // A publish landed mid-walk: the caller still gets the list it asked for,
@@ -929,17 +938,25 @@ export async function loadArticleContent(filePath: string): Promise<Article | nu
 }
 
 /**
- * Load one PDF from the PDF shelf's own storage category.
+ * Load one PDF from the category it is filed in.
  *
  * The shelf is a category of its own (`pdf/`), so it cannot go through the
  * library article loader: the base URL and the sidecar path both belong to a
  * different folder. Everything else is the same shape a library PDF has.
+ *
+ * `category` matters for the union the shelf renders: a PDF the one-time move
+ * has not reached yet still lives under `library/`, and asking `pdf/` for it
+ * would hand the reader a 404 where the document is. The shelf knows which
+ * category each file came from and passes it; the default is the new one.
  */
-export async function loadPdfContent(filePath: string): Promise<Article | null> {
-  const key = `pdf::${articleCacheKey(filePath)}`;
+export async function loadPdfContent(
+  filePath: string,
+  category: string = "pdf",
+): Promise<Article | null> {
+  const key = `${category}::${articleCacheKey(filePath)}`;
   const hit = articleHtmlCache.get(key);
   if (hit) return hit;
-  const base = contentFileUrl("pdf", "");
+  const base = contentFileUrl(category, "");
   const shell: Article = {
     file: filePath.split("/").pop() ?? "",
     title: (filePath.split("/").pop() ?? "").replace(/\.pdf$/i, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
@@ -951,8 +968,8 @@ export async function loadPdfContent(filePath: string): Promise<Article | null> 
   };
   try {
     const res = await fetchWithLocalFallback(
-      contentFileUrl("pdf", pdfSidecarPathFor(filePath)),
-      localContentUrl("pdf", pdfSidecarPathFor(filePath)),
+      contentFileUrl(category, pdfSidecarPathFor(filePath)),
+      localContentUrl(category, pdfSidecarPathFor(filePath)),
     );
     if (res.ok) {
       const parsed = JSON.parse(await res.text());
@@ -983,12 +1000,18 @@ async function lookupNodeLangForFile(filePath: string): Promise<ContentLang | un
 }
 
 /** Load articles in a leaf node (metadata only). */
-export async function loadNodeArticles(node: ContentTreeNode): Promise<ArticleMeta[]> {
-  if (leafArticleCache?.has(node.uid)) {
-    return leafArticleCache.get(node.uid)!;
+export async function loadNodeArticles(
+  node: ContentTreeNode,
+  /** Storage category the node was listed from. The PDF shelf is its own
+   *  category, so a leaf's sidecar lives beside it there, not in `library/`. */
+  category: string = "library",
+): Promise<ArticleMeta[]> {
+  const cacheKey = `${category}::${node.uid}`;
+  if (leafArticleCache?.has(cacheKey)) {
+    return leafArticleCache.get(cacheKey)!;
   }
-  const metas = await loadLeafMeta(node);
-  if (leafArticleCache) leafArticleCache.set(node.uid, metas);
+  const metas = await loadLeafMeta(node, category);
+  if (leafArticleCache) leafArticleCache.set(cacheKey, metas);
   return metas;
 }
 

@@ -20,12 +20,13 @@ import { m as Motion } from "framer-motion";
 import { ArrowLeft, ChevronRight, Download, ExternalLink, FileText, Folder, Loader2 } from "lucide-react";
 import {
   articlesFromManifestTree,
+  loadNodeArticles,
   loadPdfContent,
   type Article,
   type ArticleMeta,
 } from "@/lib/osler/articles";
-import { loadCategoryTreeByFolder } from "@/lib/osler/content";
-import { buildPdfTree, countPdfFolders, countPdfs, isPdfPath, pdfShelfTree } from "@/lib/osler/pdfs";
+import { flattenTree, loadCategoryTreeByFolder } from "@/lib/osler/content";
+import { buildPdfTree, countPdfFolders, countPdfs, isPdfPath, pdfLeaves, pdfShelfTree } from "@/lib/osler/pdfs";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { findNodeByUid } from "@/lib/osler/content";
 import { cn } from "@/lib/utils";
@@ -46,6 +47,27 @@ interface PdfsStudioProps {
   initialPackUid?: string;
 }
 
+/**
+ * The category each PDF file was listed from, `pdf` winning a path that exists
+ * in both. Built from the two raw trees rather than the merged one, because the
+ * merge deliberately forgets which side a file came from and the reader needs
+ * that back to fetch the document and its sidecar from the right folder.
+ */
+function categoriesOf(pdfTree: ContentTreeNode[], libraryTree: ContentTreeNode[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const node of flattenTree(libraryTree)) {
+    for (const file of node.files ?? []) {
+      if (isPdfPath(file)) map[`${node.path}${file}`] = "library";
+    }
+  }
+  for (const node of flattenTree(pdfTree)) {
+    for (const file of node.files ?? []) {
+      if (isPdfPath(file)) map[`${node.path}${file}`] = "pdf";
+    }
+  }
+  return map;
+}
+
 /** Every PDF URL under a display node — the offline cache's unit. */
 function pdfUrlsUnder(node: ContentTreeNode): string[] {
   return node.items.length === 0
@@ -61,6 +83,10 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
   const [articles, setArticles] = React.useState<ArticleMeta[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState(false);
+  // Which category each PDF came from. The shelf is a union, so the same
+  // relative path can sit in `pdf/` or still in `library/`, and the reader has
+  // to ask the right one for the document and its sidecar.
+  const [fileCategory, setFileCategory] = React.useState<Record<string, string>>({});
 
   // The open folders, outermost first — one NavigationStack layer each.
   const [folderPath, setFolderPath] = React.useState<string[]>([]);
@@ -68,6 +94,28 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
   const [activeArticle, setActiveArticle] = React.useState<Article | null>(null);
   const [articleError, setArticleError] = React.useState(false);
   const [articleAttempt, setArticleAttempt] = React.useState(0);
+  const titleGeneration = React.useRef(0);
+
+  /** The sidecar-backed metadata for every PDF leaf, per category. Replaces the
+   *  manifest's file-name titles once it lands; a failed leaf keeps the name it
+   *  already had. */
+  const loadRealTitles = React.useCallback(
+    (pdfTree: ContentTreeNode[], libraryTree: ContentTreeNode[]) => {
+      const generation = ++titleGeneration.current;
+      const jobs = [
+        ...pdfLeaves(pdfTree).map((node) => loadNodeArticles(node, "pdf")),
+        ...pdfLeaves(libraryTree).map((node) => loadNodeArticles(node, "library")),
+      ];
+      if (jobs.length === 0) return;
+      void Promise.all(jobs.map((job) => job.catch(() => [] as ArticleMeta[]))).then((lists) => {
+        // A publish landed while this was in flight: the newer load owns the
+        // list, and this one would overwrite it with stale titles.
+        if (generation !== titleGeneration.current) return;
+        setArticles(lists.flat());
+      });
+    },
+    [],
+  );
 
   // Paint from the manifest first (titles + folders, no body fetches), then
   // let the full article walk replace it with real metadata. Same order as the
@@ -89,7 +137,14 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
       const next = pdfShelfTree(pdfSide.tree, librarySide.tree);
       setTree(next);
       setArticles(articlesFromManifestTree(next));
+      setFileCategory(categoriesOf(pdfSide.tree, librarySide.tree));
       setLoading(false);
+      // The manifest names a PDF after its file. The admin's title lives in the
+      // sidecar next to the document, which the Library already reads for its
+      // own leaves — so read it here too, or a renamed PDF shows its old file
+      // name on the shelf forever. Each category is asked for its own leaves,
+      // because the sidecar sits beside the file it belongs to.
+      void loadRealTitles(pdfSide.tree, librarySide.tree);
       // An instance that has never had a PDF has no pdf manifest yet. That is an
       // empty shelf, not a broken one, so a missing manifest is never an error.
       // Only both halves failing for a reason other than "not there" is a shelf
@@ -98,7 +153,7 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
         !!side.error && !String(side.error instanceof Error ? side.error.message : side.error).includes("404");
       setLoadError(broken(pdfSide) && broken(librarySide));
     });
-  }, []);
+  }, [loadRealTitles]);
 
   React.useEffect(() => {
     load();
@@ -157,7 +212,7 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
     }
     let cancelled = false;
     setArticleError(false);
-    loadPdfContent(activeFile)
+    loadPdfContent(activeFile, fileCategory[activeFile] ?? "pdf")
       .then((article) => {
         if (cancelled) return;
         setActiveArticle(article);
@@ -169,7 +224,7 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
     return () => {
       cancelled = true;
     };
-  }, [activeFile, articleAttempt]);
+  }, [activeFile, articleAttempt, fileCategory]);
 
   // A link to a text article belongs in the Library — send it there rather
   // than opening a PDF shelf that cannot show it.

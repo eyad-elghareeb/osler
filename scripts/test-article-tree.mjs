@@ -18,7 +18,7 @@ runNpx(
 );
 
 const requireBundle = createRequire(import.meta.url);
-const { articlesFromManifestTree, buildArticleDisplayTree, articleDirOf, articleSidecarPathFor } = requireBundle("../out/.articles-tree.cjs");
+const { articlesFromManifestTree, buildArticleDisplayTree, articleDirOf, articleSidecarPathFor, loadNodeArticles, loadPdfContent } = requireBundle("../out/.articles-tree.cjs");
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -119,6 +119,64 @@ eq(buildArticleDisplayTree([emptyFolder], []), [emptyFolder], "an empty folder i
 // A file with no metadata entry still gets a readable title from its name.
 const orphan = buildArticleDisplayTree([leaf("x/", "X", ["no-meta.md"])], []);
 eq(orphan[0].title, "no meta", "a file without metadata falls back to its name");
+
+// --- the category a sidecar is read from ------------------------------------
+// The PDF shelf is its own storage category, so a PDF's sidecar sits beside it
+// under `pdf/`, not under `library/`. Reading the wrong one is silent: the title
+// falls back to the file name and the admin's edit never reaches a student.
+// The library half of the shelf still has files under `library/`, so both have
+// to work.
+const requested = [];
+global.fetch = async (url) => {
+  const href = String(url);
+  requested.push(href);
+  if (href.endsWith("gold.meta.json")) {
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ title: "GOLD 2026 — the sidecar title" }),
+    };
+  }
+  return { ok: false, status: 404, text: async () => "" };
+};
+
+const pdfNode = leaf("cardiology/", "Cardiology", ["gold.pdf"]);
+const pdfMetas = await loadNodeArticles(pdfNode, "pdf");
+eq(pdfMetas.length, 1, "one PDF in the leaf, one metadata entry");
+eq(pdfMetas[0].title, "GOLD 2026 — the sidecar title", "a pdf-category leaf takes its title from the sidecar");
+eq(
+  requested.some((url) => url.includes("/pdf/cardiology/gold.meta.json")),
+  true,
+  "and it asks the pdf category for it",
+);
+eq(
+  requested.some((url) => url.includes("/library/cardiology/gold.meta.json")),
+  false,
+  "it never asks the library category for a pdf-category file",
+);
+
+requested.length = 0;
+const legacyNode = leaf("cardiology/", "Cardiology", ["gold.pdf"]);
+const legacyMetas = await loadNodeArticles(legacyNode, "library");
+eq(legacyMetas[0].title, "GOLD 2026 — the sidecar title", "a not-yet-migrated PDF still finds its sidecar");
+eq(
+  requested.some((url) => url.includes("/library/cardiology/gold.meta.json")),
+  true,
+  "because the library half is asked in the library category",
+);
+
+requested.length = 0;
+const opened = await loadPdfContent("cardiology/gold.pdf", "pdf");
+eq(opened.title, "GOLD 2026 — the sidecar title", "opening a PDF reads the sidecar title");
+eq(opened.fileUrl.includes("/pdf/cardiology/gold.pdf"), true, "and the document URL points at the pdf category");
+
+requested.length = 0;
+const legacyOpen = await loadPdfContent("cardiology/gold.pdf", "library");
+eq(
+  legacyOpen.fileUrl.includes("/library/cardiology/gold.pdf"),
+  true,
+  "a legacy PDF opens from the library category instead of 404ing",
+);
 
 if (failures.length) {
   console.error(`test:article-tree - ${failures.length} failure(s)`);
