@@ -204,14 +204,31 @@ jobs:
         run: |
           set -euo pipefail
           # tauri-action creates the release in the other job, which runs at the
-          # same time. Wait for it instead of racing it.
-          for attempt in $(seq 1 20); do
-            if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then break; fi
-            echo "release not there yet (attempt $attempt), waiting"
+          # same time. Wait for it instead of racing it: a deadline rather than a
+          # count, because the installers job builds a whole Tauri app first and
+          # how long that takes is not ours to guess.
+          deadline=$((SECONDS + 1200))
+          until gh release view "${{ github.ref_name }}" >/dev/null 2>&1; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::the release ${{ github.ref_name }} was not created within 20 minutes"
+              exit 1
+            fi
+            echo "release not there yet (${SECONDS}s), waiting"
             sleep 15
           done
-          for f in osler-admin-*-portable.zip osler-admin-*-portable.tar.gz; do
-            [ -e "$f" ] && gh release upload "${{ github.ref_name }}" "$f" --clobber
+          # Attach whatever this platform built. A pattern that matches nothing is
+          # normal - the Windows job has no .tar.gz and the Linux and macOS jobs
+          # have no .zip - and it must not fail the step: `[ -e ] && gh ...` as
+          # the last statement of a loop does exactly that under `set -e`, which
+          # is what turned a complete release red on admin-v0.5.0.
+          shopt -s nullglob
+          files=(osler-admin-*-portable.zip osler-admin-*-portable.tar.gz)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::no portable archive was built, so there is nothing to attach"
+            exit 1
+          fi
+          for f in "${files[@]}"; do
+            gh release upload "${{ github.ref_name }}" "$f" --clobber
           done
 
   # The proof the release report has to carry: the packaged Windows build, run
