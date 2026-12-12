@@ -39,17 +39,17 @@ const ART: Record<ToolName, Art> = {
     h: 26.0,
     body: (
       <>
-<defs>
-    <linearGradient id="rp-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="4" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
-    <linearGradient id="rp-sheen" gradientUnits="userSpaceOnUse" x1="1.25" y1="0" x2="2.75" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.4"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.05"/><stop offset="1" stopColor="#000000" stopOpacity="0.22"/></linearGradient>
-    <clipPath id="rp-clip"><path d="M1.06 5.62 L2.94 5.62 L4 21.6 L4 28 L0 28 L0 21.6 Z"/></clipPath>
-  </defs>
-  <path d="M1.25 4.65 L2.75 4.65 L2.56 1.0 Q2.52 0 2 0 Q1.48 0 1.44 1.0 Z" fill="currentColor"/>
-  <path d="M1.25 4.65 L2.75 4.65 L2.56 1.0 Q2.52 0 2 0 Q1.48 0 1.44 1.0 Z" fill="url(#rp-sheen)"/>
-  <rect x="1.2" y="4.65" width="1.6" height="0.42" fill="#2b2b31"/>
-  <rect x="1.13" y="5.07" width="1.74" height="0.55" rx="0.14" fill="currentColor"/>
-  <path d="M1.06 5.62 L2.94 5.62 L4 21.6 L4 27.6 L0 27.6 L0 21.6 Z" fill="url(#rp-body)"/>
-  <g clipPath="url(#rp-clip)"><rect x="0" y="17.0" width="4" height="0.9" fill="currentColor"/></g>
+      <defs>
+        <linearGradient id="rp-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="4" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
+        <linearGradient id="rp-sheen" gradientUnits="userSpaceOnUse" x1="1.25" y1="0" x2="2.75" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.4"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.05"/><stop offset="1" stopColor="#000000" stopOpacity="0.22"/></linearGradient>
+        <clipPath id="rp-clip"><path d="M1.06 5.62 L2.94 5.62 L4 21.6 L4 28 L0 28 L0 21.6 Z"/></clipPath>
+      </defs>
+      <path d="M1.25 3.4 L2.75 3.4 L2.62 0.9 Q2.58 0 2 0 Q1.42 0 1.38 0.9 Z" fill="currentColor"/>
+      <path d="M1.25 3.4 L2.75 3.4 L2.62 0.9 Q2.58 0 2 0 Q1.42 0 1.38 0.9 Z" fill="url(#rp-sheen)"/>
+      <path d="M1.25 3.4 L2.75 3.4 L2.87 5.07 L1.13 5.07 Z" fill="url(#rp-body)"/>
+      <rect x="1.13" y="5.07" width="1.74" height="0.55" rx="0.14" fill="currentColor"/>
+      <path d="M1.06 5.62 L2.94 5.62 L4 21.6 L4 27.6 L0 27.6 L0 21.6 Z" fill="url(#rp-body)"/>
+      <g clipPath="url(#rp-clip)"><rect x="0" y="17.0" width="4" height="0.9" fill="currentColor"/></g>
       </>
     ),
   },
@@ -59,20 +59,20 @@ const ART: Record<ToolName, Art> = {
     h: 26.0,
     body: (
       <>
-<defs>
-    <linearGradient id="cp-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="4" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
-    <linearGradient id="cp-sheen" gradientUnits="userSpaceOnUse" x1="1.18" y1="0" x2="2.85" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.4"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.05"/><stop offset="1" stopColor="#000000" stopOpacity="0.22"/></linearGradient>
-    <clipPath id="cp-clip"><path d="M1.02 5.67 L2.98 5.67 L4 21.6 L4 28 L0 28 L0 21.6 Z"/></clipPath>
-  </defs>
-  <path d="M1.18 0.6 L2.85 0 L2.85 4.7 L1.18 4.7 Z" fill="currentColor"/>
-  <path d="M1.18 0.6 L2.85 0 L2.85 4.7 L1.18 4.7 Z" fill="url(#cp-sheen)"/>
-  <rect x="1.13" y="4.7" width="1.72" height="0.42" fill="#2b2b31"/>
-  <rect x="1.06" y="5.12" width="1.88" height="0.55" rx="0.14" fill="currentColor"/>
-  <path d="M1.02 5.67 L2.98 5.67 L4 21.6 L4 27.6 L0 27.6 L0 21.6 Z" fill="url(#cp-body)"/>
-  <g clipPath="url(#cp-clip)">
-    <rect x="0" y="11.6" width="4" height="0.85" fill="currentColor"/>
-    <rect x="0" y="17.4" width="4" height="0.85" fill="currentColor"/>
-  </g>
+      <defs>
+        <linearGradient id="cp-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="4" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
+        <linearGradient id="cp-sheen" gradientUnits="userSpaceOnUse" x1="1.18" y1="0" x2="2.85" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.4"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.05"/><stop offset="1" stopColor="#000000" stopOpacity="0.22"/></linearGradient>
+        <clipPath id="cp-clip"><path d="M1.02 5.67 L2.98 5.67 L4 21.6 L4 28 L0 28 L0 21.6 Z"/></clipPath>
+      </defs>
+      <path d="M1.18 0.5 L2.85 0 L2.85 3.3 L1.18 3.3 Z" fill="currentColor"/>
+      <path d="M1.18 0.5 L2.85 0 L2.85 3.3 L1.18 3.3 Z" fill="url(#cp-sheen)"/>
+      <path d="M1.18 3.3 L2.85 3.3 L2.94 5.12 L1.06 5.12 Z" fill="url(#cp-body)"/>
+      <rect x="1.06" y="5.12" width="1.88" height="0.55" rx="0.14" fill="currentColor"/>
+      <path d="M1.02 5.67 L2.98 5.67 L4 21.6 L4 27.6 L0 27.6 L0 21.6 Z" fill="url(#cp-body)"/>
+      <g clipPath="url(#cp-clip)">
+        <rect x="0" y="11.6" width="4" height="0.85" fill="currentColor"/>
+        <rect x="0" y="17.4" width="4" height="0.85" fill="currentColor"/>
+      </g>
       </>
     ),
   },
@@ -82,20 +82,20 @@ const ART: Record<ToolName, Art> = {
     h: 26.0,
     body: (
       <>
-<defs>
-    <linearGradient id="tp-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="4" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
-    <linearGradient id="tp-sheen" gradientUnits="userSpaceOnUse" x1="1.6" y1="0" x2="2.4" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.4"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.05"/><stop offset="1" stopColor="#000000" stopOpacity="0.22"/></linearGradient>
-    <clipPath id="tp-clip"><path d="M1.32 5.95 L2.68 5.95 L4 21.6 L4 28 L0 28 L0 21.6 Z"/></clipPath>
-  </defs>
-  <path d="M1.8 0 L2.2 0 L2.42 4.95 L1.58 4.95 Z" fill="currentColor"/>
-  <path d="M1.8 0 L2.2 0 L2.42 4.95 L1.58 4.95 Z" fill="url(#tp-sheen)"/>
-  <rect x="1.55" y="4.95" width="0.9" height="0.42" fill="#2b2b31"/>
-  <rect x="1.4" y="5.37" width="1.2" height="0.58" rx="0.14" fill="currentColor"/>
-  <path d="M1.32 5.95 L2.68 5.95 L4 21.6 L4 27.6 L0 27.6 L0 21.6 Z" fill="url(#tp-body)"/>
-  <g clipPath="url(#tp-clip)">
-    <rect x="0" y="10.4" width="4" height="0.7" fill="currentColor"/>
-    <rect x="0" y="17.6" width="4" height="0.7" fill="currentColor"/>
-  </g>
+      <defs>
+        <linearGradient id="tp-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="4" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
+        <linearGradient id="tp-sheen" gradientUnits="userSpaceOnUse" x1="1.6" y1="0" x2="2.4" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.4"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.05"/><stop offset="1" stopColor="#000000" stopOpacity="0.22"/></linearGradient>
+        <clipPath id="tp-clip"><path d="M1.32 5.95 L2.68 5.95 L4 21.6 L4 28 L0 28 L0 21.6 Z"/></clipPath>
+      </defs>
+      <path d="M1.86 0 L2.14 0 L2.36 3.2 L1.64 3.2 Z" fill="currentColor"/>
+      <path d="M1.86 0 L2.14 0 L2.36 3.2 L1.64 3.2 Z" fill="url(#tp-sheen)"/>
+      <path d="M1.64 3.2 L2.36 3.2 L2.6 5.37 L1.4 5.37 Z" fill="url(#tp-body)"/>
+      <rect x="1.4" y="5.37" width="1.2" height="0.58" rx="0.14" fill="currentColor"/>
+      <path d="M1.32 5.95 L2.68 5.95 L4 21.6 L4 27.6 L0 27.6 L0 21.6 Z" fill="url(#tp-body)"/>
+      <g clipPath="url(#tp-clip)">
+        <rect x="0" y="10.4" width="4" height="0.7" fill="currentColor"/>
+        <rect x="0" y="17.6" width="4" height="0.7" fill="currentColor"/>
+      </g>
       </>
     ),
   },
@@ -105,28 +105,28 @@ const ART: Record<ToolName, Art> = {
     h: 26.0,
     body: (
       <>
-<defs>
-    <linearGradient id="hl-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="4.6" y2="0">
-      <stop offset="0" stopColor="#9fb457"/>
-      <stop offset="0.12" stopColor="#d3e488"/>
-      <stop offset="0.34" stopColor="#eef7b2"/>
-      <stop offset="0.62" stopColor="#cfe178"/>
-      <stop offset="0.88" stopColor="#9fb545"/>
-      <stop offset="1" stopColor="#778b2c"/>
-    </linearGradient>
-    <linearGradient id="hl-neck" gradientUnits="userSpaceOnUse" x1="1.15" y1="0" x2="3.45" y2="0">
-      <stop offset="0" stopColor="#4d4d55"/>
-      <stop offset="0.45" stopColor="#28282e"/>
-      <stop offset="1" stopColor="#15151a"/>
-    </linearGradient>
-    <linearGradient id="hl-sheen" gradientUnits="userSpaceOnUse" x1="0.9" y1="0" x2="3.7" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.4"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.05"/><stop offset="1" stopColor="#000000" stopOpacity="0.22"/></linearGradient>
-    <clipPath id="hl-clip"><path d="M1.02 6.6 L3.58 6.6 L4.6 21.4 L4.6 28 L0 28 L0 21.4 Z"/></clipPath>
-  </defs>
-  <path d="M0.9 0.7 L3.7 0 L3.7 4.6 L0.9 4.6 Z" fill="currentColor"/>
-  <path d="M0.9 0.7 L3.7 0 L3.7 4.6 L0.9 4.6 Z" fill="url(#hl-sheen)"/>
-  <path d="M1.1 4.6 L3.5 4.6 L3.62 6.6 L0.98 6.6 Z" fill="url(#hl-neck)"/>
-  <path d="M1.02 6.6 L3.58 6.6 L4.6 21.4 L4.6 27.6 L0 27.6 L0 21.4 Z" fill="url(#hl-body)"/>
-  <g clipPath="url(#hl-clip)"><rect x="0" y="17.2" width="4.6" height="1.0" fill="#6f8327"/></g>
+      <defs>
+        <linearGradient id="hl-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="4.6" y2="0">
+          <stop offset="0" stopColor="#9fb457"/>
+          <stop offset="0.12" stopColor="#d3e488"/>
+          <stop offset="0.34" stopColor="#eef7b2"/>
+          <stop offset="0.62" stopColor="#cfe178"/>
+          <stop offset="0.88" stopColor="#9fb545"/>
+          <stop offset="1" stopColor="#778b2c"/>
+        </linearGradient>
+        <linearGradient id="hl-neck" gradientUnits="userSpaceOnUse" x1="1.15" y1="0" x2="3.45" y2="0">
+          <stop offset="0" stopColor="#4d4d55"/>
+          <stop offset="0.45" stopColor="#28282e"/>
+          <stop offset="1" stopColor="#15151a"/>
+        </linearGradient>
+        <linearGradient id="hl-sheen" gradientUnits="userSpaceOnUse" x1="0.9" y1="0" x2="3.7" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.4"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.05"/><stop offset="1" stopColor="#000000" stopOpacity="0.22"/></linearGradient>
+        <clipPath id="hl-clip"><path d="M1.02 6.6 L3.58 6.6 L4.6 21.4 L4.6 28 L0 28 L0 21.4 Z"/></clipPath>
+      </defs>
+      <path d="M0.95 0.6 L3.65 0 L3.65 3.2 L0.95 3.2 Z" fill="currentColor"/>
+      <path d="M0.95 0.6 L3.65 0 L3.65 3.2 L0.95 3.2 Z" fill="url(#hl-sheen)"/>
+      <path d="M0.95 3.2 L3.65 3.2 L3.62 6.6 L0.98 6.6 Z" fill="url(#hl-neck)"/>
+      <path d="M1.02 6.6 L3.58 6.6 L4.6 21.4 L4.6 27.6 L0 27.6 L0 21.4 Z" fill="url(#hl-body)"/>
+      <g clipPath="url(#hl-clip)"><rect x="0" y="17.2" width="4.6" height="1.0" fill="#6f8327"/></g>
       </>
     ),
   },
@@ -176,30 +176,30 @@ const ART: Record<ToolName, Art> = {
     h: 26.0,
     body: (
       <>
-<defs>
-    <linearGradient id="pc-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="4" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
-    <linearGradient id="pc-sheen" gradientUnits="userSpaceOnUse" x1="1.4" y1="0" x2="2.6" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.4"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.05"/><stop offset="1" stopColor="#000000" stopOpacity="0.22"/></linearGradient>
-    <linearGradient id="pc-wood" gradientUnits="userSpaceOnUse" x1="0.6" y1="0" x2="3.4" y2="0">
-      <stop offset="0" stopColor="#a9743f"/>
-      <stop offset="0.18" stopColor="#d3a06a"/>
-      <stop offset="0.44" stopColor="#efc493"/>
-      <stop offset="0.72" stopColor="#cf9c63"/>
-      <stop offset="1" stopColor="#96652f"/>
-    </linearGradient>
-    <linearGradient id="pc-woodsheen" gradientUnits="userSpaceOnUse" x1="1.3" y1="5.15" x2="2.7" y2="9.6">
-      <stop offset="0" stopColor="#000000" stopOpacity="0.18"/>
-      <stop offset="0.5" stopColor="#ffffff" stopOpacity="0.1"/>
-      <stop offset="1" stopColor="#000000" stopOpacity="0.1"/>
-    </linearGradient>
-    <clipPath id="pc-clip"><path d="M0.6 9.6 L3.4 9.6 L4 21.6 L4 28 L0 28 L0 21.6 Z"/></clipPath>
-  </defs>
-  <path d="M1.86 0 L2.14 0 L2.58 3.5 L1.42 3.5 Z" fill="currentColor"/>
-  <path d="M1.86 0 L2.14 0 L2.58 3.5 L1.42 3.5 Z" fill="url(#pc-sheen)"/>
-  <rect x="1.34" y="3.5" width="1.32" height="0.35" fill="#2b2b31"/>
-  <rect x="1.18" y="3.85" width="1.64" height="1.15" rx="0.2" fill="currentColor"/>
-  <path d="M1.3 5.15 L2.7 5.15 L3.4 9.6 L0.6 9.6 Z" fill="url(#pc-wood)"/>
-  <path d="M1.3 5.15 L2.7 5.15 L3.4 9.6 L0.6 9.6 Z" fill="url(#pc-woodsheen)"/>
-  <path d="M0.6 9.6 L3.4 9.6 L4 21.6 L4 27.6 L0 27.6 L0 21.6 Z" fill="url(#pc-body)"/>
+      <defs>
+        <linearGradient id="pc-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="4" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
+        <linearGradient id="pc-sheen" gradientUnits="userSpaceOnUse" x1="1.4" y1="0" x2="2.6" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.4"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.05"/><stop offset="1" stopColor="#000000" stopOpacity="0.22"/></linearGradient>
+        <linearGradient id="pc-wood" gradientUnits="userSpaceOnUse" x1="0.6" y1="0" x2="3.4" y2="0">
+          <stop offset="0" stopColor="#a9743f"/>
+          <stop offset="0.18" stopColor="#d3a06a"/>
+          <stop offset="0.44" stopColor="#efc493"/>
+          <stop offset="0.72" stopColor="#cf9c63"/>
+          <stop offset="1" stopColor="#96652f"/>
+        </linearGradient>
+        <linearGradient id="pc-woodsheen" gradientUnits="userSpaceOnUse" x1="1.3" y1="5.15" x2="2.7" y2="9.6">
+          <stop offset="0" stopColor="#000000" stopOpacity="0.18"/>
+          <stop offset="0.5" stopColor="#ffffff" stopOpacity="0.1"/>
+          <stop offset="1" stopColor="#000000" stopOpacity="0.1"/>
+        </linearGradient>
+        <clipPath id="pc-clip"><path d="M0.6 9.6 L3.4 9.6 L4 21.6 L4 28 L0 28 L0 21.6 Z"/></clipPath>
+      </defs>
+      <path d="M1.9 0 L2.1 0 L2.58 2.5 L1.42 2.5 Z" fill="currentColor"/>
+      <path d="M1.9 0 L2.1 0 L2.58 2.5 L1.42 2.5 Z" fill="url(#pc-sheen)"/>
+      <path d="M1.42 2.5 L2.58 2.5 L2.66 3.85 L1.34 3.85 Z" fill="url(#pc-body)"/>
+      <rect x="1.18" y="3.85" width="1.64" height="1.15" rx="0.2" fill="currentColor"/>
+      <path d="M1.3 5.15 L2.7 5.15 L3.4 9.6 L0.6 9.6 Z" fill="url(#pc-wood)"/>
+      <path d="M1.3 5.15 L2.7 5.15 L3.4 9.6 L0.6 9.6 Z" fill="url(#pc-woodsheen)"/>
+      <path d="M0.6 9.6 L3.4 9.6 L4 21.6 L4 27.6 L0 27.6 L0 21.6 Z" fill="url(#pc-body)"/>
       </>
     ),
   },
