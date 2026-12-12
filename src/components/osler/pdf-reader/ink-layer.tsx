@@ -25,6 +25,7 @@ import {
   PRESSURE_PROFILES,
   constrainToLine,
   distanceToStroke,
+  pointInPolygon,
   strokeOutline,
   strokeUnder,
   strokesInPolygon,
@@ -100,9 +101,21 @@ export interface InkLayerProps {
   onMarks: (next: InkMark[]) => void;
   highlights: HighlightMark[];
   onHighlights: (next: HighlightMark[]) => void;
+  /** Both sets at once, for one gesture that touches both: a delete must be a
+   *  single step to undo, not two that look like nothing happened. */
+  onReplace: (next: { marks: InkMark[]; highlights: HighlightMark[] }) => void;
   /** Called with the number of selected strokes, so the bar can offer delete. */
   onSelection: (count: number) => void;
   labels: { lassoHint: string };
+}
+
+/** Is the finger inside one of a highlight's boxes? */
+function inHighlight(mark: HighlightMark, point: Point): boolean {
+  for (let i = 0; i + 3 < mark.rects.length; i += 4) {
+    const [x, y, w, h] = mark.rects.slice(i, i + 4);
+    if (point.x >= x && point.x <= x + w && point.y >= y && point.y <= y + h) return true;
+  }
+  return false;
 }
 
 /** Points per page box, as pdf.js lays them out inside `.pdfViewer`. */
@@ -196,7 +209,7 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, nibAngle, marks, onMarks, highlights, onHighlights, onSelection, labels } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, nibAngle, marks, onMarks, highlights, onHighlights, onReplace, onSelection, labels } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
@@ -222,6 +235,13 @@ export function InkLayer(props: InkLayerProps) {
   /** Take the nearest stroke to a point on a page, if the finger is on one. */
   const eraseAt = React.useCallback(
     (page: number, point: Point, width: number) => {
+      // One family of marks, one gesture: a highlight goes the same way a
+      // stroke does, and it wins when the finger is inside one.
+      const highlightHere = highlights.find((mark) => mark.page === page && inHighlight(mark, point));
+      if (highlightHere) {
+        onHighlights(highlights.filter((mark) => mark.id !== highlightHere.id));
+        return;
+      }
       const reach = 16 / Math.max(1, width);
       const onPage = marks.filter((mark) => mark.page === page);
       const index = strokeUnder(
@@ -232,7 +252,7 @@ export function InkLayer(props: InkLayerProps) {
       if (index < 0) return;
       onMarks(marks.filter((mark) => mark.id !== onPage[index].id));
     },
-    [marks, onMarks],
+    [marks, highlights, onMarks, onHighlights],
   );
 
   // The pointer belongs to the layer only while a tool that draws is armed.
@@ -433,6 +453,16 @@ export function InkLayer(props: InkLayerProps) {
           polygon,
         );
         const ids = caught.map((index) => onPage[index].id);
+        // Highlights are part of the same family: a loop takes the ones it
+        // covers, so one gesture selects everything inside it.
+        for (const mark of highlights) {
+          if (mark.page !== current.page) continue;
+          const inside = Array.from({ length: mark.rects.length / 4 }, (_, i) => i).some((i) => {
+            const [x, y, w, h] = mark.rects.slice(i * 4, i * 4 + 4);
+            return pointInPolygon(polygon, { x: x + w / 2, y: y + h / 2 });
+          });
+          if (inside) ids.push(mark.id);
+        }
         setSelected(ids);
         onSelection(ids.length);
         return;
@@ -463,13 +493,16 @@ export function InkLayer(props: InkLayerProps) {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Delete" && event.key !== "Backspace") return;
       event.preventDefault();
-      onMarks(marks.filter((mark) => !selected.includes(mark.id)));
+      onReplace({
+        marks: marks.filter((mark) => !selected.includes(mark.id)),
+        highlights: highlights.filter((mark) => !selected.includes(mark.id)),
+      });
       setSelected([]);
       onSelection(0);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, marks, onMarks, onSelection]);
+  }, [selected, marks, highlights, onReplace, onSelection]);
 
   const polygonPoints = (box: PageBox, points: number[]) => {
     const out: string[] = [];
@@ -502,6 +535,7 @@ export function InkLayer(props: InkLayerProps) {
                     fill={mark.colour}
                     opacity={mark.opacity}
                     rx={1}
+                    className={selected.includes(mark.id) ? "osler-ink-selected" : undefined}
                   />
                 );
               }),
