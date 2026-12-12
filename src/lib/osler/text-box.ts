@@ -14,8 +14,8 @@
 export const TEXT_BOX_WIDTH_FRACTION = 0.34;
 
 /** The type size of a new box, as a fraction of the page width. On a 612pt
- *  page that is about 11pt, which reads at the same size as the body text. */
-export const TEXT_BOX_SIZE_FRACTION = 0.019;
+ *  page that is about 13pt, which reads at the same size as the body text. */
+export const TEXT_BOX_SIZE_FRACTION = 0.021;
 
 /** The tightest a box may be dragged to the page's edges, in points. */
 export const TEXT_BOX_MARGIN_PT = 6;

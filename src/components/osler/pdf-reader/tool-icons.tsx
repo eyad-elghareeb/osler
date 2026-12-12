@@ -29,6 +29,7 @@ export type ToolName =
   | "lasso"
   | "ruler"
   | "pan"
+  | "text"
   | "pencil";
 
 type Art = { box: string; w: number; h: number; body: ReactNode };
@@ -253,6 +254,20 @@ const ART: Record<ToolName, Art> = {
 <g stroke="#96969c" strokeWidth="1.1" fill="none" strokeLinecap="round">
     <ellipse cx="5.25" cy="4.0" rx="4.7" ry="3.45"/>
     <path d="M7.6 7.1 C8.9 8.4 7.9 10.6 8.9 13.5" strokeWidth="0.85"/>
+  </g>
+      </>
+    ),
+  },
+  text: {
+    box: "0 0 10.5 13.5",
+    w: 10.5,
+    h: 13.5,
+    body: (
+      <>
+<g stroke="#96969c" strokeWidth="1.1" fill="none" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2.15 3.1 L8.35 3.1"/>
+    <path d="M5.25 3.1 L5.25 11.5"/>
+    <path d="M3.75 11.5 L6.75 11.5"/>
   </g>
       </>
     ),

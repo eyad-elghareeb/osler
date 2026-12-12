@@ -36,7 +36,7 @@ import {
   type VelocityState,
 } from "@/lib/osler/ink-geometry";
 import type { InkStroke } from "@/lib/osler/annotations";
-import { pointerMayPaint, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage } from "@/lib/osler/ink-input";
+import { pointerMayPaint, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage, toolPlacesText } from "@/lib/osler/ink-input";
 import { textInRects, type TextSpan } from "@/lib/osler/pdf-text-selection";
 
 export type InkToolName = "pen" | "chisel" | "mono" | "pencil" | "eraser" | "lasso" | "ruler" | "pan";
@@ -123,6 +123,29 @@ export interface InkLayerProps {
    *  affordance on an iPad, which has no Delete. */
   onSelectionActions?: (actions: { remove: () => void; clear: () => void } | null) => void;
   labels: { lassoHint: string };
+  /** Typed boxes on the page, already placed, in fractions of their page. */
+  texts?: TextMark[];
+  /** A tap with the text tool: page is 1-based, the point is 0-1 across it. */
+  onPlaceText?: (page: number, u: number, v: number) => void;
+  /** A tap on an existing box, to type into it. */
+  onEditText?: (id: string) => void;
+  onTextChange?: (id: string, text: string) => void;
+  onTextCommit?: (id: string) => void;
+  /** The box being typed into, if any. */
+  editingText?: string | null;
+}
+
+/** A typed box as the layer draws it: fractions of its own page, so the same
+ *  box lands in the same place at any zoom and on any screen. */
+export interface TextMark {
+  id: string;
+  page: number;
+  left: number;
+  top: number;
+  width: number;
+  size: number;
+  text: string;
+  colour: string;
 }
 
 /**
@@ -293,7 +316,7 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onTextChange, onTextCommit, editingText = null } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   // Which pointers are pencils on the screen, and which one owns the stroke in
   // progress. Refs, because a stroke start re-renders the layer and the
@@ -380,6 +403,19 @@ export function InkLayer(props: InkLayerProps) {
       // The pan tool moves the page instead of drawing on it. A finger is the
       // browser's own pan and pinch, so the layer stays out of the way; a
       // pencil and a mouse do not pan a page by themselves, so it drives them.
+      if (toolPlacesText(tool)) {
+        const boxes = measurePages(container);
+        setPages(boxes);
+        const hit = pageAt(boxes, container, event.clientX, event.clientY);
+        if (!hit) return;
+        event.preventDefault();
+        // A tap on a box that is already there opens it; anywhere else is a
+        // new box at the tap.
+        const under = texts.find((mark) => mark.page === hit.box.page && hit.u >= mark.left && hit.u <= mark.left + mark.width && hit.v >= mark.top && hit.v <= mark.top + mark.size * 4);
+        if (under) onEditText?.(under.id);
+        else onPlaceText?.(hit.box.page, hit.u, hit.v);
+        return;
+      }
       if (toolMovesPage(tool)) {
         if (event.pointerType === "touch") return;
         panRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -814,6 +850,66 @@ export function InkLayer(props: InkLayerProps) {
                 strokeDasharray="4 4"
               />
             )}
+            {texts
+              .filter((mark) => mark.page === box.page)
+              .map((mark) => {
+                const size = mark.size * box.height;
+                const lines = Math.max(1, mark.text.split("\n").length + Math.floor(mark.text.length / 30));
+                return (
+                  <foreignObject
+                    key={mark.id}
+                    x={mark.left * box.width}
+                    y={mark.top * box.height}
+                    width={mark.width * box.width}
+                    height={size * 1.35 * Math.max(2, lines)}
+                    style={{ overflow: "visible" }}
+                  >
+                    {editingText === mark.id ? (
+                      <textarea
+                        autoFocus
+                        value={mark.text}
+                        onChange={(e) => onTextChange?.(mark.id, e.target.value)}
+                        onBlur={() => onTextCommit?.(mark.id)}
+                        aria-label="text"
+                        style={{
+                          width: "100%",
+                          height: "100%",
+                          font: `${size}px/1.35 ui-sans-serif, system-ui, sans-serif`,
+                          color: mark.colour,
+                          background: "rgba(255,255,255,.94)",
+                          border: "1px solid rgba(79,140,255,.85)",
+                          borderRadius: 2,
+                          padding: 0,
+                          margin: 0,
+                          resize: "none",
+                          outline: "none",
+                        }}
+                      />
+                    ) : (
+                      <div
+                        onPointerDown={(event) => {
+                          event.stopPropagation();
+                          onEditText?.(mark.id);
+                        }}
+                        style={{
+                          whiteSpace: "pre-wrap",
+                          font: `${size}px/1.35 ui-sans-serif, system-ui, sans-serif`,
+                          color: mark.colour,
+                          // A typed box sits on a page that already has words on
+                          // it, so it carries its own plate: without one the text
+                          // lands on the printed line and neither can be read.
+                          background: "rgba(255,255,255,.86)",
+                          borderRadius: 3,
+                          padding: "1px 3px",
+                          cursor: "text",
+                        }}
+                      >
+                        {mark.text}
+                      </div>
+                    )}
+                  </foreignObject>
+                );
+              })}
           </svg>
         );
       })}

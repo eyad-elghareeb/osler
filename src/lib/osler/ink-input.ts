@@ -19,7 +19,7 @@
 /** The tools a finger may use. The five pens are deliberately not among them:
  *  the finger is how the page is moved, and a palm is what it looks like when
  *  the hand is not being careful. */
-export const FINGER_TOOLS = ["eraser", "lasso", "ruler"] as const;
+export const FINGER_TOOLS = ["eraser", "lasso", "ruler", "text"] as const;
 
 export type InkPointerType = "pen" | "touch" | "mouse" | (string & {});
 
@@ -29,6 +29,12 @@ export type InkPointerType = "pen" | "touch" | "mouse" | (string & {});
  *  off. */
 export function toolMovesPage(tool: string): boolean {
   return tool === "pan";
+}
+
+/** The tool that puts a typed box on the page instead of drawing on it. It
+ *  answers to a finger, because a tap is all it takes. */
+export function toolPlacesText(tool: string): boolean {
+  return tool === "text";
 }
 
 /** Whether this tool draws with ink at all, as opposed to moving the page. */
@@ -59,7 +65,7 @@ export function pointerMayPaint(input: {
   fingerDraws?: boolean;
 }): boolean {
   const { pointerType, tool, pencilDown, fingerDraws = false } = input;
-  if (toolMovesPage(tool)) return false;
+  if (toolMovesPage(tool) || toolPlacesText(tool)) return false;
   if (pointerType === "pen") return true;
   if (pointerType === "touch") {
     if (pencilDown) return false;

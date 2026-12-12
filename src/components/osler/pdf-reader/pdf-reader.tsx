@@ -21,7 +21,8 @@
 import * as React from "react";
 import { Minus, Plus, Rows3, X } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
-import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./ink-layer";
+import { InkLayer, type HighlightMark, type InkMark, type LayerTool, type TextMark } from "./ink-layer";
+import { placeTextBox, readTextBox, type BoxAnchor } from "@/lib/osler/text-box";
 import { MarksPanel } from "./marks-panel";
 import { markRows } from "@/lib/osler/annotation-marks";
 import { digestFilename, marksMarkdown } from "@/lib/osler/annotation-export";
@@ -59,7 +60,7 @@ interface ViewerHandle {
 /** The tools our own ink layer draws. pdf.js's editors stay off for all of
  *  them: it can draw a stroke but cannot answer a question about one, which is
  *  what the eraser, the lasso and the ruler are made of. */
-const INK_TOOLS: BarTool[] = ["pen", "chisel", "mono", "pencil", "eraser", "lasso", "ruler", "pan", "marker"];
+const INK_TOOLS: BarTool[] = ["pen", "chisel", "mono", "pencil", "eraser", "lasso", "ruler", "pan", "text", "marker"];
 
 function editorModeFor(pdfjs: PdfJsModule, _tool: BarTool): number {
   // Nothing goes through pdf.js's editors any more: its highlight colours are
@@ -148,6 +149,12 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
   const [historyDepth, setHistoryDepth] = React.useState({ past: 0, future: 0 });
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
   const [inkMarks, setInkMarks] = React.useState<InkMark[]>([]);
+  // Typed boxes: the mark the layer draws, and the anchor in PDF points the
+  // record is stored as. Both are needed, so both are kept.
+  const [texts, setTexts] = React.useState<TextMark[]>([]);
+  const textsRef = React.useRef<TextMark[]>([]);
+  const textBoxes = React.useRef<Map<string, BoxAnchor>>(new Map());
+  const [editingText, setEditingText] = React.useState<string | null>(null);
   const [highlights, setHighlights] = React.useState<HighlightMark[]>([]);
   const inkLoaded = React.useRef(false);
   const [scale, setScale] = React.useState(1);
@@ -204,6 +211,80 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     if (!fingerLoaded.current) return;
     void settings.set(FINGER_DRAW_KEY, fingerDraws ? "1" : "0").catch(() => {});
   }, [fingerDraws]);
+
+  // A typed box: placed where the tap was, then typed into. The record is
+  // written when the typing stops, and a box left empty is a box thrown away,
+  // so a stray tap does not leave a blank rectangle on the page.
+  const placeText = React.useCallback(
+    async (page: number, u: number, v: number) => {
+      const handle = handleRef.current;
+      if (!handle) return;
+      const proxy = await handle.pdf.getPage(page);
+      const view = proxy.getViewport({ scale: 1 });
+      const box = placeTextBox(
+        { x: u * view.width, y: v * view.height },
+        { widthPt: view.width, heightPt: view.height, page: page - 1 },
+      );
+      const id = `t${Date.now().toString(36)}`;
+      textBoxes.current.set(id, box);
+      const mark: TextMark = {
+        id,
+        page,
+        left: box.x / box.widthPt,
+        top: box.y / box.heightPt,
+        width: box.width / box.widthPt,
+        size: box.size / box.heightPt,
+        text: "",
+        colour: activePen.colour,
+      };
+      textsRef.current = [...textsRef.current, mark];
+      setTexts(textsRef.current);
+      setEditingText(id);
+    },
+    [activePen.colour],
+  );
+
+  const changeText = React.useCallback((id: string, text: string) => {
+    textsRef.current = textsRef.current.map((mark) => (mark.id === id ? { ...mark, text } : mark));
+    setTexts(textsRef.current);
+  }, []);
+
+  const commitText = React.useCallback(
+    (id: string) => {
+      setEditingText(null);
+      const mark = textsRef.current.find((candidate) => candidate.id === id);
+      const box = textBoxes.current.get(id);
+      if (!mark || !box) return;
+      const recordId = markRecordId(source, "text", mark.page, id);
+      if (!mark.text.trim()) {
+        textBoxes.current.delete(id);
+        textsRef.current = textsRef.current.filter((candidate) => candidate.id !== id);
+        setTexts(textsRef.current);
+        void annotationsStore.remove(recordId).catch(() => {});
+        return;
+      }
+      void annotationsStore
+        .save({
+          id: recordId,
+          kind: "text",
+          source: { type: "pdf", path: source, title },
+          anchor: {
+            kind: "textbox",
+            page: box.page,
+            widthPt: box.widthPt,
+            heightPt: box.heightPt,
+            x: box.x,
+            y: box.y,
+            width: box.width,
+            size: box.size,
+            text: mark.text,
+          },
+          color: mark.colour,
+        })
+        .catch(() => {});
+    },
+    [source, title],
+  );
 
   // Whichever pen is armed becomes the one the bar is showing.
   React.useEffect(() => {
@@ -421,6 +502,25 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
       future.current = [];
       setHistoryDepth({ past: 0, future: 0 });
       setInkMarks(marks);
+      const boxes: TextMark[] = [];
+      for (const item of items) {
+        const read = readTextBox(item);
+        if (!read) continue;
+        const id = markIdFromRecordId(item.id, "text") || item.id;
+        textBoxes.current.set(id, read.box);
+        boxes.push({
+          id,
+          page: read.box.page + 1,
+          left: read.box.x / read.box.widthPt,
+          top: read.box.y / read.box.heightPt,
+          width: read.box.width / read.box.widthPt,
+          size: read.box.size / read.box.heightPt,
+          text: read.text,
+          colour: read.colour,
+        });
+      }
+      textsRef.current = boxes;
+      setTexts(boxes);
       setHighlights(found);
       inkLoaded.current = true;
       setMarksReady(true);
@@ -762,6 +862,12 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             pressure={activePen.pressure}
             tilt={activePen.tilt}
             fingerDraws={fingerDraws}
+            texts={texts}
+            editingText={editingText}
+            onPlaceText={placeText}
+            onEditText={setEditingText}
+            onTextChange={changeText}
+            onTextCommit={commitText}
             nibAngle={activePen.nibAngle}
             marks={inkMarks}
             onMarks={(next) => commit(next, highlightsRef.current)}
@@ -886,6 +992,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
               lasso: t("pdf.reader.tool.lasso"),
               ruler: t("pdf.reader.tool.ruler"),
               pan: t("pdf.reader.tool.pan"),
+              text: t("pdf.reader.tool.text"),
               pencil: t("pdf.reader.tool.pencil"),
             },
           }}

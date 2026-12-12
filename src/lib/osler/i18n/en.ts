@@ -1039,6 +1039,7 @@ export const en = {
     "pdf.reader.tool.lasso": "Lasso",
     "pdf.reader.tool.ruler": "Ruler",
     "pdf.reader.tool.pan": "Pan",
+    "pdf.reader.tool.text": "Text",
     "pdf.reader.finger": "Draw with a finger",
     "pdf.reader.fingerHint": "A finger paints instead of moving the page. Move the page with the pan tool.",
     "pdf.reader.tool.pencil": "Pencil",

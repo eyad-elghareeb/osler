@@ -1039,6 +1039,7 @@ export const ar = {
     "pdf.reader.tool.lasso": "لاسو",
     "pdf.reader.tool.ruler": "مسطرة",
     "pdf.reader.tool.pan": "تحريك الصفحة",
+    "pdf.reader.tool.text": "نص",
     "pdf.reader.finger": "الرسم بالإصبع",
     "pdf.reader.fingerHint": "الإصبع يرسم بدل ما يحرّك الصفحة. حرّك الصفحة بأداة التحريك.",
     "pdf.reader.tool.pencil": "قلم رصاص",
