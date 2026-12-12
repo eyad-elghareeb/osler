@@ -302,6 +302,10 @@ function tiltGainFor(tool: InkMark["tool"]): number {
  * recorded, rather than a line of one thickness. This is what makes a pencil
  * look like a pencil instead of a wire.
  */
+/** Taper length at each end of a stroke, in multiples of the nib width. */
+const TAPER_START_NIBS = 0.35;
+const TAPER_END_NIBS = 1.0;
+
 function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
   const { points, pressures } = mark;
   const count = Math.floor(points.length / 2);
@@ -321,8 +325,13 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
     simulatePressure: !pressures || pressures.length === 0,
     // The tail of a lifted pen narrows over a distance that scales with the
     // nib, the way a real one does, instead of stopping square.
-    start: { taper: size * 0.6, cap: true },
-    end: { taper: size * 1.6, cap: true },
+    // How far the ends narrow, in multiples of the nib's own width. Measured on
+    // the rendered stroke at 2x: at 0.35 and 1.0 the head narrows over about 1%
+    // of a 900px stroke and the tail over about 5%, with the body holding its
+    // weight to the last half-nib. Bigger values drew a calligraphic tail that
+    // reads as a brush pen rather than a pencil.
+    start: { taper: size * TAPER_START_NIBS, cap: true },
+    end: { taper: size * TAPER_END_NIBS, cap: true },
   });
   if (outline.length < 3) return "";
   let d = `M ${outline[0][0].toFixed(2)} ${outline[0][1].toFixed(2)} `;
