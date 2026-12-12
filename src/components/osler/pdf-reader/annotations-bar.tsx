@@ -370,7 +370,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
             }}
             className={
               "pointer-events-auto relative z-10 flex max-w-[calc(100vw-1rem)] items-center gap-0.5 rounded-[22px] " +
-              "bg-[rgba(28,34,43,.86)] px-2 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,.07),0_8px_24px_rgba(0,0,0,.45)] backdrop-blur " +
+              "bg-[rgba(34,40,50,.88)] px-2 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,.07),0_8px_24px_rgba(0,0,0,.45)] backdrop-blur " +
               (vertical
                 ? "flex-col overflow-y-auto [scrollbar-width:none]"
                 : "overflow-x-auto [scrollbar-width:none]")

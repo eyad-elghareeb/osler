@@ -32,84 +32,178 @@ export type ToolName =
 
 type Art = { box: string; w: number; h: number; body: ReactNode };
 
+
+/** Every drawing is laid out as fractions of its own length and width, so the
+ *  shapes can be compared with the reference bar number for number: 0 is the
+ *  tip, 1 is the foot, and a width of 1 is the widest point of the tool. */
+const TIP_Y = 0.35;
+const TIP_L = 15.65;
+const ART_W = 5.3;
+const py = (f: number) => +(TIP_Y + f * TIP_L).toFixed(3);
+const px = (half: number) => +(ART_W / 2 - half).toFixed(3);
+const px2 = (half: number) => +(ART_W / 2 + half).toFixed(3);
+const halfW = (f: number) => (f * ART_W) / 2;
+
+/** A tapered barrel through the given [length, width] points, flat at both ends. */
+function taper(points: Array<[number, number]>) {
+  const first = points[0];
+  const last = points[points.length - 1];
+  const left = [`M${px(halfW(first[1]))} ${py(first[0])}`];
+  for (const p of points.slice(1)) left.push(`L${px(halfW(p[1]))} ${py(p[0])}`);
+  const right = [`L${px2(halfW(last[1]))} ${py(last[0])}`];
+  for (const p of points.slice(0, -1).reverse()) right.push(`L${px2(halfW(p[1]))} ${py(p[0])}`);
+  return [...left, ...right, "Z"].join(" ");
+}
+
+/** A nib: a narrow column that opens in the first few pixels and then runs
+ *  nearly parallel before it meets the neck. A triangle here reads as a cap
+ *  sitting on a cone, which is exactly what the reference does not do. */
+function nib(points: Array<[number, number]>) {
+  return taper(points);
+}
+
+/** A flat blade: the chisel and the highlighter tips, cut on a slant. */
+function tipBlade(from: number, to: number, topWidth: number, bottomWidth: number) {
+  return `M${px(halfW(topWidth))} ${py(from + (to - from) * 0.28)} L${px2(halfW(topWidth))} ${py(from)} L${px2(halfW(bottomWidth))} ${py(to)} L${px(halfW(bottomWidth))} ${py(to)} Z`;
+}
+
+/** The band round the barrel: it takes the barrel's width at its top and bottom
+ *  edges and bulges slightly in between, with the ends rounded off, so it reads
+ *  as a ring round the pen rather than a painted stripe. */
+function bandPath(from: number, to: number, topWidth: number, bottomWidth: number) {
+  const y0 = py(from);
+  const y1 = py(to);
+  const bulge = Math.max(topWidth, bottomWidth) + 0.10;
+  const lT = px(halfW(topWidth));
+  const lB = px(halfW(bottomWidth));
+  const lM = px(halfW(bulge));
+  const rT = px2(halfW(topWidth));
+  const rB = px2(halfW(bottomWidth));
+  const rM = px2(halfW(bulge));
+  const dy = (y1 - y0) * 0.32;
+  return [
+    `M${lT} ${y0}`,
+    `C${lM} ${y0 + dy} ${lM} ${y1 - dy} ${lB} ${y1}`,
+    `L${rB} ${y1}`,
+    `C${rM} ${y1 - dy} ${rM} ${y0 + dy} ${rT} ${y0}`,
+    "Z",
+  ].join(" ");
+}
+
+/** The material every pen is cut from: a dark barrel with a soft sheen down the
+ *  left, and a band that takes the ink colour with a little roundness on it so
+ *  it reads as a ring round the barrel rather than a painted stripe. */
+function penDefs(id: string, w: number) {
+  return (
+    <>
+      <linearGradient id={`${id}-body`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={w} y2="0">
+        <stop offset="0" stopColor="#4c4c56" />
+        <stop offset="0.09" stopColor="#33333a" />
+        <stop offset="0.42" stopColor="#24242a" />
+        <stop offset="0.76" stopColor="#1b1b20" />
+        <stop offset="0.96" stopColor="#131318" />
+        <stop offset="1" stopColor="#26262c" />
+      </linearGradient>
+      <linearGradient id={`${id}-sheen`} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2={w * 0.62} y2="0">
+        <stop offset="0" stopColor="#ffffff" stopOpacity="0.26" />
+        <stop offset="0.14" stopColor="#ffffff" stopOpacity="0.10" />
+        <stop offset="0.42" stopColor="#ffffff" stopOpacity="0.02" />
+        <stop offset="1" stopColor="#000000" stopOpacity="0.18" />
+      </linearGradient>
+      <linearGradient id={`${id}-band`} gradientUnits="userSpaceOnUse" x1="0" y1={py(0.62)} x2="0" y2={py(1)}>
+        <stop offset="0" stopColor="#ffffff" stopOpacity="0.26" />
+        <stop offset="0.30" stopColor="#ffffff" stopOpacity="0.02" />
+        <stop offset="0.72" stopColor="#000000" stopOpacity="0.06" />
+        <stop offset="1" stopColor="#000000" stopOpacity="0.26" />
+      </linearGradient>
+    </>
+  );
+}
+
+
+
 const ART: Record<ToolName, Art> = {
   pen: {
-    box: "0 0 5.6 16",
-    w: 5.6,
+    box: "0 0 5.3 16",
+    w: 5.3,
     h: 16.0,
     body: (
       <>
-      <defs>
-        <linearGradient id="pen-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="5.6" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
-        <linearGradient id="pen-sheen" gradientUnits="userSpaceOnUse" x1="1.68" y1="0" x2="4.20" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.42"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.06"/><stop offset="1" stopColor="#000000" stopOpacity="0.24"/></linearGradient>
-        <clipPath id="pen-clip"><path d="M1.20 3.00 L4.40 3.00 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
-      </defs>
-      <path d="M2.05 3.00 L3.55 3.00 L3.11 1.95 Q2.95 1.30 2.80 1.30 Q2.65 1.30 2.48 1.95 Z" fill="currentColor"/>
-      <path d="M2.05 3.00 L3.55 3.00 L3.11 1.95 Q2.95 1.30 2.80 1.30 Q2.65 1.30 2.48 1.95 Z" fill="url(#pen-sheen)"/>
-      <rect x="1.16" y="2.98" width="3.28" height="0.22" fill="#2b2b31"/>
-      <path d="M1.20 3.42 L4.40 3.42 L5.60 17.40 L0.00 17.40 Z" fill="url(#pen-body)"/>
-      <path d="M1.20 3.42 L4.40 3.42 L5.60 17.40 L0.00 17.40 Z" fill="url(#pen-sheen)"/>
-      <g clipPath="url(#pen-clip)"><rect x="0" y="12.83" width="5.6" height="0.22" fill="#ffffff" fillOpacity="0.24"/><rect x="0" y="13.05" width="5.6" height="1.68" fill="currentColor"/></g>
+        <defs>{penDefs("pen", 5.3)}</defs>
+        <path d={nib([[0, 0.10], [0.04, 0.22], [0.19, 0.22], [0.24, 0.16]])} fill="currentColor" />
+        <path d={nib([[0, 0.10], [0.04, 0.22], [0.19, 0.22], [0.24, 0.16]])} fill="url(#pen-sheen)" />
+        <path d={taper([[0.24, 0.16], [0.32, 0.42], [0.42, 0.55], [0.52, 0.68], [0.60, 0.85], [0.63, 0.88]])} fill="url(#pen-body)" />
+        <path d={taper([[0.24, 0.16], [0.32, 0.42], [0.42, 0.55], [0.52, 0.68], [0.60, 0.85], [0.63, 0.88]])} fill="url(#pen-sheen)" />
+        <path d={bandPath(0.63, 0.73, 0.88, 0.90)} fill="currentColor" />
+        <path d={bandPath(0.63, 0.73, 0.88, 0.90)} fill="url(#pen-band)" />
+        <path d={taper([[0.72, 0.81], [1.0, 0.81]])} fill="url(#pen-body)" />
       </>
     ),
   },
   chisel: {
-    box: "0 0 5.6 16",
-    w: 5.6,
+    box: "0 0 5.3 16",
+    w: 5.3,
     h: 16.0,
     body: (
       <>
-      <defs>
-        <linearGradient id="chisel-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="5.6" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
-        <linearGradient id="chisel-sheen" gradientUnits="userSpaceOnUse" x1="1.68" y1="0" x2="4.20" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.42"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.06"/><stop offset="1" stopColor="#000000" stopOpacity="0.24"/></linearGradient>
-        <clipPath id="chisel-clip"><path d="M0.90 2.40 L4.70 2.40 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
-      </defs>
-      <path d="M0.90 2.82 L4.70 2.82 L4.70 1.30 L1.34 2.06 Z" fill="currentColor"/>
-      <path d="M0.90 2.82 L4.70 2.82 L4.70 1.30 L1.34 2.06 Z" fill="url(#chisel-sheen)"/>
-      <path d="M1.34 2.06 L4.70 1.30" stroke="#ffffff" strokeOpacity="0.30" strokeWidth="0.26" strokeLinecap="round" fill="none"/>
-      <path d="M0.90 2.82 L4.70 2.82 L5.60 17.40 L0.00 17.40 Z" fill="url(#chisel-body)"/>
-      <path d="M0.90 2.82 L4.70 2.82 L5.60 17.40 L0.00 17.40 Z" fill="url(#chisel-sheen)"/>
-      <g clipPath="url(#chisel-clip)"><rect x="0" y="12.83" width="5.6" height="0.22" fill="#ffffff" fillOpacity="0.24"/><rect x="0" y="13.05" width="5.6" height="1.68" fill="currentColor"/></g>
+        <defs>{penDefs("chisel", 5.3)}</defs>
+        <path d={nib([[0.02, 0.12], [0.05, 0.32], [0.16, 0.32]])} fill="currentColor" />
+        <path d={nib([[0.02, 0.12], [0.05, 0.32], [0.16, 0.32]])} fill="url(#chisel-sheen)" />
+        <path d={taper([[0.16, 0.32], [0.20, 0.12], [0.34, 0.10], [0.42, 0.30], [0.52, 0.42], [0.64, 0.55], [0.75, 0.66]])} fill="url(#chisel-body)" />
+        <path d={taper([[0.16, 0.32], [0.20, 0.12], [0.34, 0.10], [0.42, 0.30], [0.52, 0.42], [0.64, 0.55], [0.75, 0.66]])} fill="url(#chisel-sheen)" />
+        <path d={bandPath(0.75, 0.95, 0.66, 0.70)} fill="currentColor" />
+        <path d={bandPath(0.75, 0.95, 0.66, 0.70)} fill="url(#chisel-band)" />
+        <path d={taper([[0.95, 0.88], [1.0, 0.88]])} fill="url(#chisel-body)" />
       </>
     ),
   },
   mono: {
-    box: "0 0 5.6 16",
-    w: 5.6,
+    box: "0 0 5.3 16",
+    w: 5.3,
     h: 16.0,
     body: (
       <>
-      <defs>
-        <linearGradient id="mono-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="5.6" y2="0"><stop offset="0" stopColor="#55555f"/><stop offset="0.1" stopColor="#3b3b42"/><stop offset="0.42" stopColor="#2b2b31"/><stop offset="0.74" stopColor="#202026"/><stop offset="0.94" stopColor="#16161a"/><stop offset="1" stopColor="#2b2b31"/></linearGradient>
-        <linearGradient id="mono-sheen" gradientUnits="userSpaceOnUse" x1="1.68" y1="0" x2="4.20" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.42"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.06"/><stop offset="1" stopColor="#000000" stopOpacity="0.24"/></linearGradient>
-        <clipPath id="mono-clip"><path d="M1.60 3.40 L4.00 3.40 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
-      </defs>
-      <path d="M2.30 3.40 L3.30 3.40 L3.01 0.9 Q2.90 0 2.80 0 Q2.70 0 2.59 0.9 Z" fill="currentColor"/>
-      <path d="M2.30 3.40 L3.30 3.40 L3.01 0.9 Q2.90 0 2.80 0 Q2.70 0 2.59 0.9 Z" fill="url(#mono-sheen)"/>
-      <rect x="1.56" y="3.38" width="2.48" height="0.22" fill="#2b2b31"/>
-      <path d="M1.60 3.82 L4.00 3.82 L5.60 17.40 L0.00 17.40 Z" fill="url(#mono-body)"/>
-      <path d="M1.60 3.82 L4.00 3.82 L5.60 17.40 L0.00 17.40 Z" fill="url(#mono-sheen)"/>
-      <g clipPath="url(#mono-clip)"><rect x="0" y="12.83" width="5.6" height="0.22" fill="#ffffff" fillOpacity="0.24"/><rect x="0" y="13.05" width="5.6" height="1.68" fill="currentColor"/></g>
+        <defs>{penDefs("mono", 5.3)}</defs>
+        <path d={nib([[0, 0.09], [0.03, 0.17], [0.17, 0.17], [0.22, 0.20]])} fill="currentColor" />
+        <path d={nib([[0, 0.09], [0.03, 0.17], [0.17, 0.17], [0.22, 0.20]])} fill="url(#mono-sheen)" />
+        <path d={taper([[0.22, 0.22], [0.36, 0.22], [0.46, 0.28], [0.58, 0.34], [0.70, 0.42], [0.81, 0.52]])} fill="url(#mono-body)" />
+        <path d={taper([[0.22, 0.22], [0.36, 0.22], [0.46, 0.28], [0.58, 0.34], [0.70, 0.42], [0.81, 0.52]])} fill="url(#mono-sheen)" />
+        <path d={bandPath(0.81, 1.0, 0.52, 0.56)} fill="currentColor" />
+        <path d={bandPath(0.81, 1.0, 0.52, 0.56)} fill="url(#mono-band)" />
       </>
     ),
   },
   marker: {
-    box: "0 0 6.0 16",
-    w: 6.0,
+    box: "0 0 5.3 16",
+    w: 5.3,
     h: 16.0,
     body: (
       <>
-      <defs>
-        <linearGradient id="marker-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="6.0" y2="0"><stop offset="0" stopColor="#9fb457"/><stop offset="0.12" stopColor="#d3e488"/><stop offset="0.5" stopColor="#c2d977"/><stop offset="1" stopColor="#8ea346"/></linearGradient>
-        <linearGradient id="marker-sheen" gradientUnits="userSpaceOnUse" x1="1.80" y1="0" x2="4.50" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.42"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.06"/><stop offset="1" stopColor="#000000" stopOpacity="0.24"/></linearGradient>
-        <clipPath id="marker-clip"><path d="M1.30 3.00 L4.70 3.00 L6.00 17.40 L0.00 17.40 Z"/></clipPath>
-      </defs>
-      <path d="M1.30 3.42 L4.70 3.42 L4.98 2.06 L1.06 2.50 Z" fill="currentColor"/>
-      <path d="M1.30 3.42 L4.70 3.42 L4.98 2.06 L1.06 2.50 Z" fill="url(#marker-sheen)"/>
-      <path d="M1.06 2.50 L4.98 2.06" stroke="#ffffff" strokeOpacity="0.30" strokeWidth="0.26" strokeLinecap="round" fill="none"/>
-      <path d="M1.30 3.42 L4.70 3.42 L6.00 17.40 L0.00 17.40 Z" fill="url(#marker-body)"/>
-      <path d="M1.30 3.42 L4.70 3.42 L6.00 17.40 L0.00 17.40 Z" fill="url(#marker-sheen)"/>
-      <g clipPath="url(#marker-clip)"><rect x="0" y="12.71" width="6.0" height="0.22" fill="#ffffff" fillOpacity="0.24"/><rect x="0" y="12.93" width="6.0" height="1.80" fill="currentColor"/></g>
+        <defs>{penDefs("marker", 5.3)}</defs>
+        <path d={nib([[0.02, 0.22], [0.06, 0.47], [0.24, 0.47]])} fill="currentColor" />
+        <path d={nib([[0.02, 0.22], [0.06, 0.47], [0.24, 0.47]])} fill="url(#marker-sheen)" />
+        <path d={taper([[0.24, 0.28], [0.44, 0.28], [0.52, 0.50], [0.60, 0.62], [0.68, 0.69], [0.75, 0.72]])} fill="url(#marker-body)" />
+        <path d={taper([[0.24, 0.28], [0.44, 0.28], [0.52, 0.50], [0.60, 0.62], [0.68, 0.69], [0.75, 0.72]])} fill="url(#marker-sheen)" />
+        <path d={bandPath(0.75, 1.0, 0.72, 0.76)} fill="currentColor" />
+        <path d={bandPath(0.75, 1.0, 0.72, 0.76)} fill="url(#marker-band)" />
+      </>
+    ),
+  },
+  pencil: {
+    box: "0 0 5.3 16",
+    w: 5.3,
+    h: 16.0,
+    body: (
+      <>
+        <defs>{penDefs("pencil", 5.3)}</defs>
+        <path d={nib([[0, 0.10], [0.04, 0.20], [0.13, 0.20]])} fill="#111115" />
+        <path d={taper([[0.13, 0.20], [0.26, 0.52]])} fill="#43434c" />
+        <path d={taper([[0.13, 0.20], [0.26, 0.52]])} fill="url(#pencil-sheen)" />
+        <path d={taper([[0.26, 0.52], [0.34, 0.52]])} fill="url(#pencil-body)" />
+        <path d={taper([[0.34, 0.52], [1.0, 0.58]])} fill="url(#pencil-body)" />
+        <path d={taper([[0.34, 0.52], [1.0, 0.58]])} fill="url(#pencil-sheen)" />
+        <path d={bandPath(0.72, 0.88, 0.57, 0.57)} fill="currentColor" />
+        <path d={bandPath(0.72, 0.88, 0.57, 0.57)} fill="url(#pencil-band)" />
       </>
     ),
   },
@@ -153,35 +247,19 @@ const ART: Record<ToolName, Art> = {
       </>
     ),
   },
-  pencil: {
-    box: "0 0 5.6 16",
-    w: 5.6,
-    h: 16.0,
-    body: (
-      <>
-      <defs>
-        <linearGradient id="pencil-body" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="5.6" y2="0"><stop offset="0" stopColor="#c9a227"/><stop offset="0.4" stopColor="#e8c766"/><stop offset="1" stopColor="#a9821c"/></linearGradient>
-        <linearGradient id="pencil-sheen" gradientUnits="userSpaceOnUse" x1="1.68" y1="0" x2="4.20" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.42"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.06"/><stop offset="1" stopColor="#000000" stopOpacity="0.24"/></linearGradient>
-        <clipPath id="pencil-clip"><path d="M1.10 3.20 L4.50 3.20 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
-      </defs>
-      <path d="M1.95 3.20 L3.65 3.20 L3.16 2.05 Q2.97 1.33 2.80 1.33 Q2.63 1.33 2.44 2.05 Z" fill="currentColor"/>
-      <path d="M1.95 3.20 L3.65 3.20 L3.16 2.05 Q2.97 1.33 2.80 1.33 Q2.63 1.33 2.44 2.05 Z" fill="url(#pencil-sheen)"/>
-      <rect x="1.06" y="3.18" width="3.48" height="0.22" fill="#2b2b31"/>
-      <path d="M1.10 3.62 L4.50 3.62 L5.60 17.40 L0.00 17.40 Z" fill="url(#pencil-body)"/>
-      <path d="M1.10 3.62 L4.50 3.62 L5.60 17.40 L0.00 17.40 Z" fill="url(#pencil-sheen)"/>
-      <g clipPath="url(#pencil-clip)"><rect x="0" y="12.83" width="5.6" height="0.22" fill="#ffffff" fillOpacity="0.24"/><rect x="0" y="13.05" width="5.6" height="1.68" fill="currentColor"/></g>
-      </>
-    ),
-  },
 };
 
 /** How long a tool is drawn standing in the bar, in CSS pixels. Longer than the
  *  bar is tall: the bar crops it, which is what makes the row read as a tray. */
-export const TRAY_LENGTH = 60;
+export const TRAY_LENGTH = 76;
 /** How long the armed tool is drawn where it stands out of the bar. */
 export const RISEN_LENGTH = 76;
 /** The height of one slot in the bar. */
 export const ROW_HEIGHT = 34;
+/** How far a standing tool is lifted above its slot, so its tip sits just under
+ *  the bar's top edge and its foot just above the bottom one, as in the
+ *  reference: the whole tool is on show rather than cropped by the bar. */
+export const TRAY_TOP = -6.5;
 
 /** The design height the drawings are cut against: the pens and the pencil are
  *  26 units tall, and the flat tools are cut to a fraction of that in their own
@@ -253,7 +331,7 @@ export function ToolArt({
           !tray
             ? { display: "block" }
             : standing
-              ? { position: "absolute", top: 0, left: "50%", transform: "translateX(-50%)", display: "block" }
+              ? { position: "absolute", top: TRAY_TOP, left: "50%", transform: "translateX(-50%)", display: "block" }
               : { position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)", display: "block" }
         }
       >
