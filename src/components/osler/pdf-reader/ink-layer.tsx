@@ -773,10 +773,13 @@ export function InkLayer(props: InkLayerProps) {
     };
 
     const up = (event: PointerEvent) => {
-      clearWet();
       if (panRef.current && panRef.current.id === event.pointerId) panRef.current = null;
       if (event.pointerType === "pen") pencilsDown.delete(event.pointerId);
+      // Only the pointer that owns the stroke may end it. A finger lifting
+      // while the pencil was still down used to clear the wet stroke here, so
+      // the line vanished until the pencil moved again.
       if (!pointerOwnsStroke(event.pointerId, owns())) return;
+      clearWet();
       strokePointerRef.current = null;
       drawing.current = null;
       setRulerGuide(null);
