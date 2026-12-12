@@ -325,16 +325,16 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
 
       {/* Quick actions. The panel is resizable, and at its default 24% the
           two-column grid gave each button ~135px: "Promote to managed" was
-          clipped inside its own button rather than overflowing the panel. The
-          grid is a container now: two columns only once each has room for the
-          longest label (26rem of container), one full-width column below that,
-          and a label that still does not fit wraps instead of being cut. */}
-      <div className="@container shrink-0 space-y-1.5 p-3.5">
+          clipped inside its own button rather than overflowing the panel. One
+          full-width column now: the panel is resizable, so any two-column
+          arrangement only fits until someone drags the divider, and a label
+          that still does not fit wraps instead of being cut. */}
+      <div className="shrink-0 space-y-1.5 p-3.5">
         <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {t("admin.studio.quickActions")}
         </p>
-        <div className="grid grid-cols-1 gap-1.5 @[26rem]:grid-cols-2 [&_button]:min-w-0 [&_button]:justify-start [&_button]:whitespace-normal [&_button]:text-start [&_button]:leading-tight [&_button]:h-auto [&_button]:py-1.5 [&_svg]:shrink-0">
-          <Button size="sm" className="col-span-2" onClick={() => onOpen(node)}>
+        <div className="grid grid-cols-1 gap-1.5 [&_button]:min-w-0 [&_button]:justify-start [&_button]:whitespace-normal [&_button]:text-start [&_button]:leading-tight [&_button]:h-auto [&_button]:py-1.5 [&_svg]:shrink-0">
+          <Button size="sm" className="" onClick={() => onOpen(node)}>
             <Eye className="me-1 size-3" /> {t("admin.studio.openEditor")}
           </Button>
 
@@ -343,13 +343,13 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
               had no way to reach them at all. */}
           {node.staged && canManage && (
             <>
-              <Button size="sm" variant="outline" className="col-span-2" onClick={() => props.onPublishStaged(node)} disabled={busy}>
+              <Button size="sm" variant="outline" className="" onClick={() => props.onPublishStaged(node)} disabled={busy}>
                 <Sparkles className="me-1 size-3 text-success" /> {t("admin.studio.publishStagedStudents")}
               </Button>
               <Button
                 size="sm"
                 variant="outline"
-                className="col-span-2 text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40"
+                className="text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40"
                 onClick={() => props.onDiscardStaged(node)}
                 disabled={busy}
               >
@@ -377,13 +377,13 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
             </Button>
           )}
           {node.managed && node.cloudObject?.status === "pending" && (
-            <span role="status" className="col-span-2 flex items-center gap-1.5 self-center text-2xs text-warning">
+            <span role="status" className="flex items-center gap-1.5 self-center text-2xs text-warning">
               <Clock className="size-3 shrink-0" aria-hidden />
               {t("admin.studio.pendingNeedsReview")}
             </span>
           )}
           {node.managed && node.cloudObject?.status === "rejected" && (
-            <span role="status" className="col-span-2 flex items-center gap-1.5 self-center text-2xs text-destructive">
+            <span role="status" className="flex items-center gap-1.5 self-center text-2xs text-destructive">
               <Undo2 className="size-3 shrink-0" aria-hidden />
               {t("admin.studio.rejectedNeedsResubmit")}
             </span>
