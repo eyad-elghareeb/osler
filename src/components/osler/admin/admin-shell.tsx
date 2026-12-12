@@ -27,6 +27,7 @@ import {
   GraduationCap,
   FileDown,
   Share2,
+  BookOpen,
 } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
 import {
@@ -282,6 +283,9 @@ function AdminShellInner({ children }: AdminShellProps) {
       ? [{ href: "/admin/dashboard", icon: LayoutDashboard, labelKey: "admin.nav.dashboard" }]
       : []),
     { href: "/admin/content", icon: FileText, labelKey: "admin.nav.content" },
+    // The PDF shelf manager reads the library keys and writes only the
+    // sidecar metadata, so a content admin may use it like the studio.
+    { href: "/admin/pdfs", icon: BookOpen, labelKey: "admin.nav.pdfs" },
     // Export is a read-only surface over the content library — it reads
     // packs and writes a file into the admin's own browser, so a
     // content_admin may use it (it needs no publishing rights).
