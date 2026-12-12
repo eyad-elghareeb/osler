@@ -1059,6 +1059,7 @@ export const ar = {
     "annotations.note.edit": "عدّل الملاحظة",
     "annotations.note.empty": "مفيش ملاحظة على السطر ده لسه.",
     "annotations.toNote": "حوّلها لملاحظة",
+    "annotations.page": "صفحة {page}",
     "annotations.openSource": "افتح المقال",
     "annotations.reading.title": "من قرايتك",
     "annotations.reading.subtitle": "{count} تعليمة على {sources} مقال.",

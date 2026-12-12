@@ -1059,6 +1059,7 @@ export const en = {
     "annotations.note.edit": "Edit note",
     "annotations.note.empty": "No note on this passage yet.",
     "annotations.toNote": "Turn into a note",
+    "annotations.page": "Page {page}",
     "annotations.openSource": "Open the article",
     "annotations.reading.title": "From your reading",
     "annotations.reading.subtitle": "{count} annotations from {sources} articles.",

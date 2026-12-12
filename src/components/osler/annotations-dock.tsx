@@ -63,14 +63,22 @@ function AnnotationCard({
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(item.note ?? "");
   const quote = item.anchor.kind === "text" ? item.anchor.quote : "";
+  // A mark on a PDF has no quote to show: the page is what identifies it, so
+  // the card says which page instead of showing nothing.
+  const page =
+    item.anchor.kind === "rects" || item.anchor.kind === "ink" ? item.anchor.page + 1 : null;
 
   return (
     <div className="rounded-xl border border-border bg-card p-3 flex flex-col gap-2">
-      {quote && (
+      {quote ? (
         <p className="text-xs text-muted-foreground border-s-2 border-primary/40 ps-2 line-clamp-3">
           {quote}
         </p>
-      )}
+      ) : page ? (
+        <p className="text-xs text-muted-foreground border-s-2 border-primary/40 ps-2">
+          {t("annotations.page", { page })}
+        </p>
+      ) : null}
       {editing ? (
         <div className="flex flex-col gap-2">
           <textarea
