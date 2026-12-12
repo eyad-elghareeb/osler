@@ -77,6 +77,11 @@ export interface TextAnchor {
 export interface InkStroke {
   points: number[];
   pressures?: number[];
+  /** How fast the hand was moving at each sample, in page widths per second.
+   *  A pencil drawn fast lays down a lighter line, so the width follows this as
+   *  well as the pressure. Optional: strokes recorded before it existed draw
+   *  exactly as they did. */
+  speeds?: number[];
   /** How wide this stroke was drawn, as a fraction of the page width, so a
    *  hairline stays a hairline at every zoom and after a reload. */
   width?: number;

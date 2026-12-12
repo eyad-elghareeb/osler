@@ -28,6 +28,7 @@ import {
   constrainToLine,
   distanceToStroke,
   pointInPolygon,
+  speedWidthFactor,
   strokeOutline,
   strokeUnder,
   strokesInPolygon,
@@ -314,7 +315,9 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
   const samples: [number, number, number][] = [];
   for (let i = 0; i < count; i += 1) {
     const pressure = pressures && pressures.length > i ? pressures[i] : 0.5;
-    samples.push([points[i * 2] * box.width, points[i * 2 + 1] * box.height, pressure]);
+    // Speed thins the body, not only the ends: a fast sample is a lighter one.
+    const speed = mark.speeds && mark.speeds.length > i ? mark.speeds[i] : 0;
+    samples.push([points[i * 2] * box.width, points[i * 2 + 1] * box.height, pressure * speedWidthFactor(speed)]);
   }
   if (samples.length === 1) samples.push([samples[0][0] + 0.01, samples[0][1] + 0.01, samples[0][2]]);
   const outline = getStroke(samples, {
@@ -400,6 +403,10 @@ export function InkLayer(props: InkLayerProps) {
     velocity: VelocityState | null;
     /** The nib's width on screen, which is what a travel distance is measured against. */
     nib: number;
+    /** The last sample's time and place, in page fractions: the clock the
+     *  hand's speed is measured against. Every event advances it, including the
+     *  ones too close together to keep. */
+    last: { t: number; u: number; v: number };
   } | null>(null);
   const draftRef = React.useRef<InkMark | null>(null);
   const lassoRef = React.useRef<{ page: number; points: number[] } | null>(null);
@@ -445,6 +452,7 @@ export function InkLayer(props: InkLayerProps) {
             : current.pressures,
           tilts: current.tilts ? current.tilts.filter((_, index) => index % 2 === 0) : current.tilts,
           azimuths: current.azimuths ? current.azimuths.filter((_, index) => index % 2 === 0) : current.azimuths,
+          speeds: current.speeds ? current.speeds.filter((_, index) => index % 2 === 0) : current.speeds,
         }
       : current;
     path.setAttribute("d", pathFor(preview, box, nibAngleRef.current));
@@ -593,7 +601,7 @@ export function InkLayer(props: InkLayerProps) {
       if (tool === "eraser") {
         // The eraser keeps going while the pencil is down, the way a rubber
         // does: one tap is a tap, a drag clears a run of strokes.
-        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height, velocity: null, nib: 0 };
+        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height, velocity: null, nib: 0, last: { t: event.timeStamp, u: hit.u, v: hit.v } };
         eraseAt(hit.box.page, point, hit.box.width);
         event.preventDefault();
         return;
@@ -601,7 +609,7 @@ export function InkLayer(props: InkLayerProps) {
 
       if (tool === "lasso") {
         event.preventDefault();
-        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height, velocity: null, nib: 0 };
+        drawing.current = { page: hit.box.page, width: hit.box.width, height: hit.box.height, velocity: null, nib: 0, last: { t: event.timeStamp, u: hit.u, v: hit.v } };
         lassoRef.current = { page: hit.box.page, points: [hit.u, hit.v] };
         setLasso(lassoRef.current);
         return;
@@ -629,6 +637,7 @@ export function InkLayer(props: InkLayerProps) {
         height: hit.box.height,
         velocity: first,
         nib,
+        last: { t: event.timeStamp, u: hit.u, v: hit.v },
       };
       const next: InkMark = {
         id: `draft-${Date.now()}`,
@@ -638,6 +647,7 @@ export function InkLayer(props: InkLayerProps) {
         // is about what the stroke carries, not only about how it looks while
         // it is being drawn.
         pressures: pressure ? [first ? first.pressure : event.pressure || DEFAULT_FIRST_PRESSURE] : [],
+        speeds: [0],
         tilts: tilt ? [altitudeOf(event)] : [],
         azimuths: tilt ? [azimuthOf(event)] : [],
         colour,
@@ -742,11 +752,24 @@ export function InkLayer(props: InkLayerProps) {
         ...current,
         points: [...current.points, u, v],
         pressures: pressure ? [...(current.pressures ?? []), samplePressure] : [],
+        speeds: [...(current.speeds ?? []), box.velocity ? 0 : speedOf(event, u, v)],
         tilts: tilt ? [...(current.tilts ?? []), altitudeOf(event)] : [],
         azimuths: tilt ? [...(current.azimuths ?? []), azimuthOf(event)] : [],
       };
       draftRef.current = next;
       scheduleWet();
+    };
+
+    /** Page widths per second at this sample. A simulated stroke already takes
+     *  its width from its speed, so it reports zero here and the width is not
+     *  thinned twice. */
+    const speedOf = (event: PointerEvent, u: number, v: number) => {
+      const state = drawing.current;
+      if (!state) return 0;
+      const elapsed = Math.max(1, event.timeStamp - state.last.t);
+      const travel = Math.hypot(u - state.last.u, v - state.last.v);
+      state.last = { t: event.timeStamp, u, v };
+      return (travel / elapsed) * 1000;
     };
 
     const up = (event: PointerEvent) => {
