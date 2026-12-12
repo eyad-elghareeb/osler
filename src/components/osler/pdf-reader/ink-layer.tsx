@@ -402,6 +402,8 @@ export function InkLayer(props: InkLayerProps) {
   const wetRefs = React.useRef(new Map<number, SVGPathElement>());
   const wet = React.useRef<{ page: number; d: string; x: number; y: number; width: number } | null>(null);
   const wetFrame = React.useRef<number | null>(null);
+  const nibAngleRef = React.useRef(nibAngle);
+  nibAngleRef.current = nibAngle;
 
   /** Paint the newest samples of the stroke, once per frame.
    *
@@ -419,20 +421,15 @@ export function InkLayer(props: InkLayerProps) {
     if (!path) return;
     const box = pages.find((candidate) => candidate.page === state.page);
     if (!box) return;
-    const count = Math.floor(current.points.length / 2);
-    const base = Math.max(1, current.width * box.width);
-    for (let i = Math.max(1, (current.points.length - 2) / 2 | 0); i < count; i += 1) {
-      const x = current.points[i * 2] * box.width;
-      const y = current.points[i * 2 + 1] * box.height;
-      if (Math.abs(x - state.x) < 0.01 && Math.abs(y - state.y) < 0.01) continue;
-      state.d += `L ${x.toFixed(2)} ${y.toFixed(2)} `;
-      state.x = x;
-      state.y = y;
-      const pressure = current.pressures && current.pressures.length > i ? current.pressures[i] : 0.5;
-      state.width = Math.max(0.6, base * (0.35 + pressure * 0.95));
-    }
-    path.setAttribute("d", state.d);
-    path.setAttribute("stroke-width", state.width.toFixed(2));
+    // The wet stroke is the finished mark's own outline, recomputed from the
+    // samples so far. It has to be: a line drawn one way while the pencil is
+    // down and another way when it lifts makes every stroke change shape at
+    // pointerup, which reads as broken even at 60fps.
+    path.setAttribute("d", pathFor(current, box, nibAngleRef.current));
+    path.setAttribute("fill", current.colour);
+    path.setAttribute("stroke", current.colour);
+    path.setAttribute("stroke-width", "0.75");
+    path.setAttribute("opacity", String(current.opacity));
   }, [pages]);
 
   const scheduleWet = React.useCallback(() => {
@@ -950,10 +947,8 @@ export function InkLayer(props: InkLayerProps) {
                 else wetRefs.current.delete(box.page);
               }}
               fill="none"
-              strokeLinecap="round"
+              stroke="none"
               strokeLinejoin="round"
-              opacity={draft?.opacity ?? 1}
-              stroke={draft?.colour ?? "transparent"}
             />
             {/* The guide sits above the stroke: it is the straight edge being
                 drawn along, not part of the mark. Grey with a light halo so it
