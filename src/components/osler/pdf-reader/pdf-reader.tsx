@@ -24,6 +24,7 @@ import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool } from "./ink-layer";
 import { MarksPanel } from "./marks-panel";
 import { markRows } from "@/lib/osler/annotation-marks";
+import { digestFilename, marksMarkdown } from "@/lib/osler/annotation-export";
 import { annotationsStore } from "@/lib/osler/annotations-store";
 import { canonicalSourcePath, markIdFromRecordId, markRecordId, noteIdFor } from "@/lib/osler/annotations";
 import {
@@ -533,6 +534,20 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     return () => { cancelled = true; };
   }, [source, status, notesRevision]);
 
+  // The marks as a text file: the JSON backup brings them back into Osler, this
+  // is for reading them anywhere else.
+  const exportMarks = React.useCallback(() => {
+    const rows = markRows(source, marksRef.current, highlightsRef.current, notes);
+    const text = marksMarkdown(title, rows);
+    const blob = new Blob([text], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = digestFilename(title);
+    link.click();
+    URL.revokeObjectURL(url);
+  }, [source, title, notes]);
+
   const writeNote = React.useCallback((recordId: string, note: string) => {
     setNotes((prev) => {
       const next = { ...prev };
@@ -763,6 +778,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             onJump={goToPage}
             onDelete={removeMark}
             onNote={writeNote}
+            onExport={exportMarks}
             labels={{
               title: t("pdf.reader.marks"),
               empty: t("pdf.reader.marks.empty"),
@@ -776,6 +792,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
               noteSave: t("pdf.reader.marks.noteSave"),
               noteCancel: t("pdf.reader.marks.noteCancel"),
               notePlaceholder: t("pdf.reader.marks.notePlaceholder"),
+              export: t("pdf.reader.marks.export"),
             }}
           />
         )}

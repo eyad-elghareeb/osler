@@ -1054,6 +1054,7 @@ export const en = {
     "pdf.reader.marks.go": "Go to this mark",
     "pdf.reader.marks.remove": "Remove this mark",
     "pdf.reader.marks.close": "Close the list",
+    "pdf.reader.marks.export": "Export",
     "pdf.reader.selection": "{count} selected",
     "pdf.reader.selectionDelete": "Delete",
     "pdf.reader.selectionClear": "Clear the selection",

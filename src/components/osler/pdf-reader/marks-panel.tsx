@@ -29,6 +29,8 @@ export interface MarksPanelProps {
   onDelete: (row: MarkRow) => void;
   /** Write the note on a mark's own record. An empty string clears it. */
   onNote: (recordId: string, note: string) => void;
+  /** Write the document's marks out as a text file the student keeps. */
+  onExport: () => void;
   labels: {
     title: string;
     empty: string;
@@ -42,10 +44,11 @@ export interface MarksPanelProps {
     noteSave: string;
     noteCancel: string;
     notePlaceholder: string;
+    export: string;
   };
 }
 
-export function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, labels }: MarksPanelProps) {
+export function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, onExport, labels }: MarksPanelProps) {
   // Which row's note is being written, and what has been typed so far. Only one
   // at a time: two open fields on a list this short is a way to lose a sentence.
   const [editing, setEditing] = React.useState<string | null>(null);
@@ -81,15 +84,26 @@ export function MarksPanel({ rows, open, onToggle, onJump, onDelete, onNote, lab
             <span className="text-[11px] font-medium uppercase tracking-wide text-white/45">
               {labels.title}
             </span>
-            <button
-              type="button"
-              onClick={onToggle}
-              aria-label={labels.close}
-              title={labels.close}
-              className="grid size-6 place-items-center rounded-lg text-white/45"
-            >
-              <X className="size-3.5" />
-            </button>
+            <div className="flex items-center gap-1">
+              {count > 0 && (
+                <button
+                  type="button"
+                  onClick={onExport}
+                  className="rounded-lg px-1.5 py-0.5 text-[10px] text-white/45 hover:text-white/80"
+                >
+                  {labels.export}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onToggle}
+                aria-label={labels.close}
+                title={labels.close}
+                className="grid size-6 place-items-center rounded-lg text-white/45"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
           </div>
           {count === 0 ? (
             <p className="px-3 pb-3 text-[11px] text-white/45">{labels.empty}</p>

@@ -1054,6 +1054,7 @@ export const ar = {
     "pdf.reader.marks.go": "اذهب إلى هذه العلامة",
     "pdf.reader.marks.remove": "احذف هذه العلامة",
     "pdf.reader.marks.close": "أغلق القائمة",
+    "pdf.reader.marks.export": "صدّر",
     "pdf.reader.selection": "{count} محددة",
     "pdf.reader.selectionDelete": "احذف",
     "pdf.reader.selectionClear": "ألغِ التحديد",

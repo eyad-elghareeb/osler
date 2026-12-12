@@ -68,6 +68,17 @@ runNpx([
 
 runNpx([
   "esbuild",
+  "src/lib/osler/annotation-export.ts",
+  "--bundle",
+  "--platform=node",
+  "--format=cjs",
+  "--alias:@=./src",
+  "--outfile=out/.annotation-export.cjs",
+  "--log-level=error",
+]);
+
+runNpx([
+  "esbuild",
   "src/lib/osler/experimental.ts",
   "--bundle",
   "--platform=node",
@@ -82,6 +93,7 @@ const A = requireBundle("../out/.annotations.cjs");
 const T = requireBundle("../out/.annotation-tools.cjs");
 const M = requireBundle("../out/.annotation-marks.cjs");
 const S = requireBundle("../out/.pdf-text-selection.cjs");
+const E = requireBundle("../out/.annotation-export.cjs");
 const X = requireBundle("../out/.experimental.cjs");
 
 const failures = [];
@@ -361,6 +373,21 @@ eq(
   "",
   "a blank span is not a quote",
 );
+
+// ── marks as text ──────────────────────────────────────────────────────────
+const digest = E.marksMarkdown("Cardiology chapter 1", [
+  { page: 2, kind: "highlight", quote: "central chest pain", note: "exam favourite" },
+  { page: 1, kind: "ink" },
+  { page: 1, kind: "highlight" },
+]);
+eq(digest.startsWith("# Cardiology chapter 1"), true, "a digest names the document");
+eq(digest.indexOf("## Page 1") < digest.indexOf("## Page 2"), true, "pages come out in order, not in the order they were marked");
+eq(digest.includes("> central chest pain"), true, "a highlight quotes its words");
+eq(digest.includes("  exam favourite"), true, "and carries what was written about it");
+eq(digest.includes("Ink on the page."), true, "a mark with no words says what it is rather than showing an empty bullet");
+eq(E.marksMarkdown("Nothing", []).includes("No marks."), true, "a document with nothing marked says so");
+eq(E.digestFilename("Cardiology chapter 1", new Date("2026-12-12T10:00:00Z")), "osler-cardiology-chapter-1-2026-12-12.md", "and the file is named after the document and the day");
+eq(E.digestFilename("", new Date("2026-12-12T10:00:00Z")), "osler-marks-2026-12-12.md", "with a fallback when the document has no name");
 
 // ── the way back to a document ─────────────────────────────────────────────
 const pdfSource = { type: "pdf", path: "cardio/ch1.pdf", title: "Ch1" };
