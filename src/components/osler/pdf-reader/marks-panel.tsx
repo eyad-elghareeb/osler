@@ -58,6 +58,24 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
   const [draft, setDraft] = React.useState("");
   const count = rows.length;
 
+  // A long document can carry a thousand marks, and mounting every row at once
+  // holds the panel blank for most of a second before anything is on screen.
+  // The first screenful mounts on the click and the rest lands on the next
+  // frame, so the list opens at once and fills in behind the finger. Nothing is
+  // dropped: every mark ends up in the list, in page order.
+  const FIRST = 120;
+  const [budget, setBudget] = React.useState(FIRST);
+  React.useEffect(() => {
+    if (!open) {
+      setBudget(FIRST);
+      return;
+    }
+    if (budget >= count) return;
+    const frame = requestAnimationFrame(() => setBudget(count));
+    return () => cancelAnimationFrame(frame);
+  }, [open, budget, count]);
+  const shown = budget >= count ? rows : rows.slice(0, budget);
+
   const startNote = (row: MarkRow) => {
     setEditing(row.recordId);
     setDraft(row.note ?? "");
@@ -116,7 +134,7 @@ export function MarksPanel({ rows, ready, open, onToggle, onJump, onDelete, onNo
             <p className="px-3 pb-3 text-[11px] text-white/45">{labels.empty}</p>
           ) : (
             <ul className="flex flex-col overflow-y-auto px-1 pb-2 [scrollbar-width:thin]">
-              {rows.map((row) => (
+              {shown.map((row) => (
                 <li
                   key={`${row.kind}:${row.id}`}
                   className="group flex items-start gap-2 rounded-xl px-2 py-1.5 hover:bg-white/5"
