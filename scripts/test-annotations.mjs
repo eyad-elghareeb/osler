@@ -277,6 +277,36 @@ eq(groups[1].items.map((i) => i.id), ["g1", "g2"], "items stay in the order they
 
 // ── the flag ────────────────────────────────────────────────────────────────
 eq(X.isExperimentalOn("annotations"), false, "with no window the experiment is off");
+
+// ── the experiment link ─────────────────────────────────────────────────────
+// A device's own list lives in localStorage; this is a stand-in for one.
+const store = new Map();
+const listeners = [];
+globalThis.window = {
+  localStorage: {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, v),
+    removeItem: (k) => store.delete(k),
+  },
+  dispatchEvent: (event) => listeners.push(event),
+};
+
+eq(X.applyExperimentFromUrl("").changed, false, "a visit without the parameter changes nothing");
+eq(X.applyExperimentFromUrl("?foo=1").search, "?foo=1", "an unrelated query is left exactly as it was");
+eq(X.isExperimentalOn("annotations"), false, "and the experiment stays off");
+eq(X.applyExperimentFromUrl("?exp=nonsense").changed, false, "a name the build does not know turns nothing on");
+eq(X.isExperimentalOn("annotations"), false, "an unknown name leaves the flag off");
+const on = X.applyExperimentFromUrl("?exp=annotations");
+eq(on.changed, true, "the link turns the experiment on");
+eq(on.search, "", "the parameter is taken out of the address");
+eq(X.isExperimentalOn("annotations"), true, "and the device now has it on");
+eq(X.applyExperimentFromUrl("?exp=annotations").changed, false, "opening the same link twice does not reload twice");
+const off = X.applyExperimentFromUrl("?exp=");
+eq(off.changed, true, "an empty value turns the device's experiments off");
+eq(X.isExperimentalOn("annotations"), false, "and the flag is off again");
+eq(X.applyExperimentFromUrl("?exp=&keep=1").search, "?keep=1", "other parameters survive the cleanup");
+delete globalThis.window;
+
 eq(X.EXPERIMENTAL_FEATURES.includes("annotations"), true, "the feature is registered by name");
 eq(typeof X.setExperimentalOn, "function", "the flag can be turned on deliberately");
 
