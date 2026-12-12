@@ -563,18 +563,31 @@ export function totalBytes(items: Annotation[]): number {
  * on, or the library at the article. The shape is the one the app's own router
  * builds, so the link is an ordinary internal URL and works after a reload.
  */
-export function sourceLinkFor(item: Annotation): string | null {
-  const path = item.source.path;
+/**
+ * The way back to a document, from nothing but its source.
+ *
+ * A list of marks knows which document each one came from but not which page,
+ * so this is the one place that turns a source into a route: a PDF opens the
+ * reader on its own page, an article opens the library at the passage. Used by
+ * the link in a mark's row and by the link a note carries back, so the two can
+ * never disagree about where a document lives.
+ */
+export function sourceHref(source: AnnotationSource, page?: number): string | null {
+  const path = source.path;
   if (!path) return null;
   const q = new URLSearchParams({ article: path });
-  if (item.source.type === "pdf") {
-    const page =
-      item.anchor.kind === "rects" || item.anchor.kind === "ink" ? item.anchor.page + 1 : null;
-    if (page) q.set("page", String(page));
+  if (source.type === "pdf") {
+    if (page && page > 0) q.set("page", String(page));
     return `/pdfs/?${q.toString()}`;
   }
-  if (item.source.type === "article") return `/library/?${q.toString()}`;
+  if (source.type === "article") return `/library/?${q.toString()}`;
   return null;
+}
+
+export function sourceLinkFor(item: Annotation): string | null {
+  const page =
+    item.anchor.kind === "rects" || item.anchor.kind === "ink" ? item.anchor.page + 1 : undefined;
+  return sourceHref(item.source, page);
 }
 
 export interface NoteDraft {

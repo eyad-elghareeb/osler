@@ -33,7 +33,9 @@ import {
   noteDraftFrom,
   noteIdFor,
   parseBackup,
+  sourceHref,
   type Annotation,
+  type AnnotationSource,
 } from "@/lib/osler/annotations";
 import {
   DEFAULT_TOOL_SETTINGS,
@@ -54,8 +56,10 @@ function readArticleText(): string {
   return document.querySelector(ARTICLE_BODY_SELECTOR)?.textContent ?? "";
 }
 
-function articleHref(path: string): string {
-  return `/library/?article=${encodeURIComponent(path)}`;
+/** Where a document lives. One helper in the model owns that decision, so a
+ *  PDF mark links to the PDF reader rather than to the library. */
+function articleHref(source: AnnotationSource): string {
+  return sourceHref(source) ?? `/library/?article=${encodeURIComponent(source.path)}`;
 }
 
 function AnnotationCard({
@@ -453,7 +457,7 @@ export function AnnotationsFromReading() {
               {group.source.title || group.source.path}
             </p>
             <Link
-              href={articleHref(group.source.path)}
+              href={articleHref(group.source)}
               className="text-xs text-primary hover:underline shrink-0"
             >
               {t("annotations.openSource")}

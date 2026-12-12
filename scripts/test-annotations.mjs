@@ -252,6 +252,19 @@ eq(M.markRows("cardio/ch1.pdf", [inkA], [], { "somewhere/else.pdf#ink#10#a": "x"
 eq(A.markRecordId("cardio/ch1.pdf", "ink", 3, "s1#2"), "cardio/ch1.pdf#ink#3#s1-2", "an id with a hash in it is made safe, the same way the save path does");
 eq(A.markRecordId("cardio/ch1.pdf", "highlight", 3), "cardio/ch1.pdf#hl#3", "and a highlight record id has no stroke in it");
 
+// ── the way back to a document ─────────────────────────────────────────────
+const pdfSource = { type: "pdf", path: "cardio/ch1.pdf", title: "Ch1" };
+const articleSource = { type: "article", path: "cardio/notes.md", title: "Notes" };
+eq(A.sourceHref(pdfSource, 3), "/pdfs/?article=cardio%2Fch1.pdf&page=3", "a PDF mark opens the reader on its own page");
+eq(A.sourceHref(pdfSource), "/pdfs/?article=cardio%2Fch1.pdf", "a PDF with no page opens the reader at the top");
+eq(A.sourceHref(articleSource), "/library/?article=cardio%2Fnotes.md", "an article opens the library at the passage");
+eq(A.sourceHref({ type: "pdf", path: "" }), null, "a source with no path has no way back");
+eq(
+  A.sourceLinkFor({ ...pdfHighlight, anchor: { ...pdfHighlight.anchor, page: 2 } }),
+  "/pdfs/?article=pdfs%2Fcardio.pdf&page=3",
+  "a mark's own link and a document's link agree, page counting included",
+);
+
 // ── fingerprint ─────────────────────────────────────────────────────────────
 const body = "Ischaemic heart disease presents with chest pain. The pain radiates.";
 eq(
