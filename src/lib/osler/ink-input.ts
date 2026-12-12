@@ -41,6 +41,12 @@ export function toolPlacesText(tool: string): boolean {
 const DRAWING_TOOLS = ["pen", "chisel", "mono", "marker", "pencil"] as const;
 
 /** Whether this tool answers to a finger. */
+/** Whether this tool puts ink on the page: the pens, the marker and the
+ *  eraser, which all need the page's own gestures held off while they work. */
+export function toolDrawsInk(tool: string): boolean {
+  return (DRAWING_TOOLS as readonly string[]).includes(tool);
+}
+
 export function toolTakesFinger(tool: string): boolean {
   return (FINGER_TOOLS as readonly string[]).includes(tool);
 }

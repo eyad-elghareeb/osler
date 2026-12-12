@@ -30,11 +30,13 @@ export function PdfViewer({
   title,
   startPage,
   sourcePath,
+  onDrawingChange,
 }: {
   url: string;
   title: string;
   startPage?: number;
   sourcePath?: string;
+  onDrawingChange?: (drawing: boolean) => void;
 }) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
@@ -53,6 +55,7 @@ export function PdfViewer({
         startPage={startPage}
         sourcePath={sourcePath}
         onFailed={() => setFailedFor(url)}
+        onDrawingChange={onDrawingChange}
       />
     );
   }

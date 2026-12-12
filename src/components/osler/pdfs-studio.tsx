@@ -351,6 +351,14 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
     );
   };
 
+  // While a drawing tool is in the hand the page's own horizontal gestures
+  // stand down: the swipe-back that NavigationStack owns must not turn a
+  // pencil stroke into a dismiss.
+  const [penArmed, setPenArmed] = React.useState(false);
+  React.useEffect(() => {
+    if (!activeFile && penArmed) setPenArmed(false);
+  }, [activeFile, penArmed]);
+
   const readerLayer = !activeFile ? null : articleError ? (
     <div key="pdf-unavailable" className="osler-page">
       <div className="osler-page__inner">
@@ -365,6 +373,7 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
       url={activeArticle.fileUrl}
       startPage={initialPage}
       onBack={closeFile}
+      onDrawingChange={setPenArmed}
     />
   ) : (
     <div key="pdf-loading" className="grid h-full place-items-center bg-background">
@@ -376,6 +385,7 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
     // WEBKIT-FLEX-HEIGHT FIX: flex sizing down to the stack, not `h-full`.
     <Motion.div className="flex min-h-0 w-full flex-1 flex-col">
       <NavigationStack
+        swipeDisabled={penArmed}
         className="flex-1 min-h-0"
         homeClassName=""
         subpageClassName=""
@@ -470,12 +480,15 @@ function PdfReaderLayer({
   url,
   startPage,
   onBack,
+  onDrawingChange,
 }: {
   title: string;
   filePath: string;
   url: string;
   startPage?: number;
   onBack: () => void;
+  /** A drawing tool is in the hand: the swipe-back gesture stands down. */
+  onDrawingChange?: (drawing: boolean) => void;
 }) {
   const { t } = useI18n();
   const folder = filePath.includes("/")
@@ -524,7 +537,13 @@ function PdfReaderLayer({
           </a>
         </div>
       </header>
-      <PdfViewer url={url} title={title} startPage={startPage} sourcePath={filePath} />
+      <PdfViewer
+        url={url}
+        title={title}
+        startPage={startPage}
+        sourcePath={filePath}
+        onDrawingChange={onDrawingChange}
+      />
     </div>
   );
 }
