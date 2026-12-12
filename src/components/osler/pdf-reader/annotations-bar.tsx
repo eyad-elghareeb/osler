@@ -350,7 +350,21 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
            tray crop would never happen. */
         .osler-tool-slot > svg { display: block; }
       `}</style>
-      <div className={"absolute flex p-2 " + edgeClass} style={{ position: "absolute" }}>
+      {/* The insets keep the bar clear of the home indicator and the rounded
+          corners on an iPad: `viewport-fit: cover` puts the layout under the
+          system chrome, so a bar 20px from the bottom edge is a bar under the
+          home indicator. `max()` leaves the ordinary 8px on every device whose
+          insets are zero. */}
+      <div
+        className={"absolute flex " + edgeClass}
+        style={{
+          position: "absolute",
+          paddingTop: "max(0.5rem, env(safe-area-inset-top, 0px))",
+          paddingBottom: "max(0.5rem, env(safe-area-inset-bottom, 0px))",
+          paddingLeft: "max(0.5rem, env(safe-area-inset-left, 0px))",
+          paddingRight: "max(0.5rem, env(safe-area-inset-right, 0px))",
+        }}
+      >
         {minimised ? (
           <button
             type="button"
@@ -390,7 +404,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
               disabled={!canUndo}
               aria-label={labels.undo}
               title={labels.undo}
-              className="grid size-8 shrink-0 place-items-center rounded-xl text-white/55 disabled:opacity-30"
+              className="relative grid size-8 shrink-0 place-items-center rounded-xl text-white/55 after:absolute after:-inset-1.5 after:content-[''] disabled:opacity-30"
             >
               <Undo2 className="size-4" />
             </button>
@@ -400,7 +414,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
               disabled={!canRedo}
               aria-label={labels.redo}
               title={labels.redo}
-              className="grid size-8 shrink-0 place-items-center rounded-xl text-white/55 disabled:opacity-30"
+              className="relative grid size-8 shrink-0 place-items-center rounded-xl text-white/55 after:absolute after:-inset-1.5 after:content-[''] disabled:opacity-30"
             >
               <Redo2 className="size-4" />
             </button>
