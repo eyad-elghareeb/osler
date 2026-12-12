@@ -19,7 +19,7 @@
 
 import * as React from "react";
 import { ChevronDown, ChevronUp, Plus, Redo2, Undo2, MoreHorizontal } from "lucide-react";
-import { RISEN_LENGTH, ToolArt, toolSlotWidth, type ToolName } from "./tool-icons";
+import { RISEN_LENGTH, ROW_HEIGHT, ToolArt, toolSlotWidth, toolStands, type ToolName } from "./tool-icons";
 
 export type BarTool = "none" | ToolName;
 export type BarEdge = "bottom" | "top" | "left" | "right";
@@ -344,7 +344,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                   aria-pressed={isArmed}
                   aria-label={t.live ? labels.tools[t.id] : `${labels.tools[t.id]} — ${labels.notYet}`}
                   title={t.live ? labels.tools[t.id] : `${labels.tools[t.id]} — ${labels.notYet}`}
-                  style={{ width: Math.round(toolSlotWidth(t.id)) + TOOL_SLOT_PAD * 2, height: 34 }}
+                  style={{ width: Math.round(toolSlotWidth(t.id)) + TOOL_SLOT_PAD * 2, height: ROW_HEIGHT }}
                   className={
                     "relative grid shrink-0 place-items-center rounded-[14px] " +
                     (isArmed
