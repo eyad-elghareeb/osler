@@ -498,16 +498,23 @@ export function noteDraftFrom(item: Annotation, sourceTitle?: string): NoteDraft
   const quote =
     item.anchor.kind === "text" ? normalizeForMatch(item.anchor.quote) : "";
   const label = sourceTitle || item.source.title || item.source.path;
+  // Ink and PDF highlights have no quote to anchor to: what identifies them is
+  // the page they were made on, so the note says which one.
+  const page =
+    item.anchor.kind === "rects" || item.anchor.kind === "ink" ? item.anchor.page + 1 : null;
+  const where = page ? `${label}, page ${page}` : label;
   const lines: string[] = [];
   if (quote) lines.push(`> ${quote}`, "");
   if (item.note && item.note.trim()) lines.push(item.note.trim(), "");
-  lines.push(`From: ${label}`);
+  lines.push(`From: ${where}`);
 
   const title = quote
     ? quote.length > 60
       ? `${quote.slice(0, 57).trimEnd()}...`
       : quote
-    : label;
+    : page
+      ? `${label} · p.${page}`
+      : label;
 
   return { title, body: lines.join("\n").trim(), tags: ["from-reading"] };
 }

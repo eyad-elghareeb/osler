@@ -58,6 +58,22 @@ const ok = (value, label) => {
   if (!value) failures.push(`${label}: expected a truthy value, got ${JSON.stringify(value)}`);
 };
 
+// ── the bridge into Notes ───────────────────────────────────────────────────
+const pdfHighlight = {
+  id: "hl-1",
+  kind: "highlight",
+  source: { type: "pdf", path: "pdfs/cardio.pdf", title: "Cardiology" },
+  anchor: { kind: "rects", page: 2, widthPt: 612, heightPt: 792, rects: [10, 20, 30, 12] },
+  color: "#fef08a",
+  createdAt: 1,
+  updatedAt: 1,
+  schema: 1,
+};
+const pdfDraft = A.noteDraftFrom(pdfHighlight);
+ok(pdfDraft.title.includes("p.3"), "a highlight with no quote is titled by its page");
+ok(pdfDraft.body.includes("Cardiology, page 3"), "the note says which page the mark is on");
+ok(!pdfDraft.body.includes("undefined"), "no placeholder text leaks into the note");
+
 // ── fingerprint ─────────────────────────────────────────────────────────────
 const body = "Ischaemic heart disease presents with chest pain. The pain radiates.";
 eq(
