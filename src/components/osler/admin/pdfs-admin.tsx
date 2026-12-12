@@ -16,12 +16,20 @@
  */
 
 import * as React from "react";
-import { Folder, FileText, Loader2, RotateCcw, Search, ExternalLink, Link2 } from "lucide-react";
+import { Folder, FileText, Loader2, RotateCcw, Search, ExternalLink, Link2, FolderInput, Trash2 } from "lucide-react";
 import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
 import { adminApi, errText } from "@/components/osler/admin/admin-api";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { EmptyState, FormNotice, LoadingState } from "@/components/osler/ui-primitives";
 import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
@@ -84,6 +92,11 @@ export function PdfsAdmin() {
   const [query, setQuery] = React.useState("");
   const [savingKey, setSavingKey] = React.useState<string | null>(null);
   const [draftTitles, setDraftTitles] = React.useState<Record<string, string>>({});
+  const [moveTarget, setMoveTarget] = React.useState<PdfRow | null>(null);
+  const [moveFolder, setMoveFolder] = React.useState("");
+  const [moveName, setMoveName] = React.useState("");
+  const [deleteTarget, setDeleteTarget] = React.useState<PdfRow | null>(null);
+  const [busy, setBusy] = React.useState(false);
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -195,6 +208,83 @@ export function PdfsAdmin() {
     },
     [draftTitles, t, toast],
   );
+
+  /** Rebuild the library manifest after a key moved or disappeared, so the
+   *  shelf stops listing a file that is no longer there. */
+  const refreshManifest = React.useCallback(async () => {
+    try {
+      await adminApi.regenerateManifest("library", "library/");
+    } catch (err) {
+      toast({
+        title: t("admin.pdfs.manifestFailed"),
+        description: errText(err),
+        variant: "destructive",
+      });
+    }
+  }, [t, toast]);
+
+  const openMove = React.useCallback((row: PdfRow) => {
+    haptic("light");
+    setMoveTarget(row);
+    setMoveFolder(row.folder);
+    setMoveName(row.name);
+  }, []);
+
+  const confirmMove = React.useCallback(async () => {
+    if (!moveTarget) return;
+    const folder = moveFolder.trim().replace(/^\/+|\/+$/g, "");
+    const name = moveName.trim().endsWith(".pdf") ? moveName.trim() : `${moveName.trim()}.pdf`;
+    const to = `${LIBRARY_PREFIX}${folder ? `${folder}/` : ""}${name}`;
+    if (to === moveTarget.key) {
+      setMoveTarget(null);
+      return;
+    }
+    setBusy(true);
+    try {
+      await adminApi.renameR2Key(moveTarget.key, to);
+      // The sidecar travels with the file, or the title would be left behind
+      // under the old path.
+      if (moveTarget.sidecarKey) {
+        try {
+          await adminApi.renameR2Key(moveTarget.sidecarKey, sidecarKeyFor(to));
+        } catch {
+          // A sidecar that could not move is not worth failing the whole
+          // operation: the file is where the admin asked for it.
+        }
+      }
+      await refreshManifest();
+      setMoveTarget(null);
+      toast({ title: t("admin.pdfs.moved") });
+      void load();
+    } catch (err) {
+      toast({ title: t("admin.pdfs.moveFailed"), description: errText(err), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  }, [moveTarget, moveFolder, moveName, refreshManifest, toast, t, load]);
+
+  const confirmDelete = React.useCallback(async () => {
+    if (!deleteTarget) return;
+    setBusy(true);
+    try {
+      await adminApi.deleteR2Key(deleteTarget.key);
+      if (deleteTarget.sidecarKey) {
+        try {
+          await adminApi.deleteR2Key(deleteTarget.sidecarKey);
+        } catch {
+          // Leaving an orphan sidecar is harmless; it is never listed.
+        }
+      }
+      await refreshManifest();
+      setDeleteTarget(null);
+      toast({ title: t("admin.pdfs.deleted") });
+      void load();
+    } catch (err) {
+      toast({ title: t("admin.pdfs.deleteFailed"), description: errText(err), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  }, [deleteTarget, refreshManifest, toast, t, load]);
 
   const copyShelfLink = React.useCallback(
     async (row: PdfRow) => {
@@ -344,6 +434,32 @@ export function PdfsAdmin() {
                       >
                         <Link2 className="size-4" />
                       </Button>
+                      {canManage && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openMove(row)}
+                          title={t("admin.pdfs.move")}
+                          aria-label={t("admin.pdfs.move")}
+                        >
+                          <FolderInput className="size-4" />
+                        </Button>
+                      )}
+                      {canManage && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            haptic("warning");
+                            setDeleteTarget(row);
+                          }}
+                          title={t("admin.pdfs.delete")}
+                          aria-label={t("admin.pdfs.delete")}
+                          className="text-destructive hover:text-destructive"
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      )}
                       <a
                         href={contentFileUrl("library", row.path)}
                         target="_blank"
@@ -362,6 +478,63 @@ export function PdfsAdmin() {
           ))}
         </div>
       )}
+
+      <Dialog open={!!moveTarget} onOpenChange={(open) => !open && !busy && setMoveTarget(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("admin.pdfs.moveTitle")}</DialogTitle>
+            <DialogDescription>{t("admin.pdfs.moveDesc")}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <label className="block text-xs font-medium text-muted-foreground">
+              {t("admin.pdfs.moveFolder")}
+              <Input
+                value={moveFolder}
+                onChange={(event) => setMoveFolder(event.target.value)}
+                placeholder={t("admin.pdfs.moveFolderHint")}
+                className="mt-1"
+              />
+            </label>
+            <label className="block text-xs font-medium text-muted-foreground">
+              {t("admin.pdfs.moveName")}
+              <Input
+                value={moveName}
+                onChange={(event) => setMoveName(event.target.value)}
+                className="mt-1"
+              />
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setMoveTarget(null)} disabled={busy}>
+              {t("common.cancel")}
+            </Button>
+            <Button onClick={() => void confirmMove()} disabled={busy || !moveName.trim()}>
+              {busy && <Loader2 className="size-4 me-1.5 animate-spin" />}
+              {t("admin.pdfs.moveConfirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && !busy && setDeleteTarget(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("admin.pdfs.deleteTitle")}</DialogTitle>
+            <DialogDescription>
+              {t("admin.pdfs.deleteDesc", { name: deleteTarget?.name ?? "" })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={busy}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="destructive" onClick={() => void confirmDelete()} disabled={busy}>
+              {busy && <Loader2 className="size-4 me-1.5 animate-spin" />}
+              {t("admin.pdfs.deleteConfirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </AdminPageFrame>
   );
 }
