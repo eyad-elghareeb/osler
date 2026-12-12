@@ -396,13 +396,13 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
             >
               <Redo2 className="size-4" />
             </button>
-            <span className="mx-1 h-5 w-px shrink-0 bg-white/10" aria-hidden />
+            <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.06]" aria-hidden />
 
             {PEN_TOOLS.map((t) => toolButton(t, TRAY_LENGTH, TOOL_SLOT_PAD))}
             <span className="w-1 shrink-0" aria-hidden />
             {ICON_TOOLS.map((t) => toolButton(t, ICON_TRAY_LENGTH, ICON_SLOT_PAD))}
 
-            <span className="mx-1 h-5 w-px shrink-0 bg-white/10" aria-hidden />
+            <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.06]" aria-hidden />
 
             <div className="grid shrink-0 grid-cols-3 grid-rows-2 gap-1 px-1">
               {BAR_COLOURS.map((c) => (
@@ -423,7 +423,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
               ))}
             </div>
 
-            <span className="mx-1 h-5 w-px shrink-0 bg-white/10" aria-hidden />
+            <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.06]" aria-hidden />
             <button
               type="button"
               aria-label={labels.more}
@@ -442,7 +442,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
             </button>
             {meta ? (
               <>
-                <span className="mx-1 h-5 w-px shrink-0 bg-white/10" aria-hidden />
+                <span className="mx-1 h-4 w-px shrink-0 bg-white/[0.06]" aria-hidden />
                 <span className="flex shrink-0 items-center gap-0.5 px-1">{meta}</span>
               </>
             ) : null}

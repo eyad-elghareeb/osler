@@ -44,8 +44,8 @@ const ART: Record<ToolName, Art> = {
         <linearGradient id="pen-sheen" gradientUnits="userSpaceOnUse" x1="1.68" y1="0" x2="4.20" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.42"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.06"/><stop offset="1" stopColor="#000000" stopOpacity="0.24"/></linearGradient>
         <clipPath id="pen-clip"><path d="M1.20 3.00 L4.40 3.00 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
       </defs>
-      <path d="M2.05 3.00 L3.55 3.00 L3.11 0.9 Q2.95 0 2.80 0 Q2.65 0 2.48 0.9 Z" fill="currentColor"/>
-      <path d="M2.05 3.00 L3.55 3.00 L3.11 0.9 Q2.95 0 2.80 0 Q2.65 0 2.48 0.9 Z" fill="url(#pen-sheen)"/>
+      <path d="M2.05 3.00 L3.55 3.00 L3.11 1.95 Q2.95 1.30 2.80 1.30 Q2.65 1.30 2.48 1.95 Z" fill="currentColor"/>
+      <path d="M2.05 3.00 L3.55 3.00 L3.11 1.95 Q2.95 1.30 2.80 1.30 Q2.65 1.30 2.48 1.95 Z" fill="url(#pen-sheen)"/>
       <rect x="1.16" y="2.98" width="3.28" height="0.22" fill="#2b2b31"/>
       <path d="M1.20 3.42 L4.40 3.42 L5.60 17.40 L0.00 17.40 Z" fill="url(#pen-body)"/>
       <path d="M1.20 3.42 L4.40 3.42 L5.60 17.40 L0.00 17.40 Z" fill="url(#pen-sheen)"/>
@@ -164,8 +164,8 @@ const ART: Record<ToolName, Art> = {
         <linearGradient id="pencil-sheen" gradientUnits="userSpaceOnUse" x1="1.68" y1="0" x2="4.20" y2="0"><stop offset="0" stopColor="#ffffff" stopOpacity="0.42"/><stop offset="0.45" stopColor="#ffffff" stopOpacity="0.06"/><stop offset="1" stopColor="#000000" stopOpacity="0.24"/></linearGradient>
         <clipPath id="pencil-clip"><path d="M1.10 3.20 L4.50 3.20 L5.60 17.40 L0.00 17.40 Z"/></clipPath>
       </defs>
-      <path d="M1.95 3.20 L3.65 3.20 L3.16 0.9 Q2.97 0 2.80 0 Q2.63 0 2.44 0.9 Z" fill="currentColor"/>
-      <path d="M1.95 3.20 L3.65 3.20 L3.16 0.9 Q2.97 0 2.80 0 Q2.63 0 2.44 0.9 Z" fill="url(#pencil-sheen)"/>
+      <path d="M1.95 3.20 L3.65 3.20 L3.16 2.05 Q2.97 1.33 2.80 1.33 Q2.63 1.33 2.44 2.05 Z" fill="currentColor"/>
+      <path d="M1.95 3.20 L3.65 3.20 L3.16 2.05 Q2.97 1.33 2.80 1.33 Q2.63 1.33 2.44 2.05 Z" fill="url(#pencil-sheen)"/>
       <rect x="1.06" y="3.18" width="3.48" height="0.22" fill="#2b2b31"/>
       <path d="M1.10 3.62 L4.50 3.62 L5.60 17.40 L0.00 17.40 Z" fill="url(#pencil-body)"/>
       <path d="M1.10 3.62 L4.50 3.62 L5.60 17.40 L0.00 17.40 Z" fill="url(#pencil-sheen)"/>
