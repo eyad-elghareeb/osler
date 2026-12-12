@@ -12,8 +12,10 @@
 
 export interface DigestRow {
   page: number;
-  kind: "ink" | "highlight";
+  kind: "ink" | "highlight" | "text";
   quote?: string;
+  /** What a typed box on the page says. */
+  text?: string;
   note?: string;
 }
 
@@ -37,7 +39,14 @@ export function marksMarkdown(title: string, rows: DigestRow[]): string {
     for (const row of byPage.get(page) ?? []) {
       const quote = row.quote?.trim();
       const note = row.note?.trim();
-      const head = quote ? `> ${quote}` : row.kind === "ink" ? "Ink on the page." : "A highlight with no words.";
+      const typed = row.text?.trim();
+      const head = quote
+        ? `> ${quote}`
+        : row.kind === "text"
+          ? `Typed on the page: ${typed ? typed.replace(/\n+/g, " ") : "(empty)"}`
+          : row.kind === "ink"
+            ? "Ink on the page."
+            : "A highlight with no words.";
       lines.push(`- ${head}`);
       if (note) lines.push(`  ${note.replace(/\n+/g, " ")}`);
     }

@@ -14,10 +14,12 @@ export interface MarkRow {
   id: string;
   /** 1-based page, as the reader counts. */
   page: number;
-  kind: "ink" | "highlight";
+  kind: "ink" | "highlight" | "text";
   colour: string;
   /** The words under a highlight, when it has any. */
   quote?: string;
+  /** What a typed box on the page says, for a text mark. */
+  text?: string;
   /** The record this mark is stored as, and so the record a note is filed on. */
   recordId: string;
   /** What the student wrote about it, if anything. */
@@ -32,6 +34,14 @@ export interface RowSource {
   quote?: string;
 }
 
+/** The shape a typed box needs: where it is and what it says. */
+export interface TextRowSource {
+  id: string;
+  page: number;
+  colour: string;
+  text: string;
+}
+
 /** Every mark in the document as one row each, in page order, ink before the
  *  highlights on the same page so a page reads as "what I drew, what I marked". */
 export function markRows(
@@ -39,6 +49,7 @@ export function markRows(
   ink: RowSource[],
   highlights: RowSource[],
   notes: Record<string, string> = {},
+  texts: TextRowSource[] = [],
 ): MarkRow[] {
   const rows: MarkRow[] = [];
   const withNote = (recordId: string): string | undefined => {
@@ -56,6 +67,18 @@ export function markRows(
       note: withNote(recordId),
     });
   }
+  for (const mark of texts) {
+    const recordId = markRecordId(source, "text", mark.page, mark.id);
+    rows.push({
+      id: mark.id,
+      page: mark.page,
+      kind: "text",
+      colour: mark.colour,
+      text: mark.text.trim() || undefined,
+      recordId,
+      note: withNote(recordId),
+    });
+  }
   for (const mark of highlights) {
     const recordId = markRecordId(source, "highlight", mark.page, mark.id);
     rows.push({
@@ -68,9 +91,9 @@ export function markRows(
       note: withNote(recordId),
     });
   }
-  // Page first, then the ink before the highlights on it. Not by name: sorting
-  // the kind as a string puts "highlight" before "ink" and the page reads
-  // backwards from what the student drew.
-  const rank = (row: MarkRow) => (row.kind === "ink" ? 0 : 1);
+  // Page first, then what was drawn, then what was typed, then what was
+  // marked. Not by name: sorting the kind as a string puts "highlight" before
+  // "ink" and the page reads backwards from what the student drew.
+  const rank = (row: MarkRow) => (row.kind === "ink" ? 0 : row.kind === "text" ? 1 : 2);
   return rows.sort((a, b) => (a.page === b.page ? rank(a) - rank(b) : a.page - b.page));
 }

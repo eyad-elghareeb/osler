@@ -1038,6 +1038,7 @@ export const en = {
     "pdf.reader.tool.eraser": "Eraser",
     "pdf.reader.tool.lasso": "Lasso",
     "pdf.reader.tool.ruler": "Ruler",
+    "pdf.reader.tool.pan": "Pan",
     "pdf.reader.tool.pencil": "Pencil",
     "pdf.reader.tool.notYet": "not in this version yet",
     "pdf.reader.undo": "Undo",

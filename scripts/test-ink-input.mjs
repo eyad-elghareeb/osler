@@ -32,8 +32,8 @@ const eq = (actual, expected, label) => {
   if (a !== b) failures.push(`${label}: expected ${b}, got ${a}`);
 };
 
-const mayPaint = (pointerType, tool, pencilDown = false) =>
-  I.pointerMayPaint({ pointerType, tool, pencilDown });
+const mayPaint = (pointerType, tool, pencilDown = false, fingerDraws = false) =>
+  I.pointerMayPaint({ pointerType, tool, pencilDown, fingerDraws });
 
 // ── the pencil paints ───────────────────────────────────────────────────────
 for (const tool of ["pen", "chisel", "mono", "marker", "pencil", "eraser", "lasso", "ruler"]) {
@@ -55,9 +55,28 @@ eq(mayPaint("touch", "eraser", true), false, "a palm does not erase while the pe
 eq(mayPaint("touch", "lasso", true), false, "a palm does not loop while the pencil is down");
 eq(mayPaint("pen", "pen", true), true, "a second pencil is still a pencil");
 
+// ── the switch that lets a finger draw, off unless it was turned on ────────
+for (const tool of ["pen", "chisel", "mono", "marker", "pencil"]) {
+  eq(mayPaint("touch", tool, false, true), true, `with finger drawing on, a finger paints with the ${tool}`);
+  eq(mayPaint("touch", tool, false, false), false, `with finger drawing off, a finger does not paint with the ${tool}`);
+}
+eq(mayPaint("touch", "pen", true, true), false, "a palm is ignored even with finger drawing on");
+eq(I.toolHoldsPageGestures("pen", true), true, "with finger drawing on a pen holds the page's gestures");
+eq(I.toolHoldsPageGestures("pen", false), false, "with finger drawing off a pen leaves them alone");
+eq(I.toolHoldsPageGestures("eraser", false), true, "the eraser holds them either way");
+
 // ── a mouse is not a hand ──────────────────────────────────────────────────
 eq(mayPaint("mouse", "pen"), true, "a mouse paints with a pen on the desktop");
 eq(mayPaint("mouse", "pen", true), true, "a mouse paints whatever else is on the screen");
+
+// ── the pan tool moves the page and paints nothing ─────────────────────────
+for (const pointerType of ["pen", "touch", "mouse"]) {
+  eq(mayPaint(pointerType, "pan"), false, `the pan tool paints nothing with a ${pointerType}`);
+  eq(mayPaint(pointerType, "pan", false, true), false, `the pan tool paints nothing with a ${pointerType}, even with finger drawing on`);
+}
+eq(I.toolMovesPage("pan"), true, "the pan tool is the one that moves the page");
+eq(I.toolMovesPage("pen"), false, "a pen does not move the page");
+eq(I.toolHoldsPageGestures("pan"), false, "with the pan tool armed the page keeps its own pan and pinch");
 
 // ── the page's own gestures ────────────────────────────────────────────────
 eq(I.toolHoldsPageGestures("pen"), false, "with a pen armed the page still pans and pinches");

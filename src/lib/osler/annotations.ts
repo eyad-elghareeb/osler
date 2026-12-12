@@ -29,7 +29,7 @@ import { normaliseToolSettings, type ToolSettings } from "./annotation-tools";
 export const ANNOTATION_SCHEMA = 1;
 
 
-export type AnnotationKind = "highlight" | "note" | "ink";
+export type AnnotationKind = "highlight" | "note" | "ink" | "text";
 
 /** What an annotation hangs off. `path` is the site's own identity for the
  *  file (an article's relative path inside the library, an epub or pdf path). */
@@ -144,7 +144,33 @@ export interface PdfRectAnchor {
   quote?: string;
 }
 
-export type AnnotationAnchor = TextAnchor | InkAnchor | PdfRectAnchor;
+/**
+ * Typed text on a PDF page.
+ *
+ * Laid on the page rather than pinned to a point: the student taps where the
+ * first line should start, types, and the box wraps at a fixed width. Both the
+ * width and the font size are stored in PDF points, so the text sits in the
+ * same place and reads at the same size on an iPad at 200% zoom, a phone at
+ * 40% and a laptop at 100%. The box's height is not stored: it follows from the
+ * text, so a box cannot be saved taller than what is in it.
+ */
+export interface TextBoxAnchor {
+  kind: "textbox";
+  /** 0-based page index inside the source PDF. */
+  page: number;
+  widthPt: number;
+  heightPt: number;
+  /** The box's top-left corner, in PDF points from the page's top-left. */
+  x: number;
+  y: number;
+  /** How wide the text wraps, in PDF points. */
+  width: number;
+  /** The font size in PDF points. */
+  size: number;
+  text: string;
+}
+
+export type AnnotationAnchor = TextAnchor | InkAnchor | PdfRectAnchor | TextBoxAnchor;
 
 export interface Annotation {
   id: string;
@@ -670,11 +696,12 @@ export function strokeRecordId(sourcePath: string, page: number, strokeId: strin
  */
 export function markRecordId(
   sourcePath: string,
-  kind: "ink" | "highlight",
+  kind: "ink" | "highlight" | "text",
   page: number,
   markId?: string,
 ): string {
   const token = (markId ?? "").replace(/#/g, "-");
+  if (kind === "text") return token ? `${sourcePath}#tb#${page}#${token}` : `${sourcePath}#tb#${page}`;
   // A highlight is one record per mark, for the same reason ink is one record
   // per stroke: two colours on one page have to merge and delete separately.
   // Without an id it falls back to the page record, which is how the older
@@ -686,7 +713,7 @@ export function markRecordId(
 /** The mark's own id, taken back out of the record it was stored as. A record
  *  written before highlights had ids of their own gives its page one stable
  *  name, so a reload writes the same record rather than a new one each time. */
-export function markIdFromRecordId(recordId: string, kind: "ink" | "highlight"): string {
+export function markIdFromRecordId(recordId: string, kind: "ink" | "highlight" | "text"): string {
   // `path#hl#page#mark` is a mark of its own; `path#hl#page` is a whole page's
   // highlights written by an older build, and the page number is not a mark id.
   const parts = recordId.split("#");
@@ -784,7 +811,7 @@ export function parseBackup(text: string): BackupRead {
       typeof item === "object" &&
       typeof item.id === "string" &&
       item.id.length > 0 &&
-      (item.kind === "highlight" || item.kind === "note" || item.kind === "ink") &&
+      (item.kind === "highlight" || item.kind === "note" || item.kind === "ink" || item.kind === "text") &&
       typeof item.source === "object" &&
       item.source !== null &&
       typeof item.source.path === "string" &&

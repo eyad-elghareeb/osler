@@ -1038,6 +1038,7 @@ export const ar = {
     "pdf.reader.tool.eraser": "ممحاة",
     "pdf.reader.tool.lasso": "لاسو",
     "pdf.reader.tool.ruler": "مسطرة",
+    "pdf.reader.tool.pan": "تحريك الصفحة",
     "pdf.reader.tool.pencil": "قلم رصاص",
     "pdf.reader.tool.notYet": "لسه مش في النسخة دي",
     "pdf.reader.undo": "تراجع",

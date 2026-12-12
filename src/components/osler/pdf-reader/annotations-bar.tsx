@@ -54,6 +54,7 @@ const ICON_TOOLS: { id: ToolName; label: string; live: boolean }[] = [
   { id: "eraser", label: "eraser", live: true },
   { id: "lasso", label: "lasso", live: true },
   { id: "ruler", label: "ruler", live: true },
+  { id: "pan", label: "pan", live: true },
 ];
 
 /** What one pen keeps for itself. The bar never holds these: it shows the

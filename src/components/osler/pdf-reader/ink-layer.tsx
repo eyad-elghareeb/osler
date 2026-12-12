@@ -36,10 +36,10 @@ import {
   type VelocityState,
 } from "@/lib/osler/ink-geometry";
 import type { InkStroke } from "@/lib/osler/annotations";
-import { pointerMayPaint, pointerOwnsStroke, toolHoldsPageGestures } from "@/lib/osler/ink-input";
+import { pointerMayPaint, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage } from "@/lib/osler/ink-input";
 import { textInRects, type TextSpan } from "@/lib/osler/pdf-text-selection";
 
-export type InkToolName = "pen" | "chisel" | "mono" | "pencil" | "eraser" | "lasso" | "ruler";
+export type InkToolName = "pen" | "chisel" | "mono" | "pencil" | "eraser" | "lasso" | "ruler" | "pan";
 
 /** The tools the layer answers for: the six that draw ink, plus the marker,
  *  whose highlights are ours too so the colour dots can reach them. */
@@ -296,6 +296,8 @@ export function InkLayer(props: InkLayerProps) {
   // still be a palm afterwards.
   const pencilsRef = React.useRef<Set<number>>(new Set());
   const strokePointerRef = React.useRef<number | null>(null);
+  /** Where the page was grabbed, while the pan tool has it. */
+  const panRef = React.useRef<{ id: number; x: number; y: number } | null>(null);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
   const [selected, setSelected] = React.useState<string[]>([]);
@@ -370,6 +372,15 @@ export function InkLayer(props: InkLayerProps) {
 
     const down = (event: PointerEvent) => {
       if (event.button !== 0 && event.pointerType === "mouse") return;
+      // The pan tool moves the page instead of drawing on it. A finger is the
+      // browser's own pan and pinch, so the layer stays out of the way; a
+      // pencil and a mouse do not pan a page by themselves, so it drives them.
+      if (toolMovesPage(tool)) {
+        if (event.pointerType === "touch") return;
+        panRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        event.preventDefault();
+        return;
+      }
       const pencilDown = pencilsDown.size > 0;
       if (event.pointerType === "pen") pencilsDown.add(event.pointerId);
       // A finger moves the page, and a palm is a finger that arrives while the
@@ -469,6 +480,14 @@ export function InkLayer(props: InkLayerProps) {
     };
 
     const move = (event: PointerEvent) => {
+      const pan = panRef.current;
+      if (pan && pan.id === event.pointerId) {
+        container.scrollLeft -= event.clientX - pan.x;
+        container.scrollTop -= event.clientY - pan.y;
+        pan.x = event.clientX;
+        pan.y = event.clientY;
+        return;
+      }
       const box = drawing.current;
       if (!box) return;
       // A palm sliding across the page while the pencil writes is not the hand
@@ -544,6 +563,7 @@ export function InkLayer(props: InkLayerProps) {
     };
 
     const up = (event: PointerEvent) => {
+      if (panRef.current && panRef.current.id === event.pointerId) panRef.current = null;
       if (event.pointerType === "pen") pencilsDown.delete(event.pointerId);
       if (!pointerOwnsStroke(event.pointerId, owns())) return;
       strokePointerRef.current = null;

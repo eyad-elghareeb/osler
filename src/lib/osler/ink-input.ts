@@ -23,14 +23,29 @@ export const FINGER_TOOLS = ["eraser", "lasso", "ruler"] as const;
 
 export type InkPointerType = "pen" | "touch" | "mouse" | (string & {});
 
+/** The tool that moves the page instead of drawing on it. It answers to a
+ *  finger through the browser's own pan and pinch, and to a pencil or a mouse
+ *  through the layer's own scrolling, so it never holds the page's gestures
+ *  off. */
+export function toolMovesPage(tool: string): boolean {
+  return tool === "pan";
+}
+
+/** Whether this tool draws with ink at all, as opposed to moving the page. */
+const DRAWING_TOOLS = ["pen", "chisel", "mono", "marker", "pencil"] as const;
+
 /** Whether this tool answers to a finger. */
 export function toolTakesFinger(tool: string): boolean {
   return (FINGER_TOOLS as readonly string[]).includes(tool);
 }
 
-/** Whether the page keeps its own pan and pinch while this tool is armed. */
-export function toolHoldsPageGestures(tool: string): boolean {
-  return toolTakesFinger(tool);
+/** Whether the page keeps its own pan and pinch while this tool is armed.
+ *  `fingerDraws` is the student's own switch, off unless they turned it on:
+ *  with it on, a finger paints, so a drawing tool has to hold the page's
+ *  gestures and the page is moved with two fingers instead. */
+export function toolHoldsPageGestures(tool: string, fingerDraws = false): boolean {
+  if (toolTakesFinger(tool)) return true;
+  return fingerDraws && (DRAWING_TOOLS as readonly string[]).includes(tool);
 }
 
 /** Whether this pointer starts a stroke. A `pencilDown` of true means another
@@ -39,12 +54,17 @@ export function pointerMayPaint(input: {
   pointerType: InkPointerType;
   tool: string;
   pencilDown: boolean;
+  /** The student's "draw with a finger" switch. Off by default: a finger is
+   *  how the page is moved on every device that has one. */
+  fingerDraws?: boolean;
 }): boolean {
-  const { pointerType, tool, pencilDown } = input;
+  const { pointerType, tool, pencilDown, fingerDraws = false } = input;
+  if (toolMovesPage(tool)) return false;
   if (pointerType === "pen") return true;
   if (pointerType === "touch") {
     if (pencilDown) return false;
-    return toolTakesFinger(tool);
+    if (toolTakesFinger(tool)) return true;
+    return fingerDraws && (DRAWING_TOOLS as readonly string[]).includes(tool);
   }
   return true;
 }

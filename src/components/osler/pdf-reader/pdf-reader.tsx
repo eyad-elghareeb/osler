@@ -58,7 +58,7 @@ interface ViewerHandle {
 /** The tools our own ink layer draws. pdf.js's editors stay off for all of
  *  them: it can draw a stroke but cannot answer a question about one, which is
  *  what the eraser, the lasso and the ruler are made of. */
-const INK_TOOLS: BarTool[] = ["pen", "chisel", "mono", "pencil", "eraser", "lasso", "ruler", "marker"];
+const INK_TOOLS: BarTool[] = ["pen", "chisel", "mono", "pencil", "eraser", "lasso", "ruler", "pan", "marker"];
 
 function editorModeFor(pdfjs: PdfJsModule, _tool: BarTool): number {
   // Nothing goes through pdf.js's editors any more: its highlight colours are
@@ -857,6 +857,7 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
               eraser: t("pdf.reader.tool.eraser"),
               lasso: t("pdf.reader.tool.lasso"),
               ruler: t("pdf.reader.tool.ruler"),
+              pan: t("pdf.reader.tool.pan"),
               pencil: t("pdf.reader.tool.pencil"),
             },
           }}
