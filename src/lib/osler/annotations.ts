@@ -124,6 +124,10 @@ export interface PdfRectAnchor {
   heightPt: number;
   /** `x,y,width,height` in PDF points, repeated. */
   rects: number[];
+  /** The words that were marked, as the page's text layer gave them. Without
+   *  this a note made from a highlight could only say where it was, not what
+   *  it said. */
+  quote?: string;
 }
 
 export type AnnotationAnchor = TextAnchor | InkAnchor | PdfRectAnchor;
@@ -498,7 +502,11 @@ export interface NoteDraft {
  */
 export function noteDraftFrom(item: Annotation, sourceTitle?: string): NoteDraft {
   const quote =
-    item.anchor.kind === "text" ? normalizeForMatch(item.anchor.quote) : "";
+    item.anchor.kind === "text"
+      ? normalizeForMatch(item.anchor.quote)
+      : item.anchor.kind === "rects"
+        ? normalizeForMatch(item.anchor.quote ?? "")
+        : "";
   const label = sourceTitle || item.source.title || item.source.path;
   // Ink and PDF highlights have no quote to anchor to: what identifies them is
   // the page they were made on, so the note says which one.
