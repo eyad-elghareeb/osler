@@ -67,6 +67,19 @@ function tipBlade(from: number, to: number, topWidth: number, bottomWidth: numbe
   return `M${px(halfW(topWidth))} ${py(from + (to - from) * 0.28)} L${px2(halfW(topWidth))} ${py(from)} L${px2(halfW(bottomWidth))} ${py(to)} L${px(halfW(bottomWidth))} ${py(to)} Z`;
 }
 
+
+/** A flat tip cut on a slant: the reference's chisel and highlighter blades both
+ *  run up to one corner rather than ending in a level edge. */
+function blade(from: number, to: number, topWidth: number, bottomWidth: number, slant: number) {
+  return [
+    `M${px(halfW(topWidth))} ${py(from) + slant}`,
+    `L${px2(halfW(topWidth))} ${py(from)}`,
+    `L${px2(halfW(bottomWidth))} ${py(to)}`,
+    `L${px(halfW(bottomWidth))} ${py(to)}`,
+    "Z",
+  ].join(" ");
+}
+
 /** The band round the barrel: it takes the barrel's width at its top and bottom
  *  edges and bulges slightly in between, with the ends rounded off, so it reads
  *  as a ring round the pen rather than a painted stripe. */
@@ -130,10 +143,10 @@ const ART: Record<ToolName, Art> = {
     body: (
       <>
         <defs>{penDefs("pen", 5.3)}</defs>
-        <path d={nib([[0, 0.10], [0.04, 0.22], [0.19, 0.22], [0.24, 0.16]])} fill="currentColor" />
-        <path d={nib([[0, 0.10], [0.04, 0.22], [0.19, 0.22], [0.24, 0.16]])} fill="url(#pen-sheen)" />
-        <path d={taper([[0.24, 0.16], [0.32, 0.42], [0.42, 0.55], [0.52, 0.68], [0.60, 0.85], [0.63, 0.88]])} fill="url(#pen-body)" />
-        <path d={taper([[0.24, 0.16], [0.32, 0.42], [0.42, 0.55], [0.52, 0.68], [0.60, 0.85], [0.63, 0.88]])} fill="url(#pen-sheen)" />
+        <path d={nib([[0, 0.02], [0.05, 0.20], [0.18, 0.22], [0.24, 0.16]])} fill="currentColor" />
+        <path d={nib([[0, 0.02], [0.05, 0.20], [0.18, 0.22], [0.24, 0.16]])} fill="url(#pen-sheen)" />
+        <path d={taper([[0.24, 0.16], [0.28, 0.24], [0.34, 0.36], [0.42, 0.50], [0.52, 0.66], [0.60, 0.85], [0.63, 0.88]])} fill="url(#pen-body)" />
+        <path d={taper([[0.24, 0.16], [0.28, 0.24], [0.34, 0.36], [0.42, 0.50], [0.52, 0.66], [0.60, 0.85], [0.63, 0.88]])} fill="url(#pen-sheen)" />
         <path d={bandPath(0.63, 0.73, 0.88, 0.90)} fill="currentColor" />
         <path d={bandPath(0.63, 0.73, 0.88, 0.90)} fill="url(#pen-band)" />
         <path d={taper([[0.72, 0.81], [1.0, 0.81]])} fill="url(#pen-body)" />
@@ -147,8 +160,8 @@ const ART: Record<ToolName, Art> = {
     body: (
       <>
         <defs>{penDefs("chisel", 5.3)}</defs>
-        <path d={nib([[0.02, 0.12], [0.05, 0.32], [0.16, 0.32]])} fill="currentColor" />
-        <path d={nib([[0.02, 0.12], [0.05, 0.32], [0.16, 0.32]])} fill="url(#chisel-sheen)" />
+        <path d={blade(0.02, 0.16, 0.14, 0.32, 0.28)} fill="currentColor" />
+        <path d={blade(0.02, 0.16, 0.14, 0.32, 0.28)} fill="url(#chisel-sheen)" />
         <path d={taper([[0.16, 0.32], [0.20, 0.12], [0.34, 0.10], [0.42, 0.30], [0.52, 0.42], [0.64, 0.55], [0.75, 0.66]])} fill="url(#chisel-body)" />
         <path d={taper([[0.16, 0.32], [0.20, 0.12], [0.34, 0.10], [0.42, 0.30], [0.52, 0.42], [0.64, 0.55], [0.75, 0.66]])} fill="url(#chisel-sheen)" />
         <path d={bandPath(0.75, 0.95, 0.66, 0.70)} fill="currentColor" />
@@ -164,8 +177,8 @@ const ART: Record<ToolName, Art> = {
     body: (
       <>
         <defs>{penDefs("mono", 5.3)}</defs>
-        <path d={nib([[0, 0.09], [0.03, 0.17], [0.17, 0.17], [0.22, 0.20]])} fill="currentColor" />
-        <path d={nib([[0, 0.09], [0.03, 0.17], [0.17, 0.17], [0.22, 0.20]])} fill="url(#mono-sheen)" />
+        <path d={nib([[0, 0.02], [0.04, 0.15], [0.16, 0.17], [0.22, 0.20]])} fill="currentColor" />
+        <path d={nib([[0, 0.02], [0.04, 0.15], [0.16, 0.17], [0.22, 0.20]])} fill="url(#mono-sheen)" />
         <path d={taper([[0.22, 0.22], [0.36, 0.22], [0.46, 0.28], [0.58, 0.34], [0.70, 0.42], [0.81, 0.52]])} fill="url(#mono-body)" />
         <path d={taper([[0.22, 0.22], [0.36, 0.22], [0.46, 0.28], [0.58, 0.34], [0.70, 0.42], [0.81, 0.52]])} fill="url(#mono-sheen)" />
         <path d={bandPath(0.81, 1.0, 0.52, 0.56)} fill="currentColor" />
@@ -180,8 +193,8 @@ const ART: Record<ToolName, Art> = {
     body: (
       <>
         <defs>{penDefs("marker", 5.3)}</defs>
-        <path d={nib([[0.02, 0.22], [0.06, 0.47], [0.24, 0.47]])} fill="currentColor" />
-        <path d={nib([[0.02, 0.22], [0.06, 0.47], [0.24, 0.47]])} fill="url(#marker-sheen)" />
+        <path d={blade(0.02, 0.24, 0.24, 0.47, 0.45)} fill="currentColor" />
+        <path d={blade(0.02, 0.24, 0.24, 0.47, 0.45)} fill="url(#marker-sheen)" />
         <path d={taper([[0.24, 0.28], [0.44, 0.28], [0.52, 0.50], [0.60, 0.62], [0.68, 0.69], [0.75, 0.72]])} fill="url(#marker-body)" />
         <path d={taper([[0.24, 0.28], [0.44, 0.28], [0.52, 0.50], [0.60, 0.62], [0.68, 0.69], [0.75, 0.72]])} fill="url(#marker-sheen)" />
         <path d={bandPath(0.75, 1.0, 0.72, 0.76)} fill="currentColor" />
@@ -196,7 +209,7 @@ const ART: Record<ToolName, Art> = {
     body: (
       <>
         <defs>{penDefs("pencil", 5.3)}</defs>
-        <path d={nib([[0, 0.10], [0.04, 0.20], [0.13, 0.20]])} fill="#111115" />
+        <path d={nib([[0, 0.02], [0.04, 0.18], [0.13, 0.20]])} fill="#111115" />
         <path d={taper([[0.13, 0.20], [0.26, 0.52]])} fill="#43434c" />
         <path d={taper([[0.13, 0.20], [0.26, 0.52]])} fill="url(#pencil-sheen)" />
         <path d={taper([[0.26, 0.52], [0.34, 0.52]])} fill="url(#pencil-body)" />
