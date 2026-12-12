@@ -21,7 +21,7 @@ runNpx([
 const requireBundle = createRequire(import.meta.url);
 const {
   isPdfPath, pdfArticles, textArticles, pdfOnlyTree, withoutPdfFiles, buildPdfTree, countPdfs, countPdfFolders,
-  pdfShelfPath,
+  pdfShelfPath, mergeContentTrees, pdfShelfTree,
 } = requireBundle("../out/.pdfs.cjs");
 
 const failures = [];
@@ -55,6 +55,58 @@ eq(pdfShelfPath("content-files/qbank/pack.json"), null, "a non-PDF key gets no s
 eq(pdfShelfPath("content-files/pdf/"), null, "a folder key gets no shelf link");
 eq(pdfShelfPath(null), null, "a node with no key gets no shelf link");
 eq(pdfShelfPath("content-files/staging/gold.pdf"), null, "a key outside the two categories gets no shelf link");
+
+// --- the shelf on an instance where the move has not run -------------------
+// The shelf reads the `pdf` category, but a deployed instance can still hold
+// every PDF under `library/`. An empty pdf manifest must not mean an empty
+// shelf: that would hide documents that are sitting right there.
+const emptyPdfTree = [];
+const legacyLibrary = [
+  leaf("cardiology/", "Cardiology", ["stemi.md", "gold.pdf"]),
+  leaf("ent/", "ENT", ["notes.md"]),
+];
+const legacyShelf = buildPdfTree(pdfShelfTree(emptyPdfTree, legacyLibrary), [
+  { file: "cardiology/gold.pdf", title: "GOLD 2026", contentType: "pdf" },
+]);
+const legacyFiles = [];
+(function walk(nodes) {
+  for (const node of nodes) {
+    if (node.items.length === 0) legacyFiles.push(node.uid);
+    else walk(node.items);
+  }
+})(legacyShelf);
+eq(legacyFiles, ["cardiology/gold.pdf"], "a PDF still under library/ reaches the shelf when the pdf manifest is empty");
+eq(legacyShelf.length, 1, "the legacy text article is not pulled onto the shelf with it");
+
+// After the move the same shelf is the pdf category alone — the union empties
+// itself, so no flag has to record that a migration ran.
+const migratedPdf = [leaf("cardiology/", "Cardiology", ["gold.pdf"])];
+const migratedLibrary = [leaf("cardiology/", "Cardiology", ["stemi.md"])];
+eq(
+  pdfShelfTree(migratedPdf, migratedLibrary).flatMap((n) => n.files),
+  ["gold.pdf"],
+  "once the file has moved, the library half contributes nothing",
+);
+
+// Half migrated: the same document in both categories is one shelf entry, and
+// the copy in the new category wins.
+const bothSides = pdfShelfTree(
+  [leaf("cardiology/", "Cardiology", ["gold.pdf"])],
+  [leaf("cardiology/", "Cardiology (old)", ["gold.pdf", "nice.pdf"])],
+);
+eq(bothSides.length, 1, "a folder that exists in both categories merges into one node");
+eq(bothSides[0].files, ["gold.pdf", "nice.pdf"], "the folder holds each file once");
+eq(bothSides[0].title, "Cardiology", "the pdf category's folder title wins");
+
+// Folders that exist on only one side survive, nested ones included.
+const union = mergeContentTrees(
+  [folder("cardiology/", "Cardiology", [leaf("cardiology/acute/", "Acute", ["stemi.pdf"])])],
+  [folder("cardiology/", "Cardiology", [leaf("cardiology/chronic/", "Chronic", ["hf.pdf"])]), leaf("ent/", "ENT", ["book.pdf"])],
+);
+eq(union.length, 2, "a top-level folder from either side is kept");
+eq(union[0].items.map((n) => n.path), ["cardiology/acute/", "cardiology/chronic/"], "subfolders merge under the shared parent");
+eq(union[1].path, "ent/", "a folder only the library has still appears");
+eq(mergeContentTrees([], []), [], "two empty trees merge to nothing");
 
 // --- article list split ----------------------------------------------------
 const articles = [

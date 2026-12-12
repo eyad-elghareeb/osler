@@ -81,6 +81,64 @@ export function withoutPdfFiles(tree: ContentTreeNode[]): ContentTreeNode[] {
 }
 
 /**
+ * Two category trees combined into one, folder by folder.
+ *
+ * The PDF shelf reads the `pdf` category, but an instance that has not had the
+ * move run yet still keeps its PDFs under `library/`. The shelf has to show
+ * those or it silently hides every document the moment this ships. Matching
+ * folders merge, so `cardiology/` from both sides is one folder rather than two
+ * nodes with the same uid, and the first tree wins a duplicate file name, which
+ * is why the pdf side is passed first: once a file has moved, the copy in the
+ * new category is the live one.
+ */
+export function mergeContentTrees(
+  primary: ContentTreeNode[],
+  secondary: ContentTreeNode[],
+): ContentTreeNode[] {
+  function mergeInto(a: ContentTreeNode, b: ContentTreeNode): ContentTreeNode {
+    const files = [...(a.files ?? [])];
+    for (const file of b.files ?? []) if (!files.includes(file)) files.push(file);
+    return {
+      ...a,
+      title: a.title || b.title,
+      files,
+      items: mergeNodeLists(a.items ?? [], b.items ?? []),
+    };
+  }
+
+  function mergeNodeLists(a: ContentTreeNode[], b: ContentTreeNode[]): ContentTreeNode[] {
+    const out = a.map((node) => ({ ...node }));
+    for (const node of b) {
+      // A node is identified by its folder path, the same key the display tree
+      // turns into a uid. Two different folders never share one.
+      const index = out.findIndex((candidate) => (candidate.path ?? "") === (node.path ?? ""));
+      if (index === -1) out.push({ ...node });
+      else out[index] = mergeInto(out[index], node);
+    }
+    return out;
+  }
+
+  return mergeNodeLists(primary, secondary);
+}
+
+/**
+ * The tree the PDF shelf renders: the `pdf` category plus any PDFs still filed
+ * under `library/`.
+ *
+ * The union is what makes the shelf safe on an instance where the move has not
+ * run. It also empties itself: once a migration moves the files, the Library
+ * half holds no `.pdf` and the shelf is the pdf category alone, so nothing has
+ * to flip a flag. A relative path present on both sides is merged with the pdf
+ * copy winning, so a half-migrated instance never shows a document twice.
+ */
+export function pdfShelfTree(
+  pdfTree: ContentTreeNode[],
+  libraryTree: ContentTreeNode[],
+): ContentTreeNode[] {
+  return mergeContentTrees(pdfOnlyTree(pdfTree), pdfOnlyTree(libraryTree));
+}
+
+/**
  * The display tree for the PDFs hub: folders preserved, one leaf per PDF file.
  *
  * Same shape the Library hub uses (`buildArticleDisplayTree`), so a PDF opens

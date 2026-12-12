@@ -23,6 +23,7 @@ import { notes as notesStore } from "@/lib/osler/storage";
 import { fadeUp, staggerContainer, MOTION_TRANSITION } from "@/lib/osler/motion";
 import { isEngineEnabled } from "@/lib/osler/config";
 import { isPdfPath } from "@/lib/osler/pdf-file";
+import { pdfShelfTree } from "@/lib/osler/pdfs";
 import { PageHeader } from "./ui-primitives";
 
 /**
@@ -123,7 +124,11 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
 
   // Manifest counts and titles arrive without downloading every pack body.
   // PDFs are counted per FILE (a library leaf holds articles and PDFs side by
-  // side), not per pack — the shelf's unit is the document.
+  // side), not per pack — the shelf's unit is the document. Counted off the
+  // same union the shelf renders (`pdfShelfTree`), so the card can never say a
+  // different number from the shelf it opens. On an instance where the move
+  // has not run, the PDFs are still under `library/` and are counted from
+  // there.
   const sumPdfs = (nodes: ContentTreeNode[] | null) =>
     nodes
       ? flattenTree(nodes).reduce(
@@ -161,7 +166,7 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
 
         setCounts({
           library: sumCounts(libraryTree),
-          pdfs: sumPdfs(pdfTree),
+          pdfs: sumPdfs(pdfShelfTree(pdfTree, libraryTree)),
           flashcards: sumCounts(flashcardTree),
           osce: sumCounts(osceTree),
           videos: sumCounts(videoTree),

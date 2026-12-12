@@ -5,13 +5,14 @@
  *
  * PDFs used to sit inside the Library hub mixed in with the text articles, so
  * finding "the ENT book" meant scrolling a tree full of notes. They now have
- * their own shelf: the same library content tree, filtered to `.pdf`, browsed
- * with the flashcard hub's drill-down navigation (one NavigationStack layer per
- * folder, swipe-back pops one level, a PDF opens as its own layer on top). The
- * Library keeps the text articles — see `@/lib/osler/pdfs` for the split.
+ * their own shelf: the `pdf` storage category, browsed with the flashcard hub's
+ * drill-down navigation (one NavigationStack layer per folder, swipe-back pops
+ * one level, a PDF opens as its own layer on top). The Library keeps the text
+ * articles — see `@/lib/osler/pdfs` for the split.
  *
- * Nothing moves on disk: the files stay under `public/osler-content/library/`,
- * so manifests, the admin Content Studio and the offline cache are untouched.
+ * The shelf also reads any PDFs still filed under `library/`, so an instance
+ * where the one-time move has not run shows its documents instead of an empty
+ * shelf. See `pdfShelfTree`.
  */
 
 import * as React from "react";
@@ -24,7 +25,7 @@ import {
   type ArticleMeta,
 } from "@/lib/osler/articles";
 import { loadCategoryTreeByFolder } from "@/lib/osler/content";
-import { buildPdfTree, countPdfFolders, countPdfs, isPdfPath } from "@/lib/osler/pdfs";
+import { buildPdfTree, countPdfFolders, countPdfs, isPdfPath, pdfShelfTree } from "@/lib/osler/pdfs";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { findNodeByUid } from "@/lib/osler/content";
 import { cn } from "@/lib/utils";
@@ -71,26 +72,32 @@ export function PdfsStudio({ initialArticle, initialPackUid }: PdfsStudioProps =
   // Paint from the manifest first (titles + folders, no body fetches), then
   // let the full article walk replace it with real metadata. Same order as the
   // Library hub, so the two sections load at the same speed.
+  //
+  // Two manifests, not one: the shelf is the `pdf` category UNION whatever PDFs
+  // are still filed under `library/`. An instance where the move has not run
+  // would otherwise open an empty shelf and look like the documents were lost.
+  // The library manifest is memoised by the content layer, so an instance that
+  // has already migrated pays nothing for the second read.
   const load = React.useCallback(() => {
     setLoadError(false);
-    loadCategoryTreeByFolder("pdf")
-      .then((next) => {
-        setTree(next);
-        setArticles(articlesFromManifestTree(next));
-        setLoading(false);
-      })
-      .catch((err) => {
-        setLoading(false);
-        // An instance that has never had a PDF has no pdf manifest yet. That
-        // is an empty shelf, not a broken one, so it gets the empty state
-        // instead of a retry panel that can never succeed.
-        if (String(err instanceof Error ? err.message : err).includes("404")) {
-          setTree([]);
-          setArticles([]);
-          return;
-        }
-        setLoadError(true);
-      });
+    const settle = (folder: string) =>
+      loadCategoryTreeByFolder(folder)
+        .then((next) => ({ tree: next, error: null as unknown }))
+        .catch((error: unknown) => ({ tree: [] as ContentTreeNode[], error }));
+
+    Promise.all([settle("pdf"), settle("library")]).then(([pdfSide, librarySide]) => {
+      const next = pdfShelfTree(pdfSide.tree, librarySide.tree);
+      setTree(next);
+      setArticles(articlesFromManifestTree(next));
+      setLoading(false);
+      // An instance that has never had a PDF has no pdf manifest yet. That is an
+      // empty shelf, not a broken one, so a missing manifest is never an error.
+      // Only both halves failing for a reason other than "not there" is a shelf
+      // that cannot be read at all.
+      const broken = (side: { error: unknown }) =>
+        !!side.error && !String(side.error instanceof Error ? side.error.message : side.error).includes("404");
+      setLoadError(broken(pdfSide) && broken(librarySide));
+    });
   }, []);
 
   React.useEffect(() => {
