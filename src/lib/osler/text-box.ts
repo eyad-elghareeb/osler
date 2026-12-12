@@ -110,6 +110,29 @@ export function pointInBox(box: BoxAnchor, text: string, point: { x: number; y: 
   );
 }
 
+/** The narrowest a box may be dragged, in multiples of its type size: about
+ *  six characters, which is the point below which a box is a sliver rather
+ *  than a column of text. */
+export const TEXT_BOX_MIN_WIDTH_FACTOR = 6;
+
+/** A box resized by a drag of its corner, in points of width.
+ *
+ *  The edge the page starts at stays put: on a left-to-right page the box
+ *  grows to the right from its left edge, and on a right-to-left page it grows
+ *  to the left from its right edge, which is the edge the words start at. The
+ *  width is held between a readable minimum and the page's margin, and the
+ *  height follows from the text, so a wider box is a shorter one.
+ */
+export function resizeTextBox(box: BoxAnchor, dw: number): BoxAnchor {
+  const margin = TEXT_BOX_MARGIN_PT;
+  const min = Math.max(24, box.size * TEXT_BOX_MIN_WIDTH_FACTOR);
+  const right = box.x + box.width;
+  const room = box.dir === "rtl" ? right - margin : box.widthPt - box.x - margin;
+  const width = clamp(box.width + dw, min, Math.max(min, room));
+  const x = box.dir === "rtl" ? right - width : box.x;
+  return { ...box, x, width };
+}
+
 /** A box moved by a drag, kept on the page. */
 export function moveTextBox(box: BoxAnchor, text: string, dx: number, dy: number): BoxAnchor {
   const margin = TEXT_BOX_MARGIN_PT;

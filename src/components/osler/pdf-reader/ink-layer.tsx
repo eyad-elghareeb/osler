@@ -38,6 +38,7 @@ import {
 import type { InkStroke } from "@/lib/osler/annotations";
 import { pointerMayPaint, pointerOwnsStroke, toolHoldsPageGestures, toolMovesPage, toolPlacesText } from "@/lib/osler/ink-input";
 import { textInRects, type TextSpan } from "@/lib/osler/pdf-text-selection";
+import { isDoubleTap, showsNibPreview, type PenTap } from "@/lib/osler/ink-input";
 import type { TextDirection } from "@/lib/osler/text-box";
 
 export type InkToolName = "pen" | "chisel" | "mono" | "pencil" | "eraser" | "lasso" | "ruler" | "pan";
@@ -130,11 +131,17 @@ export interface InkLayerProps {
   onPlaceText?: (page: number, u: number, v: number) => void;
   /** A tap on an existing box, to type into it. */
   onEditText?: (id: string) => void;
+  /** Two quick pencil taps in one place: the pencil's own way to change tool
+   *  without leaving the page. */
+  onDoubleTap?: () => void;
   /** A drag on an existing box, in fractions of the page since the last move.
    *  The box moves with the finger; the reader writes it when the drag ends. */
   onMoveText?: (id: string, du: number, dv: number) => void;
   /** The drag ended: the box is where the student put it, so it can be saved. */
   onTextMoved?: (id: string) => void;
+  /** A drag of a box's corner, in fractions of the page width since the last
+   *  move. The box wraps to the new width; the height follows from the text. */
+  onResizeText?: (id: string, du: number) => void;
   /** Boxes the student deleted, so the reader can drop their records. A box is
    *  a mark like a stroke, so a lasso and the Delete key take it too. */
   onRemoveTexts?: (ids: string[]) => void;
@@ -332,7 +339,7 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
 }
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onDoubleTap, onMoveText, onTextMoved, onResizeText, onRemoveTexts, onTextChange, onTextCommit, editingText = null } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   // Which pointers are pencils on the screen, and which one owns the stroke in
   // progress. Refs, because a stroke start re-renders the layer and the
@@ -344,9 +351,16 @@ export function InkLayer(props: InkLayerProps) {
   const panRef = React.useRef<{ id: number; x: number; y: number } | null>(null);
   const [draft, setDraft] = React.useState<InkMark | null>(null);
   const [lasso, setLasso] = React.useState<{ page: number; points: number[] } | null>(null);
+  /** Where the pencil is while it hovers, so its nib can be shown before it
+   *  lands. A pen reports its position with no button down; nothing else does. */
+  const [hover, setHover] = React.useState<{ page: number; u: number; v: number } | null>(null);
+  /** The last pencil tap, and the dot it left, so a second tap inside the
+   *  threshold is the pencil's double tap rather than two dots. */
+  const penTapRef = React.useRef<PenTap | null>(null);
+  const penTapMarkRef = React.useRef<string | null>(null);
   /** A box under the finger: where the press started, and whether it has moved
    *  far enough to be a drag rather than a tap. */
-  const textDragRef = React.useRef<{ id: string; x: number; y: number; moved: boolean; pageW: number; pageH: number } | null>(null);
+  const textDragRef = React.useRef<{ id: string; x: number; y: number; moved: boolean; pageW: number; pageH: number; mode: "move" | "resize" } | null>(null);
   const [selected, setSelected] = React.useState<string[]>([]);
   // The axis a ruler stroke is locked to, so the student can see the line they
   // are drawing along rather than guessing at it. Normalised, like the marks.
@@ -419,6 +433,11 @@ export function InkLayer(props: InkLayerProps) {
 
     const down = (event: PointerEvent) => {
       if (event.button !== 0 && event.pointerType === "mouse") return;
+      // A pencil that touches the page is drawing, not hovering: the nib
+      // preview belongs to the moment before the pen lands. Called
+      // unconditionally because this listener closes over the state it was
+      // created with, and React drops a set to the value it already holds.
+      setHover(null);
       // The pan tool moves the page instead of drawing on it. A finger is the
       // browser's own pan and pinch, so the layer stays out of the way; a
       // pencil and a mouse do not pan a page by themselves, so it drives them.
@@ -428,7 +447,10 @@ export function InkLayer(props: InkLayerProps) {
         // This listener sits on the layer, so it runs before the box's own
         // React handler; it has to stand aside rather than guess.
         const target = event.target as Element | null;
-        if (target?.closest?.("foreignObject")) return;
+        // A press on a box, or on the handle that resizes one, belongs to that
+        // control. This listener runs before their own handlers, so it stands
+        // aside rather than placing a new box under the student's finger.
+        if (target?.closest?.("foreignObject") || target?.closest?.("[data-osler-text-handle]")) return;
         const boxes = measurePages(container);
         setPages(boxes);
         const hit = pageAt(boxes, container, event.clientX, event.clientY);
@@ -448,6 +470,19 @@ export function InkLayer(props: InkLayerProps) {
         return;
       }
       const pencilDown = pencilsDown.size > 0;
+      // Two quick taps of the pencil in the same place are its double tap, the
+      // gesture a student uses to change tools without leaving the page. The
+      // first tap already left a dot, so that dot goes with the switch: a
+      // double tap that painted two dots would be a mark they have to undo.
+      if (event.pointerType === "pen" && !pencilDown && isDoubleTap(penTapRef.current, { at: event.timeStamp, x: event.clientX, y: event.clientY })) {
+        const dot = penTapMarkRef.current;
+        penTapRef.current = null;
+        penTapMarkRef.current = null;
+        if (dot) onMarks(marks.filter((mark) => mark.id !== dot));
+        setHover(null);
+        onDoubleTap?.();
+        return;
+      }
       if (event.pointerType === "pen") pencilsDown.add(event.pointerId);
       // A finger moves the page, and a palm is a finger that arrives while the
       // pencil is already down. Neither is a stroke, and neither is ours to
@@ -546,6 +581,16 @@ export function InkLayer(props: InkLayerProps) {
     };
 
     const move = (event: PointerEvent) => {
+      // A pencil reports where it is before it touches. That is the only chance
+      // to show a student where the nib will land, so a hover sets the preview
+      // and stops there: nothing is drawn and the page keeps its gestures.
+      if (showsNibPreview({ pointerType: event.pointerType, down: event.buttons !== 0, tool })) {
+        const boxes = measurePages(container);
+        const hit = pageAt(boxes, container, event.clientX, event.clientY);
+        setHover(hit ? { page: hit.box.page, u: hit.u, v: hit.v } : null);
+        return;
+      }
+      setHover(null);
       const pan = panRef.current;
       if (pan && pan.id === event.pointerId) {
         container.scrollLeft -= event.clientX - pan.x;
@@ -630,7 +675,13 @@ export function InkLayer(props: InkLayerProps) {
 
     const up = (event: PointerEvent) => {
       if (panRef.current && panRef.current.id === event.pointerId) panRef.current = null;
-      if (event.pointerType === "pen") pencilsDown.delete(event.pointerId);
+      if (event.pointerType === "pen") {
+        pencilsDown.delete(event.pointerId);
+        // What the pencil just did, so a second tap can be recognised. The dot
+        // it left is remembered too, because the double tap has to take it back.
+        penTapRef.current = { at: event.timeStamp, x: event.clientX, y: event.clientY };
+        penTapMarkRef.current = null;
+      }
       if (!pointerOwnsStroke(event.pointerId, owns())) return;
       strokePointerRef.current = null;
       drawing.current = null;
@@ -738,6 +789,9 @@ export function InkLayer(props: InkLayerProps) {
       setDraft(null);
       if (!current || current.points.length < 2) return;
       onMarks([...marks, current]);
+      // A tap that left a dot: if the next pencil tap is quick enough to be a
+      // double tap, this is the dot the switch has to take back.
+      if (event.pointerType === "pen") penTapMarkRef.current = current.id;
     };
 
     container.addEventListener("pointerdown", down);
@@ -877,6 +931,85 @@ export function InkLayer(props: InkLayerProps) {
                 />
               </g>
             )}
+            {toolPlacesText(tool) &&
+              texts
+                .filter((mark) => mark.page === box.page && mark.id !== editingText)
+                .map((mark) => {
+                  const cx = (mark.dir === "rtl" ? mark.left : mark.left + mark.width) * box.width;
+                  const cy = (mark.top + mark.height) * box.height;
+                  return (
+                    <g key={`handle-${mark.id}`} data-osler-text-handle={mark.id}>
+                      <circle cx={cx} cy={cy} r={10} fill="rgba(79,140,255,.10)" pointerEvents="none" />
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={5}
+                        fill="#ffffff"
+                        stroke="rgba(79,140,255,.95)"
+                        strokeWidth={1.5}
+                        style={{ cursor: "nwse-resize", touchAction: "none" }}
+                        onPointerDown={(event) => {
+                          event.stopPropagation();
+                          try {
+                            event.currentTarget.setPointerCapture(event.pointerId);
+                          } catch {
+                            // A pointer that is already gone, or a synthetic one.
+                          }
+                          textDragRef.current = {
+                            id: mark.id,
+                            x: event.clientX,
+                            y: event.clientY,
+                            moved: false,
+                            pageW: box.width,
+                            pageH: box.height,
+                            mode: "resize",
+                          };
+                        }}
+                        onPointerMove={(event) => {
+                          const drag = textDragRef.current;
+                          if (!drag || drag.id !== mark.id || drag.mode !== "resize") return;
+                          const dx = event.clientX - drag.x;
+                          if (!drag.moved && Math.abs(dx) < 3) return;
+                          drag.moved = true;
+                          drag.x = event.clientX;
+                          // A right-to-left box grows the other way, so the drag
+                          // that makes it wider is the one towards the left.
+                          onResizeText?.(mark.id, (mark.dir === "rtl" ? -dx : dx) / drag.pageW);
+                        }}
+                        onPointerUp={() => {
+                          const drag = textDragRef.current;
+                          textDragRef.current = null;
+                          if (drag && drag.moved) onTextMoved?.(drag.id);
+                        }}
+                        onPointerCancel={() => {
+                          const drag = textDragRef.current;
+                          textDragRef.current = null;
+                          if (drag?.moved) onTextMoved?.(drag.id);
+                        }}
+                      />
+                    </g>
+                  );
+                })}
+            {hover && hover.page === box.page && (
+              <g data-osler-nib-preview="" pointerEvents="none">
+                <circle
+                  cx={hover.u * box.width}
+                  cy={hover.v * box.height}
+                  r={Math.max(3, widthFraction(tool as InkToolName, weight) * box.width)}
+                  fill={colour}
+                  opacity={0.28}
+                />
+                <circle
+                  cx={hover.u * box.width}
+                  cy={hover.v * box.height}
+                  r={Math.max(3, widthFraction(tool as InkToolName, weight) * box.width)}
+                  fill="none"
+                  stroke={colour}
+                  strokeWidth={1}
+                  opacity={0.75}
+                />
+              </g>
+            )}
             {lasso && lasso.page === box.page && lasso.points.length > 3 && (
               <polygon
                 points={polygonPoints(box, lasso.points)}
@@ -943,6 +1076,7 @@ export function InkLayer(props: InkLayerProps) {
                             moved: false,
                             pageW: box.width,
                             pageH: box.height,
+                            mode: "move",
                           };
                         }}
                         onPointerMove={(event) => {

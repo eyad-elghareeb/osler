@@ -82,3 +82,48 @@ export function pointerMayPaint(input: {
 export function pointerOwnsStroke(pointerId: number, owner: number | null): boolean {
   return owner === null || owner === pointerId;
 }
+
+/**
+ * Whether a pointer that is merely moving over the page should show the nib.
+ *
+ * An Apple Pencil reports its position before it touches the glass: the same
+ * pointermove, with no button down. That is the one moment a student can see
+ * where the pen will land before it lands, and a markup surface that ignores
+ * it makes them guess. A finger and a mouse have no such state, so only a pen
+ * hovering shows anything.
+ */
+export function showsNibPreview(input: {
+  pointerType: InkPointerType;
+  /** True while any button is held, which on a pen means it is touching. */
+  down: boolean;
+  tool: string;
+}): boolean {
+  if (input.down) return false;
+  if (input.pointerType !== "pen") return false;
+  // Only a tool that paints has a nib to show. The eraser and the lasso are
+  // gestures, not marks, so a preview of a nib over them would be a lie.
+  return (DRAWING_TOOLS as readonly string[]).includes(input.tool);
+}
+
+/** Two taps close enough together in time and space to be the pencil's double
+ *  tap rather than two dots. Apple's own threshold is not published; 350ms and
+ *  12 CSS pixels is the range a hand can hit deliberately and cannot hit by
+ *  accident while writing. */
+export const DOUBLE_TAP_MS = 350;
+export const DOUBLE_TAP_PX = 12;
+
+export interface PenTap {
+  /** When the tap ended, in milliseconds. */
+  at: number;
+  /** Where it landed, in CSS pixels. */
+  x: number;
+  y: number;
+}
+
+/** Whether this pen tap completes a double tap started by `previous`. */
+export function isDoubleTap(previous: PenTap | null, next: PenTap): boolean {
+  if (!previous) return false;
+  if (next.at - previous.at > DOUBLE_TAP_MS) return false;
+  if (next.at < previous.at) return false;
+  return Math.hypot(next.x - previous.x, next.y - previous.y) <= DOUBLE_TAP_PX;
+}

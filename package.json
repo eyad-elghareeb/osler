@@ -186,7 +186,8 @@
     "test:pdf-reader": "node scripts/test-pdf-reader.mjs",
     "test:ink-geometry": "node scripts/test-ink-geometry.mjs",
     "test:ink-input": "node scripts/test-ink-input.mjs",
-    "test:text-box": "node scripts/test-text-box.mjs"
+    "test:text-box": "node scripts/test-text-box.mjs",
+    "check:two-device": "node scripts/check-two-device.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

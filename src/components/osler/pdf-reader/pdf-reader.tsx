@@ -22,7 +22,7 @@ import * as React from "react";
 import { Minus, Plus, Rows3, X } from "lucide-react";
 import { AnnotationsBar, type BarTool } from "./annotations-bar";
 import { InkLayer, type HighlightMark, type InkMark, type LayerTool, type TextMark } from "./ink-layer";
-import { boxHeight, moveTextBox, pageDirection, placeTextBox, readTextBox, type BoxAnchor } from "@/lib/osler/text-box";
+import { boxHeight, moveTextBox, pageDirection, placeTextBox, readTextBox, resizeTextBox, type BoxAnchor } from "@/lib/osler/text-box";
 import { MarksPanel } from "./marks-panel";
 import { markRows } from "@/lib/osler/annotation-marks";
 import { digestFilename, marksMarkdown } from "@/lib/osler/annotation-export";
@@ -388,6 +388,31 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     setTexts(textsRef.current);
   }, [remember]);
 
+  // A box resized by dragging its corner: the width changes, the height follows
+  // from the text, and the record is written when the drag ends.
+  const resizeText = React.useCallback((id: string, du: number) => {
+    const box = textBoxes.current.get(id);
+    const mark = textsRef.current.find((candidate) => candidate.id === id);
+    if (!box || !mark) return;
+    if (movingText.current !== id) {
+      remember();
+      movingText.current = id;
+    }
+    const next = resizeTextBox(box, du * box.widthPt);
+    textBoxes.current.set(id, next);
+    textsRef.current = textsRef.current.map((candidate) =>
+      candidate.id === id
+        ? {
+            ...candidate,
+            left: next.x / next.widthPt,
+            width: next.width / next.widthPt,
+            height: boxHeightFraction(next, candidate.text),
+          }
+        : candidate,
+    );
+    setTexts(textsRef.current);
+  }, [remember]);
+
   // Deleting boxes the student selected: the records go with them, because a
   // box hidden only in this state would come back on the next reload.
   const removeTexts = React.useCallback(
@@ -425,10 +450,25 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
     [textRecord],
   );
 
-  // Whichever pen is armed becomes the one the bar is showing.
+  // Whichever pen is armed becomes the one the bar is showing, and the one
+  // before it is remembered: the pencil's double tap goes back to it.
+  const previousPen = React.useRef<AnnotationToolId>("pen");
   React.useEffect(() => {
-    if (ANNOTATION_TOOL_IDS.includes(tool as AnnotationToolId)) setLastPen(tool as AnnotationToolId);
+    if (!ANNOTATION_TOOL_IDS.includes(tool as AnnotationToolId)) return;
+    const armed = tool as AnnotationToolId;
+    setLastPen((current) => {
+      if (current !== armed) previousPen.current = current;
+      return armed;
+    });
   }, [tool]);
+
+  // Two quick taps of the pencil switch to the other pen, which is what the
+  // pencil's own double tap does in a markup app: the hand stays on the page.
+  const switchPen = React.useCallback(() => {
+    const armed = ANNOTATION_TOOL_IDS.includes(tool as AnnotationToolId) ? (tool as AnnotationToolId) : lastPen;
+    const other = previousPen.current !== armed ? previousPen.current : armed === "pen" ? "pencil" : "pen";
+    setTool(other);
+  }, [tool, lastPen]);
 
   const patchPen = React.useCallback(
     (patch: Partial<ToolSettings>) => {
@@ -974,8 +1014,10 @@ export function PdfReader({ url, title, startPage, sourcePath }: PdfReaderProps)
             editingText={editingText}
             onPlaceText={placeText}
             onEditText={setEditingText}
+            onDoubleTap={switchPen}
             onMoveText={moveText}
             onTextMoved={commitText}
+            onResizeText={resizeText}
             onRemoveTexts={removeTexts}
             onTextChange={changeText}
             onTextCommit={commitText}
