@@ -144,6 +144,10 @@ export interface InkLayerProps {
   onTextCommit?: (id: string) => void;
   /** The box being typed into, if any. */
   editingText?: string | null;
+  /** Two fingers tapped the page together. In Markup that is undo, and it is
+   *  the only undo an iPad has without a keyboard: the bar's button is a small
+   *  target at the far end of a row of tools. */
+  onUndoTap?: () => void;
 }
 
 /** A typed box as the layer draws it: fractions of its own page, so the same
@@ -376,7 +380,7 @@ const MarkPath = React.memo(function MarkPath({
 });
 
 export function InkLayer(props: InkLayerProps) {
-  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null } = props;
+  const { container, revision, tool, colour, weight, opacity, pressure, tilt, nibAngle, fingerDraws, marks, onMarks, highlights, onHighlights, onReplace, onSelection, onSelectionActions, labels, texts = [], onPlaceText, onEditText, onMoveText, onTextMoved, onRemoveTexts, onTextChange, onTextCommit, editingText = null, onUndoTap } = props;
   const [pages, setPages] = React.useState<PageBox[]>([]);
   // Which pointers are pencils on the screen, and which one owns the stroke in
   // progress. Refs, because a stroke start re-renders the layer and the
@@ -408,6 +412,12 @@ export function InkLayer(props: InkLayerProps) {
      *  ones too close together to keep. */
     last: { t: number; u: number; v: number };
   } | null>(null);
+  /** A two-finger tap in progress, and the pair that makes it a double tap.
+   *  Component scope, because a hook cannot live inside the effect below. */
+  const tapRef = React.useRef<{ ids: Set<number>; count: number; at: number; x: number; y: number; valid: boolean; paired: boolean } | null>(null);
+  const doubleTapWindowRef = React.useRef(0);
+  const lastTapAtRef = React.useRef(0);
+  const lastClickAtRef = React.useRef(0);
   const draftRef = React.useRef<InkMark | null>(null);
   const lassoRef = React.useRef<{ page: number; points: number[] } | null>(null);
   /** The wet stroke: the SVG path element per page, the `d` built up as the
@@ -534,7 +544,93 @@ export function InkLayer(props: InkLayerProps) {
     // a pen armed the page keeps its pan and pinch, so a hand can still scroll.
     if (toolHoldsPageGestures(tool, fingerDraws)) style.touchAction = "none";
 
+    /** How long one tap may last, and how far either finger may travel before
+     *  it is a pinch or a scroll instead of a tap. A finger that rests on glass
+     *  for longer than this is not tapping. */
+    const TAP_MS = 320;
+    const TAP_SLOP = 12;
+
+    /** The window between the two taps of a double tap. The platform owns this
+     *  number - it is the OS double-click interval - and the web exposes no way
+     *  to read it. What the web does expose is the browser's own verdict: a
+     *  second click it counted as part of a double click arrives with
+     *  `detail === 2`. So the window is learned from those verdicts, and until
+     *  one has been seen the fallback below is used. It is a fallback, not the
+     *  rule: as soon as the browser decides a double click in front of us, its
+     *  interval replaces it. */
+    const FALLBACK_DOUBLE_TAP_MS = 320;
+
+    const learnDoubleTapWindow = (event: MouseEvent) => {
+      const now = performance.now();
+      if (event.detail === 2 && lastClickAtRef.current) {
+        const interval = now - lastClickAtRef.current;
+        // The browser's own answer, kept inside what a hand can do.
+        if (interval > 80 && interval < 800) doubleTapWindowRef.current = interval;
+      }
+      lastClickAtRef.current = now;
+    };
+
+    /** A two-finger tap in progress. Two fingers, no travel, both lifted inside
+     *  TAP_MS. Anything else - a third finger, a stroke already being drawn,
+     *  either finger moving - clears it, so a pinch and a two-finger scroll
+     *  cannot undo by accident. */
+
+    const tapWindow = () => doubleTapWindowRef.current || FALLBACK_DOUBLE_TAP_MS;
+
+    const noteTapDown = (event: PointerEvent) => {
+      if (event.pointerType !== "touch") return;
+      // A finger landing while a stroke is being drawn is a second finger on
+      // the page, not half a tap: with a finger drawing, the first one already
+      // owns the stroke.
+      if (drawing.current || strokePointerRef.current !== null) {
+        tapRef.current = null;
+        return;
+      }
+      const tap = tapRef.current;
+      if (!tap) {
+        // The first finger of a new tap. If the last one ended inside the
+        // double-tap window, this tap is the second half of a double tap; the
+        // interval is measured from the end of one tap to the start of the
+        // next, which is how a double tap is defined and is kinder than
+        // measuring end to end.
+        const now = performance.now();
+        const paired = lastTapAtRef.current > 0 && now - lastTapAtRef.current <= tapWindow();
+        if (paired) lastTapAtRef.current = 0;
+        tapRef.current = { ids: new Set([event.pointerId]), count: 1, at: event.timeStamp, x: event.clientX, y: event.clientY, valid: true, paired };
+        return;
+      }
+      if (tap.ids.has(event.pointerId)) return;
+      tap.ids.add(event.pointerId);
+      tap.count += 1;
+      if (tap.count > 2) tap.valid = false;
+    };
+
+    const noteTapMove = (event: PointerEvent) => {
+      const tap = tapRef.current;
+      if (!tap || event.pointerType !== "touch") return;
+      if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > TAP_SLOP) tap.valid = false;
+    };
+
+    /** What this lift was: the second half of a two-finger double tap, a single
+     *  two-finger tap that is now waiting for a partner, or nothing. */
+    const noteTapUp = (event: PointerEvent): "undo" | "armed" | "none" => {
+      const tap = tapRef.current;
+      if (!tap || event.pointerType !== "touch" || !tap.ids.has(event.pointerId)) return "none";
+      tap.ids.delete(event.pointerId);
+      if (tap.ids.size > 0) return "none";
+      const held = event.timeStamp - tap.at;
+      const tapped = tap.valid && tap.count === 2 && held <= TAP_MS;
+      const paired = tap.paired;
+      tapRef.current = null;
+      if (!tapped) return "none";
+      // A tap that lands too late is not two single taps: it is one tap that
+      // arms a new window and undoes nothing.
+      lastTapAtRef.current = performance.now();
+      return paired ? "undo" : "armed";
+    };
+
     const down = (event: PointerEvent) => {
+      noteTapDown(event);
       if (event.button !== 0 && event.pointerType === "mouse") return;
       // The pan tool moves the page instead of drawing on it. A finger is the
       // browser's own pan and pinch, so the layer stays out of the way; a
@@ -677,6 +773,7 @@ export function InkLayer(props: InkLayerProps) {
     };
 
     const move = (event: PointerEvent) => {
+      noteTapMove(event);
       const pan = panRef.current;
       if (pan && pan.id === event.pointerId) {
         container.scrollLeft -= event.clientX - pan.x;
@@ -789,6 +886,8 @@ export function InkLayer(props: InkLayerProps) {
     };
 
     const up = (event: PointerEvent) => {
+      if (event.type === "pointercancel") tapRef.current = null;
+      else if (!drawing.current && noteTapUp(event) === "undo") onUndoTap?.();
       if (panRef.current && panRef.current.id === event.pointerId) panRef.current = null;
       if (event.pointerType === "pen") pencilsDown.delete(event.pointerId);
       // Only the pointer that owns the stroke may end it. A finger lifting
@@ -904,18 +1003,20 @@ export function InkLayer(props: InkLayerProps) {
       onMarks([...marks, current]);
     };
 
+    container.addEventListener("click", learnDoubleTapWindow);
     container.addEventListener("pointerdown", down);
     container.addEventListener("pointermove", move);
     container.addEventListener("pointerup", up);
     container.addEventListener("pointercancel", up);
     return () => {
       style.touchAction = previous;
+      container.removeEventListener("click", learnDoubleTapWindow);
       container.removeEventListener("pointerdown", down);
       container.removeEventListener("pointermove", move);
       container.removeEventListener("pointerup", up);
       container.removeEventListener("pointercancel", up);
     };
-  }, [container, active, tool, colour, weight, opacity, nibAngle, fingerDraws, marks, highlights, onMarks, onHighlights, pages, onSelection, eraseAt]);
+  }, [container, active, tool, colour, weight, opacity, nibAngle, fingerDraws, marks, highlights, onMarks, onHighlights, pages, onSelection, eraseAt, onUndoTap]);
 
   // Removing a selection: the Delete key on a keyboard, and the same action
   // handed up so a touch device has a way to do it too.
