@@ -289,10 +289,13 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
     }
     return (
       <div className="osler-page">
-        <div className="osler-page__inner">
+        {/* Q-Bank's spacing: its header container pads 16px at md and its header
+            is the inline row, so the title sits 16px under the app bar. The
+            stacked header here sat 52px under it - same app, two rhythms. */}
+        <div className="osler-page__inner osler-page__inner--bar-tight">
           <PageHeader
-            eyebrow={t("pdfs.eyebrow")}
-            eyebrowIcon={FileText}
+            inline
+            inlineIcon={FileText}
             title={t("pdfs.title")}
             subtitle={t("pdfs.subtitle")}
           />
