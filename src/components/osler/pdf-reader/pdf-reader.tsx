@@ -697,15 +697,24 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
     };
   }, [status, url]);
 
-  // A page rasterised at the display's full 2x is 5.6 megapixels, and pdf.js
-  // keeps about nine of those canvases alive as the document scrolls. Keeping
-  // them all composited measured 55-66ms median per scroll frame on a 40-page
-  // document; hiding the ones more than a viewport away measured 27.5ms, with
-  // nothing blank on screen. Pages that render while the document is moving
-  // also raster at about one device pixel per CSS pixel instead of two, and the
-  // page being read is re-rastered sharp once the scroll settles. Nothing here
-  // touches the ink: the layer draws in page fractions, so a stroke lands in
-  // the same place at either raster scale.
+  // Hiding the canvases that are far away is the whole of our scroll work, and
+  // this is what it buys: a page rasterised at the display's full 2x is a three
+  // to five megapixel surface, pdf.js keeps about nine of them alive as the
+  // document scrolls, and keeping them all composited measured 55-66ms median
+  // per scroll frame on a 40-page document against 27.5ms with the far ones
+  // hidden, and nothing blank on screen.
+  //
+  // Raster scale is not ours to set: pdf.js draws each page at the scale we ask
+  // for, which here is the full 2x, and it does not downshift while the
+  // document is moving. So the tail that survives - the first paint of a newly
+  // entering surface, measured at 141-182ms on a machine with no GPU - is the
+  // sharpness-versus-smoothness trade, and we have not made it. Lowering the
+  // scale while scrolling would remove that tail and soften the page; deferring
+  // the paint instead would risk a blank page. Neither is a change to make
+  // without deciding, in front of a device, that the current trade is wrong.
+  //
+  // Nothing here touches the ink: the layer draws in page fractions, so a
+  // stroke lands in the same place at either raster scale.
   React.useEffect(() => {
     if (status !== "ready") return;
     const el = containerRef.current;
