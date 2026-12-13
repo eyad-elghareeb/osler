@@ -10,6 +10,25 @@ If you just want the short version of "which host should I pick?", read [`hostin
 
 ---
 
+## Before you deploy
+
+Run the pre-deploy check against the build you are about to ship. It reads the
+built artifact, not the source, and it exits non-zero with a list of what is
+wrong rather than a warning you can scroll past:
+
+```bash
+npm run build && npm run check:deploy
+```
+
+It fails when the build carries a config with cloud sign-in and sync off (the
+repo default), when the API URL is empty or not https, when the Turnstile site
+key is missing, or when no built bundle contains pdf.js - the reader cannot
+open a document without it. To pin the URL for a particular deploy:
+
+```bash
+npm run check:deploy -- --expect-api-url https://your-worker.workers.dev
+```
+
 ## Table of Contents
 
 1. [Deployment decision matrix](#1-deployment-decision-matrix)
