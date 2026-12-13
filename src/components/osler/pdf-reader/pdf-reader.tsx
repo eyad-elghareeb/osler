@@ -910,7 +910,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
   // The marks as a text file: the JSON backup brings them back into Osler, this
   // is for reading them anywhere else.
   const exportMarks = React.useCallback(() => {
-    const rows = markRows(source, marksRef.current, highlightsRef.current, notes);
+    const rows = markRows(source, marksRef.current, highlightsRef.current, notes, textsRef.current);
     const text = marksMarkdown(title, rows);
     const blob = new Blob([text], { type: "text/markdown" });
     const url = URL.createObjectURL(blob);
@@ -1125,7 +1125,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
         )}
         {status === "ready" && (
           <MarksPanel
-            rows={markRows(source, inkMarks, highlights, notes)}
+            rows={markRows(source, inkMarks, highlights, notes, texts)}
             ready={marksReady}
             open={marksOpen}
             onToggle={() => setMarksOpen((was) => !was)}
