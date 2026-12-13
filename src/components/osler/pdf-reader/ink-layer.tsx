@@ -685,6 +685,22 @@ export function InkLayer(props: InkLayerProps) {
         pan.y = event.clientY;
         return;
       }
+      // A pen reports faster than the screen paints, so its movement arrives in
+      // bursts: the event we are handed is the last of several, and the ones
+      // before it are only reachable through getCoalescedEvents. Keeping just
+      // the last one throws away the shape of a fast stroke - on WebKit it is
+      // the difference between the curve that was drawn and a straight line
+      // between frames. Each sample goes through the same path as before, in
+      // the order it was produced, so widths and taper are untouched.
+      const coalesced = typeof event.getCoalescedEvents === "function" ? event.getCoalescedEvents() : [];
+      if (coalesced.length > 1) {
+        for (const sample of coalesced) addSample(sample);
+        return;
+      }
+      addSample(event);
+    };
+
+    const addSample = (event: PointerEvent) => {
       const box = drawing.current;
       if (!box) return;
       // A palm sliding across the page while the pencil writes is not the hand
