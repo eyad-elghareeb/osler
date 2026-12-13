@@ -1081,6 +1081,7 @@ export function PdfReader({ url, title, startPage, sourcePath, onFailed, onDrawi
             container={container}
             revision={inkRevision}
             tool={INK_TOOLS.includes(tool) ? (tool as LayerTool) : "none"}
+            onUndoTap={undo}
             colour={activePen.colour}
             weight={activePen.size}
             opacity={activePen.opacity}
