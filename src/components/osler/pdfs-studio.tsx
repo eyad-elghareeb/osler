@@ -289,10 +289,14 @@ export function PdfsStudio({ initialArticle, initialPackUid, initialPage }: Pdfs
     }
     return (
       <div className="osler-page">
-        <div className="osler-page__inner">
+        {/* Q-Bank's spacing: its header container pads 16px at md and its
+            header is the inline row, so the title sits 16px under the app bar.
+            The stacked header here sat 52px under it - the same page, two
+            different rhythms. */}
+        <div className="osler-page__inner osler-page__inner--bar-tight">
           <PageHeader
-            eyebrow={t("pdfs.eyebrow")}
-            eyebrowIcon={FileText}
+            inline
+            inlineIcon={FileText}
             title={t("pdfs.title")}
             subtitle={t("pdfs.subtitle")}
           />
@@ -501,17 +505,20 @@ export function PdfReaderLayer({
   const headerHidden = useHideOnScroll(filePath, { reservePx: 56 });
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      <Motion.header
-        initial={false}
-        animate={{ height: headerHidden ? 0 : "auto", opacity: headerHidden ? 0 : 1 }}
-        transition={MOTION_TRANSITION.collapseBar}
+      {/* Collapsed with a grid row rather than a Motion height tween: animating
+          height between "auto" and 0 needs a measured pixel value, and with
+          "auto" Motion left the bar at its full height while the class said it
+          was hidden - the bar never actually left. A 1fr -> 0fr row animates
+          with no measurement and collapses to exactly nothing. */}
+      <header
         className={cn(
-          "shrink-0 overflow-hidden border-b border-border bg-background [contain:layout_paint] safe-pt",
+          "grid shrink-0 grid-rows-[1fr] transition-[grid-template-rows] duration-200 ease-out border-b border-border bg-background [contain:layout_paint] safe-pt",
           // The hairline goes with the bar: a 1px border left at the top edge
           // over the document reads as a bar that half-hid.
-          headerHidden && "pointer-events-none border-b-0",
+          headerHidden && "pointer-events-none grid-rows-[0fr] border-b-0",
         )}
       >
+        <div className="min-h-0 overflow-hidden">
         {/* One row: where you are, and the two ways to the file itself. The
             folder line and the offline-cache button that used to sit here were
             both repeats of what the shelf already says. */}
@@ -549,7 +556,8 @@ export function PdfReaderLayer({
             </a>
           </div>
         </div>
-      </Motion.header>
+        </div>
+      </header>
       <PdfViewer
         url={url}
         title={title}

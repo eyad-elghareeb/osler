@@ -584,6 +584,14 @@
 .osler-page__inner {
   @apply max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8;
 }
+/* A hub whose header should sit under the app bar at the same 16px Q-Bank's
+ * header container uses (pt-3 md:pt-4), instead of the 32 a page container
+ * gives. Measured at 1024 wide: Q-Bank's title sits 16px under the bar, the
+ * PDFs hub sat 52px under it - 32 of container padding plus a 20px eyebrow
+ * row that Q-Bank's inline header does not have. */
+.osler-page__inner--bar-tight {
+  @apply pt-3 md:pt-4;
+}
 .osler-page__inner--wide {
   @apply max-w-6xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8;
 }
