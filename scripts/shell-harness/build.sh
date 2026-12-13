@@ -45,9 +45,9 @@ mkdir -p .harness/osler-content/pdf/sample .harness/osler-content/pdf/long
 cp .harness/sample.pdf .harness/osler-content/pdf/sample/sample.pdf 2>/dev/null || true
 cp .harness/long.pdf .harness/osler-content/pdf/long/long.pdf 2>/dev/null || true
 cat > .harness/osler-content/pdf/manifest.json <<'JSON'
-{"version":1,"items":[
- {"id":"pdf-harness-sample","title":"Harness sample","fileName":"sample.pdf","path":"sample/sample.pdf","pages":1,"sizeBytes":0,"addedAt":"2026-01-01T00:00:00.000Z"},
- {"id":"pdf-harness-long","title":"Long","fileName":"long.pdf","path":"long/long.pdf","pages":40,"sizeBytes":0,"addedAt":"2026-01-01T00:00:00.000Z"}
+{"type":"pdf","items":[
+ {"uid":"pdf-harness-sample","title":"Harness sample","type":"pdf","path":"sample/","files":["sample.pdf"],"images":[],"items":[],"questionCount":0,"itemCount":1,"packCount":1},
+ {"uid":"pdf-harness-long","title":"Long","type":"pdf","path":"long/","files":["long.pdf"],"images":[],"items":[],"questionCount":0,"itemCount":1,"packCount":1}
 ]}
 JSON
 

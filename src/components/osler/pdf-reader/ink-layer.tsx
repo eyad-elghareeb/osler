@@ -1053,7 +1053,12 @@ export function InkLayer(props: InkLayerProps) {
                         onChange={(e) => onTextChange?.(mark.id, e.target.value)}
                         onBlur={() => onTextCommit?.(mark.id)}
                         aria-label="text"
-                        dir={mark.dir}
+                        // A box on a page that reads right to left stays right
+                        // to left whatever is typed in it. A box on a left-to-
+                        // right page follows what is typed, so an Arabic note
+                        // on an English page reads the way it was written
+                        // instead of being pinned to the left edge.
+                        dir={mark.dir === "rtl" ? "rtl" : "auto"}
                         style={{
                           width: "100%",
                           height: "100%",
@@ -1066,7 +1071,7 @@ export function InkLayer(props: InkLayerProps) {
                           margin: 0,
                           resize: "none",
                           outline: "none",
-                          textAlign: mark.dir === "rtl" ? "right" : "left",
+                          textAlign: mark.dir === "rtl" ? "right" : "start",
                         }}
                       />
                     ) : (
@@ -1116,12 +1121,12 @@ export function InkLayer(props: InkLayerProps) {
                           textDragRef.current = null;
                           if (drag?.moved) onTextMoved?.(drag.id);
                         }}
-                        dir={mark.dir}
+                        dir={mark.dir === "rtl" ? "rtl" : "auto"}
                         style={{
                           whiteSpace: "pre-wrap",
                           font: `${size}px/1.35 ui-sans-serif, system-ui, sans-serif`,
                           color: mark.colour,
-                          textAlign: mark.dir === "rtl" ? "right" : "left",
+                          textAlign: mark.dir === "rtl" ? "right" : "start",
                           // A typed box sits on a page that already has words on
                           // it, so it carries its own plate: without one the text
                           // lands on the printed line and neither can be read.
