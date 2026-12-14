@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GUEST_TOKEN_TTL_MS, mintGuestToken, verifyGuestToken } from "../guest-credential";
+import { GUEST_TOKEN_TTL_MS, MEDIA_TOKEN_TTL_MS, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken } from "../guest-credential";
 
 const env = { JWT_SECRET: "test-secret-for-guest-credentials" };
 
@@ -45,5 +45,41 @@ describe("guest credentials", () => {
   it("refuses to mint or verify without a secret", async () => {
     expect(await mintGuestToken({})).toBeNull();
     expect(await verifyGuestToken({}, "whatever.token")).toBeNull();
+  });
+});
+
+describe("media tokens", () => {
+  it("mints a short-lived token that verifies", async () => {
+    const minted = await mintMediaToken(env);
+    expect(minted).not.toBeNull();
+    expect(minted!.expiresAt - Date.now()).toBeLessThanOrEqual(MEDIA_TOKEN_TTL_MS);
+    expect(minted!.expiresAt - Date.now()).toBeGreaterThan(MEDIA_TOKEN_TTL_MS - 5_000);
+    expect(await verifyMediaToken(env, minted!.token)).not.toBeNull();
+  });
+
+  it("keeps a guest's contributor id when one is passed in", async () => {
+    const minted = await mintMediaToken(env, MEDIA_TOKEN_TTL_MS, "device-stable-id");
+    expect((await verifyMediaToken(env, minted!.token))?.aid).toBe("device-stable-id");
+  });
+
+  it("cannot be swapped with a guest credential in either direction", async () => {
+    // The two kinds are signed under different derived keys and carry different
+    // typ values, so a URL token can never be replayed as the week-long
+    // credential, nor the credential presented where a media token is expected.
+    const guest = await mintGuestToken(env);
+    const media = await mintMediaToken(env);
+    expect(await verifyMediaToken(env, guest!.token)).toBeNull();
+    expect(await verifyGuestToken(env, media!.token)).toBeNull();
+  });
+
+  it("rejects an expired media token and takes no renewal grace", async () => {
+    const minted = await mintMediaToken(env, -60_000, "expired-media");
+    expect(await verifyMediaToken(env, minted!.token)).toBeNull();
+    expect(await verifyMediaToken({}, minted!.token)).toBeNull();
+  });
+
+  it("rejects a token signed under a different secret", async () => {
+    const minted = await mintMediaToken(env);
+    expect(await verifyMediaToken({ JWT_SECRET: "a-different-secret" }, minted!.token)).toBeNull();
   });
 });

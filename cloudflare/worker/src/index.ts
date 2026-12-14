@@ -103,7 +103,7 @@ import {
 import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./telemetry-ae";
 import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
-import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mintGuestToken, verifyGuestToken, type GuestIdentity } from "./guest-credential";
+import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { refreshWorkerPlan, invalidateWorkerPlan, isPaidPlan } from "./worker-plan";
 import {
   aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
@@ -2817,6 +2817,10 @@ function isAdminOrContent(session: SessionRow | null): boolean { return ADMIN_RO
 async function contentAccessGranted(request: Request, env: Env, ctx: ExecutionContext | undefined, url: URL): Promise<boolean> {
   // Guest first: one HMAC, no D1 read — the path every guest client takes.
   if (await verifyGuestToken(env, guestTokenFromRequest(request, url))) return true;
+  // Then the short media token (`?m=`), which is what a URL carries now: media
+  // elements cannot set a header, and a token that lands in logs and Referer
+  // headers is worth 15 minutes, not a week. Same gate, cheaper credential.
+  if (await verifyMediaToken(env, mediaTokenFromRequest(url))) return true;
   // Signed-in students (and any fetch that carries the session instead of a
   // guest credential) keep working from the bearer.
   try {
@@ -10736,6 +10740,23 @@ export default {
         if (!await verifyTurnstile(body.turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
         const minted = await mintGuestToken(env);
         return json({ ok: true, ...(minted ? { token: minted.token, expiresAt: minted.expiresAt } : {}) }, 200, origin, log);
+      }
+
+      // ── Media token (pre-auth) ──
+      // POST /v1/media/token — the credential that rides in a content URL.
+      // Minted from a valid session or a valid guest credential, signed rather
+      // than stored (no D1 row), valid 15 minutes. The client mints one per
+      // open tab roughly every 12 minutes, so this must stay one HMAC.
+      if (request.method === "POST" && url.pathname === "/v1/media/token") {
+        if (!rateLimit(ip, "media:token")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        const mediaGuest = await verifyGuestToken(env, guestTokenFromRequest(request, url));
+        const mediaSession = mediaGuest ? null : await requireUser(request, env, ctx).catch(() => null);
+        if (!mediaGuest && !mediaSession) return json({ error: "Authentication required" }, 401, origin, log);
+        // A guest keeps its contributor id, the same rule the renewal follows,
+        // so stats dedup and presence still see one guest per device.
+        const mintedMedia = await mintMediaToken(env, undefined, mediaGuest?.aid);
+        if (!mintedMedia) return json({ error: "Worker is not configured" }, 503, origin, log);
+        return json({ ok: true, token: mintedMedia.token, expiresAt: mintedMedia.expiresAt }, 200, origin, log);
       }
 
       // ── Guest presence (pre-auth) ──

@@ -30,6 +30,12 @@ export const RATE_LIMIT_MAX = {
   // to stop a mint loop, not to ration normal use; Turnstile (when enabled)
   // remains the real gate.
   "guest:token": 120,
+  // Short media tokens (POST /v1/media/token). One mint per open tab every ~12
+  // minutes, so normal use is tiny; the ceiling exists to stop a mint loop. It
+  // is deliberately roomier than `guest:token` because a lecture hall behind
+  // one NAT refreshes every open tab at roughly the same time, and a mint
+  // writes no row and costs one HMAC.
+  "media:token": 600,
   // Per-IP ceiling across every bucket. This is a CRIME backstop, not a
   // capacity control: it exists so one client cannot fan out across all
   // buckets at once and bypass each individual limit. Sized for the shared-NAT

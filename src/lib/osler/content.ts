@@ -38,7 +38,8 @@ import {
   packBasePath as resolvePackBasePath,
   cacheBust,
 } from "./content-url";
-import { ensureGuestCredential, withGuestCredential, contentRequestHeaders } from "./guest-credential";
+import { ensureGuestCredential, contentRequestHeaders } from "./guest-credential";
+import { ensureMediaToken, withMediaToken } from "./media-token";
 
 export { fetchWithLocalFallback as fetchWithLocalFallback };
 
@@ -101,19 +102,23 @@ async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): 
   // connection surfaces as a catchable error instead of an eternal hang —
   // the hub error state ("couldn't load, retry") then has a chance to fire.
   try {
-    // The guest credential normally rides in the URL (?g=), which keeps these
-    // requests simple and preflight-free. contentRequestHeaders() is empty in
-    // that case, and carries the session bearer only when the device holds no
-    // credential at all — the case where a signed-in student would otherwise
-    // be locked out of every pack by a failed mint.
-    let response = await fetchWithStallBound(primaryUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders());
-    // A 401 means the guest credential is missing or expired (content is for
-    // students only). Mint one and retry the same URL once with the fresh
-    // credential — a cold boot races the mint.
+    // Mint the short URL token first, so the request carries a 15-minute
+    // credential instead of the week-long one the URL was built with. In-memory
+    // after the first call; one POST per 12 minutes per tab otherwise. If it
+    // fails, withMediaToken falls back to the guest credential in the URL.
+    await ensureMediaToken();
+    // contentRequestHeaders() is empty whenever the URL already carries a
+    // credential, so these requests stay simple and preflight-free; it carries
+    // the session bearer only when the device holds no credential at all.
+    let response = await fetchWithStallBound(withMediaToken(primaryUrl), CONTENT_FETCH_STALL_MS, contentRequestHeaders());
+    // A 401 means the credential in the URL is missing or expired (content is
+    // for students only). Two can be stale: the week-long guest credential and
+    // the short media token that replaced it in URLs. Mint both, then retry the
+    // same URL once.
     if (response.status === 401) {
-      const token = await ensureGuestCredential(true);
-      if (token) response = await fetchWithStallBound(withGuestCredential(primaryUrl), CONTENT_FETCH_STALL_MS, contentRequestHeaders());
-      else response = await fetchWithStallBound(primaryUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders());
+      await ensureGuestCredential(true);
+      await ensureMediaToken(true);
+      response = await fetchWithStallBound(withMediaToken(primaryUrl), CONTENT_FETCH_STALL_MS, contentRequestHeaders());
     }
     if (response.ok) return response;
     // If primary returned a non-ok status (e.g. 404) and fallback is distinct, try fallback
@@ -184,11 +189,11 @@ export function nodeUrls(node: ContentTreeNode): string[] {
     if (!v || url.includes("v=")) return url;
     return `${url}${url.includes("?") ? "&" : "?"}v=${encodeURIComponent(v)}`;
   }
-  const urls = (node.files ?? []).map((f) => withGuestCredential(bust(`${base}${f}`)));
+  const urls = (node.files ?? []).map((f) => withMediaToken(bust(`${base}${f}`)));
   // Entries from a pack's `media/` subfolder (uploaded videos) keep their
   // `media/` prefix in the manifest; everything else lives under `images/`.
   for (const img of node.images ?? []) {
-    urls.push(withGuestCredential(bust(img.includes("/") ? `${base}${img}` : `${base}images/${img}`)));
+    urls.push(withMediaToken(bust(img.includes("/") ? `${base}${img}` : `${base}images/${img}`)));
   }
   return urls;
 }

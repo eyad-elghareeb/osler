@@ -8,7 +8,8 @@
 
 import { getConfig } from "./config";
 import { currentContentVersion } from "./content-version";
-import { resolveContentApiUrl, withGuestCredential } from "./guest-credential";
+import { resolveContentApiUrl } from "./guest-credential";
+import { withMediaToken } from "./media-token";
 
 /** Collapse runs of `/` in a URL path (except after `://`) to prevent double-slash R2 key mismatches. */
 function normalizeUrl(url: string): string {
@@ -67,7 +68,7 @@ function remotePackBasePath(apiUrl: string, category: string, nodePath: string):
  */
 export function manifestUrl(folder: string): string {
   const apiUrl = resolvedApiUrl();
-  if (apiUrl) return withGuestCredential(cacheBust(normalizeUrl(remoteManifestUrl(apiUrl, folder))));
+  if (apiUrl) return withMediaToken(cacheBust(normalizeUrl(remoteManifestUrl(apiUrl, folder))));
   return cacheBust(localManifestUrl(folder));
 }
 
@@ -94,7 +95,7 @@ export function contentFileUrl(category: string, relativePath: string): string {
   // (and a credential there would land in the middle of the path the caller
   // appends to). The credential is added by whoever builds the final URL.
   if (relativePath === "" || relativePath.endsWith("/")) return url;
-  return withGuestCredential(cacheBust(url));
+  return withMediaToken(cacheBust(url));
 }
 
 /**
@@ -117,7 +118,7 @@ export function contentFileUrl(category: string, relativePath: string): string {
 export function mediaFileUrl(category: string, relativePath: string): string {
   const apiUrl = resolvedApiUrl();
   return apiUrl
-    ? withGuestCredential(normalizeUrl(remoteContentUrl(apiUrl, category, relativePath)))
+    ? withMediaToken(normalizeUrl(remoteContentUrl(apiUrl, category, relativePath)))
     : localContentUrl(category, relativePath);
 }
 
@@ -135,5 +136,5 @@ export function packBasePath(category: string, nodePath: string): string {
  *  `?v=` the SW CacheFirst handler treats the URL as immutable, so repeat
  *  visits hit local cache only (zero Worker/R2 cost) until a publish bumps v. */
 export function packFileUrl(category: string, nodePath: string, file: string): string {
-  return withGuestCredential(cacheBust(`${packBasePath(category, nodePath)}${file}`));
+  return withMediaToken(cacheBust(`${packBasePath(category, nodePath)}${file}`));
 }

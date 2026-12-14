@@ -1,0 +1,176 @@
+/**
+ * Short-lived media token (client side).
+ *
+ * Media elements cannot set a header, so the credential that authorizes an
+ * `<img>`, `<video>` or pdf.js fetch has to travel in the URL. A URL is the
+ * leakiest carrier a bearer can have — Workers Logs records the request line,
+ * `Referer` hands it to any outbound link, it lands in browser history and in
+ * whatever anyone shares — so what travels there is now this: a 15-minute token
+ * minted from the device's session or its week-long guest credential (see
+ * cloudflare/worker/src/guest-credential.ts), not the credential itself.
+ *
+ * The token is minted from the credential the device already holds, so it
+ * grants nothing the credential did not. It lives in memory only: a reload
+ * costs one POST, and a token worth minutes is not worth persisting.
+ *
+ * Refresh is silent and tied to the tab being visible: a timer re-mints at 12
+ * of the 15 minutes, a hidden tab stops the timer entirely (a background tab
+ * must not spend a request every 12 minutes), and coming back to the tab
+ * refreshes on the spot. A 401 anywhere — a fetch, or an `<img>` that fires an
+ * error event — mints once and retries that request once, then gives up
+ * quietly.
+ */
+
+import {
+  contentRequestHeaders,
+  ensureGuestCredential,
+  resolveContentApiUrl,
+  withGuestCredential,
+} from "./guest-credential";
+
+/** Re-mint this far into the token's life. The worker's TTL is 15 minutes; 12
+ *  leaves three minutes of slack for a slow mint and a tab that was throttled. */
+const REFRESH_AFTER_MS = 12 * 60 * 1000;
+/** A token this close to expiry is treated as gone when a URL is built. */
+const USABLE_MARGIN_MS = 30 * 1000;
+
+let cached: { token: string; expiresAt: number } | null = null;
+let inFlight: Promise<string | null> | null = null;
+let timer: ReturnType<typeof setTimeout> | null = null;
+let listening = false;
+let errorRetryInstalled = false;
+
+/** The token to put in a URL right now, or null when there is none worth
+ *  sending. Synchronous on purpose: URL builders run during render. */
+export function mediaTokenValue(): string | null {
+  if (!cached || cached.expiresAt - USABLE_MARGIN_MS <= Date.now()) return null;
+  return cached.token;
+}
+
+/** Ensure this tab holds a usable media token. Concurrent callers share one
+ *  request. `force` mints even when the current token still has time left. */
+export async function ensureMediaToken(force = false): Promise<string | null> {
+  const apiUrl = resolveContentApiUrl();
+  if (!apiUrl) return null;
+  if (!force) {
+    const live = mediaTokenValue();
+    if (live) {
+      scheduleRefresh();
+      return live;
+    }
+  }
+  if (inFlight) return inFlight;
+  inFlight = (async () => {
+    try {
+      let headers = contentRequestHeaders();
+      let res = await fetch(`${apiUrl}/v1/media/token`, { method: "POST", headers, credentials: "omit" });
+      if (res.status === 401 && !headers.authorization) {
+        // No session and no usable credential: the media token is minted FROM
+        // one, so get the week-long guest credential first and ask again.
+        await ensureGuestCredential(true);
+        headers = contentRequestHeaders();
+        res = await fetch(`${apiUrl}/v1/media/token`, { method: "POST", headers, credentials: "omit" });
+      }
+      if (!res.ok) return null;
+      const body = (await res.json()) as { token?: unknown; expiresAt?: unknown };
+      if (typeof body?.token !== "string" || !body.token || typeof body.expiresAt !== "number") return null;
+      cached = { token: body.token, expiresAt: body.expiresAt };
+      installMediaErrorRetry();
+      scheduleRefresh();
+      return cached.token;
+    } catch {
+      return null;
+    } finally {
+      inFlight = null;
+    }
+  })();
+  return inFlight;
+}
+
+/** Put the media token on a Worker content URL, replacing any guest credential
+ *  already there. Falls back to the guest credential when no media token has
+ *  been minted yet, so a first render still loads. */
+export function withMediaToken(url: string): string {
+  const apiUrl = resolveContentApiUrl();
+  if (!apiUrl || !url.startsWith(apiUrl)) return url;
+  const token = mediaTokenValue();
+  if (!token) return withGuestCredential(url);
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.delete("g");
+    parsed.searchParams.set("m", token);
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
+function scheduleRefresh(): void {
+  if (typeof window === "undefined") return;
+  listenForVisibility();
+  if (timer !== null) clearTimeout(timer);
+  timer = null;
+  // A hidden tab does not run timers reliably anyway, and must not wake up to
+  // spend a request: the visibility listener refreshes on the way back.
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+  timer = setTimeout(() => {
+    timer = null;
+    void ensureMediaToken(true);
+  }, REFRESH_AFTER_MS);
+}
+
+function listenForVisibility(): void {
+  if (listening || typeof document === "undefined") return;
+  listening = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      return;
+    }
+    // Back in front of the student. ensureMediaToken() mints only when the
+    // token is gone, which after a long hide it is.
+    void ensureMediaToken();
+  });
+}
+
+/** One listener for every media element on the page: a 401 on an `<img>` or a
+ *  `<video>` arrives as an `error` event on the element (it does not bubble,
+ *  hence capture), and there is no fetch to retry. Mint once, rebuild the src,
+ *  retry once, and stop. */
+function installMediaErrorRetry(): void {
+  if (errorRetryInstalled || typeof window === "undefined") return;
+  errorRetryInstalled = true;
+  window.addEventListener(
+    "error",
+    (event) => {
+      const el = event.target;
+      if (!(el instanceof HTMLImageElement || el instanceof HTMLVideoElement || el instanceof HTMLAudioElement)) return;
+      const src = el.src || el.currentSrc || "";
+      const apiUrl = resolveContentApiUrl();
+      if (!apiUrl || !src.startsWith(apiUrl)) return;
+      if (el.dataset.mediaTokenRetried === "1") return;
+      el.dataset.mediaTokenRetried = "1";
+      void retryMediaElement(el);
+    },
+    true,
+  );
+}
+
+async function retryMediaElement(el: HTMLImageElement | HTMLVideoElement | HTMLAudioElement): Promise<void> {
+  const token = await ensureMediaToken(true);
+  if (!token) return;
+  const next = withMediaToken(el.src);
+  if (!next || next === el.src) return;
+  el.src = next;
+  // Only restart a stream that never started. A video that was already playing
+  // when its token ran out keeps playing: the bytes are in flight, and forcing
+  // a reload would throw the student back to the start of the lecture.
+  if ((el instanceof HTMLVideoElement || el instanceof HTMLAudioElement) && el.readyState === 0) {
+    try {
+      el.load();
+    } catch {
+      /* nothing to recover */
+    }
+  }
+}

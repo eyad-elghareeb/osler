@@ -163,17 +163,21 @@ function withWireSanitizer<T extends object>(plugin: T): T & {
   };
 }
 
-/** Content cache key: the URL without the guest credential (`g=`).
+/** Content cache key: the URL without the credentials that ride in it (`g=`, the
+ *  week-long guest credential, and `m=`, the short media token).
  *
- *  The credential is a bearer capability for reading course content, not part
- *  of a resource's identity: it rotates every week, and keying the cache on it
- *  would re-download every downloaded pack (and lose the offline copy) each
- *  time. Stripping it keeps one entry per resource, exactly as before. */
+ *  A credential is a bearer capability for reading course content, not part of
+ *  a resource's identity: the guest credential rotates every week and the media
+ *  token every fifteen minutes, so keying the cache on either would re-download
+ *  every downloaded pack (and lose the offline copy) several times an hour.
+ *  Stripping both keeps one entry per resource, exactly as before, and a cached
+ *  copy still plays with no token at all. */
 function contentCacheKey(request: Request): Request {
   try {
     const u = new URL(request.url);
-    if (!u.searchParams.has("g")) return request;
+    if (!u.searchParams.has("g") && !u.searchParams.has("m")) return request;
     u.searchParams.delete("g");
+    u.searchParams.delete("m");
     return new Request(u.toString(), { method: request.method });
   } catch {
     return request;
@@ -181,9 +185,10 @@ function contentCacheKey(request: Request): Request {
 }
 
 function contentKeyUrl(u: URL): string {
-  if (!u.searchParams.has("g")) return u.href;
+  if (!u.searchParams.has("g") && !u.searchParams.has("m")) return u.href;
   const copy = new URL(u.href);
   copy.searchParams.delete("g");
+  copy.searchParams.delete("m");
   return copy.toString();
 }
 
