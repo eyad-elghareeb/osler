@@ -8,7 +8,7 @@
   "use strict";
 
   const { invoke, toast, helpers } = window.OslerAdmin;
-  const { el, svgIcon, t, formatWhen } = helpers;
+  const { el, svgIcon, t, formatWhen, escapeHtml } = helpers;
   // A kept path and why. The backend sends a reason code, never a sentence, so
   // the Arabic window stays Arabic; a code this window has no word for still
   // shows its path rather than nothing.
@@ -232,9 +232,9 @@
       }
       checkBtn.disabled = true;
       checkBtn.textContent = t("common.loading");
-      resultHost.innerHTML = `<div style="display:flex;align-items:center;gap:0.75rem;padding:2rem;color:var(--text-muted);"><div class="spinner"></div><span>${t(
+      resultHost.innerHTML = `<div style="display:flex;align-items:center;gap:0.75rem;padding:2rem;color:var(--text-muted);"><div class="spinner"></div><span>${escapeHtml(t(
         "updater.checking"
-      )}</span></div>`;
+      ))}</span></div>`;
 
       try {
         const rep = await invoke("check_instance_update", { targetPath: state.targetDir });
@@ -376,20 +376,20 @@
 
     async function loadBackups() {
       if (!state.targetDir) return;
-      backupsList.innerHTML = `<div style="color:var(--text-muted);font-size:0.8125rem;">${t("common.loading")}</div>`;
+      backupsList.innerHTML = `<div style="color:var(--text-muted);font-size:0.8125rem;">${escapeHtml(t("common.loading"))}</div>`;
       try {
         const list = await invoke("list_instance_backups", { targetPath: state.targetDir });
         state.backups = list;
         renderBackups(list);
       } catch (e) {
-        backupsList.innerHTML = `<div style="color:var(--text-muted);font-size:0.8125rem;">${t("updater.noBackups")}</div>`;
+        backupsList.innerHTML = `<div style="color:var(--text-muted);font-size:0.8125rem;">${escapeHtml(t("updater.noBackups"))}</div>`;
       }
     }
 
     function renderBackups(list) {
       backupsList.innerHTML = "";
       if (!list || list.length === 0) {
-        backupsList.innerHTML = `<div style="color:var(--text-muted);font-size:0.8125rem;">${t("updater.noBackups")}</div>`;
+        backupsList.innerHTML = `<div style="color:var(--text-muted);font-size:0.8125rem;">${escapeHtml(t("updater.noBackups"))}</div>`;
         return;
       }
 

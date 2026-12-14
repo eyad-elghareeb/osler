@@ -245,7 +245,7 @@
       card.appendChild(warnBanner);
 
       const listContainer = el("div", { style: { display: "flex", flexDirection: "column", gap: "0.75rem", marginBottom: "1.5rem" } });
-      listContainer.innerHTML = `<div style="display:flex;align-items:center;gap:0.75rem;padding:1rem;color:var(--text-muted);"><div class="spinner"></div><span>${t("common.loading")}</span></div>`;
+      listContainer.innerHTML = `<div style="display:flex;align-items:center;gap:0.75rem;padding:1rem;color:var(--text-muted);"><div class="spinner"></div><span>${escapeHtml(t("common.loading"))}</span></div>`;
       card.appendChild(listContainer);
 
       const navRow = el("div", { style: { display: "flex", justifyContent: "space-between", gap: "0.5rem" } });

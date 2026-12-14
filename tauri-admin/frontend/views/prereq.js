@@ -7,7 +7,7 @@
   "use strict";
 
   const { invoke, toast, helpers } = window.OslerAdmin;
-  const { el, svgIcon, t } = helpers;
+  const { el, svgIcon, t, escapeHtml } = helpers;
 
   // Tools the app can put on the machine on its own. The Cloudflare login is
   // deliberately not in here: it needs him to approve in a browser, so it stays
@@ -53,9 +53,9 @@
     await loadReport();
 
     async function loadReport() {
-      reportCard.innerHTML = `<div style="display:flex;align-items:center;gap:0.75rem;color:var(--text-muted);"><div class="spinner"></div><span>${t(
+      reportCard.innerHTML = `<div style="display:flex;align-items:center;gap:0.75rem;color:var(--text-muted);"><div class="spinner"></div><span>${escapeHtml(t(
         "common.loading"
-      )}</span></div>`;
+      ))}</span></div>`;
 
       try {
         const rep = await invoke("check_prerequisites");
