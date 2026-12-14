@@ -283,22 +283,22 @@ describe("option order (shuffled answer choices)", () => {
 });
 
 describe("exam asset tickets", () => {
-  it("mints and verifies back to the same exam + user", async () => {
-    const ticket = await mintExamAssetTicket(SECRETS, "exam-1", "user-1", Date.now() + 60_000);
-    expect(await verifyExamAssetTicket(SECRETS, ticket, "exam-1")).toEqual({ userId: "user-1" });
+  it("mints and verifies back to the same exam, user and attempt", async () => {
+    const ticket = await mintExamAssetTicket(SECRETS, "exam-1", "user-1", Date.now() + 60_000, "attempt-1");
+    expect(await verifyExamAssetTicket(SECRETS, ticket, "exam-1")).toEqual({ userId: "user-1", attemptId: "attempt-1" });
   });
 
   it("is bound to its exam and rejects other exams", async () => {
-    const ticket = await mintExamAssetTicket(SECRETS, "exam-1", "user-1", Date.now() + 60_000);
+    const ticket = await mintExamAssetTicket(SECRETS, "exam-1", "user-1", Date.now() + 60_000, "attempt-1");
     expect(await verifyExamAssetTicket(SECRETS, ticket, "exam-2")).toBeNull();
   });
 
   it("rejects expiry, tampering, and junk shapes", async () => {
     expect(await verifyExamAssetTicket(SECRETS, "junk", "exam-1")).toBeNull();
     expect(await verifyExamAssetTicket(SECRETS, "a.b.c", "exam-1")).toBeNull();
-    const expired = await mintExamAssetTicket(SECRETS, "exam-1", "user-1", Date.now() - 1_000);
+    const expired = await mintExamAssetTicket(SECRETS, "exam-1", "user-1", Date.now() - 1_000, "attempt-1");
     expect(await verifyExamAssetTicket(SECRETS, expired, "exam-1")).toBeNull();
-    const signedElsewhere = await mintExamAssetTicket({ JWT_SECRET: "other" } as unknown as Parameters<typeof mintExamAssetTicket>[0], "exam-1", "user-1", Date.now() + 60_000);
+    const signedElsewhere = await mintExamAssetTicket({ JWT_SECRET: "other" } as unknown as Parameters<typeof mintExamAssetTicket>[0], "exam-1", "user-1", Date.now() + 60_000, "attempt-1");
     expect(await verifyExamAssetTicket(SECRETS, signedElsewhere, "exam-1")).toBeNull();
   });
 });

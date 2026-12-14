@@ -187,28 +187,37 @@ function b64urlDecode(text: string): string {
 
 /* ── Asset tickets (img tags cannot send Authorization headers) ────────── */
 
-export async function mintExamAssetTicket(env: ExamEnv, examId: string, userId: string, expiresAt: number): Promise<string> {
-  const payload = b64urlEncode(JSON.stringify({ sub: userId, exam: examId, exp: expiresAt }));
+export async function mintExamAssetTicket(env: ExamEnv, examId: string, userId: string, expiresAt: number, attemptId: string): Promise<string> {
+  const payload = b64urlEncode(JSON.stringify({ sub: userId, exam: examId, att: attemptId, exp: expiresAt }));
   return `${payload}.${await hmacHex(payload, env.JWT_SECRET)}`;
 }
 
-export function verifyExamAssetTicket(env: ExamEnv, ticket: string, examId: string): Promise<{ userId: string } | null> {
+/** Verify a ticket: signature, exam, shape and expiry. The caller must still
+ *  check that the attempt it names exists — see handleExamAssetRequest. */
+export function verifyExamAssetTicket(env: ExamEnv, ticket: string, examId: string): Promise<{ userId: string; attemptId: string } | null> {
   return (async () => {
     const dot = ticket.lastIndexOf(".");
     if (dot <= 0) return null;
     const payload = ticket.slice(0, dot);
     const sig = ticket.slice(dot + 1);
     if (!safeEqual(sig, await hmacHex(payload, env.JWT_SECRET))) return null;
-    let claims: { sub?: unknown; exam?: unknown; exp?: unknown };
+    let claims: { sub?: unknown; exam?: unknown; att?: unknown; exp?: unknown };
     try {
       claims = JSON.parse(b64urlDecode(payload));
     } catch {
       return null;
     }
-    if (typeof claims.sub !== "string" || claims.exam !== examId || typeof claims.exp !== "number") return null;
+    if (typeof claims.sub !== "string" || claims.exam !== examId || typeof claims.att !== "string" || !claims.att || typeof claims.exp !== "number") return null;
     if (claims.exp < Date.now()) return null;
-    return { userId: claims.sub };
+    return { userId: claims.sub, attemptId: claims.att };
   })();
+}
+
+/** Drop the per-isolate "this holder may read this exam's assets" memo. Called
+ *  wherever attempts go away, so a deleted attempt loses access immediately
+ *  instead of when its memo entry happens to expire. */
+export function clearExamAssetAccessCache(): void {
+  examAssetAccessCache.clear();
 }
 
 /* ── Pack model: flatten every item kind into one exam pool ─────────────── */
@@ -1297,7 +1306,7 @@ async function attemptStartPayload(ctx: ExamRouteCtx, exam: any, obj: any, pack:
     assetBase: `/v1/exams/${exam.id}/assets/`,
     // Ticket outlives the exam deadline + submit grace by an hour, so a
     // resume payload minted seconds before the bell still renders its images.
-    assetTicket: await mintExamAssetTicket(ctx.env, exam.id, ctx.session.user.id, Number(attempt.deadline_at) + SUBMIT_GRACE_MS + 3_600_000),
+    assetTicket: await mintExamAssetTicket(ctx.env, exam.id, ctx.session.user.id, Number(attempt.deadline_at) + SUBMIT_GRACE_MS + 3_600_000, attempt.id),
     serverTime: ctx.now(),
   };
 }
@@ -1707,7 +1716,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
         });
       }
       out.assetBase = `/v1/exams/${exam.id}/assets/`;
-      out.assetTicket = await mintExamAssetTicket(ctx.env, exam.id, session.user.id, ctx.now() + EXAM_ASSET_TICKET_MS);
+      out.assetTicket = await mintExamAssetTicket(ctx.env, exam.id, session.user.id, ctx.now() + EXAM_ASSET_TICKET_MS, attempt.id);
     }
     return json(out, 200, origin, log);
   }
@@ -3070,6 +3079,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
   if (request.method === "DELETE" && !action) {
     const db = examDb(env);
     await db.prepare("DELETE FROM exam_attempts WHERE exam_id = ?").bind(examId).run();
+    clearExamAssetAccessCache();
     await db.prepare("DELETE FROM exam_question_stats WHERE exam_id = ?").bind(examId).run();
     await db.prepare("DELETE FROM exams WHERE id = ?").bind(examId).run();
     await ctx.auditLog(env, session.user.id, "exam_delete", examId, { title: exam.title }, log);
@@ -3145,15 +3155,20 @@ export async function handleExamAssetRequest(
   const ticket = url.searchParams.get("t") ?? "";
   const verified = await verifyExamAssetTicket(env, ticket, match[1]);
   if (!verified) return badRequest("Invalid or expired asset ticket", 401);
-  // The ticket proves WHO and WHICH EXAM, but not that the holder still belongs
-  // to that exam: a ticket minted for one exam would otherwise read the assets
-  // of any exam id its holder could name. Require a live attempt. Per-isolate
-  // 60s cache, because one exam page is a burst of image requests and this is
-  // one indexed read each time it misses.
-  const accessKey = `${match[1]}:${verified.userId}`;
+  // The ticket proves WHO, WHICH EXAM and WHICH ATTEMPT. The attempt is what
+  // keeps it honest: a ticket names one attempt, so a deleted attempt (an admin
+  // wiping a cohort, an account deletion) loses asset access at once instead of
+  // whenever the ticket happens to expire. An attempt that exists but is
+  // finished still reads its assets, because the result page shows the same
+  // images in review.
+  //
+  // Per-isolate 60s memo, because one exam page is a burst of image requests and
+  // this is one indexed read each time it misses. Keyed by attempt id, and
+  // cleared wherever attempts go away (clearExamAssetAccessCache).
+  const accessKey = verified.attemptId;
   const accessAt = examAssetAccessCache.get(accessKey);
   if (!accessAt || Date.now() - accessAt > EXAM_ASSET_ACCESS_TTL_MS) {
-    const attempt = await examDb(env).prepare("SELECT 1 AS ok FROM exam_attempts WHERE exam_id = ? AND user_id = ? LIMIT 1").bind(match[1], verified.userId).first<any>();
+    const attempt = await examDb(env).prepare("SELECT 1 AS ok FROM exam_attempts WHERE id = ? AND exam_id = ? AND user_id = ?").bind(verified.attemptId, match[1], verified.userId).first<any>();
     if (!attempt) return badRequest("Not found", 404);
     if (examAssetAccessCache.size > 500) examAssetAccessCache.clear();
     examAssetAccessCache.set(accessKey, Date.now());

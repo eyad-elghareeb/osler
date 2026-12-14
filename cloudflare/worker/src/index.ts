@@ -58,7 +58,7 @@ import {
 import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
-import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, type ExamRouteCtx } from "./exams";
+import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, clearExamAssetAccessCache, type ExamRouteCtx } from "./exams";
 import { ensureExamSchema, examDb } from "./exams";
 import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionIntentAuditDetail, completeAccountDeletion, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
@@ -2370,6 +2370,9 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
       // overwrite a recorded number with 0.
       const count = await examDb(env).prepare("SELECT COUNT(*) AS count FROM exam_attempts WHERE user_id = ?").bind(user_id).first<{ count: number }>();
       await examDb(env).prepare("DELETE FROM exam_attempts WHERE user_id = ?").bind(user_id).run();
+      // A deleted attempt must lose asset access now, not when its per-isolate
+      // memo entry expires.
+      clearExamAssetAccessCache();
       return Number(count?.count ?? 0);
     } } : {}),
     markAttemptsDeleted: async ({ id }, checkpoint) => {
