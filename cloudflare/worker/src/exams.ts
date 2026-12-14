@@ -3104,6 +3104,12 @@ const MIME_BY_EXT: Record<string, string> = {
   gif: "image/gif", webp: "image/webp", avif: "image/avif", mp3: "audio/mpeg", mp4: "video/mp4",
 };
 
+/** Per-isolate memo for "this user has an attempt on this exam" — one exam
+ *  page is a burst of asset requests, and the check is otherwise a D1 read per
+ *  image. Keyed exam:user, bounded, 60s. */
+const examAssetAccessCache = new Map<string, number>();
+const EXAM_ASSET_ACCESS_TTL_MS = 60_000;
+
 /** GET /v1/exams/:examId/assets/<name>?t=<ticket> — serves a pack image (or
  *  media file) from the DRAFT key space. Tickets are minted per student per
  *  exam at start/resume/result time, so only attempt-holders can read the
@@ -3139,6 +3145,19 @@ export async function handleExamAssetRequest(
   const ticket = url.searchParams.get("t") ?? "";
   const verified = await verifyExamAssetTicket(env, ticket, match[1]);
   if (!verified) return badRequest("Invalid or expired asset ticket", 401);
+  // The ticket proves WHO and WHICH EXAM, but not that the holder still belongs
+  // to that exam: a ticket minted for one exam would otherwise read the assets
+  // of any exam id its holder could name. Require a live attempt. Per-isolate
+  // 60s cache, because one exam page is a burst of image requests and this is
+  // one indexed read each time it misses.
+  const accessKey = `${match[1]}:${verified.userId}`;
+  const accessAt = examAssetAccessCache.get(accessKey);
+  if (!accessAt || Date.now() - accessAt > EXAM_ASSET_ACCESS_TTL_MS) {
+    const attempt = await examDb(env).prepare("SELECT 1 AS ok FROM exam_attempts WHERE exam_id = ? AND user_id = ? LIMIT 1").bind(match[1], verified.userId).first<any>();
+    if (!attempt) return badRequest("Not found", 404);
+    if (examAssetAccessCache.size > 500) examAssetAccessCache.clear();
+    examAssetAccessCache.set(accessKey, Date.now());
+  }
   // Two single-table reads (exams DB, then core content_objects) instead of
   // one cross-database JOIN, which D1 cannot do.
   const exam = await examDb(env).prepare("SELECT id, content_id FROM exams WHERE id = ?").bind(match[1]).first<any>();

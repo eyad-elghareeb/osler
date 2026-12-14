@@ -22,6 +22,14 @@ export const RATE_LIMIT_MAX = {
   "auth:google:consume": 12,
   "auth:refresh": 30,
   "guest": 12,
+  // Guest CONTENT credentials (POST /v1/guest/token). Separate from `guest`
+  // because that bucket is the bot-check path (12/min) and this one is a
+  // one-per-device-per-day mint: a classroom NAT opening the app at 9am is a
+  // burst of 50 mints from one IP, and 12/min would 401 the back half of the
+  // room. Minting writes no row and costs one HMAC, so the ceiling is sized
+  // to stop a mint loop, not to ration normal use; Turnstile (when enabled)
+  // remains the real gate.
+  "guest:token": 120,
   // Per-IP ceiling across every bucket. This is a CRIME backstop, not a
   // capacity control: it exists so one client cannot fan out across all
   // buckets at once and bypass each individual limit. Sized for the shared-NAT

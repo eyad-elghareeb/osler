@@ -103,6 +103,7 @@ import {
 import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./telemetry-ae";
 import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
+import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mintGuestToken, verifyGuestToken, type GuestIdentity } from "./guest-credential";
 import { refreshWorkerPlan, invalidateWorkerPlan } from "./worker-plan";
 import {
   aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
@@ -232,6 +233,21 @@ const QBANK_STATS_ID_MAX_LEN = 160;
 // logical (~14K billed) - leaving 2x headroom for a class-sized exam day before
 // the cap sheds rather than letting the account limit fail every query.
 const QBANK_STATS_DAILY_WRITE_CAP = 10_000;
+
+// ── Global guard for UNAUTHENTICATED writes ──
+// The three pre-auth write routes (guest presence, analytics, qbank stats) each
+// carry their own cap, but nothing bounded their SUM: a flood could drain all
+// of them and still reach the account-wide 100K rows/day, and D1 hard-fails
+// queries once that limit is hit — taking login, sync and content down for
+// everyone. One shared counter (`unauth`) is checked before any of the three
+// writes and bumped inside their own batch, so the whole unauthenticated write
+// surface is bounded as one budget and leaves room for the flows people
+// notice.
+const UNAUTH_WRITE_DAILY_CAP = 25_000;
+// Guest presence is one upsert row per device per day, so its own sub-cap is
+// far below the shared one: it is the cheapest flow to lose (an admin stat)
+// and the cheapest to flood (no account, no form).
+const GUEST_PRESENCE_DAILY_WRITE_CAP = 4_000;
 
 /** Minimum gap between `sessions.last_seen_at` heartbeats for one session.
  *  D1 bills the ROW written, not the query, so batching these would save
@@ -2745,6 +2761,34 @@ const ADMIN_ROLES = new Set(["admin", "content_admin"]);
 function isAdmin(session: SessionRow | null): boolean { return session?.user?.role === "admin"; }
 function isAdminOrContent(session: SessionRow | null): boolean { return ADMIN_ROLES.has(session?.user?.role ?? ""); }
 
+// ─── Content access (students only) ──────────────────────────────────────────
+//
+// Course content is for students — the ones who signed in and the ones who
+// never made an account. Both must work, so a content request is authorized by
+// EITHER a signed guest credential (guest-credential.ts: no D1 row, verified by
+// HMAC alone) or a real session bearer.
+//
+// This check runs BEFORE any cache lookup on every content route. Workers do
+// not auto-cache responses, but these routes put bodies in the Cache API by
+// hand, and a cache read that happens before authorization would hand a cached
+// pack to whoever asked next. Authorizing first makes the cache an
+// optimization behind the gate instead of a bypass in front of it. The cache
+// KEY stays credential-free on purpose: the bytes are identical for every
+// student, so keying per guest would shatter a lecture hall's hit rate (and
+// re-bill R2 per device) while protecting nothing.
+async function contentAccessGranted(request: Request, env: Env, ctx: ExecutionContext | undefined, url: URL): Promise<boolean> {
+  // Guest first: one HMAC, no D1 read — the path every guest client takes.
+  if (await verifyGuestToken(env, guestTokenFromRequest(request, url))) return true;
+  // Signed-in students (and any fetch that carries the session instead of a
+  // guest credential) keep working from the bearer.
+  try {
+    return (await requireUser(request, env, ctx)) != null;
+  } catch {
+    // A D1 failure must not turn the gate into an open door.
+    return false;
+  }
+}
+
 function adminPublicUser(user: UserRow) {
   return { id: user.id, username: user.username, displayName: user.display_name, role: user.role, email: user.email ?? null, cohortId: user.cohort_id ?? null, createdAt: user.created_at, updatedAt: user.updated_at ?? user.created_at };
 }
@@ -4373,8 +4417,16 @@ async function handleSearch(request: Request, env: Env, session: Session, log: L
   const like = `%${escapeLike(q)}%`;
   const queries: Array<Promise<void>> = [];
   if (types.includes("content")) {
+    // Non-admins never see an unpublished pack title here. A draft is staff
+    // work in progress; a content admin may find his own (he can already list
+    // them), and a student sees only what is published.
+    const contentScope = isAdmin(session)
+      ? { clause: "", params: [] as unknown[] }
+      : session.user.role === "content_admin"
+        ? { clause: " AND (status = 'published' OR created_by = ?)", params: [session.user.id] as unknown[] }
+        : { clause: " AND status = 'published'", params: [] as unknown[] };
     queries.push((async () => {
-      const rows = await env.DB.prepare("SELECT id as uid, title, content_type as type, status, updated_at FROM content_objects WHERE title LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\' ORDER BY updated_at DESC LIMIT 20").bind(like, like).all();
+      const rows = await env.DB.prepare("SELECT id as uid, title, content_type as type, status, updated_at FROM content_objects WHERE (title LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\')" + contentScope.clause + " ORDER BY updated_at DESC LIMIT 20").bind(like, like, ...contentScope.params).all();
       results.content = rows.results || [];
     })());
   }
@@ -4474,6 +4526,16 @@ async function dailyWriteCountOk(env: Env, name: string, cap: number): Promise<b
 function bumpCachedDailyCounter(name: string, delta: number): void {
   const cached = dailyCounterCache[name];
   if (cached && cached.day === utcDateString(now())) cached.n += delta;
+}
+
+/** Durable counter bump for flows that cannot put it in a batch — the data row
+ *  and `daily_counters` live in different D1 bindings on a sharded instance.
+ *  Best-effort by contract: a lost bump only under-counts an advisory budget. */
+async function bumpDailyCounter(env: Env, name: string, delta: number): Promise<void> {
+  try {
+    await dailyCounterBumpStmt(env, name, delta).run();
+    bumpCachedDailyCounter(name, delta);
+  } catch { /* advisory */ }
 }
 
 /** SQL fragment appending a `delta` to the named counter's today-row —
@@ -4743,11 +4805,17 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   if (eventWritten > 0) stmts.push(dailyCounterBumpStmt(env, "analytics", eventWritten));
   if (jsErrorWritten > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_js_error", jsErrorWritten));
   if (presenceWrites > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_presence", presenceWrites));
+  // Every row this route writes also draws on the shared unauthenticated-write
+  // budget (UNAUTH_WRITE_DAILY_CAP), so analytics cannot spend the quota that
+  // login and sync need no matter how its own sub-caps are sized.
+  const unauthWritten = eventWritten + presenceWrites;
+  if (unauthWritten > 0) stmts.push(dailyCounterBumpStmt(env, "unauth", unauthWritten));
   try {
     await telemetryDb(env).batch(stmts);
     if (eventWritten > 0) bumpCachedDailyCounter("analytics", eventWritten);
     if (jsErrorWritten > 0) bumpCachedDailyCounter("analytics_js_error", jsErrorWritten);
     if (presenceWrites > 0) bumpCachedDailyCounter("analytics_presence", presenceWrites);
+    if (unauthWritten > 0) bumpCachedDailyCounter("unauth", unauthWritten);
   } catch (error: any) {
     log.error("analytics ingest failed", { error: error.message, count: stmts.length });
     return json({ error: "Failed to store analytics events" }, 500, origin, log);
@@ -4772,14 +4840,14 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
  * counts each contributor exactly once per question via
  * question_choice_respondents, so retakes, repeat sessions, cleared local
  * progress, and extra devices never inflate the aggregates. Signed-in users
- * are keyed by a server-side hash of their account id; guests by a random
- * client-generated UUID.
+ * are keyed by a server-side hash of their account id; guests by the id inside
+ * the guest credential the worker issued (never one the client chose).
  *
  * The worker stores ONLY pre-aggregated counters — never who chose what
  * (the respondent table records THAT a question was answered, not the
  * choice). Guests are included because the deployed app runs most sessions
- * as local guests; abuse is bounded by the per-IP / per-user rate limits
- * and QBANK_STATS_DAILY_WRITE_CAP.
+ * as local guests; abuse is bounded by the per-IP / per-user rate limits,
+ * the shared UNAUTH_WRITE_DAILY_CAP and QBANK_STATS_DAILY_WRITE_CAP.
  */
 
 function sanitizeStatsId(raw: unknown): string | null {
@@ -4789,13 +4857,15 @@ function sanitizeStatsId(raw: unknown): string | null {
   return v;
 }
 
-async function handleQuestionStatsReport(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
+async function handleQuestionStatsReport(request: Request, env: Env, session: Session | null, guest: GuestIdentity | null, origin: string, log: Logger): Promise<Response> {
   await ensureShardSchema(env, "telemetry");
+  if (!session && !guest) return json({ error: "Guest credential required" }, 401, origin, log);
   const contentLength = Number(request.headers.get("content-length") || "0");
   if (contentLength > 100_000) {
     return json({ error: "Request body too large" }, 413, origin, log);
   }
-  if (!(await dailyWriteCountOk(env, "qstats", QBANK_STATS_DAILY_WRITE_CAP))) {
+  if (!(await dailyWriteCountOk(env, "qstats", QBANK_STATS_DAILY_WRITE_CAP))
+    || !(await dailyWriteCountOk(env, "unauth", UNAUTH_WRITE_DAILY_CAP))) {
     return json({ error: "Choice stats daily write cap reached" }, 429, origin, log);
   }
 
@@ -4815,9 +4885,9 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
   // per question regardless of retakes, cleared progress, or extra devices:
   //   * signed-in → HMAC-style SHA-256(user.id + server secret), computed
   //     server-side so the client never learns a linkable id.
-  //   * guest → client-generated random UUID from localStorage. Not linked to
-  //     any account; losing it (cleared browser data) just means the guest may
-  //     contribute again, which is acceptable for anonymous aggregates.
+  //   * guest → the random id inside the worker-issued credential. It links to
+  //     no account and no device, and because the server issued it a caller
+  //     cannot mint a fresh id per report to stuff a question's distribution.
   // Computed only after the payload checks above — rejected or empty reports
   // never pay for the digest.
   let aid: string;
@@ -4828,8 +4898,7 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
     );
     aid = [...new Uint8Array(digest)].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
   } else {
-    const clientAid = typeof body?.aid === "string" ? body.aid.slice(0, QBANK_STATS_AID_MAX_LEN) : "";
-    aid = /^[A-Za-z0-9_-]+$/.test(clientAid) ? clientAid : id(); // invalid/missing ⇒ ephemeral id (counts once, dedups never)
+    aid = guest!.aid;
   }
 
   const t = now();
@@ -4872,12 +4941,15 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
   // odd-index "respondent insert" result mapping below is unaffected.
   const dataRowCount = stmts.length;
   stmts.push(dailyCounterBumpStmt(env, "qstats", dataRowCount));
+  // The shared unauthenticated-write budget moves with the same rows.
+  stmts.push(dailyCounterBumpStmt(env, "unauth", dataRowCount));
   try {
     const results = await telemetryDb(env).batch(stmts);
     // Odd-indexed results are the respondent inserts; changes === 1 means
     // this contributor's first-ever answer to that question was counted.
     const accepted = results.filter((_, i) => i % 2 === 1).reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
     bumpCachedDailyCounter("qstats", dataRowCount);
+    bumpCachedDailyCounter("unauth", dataRowCount);
     return json({ ok: true, accepted }, 200, origin, log);
   } catch (error: any) {
     log.error("choice stats report failed", { error: error.message, count: stmts.length });
@@ -8669,6 +8741,11 @@ function parseAuditDetail(raw: unknown): unknown {
       const safeStatus = ["draft","pending","published","rejected","all"].includes(status) ? status : "published";
       const like = q ? "%" + escapeLike(q) + "%" : null;
       const where: string[] = []; const params: any[] = [];
+      // A content admin sees only what he created. Listing every object meant
+      // an exam pack's id, status and title were one request away, and the
+      // body read below was the only thing left to fix. Admin keeps the whole
+      // index; content admins get their own shelf.
+      if (!isAdmin(session)) { where.push("co.created_by = ?"); params.push(session.user.id); }
       if (safeStatus !== "all") { where.push("co.status = ?"); params.push(safeStatus); }
       if (like) { where.push("co.title LIKE ? ESCAPE '\\'"); params.push(like); }
       const whereSql = where.length ? " WHERE " + where.join(" AND ") : "";
@@ -9070,8 +9147,13 @@ function parseAuditDetail(raw: unknown): unknown {
       if (["pending","upload-file","r2-keys","r2-key","r2-content","r2-rename","r2-rename-prefix","r2-delete-prefix","r2-folder","regenerate-manifest","validate","by-r2-key","adopt","publish-staged","discard-staged","backfill","import"].includes(objectId)) return json({ error: "Not found" }, 404, origin, log);
       const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
       if (!obj) return json({ error: "Content not found" }, 404, origin, log);
-      // Content admins may inspect any managed object. Every mutating branch
-      // below applies the stricter owner/admin check independently.
+      // Ownership gates the READ side too. A content admin may work on his own
+      // objects and any admin may open anything, but a pack he did not create
+      // is not his to read — an exam pack's draft carries the answer key, and
+      // the publish path refuses exams precisely so that key never leaves the
+      // staff who own them. Mutating branches below keep their own checks.
+      const canReadObject = isAdmin(session) || obj.created_by === session.user.id;
+      const denyUnreadable = () => json({ error: "Forbidden" }, 403, origin, log);
 
       if (request.method === "PUT" && action === "asset") {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
@@ -9108,6 +9190,7 @@ function parseAuditDetail(raw: unknown): unknown {
         return json({ ok: true, key: r2Key, relPath: rel }, 200, origin, log);
       }
       if (request.method === "GET" && action === "asset") {
+        if (!canReadObject) return denyUnreadable();
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         let rel = (url.searchParams.get("path") || "").trim().replace(/^\/+|\/+$/g, "");
         if (!rel || rel.includes("..") || rel.includes("\\")) return json({ error: "Invalid path" }, 400, origin, log);
@@ -9171,6 +9254,7 @@ function parseAuditDetail(raw: unknown): unknown {
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "GET" && !action) {
+        if (!canReadObject) return denyUnreadable();
         // Artifact editors only need row metadata; avoid reading and
         // serializing a potentially multi-megabyte EPUB/PDF body to the UI.
         const artifactKey = obj.published_r2_key || obj.target_path || "";
@@ -9699,6 +9783,8 @@ export default {
       // edit-events has its own dedicated handler below — do not let the
       // catch-all below treat it as an R2 object path (and 404 it).
       if (request.method === "GET" && url.pathname.startsWith("/v1/content/") && url.pathname !== "/v1/content/edit-events") {
+        // Students only — authorized before anything is read from the cache.
+        if (!(await contentAccessGranted(request, env, ctx, url))) return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
         let contentPath = url.pathname.slice("/v1/content/".length).replace(/\/{2,}/g, "/");
         // Paths can carry percent-encoded characters (folder names with spaces,
         // e.g. "Cardiology AR" → "Cardiology%20AR"). Decode BEFORE validating so
@@ -9809,7 +9895,7 @@ export default {
               try {
                 const neg = new Response(nf.clone().body, {
                   status: 404,
-                  headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
+                  headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `private, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
                 });
                 if (edgeEnabled) ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
               } catch {}
@@ -9824,7 +9910,7 @@ export default {
             return stampServerTiming(
               new Response(null, {
                 status: 304,
-                headers: { etag: etagHeader, "cache-control": cacheable ? "public, max-age=86400, immutable" : `public, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS } as any,
+                headers: { etag: etagHeader, "cache-control": cacheable ? "private, max-age=86400, immutable" : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS } as any,
               }),
               log.startedAt, "MISS", origin,
             );
@@ -9883,12 +9969,12 @@ export default {
           const rangeHeaders: Record<string, string> = {
             "content-type": rangeContentType,
             "cache-control": cacheable
-              ? "public, max-age=86400, immutable"
+              ? "private, max-age=86400, immutable"
               : versionedJson
-                ? "public, max-age=31536000, immutable"
+                ? "private, max-age=31536000, immutable"
                 : isAnnouncements
-                  ? `public, max-age=${ANNOUNCEMENTS_EDGE_TTL_MS / 1000}`
-                  : `public, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, s-maxage=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, stale-while-revalidate=300`,
+                  ? `private, max-age=${ANNOUNCEMENTS_EDGE_TTL_MS / 1000}`
+                  : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, stale-while-revalidate=300`,
             "accept-ranges": "bytes",
             ...(etagHeader ? { etag: etagHeader } : {}),
             ...(forceRangeDownload ? { "content-disposition": `attachment; filename="${contentPath.split("/").pop()?.replace(/[^\w.-]/g, "_") || "download"}"` } : {}),
@@ -9900,6 +9986,7 @@ export default {
               : {}),
             ...cors(origin),
             ...SECURITY_HEADERS,
+            vary: "x-osler-guest",
             "cross-origin-resource-policy": "cross-origin",
           };
           const rangeResp = new Response(bodyObj.body, { status: range ? 206 : 200, headers: rangeHeaders as any });
@@ -9925,7 +10012,7 @@ export default {
             // "ReadableStream is disturbed" (500 instead of the 404).
             const neg = new Response(nf.clone().body, {
               status: 404,
-              headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
+              headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `private, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
             });
             if (edgeEnabled) ctx.waitUntil(caches.default.put(contentCacheKey, neg).catch(() => {}));
           } catch {}
@@ -9937,7 +10024,7 @@ export default {
           return stampServerTiming(
             new Response(null, {
               status: 304,
-              headers: { etag: objEtagHeader, "cache-control": cacheable ? "public, max-age=86400, immutable" : versionedJson ? "public, max-age=31536000, immutable" : `public, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS } as any,
+              headers: { etag: objEtagHeader, "cache-control": cacheable ? "private, max-age=86400, immutable" : versionedJson ? "private, max-age=31536000, immutable" : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS } as any,
             }),
             log.startedAt, "MISS", origin,
           );
@@ -9963,12 +10050,12 @@ export default {
         // a script host. Images, PDFs and data files stay inline.
         const forceDownload = ["html", "htm", "svg", "js", "mjs", "xml", "xhtml"].includes(ext);
         const cacheControl = cacheable
-          ? "public, max-age=86400, immutable"
+          ? "private, max-age=86400, immutable"
           : versionedJson
-            ? "public, max-age=31536000, immutable"
+            ? "private, max-age=31536000, immutable"
             : isAnnouncements
-              ? `public, max-age=${ANNOUNCEMENTS_EDGE_TTL_MS / 1000}`
-              : `public, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, s-maxage=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, stale-while-revalidate=300`;
+              ? `private, max-age=${ANNOUNCEMENTS_EDGE_TTL_MS / 1000}`
+              : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, stale-while-revalidate=300`;
         const contentHeaders: Record<string, string> = {
           "content-type": contentType,
           "cache-control": cacheControl,
@@ -9979,6 +10066,9 @@ export default {
           ...(forceDownload ? { "content-disposition": `attachment; filename="${contentPath.split("/").pop()?.replace(/[^\w.-]/g, "_") || "download"}"` } : {}),
           ...cors(origin),
           ...SECURITY_HEADERS,
+          // The credential is a header as well as a query param; declare it so
+          // no intermediary that does cache can key on the URL alone.
+          vary: "x-osler-guest",
           // Override CORP so the Pages site (different origin) can read this.
           "cross-origin-resource-policy": "cross-origin",
         };
@@ -10082,6 +10172,9 @@ export default {
 
       // ── Public content manifests (R2-backed) ──
       if (request.method === "GET" && url.pathname.startsWith("/v1/content-manifests/")) {
+        // Students only, for the same reason and in the same order as the
+        // content route above: authorize, then look at the cache.
+        if (!(await contentAccessGranted(request, env, ctx, url))) return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
         // Validate the path BEFORE the cache lookup and the rate limit: junk
         // paths should burn neither shared cache keyspace nor the caller's own
         // budget. (The content route already orders validation before its
@@ -10126,7 +10219,7 @@ export default {
             // before moving the body, or the re-wrap 500s the 404.
             const neg = new Response(nf.clone().body, {
               status: 404,
-              headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
+              headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `private, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
             });
             if (manifestCacheEnabled) ctx.waitUntil(caches.default.put(manifestCacheKey, neg).catch(() => {}));
           } catch {}
@@ -10139,7 +10232,7 @@ export default {
           return stampServerTiming(
             new Response(null, {
               status: 304,
-              headers: { etag: manifestEtagHeader, "cache-control": versioned ? "public, max-age=31536000, immutable" : `public, max-age=${MANIFEST_UNVERSIONED_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS } as any,
+              headers: { etag: manifestEtagHeader, "cache-control": versioned ? "private, max-age=31536000, immutable" : `private, max-age=${MANIFEST_UNVERSIONED_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS } as any,
             }),
             log.startedAt, "MISS", origin,
           );
@@ -10147,11 +10240,12 @@ export default {
         const manifestHeaders: Record<string, string> = {
           "content-type": "application/json",
           "cache-control": versioned
-            ? "public, max-age=31536000, immutable"
-            : `public, max-age=${MANIFEST_UNVERSIONED_EDGE_TTL_MS / 1000}, s-maxage=${MANIFEST_UNVERSIONED_EDGE_TTL_MS / 1000}, stale-while-revalidate=60`,
+            ? "private, max-age=31536000, immutable"
+            : `private, max-age=${MANIFEST_UNVERSIONED_EDGE_TTL_MS / 1000}, stale-while-revalidate=60`,
           ...(manifestEtagHeader ? { etag: manifestEtagHeader } : {}),
           ...cors(origin),
           ...SECURITY_HEADERS,
+          vary: "x-osler-guest",
           "cross-origin-resource-policy": "cross-origin",
         };
         const response = new Response(obj.body, { status: 200, headers: manifestHeaders as any });
@@ -10535,17 +10629,44 @@ export default {
         return handleSearch(request, env, session, log);
       }
 
+      // ── Guest content credential (pre-auth) ──
+      // POST /v1/guest/token — a guest has no account, but course content is
+      // for students only. This mints the signed credential the content routes
+      // accept (see guest-credential.ts). One HMAC, no D1 row: guest browsing
+      // must never spend the account-wide daily write budget. Turnstile gates
+      // it when Turnstile is enabled; otherwise it is a plain mint, because the
+      // whole point is that reading content needs no account.
+      if (request.method === "POST" && url.pathname === "/v1/guest/token") {
+        if (!rateLimit(ip, "guest:token")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        const body = await readJson(request).catch(() => null);
+        // Renewal: a device that already holds a credential (or held one within
+        // the grace window) may refresh it without a new bot check. Turnstile
+        // gates FIRST issuance, not the weekly renewal that would otherwise
+        // demand a challenge the app has no UI for mid-session.
+        const presented = typeof body?.refresh === "string" ? body.refresh : guestTokenFromRequest(request, url);
+        const renewing = (await verifyGuestToken(env, presented, GUEST_RENEW_GRACE_MS)) != null;
+        if (!renewing && env.TURNSTILE_ENABLED === "true") {
+          const turnstileToken = typeof body?.turnstileToken === "string" ? body.turnstileToken : undefined;
+          if (!await verifyTurnstile(turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
+        }
+        const minted = await mintGuestToken(env);
+        if (!minted) return json({ error: "Worker is not configured" }, 503, origin, log);
+        return json({ ok: true, token: minted.token, expiresAt: minted.expiresAt }, 200, origin, log);
+      }
+
       // ── Guest Turnstile gate (pre-auth) ──
       // POST /v1/guest/verify — guest (local-only) sessions have no account,
       // but they still must pass the bot check. Mirrors the auth endpoints'
       // fail-closed Turnstile verification: when TURNSTILE_ENABLED is off the
-      // call passes and guests are unaffected.
+      // call passes and guests are unaffected. The response also carries a
+      // content credential so the guest login path gets both in one round trip.
       if (request.method === "POST" && url.pathname === "/v1/guest/verify") {
         if (!rateLimit(ip, "guest")) return json({ error: "Too many requests" }, 429, origin, log);
         const body = await readJson(request).catch(() => null);
         if (!body || typeof body.turnstileToken !== "string") return json({ error: "Invalid request" }, 400, origin, log);
         if (!await verifyTurnstile(body.turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
-        return json({ ok: true }, 200, origin, log);
+        const minted = await mintGuestToken(env);
+        return json({ ok: true, ...(minted ? { token: minted.token, expiresAt: minted.expiresAt } : {}) }, 200, origin, log);
       }
 
       // ── Guest presence (pre-auth) ──
@@ -10554,17 +10675,39 @@ export default {
       // count guests by name. Stats-only: a missing table (migration 0005
       // not yet applied) or any other failure still returns ok — reporting
       // must never break the login flow.
+      //
+      // Requires a guest credential (or a session): an unauthenticated row
+      // write keyed by a client-chosen id is both a write-budget flood vector
+      // and a way to invent guests. With a credential the id is the one the
+      // worker issued, so a caller cannot stuff the table with names.
       if (request.method === "POST" && url.pathname === "/v1/guest/presence") {
         if (!rateLimit(ip, "guest")) return json({ error: "Too many requests" }, 429, origin, log);
+        const presenceGuest = await verifyGuestToken(env, guestTokenFromRequest(request, url));
+        const presenceSession = presenceGuest ? null : await requireUser(request, env, ctx).catch(() => null);
+        if (!presenceGuest && !presenceSession) return json({ error: "Guest credential required" }, 401, origin, log);
         const body = await readJson(request).catch(() => null);
-        const aid = typeof body?.aid === "string" ? body.aid.trim().slice(0, QBANK_STATS_AID_MAX_LEN) : "";
+        const aid = presenceGuest
+          ? presenceGuest.aid
+          : typeof body?.aid === "string" ? body.aid.trim().slice(0, QBANK_STATS_AID_MAX_LEN) : "";
         const displayName = typeof body?.displayName === "string" ? body.displayName.trim().slice(0, 40) : "";
         if (!aid || !displayName) return json({ error: "Invalid request" }, 400, origin, log);
+        // Both budgets are advisory caps: at the ceiling the report is dropped
+        // (the panel undercounts) instead of failing the client or eating the
+        // write quota login and sync need.
+        if (!(await dailyWriteCountOk(env, "unauth", UNAUTH_WRITE_DAILY_CAP))
+          || !(await dailyWriteCountOk(env, "guest_presence", GUEST_PRESENCE_DAILY_WRITE_CAP))) {
+          return json({ ok: true }, 200, origin, log);
+        }
         try {
           const t = now();
           await env.DB.prepare(
             "INSERT INTO guest_presence (aid, display_name, first_seen_at, last_seen_at, report_count) VALUES (?, ?, ?, ?, 1) ON CONFLICT(aid) DO UPDATE SET display_name = excluded.display_name, last_seen_at = excluded.last_seen_at, report_count = report_count + 1"
           ).bind(aid, displayName, t, t).run();
+          // The counters live in the telemetry database, which is a different
+          // D1 binding on a sharded instance — so they cannot ride the upsert's
+          // batch. Best-effort, like the row itself.
+          await bumpDailyCounter(env, "unauth", 1);
+          await bumpDailyCounter(env, "guest_presence", 1);
         } catch (e) {
           log.warn("guest_presence upsert failed", { error: String(e) });
         }
@@ -10583,6 +10726,17 @@ export default {
         if (ingestSession && !rateLimit(ingestSession.user.id, "analytics_user")) {
           return json({ error: "Too many requests" }, 429, origin, log);
         }
+        // Guests report through a credential the worker issued, so this route
+        // can no longer be driven by anyone who merely knows the URL.
+        if (!ingestSession && !(await verifyGuestToken(env, guestTokenFromRequest(request, url)))) {
+          return json({ error: "Guest credential required" }, 401, origin, log);
+        }
+        // Shared unauthenticated-write budget (see UNAUTH_WRITE_DAILY_CAP).
+        // At the ceiling telemetry sheds silently — measurements are the first
+        // thing to give way, never login or sync.
+        if (!(await dailyWriteCountOk(env, "unauth", UNAUTH_WRITE_DAILY_CAP))) {
+          return json({ ok: true, accepted: 0 }, 200, origin, log);
+        }
         return handleAnalyticsIngest(request, env, origin, log, ctx);
       }
 
@@ -10598,7 +10752,13 @@ export default {
         if (statsSession && !rateLimit(statsSession.user.id, "qstats_user")) {
           return json({ error: "Too many requests" }, 429, origin, log);
         }
-        return handleQuestionStatsReport(request, env, statsSession, origin, log);
+        // Peer percentages are aggregates other students read back, so the
+        // write needs an identity the worker issued: a session or a guest
+        // credential. A bare client-chosen `aid` could be rotated at will to
+        // stuff any question's distribution.
+        const statsGuest = statsSession ? null : await verifyGuestToken(env, guestTokenFromRequest(request, url));
+        if (!statsSession && !statsGuest) return json({ error: "Guest credential required" }, 401, origin, log);
+        return handleQuestionStatsReport(request, env, statsSession, statsGuest, origin, log);
       }
       if (request.method === "GET" && url.pathname === "/v1/qbank/stats") {
         if (!rateLimit(ip, "qstats_read")) return json({ error: "Too many requests" }, 429, origin, log);

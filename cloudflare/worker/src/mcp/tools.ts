@@ -148,10 +148,12 @@ async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false)
 }
 
 async function loadAccessibleObject(ctx: McpCtx, id: unknown) {
-  if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new ToolError("Valid object id required");
-  const obj = await ctx.env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(id).first<any>();
-  if (!obj) throw new ToolError("Content object not found");
-  return obj;
+  // Reads obey the same ownership rule as writes, with the one exception that
+  // makes remix work: a PUBLISHED object is readable by any authoring token.
+  // Drafts and pending packs stay with their creator (or a full admin), which
+  // is what keeps an exam pack's answer key — exams are never published — out
+  // of another content admin's reach.
+  return loadOwnedObject(ctx, id, true);
 }
 
 function checkType(contentType: unknown): string {
@@ -1166,7 +1168,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "get_content_object",
-    description: "Fetch one managed content object by id — metadata plus its body (draft, pending, or published copy). Bodies are capped at 20000 chars (truncated:true tells you); pass maxChars:0 for the full body.",
+    description: "Fetch one managed content object by id — metadata plus its body (draft, pending, or published copy). You can read the packs you created and any published pack; another author's draft or pending pack is refused. Bodies are capped at 20000 chars (truncated:true tells you); pass maxChars:0 for the full body.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1181,7 +1183,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "bulk_get_content_objects",
-    description: "Fetch up to 50 managed content objects by id in one call (same view-all read access as get_content_object). Unknown ids fail inline without aborting the rest. Bodies capped at 20000 chars (truncated:true); maxChars:0 for full.",
+    description: "Fetch up to 50 managed content objects by id in one call (same read access as get_content_object: your own packs and any published one). Unknown or unauthorized ids fail inline without aborting the rest. Bodies capped at 20000 chars (truncated:true); maxChars:0 for full.",
     inputSchema: {
       type: "object",
       properties: {
