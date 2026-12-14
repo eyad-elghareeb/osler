@@ -22,6 +22,7 @@ pub mod instance_updater;
 pub mod prereq;
 pub mod r2_backup;
 pub mod runner;
+pub mod secret_store;
 pub mod setup;
 pub mod upstream;
 pub mod worker_logs;

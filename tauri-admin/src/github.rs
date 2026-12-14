@@ -138,6 +138,23 @@ fn url_encode(s: &str) -> String {
     out
 }
 
+/// Escape text for the local OAuth helper page. Only what that page needs:
+/// the interpolated values are error strings, never markup.
+fn html_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 fn url_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(s.len());
     let bytes = s.as_bytes();
@@ -295,20 +312,16 @@ fn restrict_perms(p: &Path) {
 fn read_stored_token(project_root: Option<&Path>) -> Option<(StoredToken, String)> {
     if let Some(root) = project_root {
         let p = project_token_path(root);
-        if p.is_file() {
-            if let Ok(s) = std::fs::read_to_string(&p) {
-                if let Ok(t) = serde_json::from_str::<StoredToken>(&s) {
-                    return Some((t, "project".to_string()));
-                }
+        if let Some(s) = crate::secret_store::read(&p) {
+            if let Ok(t) = serde_json::from_str::<StoredToken>(&s) {
+                return Some((t, "project".to_string()));
             }
         }
     }
     if let Some(p) = global_token_path() {
-        if p.is_file() {
-            if let Ok(s) = std::fs::read_to_string(&p) {
-                if let Ok(t) = serde_json::from_str::<StoredToken>(&s) {
-                    return Some((t, "global".to_string()));
-                }
+        if let Some(s) = crate::secret_store::read(&p) {
+            if let Ok(t) = serde_json::from_str::<StoredToken>(&s) {
+                return Some((t, "global".to_string()));
             }
         }
     }
@@ -336,7 +349,7 @@ fn write_stored_token(project_root: Option<&Path>, t: &StoredToken) -> Result<()
         if let Some(parent) = p.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&p, &body).map_err(|e| e.to_string())?;
+        crate::secret_store::write(&p, &body)?;
         restrict_perms(&p);
         ensure_gitignore(root);
         return Ok(());
@@ -345,7 +358,7 @@ fn write_stored_token(project_root: Option<&Path>, t: &StoredToken) -> Result<()
     if let Some(parent) = p.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&p, &body).map_err(|e| e.to_string())?;
+    crate::secret_store::write(&p, &body)?;
     restrict_perms(&p);
     Ok(())
 }
@@ -353,10 +366,10 @@ fn write_stored_token(project_root: Option<&Path>, t: &StoredToken) -> Result<()
 fn clear_stored_tokens(project_root: Option<&Path>) {
     if let Some(root) = project_root {
         let p = project_token_path(root);
-        let _ = std::fs::remove_file(&p);
+        crate::secret_store::forget(&p);
     }
     if let Some(p) = global_token_path() {
-        let _ = std::fs::remove_file(&p);
+        crate::secret_store::forget(&p);
     }
 }
 
@@ -598,10 +611,14 @@ fn start_callback_server(expected_state: String, client_id: String, client_secre
         }
 
         if !error.is_empty() {
+            // `error` comes straight off the query string of a request anyone
+            // can make to this localhost listener, and this page is rendered
+            // in the user's browser on the Worker-adjacent origin — an
+            // unescaped value is a script injection into the sign-in flow.
             write_response_html(
                 &mut stream,
                 400,
-                &format!("<h2>✗ Authorization denied</h2><p>{}</p>", error),
+                &format!("<h2>✗ Authorization denied</h2><p>{}</p>", html_escape(&error)),
             );
             let mut p = shared_oauth().lock().unwrap();
             p.error = format!("Authorization denied: {}", error);
@@ -634,10 +651,12 @@ fn start_callback_server(expected_state: String, client_id: String, client_secre
                 p.pending = false;
             }
             Err(e) => {
+                // The exchange failure carries the provider's response body,
+                // which is not ours to trust as markup either.
                 write_response_html(
                     &mut stream,
                     400,
-                    &format!("<h2>✗ Authentication failed</h2><p>{}</p>", e),
+                    &format!("<h2>✗ Authentication failed</h2><p>{}</p>", html_escape(&e)),
                 );
                 let mut p = shared_oauth().lock().unwrap();
                 p.error = e;

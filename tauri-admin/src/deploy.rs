@@ -183,9 +183,9 @@ fn read_deploy_config(root: &Path) -> Value {
     if !p.is_file() {
         return json!({});
     }
-    match std::fs::read_to_string(&p) {
-        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|_| json!({})),
-        Err(_) => json!({}),
+    match crate::secret_store::read(&p) {
+        Some(s) => serde_json::from_str(&s).unwrap_or_else(|_| json!({})),
+        None => json!({}),
     }
 }
 
@@ -194,7 +194,9 @@ fn write_deploy_config(root: &Path, cfg: &Value) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let body = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
     let p = deploy_config_path(root);
-    std::fs::write(&p, body).map_err(|e| e.to_string())?;
+    // Windows: sealed in the Credential Manager, file keeps a marker (see
+    // src/secret_store.rs). Unix: the file, as before.
+    crate::secret_store::write(&p, &body)?;
 
     // Restrict file permissions on Unix — the file contains PATs.
     #[cfg(unix)]

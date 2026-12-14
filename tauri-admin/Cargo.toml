@@ -38,6 +38,12 @@ getrandom = "0.2"
 sha2 = "0.10"
 dryoc = { version = "0.7.2", default-features = false }
 
+# Windows keeps standing credentials in the Credential Manager (DPAPI-encrypted
+# per user) instead of a plaintext file — see src/secret_store.rs. The 0600
+# tightening the Unix path relies on is a no-op on Windows.
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+
 # The command-line binary. Separate from the desktop app on purpose: the app is
 # built with `windows_subsystem = "windows"`, which has no console, so a release
 # build of the app cannot print to a shell. This one can, and it runs the same
