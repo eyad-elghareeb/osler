@@ -10644,12 +10644,14 @@ export default {
         // gates FIRST issuance, not the weekly renewal that would otherwise
         // demand a challenge the app has no UI for mid-session.
         const presented = typeof body?.refresh === "string" ? body.refresh : guestTokenFromRequest(request, url);
-        const renewing = (await verifyGuestToken(env, presented, GUEST_RENEW_GRACE_MS)) != null;
+        const renewing = await verifyGuestToken(env, presented, GUEST_RENEW_GRACE_MS);
         if (!renewing && env.TURNSTILE_ENABLED === "true") {
           const turnstileToken = typeof body?.turnstileToken === "string" ? body.turnstileToken : undefined;
           if (!await verifyTurnstile(turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
         }
-        const minted = await mintGuestToken(env);
+        // A renewal keeps the presented credential's contributor id, so stats
+        // dedup and presence see one stable guest per device (see mintGuestToken).
+        const minted = await mintGuestToken(env, undefined, renewing?.aid);
         if (!minted) return json({ error: "Worker is not configured" }, 503, origin, log);
         return json({ ok: true, token: minted.token, expiresAt: minted.expiresAt }, 200, origin, log);
       }

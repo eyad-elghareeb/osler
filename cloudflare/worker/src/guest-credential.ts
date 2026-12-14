@@ -92,12 +92,19 @@ export interface GuestEnv {
   JWT_SECRET?: string;
 }
 
-/** Mint a fresh credential. Returns null when the worker has no secret to sign
- *  with (an unconfigured instance, which never reaches here). */
-export async function mintGuestToken(env: GuestEnv, ttlMs: number = GUEST_TOKEN_TTL_MS): Promise<{ token: string; expiresAt: number } | null> {
+/** Mint a credential. Returns null when the worker has no secret to sign
+ *  with (an unconfigured instance, which never reaches here).
+ *
+ *  `aid` is the contributor id the credential carries (qbank-stats dedup,
+ *  guest presence). A renewal presents the previous credential and passes its
+ *  aid back in, so the id stays stable for the device across renewals —
+ *  matching the persisted client UUID guests had before credentials existed,
+ *  instead of re-counting the same guest every week. Carrying an aid over is
+ *  safe: it is only ever taken from a token whose signature verified. */
+export async function mintGuestToken(env: GuestEnv, ttlMs: number = GUEST_TOKEN_TTL_MS, aid: string = crypto.randomUUID()): Promise<{ token: string; expiresAt: number } | null> {
   if (!env.JWT_SECRET) return null;
   const exp = Date.now() + ttlMs;
-  const payload = b64url(encoder.encode(JSON.stringify({ v: 1, typ: "guest", aid: crypto.randomUUID(), iat: Date.now(), exp })));
+  const payload = b64url(encoder.encode(JSON.stringify({ v: 1, typ: "guest", aid, iat: Date.now(), exp })));
   return { token: `${payload}.${await hmacBytes(await guestKey(env.JWT_SECRET), payload)}`, expiresAt: exp };
 }
 
