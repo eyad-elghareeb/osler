@@ -2940,11 +2940,11 @@ export const en = {
     "mcp.auth.firstTime": "First time this app asks for access on this instance.",
     "mcp.auth.confirmHostLabel": "Type the host to confirm",
     "mcp.auth.confirmHostHint":
-      "Full admin access for an app on another host lasts until you revoke it (or 60 days, whichever comes first). Type {{host}} exactly.",
+      "Full admin access for an app on another host lasts until you revoke it (or 60 days, whichever comes first). Type {host} exactly.",
     "mcp.auth.confirmHostMismatch": "That does not match the host above.",
     "admin.tokens.expires": "Expires",
     "admin.tokens.revoke": "Revoke",
-    "admin.tokens.revokeTitle": "Revoke \"{{name}}\"?",
+    "admin.tokens.revokeTitle": "Revoke \"{name}\"?",
     "admin.tokens.revokeDesc": "Agents using this token lose access immediately. This cannot be undone.",
     "admin.tokens.loadError": "Couldn't load tokens",
     "admin.tokens.createError": "Couldn't create token",
