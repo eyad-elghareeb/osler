@@ -33,6 +33,15 @@ import {
 const REFRESH_AFTER_MS = 12 * 60 * 1000;
 /** A token this close to expiry is treated as gone when a URL is built. */
 const USABLE_MARGIN_MS = 30 * 1000;
+/** A forced mint is rate-limited: an error storm (a page full of images whose
+ *  token expired at the same moment) must cost one mint, not one per element. */
+const FORCE_MINT_COOLDOWN_MS = 5_000;
+
+let lastMintAt = 0;
+/** Bumped on every successful mint. An element may retry once per generation,
+ *  so a long lecture keeps working across refreshes while a genuinely broken
+ *  URL still cannot loop. */
+let generation = 0;
 
 let cached: { token: string; expiresAt: number } | null = null;
 let inFlight: Promise<string | null> | null = null;
@@ -52,7 +61,10 @@ export function mediaTokenValue(): string | null {
 export async function ensureMediaToken(force = false): Promise<string | null> {
   const apiUrl = resolveContentApiUrl();
   if (!apiUrl) return null;
-  if (!force) {
+  // A forced mint inside the cooldown reuses whatever is in hand: an error
+  // storm from a page full of media must not turn into a mint storm.
+  const cooling = Date.now() - lastMintAt < FORCE_MINT_COOLDOWN_MS;
+  if (!force || cooling) {
     const live = mediaTokenValue();
     if (live) {
       scheduleRefresh();
@@ -60,6 +72,7 @@ export async function ensureMediaToken(force = false): Promise<string | null> {
     }
   }
   if (inFlight) return inFlight;
+  lastMintAt = Date.now();
   inFlight = (async () => {
     try {
       let headers = contentRequestHeaders();
@@ -75,6 +88,7 @@ export async function ensureMediaToken(force = false): Promise<string | null> {
       const body = (await res.json()) as { token?: unknown; expiresAt?: unknown };
       if (typeof body?.token !== "string" || !body.token || typeof body.expiresAt !== "number") return null;
       cached = { token: body.token, expiresAt: body.expiresAt };
+      generation += 1;
       installMediaErrorRetry();
       scheduleRefresh();
       return cached.token;
@@ -149,8 +163,12 @@ function installMediaErrorRetry(): void {
       const src = el.src || el.currentSrc || "";
       const apiUrl = resolveContentApiUrl();
       if (!apiUrl || !src.startsWith(apiUrl)) return;
-      if (el.dataset.mediaTokenRetried === "1") return;
-      el.dataset.mediaTokenRetried = "1";
+      // One retry per token generation, not one per element forever: a lecture
+      // that outlives several tokens must be able to recover each time, and a
+      // URL that is broken for another reason still gets exactly one retry.
+      const seen = String(generation);
+      if (el.dataset.mediaTokenRetry === seen) return;
+      el.dataset.mediaTokenRetry = seen;
       void retryMediaElement(el);
     },
     true,
@@ -162,15 +180,31 @@ async function retryMediaElement(el: HTMLImageElement | HTMLVideoElement | HTMLA
   if (!token) return;
   const next = withMediaToken(el.src);
   if (!next || next === el.src) return;
-  el.src = next;
-  // Only restart a stream that never started. A video that was already playing
-  // when its token ran out keeps playing: the bytes are in flight, and forcing
-  // a reload would throw the student back to the start of the lecture.
-  if ((el instanceof HTMLVideoElement || el instanceof HTMLAudioElement) && el.readyState === 0) {
+  const streaming = el instanceof HTMLVideoElement || el instanceof HTMLAudioElement;
+  if (!streaming) {
+    el.src = next;
+    return;
+  }
+  // A stream that already started keeps its place: swapping the URL of a
+  // lecture a student is 40 minutes into must not send them back to the start.
+  // (A token that expires mid-lecture only matters on the next seek or range
+  // request, so the recovery happens at the position they are watching.)
+  const resumeAt = el.currentTime;
+  const wasPlaying = !el.paused && !el.ended;
+  const restore = () => {
     try {
-      el.load();
+      if (resumeAt > 0 && Number.isFinite(resumeAt)) el.currentTime = resumeAt;
+      if (wasPlaying) void el.play().catch(() => {});
     } catch {
       /* nothing to recover */
     }
+  };
+  el.src = next;
+  if (resumeAt > 0) el.addEventListener("loadedmetadata", restore, { once: true });
+  try {
+    el.load();
+  } catch {
+    /* nothing to recover */
   }
+  if (resumeAt <= 0) restore();
 }
