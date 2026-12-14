@@ -1112,7 +1112,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "list_content_objects",
     description:
-      "List managed content objects with id, type, title, status, and dates. Both admin tiers can inspect all users' objects; mineOnly narrows the result to your own. Filter by status, engine type, and/or language to triage without fetching bodies.",
+      "List managed content objects with id, type, title, status, and dates. You see the objects you created; a full admin token sees every user's, and mineOnly narrows any result to your own. Filter by status, engine type, and/or language to triage without fetching bodies.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1134,6 +1134,16 @@ export const TOOLS: ToolDef[] = [
       const params: unknown[] = [];
 
       if (args?.mineOnly) {
+        where.push("co.created_by = ?");
+        params.push(ctx.userId);
+      }
+      // A content_admin token is staff, not an owner: it manages its own packs
+      // and the review queue, and must not be able to enumerate another
+      // author's metadata — an exam pack's title, path and published key are
+      // already a map of the answer key the publish path refuses to hand out.
+      // Same created_by rule the HTTP list applies. Full admin scope still sees
+      // everything.
+      if (ctx.scope !== "admin") {
         where.push("co.created_by = ?");
         params.push(ctx.userId);
       }
@@ -2994,7 +3004,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "search_content",
-    description: "Search managed content objects by title, keywords, or status. Both admin tiers can inspect all users' objects.",
+    description: "Search managed content objects by title, keywords, or status. You search the objects you created; a full admin token searches every user's.",
     inputSchema: {
       type: "object",
       properties: {
@@ -3012,6 +3022,12 @@ export const TOOLS: ToolDef[] = [
       const like = `%${q}%`;
       const params: any[] = [like];
       let sql = "SELECT id, content_type, title, language, status, target_path, published_r2_key, created_at, updated_at FROM content_objects WHERE title LIKE ?";
+      // Same created_by rule as list_content_objects: metadata about another
+      // author's pack is not a content_admin's to read.
+      if (ctx.scope !== "admin") {
+        sql += " AND created_by = ?";
+        params.push(ctx.userId);
+      }
       if (args.contentType) {
         sql += " AND content_type = ?";
         params.push(args.contentType);
