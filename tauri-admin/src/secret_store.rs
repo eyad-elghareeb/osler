@@ -77,6 +77,15 @@ pub fn read(path: &Path) -> Option<String> {
 /// Write a secret document. On Windows the body goes to the Credential
 /// Manager and the file keeps only the marker; on Unix the caller's own
 /// 0600 handling is untouched.
+///
+/// Ordering matters and is the whole point of this function. The secret is set
+/// FIRST and the marker second, because a marker without a secret reads as
+/// "sealed, and the store has nothing" (a lost credential the user is asked to
+/// re-enter) while a secret without a marker reads as the old plaintext file
+/// still being live — a copy of a real credential left on disk next to a live
+/// one. So if the marker cannot be written, the secret is rolled back to what
+/// it was, any plaintext file is removed, and the call fails loudly: nothing is
+/// left that is half-migrated.
 #[cfg(windows)]
 pub fn write(path: &Path, body: &str) -> Result<(), String> {
     if body.len() > MAX_SEALED_BYTES {
@@ -86,8 +95,27 @@ pub fn write(path: &Path, body: &str) -> Result<(), String> {
             MAX_SEALED_BYTES
         ));
     }
-    entry(path)?.set_password(body).map_err(|e| e.to_string())?;
-    std::fs::write(path, marker()).map_err(|e| e.to_string())
+    let e = entry(path)?;
+    // What the store held before this write, so a failed marker write can put
+    // it back instead of leaving the new secret behind an index that does not
+    // describe it.
+    let previous = e.get_password().ok();
+    e.set_password(body).map_err(|err| format!("Could not store the secret: {err}"))?;
+    if let Err(err) = std::fs::write(path, marker()) {
+        let rolled_back = match previous {
+            Some(old) => e.set_password(&old).is_ok(),
+            None => e.delete_credential().is_ok(),
+        };
+        // Never leave a plaintext copy behind: without the marker, read() would
+        // hand it back as if it were current.
+        let _ = std::fs::remove_file(path);
+        return Err(format!(
+            "Could not write the sealed marker at {}: {err}. The stored secret was {}. Sign in again to store it.",
+            path.display(),
+            if rolled_back { "rolled back" } else { "left in place, because the rollback also failed" }
+        ));
+    }
+    Ok(())
 }
 
 /// Forget a secret: the credential store entry and the marker file.
