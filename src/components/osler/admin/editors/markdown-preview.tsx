@@ -33,6 +33,15 @@ export const PREVIEW_MARKDOWN_STYLES = `
   .preview-md h3 { font-size: 1.1rem; font-weight: 600; margin: 1rem 0 0.4rem; color: var(--foreground); }
   .preview-md p { margin: 0.6rem 0; line-height: 1.7; }
   .preview-md ul, .preview-md ol { padding-inline-start: 1.5rem; margin: 0.5rem 0; }
+  /* Tailwind's preflight removes list markers; the preview needs them back or
+     numbered answers lose their numbers. */
+  .preview-md ul { list-style: disc outside; }
+  .preview-md ol { list-style: decimal outside; }
+  .preview-md ul ul { list-style: circle outside; }
+  .preview-md ul ul ul { list-style: square outside; }
+  .preview-md ol ol { list-style: lower-alpha outside; }
+  .preview-md ol ul, .preview-md ul ol { list-style: inherit; }
+  .preview-md li > p { margin: 0.15rem 0; }
   .preview-md li { margin: 0.2rem 0; }
   .preview-md blockquote { border-inline-start: 3px solid var(--info); background: color-mix(in oklch, var(--info) 10%, transparent); margin: 0.75rem 0; padding: 0.5rem 1rem; border-radius: 0 0.25rem 0.25rem 0; }
   .preview-md code { font-family: var(--font-geist-mono), ui-monospace, monospace; background: var(--muted); color: var(--foreground); padding: 0.15rem 0.35rem; border-radius: 0.25rem; font-size: 0.85em; }
