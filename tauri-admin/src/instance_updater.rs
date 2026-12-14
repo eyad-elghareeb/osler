@@ -237,15 +237,19 @@ fn apply_instance_patch_sync(target_root: PathBuf) -> Result<Value, String> {
             if is_core_update_path(&rel_str) && !is_protected_path(&rel_str) {
                 let tgt_file = target_root.join(rel);
 
-                // If target file exists, back it up first
+                // If target file exists, back it up first. A backup that fails
+                // ABORTS the update for that file: overwriting a file we could
+                // not save is exactly the state rollback cannot recover from,
+                // and the whole point of this directory is that it can.
                 if tgt_file.is_file() {
                     let backup_file = backup_dir.join(rel);
                     if let Some(parent) = backup_file.parent() {
-                        let _ = fs::create_dir_all(parent);
+                        fs::create_dir_all(parent)
+                            .map_err(|e| format!("Failed to create backup dir for {}: {}", rel_str, e))?;
                     }
-                    if fs::copy(&tgt_file, &backup_file).is_ok() {
-                        backed_up_count += 1;
-                    }
+                    fs::copy(&tgt_file, &backup_file)
+                        .map_err(|e| format!("Could not back up {} before updating it: {}", rel_str, e))?;
+                    backed_up_count += 1;
                 }
 
                 // Copy source file to target
