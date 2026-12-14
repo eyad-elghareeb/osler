@@ -42,8 +42,10 @@ eq(menuNavTarget("Enter", 1, 3), null, "Enter is not menu navigation");
 eq(menuNavTarget("Escape", 1, 3), null, "Escape is handled by the close listener");
 eq(menuNavTarget("ArrowDown", 0, 0), null, "an empty menu has nowhere to move");
 
-const src = readFileSync("src/components/osler/content-context-menu.tsx", "utf8");
-const uw = readFileSync("src/components/osler/qbank/uworld/uworld-ui.tsx", "utf8");
+// Normalise line endings: on a Windows checkout (autocrlf, no .gitattributes)
+// the sources are CRLF and the multi-line needles below would never match.
+const src = readFileSync("src/components/osler/content-context-menu.tsx", "utf8").replaceAll("\r\n", "\n");
+const uw = readFileSync("src/components/osler/qbank/uworld/uworld-ui.tsx", "utf8").replaceAll("\r\n", "\n");
 const has = (needle, label, haystack = src) => {
   if (!haystack.includes(needle)) failures.push(label);
 };
