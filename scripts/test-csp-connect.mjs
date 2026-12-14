@@ -94,7 +94,9 @@ export function allows(sources, target, selfOrigin) {
   return false;
 }
 
-const text = readFileSync(join(root, "public/_headers"), "utf8");
+// Normalise CRLF (Windows autocrlf checkout): the parser splits on \n and a
+// trailing \r defeats the header-line regex, so no header is ever captured.
+const text = readFileSync(join(root, "public/_headers"), "utf8").replaceAll("\r\n", "\n");
 const headers = globalHeaders(text);
 const csp = headers["content-security-policy"];
 
