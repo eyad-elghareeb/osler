@@ -38,9 +38,12 @@ export const PREVIEW_MARKDOWN_STYLES = `
   .preview-md code { font-family: var(--font-geist-mono), ui-monospace, monospace; background: var(--muted); color: var(--foreground); padding: 0.15rem 0.35rem; border-radius: 0.25rem; font-size: 0.85em; }
   .preview-md pre { background: var(--muted); color: var(--foreground); padding: 1rem; border-radius: 0.5rem; overflow-x: auto; margin: 0.75rem 0; }
   .preview-md pre code { background: transparent; padding: 0; }
-  .preview-md table { border-collapse: collapse; width: 100%; margin: 0.75rem 0; }
-  .preview-md th, .preview-md td { border: 1px solid var(--border); padding: 0.4rem 0.6rem; text-align: start; font-size: 0.9em; color: var(--foreground); overflow-wrap: anywhere; }
-  .preview-md th { background: var(--muted); font-weight: 600; color: var(--foreground); }
+  .preview-md table { border-collapse: collapse; width: 100%; margin: 0.75rem 0; font-size: 0.875rem; }
+  .preview-md th, .preview-md td { border: none; border-bottom: 1px solid color-mix(in oklch, var(--border) 50%, transparent); padding: 0.625rem 0.875rem; text-align: start; color: var(--foreground); overflow-wrap: anywhere; }
+  .preview-md th { border-bottom: 1px solid var(--border); font-weight: 600; color: var(--muted-foreground); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
+  .preview-md tr:last-child td { border-bottom: none; }
+  .preview-md th[align="right"], .preview-md td[align="right"] { text-align: end; }
+  .preview-md th[align="center"], .preview-md td[align="center"] { text-align: center; }
   .preview-md img { max-width: 100%; border-radius: 0.5rem; margin: 0.75rem 0; }
   .preview-md hr { border: none; border-top: 1px solid var(--border); margin: 1.5rem 0; }
   .preview-md a { color: var(--primary); text-decoration: underline; }
