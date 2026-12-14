@@ -10654,8 +10654,18 @@ export default {
         const presented = typeof body?.refresh === "string" ? body.refresh : guestTokenFromRequest(request, url);
         const renewing = await verifyGuestToken(env, presented, GUEST_RENEW_GRACE_MS);
         if (!renewing && env.TURNSTILE_ENABLED === "true") {
-          const turnstileToken = typeof body?.turnstileToken === "string" ? body.turnstileToken : undefined;
-          if (!await verifyTurnstile(turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
+          // A signed-in student is not a bot and has no widget to solve: the
+          // guest challenge exists for callers with no credential at all. The
+          // only mint path used to be the guest login screen, so a student who
+          // opened the site in a fresh browser (no credential in storage yet)
+          // got 401 on every pack and every image. A session is proof enough —
+          // the same shape /v1/guest/presence already uses. Turnstile still
+          // gates every caller that has neither a credential nor a session.
+          const mintSession = await requireUser(request, env, ctx).catch(() => null);
+          if (!mintSession) {
+            const turnstileToken = typeof body?.turnstileToken === "string" ? body.turnstileToken : undefined;
+            if (!await verifyTurnstile(turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
+          }
         }
         // A renewal keeps the presented credential's contributor id, so stats
         // dedup and presence see one stable guest per device (see mintGuestToken).

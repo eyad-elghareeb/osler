@@ -20,6 +20,7 @@
  */
 
 import { getConfig } from "./config";
+import { readStoredCloudSession } from "./cloud/session-store";
 
 const STORAGE_KEY = "osler-guest-credential";
 /** Renew this long before expiry, so a student never hits a 401 mid-pack. */
@@ -103,6 +104,36 @@ export function guestCredentialHeaders(): Record<string, string> {
   return token ? { "x-osler-guest": token } : {};
 }
 
+/** This tab's signed-in session bearer, or null for a guest tab.
+ *
+ *  Read straight from the session store: the content paths run on every pack,
+ *  image and manifest load, and must not pay the side effects of the whole
+ *  cloud module for a value that is usually absent. */
+function sessionBearer(): string | null {
+  try {
+    const session = readStoredCloudSession();
+    if (!session || session.expiresAt <= Date.now()) return null;
+    return session.token || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Headers for a fetch-based content request: the guest credential when this
+ *  device holds one, otherwise the session bearer.
+ *
+ *  Never both. The worker checks the guest credential first, so the pair buys
+ *  nothing, and `authorization` is a custom header: sending it turns a simple
+ *  cross-origin GET into a preflighted one, which costs an extra request on
+ *  every distinct content path. The bearer therefore rides only when it is the
+ *  last credential left — a signed-in student whose credential mint failed. */
+export function contentRequestHeaders(): Record<string, string> {
+  const token = guestCredentialToken();
+  if (token) return { "x-osler-guest": token };
+  const bearer = sessionBearer();
+  return bearer ? { authorization: `Bearer ${bearer}` } : {};
+}
+
 /** Append the credential to a Worker content URL. Local `/osler-content/`
  *  URLs and other origins are returned untouched. */
 export function withGuestCredential(url: string): string {
@@ -152,9 +183,13 @@ export async function ensureGuestCredential(force = false): Promise<string | nul
   const renewable = previous && previous.expiresAt + RENEW_GRACE_MS > Date.now() ? previous.token : null;
   inFlight = (async () => {
     try {
+      const bearer = sessionBearer();
       const res = await fetch(`${apiUrl}/v1/guest/token`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        // A signed-in student mints on the strength of the session: the worker
+        // skips Turnstile for an authenticated caller, so a fresh browser with
+        // no credential yet is not sent to a widget it has no way to reach.
+        headers: { "content-type": "application/json", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
         body: JSON.stringify(renewable ? { refresh: renewable } : {}),
         credentials: "omit",
       });

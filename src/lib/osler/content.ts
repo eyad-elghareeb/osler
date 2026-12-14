@@ -38,7 +38,7 @@ import {
   packBasePath as resolvePackBasePath,
   cacheBust,
 } from "./content-url";
-import { ensureGuestCredential, withGuestCredential } from "./guest-credential";
+import { ensureGuestCredential, withGuestCredential, contentRequestHeaders } from "./guest-credential";
 
 export { fetchWithLocalFallback as fetchWithLocalFallback };
 
@@ -64,7 +64,7 @@ const CONTENT_FETCH_STALL_MS = 15_000;
  */
 const STALL_SUSPEND_SLACK = 2;
 
-function fetchWithStallBound(url: string, timeoutMs: number = CONTENT_FETCH_STALL_MS): Promise<Response> {
+function fetchWithStallBound(url: string, timeoutMs: number = CONTENT_FETCH_STALL_MS, headers?: Record<string, string>): Promise<Response> {
   const ctrl = new AbortController();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let armedAt = Date.now();
@@ -88,7 +88,7 @@ function fetchWithStallBound(url: string, timeoutMs: number = CONTENT_FETCH_STAL
   };
 
   arm();
-  return fetch(url, { signal: ctrl.signal }).finally(() => {
+  return fetch(url, headers && Object.keys(headers).length ? { signal: ctrl.signal, headers } : { signal: ctrl.signal }).finally(() => {
     if (timer !== null) clearTimeout(timer);
     timer = null;
   });
@@ -101,18 +101,24 @@ async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): 
   // connection surfaces as a catchable error instead of an eternal hang —
   // the hub error state ("couldn't load, retry") then has a chance to fire.
   try {
-    let response = await fetchWithStallBound(primaryUrl);
+    // The guest credential normally rides in the URL (?g=), which keeps these
+    // requests simple and preflight-free. contentRequestHeaders() is empty in
+    // that case, and carries the session bearer only when the device holds no
+    // credential at all — the case where a signed-in student would otherwise
+    // be locked out of every pack by a failed mint.
+    let response = await fetchWithStallBound(primaryUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders());
     // A 401 means the guest credential is missing or expired (content is for
     // students only). Mint one and retry the same URL once with the fresh
     // credential — a cold boot races the mint.
     if (response.status === 401) {
       const token = await ensureGuestCredential(true);
-      if (token) response = await fetchWithStallBound(withGuestCredential(primaryUrl));
+      if (token) response = await fetchWithStallBound(withGuestCredential(primaryUrl), CONTENT_FETCH_STALL_MS, contentRequestHeaders());
+      else response = await fetchWithStallBound(primaryUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders());
     }
     if (response.ok) return response;
     // If primary returned a non-ok status (e.g. 404) and fallback is distinct, try fallback
     if (primaryUrl !== fallbackUrl) {
-      const fallbackRes = await fetchWithStallBound(fallbackUrl);
+      const fallbackRes = await fetchWithStallBound(fallbackUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders());
       if (fallbackRes.ok) return fallbackRes;
     }
     return response;
@@ -120,7 +126,7 @@ async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): 
     // Network failure (offline, DNS, timeout, WebKit stall). If fallbackUrl is different, try it.
     if (primaryUrl !== fallbackUrl) {
       try {
-        const fallbackRes = await fetchWithStallBound(fallbackUrl);
+        const fallbackRes = await fetchWithStallBound(fallbackUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders());
         if (fallbackRes.ok) return fallbackRes;
       } catch {
         // Both failed
