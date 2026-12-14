@@ -1017,6 +1017,14 @@ function cors(origin: string): Record<string, string> {
     "if-none-match",
     "if-unmodified-since",
     "x-osler-realtime-conn",
+    // The guest content credential rides as a request header on every
+    // cross-origin content fetch (src/lib/osler/guest-credential.ts), and a
+    // custom header always triggers a preflight. Missing from this list, the
+    // browser refuses the request before it is sent: announcements and
+    // notification settings stop working for everyone, and guest presence,
+    // analytics and qbank stats silently never arrive. Nothing in the vitest
+    // suite can see that, because no test runs a preflight.
+    "x-osler-guest",
     "x-support-token",
     ...[...SYNC_KINDS, ...RETIRED_SYNC_KINDS].map((kind) => `x-sync-since-${kind}`),
   ].join(", ");
