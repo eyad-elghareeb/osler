@@ -20,7 +20,6 @@
  */
 
 import { getConfig } from "./config";
-import { readStoredCloudSession } from "./cloud/session-store";
 
 const STORAGE_KEY = "osler-guest-credential";
 /** Renew this long before expiry, so a student never hits a 401 mid-pack. */
@@ -104,16 +103,25 @@ export function guestCredentialHeaders(): Record<string, string> {
   return token ? { "x-osler-guest": token } : {};
 }
 
-/** This tab's signed-in session bearer, or null for a guest tab.
+/** Reader for this tab's signed-in session bearer, registered by the cloud
+ *  session store (./cloud/session-store.ts).
  *
- *  Read straight from the session store: the content paths run on every pack,
- *  image and manifest load, and must not pay the side effects of the whole
- *  cloud module for a value that is usually absent. */
+ *  A hook rather than an import on purpose: this module sits underneath every
+ *  content URL builder and is bundled on its own by several build tests, so it
+ *  must not pull the storage graph in behind it. */
+let sessionBearerReader: (() => string | null) | null = null;
+
+/** Register the session bearer reader. Called once by the session store. */
+export function setSessionBearerReader(reader: () => string | null): void {
+  sessionBearerReader = reader;
+}
+
+/** This tab's signed-in session bearer, or null for a guest tab (or when the
+ *  session store has not been loaded yet, which only costs the fallback). */
 function sessionBearer(): string | null {
+  if (!sessionBearerReader) return null;
   try {
-    const session = readStoredCloudSession();
-    if (!session || session.expiresAt <= Date.now()) return null;
-    return session.token || null;
+    return sessionBearerReader();
   } catch {
     return null;
   }

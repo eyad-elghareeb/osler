@@ -7,6 +7,7 @@
  * name here, so callers keep importing from `@/lib/osler/cloud`.
  */
 import { setActiveAccountScope } from "@/lib/osler/storage";
+import { setSessionBearerReader } from "../guest-credential";
 import type { AuthResponse, CloudSession } from "../cloud";
 
 const SESSION_STORAGE_KEY = "osler-cloud-session-v1";
@@ -195,4 +196,13 @@ export function subscribeSessionChanges(cb: (kind: SessionChangeKind, username: 
   ch.addEventListener("message", handler);
   return () => ch.removeEventListener("message", handler);
 }
+// The content paths need this tab's bearer when the device holds no guest
+// credential — a signed-in student whose credential mint failed. Registering
+// here keeps guest-credential.ts free of the storage graph (see the hook's
+// comment there).
+setSessionBearerReader(() => {
+  const session = readStoredCloudSession();
+  if (!session || !session.token || session.expiresAt <= Date.now()) return null;
+  return session.token;
+});
 // ─────────────────────────────────────────────────────────────────────────────
