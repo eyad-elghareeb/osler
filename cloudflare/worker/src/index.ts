@@ -9495,6 +9495,12 @@ function parseAuditDetail(raw: unknown): unknown {
         return json({ ok: true, status: "published", hybridKeys, moved, previousKey, publishedKey, assetsTruncated, assetsFailed, assetsSkipped }, 200, origin, log);
       }
       if (request.method === "POST" && action === "validate") {
+        // Validation reads the draft and returns what is wrong with it, which is
+        // a read of the author's content by another name: without this gate a
+        // content_admin could make the worker parse any draft in the instance
+        // and hand back its validation errors. Same owner-or-admin gate as the
+        // body GET above.
+        if (!canReadObject) return denyUnreadable();
         // Library content is markdown/html/pdf — not JSON-parseable, and
         // validating it reported every article as invalid.
         if (obj.content_type === "library") return json({ errors: [] }, 200, origin, log);
