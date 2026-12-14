@@ -38,6 +38,7 @@ import {
   packBasePath as resolvePackBasePath,
   cacheBust,
 } from "./content-url";
+import { ensureGuestCredential, withGuestCredential } from "./guest-credential";
 
 export { fetchWithLocalFallback as fetchWithLocalFallback };
 
@@ -100,7 +101,14 @@ async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): 
   // connection surfaces as a catchable error instead of an eternal hang —
   // the hub error state ("couldn't load, retry") then has a chance to fire.
   try {
-    const response = await fetchWithStallBound(primaryUrl);
+    let response = await fetchWithStallBound(primaryUrl);
+    // A 401 means the guest credential is missing or expired (content is for
+    // students only). Mint one and retry the same URL once with the fresh
+    // credential — a cold boot races the mint.
+    if (response.status === 401) {
+      const token = await ensureGuestCredential(true);
+      if (token) response = await fetchWithStallBound(withGuestCredential(primaryUrl));
+    }
     if (response.ok) return response;
     // If primary returned a non-ok status (e.g. 404) and fallback is distinct, try fallback
     if (primaryUrl !== fallbackUrl) {
@@ -170,11 +178,11 @@ export function nodeUrls(node: ContentTreeNode): string[] {
     if (!v || url.includes("v=")) return url;
     return `${url}${url.includes("?") ? "&" : "?"}v=${encodeURIComponent(v)}`;
   }
-  const urls = (node.files ?? []).map((f) => bust(`${base}${f}`));
+  const urls = (node.files ?? []).map((f) => withGuestCredential(bust(`${base}${f}`)));
   // Entries from a pack's `media/` subfolder (uploaded videos) keep their
   // `media/` prefix in the manifest; everything else lives under `images/`.
   for (const img of node.images ?? []) {
-    urls.push(bust(img.includes("/") ? `${base}${img}` : `${base}images/${img}`));
+    urls.push(withGuestCredential(bust(img.includes("/") ? `${base}${img}` : `${base}images/${img}`)));
   }
   return urls;
 }

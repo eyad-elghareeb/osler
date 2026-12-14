@@ -52,6 +52,7 @@
 
 import { getConfig } from "@/lib/osler/config";
 import { readCloudSession } from "@/lib/osler/cloud";
+import { ensureGuestCredential, guestCredentialHeaders } from "@/lib/osler/guest-credential";
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
@@ -447,6 +448,13 @@ export async function flush(): Promise<void> {
   const session = readCloudSession();
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
+  else {
+    // Guests report with the credential the worker issued (the ingest route
+    // takes nothing less). Best-effort: if the mint fails, this flush is
+    // dropped like any other unreachable batch.
+    if (!guestCredentialHeaders()["x-osler-guest"]) await ensureGuestCredential();
+    Object.assign(headers, guestCredentialHeaders());
+  }
 
   try {
     while (buffer.length > 0) {

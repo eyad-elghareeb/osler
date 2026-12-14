@@ -37,6 +37,7 @@
 
 import { adminApi, MULTIPART_THRESHOLD_BYTES } from "@/components/osler/admin/admin-api";
 import { resolvedCloudApiUrlSync } from "@/lib/osler/cloud";
+import { withGuestCredential } from "@/lib/osler/guest-credential";
 
 /** Sanitise a filename for safe R2 storage.
  *  - lower-case
@@ -316,15 +317,19 @@ export async function uploadImageForEditor(
 export function r2KeyToWorkerUrl(r2Key: string): string | null {
   const apiUrl = resolvedCloudApiUrlSync();
   if (!apiUrl) return null;
+  // Content is students-only now, and an `<img src>` or a bare fetch() from
+  // the admin panel cannot send a bearer — so the URL carries the guest
+  // credential when this tab has one (useAssetUrl falls back to an
+  // authenticated fetch when it does not).
   if (r2Key.startsWith("content-files/")) {
     const rel = r2Key.slice("content-files/".length);
     const encoded = rel.split("/").map(encodeURIComponent).join("/");
-    return `${apiUrl}/v1/content/${encoded}`;
+    return withGuestCredential(`${apiUrl}/v1/content/${encoded}`);
   }
   if (r2Key.startsWith("content-manifests/")) {
     const rel = r2Key.slice("content-manifests/".length);
     const encoded = rel.split("/").map(encodeURIComponent).join("/");
-    return `${apiUrl}/v1/content-manifests/${encoded}`;
+    return withGuestCredential(`${apiUrl}/v1/content-manifests/${encoded}`);
   }
   return null;
 }

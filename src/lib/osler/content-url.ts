@@ -8,6 +8,7 @@
 
 import { getConfig } from "./config";
 import { currentContentVersion } from "./content-version";
+import { resolveContentApiUrl, withGuestCredential } from "./guest-credential";
 
 /** Collapse runs of `/` in a URL path (except after `://`) to prevent double-slash R2 key mismatches. */
 function normalizeUrl(url: string): string {
@@ -23,14 +24,7 @@ function normalizeUrl(url: string): string {
  * config. Returns null when the instance is NOT cloud-enabled — callers then
  * use local content.
  */
-function resolvedApiUrl(): string | null {
-  if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_CLOUD_API_URL) {
-    return process.env.NEXT_PUBLIC_CLOUD_API_URL.replace(/\/$/, "");
-  }
-  const cfg = getConfig().cloud;
-  if (cfg.enabled && cfg.apiUrl) return cfg.apiUrl.replace(/\/$/, "");
-  return null;
-}
+const resolvedApiUrl = resolveContentApiUrl;
 
 /* ── Local paths (same-origin static files) ─────────────────────── */
 
@@ -73,7 +67,7 @@ function remotePackBasePath(apiUrl: string, category: string, nodePath: string):
  */
 export function manifestUrl(folder: string): string {
   const apiUrl = resolvedApiUrl();
-  if (apiUrl) return cacheBust(normalizeUrl(remoteManifestUrl(apiUrl, folder)));
+  if (apiUrl) return withGuestCredential(cacheBust(normalizeUrl(remoteManifestUrl(apiUrl, folder))));
   return cacheBust(localManifestUrl(folder));
 }
 
@@ -96,9 +90,11 @@ export function contentFileUrl(category: string, relativePath: string): string {
   const url = apiUrl
     ? normalizeUrl(remoteContentUrl(apiUrl, category, relativePath))
     : localContentUrl(category, relativePath);
-  // Only bust file URLs; directory bases would place ?v= before the filename.
+  // Only bust file URLs; directory bases would place ?v= before the filename
+  // (and a credential there would land in the middle of the path the caller
+  // appends to). The credential is added by whoever builds the final URL.
   if (relativePath === "" || relativePath.endsWith("/")) return url;
-  return cacheBust(url);
+  return withGuestCredential(cacheBust(url));
 }
 
 /**
@@ -121,7 +117,7 @@ export function contentFileUrl(category: string, relativePath: string): string {
 export function mediaFileUrl(category: string, relativePath: string): string {
   const apiUrl = resolvedApiUrl();
   return apiUrl
-    ? normalizeUrl(remoteContentUrl(apiUrl, category, relativePath))
+    ? withGuestCredential(normalizeUrl(remoteContentUrl(apiUrl, category, relativePath)))
     : localContentUrl(category, relativePath);
 }
 
@@ -139,5 +135,5 @@ export function packBasePath(category: string, nodePath: string): string {
  *  `?v=` the SW CacheFirst handler treats the URL as immutable, so repeat
  *  visits hit local cache only (zero Worker/R2 cost) until a publish bumps v. */
 export function packFileUrl(category: string, nodePath: string, file: string): string {
-  return cacheBust(`${packBasePath(category, nodePath)}${file}`);
+  return withGuestCredential(cacheBust(`${packBasePath(category, nodePath)}${file}`));
 }

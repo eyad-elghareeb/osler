@@ -163,6 +163,37 @@ function withWireSanitizer<T extends object>(plugin: T): T & {
   };
 }
 
+/** Content cache key: the URL without the guest credential (`g=`).
+ *
+ *  The credential is a bearer capability for reading course content, not part
+ *  of a resource's identity: it rotates every week, and keying the cache on it
+ *  would re-download every downloaded pack (and lose the offline copy) each
+ *  time. Stripping it keeps one entry per resource, exactly as before. */
+function contentCacheKey(request: Request): Request {
+  try {
+    const u = new URL(request.url);
+    if (!u.searchParams.has("g")) return request;
+    u.searchParams.delete("g");
+    return new Request(u.toString(), { method: request.method });
+  } catch {
+    return request;
+  }
+}
+
+function contentKeyUrl(u: URL): string {
+  if (!u.searchParams.has("g")) return u.href;
+  const copy = new URL(u.href);
+  copy.searchParams.delete("g");
+  return copy.toString();
+}
+
+/** Workbox plugin: cache under the credential-free key, fetch the real URL. */
+const guestKeyStrip = {
+  async cacheKeyWillBeUsed({ request }: { request: Request }) {
+    return contentCacheKey(request);
+  },
+};
+
 const cacheableResponse = withWireSanitizer({
   cacheWillUpdate: async ({ response }: { response?: Response }) =>
     response?.status === 200 ? response : null,
@@ -182,14 +213,14 @@ const cacheableImageResponse = withWireSanitizer({
 const contentRuntimeExpiration = new ExpirationPlugin({ maxEntries: 180, maxAgeSeconds: 14 * DAY_SECONDS });
 const contentVersionedFallback = new CacheFirst({
   cacheName: CONTENT_RUNTIME_CACHE,
-  plugins: [cacheableResponse, contentRuntimeExpiration],
+  plugins: [guestKeyStrip, cacheableResponse, contentRuntimeExpiration],
 });
 // A manifest is the minimum data needed to render a hub. It is CacheFirst:
 // content-version stamps give a publish a new immutable cache key, so return
 // visits can paint immediately without a manifest round trip.
 const manifestCacheFirst = new CacheFirst({
   cacheName: CONTENT_RUNTIME_CACHE,
-  plugins: [cacheableResponse, contentRuntimeExpiration],
+  plugins: [guestKeyStrip, cacheableResponse, contentRuntimeExpiration],
 });
 const contentUnversionedFallback = new NetworkFirst({
   cacheName: CONTENT_RUNTIME_CACHE,
@@ -198,7 +229,7 @@ const contentUnversionedFallback = new NetworkFirst({
   // networkTimeoutSeconds makes this strategy fall back to the cache
   // instead of leaving a hub on its skeleton forever.
   networkTimeoutSeconds: 10,
-  plugins: [cacheableResponse, contentRuntimeExpiration],
+  plugins: [guestKeyStrip, cacheableResponse, contentRuntimeExpiration],
 });
 
 // Bounded network wait for navigations: iPad radios can hang a fetch long
@@ -649,7 +680,7 @@ const runtimeCaching: RuntimeCaching[] = [
       const contentCache = await caches.open(CONTENT_CACHE);
       const runtimeCache = await caches.open(CONTENT_RUNTIME_CACHE);
 
-      let explicit = await contentCache.match(request);
+      let explicit = await contentCache.match(contentCacheKey(request));
       // Exact match only. An older ?v= entry for the same pathname must NOT
       // satisfy a newer stamp: after a publish the request carries the new
       // stamp, and serving the superseded bytes as current would have a
@@ -670,7 +701,7 @@ const runtimeCaching: RuntimeCaching[] = [
       // keep their NetworkFirst freshness.
       if (url.searchParams.has("v")) {
         for (const cache of [contentCache, runtimeCache]) {
-          const hit = await cache.match(request);
+          const hit = await cache.match(contentCacheKey(request));
           if (hit) return sanitizeWireResponse(hit);
         }
       }
@@ -895,7 +926,7 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
         // by canonical pathname + `__rsc` marker (query-independent, see
         // rscKey), route shells by canonical pathname, everything else
         // (config, manifest.webmanifest, offline.html) by exact href.
-        const key = targetCache === pageCache ? (isPayload ? rscKey(u) : shellKey(u)) : u.href;
+        const key = targetCache === pageCache ? (isPayload ? rscKey(u) : shellKey(u)) : contentKeyUrl(u);
         await targetCache.put(key, res.clone());
       }
     } catch {
@@ -994,8 +1025,8 @@ async function precacheContent(
       // downloaded in full (tens of MB on a figure-heavy bank pack) every time.
       // Unversioned URLs are deliberately NOT skipped: they carry no stamp, so
       // a cached copy could predate a publish and must keep revalidating.
-      if (u.searchParams.has("v") && (await cache.match(u.href))) {
-        cachedByPath.set(u.pathname, [new Request(url)]);
+      if (u.searchParams.has("v") && (await cache.match(contentKeyUrl(u)))) {
+        cachedByPath.set(u.pathname, [new Request(contentKeyUrl(u))]);
         results.push({ url, ok: true });
         done++;
         if (client) {
@@ -1014,8 +1045,8 @@ async function precacheContent(
       } else {
         await Promise.all(superseded.map((key) => cache.delete(key)));
         cachedByPath.delete(u.pathname);
-        await cache.put(url, res.clone());
-        cachedByPath.set(u.pathname, [new Request(url)]);
+        await cache.put(contentKeyUrl(u), res.clone());
+        cachedByPath.set(u.pathname, [new Request(contentKeyUrl(u))]);
         results.push({ url, ok: true });
       }
     } catch (e) {

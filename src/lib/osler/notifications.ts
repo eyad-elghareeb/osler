@@ -21,6 +21,7 @@
 
 import { getConfig, enabledEngines } from "@/lib/osler/config";
 import { readCloudSession } from "@/lib/osler/cloud";
+import { ensureGuestCredential, guestCredentialHeaders } from "@/lib/osler/guest-credential";
 import { currentContentVersion, onContentVersionChange } from "@/lib/osler/content-version";
 import {
   fetchContentEditEvents,
@@ -355,7 +356,12 @@ export async function fetchNotificationSettings(): Promise<NotificationSettings>
   if (Date.now() < notifSettingsMissingUntil) return { contentAlertsEnabled: true };
   try {
     const rel = NOTIF_SETTINGS_R2_KEY.replace(/^content-files\//, "");
-    const res = await fetch(`${apiUrl}/v1/content/${rel}`, { cache: "no-store" });
+    let res = await fetch(`${apiUrl}/v1/content/${rel}`, { cache: "no-store", headers: guestCredentialHeaders() });
+    // 401 = no guest credential yet (content is for students only). Mint one
+    // and ask again; the announcement feed is best-effort past that.
+    if (res.status === 401 && (await ensureGuestCredential(true))) {
+      res = await fetch(`${apiUrl}/v1/content/${rel}`, { cache: "no-store", headers: guestCredentialHeaders() });
+    }
     if (res.status === 404) {
       notifSettingsMissingUntil = Date.now() + ANNOUNCEMENTS_MISSING_COOLDOWN_MS;
       return { contentAlertsEnabled: true };
@@ -543,9 +549,11 @@ export async function fetchAnnouncements(): Promise<Announcement[]> {  const api
     // 60s max-age come from the browser HTTP cache with zero network, and
     // revalidation past that sends If-None-Match — the worker answers 304
     // with no body when the broadcast hasn't changed.
-    const res = await fetch(`${apiUrl}/v1/content/${rel}`, {
-      headers: announcementsLastEtag ? { "If-None-Match": announcementsLastEtag } : undefined,
+    const requestAnnouncements = () => fetch(`${apiUrl}/v1/content/${rel}`, {
+      headers: { ...guestCredentialHeaders(), ...(announcementsLastEtag ? { "If-None-Match": announcementsLastEtag } : {}) },
     });
+    let res = await requestAnnouncements();
+    if (res.status === 401 && (await ensureGuestCredential(true))) res = await requestAnnouncements();
     if (res.status === 304 && announcementsLastBody) {
       announcementsLastFetchAt = Date.now();
       return announcementsLastBody;

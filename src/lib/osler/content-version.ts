@@ -28,6 +28,7 @@
  */
 
 import { getConfig } from "./config";
+import { ensureGuestCredential } from "./guest-credential";
 
 const POLL_INTERVAL_MS = 180_000;
 const POLL_MAX_INTERVAL_MS = 900_000;
@@ -162,6 +163,10 @@ export function startContentVersionSync(): void {
     if (saved) currentVersion = saved;
   } catch {}
 
+  // Get the guest content credential before the first content fetch, not
+  // after a 401: the credential rides in the URL, so it must exist before the
+  // URL is built. Best-effort — the fetch path retries once if it raced.
+  void ensureGuestCredential();
   void refreshContentVersion(true);
 
   const check = () => {

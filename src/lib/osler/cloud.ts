@@ -21,6 +21,7 @@ import {
   startRealtime,
   stopRealtime,
 } from "./cloud/realtime";
+import { adoptGuestCredential, ensureGuestCredential, guestCredentialHeaders } from "./guest-credential";
 
 /** Set in sessionStorage when a stored cloud session could not be restored
  *  (revoked / expired beyond the refresh grace). The login screen reads and
@@ -256,10 +257,14 @@ export async function cloudUsernameAvailable(username: string): Promise<boolean>
  *  never reaches the auth endpoints, so the bot check runs through this
  *  dedicated pre-auth endpoint instead. */
 export async function verifyGuestTurnstile(turnstileToken: string): Promise<boolean> {
-  const result = await request<{ ok: boolean }>("/v1/guest/verify", {
+  const result = await request<{ ok: boolean; token?: string; expiresAt?: number }>("/v1/guest/verify", {
     method: "POST",
     body: JSON.stringify({ turnstileToken }),
   });
+  // The same round trip issues the guest's content credential — content is for
+  // students only, and a guest who just passed the bot check should not need a
+  // second request (or a second challenge) to read a pack.
+  adoptGuestCredential(result.token, result.expiresAt);
   return result.ok === true;
 }
 
@@ -847,7 +852,14 @@ interface QuestionStatsResponse {
  *  UUID), so retakes/repeats never inflate aggregates. Throws on failure. */
 export async function reportQuestionStats(uid: string, aid: string, answers: Array<[string, number, number]>): Promise<void> {
   const session = readCloudSession();
-  await request("/v1/qbank/stats", { method: "POST", body: JSON.stringify({ uid, aid, answers }) }, session?.token);
+  if (!session) {
+    // Guests contribute through the credential the worker issued, so a client
+    // can no longer rotate a made-up id to stuff a question's distribution.
+    if (!guestCredentialHeaders()["x-osler-guest"]) await ensureGuestCredential();
+    await request("/v1/qbank/stats", { method: "POST", body: JSON.stringify({ uid, aid, answers }), headers: guestCredentialHeaders() });
+    return;
+  }
+  await request("/v1/qbank/stats", { method: "POST", body: JSON.stringify({ uid, aid, answers }) }, session.token);
 }
 
 /** Fetch aggregated choice stats for every question in a pack. Throws on failure. */
@@ -1132,7 +1144,14 @@ export async function fetchExamAttemptResult(examId: string, attemptId: string):
  * Throws on failure — callers treat it as best-effort.
  */
 export async function reportGuestPresence(aid: string, displayName: string): Promise<void> {
-  await request("/v1/guest/presence", { method: "POST", body: JSON.stringify({ aid, displayName }) });
+  // The worker now writes this row only for a caller holding a guest
+  // credential, and it keys the row on the credential's id (not the body's).
+  if (!guestCredentialHeaders()["x-osler-guest"]) await ensureGuestCredential();
+  await request("/v1/guest/presence", {
+    method: "POST",
+    body: JSON.stringify({ aid, displayName }),
+    headers: guestCredentialHeaders(),
+  });
 }
 
 /* ── Support tickets ──

@@ -21,10 +21,54 @@ const VERSION_KEY = "osler-lite:version";
 let version = null;
 let versionFetchedAt = 0;
 let versionPromise = null;
+/** Guest content credential — course content is for students only, and Lite
+ *  has no accounts at all, so every read carries one. */
+let guestToken = null;
+let guestPromise = null;
 
 const cacheSupported =
   typeof caches !== "undefined" &&
   (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1");
+
+/**
+ * Get (or renew) the guest credential. One POST, no account, no row: the
+ * worker signs a short-lived token the content routes accept.
+ */
+async function getGuestToken(force = false) {
+  if (!force && guestToken) return guestToken;
+  if (guestPromise) return guestPromise;
+  guestPromise = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/v1/guest/token`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(guestToken ? { refresh: guestToken } : {}),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (typeof data?.token === "string") guestToken = data.token;
+      return guestToken;
+    } catch {
+      return null;
+    } finally {
+      guestPromise = null;
+    }
+  })();
+  return guestPromise;
+}
+
+/** Append the credential. Media/img URLs need it in the query string; the
+ *  fetch paths use it the same way so there is one mechanism. */
+function withGuest(url) {
+  if (!guestToken || /[?&]g=/.test(url)) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}g=${encodeURIComponent(guestToken)}`;
+}
+
+/** Cache key: the URL without the credential, so a token rotation does not
+ *  orphan every cached pack. */
+function cacheKey(url) {
+  return url.replace(/([?&])g=[^&]*&?/, "$1").replace(/[?&]$/, "");
+}
 
 /** Encode a content path so every segment is URL-safe but `/` survives. */
 function encodePath(path) {
@@ -106,24 +150,30 @@ function withVersion(url) {
 
 /** Fetch JSON through the Cache API (network on miss). */
 async function fetchJSON(url) {
-  const full = withVersion(url);
-  const hit = await cacheMatch(full);
+  const full = withGuest(withVersion(url));
+  const key = cacheKey(full);
+  const hit = await cacheMatch(key);
   if (hit) return hit.json();
 
-  const res = await fetch(full, { headers: { accept: "application/json" } });
+  let res = await fetch(full, { headers: { accept: "application/json" } });
+  if (res.status === 401 && (await getGuestToken(true))) {
+    res = await fetch(withGuest(withVersion(url)), { headers: { accept: "application/json" } });
+  }
   if (!res.ok) throw new Error(`${res.status} ${res.statusText} — ${full}`);
-  await cachePut(full, res);
+  await cachePut(key, res);
   return res.json();
 }
 
 /** The qbank category manifest (the pack tree). */
 export async function fetchManifest() {
+  await getGuestToken();
   await getContentVersion();
   return fetchJSON(`${API_BASE}/v1/content-manifests/${CATEGORY}/manifest.json`);
 }
 
 /** One pack data file (questions.json / passages.json / prompts.json / pack.json). */
 export async function fetchPackFile(node, file) {
+  await getGuestToken();
   await getContentVersion();
   const url = `${API_BASE}/v1/content/${CATEGORY}/${encodePath(node.path + file)}`;
   return fetchJSON(url);
@@ -134,7 +184,7 @@ export function assetUrl(node, src) {
   if (!src) return "";
   if (/^(https?:)?\/\//.test(src) || src.startsWith("data:") || src.startsWith("/")) return src;
   const base = src.includes("/") ? src : `images/${src}`;
-  return withVersion(`${API_BASE}/v1/content/${CATEGORY}/${encodePath(node.path + base)}`);
+  return withGuest(withVersion(`${API_BASE}/v1/content/${CATEGORY}/${encodePath(node.path + base)}`));
 }
 
 /** Drop every cached response (used by the "clear cache" control). */

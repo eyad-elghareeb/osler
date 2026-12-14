@@ -1,0 +1,159 @@
+/**
+ * Guest content credential (client side).
+ *
+ * Course content on a cloud instance is served to students only — signed in or
+ * not. A guest has no session, so the worker issues a signed credential the
+ * content routes accept (see cloudflare/worker/src/guest-credential.ts). This
+ * module gets one, keeps it in localStorage, and hands it to every content
+ * request.
+ *
+ * Why the credential rides in the URL (`?g=`) as well as a header: images,
+ * video, audio and pdf.js all fetch through the browser, and none of them can
+ * set an Authorization header. One credential in the URL covers those and the
+ * plain fetch paths at once. It is a bearer capability to read public course
+ * material, not an identity — it carries no user id, expires in a week, and
+ * grants nothing else.
+ *
+ * Minting is cheap and idempotent: one POST, one HMAC on the worker, no row.
+ * A renewal presents the previous credential so a Turnstile-gated instance does
+ * not have to re-challenge a device that already holds one.
+ */
+
+import { getConfig } from "./config";
+
+const STORAGE_KEY = "osler-guest-credential";
+/** Renew this long before expiry, so a student never hits a 401 mid-pack. */
+const RENEW_MARGIN_MS = 12 * 60 * 60 * 1000;
+/** How long a stale credential may still be presented for a renewal (a laptop
+ *  that was closed for a week should not need the bot check again). */
+const RENEW_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface GuestCredential {
+  token: string;
+  expiresAt: number;
+}
+
+let cached: GuestCredential | null = null;
+let readFromStorage = false;
+let inFlight: Promise<string | null> | null = null;
+
+/** The Worker API base for this instance, or null when content is bundled. */
+export function resolveContentApiUrl(): string | null {
+  try {
+    if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_CLOUD_API_URL) {
+      return process.env.NEXT_PUBLIC_CLOUD_API_URL.replace(/\/$/, "");
+    }
+    const cfg = getConfig();
+    if (cfg.cloud?.enabled && cfg.cloud.apiUrl) return cfg.cloud.apiUrl.replace(/\/$/, "");
+  } catch {
+    /* no config yet */
+  }
+  return null;
+}
+
+function readStorage(): GuestCredential | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GuestCredential>;
+    if (typeof parsed?.token !== "string" || !parsed.token || typeof parsed.expiresAt !== "number") return null;
+    return { token: parsed.token, expiresAt: parsed.expiresAt };
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(value: GuestCredential | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (value) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+    else window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    /* private mode / quota — the in-memory copy still works for this session */
+  }
+}
+
+function current(): GuestCredential | null {
+  if (!readFromStorage) {
+    cached = readStorage();
+    readFromStorage = true;
+  }
+  return cached;
+}
+
+/** The credential to use right now, or null when there is none worth sending.
+ *  Synchronous on purpose: URL builders run during render. */
+export function guestCredentialToken(): string | null {
+  const value = current();
+  if (!value || value.expiresAt - RENEW_MARGIN_MS <= Date.now()) return null;
+  return value.token;
+}
+
+/** Header form, for fetch callers. Empty object when there is no credential. */
+export function guestCredentialHeaders(): Record<string, string> {
+  const token = guestCredentialToken();
+  return token ? { "x-osler-guest": token } : {};
+}
+
+/** `g=<token>` (without the leading `&`/`?`), or "" when there is none. */
+export function guestCredentialQuery(): string {
+  const token = guestCredentialToken();
+  return token ? `g=${encodeURIComponent(token)}` : "";
+}
+
+/** Append the credential to a Worker content URL. Local `/osler-content/`
+ *  URLs and other origins are returned untouched. */
+export function withGuestCredential(url: string): string {
+  const apiUrl = resolveContentApiUrl();
+  if (!apiUrl || !url.startsWith(apiUrl) || /[?&]g=/.test(url)) return url;
+  const query = guestCredentialQuery();
+  if (!query) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}${query}`;
+}
+
+/** Adopt a credential the worker returned from another call (guest Turnstile
+ *  verification hands one back), so the login path needs no second request. */
+export function adoptGuestCredential(token: unknown, expiresAt: unknown): void {
+  if (typeof token !== "string" || !token) return;
+  if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) return;
+  cached = { token, expiresAt };
+  readFromStorage = true;
+  writeStorage(cached);
+}
+
+/**
+ * Ensure this device holds a usable credential. Returns the token, or null when
+ * the instance has no cloud content (nothing to authorize) or the mint failed.
+ * Concurrent callers share one request.
+ */
+export async function ensureGuestCredential(force = false): Promise<string | null> {
+  const apiUrl = resolveContentApiUrl();
+  if (!apiUrl) return null;
+  if (!force) {
+    const token = guestCredentialToken();
+    if (token) return token;
+  }
+  if (inFlight) return inFlight;
+  const previous = current();
+  const renewable = previous && previous.expiresAt + RENEW_GRACE_MS > Date.now() ? previous.token : null;
+  inFlight = (async () => {
+    try {
+      const res = await fetch(`${apiUrl}/v1/guest/token`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(renewable ? { refresh: renewable } : {}),
+        credentials: "omit",
+      });
+      if (!res.ok) return null;
+      const body = (await res.json()) as { token?: unknown; expiresAt?: unknown };
+      adoptGuestCredential(body?.token, body?.expiresAt);
+      return typeof body?.token === "string" ? body.token : null;
+    } catch {
+      return null;
+    } finally {
+      inFlight = null;
+    }
+  })();
+  return inFlight;
+}

@@ -19,9 +19,15 @@ import { readCloudSession } from "@/lib/osler/cloud";
  * CDN URL) are passed straight through and cost nothing.
  */
 
-/** Does this URL point at a route that needs the admin bearer token? */
+/** Does this URL point at a route that needs a bearer token?
+ *
+ *  `/v1/content/` and `/v1/content-manifests/` joined the list when course
+ *  content became students-only: an `<img src>` cannot send a header, and an
+ *  admin preview must not depend on a guest credential having been minted in
+ *  this tab. Fetching the bytes with the session and handing the element an
+ *  object URL works for both. */
 function needsAdminAuth(url: string): boolean {
-  return url.includes("/v1/admin/");
+  return url.includes("/v1/admin/") || url.includes("/v1/content/") || url.includes("/v1/content-manifests/");
 }
 
 /**
