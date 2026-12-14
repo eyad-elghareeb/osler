@@ -285,6 +285,14 @@ async function validateAuthorize(env: McpOAuthEnv, params: AuthorizeParams, expe
   return { client_name: client.client_name };
 }
 
+/** The api_tokens name an OAuth grant writes for a client. Both the mint and
+ *  the consent page's "has this app been authorized here before" check use it,
+ *  so the two can never drift: the only durable record that a client was
+ *  authorized on this instance is the token row it got. */
+function oauthTokenName(clientName: unknown): string {
+  return `MCP · ${String(clientName ?? "client").slice(0, 64)}`;
+}
+
 /** Host of a redirect URI, for showing on the consent page. */
 export function redirectHostOf(raw: string): string {
   try {
@@ -334,7 +342,12 @@ export async function handleAuthorizeGet(request: Request, env: McpOAuthEnv, ori
     next.set("redirect_host", redirectHostOf(params.redirectUri));
     next.set("own_host", isOwnRedirectHost(env, params.redirectUri) ? "1" : "0");
     try {
-      const seen = await env.DB.prepare("SELECT 1 AS ok FROM mcp_oauth_codes WHERE client_id = ? LIMIT 1").bind(params.clientId).first<any>();
+      // "Has this app been authorized on this instance before?" used to query
+      // mcp_oauth_codes, whose rows are deleted as soon as they are exchanged —
+      // so the warning cried first-time on almost every consent screen, which
+      // is the opposite of useful on the one warning that should be rare. The
+      // durable evidence is the token the grant minted.
+      const seen = await env.DB.prepare("SELECT 1 AS ok FROM api_tokens WHERE name = ? LIMIT 1").bind(oauthTokenName(check.client_name)).first<any>();
       next.set("first_time", seen ? "0" : "1");
     } catch {
       // A failed lookup must not block consent; treat it as first-time (the
@@ -475,7 +488,7 @@ export async function handleToken(request: Request, env: McpOAuthEnv, origin: st
   await env.DB.prepare(
     "INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   )
-    .bind(crypto.randomUUID(), user.id, `MCP · ${String(client?.client_name ?? "client").slice(0, 64)}`, token.slice(0, "osler_mcp_".length + 6), await sha256B64Url(token), grantedScope, host.now(), expiresAt)
+    .bind(crypto.randomUUID(), user.id, oauthTokenName(client?.client_name), token.slice(0, "osler_mcp_".length + 6), await sha256B64Url(token), grantedScope, host.now(), expiresAt)
     .run();
   await host.auditLog(user.id, "mcp_oauth_token_grant", null, { client_id: claimed.client_id, scope: grantedScope, redirect_uri: claimed.redirect_uri, expires_at: expiresAt });
 
