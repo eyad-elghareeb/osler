@@ -104,7 +104,7 @@ import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./teleme
 import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mintGuestToken, verifyGuestToken, type GuestIdentity } from "./guest-credential";
-import { refreshWorkerPlan, invalidateWorkerPlan } from "./worker-plan";
+import { refreshWorkerPlan, invalidateWorkerPlan, isPaidPlan } from "./worker-plan";
 import {
   aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
   aeWebVitals, aeErrors, aeAiUsage, aeVisitorsNow, aeActiveSessions,
@@ -235,19 +235,49 @@ const QBANK_STATS_ID_MAX_LEN = 160;
 const QBANK_STATS_DAILY_WRITE_CAP = 10_000;
 
 // ── Global guard for UNAUTHENTICATED writes ──
-// The three pre-auth write routes (guest presence, analytics, qbank stats) each
-// carry their own cap, but nothing bounded their SUM: a flood could drain all
-// of them and still reach the account-wide 100K rows/day, and D1 hard-fails
-// queries once that limit is hit — taking login, sync and content down for
-// everyone. One shared counter (`unauth`) is checked before any of the three
-// writes and bumped inside their own batch, so the whole unauthenticated write
-// surface is bounded as one budget and leaves room for the flows people
-// notice.
+// The pre-auth write routes (guest presence, analytics, qbank stats) each carry
+// their own cap, but nothing bounded their SUM: a flood could drain all of them
+// and still reach the account-wide 100K rows/day, and D1 hard-fails queries once
+// that limit is hit — taking login, sync and content down for everyone. One
+// shared counter (`unauth`) is checked before any of the writes that spend it
+// and bumped inside their own batch, so the whole unauthenticated write surface
+// is bounded as one budget and leaves room for the flows people notice.
+//
+// It is a BACKSTOP, not the per-caller budget. One credential at 12 requests a
+// minute exhausted the old 25K in about 35 minutes, after which every guest's
+// presence and stats stopped and signed-in students got a user-visible 429 on
+// qstats: a cheap global denial of service. The real ceiling is now per
+// credential (see GUEST_WRITE_DAILY_CAP), and this number is sized so a single
+// caller can never spend it alone. On a free instance it also has to stay under
+// the account-wide 100K/day D1 write budget, which is why the paid figure — the
+// order of magnitude the backstop wants to be — is only used where the plan
+// actually carries that budget. Above the budget the cap protects nothing: D1
+// hard-fails the writes it was meant to ration.
 const UNAUTH_WRITE_DAILY_CAP = 25_000;
+const UNAUTH_WRITE_DAILY_CAP_PAID = 250_000;
 // Guest presence is one upsert row per device per day, so its own sub-cap is
 // far below the shared one: it is the cheapest flow to lose (an admin stat)
 // and the cheapest to flood (no account, no form).
 const GUEST_PRESENCE_DAILY_WRITE_CAP = 4_000;
+// Per-credential ceiling on the guest write routes, counted on a counter keyed
+// by the credential's contributor id. 3,000 logical rows is roughly 1,500
+// answered questions (each answer is a stats upsert plus a respondent row) plus
+// a presence report a day — far above any real student's day, and small enough
+// that exhausting the shared backstop takes many distinct credentials, each of
+// which costs a Turnstile solve to mint.
+const GUEST_WRITE_DAILY_CAP = 3_000;
+
+/** The shared unauthenticated-write backstop for this instance's plan. */
+function unauthWriteDailyCap(): number {
+  return isPaidPlan() ? UNAUTH_WRITE_DAILY_CAP_PAID : UNAUTH_WRITE_DAILY_CAP;
+}
+
+/** Daily counter name for one credential's own write budget. Prefixed so it can
+ *  never collide with the named caps (`analytics`, `unauth`, …), which are
+ *  looked up in the same table. */
+function guestWriteCounter(aid: string): string {
+  return `guest:${aid}`;
+}
 
 /** Minimum gap between `sessions.last_seen_at` heartbeats for one session.
  *  D1 bills the ROW written, not the query, so batching these would save
@@ -4501,6 +4531,10 @@ const ANALYTICS_VALID_CONNECTIONS = new Set([
 
 let dailyCounterCache: Record<string, { day: string; n: number; checkedAt: number }> = {};
 const DAILY_CAP_CACHE_TTL_MS = 60_000;
+/** Per-credential counters make this map's key count caller-driven, so it is
+ *  bounded: a flood of distinct credentials must not grow isolate memory. A
+ *  reset only costs the next check a point read. */
+const DAILY_CAP_CACHE_MAX_KEYS = 500;
 
 /** Returns the UTC date string (YYYY-MM-DD) for the given epoch ms. */
 function utcDateString(ts: number): string {
@@ -4517,6 +4551,7 @@ async function dailyWriteCountOk(env: Env, name: string, cap: number): Promise<b
   if (cached && cached.day === day && t - cached.checkedAt < DAILY_CAP_CACHE_TTL_MS) {
     return cached.n < cap;
   }
+  if (!cached && Object.keys(dailyCounterCache).length > DAILY_CAP_CACHE_MAX_KEYS) dailyCounterCache = {};
   try {
     const row = await telemetryDb(env).prepare("SELECT n FROM daily_counters WHERE name = ? AND day = ?")
       .bind(name, day)
@@ -4813,17 +4848,15 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   if (eventWritten > 0) stmts.push(dailyCounterBumpStmt(env, "analytics", eventWritten));
   if (jsErrorWritten > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_js_error", jsErrorWritten));
   if (presenceWrites > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_presence", presenceWrites));
-  // Every row this route writes also draws on the shared unauthenticated-write
-  // budget (UNAUTH_WRITE_DAILY_CAP), so analytics cannot spend the quota that
-  // login and sync need no matter how its own sub-caps are sized.
-  const unauthWritten = eventWritten + presenceWrites;
-  if (unauthWritten > 0) stmts.push(dailyCounterBumpStmt(env, "unauth", unauthWritten));
+  // Every row this route writes draws on its own named counters (above). It is
+  // off the shared unauthenticated-write budget on purpose: analytics is the
+  // cheapest surface to flood and the one nobody reads mid-exam, so it must not
+  // be able to spend the budget presence and qstats check.
   try {
     await telemetryDb(env).batch(stmts);
     if (eventWritten > 0) bumpCachedDailyCounter("analytics", eventWritten);
     if (jsErrorWritten > 0) bumpCachedDailyCounter("analytics_js_error", jsErrorWritten);
     if (presenceWrites > 0) bumpCachedDailyCounter("analytics_presence", presenceWrites);
-    if (unauthWritten > 0) bumpCachedDailyCounter("unauth", unauthWritten);
   } catch (error: any) {
     log.error("analytics ingest failed", { error: error.message, count: stmts.length });
     return json({ error: "Failed to store analytics events" }, 500, origin, log);
@@ -4873,7 +4906,7 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
     return json({ error: "Request body too large" }, 413, origin, log);
   }
   if (!(await dailyWriteCountOk(env, "qstats", QBANK_STATS_DAILY_WRITE_CAP))
-    || !(await dailyWriteCountOk(env, "unauth", UNAUTH_WRITE_DAILY_CAP))) {
+    || !(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCap()))) {
     return json({ error: "Choice stats daily write cap reached" }, 429, origin, log);
   }
 
@@ -4910,6 +4943,13 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
   }
 
   const t = now();
+  // Per-credential budget: a caller can only ever spend its own share, so one
+  // credential can no longer exhaust the shared backstop and 429 every other
+  // student for the rest of the day.
+  const budgetCounter = guestWriteCounter(aid);
+  if (!(await dailyWriteCountOk(env, budgetCounter, GUEST_WRITE_DAILY_CAP))) {
+    return json({ error: "Choice stats daily write cap reached for this device" }, 429, origin, log);
+  }
   const seen = new Set<string>();
   const stmts: D1PreparedStatement[] = [];
   for (const pair of answers) {
@@ -4949,8 +4989,10 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
   // odd-index "respondent insert" result mapping below is unaffected.
   const dataRowCount = stmts.length;
   stmts.push(dailyCounterBumpStmt(env, "qstats", dataRowCount));
-  // The shared unauthenticated-write budget moves with the same rows.
+  // The shared unauthenticated-write budget moves with the same rows, and so
+  // does this credential's own budget.
   stmts.push(dailyCounterBumpStmt(env, "unauth", dataRowCount));
+  stmts.push(dailyCounterBumpStmt(env, budgetCounter, dataRowCount));
   try {
     const results = await telemetryDb(env).batch(stmts);
     // Odd-indexed results are the respondent inserts; changes === 1 means
@@ -4958,6 +5000,7 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
     const accepted = results.filter((_, i) => i % 2 === 1).reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
     bumpCachedDailyCounter("qstats", dataRowCount);
     bumpCachedDailyCounter("unauth", dataRowCount);
+    bumpCachedDailyCounter(budgetCounter, dataRowCount);
     return json({ ok: true, accepted }, 200, origin, log);
   } catch (error: any) {
     log.error("choice stats report failed", { error: error.message, count: stmts.length });
@@ -10713,8 +10756,11 @@ export default {
         if (!aid || !displayName) return json({ error: "Invalid request" }, 400, origin, log);
         // Both budgets are advisory caps: at the ceiling the report is dropped
         // (the panel undercounts) instead of failing the client or eating the
-        // write quota login and sync need.
-        if (!(await dailyWriteCountOk(env, "unauth", UNAUTH_WRITE_DAILY_CAP))
+        // write quota login and sync need. The per-credential budget is what
+        // stops one device from spending the shared backstop alone.
+        const presenceBudget = guestWriteCounter(aid);
+        if (!(await dailyWriteCountOk(env, presenceBudget, GUEST_WRITE_DAILY_CAP))
+          || !(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCap()))
           || !(await dailyWriteCountOk(env, "guest_presence", GUEST_PRESENCE_DAILY_WRITE_CAP))) {
           return json({ ok: true }, 200, origin, log);
         }
@@ -10726,6 +10772,7 @@ export default {
           // The counters live in the telemetry database, which is a different
           // D1 binding on a sharded instance — so they cannot ride the upsert's
           // batch. Best-effort, like the row itself.
+          await bumpDailyCounter(env, presenceBudget, 1);
           await bumpDailyCounter(env, "unauth", 1);
           await bumpDailyCounter(env, "guest_presence", 1);
         } catch (e) {
@@ -10751,12 +10798,11 @@ export default {
         if (!ingestSession && !(await verifyGuestToken(env, guestTokenFromRequest(request, url)))) {
           return json({ error: "Guest credential required" }, 401, origin, log);
         }
-        // Shared unauthenticated-write budget (see UNAUTH_WRITE_DAILY_CAP).
-        // At the ceiling telemetry sheds silently — measurements are the first
-        // thing to give way, never login or sync.
-        if (!(await dailyWriteCountOk(env, "unauth", UNAUTH_WRITE_DAILY_CAP))) {
-          return json({ ok: true, accepted: 0 }, 200, origin, log);
-        }
+        // Analytics is deliberately NOT on the shared unauthenticated-write
+        // counter: it has its own event, js_error and presence counters, and
+        // while it shared the backstop a guest could spend the budget that
+        // presence and qstats read from with telemetry alone — the cheapest
+        // flow to flood dictating whether the ones students see keep working.
         return handleAnalyticsIngest(request, env, origin, log, ctx);
       }
 
