@@ -78,7 +78,8 @@ const walk = (dir) => {
   for (const entry of readdirSync(join(ROOT, dir))) {
     const full = join(ROOT, dir, entry);
     if (statSync(full).isDirectory()) out.push(...walk(relative(ROOT, full)));
-    else if (/\.(ts|tsx)$/.test(entry) && !entry.endsWith(".d.ts")) out.push(relative(ROOT, full));
+    // Normalise separators: relative() yields `\` on Windows, READER below is `/`.
+    else if (/\.(ts|tsx)$/.test(entry) && !entry.endsWith(".d.ts")) out.push(relative(ROOT, full).replaceAll("\\", "/"));
   }
   return out;
 };
