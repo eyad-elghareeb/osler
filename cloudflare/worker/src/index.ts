@@ -9795,6 +9795,12 @@ export default {
       // based and tiny; 304 when nothing new landed. A silent publish writes
       // no rows, so this stays empty for minor fixes.
       if (request.method === "GET" && url.pathname === "/v1/content/edit-events") {
+        // Students only, exactly like the manifests below: this feed names
+        // packs, their categories and how many questions changed, which is a
+        // map of what the instance publishes and when it changed. Authorized
+        // before the rate limit and before the query, in the same order as the
+        // content routes.
+        if (!(await contentAccessGranted(request, env, ctx, url))) return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
         // Its own bucket: this polls on a timer, so charging it to `content`
         // would let a lecture hall's polls starve its own manifest fetches.
         if (!rateLimit(clientIp(request), "content:edits")) {

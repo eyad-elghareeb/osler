@@ -8,6 +8,8 @@
  * content-version stamp already carried on QuestionRecord.
  */
 
+import { contentRequestHeaders, ensureGuestCredential } from "./guest-credential";
+
 export type ContentEditField =
   | "stem"
   | "context"
@@ -118,7 +120,15 @@ export async function fetchContentEditEvents(
     const url = `${baseUrl.replace(/\/$/, "")}/v1/content/edit-events?since=${encodeURIComponent(String(since))}`;
     // The worker answers 304 from its cheap MAX(id) probe when the cursor is
     // current, so no conditional header is needed here.
-    const res = await fetch(url, { cache: "no-store" });
+    const requestFeed = () => fetch(url, { cache: "no-store", headers: contentRequestHeaders() });
+    let res = await requestFeed();
+    if (res.status === 401) {
+      // This feed is students-only now: it names packs, categories and how many
+      // questions changed. A device with a live credential never reaches this
+      // branch, so a 401 here means there is nothing usable to send.
+      await ensureGuestCredential(true);
+      res = await requestFeed();
+    }
     if (res.status === 304) return { events: [], latestId: since };
     if (!res.ok) return null;
     const doc = (await res.json()) as Record<string, unknown>;
