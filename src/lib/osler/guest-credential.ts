@@ -83,10 +83,17 @@ function current(): GuestCredential | null {
 }
 
 /** The credential to use right now, or null when there is none worth sending.
- *  Synchronous on purpose: URL builders run during render. */
+ *  Synchronous on purpose: URL builders run during render.
+ *
+ *  Validity is the only test here — a credential with an hour of life left is
+ *  still sent, because render-time builders (images, video, pdf.js) have no
+ *  retry when the worker answers 401, and withholding a still-valid credential
+ *  from them broke media for the last RENEW_MARGIN_MS of every token's life.
+ *  Renewing early is ensureGuestCredential's job, on the async paths that can
+ *  wait for a mint. */
 export function guestCredentialToken(): string | null {
   const value = current();
-  if (!value || value.expiresAt - RENEW_MARGIN_MS <= Date.now()) return null;
+  if (!value || value.expiresAt <= Date.now()) return null;
   return value.token;
 }
 
@@ -134,8 +141,11 @@ export async function ensureGuestCredential(force = false): Promise<string | nul
   const apiUrl = resolveContentApiUrl();
   if (!apiUrl) return null;
   if (!force) {
-    const token = guestCredentialToken();
-    if (token) return token;
+    // Renew inside the margin so async callers never receive a credential
+    // that is about to expire — but a still-valid one is never withheld from
+    // the synchronous builders (see guestCredentialToken).
+    const existing = current();
+    if (existing && existing.expiresAt - RENEW_MARGIN_MS > Date.now()) return existing.token;
   }
   if (inFlight) return inFlight;
   const previous = current();
