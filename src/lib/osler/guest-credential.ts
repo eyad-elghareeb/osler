@@ -96,20 +96,23 @@ export function guestCredentialHeaders(): Record<string, string> {
   return token ? { "x-osler-guest": token } : {};
 }
 
-/** `g=<token>` (without the leading `&`/`?`), or "" when there is none. */
-export function guestCredentialQuery(): string {
-  const token = guestCredentialToken();
-  return token ? `g=${encodeURIComponent(token)}` : "";
-}
-
 /** Append the credential to a Worker content URL. Local `/osler-content/`
  *  URLs and other origins are returned untouched. */
 export function withGuestCredential(url: string): string {
   const apiUrl = resolveContentApiUrl();
-  if (!apiUrl || !url.startsWith(apiUrl) || /[?&]g=/.test(url)) return url;
-  const query = guestCredentialQuery();
-  if (!query) return url;
-  return `${url}${url.includes("?") ? "&" : "?"}${query}`;
+  if (!apiUrl || !url.startsWith(apiUrl)) return url;
+  const token = guestCredentialToken();
+  if (!token) return url;
+  // REPLACE an existing `g`, never keep it: the retry after a 401 is handed a
+  // URL built with the credential that just failed, and appending a second one
+  // would leave the stale token first in line.
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set("g", token);
+    return parsed.toString();
+  } catch {
+    return url;
+  }
 }
 
 /** Adopt a credential the worker returned from another call (guest Turnstile
