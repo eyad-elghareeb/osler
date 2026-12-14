@@ -355,6 +355,14 @@ pub fn download_verified(
         return Err(refusal);
     }
 
+    // R3, update signing: this is the place the signature check goes, after the
+    // digest proves the bytes arrived and before anything is moved into place.
+    // It is not wired yet and the feature ships off — see
+    // src/update_signature.rs for the three steps (keypair, OSLER_UPDATE_PUBKEY
+    // at build time, a `<asset>.sig` release asset) and `check_file` for the
+    // check itself. Until then the digest above is the only check, exactly as
+    // before.
+
     let dest = dir.join(&safe);
     if std::fs::rename(&tmp, &dest).is_err() {
         // A rename across filesystems fails; copy then drop the temporary file.
