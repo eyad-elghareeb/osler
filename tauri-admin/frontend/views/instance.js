@@ -10,7 +10,7 @@
   "use strict";
 
   const { invoke, toast, helpers } = window.OslerAdmin;
-  const { el, svgIcon, t } = helpers;
+  const { el, svgIcon, t, escapeHtml } = helpers;
 
   // Single source of truth lives in constants.js (window.OslerConstants).
   // Fall back to the inline copies only when the script failed to load.
@@ -367,7 +367,10 @@
           warnBanner.textContent = "⚠️ " + t("instance.prereqs.warnMissing");
         }
       } catch (e) {
-        listContainer.innerHTML = `<div style="color:var(--danger);font-size:0.8125rem;">${t("toast.error", { msg: String(e) })}</div>`;
+        // The message can carry Rust command stderr (a failed deploy step, a
+        // missing binary) — text, not markup, so it is escaped like every
+        // other interpolated value on this page.
+        listContainer.innerHTML = `<div style="color:var(--danger);font-size:0.8125rem;">${escapeHtml(t("toast.error", { msg: String(e) }))}</div>`;
       }
     }
 
