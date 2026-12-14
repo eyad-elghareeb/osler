@@ -24,7 +24,11 @@ let versionPromise = null;
 /** Guest content credential — course content is for students only, and Lite
  *  has no accounts at all, so every read carries one. */
 let guestToken = null;
+let guestExpiresAt = 0;
 let guestPromise = null;
+/** Renew this long before expiry (mirrors the main client's margin), so a
+ *  long-lived Lite page never renders asset URLs with a dead credential. */
+const GUEST_RENEW_MARGIN_MS = 12 * 60 * 60 * 1000;
 
 const cacheSupported =
   typeof caches !== "undefined" &&
@@ -35,7 +39,7 @@ const cacheSupported =
  * worker signs a short-lived token the content routes accept.
  */
 async function getGuestToken(force = false) {
-  if (!force && guestToken) return guestToken;
+  if (!force && guestToken && guestExpiresAt - GUEST_RENEW_MARGIN_MS > Date.now()) return guestToken;
   if (guestPromise) return guestPromise;
   guestPromise = (async () => {
     try {
@@ -46,7 +50,10 @@ async function getGuestToken(force = false) {
       });
       if (!res.ok) return null;
       const data = await res.json();
-      if (typeof data?.token === "string") guestToken = data.token;
+      if (typeof data?.token === "string") {
+        guestToken = data.token;
+        guestExpiresAt = typeof data.expiresAt === "number" ? data.expiresAt : Number.POSITIVE_INFINITY;
+      }
       return guestToken;
     } catch {
       return null;
