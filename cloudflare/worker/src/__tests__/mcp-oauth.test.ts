@@ -26,10 +26,11 @@ interface StubDbOpts {
   claimRow?: Record<string, unknown> | null;
   onCodesInsert?: (scope: unknown) => void;
   onTokenInsert?: (scopes: unknown) => void;
+  onTokenRow?: (args: unknown[]) => void;
 }
 
 function stubDb(opts: StubDbOpts = {}) {
-  const { userRole = "admin", claimedScope = "content_admin", claimRow = undefined, onCodesInsert, onTokenInsert } = opts;
+  const { userRole = "admin", claimedScope = "content_admin", claimRow = undefined, onCodesInsert, onTokenInsert, onTokenRow } = opts;
   return {
     DB: {
     prepare: (sql: string) => ({
@@ -49,7 +50,10 @@ function stubDb(opts: StubDbOpts = {}) {
         },
         run: async () => {
           if (sql.startsWith("INSERT INTO mcp_oauth_codes")) onCodesInsert?.(args[3]);
-          if (sql.startsWith("INSERT INTO api_tokens")) onTokenInsert?.(args[5]);
+          if (sql.startsWith("INSERT INTO api_tokens")) {
+            onTokenInsert?.(args[5]);
+            onTokenRow?.(args);
+          }
           return {};
         },
       }),
@@ -89,11 +93,49 @@ const authParams = async (scope?: string) => ({
 });
 
 describe("MCP OAuth scope grants", () => {
-  it("lets an admin approver grant the admin tier", async () => {
+  it("lets an admin approver grant the admin tier once the foreign host is typed", async () => {
+    // The callback is claude.ai, not this instance, so the approver must type
+    // the host — that typed value is the confirmation the consent page asks
+    // for, and it is enforced here rather than only in the page.
     let stored: unknown;
-    const res = await handleAuthorizePost(postJson(await authParams("admin")), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("admin"));
+    const res = await handleAuthorizePost(
+      postJson({ ...(await authParams("admin")), confirm_host: "claude.ai" }),
+      stubDb({ onCodesInsert: (s) => (stored = s) }),
+      "",
+      "127.0.0.1",
+      stubHost("admin"),
+    );
     expect(res.status).toBe(200);
     expect(stored).toBe("admin");
+  });
+
+  it("refuses admin scope for a foreign host with no typed confirmation", async () => {
+    // Consent phishing: a client that registers a familiar-looking name and
+    // points the redirect somewhere else must not get a permanent admin token
+    // from a single click.
+    let stored: unknown = "not-written";
+    const res = await handleAuthorizePost(
+      postJson(await authParams("admin")),
+      stubDb({ onCodesInsert: (s) => (stored = s) }),
+      "",
+      "127.0.0.1",
+      stubHost("admin"),
+    );
+    expect(res.status).toBe(400);
+    expect(stored).toBe("not-written");
+  });
+
+  it("refuses admin scope when the typed host does not match the redirect", async () => {
+    let stored: unknown = "not-written";
+    const res = await handleAuthorizePost(
+      postJson({ ...(await authParams("admin")), confirm_host: "claude.ai.evil.test" }),
+      stubDb({ onCodesInsert: (s) => (stored = s) }),
+      "",
+      "127.0.0.1",
+      stubHost("admin"),
+    );
+    expect(res.status).toBe(400);
+    expect(stored).toBe("not-written");
   });
 
   it("refuses when a content_admin approver grants the admin tier", async () => {
@@ -192,5 +234,34 @@ describe("MCP OAuth scope grants", () => {
       stubHost("admin"),
     );
     expect(res.status).toBe(400);
+  });
+});
+
+describe("MCP OAuth token lifetime", () => {
+  it("mints an expiring token, not a permanent one", async () => {
+    // A token created by a consent click must not outlive the reason it was
+    // granted: unlike a hand-minted token (expires_at NULL), OAuth tokens get
+    // a 60-day bound that verifyApiToken enforces.
+    let row: unknown[] = [];
+    const db = stubDb({ onTokenRow: (args) => (row = args) });
+    const post = (body: Record<string, unknown>) =>
+      new Request("https://worker.test/v1/mcp/oauth/token", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const res = await handleToken(
+      post({ grant_type: "authorization_code", code: "code-1", code_verifier: "verifier-123", client_id: "osler_mc_test", redirect_uri: CALLBACK }),
+      db,
+      "",
+      "127.0.0.1",
+      stubHost("admin"),
+    );
+    expect(res.status).toBe(200);
+    const expiresAt = Number(row[7]);
+    const now = 1_700_000_000_000;
+    expect(Number.isFinite(expiresAt)).toBe(true);
+    expect(expiresAt).toBeGreaterThan(now);
+    expect(expiresAt - now).toBe(60 * 24 * 60 * 60 * 1000);
   });
 });

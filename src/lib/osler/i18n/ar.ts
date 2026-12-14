@@ -2927,6 +2927,16 @@ export const ar = {
     "mcp.auth.backToApp": "العودة إلى التطبيق",
     "mcp.auth.revokeNote":
       "يمكنك إلغاء الوصول في أي وقت؛ تظهر رموز OAuth الممنوحة في قائمة رموز وكلاء الذكاء الاصطناعي بجانب الرموز اليدوية.",
+    "mcp.auth.whereTitle": "الوصول يذهب إلى",
+    "mcp.auth.whereOwn": "موقع Osler هذا",
+    "mcp.auth.whereOther": "تطبيق خارجي — ليس هذا الموقع",
+    "mcp.auth.whereDesc":
+      "التطبيق يستلم رمز وصوله على هذا العنوان. تحقق من النطاق: هو الجزء الوحيد في هذه الشاشة الذي يختاره التطبيق بحرية، والاسم المألوف أعلاه سهل التزييف.",
+    "mcp.auth.firstTime": "أول مرة يطلب فيها هذا التطبيق وصولًا على هذه النسخة.",
+    "mcp.auth.confirmHostLabel": "اكتب النطاق للتأكيد",
+    "mcp.auth.confirmHostHint":
+      "وصول الإدارة الكاملة لتطبيق على نطاق آخر يبقى حتى تلغيه (أو ٦٠ يومًا، أيهما أقرب). اكتب {{host}} بالضبط.",
+    "mcp.auth.confirmHostMismatch": "هذا لا يطابق النطاق أعلاه.",
     "admin.tokens.expires": "ينتهي",
     "admin.tokens.revoke": "إلغاء",
     "admin.tokens.revokeTitle": "إلغاء \"{{name}}\"؟",

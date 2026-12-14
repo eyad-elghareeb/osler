@@ -41,6 +41,12 @@ import type { RateLimitBucket } from "../rate-buckets";
 import type { McpEnv } from "./auth";
 
 const CODE_TTL_MS = 10 * 60 * 1000;
+/** Lifetime of a token minted through OAuth. Hand-minted tokens have no expiry
+ *  (an operator chose to make one); an OAuth token is created by whoever can
+ *  talk an admin through a consent page, so it gets a bound: 60 days is long
+ *  enough to set-and-forget a client and short enough that a mistake, or a
+ *  consent given to the wrong redirect host, stops being a permanent key. */
+export const OAUTH_TOKEN_TTL_MS = 60 * 24 * 60 * 60 * 1000;
 
 export interface McpOAuthEnv extends McpEnv {
   /** Pages-site origin the consent page lives on. */
@@ -279,11 +285,34 @@ async function validateAuthorize(env: McpOAuthEnv, params: AuthorizeParams, expe
   return { client_name: client.client_name };
 }
 
+/** Host of a redirect URI, for showing on the consent page. */
+export function redirectHostOf(raw: string): string {
+  try {
+    return new URL(raw).host;
+  } catch {
+    return "";
+  }
+}
+
+/** True when the redirect target is this deployment's own site. */
+function isOwnRedirectHost(env: McpOAuthEnv, raw: string): boolean {
+  try {
+    return new URL(raw).host === new URL(env.ALLOWED_ORIGIN || "").host;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * GET /v1/mcp/oauth/authorize — the MCP client's browser lands here. We
  * validate what we can server-side, then hand the request to the consent
  * page on the Pages origin (the SPA re-authenticates the admin there with
  * its normal session and POSTs the params back to the authorize endpoint).
+ *
+ * The page is told the redirect HOST and whether this client has ever been
+ * authorized before, because the host is the part of an OAuth consent that an
+ * attacker controls: a registered-looking client name plus a redirect to
+ * somewhere else is the whole phishing pattern. The page leads with it.
  */
 export async function handleAuthorizeGet(request: Request, env: McpOAuthEnv, origin: string, ip: string, host: McpOAuthHost): Promise<Response> {
   if (!host.rateLimit(ip, "mcp:authorize")) return oauthError(429, "rate_limited", "Too many attempts", origin);
@@ -300,6 +329,18 @@ export async function handleAuthorizeGet(request: Request, env: McpOAuthEnv, ori
     next.set("error_description", check.description.slice(0, 200));
   } else {
     next.set("client_name", check.client_name);
+    // Host only (no path/query): the page renders it as the decision, and a
+    // long URI would just push it out of view.
+    next.set("redirect_host", redirectHostOf(params.redirectUri));
+    next.set("own_host", isOwnRedirectHost(env, params.redirectUri) ? "1" : "0");
+    try {
+      const seen = await env.DB.prepare("SELECT 1 AS ok FROM mcp_oauth_codes WHERE client_id = ? LIMIT 1").bind(params.clientId).first<any>();
+      next.set("first_time", seen ? "0" : "1");
+    } catch {
+      // A failed lookup must not block consent; treat it as first-time (the
+      // louder state) rather than silently reassuring the approver.
+      next.set("first_time", "1");
+    }
   }
   return Response.redirect(`${consentBase}/mcp-authorize?${next.toString()}`, 302);
 }
@@ -340,13 +381,25 @@ export async function handleAuthorizePost(request: Request, env: McpOAuthEnv, or
     downgraded = true;
   }
 
+  // Typed confirmation for the case that costs the most: an admin-scope token
+  // issued to a host that is not ours. The page asks the approver to type the
+  // host; enforcing it HERE is what makes the ask real — a page is only a
+  // suggestion, and the request that mints the token is this one.
+  const redirectHost = redirectHostOf(params.redirectUri);
+  if (scope === "admin" && !isOwnRedirectHost(env, params.redirectUri)) {
+    const typed = (body.get("confirm_host") ?? "").trim().toLowerCase();
+    if (!redirectHost || typed !== redirectHost.toLowerCase()) {
+      return oauthError(400, "invalid_request", `Type "${redirectHost}" to confirm granting admin access to an app on that host`, origin);
+    }
+  }
+
   const code = `osler_ac_${randomId(32)}`;
   await env.DB.prepare(
     "INSERT INTO mcp_oauth_codes (code_hash, client_id, user_id, scope, redirect_uri, code_challenge, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   )
     .bind(await sha256B64Url(code), params.clientId, session.id, scope, params.redirectUri, params.codeChallenge, host.now() + CODE_TTL_MS, host.now())
     .run();
-  await host.auditLog(session.id, "mcp_oauth_authorize", null, { client_id: params.clientId, client_name: check.client_name, redirect_uri: params.redirectUri, scope, ...(downgraded ? { downgraded: true } : {}) });
+  await host.auditLog(session.id, "mcp_oauth_authorize", null, { client_id: params.clientId, client_name: check.client_name, redirect_uri: params.redirectUri, redirect_host: redirectHost, scope, ...(downgraded ? { downgraded: true } : {}) });
 
   // Best-effort cleanup of this client's expired codes (one DELETE, immune to failure).
   void env.DB.prepare("DELETE FROM mcp_oauth_codes WHERE client_id = ? AND expires_at < ?").bind(params.clientId, host.now()).run().catch(() => undefined);
@@ -412,23 +465,27 @@ export async function handleToken(request: Request, env: McpOAuthEnv, origin: st
     return deny(400, "invalid_grant", "Granted scope is no longer valid for this user", "scope_invalid", clientId);
   }
 
-  // Mint the api token (same table/format as manual tokens — mcp/auth.ts).
+  // Mint the api token (same table/format as manual tokens — mcp/auth.ts),
+  // with an expiry: this token was created by a consent click, not by an
+  // operator who meant to make a standing credential.
   const raw = randomId(32);
   const token = `osler_mcp_${raw}`;
   const client = await env.DB.prepare("SELECT client_name FROM mcp_oauth_clients WHERE client_id = ?").bind(claimed.client_id).first<any>();
+  const expiresAt = host.now() + OAUTH_TOKEN_TTL_MS;
   await env.DB.prepare(
     "INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   )
-    .bind(crypto.randomUUID(), user.id, `MCP · ${String(client?.client_name ?? "client").slice(0, 64)}`, token.slice(0, "osler_mcp_".length + 6), await sha256B64Url(token), grantedScope, host.now(), null)
+    .bind(crypto.randomUUID(), user.id, `MCP · ${String(client?.client_name ?? "client").slice(0, 64)}`, token.slice(0, "osler_mcp_".length + 6), await sha256B64Url(token), grantedScope, host.now(), expiresAt)
     .run();
-  await host.auditLog(user.id, "mcp_oauth_token_grant", null, { client_id: claimed.client_id, scope: grantedScope });
+  await host.auditLog(user.id, "mcp_oauth_token_grant", null, { client_id: claimed.client_id, scope: grantedScope, redirect_uri: claimed.redirect_uri, expires_at: expiresAt });
 
   return oauthJson(
     {
       access_token: token,
       token_type: "Bearer",
       scope: grantedScope,
-      // Long-lived like a manually minted token; revocable from the admin panel.
+      expires_in: Math.floor(OAUTH_TOKEN_TTL_MS / 1000),
+      // Expires like any OAuth token; revocable earlier from the admin panel.
     },
     200,
     origin,

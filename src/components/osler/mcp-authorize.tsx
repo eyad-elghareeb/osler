@@ -67,6 +67,9 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
 
   const [busy, setBusy] = React.useState(false);
   const [failed, setFailed] = React.useState<string | null>(null);
+  // Typed host confirmation (see needsTypedHost below) — declared with the
+  // other hooks so the early returns below cannot reorder them.
+  const [typedHost, setTypedHost] = React.useState("");
 
   // Only `admin` approvers may grant the unrestricted tier — content_admin
   // approvers are capped at content authoring; student accounts at student
@@ -99,6 +102,14 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
   const codeChallengeMethod = params.get("code_challenge_method") ?? "S256";
   const clientName = params.get("client_name") || clientId;
   const oauthError = params.get("error") as AuthzError | null;
+  // The host the token will be delivered to. The worker sends it explicitly
+  // (redirect_host) because it is the decision that matters and the client
+  // name is not; own_host says whether it is this site or someone else's.
+  const redirectHost = params.get("redirect_host") || hostOf(redirectUri);
+  const ownHost = params.get("own_host") !== "0";
+  const firstTime = params.get("first_time") === "1";
+  const needsTypedHost = grantScope === "admin" && !ownHost;
+  const typedHostOk = !needsTypedHost || typedHost.trim().toLowerCase() === redirectHost.toLowerCase();
 
   // Deny: per RFC 6749 §4.1.2.1 the user-agent is redirected back to the
   // client with error=access_denied — no server call needed.
@@ -121,12 +132,12 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
   const exitToSettings = () => router.replace(isStaff ? "/admin/settings" : "/settings/?section=agents");
 
   const allow = async () => {
-    if (busy) return;
+    if (busy || !typedHostOk) return;
     haptic("light");
     setBusy(true);
     setFailed(null);
     try {
-      const { redirect_to } = await mcpOAuth.authorize({ clientId, redirectUri, state, codeChallenge, codeChallengeMethod, scope: isStaff ? grantScope : "student" });
+      const { redirect_to } = await mcpOAuth.authorize({ clientId, redirectUri, state, codeChallenge, codeChallengeMethod, scope: isStaff ? grantScope : "student", confirmHost: needsTypedHost ? typedHost.trim() : undefined });
       haptic("success");
       if (!isSafeRedirectUri(redirect_to)) {
         setFailed(t("mcp.auth.error.invalid"));
@@ -176,7 +187,25 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
       <h1 className="text-lg font-bold tracking-tight">{t("mcp.auth.title")}</h1>
       <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed">{t("mcp.auth.subtitle")}</p>
 
-      <div className="mt-5 rounded-xl border border-border bg-muted/30 p-4">
+      {/* The host leads: it is the one field an attacker picks freely. */}
+      <div className={cn("mt-5 rounded-xl border p-4", ownHost ? "border-border bg-muted/30" : "border-warning/40 bg-warning-soft")}>
+        <p className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">{t("mcp.auth.whereTitle")}</p>
+        <p className={cn("mt-1 font-mono text-base font-bold break-all", ownHost ? "text-foreground" : "text-warning")} dir="ltr">
+          {redirectHost || t("mcp.auth.error.invalid")}
+        </p>
+        <p className={cn("text-xs mt-1 font-medium", ownHost ? "text-muted-foreground" : "text-warning")}>
+          {ownHost ? t("mcp.auth.whereOwn") : t("mcp.auth.whereOther")}
+        </p>
+        <p className="text-xs text-muted-foreground mt-2 leading-relaxed">{t("mcp.auth.whereDesc")}</p>
+        {firstTime && (
+          <p className="text-xs text-warning mt-2 flex items-start gap-1.5">
+            <TriangleAlert className="size-3.5 shrink-0 mt-0.5" />
+            <span>{t("mcp.auth.firstTime")}</span>
+          </p>
+        )}
+      </div>
+
+      <div className="mt-4 rounded-xl border border-border bg-muted/30 p-4">
         <div className="flex items-center gap-2.5">
           <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
             <Bot className="size-4" />
@@ -219,6 +248,26 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
         <p className="text-xs text-muted-foreground mt-4 leading-relaxed">{t("mcp.auth.studentOnly")}</p>
       )}
 
+      {needsTypedHost && (
+        <FormField
+          label={t("mcp.auth.confirmHostLabel")}
+          hint={t("mcp.auth.confirmHostHint", { host: redirectHost })}
+          error={typedHost && !typedHostOk ? t("mcp.auth.confirmHostMismatch") : undefined}
+          className="mt-4"
+        >
+          <input
+            value={typedHost}
+            onChange={(e) => setTypedHost(e.target.value)}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            dir="ltr"
+            placeholder={redirectHost}
+            className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm"
+          />
+        </FormField>
+      )}
+
       {userName && (
         <p className="text-xs text-muted-foreground mt-3">
           {t("mcp.auth.signedInAs")}{" "}
@@ -237,7 +286,7 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
         <Button variant="outline" onClick={deny} disabled={busy} className="flex-1">
           {t("mcp.auth.deny")}
         </Button>
-        <Button onClick={allow} loading={busy} disabled={busy} className="flex-1">
+        <Button onClick={allow} loading={busy} disabled={busy || !typedHostOk} className="flex-1">
           {t("mcp.auth.allow")}
         </Button>
       </div>
@@ -245,6 +294,16 @@ export function McpAuthorizeView({ role, userName }: { role: string | null | und
       <p className="text-2xs text-muted-foreground mt-4 leading-relaxed">{t("mcp.auth.revokeNote")}</p>
     </CenteredCard>
   );
+}
+
+/** Host of a redirect URI, for the consent screen. Mirrors the worker's
+ *  redirectHostOf so a missing param still renders something truthful. */
+function hostOf(raw: string): string {
+  try {
+    return new URL(raw).host;
+  } catch {
+    return "";
+  }
 }
 
 /** Centered modal-style card — this page is a decision point, not a hub. */

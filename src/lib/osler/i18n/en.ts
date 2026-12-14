@@ -2932,6 +2932,16 @@ export const en = {
     "mcp.auth.backToApp": "Back to the app",
     "mcp.auth.revokeNote":
       "You can revoke access anytime; OAuth-granted tokens appear in the AI Agents token list alongside manual ones.",
+    "mcp.auth.whereTitle": "Access goes to",
+    "mcp.auth.whereOwn": "This Osler site",
+    "mcp.auth.whereOther": "A third-party app — not this site",
+    "mcp.auth.whereDesc":
+      "The app receives its access token at this address. Check the host: it is the one part of this screen an app can choose freely, and a familiar-looking name above is easy to fake.",
+    "mcp.auth.firstTime": "First time this app asks for access on this instance.",
+    "mcp.auth.confirmHostLabel": "Type the host to confirm",
+    "mcp.auth.confirmHostHint":
+      "Full admin access for an app on another host lasts until you revoke it (or 60 days, whichever comes first). Type {{host}} exactly.",
+    "mcp.auth.confirmHostMismatch": "That does not match the host above.",
     "admin.tokens.expires": "Expires",
     "admin.tokens.revoke": "Revoke",
     "admin.tokens.revokeTitle": "Revoke \"{{name}}\"?",

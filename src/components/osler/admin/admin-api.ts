@@ -1863,6 +1863,9 @@ export const mcpOAuth = {
     codeChallenge: string;
     codeChallengeMethod: string;
     scope: string;
+    /** Typed host confirmation, required by the worker when admin scope is
+     *  granted to a redirect host that is not this site. */
+    confirmHost?: string;
   }) =>
     req<{ redirect_to: string }>("/v1/mcp/oauth/authorize", "POST", {
       client_id: params.clientId,
@@ -1871,6 +1874,7 @@ export const mcpOAuth = {
       code_challenge: params.codeChallenge,
       code_challenge_method: params.codeChallengeMethod,
       scope: params.scope,
+      ...(params.confirmHost ? { confirm_host: params.confirmHost } : {}),
     }),
 };
 
