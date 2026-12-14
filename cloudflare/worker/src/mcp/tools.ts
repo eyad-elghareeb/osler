@@ -136,6 +136,10 @@ function requireAdmin(ctx: McpCtx, actionName: string = "This action") {
 }
 
 async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false) {
+  // allowPublished is for two callers only: the read path that makes remix work
+  // (loadAccessibleObject) and writes gated by requireAdmin. A non-admin write
+  // helper that passes it lets any content_admin act on another author's
+  // published pack, which is what bulk_set_titles did.
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new ToolError("Valid object id required");
   const obj = await ctx.env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(id).first<any>();
   if (!obj) throw new ToolError("Content object not found");
@@ -480,7 +484,7 @@ async function rejectPack(ctx: McpCtx, id: unknown, reasonInput: unknown) {
 }
 
 async function setPackTitle(ctx: McpCtx, id: unknown, titleInput: unknown) {
-  const obj = await loadOwnedObject(ctx, id, true);
+  const obj = await loadOwnedObject(ctx, id);
   const title = typeof titleInput === "string" ? titleInput.trim().slice(0, 200) : "";
   if (!title) throw new ToolError("title must be a non-empty string (max 200 chars)");
   await ctx.env.DB.prepare("UPDATE content_objects SET title = ?, updated_at = ? WHERE id = ?")
@@ -491,7 +495,7 @@ async function setPackTitle(ctx: McpCtx, id: unknown, titleInput: unknown) {
 }
 
 async function setPackTargetPath(ctx: McpCtx, id: unknown, targetPathInput: unknown) {
-  const obj = await loadOwnedObject(ctx, id, true);
+  const obj = await loadOwnedObject(ctx, id);
   if (obj.status === "published") {
     throw new ToolError("Published objects cannot be re-pathed — unpublish to draft first, then move");
   }
