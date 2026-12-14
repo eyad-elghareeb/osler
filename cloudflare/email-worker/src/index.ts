@@ -164,6 +164,24 @@ function tokenMatches(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/** Refuse to run without a configured token. `expected` used to be built as
+ *  "Bearer " + env.EMAIL_TOKEN, so an instance with EMAIL_TOKEN unset compared
+ *  the caller's header against the literal "Bearer undefined" — anyone who
+ *  guessed that string had an open relay. An empty secret is a misconfigured
+ *  instance, not a caller error, so it answers 500 and never authenticates. */
+function relayAuthFailure(request: Request, env: Env): Response | null {
+  const secret = (env.EMAIL_TOKEN ?? "").trim();
+  if (!secret) {
+    console.error("email relay: EMAIL_TOKEN is not configured — refusing to send");
+    return Response.json({ error: "Relay is not configured" }, { status: 500 });
+  }
+  const auth = request.headers.get("authorization") ?? "";
+  if (!tokenMatches(auth, `Bearer ${secret}`)) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  return null;
+}
+
 /** RFC 2047: encode a header value as =?UTF-8?B?…?= so Arabic subjects
  *  survive every relay. Pure-ASCII values go out raw — an encoded-word
  *  wrapper around plain "Osler" / "Reset your password" is an unusual
@@ -227,11 +245,8 @@ function cleanAddress(raw: unknown): string | null {
 }
 
 async function handleSend(request: Request, env: Env): Promise<Response> {
-  const auth = request.headers.get("authorization") ?? "";
-  const expected = `Bearer ${env.EMAIL_TOKEN}`;
-  if (!tokenMatches(auth, expected)) {
-    return Response.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const authFailure = relayAuthFailure(request, env);
+  if (authFailure) return authFailure;
 
   let payload: { to?: unknown; subject?: unknown; text?: unknown; html?: unknown };
   try {
@@ -353,11 +368,8 @@ async function closeSession(session: Session): Promise<void> {
  *  session is replaced before the next message. Rate-limited or invalid
  *  entries are reported, never fail the whole call. */
 async function handleBatch(request: Request, env: Env): Promise<Response> {
-  const auth = request.headers.get("authorization") ?? "";
-  const expected = `Bearer ${env.EMAIL_TOKEN}`;
-  if (!tokenMatches(auth, expected)) {
-    return Response.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const authFailure = relayAuthFailure(request, env);
+  if (authFailure) return authFailure;
 
   let payload: { messages?: unknown };
   try {
