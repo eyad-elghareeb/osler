@@ -37,6 +37,8 @@
  * neither can ever validate as a session JWT.
  */
 
+import { currentGuestEpoch } from "./worker-plan";
+
 const encoder = new TextEncoder();
 
 /** How long an issued credential stays valid. A week keeps minting rare (one
@@ -130,13 +132,17 @@ interface SignedClaims {
   v?: unknown;
   typ?: unknown;
   aid?: unknown;
+  ep?: unknown;
   exp?: unknown;
 }
 
 /** Sign one claim set. `typ` is what keeps the token kinds apart on the way
- *  back in, alongside the key label they were signed under. */
+ *  back in, alongside the key label they were signed under. `ep` is the guest
+ *  epoch the token was minted under: bumping `worker.guestEpoch` makes every
+ *  token signed before the bump fail verification, which is the revocation
+ *  switch (see currentGuestEpoch). */
 async function signClaims(key: string, typ: string, aid: string, exp: number): Promise<string> {
-  const payload = b64url(encoder.encode(JSON.stringify({ v: 1, typ, aid, iat: Date.now(), exp })));
+  const payload = b64url(encoder.encode(JSON.stringify({ v: 1, typ, aid, iat: Date.now(), exp, ep: currentGuestEpoch() })));
   return `${payload}.${await hmacBytes(key, payload)}`;
 }
 
@@ -160,6 +166,10 @@ async function verifyClaims(key: string, token: string | null | undefined, typ: 
     return null;
   }
   if (claims?.v !== 1 || claims?.typ !== typ) return null;
+  // The epoch check is the kill switch: a token minted before an admin bump is
+  // dead from the next config refresh on (a minute per isolate at most).
+  const mintedEpoch = typeof claims.ep === "number" && Number.isFinite(claims.ep) ? Math.floor(claims.ep) : 0;
+  if (mintedEpoch !== currentGuestEpoch()) return null;
   if (typeof claims.aid !== "string" || !claims.aid || typeof claims.exp !== "number") return null;
   if (claims.exp + Math.max(0, graceMs) <= Date.now()) return null;
   return { aid: claims.aid, exp: claims.exp };

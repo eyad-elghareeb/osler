@@ -9635,6 +9635,41 @@ function parseAuditDetail(raw: unknown): unknown {
   }
 
   /* ── Config ── */
+  if (path === "/v1/admin/guest/revoke" && request.method === "POST") {
+    // Kill switch for guest credentials. Every guest credential and media token
+    // carries the epoch it was minted under; bumping worker.guestEpoch here
+    // invalidates all of them at once, on the next config refresh (a minute per
+    // isolate at most), with no per-request lookup and no D1 row per guest.
+    // Sessions are untouched: this revokes the anonymous tier only.
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+    const existing = await env.CONTENT.get(WORKER_CONFIG_KEY);
+    let cfg: Record<string, unknown> = {};
+    if (existing) {
+      try {
+        const parsed = JSON.parse(await existing.text());
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "Corrupt config" }, 500, origin, log);
+        cfg = parsed as Record<string, unknown>;
+      } catch {
+        return json({ error: "Corrupt config" }, 500, origin, log);
+      }
+    }
+    const workerSection = cfg.worker && typeof cfg.worker === "object" && !Array.isArray(cfg.worker)
+      ? { ...(cfg.worker as Record<string, unknown>) }
+      : {};
+    const nextEpoch = Math.floor(Number(workerSection.guestEpoch ?? 0) || 0) + 1;
+    workerSection.guestEpoch = nextEpoch;
+    cfg.worker = workerSection;
+    await env.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+    // Same order as the config PUT: R2 first, then drop the KV snapshot and the
+    // in-isolate caches so the new epoch applies immediately on this isolate.
+    await invalidateWorkerConfigCache(env);
+    resetCacheFlags();
+    invalidateWorkerPlan();
+    await auditLog(env, session.user.id, "revoke_guest_credentials", null, { guestEpoch: nextEpoch }, log);
+    return json({ ok: true, guestEpoch: nextEpoch }, 200, origin, log);
+  }
+
   if (path === "/v1/admin/config") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);

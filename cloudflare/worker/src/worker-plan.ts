@@ -26,7 +26,7 @@ export const PAID_BUDGET = 900;
 export const MAX_BUDGET = 900;
 const PLAN_TTL_MS = 60_000;
 
-let planMemory: { paid: boolean; at: number } | null = null;
+let planMemory: { paid: boolean; guestEpoch: number; at: number } | null = null;
 
 /** Refresh the cached plan flag from admin config. Call once per request
  *  (await it early in the fetch handler); the TTL keeps it to one read/minute
@@ -35,12 +35,17 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
   const now = Date.now();
   if (planMemory && now - planMemory.at < PLAN_TTL_MS) return;
   try {
-    const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown } }>(env);
+    const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown; guestEpoch?: unknown } }>(env);
     // readWorkerConfig returns null on ANY read failure. Keep the last known
     // plan in that case instead of silently dropping a paid instance to the
     // 40-op free ledger for a minute.
     if (cfg === null && planMemory) return;
-    planMemory = { paid: cfg?.worker?.paidPlan === true, at: now };
+    const epoch = Number(cfg?.worker?.guestEpoch);
+    planMemory = {
+      paid: cfg?.worker?.paidPlan === true,
+      guestEpoch: Number.isFinite(epoch) && epoch > 0 ? Math.floor(epoch) : 0,
+      at: now,
+    };
   } catch {
     // A failed read must not change the last known plan (fail-safe).
   }
@@ -48,6 +53,17 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
 
 export function isPaidPlan(): boolean {
   return planMemory?.paid === true;
+}
+
+/** The guest credential epoch this instance is on. Every guest credential and
+ *  media token carries the epoch it was minted under, and verification rejects
+ *  anything older — so bumping `worker.guestEpoch` in the instance config is a
+ *  kill switch for every credential already issued, with no per-request lookup
+ *  (this comes from the same config read the plan flag uses, cached a minute
+ *  per isolate). A read failure keeps the last known epoch, so a revocation
+ *  stays in force rather than silently lapsing. */
+export function currentGuestEpoch(): number {
+  return planMemory?.guestEpoch ?? 0;
 }
 
 /** Effective budget for an explicit override or the cached plan flag. */
@@ -61,4 +77,9 @@ export function workerOpBudget(env: PlanEnv): number {
 /** Drop the cached flag after an admin config write. */
 export function invalidateWorkerPlan(): void {
   planMemory = null;
+}
+
+/** Test seam: set the cached plan and guest epoch without a config read. */
+export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number): void {
+  planMemory = { paid, guestEpoch, at: Date.now() };
 }

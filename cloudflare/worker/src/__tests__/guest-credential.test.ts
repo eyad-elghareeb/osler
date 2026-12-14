@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GUEST_TOKEN_TTL_MS, MEDIA_TOKEN_TTL_MS, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken } from "../guest-credential";
+import { __setWorkerPlanForTests } from "../worker-plan";
 
 const env = { JWT_SECRET: "test-secret-for-guest-credentials" };
 
@@ -81,5 +82,23 @@ describe("media tokens", () => {
   it("rejects a token signed under a different secret", async () => {
     const minted = await mintMediaToken(env);
     expect(await verifyMediaToken({ JWT_SECRET: "a-different-secret" }, minted!.token)).toBeNull();
+  });
+});
+
+describe("guest epoch (revocation switch)", () => {
+  it("invalidates every credential and media token minted before a bump", async () => {
+    __setWorkerPlanForTests(false, 3);
+    const guest = await mintGuestToken(env);
+    const media = await mintMediaToken(env);
+    expect(await verifyGuestToken(env, guest!.token)).not.toBeNull();
+    expect(await verifyMediaToken(env, media!.token)).not.toBeNull();
+    // An admin bump: everything issued under epoch 3 is dead at once.
+    __setWorkerPlanForTests(false, 4);
+    expect(await verifyGuestToken(env, guest!.token)).toBeNull();
+    expect(await verifyMediaToken(env, media!.token)).toBeNull();
+    // Tokens minted after the bump work again.
+    const fresh = await mintGuestToken(env);
+    expect(await verifyGuestToken(env, fresh!.token)).not.toBeNull();
+    __setWorkerPlanForTests(false, 0);
   });
 });
