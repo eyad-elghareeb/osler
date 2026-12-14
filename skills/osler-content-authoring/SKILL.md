@@ -197,7 +197,7 @@ This skill provides complete schemas, authoring patterns, MCP tool workflows, sa
     {
       "id": "wp1",
       "prompt": "Outline the diagnostic criteria and initial fluid resuscitation protocol for severe diabetic ketoacidosis (DKA).",
-      "sampleAnswer": "DKA criteria: Hyperglycemia >200 mg/dL, arterial pH <7.3, serum bicarbonate <15 mEq/L, ketonemia. Resuscitation: Initial 0.9% isotonic saline at 1000 mL/hr...",
+      "modelAnswer": "DKA criteria: Hyperglycemia >200 mg/dL, arterial pH <7.3, serum bicarbonate <15 mEq/L, ketonemia. Resuscitation: Initial 0.9% isotonic saline at 1000 mL/hr...",
       "rubric": [
         { "id": "r1", "criterion": "Identified biochemical criteria (pH, HCO3, glucose, ketones)", "maxPoints": 5 },
         { "id": "r2", "criterion": "Specified 0.9% normal saline initial fluid rate and potassium replacement rules", "maxPoints": 5 }
@@ -539,7 +539,8 @@ Same shape as Workflow 1 but: write for the exam's house style (clinical-vignett
 - Written prompts (`prompts[]`) carry rubrics in EITHER shape: object form `{ id, criterion, maxPoints }` (house schema, preferred) or legacy plain strings (`rubric: ["…", "…"]`). BOTH are valid and rendered — but PREFER objects when authoring: they survive grading math (per-criterion points) and admin diffs.
 - A mixed pack NEEDS both MCQ content (`questions` and/or `passages` and/or `emqs`) and `prompts` — validate with `contentType: "mixed"`.
 - Blocks over mixed pools count passages → questions → EMQ stems → prompts in THAT order (§1 Mixed).
-- Session UI: each item renders by shape (`correct >= 0` → MCQ, else written); the written flow grades against the rubric + (optional) `sampleAnswer`/`modelAnswer`.
+- Session UI: each item renders by shape (`correct >= 0` → MCQ, else written); the written flow grades against the rubric + the optional `modelAnswer`.
+- **The field is `modelAnswer`, not `sampleAnswer`.** The player reads `modelAnswer` only (`addWrittenPrompt` in `src/lib/osler/qbank-pool.ts`, rendered in `src/components/osler/qbank/written-engine.tsx`), and the admin editor writes `modelAnswer`. A pack authored with `sampleAnswer` stores fine, validates fine and then renders **no model answer** to students. Existing packs built before this fix carry the wrong field.
 
 ### Workflow 7 — Reindexing after disk-level changes (self-hosted/local)
 Adding folders/files under `public/osler-content/` directly (not via MCP)? Re-run `npm run generate-manifests`. On the worker instance, prefer `adopt_folder`/`backfill_folder` + `regenerate_manifest_folder` over hand-editing manifests.
