@@ -8,24 +8,79 @@
  * bring it back. The version comes from the instance's own record; the content
  * backup is a Worker job driven from here, because the bucket is Cloudflare to
  * Cloudflare and nothing else holds a copy of the packs, PDFs and images.
+ *
+ * Every value here is Latin-script data shown inside a page that may be Arabic:
+ * version strings, migration names, run ids, commands. Each one is isolated
+ * with dir="ltr" and unicode-bidi: isolate, because without it "1.1.0-rc.2"
+ * renders as "rc.2-1.1.0" and a history row stops being two versions with an
+ * arrow between them. Dates are formatted for one numeral system on purpose, so
+ * an Arabic browser does not print ١٥/١٢/٢٠٢٦ beside Latin figures.
  */
 
 import * as React from "react";
-import { Loader2, ShieldCheck, Download, AlertTriangle, Check } from "lucide-react";
+import { Loader2, ShieldCheck, Download, AlertTriangle, Check, Copy } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { instanceApi, type ContentBackupState, type InstanceVersionState } from "@/components/osler/admin/admin-api";
 
+/** One date format and one numeral system, whatever the browser's locale is. */
 function when(ms: number | null): string {
   if (!ms) return "—";
-  return new Date(ms).toLocaleString();
+  return new Date(ms).toLocaleString("en-GB", {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function bytes(value: number): string {
+  if (value >= 1024 * 1024 * 1024) return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
   if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`;
   return `${value} B`;
+}
+
+/** Latin-script data inside a possibly-Arabic paragraph. */
+function Latin({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <span dir="ltr" className={className} style={{ unicodeBidi: "isolate" }}>
+      {children}
+    </span>
+  );
+}
+
+function CodeBlock({ text }: { text: string }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = React.useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // A browser that refuses the clipboard leaves the text selectable, which
+      // is the same command by hand.
+    }
+  };
+  return (
+    <div className="relative">
+      <pre dir="ltr" className="overflow-x-auto rounded bg-background/60 p-2 pe-9 text-[11px]">
+        {text}
+      </pre>
+      <Button
+        size="icon"
+        variant="outline"
+        className="absolute end-1 top-1 size-6"
+        onClick={() => void copy()}
+        aria-label={copied ? t("admin.instance.backup.copied") : t("admin.instance.backup.copy")}
+      >
+        {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+      </Button>
+    </div>
+  );
 }
 
 export function InstanceSettingsSection() {
@@ -67,7 +122,7 @@ export function InstanceSettingsSection() {
     setNote(null);
     try {
       const started = (await instanceApi.contentBackupAction({ action: "start" })) as { runId?: string };
-      let runId = started?.runId;
+      const runId = started?.runId;
       if (!runId) throw new Error(t("admin.instance.backup.noRun"));
       let cursor: string | null = null;
       for (let guard = 0; guard < 200; guard += 1) {
@@ -78,7 +133,12 @@ export function InstanceSettingsSection() {
           totalBytes?: number;
         };
         if (chunk.done) {
-          setNote(t("admin.instance.backup.finished", { objects: String(chunk.objects ?? 0), bytes: bytes(chunk.totalBytes ?? 0) }));
+          setNote(
+            t("admin.instance.backup.finished", {
+              objects: String(chunk.objects ?? 0),
+              bytes: bytes(chunk.totalBytes ?? 0),
+            }),
+          );
           break;
         }
         cursor = chunk.cursor ?? null;
@@ -117,6 +177,12 @@ export function InstanceSettingsSection() {
     }
   };
 
+  const drift = !!(
+    version?.instanceVersion &&
+    version.codeVersion &&
+    version.instanceVersion !== version.codeVersion
+  );
+
   return (
     <div className="space-y-4">
       <Card className="p-6 space-y-3">
@@ -125,37 +191,58 @@ export function InstanceSettingsSection() {
         <div className="grid gap-3 sm:grid-cols-3">
           <div>
             <div className="text-xs text-muted-foreground">{t("admin.instance.version.recorded")}</div>
-            <div className="font-semibold tabular-nums">{version?.instanceVersion ?? t("admin.instance.version.none")}</div>
+            <div className={drift ? "font-semibold tabular-nums text-amber-600 dark:text-amber-400" : "font-semibold tabular-nums"}>
+              {version?.instanceVersion ? (
+                <Latin>{version.instanceVersion}</Latin>
+              ) : (
+                t("admin.instance.version.none")
+              )}
+            </div>
             <div className="text-[11px] text-muted-foreground">{when(version?.recordedAt ?? null)}</div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{t("admin.instance.version.code")}</div>
-            <div className="font-semibold tabular-nums">{version?.codeVersion ?? "—"}</div>
+            <div className={drift ? "font-semibold tabular-nums text-amber-600 dark:text-amber-400" : "font-semibold tabular-nums"}>
+              {version?.codeVersion ? <Latin>{version.codeVersion}</Latin> : "—"}
+            </div>
+            {drift ? (
+              <div className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                <Latin>≠</Latin> {t("admin.instance.version.disagree")}
+              </div>
+            ) : null}
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{t("admin.instance.version.schema")}</div>
-            <div className="font-semibold tabular-nums">{version?.schemaVersion ?? "—"}</div>
+            <div className="font-semibold tabular-nums">
+              {version?.schemaVersion ? <Latin>{version.schemaVersion}</Latin> : "—"}
+            </div>
             <div className="text-[11px] text-muted-foreground">
               {t("admin.instance.version.migrations", { count: String(version?.schemaMigrations ?? 0) })}
             </div>
           </div>
         </div>
-        {version?.instanceVersion && version.codeVersion && version.instanceVersion !== version.codeVersion ? (
-          <p className="flex items-start gap-2 text-[11px] text-amber-600 dark:text-amber-400">
-            <AlertTriangle className="mt-0.5 size-3 shrink-0" />
-            {t("admin.instance.version.drift")}
-          </p>
+
+        {drift ? (
+          <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3">
+            <p className="flex items-start gap-2 text-xs font-medium text-amber-700 dark:text-amber-300">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              {t("admin.instance.version.drift")}
+            </p>
+          </div>
         ) : null}
+
         {version?.upgrades?.length ? (
           <div className="space-y-1">
             <div className="text-xs font-medium">{t("admin.instance.version.history")}</div>
             {version.upgrades.slice(0, 5).map((row) => (
               <div key={row.id} className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
-                <span className="tabular-nums">
+                {/* One run, isolated as a unit: an arrow between two versions
+                    inside Arabic text otherwise lands between the wrong two. */}
+                <Latin className="tabular-nums">
                   {(row.fromVersion ?? "—") + " → " + row.toVersion}
-                </span>
+                </Latin>
                 <span>{when(row.recordedAt)}</span>
-                {row.actor ? <span>{row.actor}</span> : null}
+                {row.actor ? <Latin>{row.actor}</Latin> : null}
               </div>
             ))}
           </div>
@@ -167,11 +254,15 @@ export function InstanceSettingsSection() {
         <p className="text-xs text-muted-foreground">{t("admin.instance.backup.desc")}</p>
 
         {backup && !backup.binding ? (
-          <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-xs">
+          <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs">
             <p className="font-medium">{t("admin.instance.backup.noBinding")}</p>
-            <pre dir="ltr" className="mt-2 overflow-x-auto rounded bg-background/60 p-2 text-[11px]">{backup.setup?.command}</pre>
-            <pre dir="ltr" className="mt-1 overflow-x-auto rounded bg-background/60 p-2 text-[11px]">{backup.setup?.config}</pre>
-            <p className="mt-2 text-muted-foreground">{backup.setup?.note}</p>
+            {backup.setup ? (
+              <div className="mt-2 space-y-1">
+                <CodeBlock text={backup.setup.command} />
+                <CodeBlock text={backup.setup.config} />
+              </div>
+            ) : null}
+            <p className="mt-2 text-muted-foreground">{t("admin.instance.backup.setupNote")}</p>
           </div>
         ) : (
           <>
@@ -194,10 +285,18 @@ export function InstanceSettingsSection() {
               <div className="space-y-1">
                 {backup.runs.slice(0, 5).map((run) => (
                   <div key={run.runId} className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                    {run.complete ? <Check className="size-3 text-emerald-600" /> : <AlertTriangle className="size-3 text-amber-600" />}
-                    <span className="tabular-nums">{when(run.startedAt)}</span>
+                    {run.complete ? (
+                      <Check className="size-3 text-emerald-600" />
+                    ) : (
+                      <AlertTriangle className="size-3 text-amber-600" />
+                    )}
+                    <span>{when(run.startedAt)}</span>
                     <span>{t("admin.instance.backup.runLine", { objects: String(run.objects), bytes: bytes(run.bytes) })}</span>
-                    <span className="font-mono">{run.runId.slice(0, 8)}</span>
+                    {/* The tail, not the head: every run id starts the same way,
+                        so the first eight characters identify nothing. */}
+                    <Latin className="font-mono" >
+                      {run.runId.length > 12 ? "…" + run.runId.slice(-10) : run.runId}
+                    </Latin>
                   </div>
                 ))}
               </div>
