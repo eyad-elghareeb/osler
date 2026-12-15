@@ -22,8 +22,11 @@ import {
   ASSISTANT_SYSTEM_PROMPT,
   PROPOSAL_TTL_MS,
   canonicalJson,
+  consumeProposal,
+  ensureProposalTable,
   findTool,
   runAssistant,
+  saveProposal,
   sha256Hex,
   signProposal,
   summarizeCall,
@@ -844,13 +847,27 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
         },
         signProposal: async (payload) => {
           const argsHash = await sha256Hex(canonicalJson(payload.args));
+          const id = crypto.randomUUID();
+          const now = Date.now();
+          // Two proofs, and both are needed: the signature says nobody edited
+          // the call, the row says nobody has spent it yet.
+          await ensureProposalTable(env.DB);
+          await saveProposal(env.DB, {
+            id,
+            userId,
+            tool: payload.tool,
+            argsHash,
+            createdAt: now,
+            expiresAt: now + PROPOSAL_TTL_MS,
+          });
           return signProposal(proposalSecret(env), {
+            id,
             userId,
             scope,
             tool: payload.tool,
             args: payload.args,
             argsHash,
-            exp: Date.now() + PROPOSAL_TTL_MS,
+            exp: now + PROPOSAL_TTL_MS,
           });
         },
       });
@@ -888,6 +905,26 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     }
     const tool = findTool(payload.tool);
     if (!tool) return json({ error: `Unknown tool: ${payload.tool}` }, 400, origin, log);
+
+    // Spend the proposal. A second confirmation of the same token - a replay, a
+    // double click, a stolen token - finds it used and is refused before any
+    // tool runs.
+    await ensureProposalTable(env.DB);
+    const consumed = await consumeProposal(env.DB, {
+      id: payload.id,
+      userId,
+      tool: payload.tool,
+      argsHash: payload.argsHash,
+      now: Date.now(),
+    });
+    if (!consumed.ok) {
+      const message = consumed.reason === "used"
+        ? "This action has already been carried out"
+        : consumed.reason === "expired"
+          ? "This action expired before it was confirmed"
+          : "This action can no longer be confirmed";
+      return json({ error: message, reason: consumed.reason }, 409, origin, log);
+    }
 
     const mcpCtx = createMcpCtx({
       env,

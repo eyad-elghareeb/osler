@@ -2783,6 +2783,14 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
       // in one hourly burst.
       telemetryDb(env).prepare("DELETE FROM question_choice_respondents WHERE rowid IN (SELECT rowid FROM question_choice_respondents WHERE created_at < ? LIMIT ?)").bind(now() - QBANK_STATS_RESPONDENT_RETENTION_MS, planLimits().pruneRowsPerRun),
     ]);
+
+    // Spent and expired assistant proposals live in the main database, not the
+    // telemetry one: the table only has to answer "was this used", so a day
+    // past expiry is enough to keep one. Best-effort, like every other prune.
+    await env.DB.prepare("DELETE FROM ai_assistant_proposals WHERE expires_at < ?")
+      .bind(now() - 24 * 60 * 60 * 1000)
+      .run()
+      .catch(() => undefined);
     log.info("cleanupStale completed");
   } catch (error: any) {
     log.error("cleanupStale failed", { error: error.message });

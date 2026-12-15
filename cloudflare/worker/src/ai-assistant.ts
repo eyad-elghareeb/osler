@@ -285,6 +285,8 @@ export async function runAssistant(options: RunAssistantOptions): Promise<Assist
 /* ── Proposals: signed, bound, short-lived ─────────────────────────────── */
 
 export interface ProposalPayload {
+  /** The row that proves this proposal has not been used yet. */
+  id: string;
   /** The admin who may confirm it. */
   userId: string;
   scope: TokenScope;
@@ -375,3 +377,61 @@ export async function verifyProposal(
 
 /** The context a tool call needs, minus the parts only the host can supply. */
 export type AssistantToolRunner = (name: string, args: Record<string, unknown>, ctx: McpCtx) => Promise<unknown>;
+
+/* ── The store: one row per proposal, marked used once ──────────────────── */
+
+/** The table is created on first use, like the AI worker's key store, so a
+ *  fresh instance does not need a migration step before the assistant works.
+ *  migrations/0025_ai_assistant_proposals.sql is the same schema for anyone who
+ *  prefers to run it ahead of time. */
+export async function ensureProposalTable(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      "CREATE TABLE IF NOT EXISTS ai_assistant_proposals (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, tool TEXT NOT NULL, args_hash TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER)",
+    )
+    .run();
+}
+
+export async function saveProposal(
+  db: D1Database,
+  row: { id: string; userId: string; tool: string; argsHash: string; createdAt: number; expiresAt: number },
+): Promise<void> {
+  await db
+    .prepare(
+      "INSERT INTO ai_assistant_proposals (id, user_id, tool, args_hash, created_at, expires_at, used_at) VALUES (?, ?, ?, ?, ?, ?, NULL)",
+    )
+    .bind(row.id, row.userId, row.tool, row.argsHash, row.createdAt, row.expiresAt)
+    .run();
+}
+
+export type ConsumeResult =
+  | { ok: true }
+  | { ok: false; reason: "unknown" | "used" | "expired" | "mismatch" };
+
+/** Mark a proposal used, once. The UPDATE is conditional on `used_at IS NULL`,
+ *  so two confirmations racing cannot both win: the second sees zero rows
+ *  changed and is refused. This is the whole point of the row - the signature
+ *  proves the proposal was not tampered with, this proves it has not been
+ *  spent. */
+export async function consumeProposal(
+  db: D1Database,
+  args: { id: string; userId: string; tool: string; argsHash: string; now: number },
+): Promise<ConsumeResult> {
+  const row = await db
+    .prepare("SELECT id, user_id, tool, args_hash, expires_at, used_at FROM ai_assistant_proposals WHERE id = ?")
+    .bind(args.id)
+    .first<{ id: string; user_id: string; tool: string; args_hash: string; expires_at: number; used_at: number | null }>();
+  if (!row) return { ok: false, reason: "unknown" };
+  if (row.used_at !== null) return { ok: false, reason: "used" };
+  if (row.expires_at < args.now) return { ok: false, reason: "expired" };
+  if (row.user_id !== args.userId || row.tool !== args.tool || row.args_hash !== args.argsHash) {
+    return { ok: false, reason: "mismatch" };
+  }
+  const result = await db
+    .prepare("UPDATE ai_assistant_proposals SET used_at = ? WHERE id = ? AND used_at IS NULL")
+    .bind(args.now, args.id)
+    .run();
+  const changed = (result as { meta?: { changes?: number } })?.meta?.changes ?? 0;
+  if (changed !== 1) return { ok: false, reason: "used" };
+  return { ok: true };
+}

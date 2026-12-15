@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach } from "vitest";
+import { env as testEnv } from "cloudflare:test";
 import { handleAiRoutes, resetAiKeyCaches, type AiRouteCtx } from "../ai";
 import { signProposal } from "../ai-assistant";
 
@@ -69,7 +70,9 @@ function harness(opts: { isAdmin?: boolean; script?: Array<Record<string, unknow
   const ledger = new Map<string, number>();
   const ctx: AiRouteCtx = {
     request: new Request("https://school.example/v1/admin/ai/assistant", { method: "POST" }),
-    env: { AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token", JWT_SECRET: "test-secret" },
+    // A real D1 binding: the proposal store is the point of this test, and a
+    // fake map would prove nothing about the conditional update.
+    env: { DB: (testEnv as any).DB, AI_SERVICE: binding, AI_WORKER_TOKEN: "test-token", JWT_SECRET: "test-secret" },
     session: { user: { id: "admin-1", username: "eyad" } },
     url: new URL("https://school.example/v1/admin/ai/assistant"),
     origin: "https://school.example",
@@ -132,7 +135,11 @@ const readCall = (name: string, args: Record<string, unknown>) => ({
 
 const answer = (content: string) => ({ choices: [{ message: { content } }] });
 
-beforeEach(() => resetAiKeyCaches());
+beforeEach(async () => {
+  resetAiKeyCaches();
+  // The store is per-instance state; each case starts from an empty one.
+  await (testEnv as any).DB.prepare("DROP TABLE IF EXISTS ai_assistant_proposals").run().catch(() => undefined);
+});
 
 describe("POST /v1/admin/ai/assistant", () => {
   it("runs a read, records it, and answers from the result", async () => {
@@ -241,6 +248,24 @@ describe("POST /v1/admin/ai/assistant/confirm", () => {
     const confirmed = await handleAiRoutes(withBody(h.ctx, "/v1/admin/ai/assistant/confirm", { token }));
     expect(confirmed!.status).toBe(400);
     expect(h.configWrites).toHaveLength(0);
+  });
+
+  it("refuses a replay of the same confirmation", async () => {
+    const h = harness({ script: [readCall("update_config", { config: { siteName: "Osler Two" } })] });
+    const proposed = await handleAiRoutes(
+      withBody(h.ctx, "/v1/admin/ai/assistant", { messages: [{ role: "user", content: "rename the site" }] }),
+    );
+    const proposal = (await proposed!.json()) as any;
+
+    const first = await handleAiRoutes(withBody(h.ctx, "/v1/admin/ai/assistant/confirm", { token: proposal.token }));
+    expect(first!.status).toBe(200);
+    const second = await handleAiRoutes(withBody(h.ctx, "/v1/admin/ai/assistant/confirm", { token: proposal.token }));
+    const body = (await second!.json()) as any;
+
+    expect(second!.status).toBe(409);
+    expect(body.reason).toBe("used");
+    // One config write, not two: a double click is not a double publish.
+    expect(h.configWrites).toHaveLength(1);
   });
 
   it("does not run a write it cannot audit", async () => {
