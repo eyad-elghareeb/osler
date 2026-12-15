@@ -289,7 +289,6 @@ const SESSION_BEAT_INTERVAL_MS = 5 * 60 * 1000;
 // aggregate counters exactly once, ever. Respondent rows are pruned after
 // this window by the hourly cron.
 const QBANK_STATS_RESPONDENT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
-const QBANK_STATS_AID_MAX_LEN = 64;
 
 let googleKeys: { expiresAt: number; keys: JsonWebKey[] } = { expiresAt: 0, keys: [] };
 
@@ -10820,9 +10819,18 @@ export default {
         const presenceSession = presenceGuest ? null : await requireUser(request, env, ctx).catch(() => null);
         if (!presenceGuest && !presenceSession) return json({ error: "Guest credential required" }, 401, origin, log);
         const body = await readJson(request).catch(() => null);
-        const aid = presenceGuest
-          ? presenceGuest.aid
-          : typeof body?.aid === "string" ? body.aid.trim().slice(0, QBANK_STATS_AID_MAX_LEN) : "";
+        // The row's key is never the client's to choose. A guest uses the id its
+        // credential carries; a signed-in caller gets the same server-derived
+        // hash qstats uses, so one account cannot write a presence row per
+        // made-up id (and cannot invent guest names on the admin panel).
+        let aid = presenceGuest?.aid ?? "";
+        if (!presenceGuest && presenceSession) {
+          const digest = await crypto.subtle.digest(
+            "SHA-256",
+            new TextEncoder().encode(`${env.JWT_SECRET}:presence:${presenceSession.user.id}`),
+          );
+          aid = [...new Uint8Array(digest)].slice(0, 16).map((b) => b.toString(16).padStart(2, "0")).join("");
+        }
         const displayName = typeof body?.displayName === "string" ? body.displayName.trim().slice(0, 40) : "";
         if (!aid || !displayName) return json({ error: "Invalid request" }, 400, origin, log);
         // Both budgets are advisory caps: at the ceiling the report is dropped
