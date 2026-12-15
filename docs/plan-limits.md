@@ -38,7 +38,7 @@ the single table; nothing else in the worker hardcodes a plan-dependent limit.
 | `analyticsPresenceDailyWriteCap` | Analytics presence (`ping`) rows | 10,000/day | 100,000/day |
 | `analyticsJsErrorDailyWriteCap` | Analytics `js_error` rows | 2,000/day | 20,000/day |
 | `opBudget` | Subrequests per bulk run and per publish asset copy | 40 | 900 |
-| `rateMultiplier` | Multiplier on every per-IP and per-user rate-limit bucket | 1× | 2× |
+| `rateMultiplier` | Multiplier on the capacity rate-limit buckets (see below) | 1× | 2× |
 | `staleUploadAbortLimit` | Abandoned multipart uploads aborted per cron run | 100 | 400 |
 | `pruneRowsPerRun` | Rows each retention sweep deletes per cron run, per table | 500 | 2,000 |
 
@@ -60,9 +60,17 @@ notice (login, sync, content):
   paid ceiling the worker already clamps to, because above about 1,000
   subrequests a paid invocation can die mid-loop, which is worse than converging
   over two runs.
-- `rateMultiplier` widens the per-IP ceilings, which exist to protect a free
+- `rateMultiplier` widens the capacity buckets, which exist to protect a free
   account's invocation and row budgets. A paid instance carries more of both. The
   per-bucket values themselves are in `cloudflare/worker/src/rate-buckets.ts`.
+
+  It deliberately does NOT touch the security-shaped buckets: `auth:login`,
+  `auth:register`, `auth:reset`, `auth:google:start`, `auth:google:consume`,
+  `auth:refresh`, `guest`, `guest:token`, `media:token` and `exam_user`. Brute-force
+  resistance, bot-check and credential mints, and the exam hall's per-user budget
+  are not capacity questions — a bigger plan does not make guessing cheaper. That
+  list is `PLAN_FIXED_BUCKETS` in the worker, and a test fails if a bucket that
+  starts with `auth:` is ever left out of it.
 
 ## What deliberately does not move
 

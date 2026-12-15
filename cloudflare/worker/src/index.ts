@@ -1171,13 +1171,38 @@ export function adminRateBucket(path: string): "admin" | "admin:bulk" {
     : "admin";
 }
 
+/** Buckets whose ceiling is a security number, not a capacity one: brute-force
+ *  resistance for login and registration, bot-check and credential mints, and
+ *  the exam hall's per-user budget. A bigger Cloudflare plan does not make
+ *  guessing cheaper or make one student's exam traffic safer to allow, so the
+ *  plan multiplier leaves these exactly where they are. */
+export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
+  "auth:login",
+  "auth:register",
+  "auth:reset",
+  "auth:google:start",
+  "auth:google:consume",
+  "auth:refresh",
+  "guest",
+  "guest:token",
+  "media:token",
+  "exam_user",
+]);
+
+/** The ceiling for one bucket on this instance's plan. */
+function bucketCap(bucket: RateLimitBucket): number {
+  const base = RATE_LIMIT_MAX[bucket];
+  if (PLAN_FIXED_BUCKETS.has(bucket)) return base;
+  return base * planLimits().rateMultiplier;
+}
+
 function rateLimit(ip: string, bucket: RateLimitBucket): boolean {
   const ipKey = `ip:global:${ip}`;
   const bucketKey = `${bucket}:${ip}`;
   const t = now();
   let ipEntry = RATE_LIMIT_BUCKETS.get(ipKey);
   if (!ipEntry || ipEntry.expiresAt < t) ipEntry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
-  // The plan multiplier widens every bucket at once on a paid instance: the
+  // The plan multiplier widens the CAPACITY buckets on a paid instance: those
   // ceilings exist to protect a free account's invocation and row budgets, and
   // a paid instance carries more of both. It never narrows anything, so a wrong
   // flag reading as free is the only failure mode, and that one is safe.
@@ -1190,7 +1215,7 @@ function rateLimit(ip: string, bucket: RateLimitBucket): boolean {
   entry.count += 1;
   RATE_LIMIT_BUCKETS.set(bucketKey, entry);
   if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
-  return entry.count <= RATE_LIMIT_MAX[bucket] * planMultiplier;
+  return entry.count <= bucketCap(bucket);
 }
 
 /** Per-USER rate limit for authenticated routes. Same window/prune as
@@ -1205,7 +1230,7 @@ function rateLimitUser(userId: string, bucket: RateLimitBucket): boolean {
   entry.count += 1;
   RATE_LIMIT_BUCKETS.set(key, entry);
   if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
-  return entry.count <= RATE_LIMIT_MAX[bucket] * planLimits().rateMultiplier;
+  return entry.count <= bucketCap(bucket);
 }
 
 /** Entry ceiling for the in-memory rate-limit table, plus the cheap bounded

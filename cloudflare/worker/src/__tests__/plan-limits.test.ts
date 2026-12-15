@@ -79,6 +79,19 @@ describe("what the flag moves", () => {
     expect(logical * 2).toBeLessThan(1_400_000);
   });
 
+  it("leaves the security-shaped rate-limit buckets alone on any plan", async () => {
+    const { PLAN_FIXED_BUCKETS } = await import("../index");
+    const { RATE_LIMIT_MAX } = await import("../rate-buckets");
+    // Brute-force resistance, bot-check and credential mints, and the exam
+    // hall's per-user budget are security numbers: a bigger plan does not make
+    // guessing cheaper.
+    for (const bucket of Object.keys(RATE_LIMIT_MAX) as Array<keyof typeof RATE_LIMIT_MAX>) {
+      if (bucket.startsWith("auth:") || bucket === "guest" || bucket === "guest:token" || bucket === "media:token" || bucket === "exam_user") {
+        expect(PLAN_FIXED_BUCKETS.has(bucket), `${bucket} must not scale with the plan`).toBe(true);
+      }
+    }
+  });
+
   it("lists every knob once, so the panel and the docs cannot miss one", () => {
     const keys = PLAN_LIMIT_NAMES.map((entry) => entry.key).sort();
     expect(keys).toEqual((Object.keys(FREE_LIMITS) as Array<keyof typeof FREE_LIMITS>).sort());
