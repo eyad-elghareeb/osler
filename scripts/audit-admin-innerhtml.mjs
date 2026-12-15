@@ -63,19 +63,49 @@ function walk(dir, out = []) {
 const offenders = [];
 let checked = 0;
 let interpolating = 0;
+
+/** `html:` on an el() option is the second HTML sink: the helper assigns it to
+ *  innerHTML. It is only as safe as what goes into it, and the usual shape is
+ *  t("key", { value }) with an HTML template behind the key — so an argument
+ *  that is not a string literal and not escaped is the thing to catch. */
+function unescapedHtmlOption(expr) {
+  for (const m of expr.matchAll(/\b\w+:\s*([^,}]+)/g)) {
+    const value = m[1].trim();
+    if (/^["'`]/.test(value)) continue; // literal
+    if (/^(escapeHtml|escapeAttr)\(/.test(value)) continue; // escaped
+    if (/^(true|false|null|undefined|\d+)$/.test(value)) continue; // not markup
+    return value;
+  }
+  return null;
+}
+
 for (const file of walk(ROOT)) {
   checked++;
   const src = fs.readFileSync(file, "utf8");
-  const re = /\.innerHTML\s*(\+?=)/g;
-  let m;
-  while ((m = re.exec(src))) {
-    const expr = readExpression(src, re.lastIndex);
-    const interpolates = /\$\{|\+\s*[A-Za-z_`"'(]/.test(expr);
-    if (!interpolates) continue;
-    interpolating++;
-    if (/escapeHtml|escapeAttr/.test(expr)) continue;
-    const line = src.slice(0, m.index).split("\n").length;
-    offenders.push(`${file}:${line}: ${expr.replace(/\s+/g, " ").trim().slice(0, 120)}`);
+  const sinks = [
+    { re: /\.innerHTML\s*(\+?=)/g, kind: "innerHTML" },
+    { re: /\bhtml:\s*/g, kind: "html:" },
+  ];
+  for (const sink of sinks) {
+    let m;
+    while ((m = sink.re.exec(src))) {
+      const expr = readExpression(src, sink.re.lastIndex);
+      if (sink.kind === "innerHTML") {
+        const interpolates = /\$\{|\+\s*[A-Za-z_`"'(]/.test(expr);
+        if (!interpolates) continue;
+      }
+      interpolating++;
+      if (/escapeHtml|escapeAttr/.test(expr)) continue;
+      const line = src.slice(0, m.index).split("\n").length;
+      const where = `${file}:${line} (${sink.kind})`;
+      if (sink.kind === "html:") {
+        const bad = unescapedHtmlOption(expr);
+        if (!bad) continue;
+        offenders.push(`${where}: unescaped value ${bad.slice(0, 60)}`);
+      } else {
+        offenders.push(`${where}: ${expr.replace(/\s+/g, " ").trim().slice(0, 120)}`);
+      }
+    }
   }
 }
 

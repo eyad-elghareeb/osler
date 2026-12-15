@@ -193,7 +193,7 @@
 
     c.appendChild(el("div", {
       style: { marginTop: "0.75rem", padding: "0.75rem", borderRadius: "var(--radius-sm)", background: "var(--surface-2)", fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: "1.5" },
-      html: t("gh.cfg.help", { redirect: cfg.redirectUri || "http://localhost:7878/callback" }),
+      html: t("gh.cfg.help", { redirect: escapeHtml(cfg.redirectUri || "http://localhost:7878/callback") }),
     }));
 
     // If a default public OAuth app is baked in, show a one-tap hint.
