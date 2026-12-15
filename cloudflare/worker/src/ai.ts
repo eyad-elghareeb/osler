@@ -761,6 +761,16 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     );
   }
 
+  if (request.method === "GET" && url.pathname === "/v1/admin/ai/models") {
+    // The catalogue lives with the provider code, which is the AI worker. The
+    // panel asks here so it never carries a second copy of the prices.
+    if (!aiBinding(env)) return json({ error: "AI is not configured on this instance", models: [] }, 200, origin, log);
+    const response = await callAiWorker(env, "/models");
+    if (!response?.ok) return json({ error: "The AI worker did not answer", models: [] }, 502, origin, log);
+    const body = (await response.json().catch(() => null)) as { models?: unknown[] } | null;
+    return json({ models: body?.models ?? [] }, 200, origin, log);
+  }
+
   if (request.method === "GET" && url.pathname === "/v1/admin/ai/caps") {
     // The panel needs the ceiling and the number against it in the same
     // breath, or an admin cannot tell a quiet instance from a full one.

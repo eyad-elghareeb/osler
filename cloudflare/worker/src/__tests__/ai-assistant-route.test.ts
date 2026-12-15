@@ -284,3 +284,37 @@ describe("POST /v1/admin/ai/assistant/confirm", () => {
     expect(h.configWrites).toHaveLength(0);
   });
 });
+
+describe("GET /v1/admin/ai/models", () => {
+  it("passes the AI worker's catalogue through, prices and limits included", async () => {
+    const h = harness();
+    const binding = (h.ctx.env as any).AI_SERVICE;
+    const original = binding.fetch;
+    binding.fetch = async (input: string) => {
+      if (String(input).includes("/models")) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              { id: "deepseek/deepseek-flash", provider: "deepseek", label: "DeepSeek Flash", priceIn: 0.15, priceOut: 0.6, priceCachedIn: 0.003, contextTokens: 1_000_000, maxOutputTokens: 384_000, supportsVision: true, peak: { windows: [[1, 4]], weekdaysOnly: true, multiplier: 2 } },
+            ],
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
+      return original(input);
+    };
+    const ctx = { ...h.ctx, request: new Request("https://school.example/v1/admin/ai/models"), url: new URL("https://school.example/v1/admin/ai/models") };
+    const response = await handleAiRoutes(ctx);
+    const body = (await response!.json()) as any;
+
+    expect(response!.status).toBe(200);
+    expect(body.models).toHaveLength(1);
+    expect(body.models[0]).toMatchObject({
+      id: "deepseek/deepseek-flash",
+      priceIn: 0.15,
+      priceOut: 0.6,
+      contextTokens: 1_000_000,
+      maxOutputTokens: 384_000,
+    });
+  });
+});

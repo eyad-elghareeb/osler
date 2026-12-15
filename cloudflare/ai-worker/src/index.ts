@@ -19,7 +19,7 @@ import {
   type Funding,
   type UsageEvent,
 } from "./contract.ts";
-import { estimateCostUsd, findModel, isSupportedProvider, type ModelEntry } from "./catalog.ts";
+import { estimateCostUsd, findModel, isSupportedProvider, MODEL_CATALOG, type ModelEntry } from "./catalog.ts";
 import { buildUpstream, CALL_DEADLINE_MS, estimateTokens, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, targetsFor } from "./providers.ts";
 import { gatewayHeaders } from "./headers.ts";
 import { usageEventFrame, usageFromProvider } from "../../worker/src/ai-usage.ts";
@@ -48,6 +48,26 @@ export default {
 
     const contractError = checkContract(request);
     if (contractError) return contractError;
+
+    // The catalogue, for an admin choosing a model: prices, context window and
+    // output ceiling. Read-only and unauthenticated beyond the shared token,
+    // like /health, because it holds no key material.
+    if (request.method === "GET" && url.pathname === "/models") {
+      return json({
+        models: MODEL_CATALOG.map((entry) => ({
+          id: entry.id,
+          provider: entry.provider,
+          label: entry.label,
+          priceIn: entry.priceIn,
+          priceOut: entry.priceOut,
+          priceCachedIn: entry.priceCachedIn ?? null,
+          contextTokens: entry.contextTokens,
+          maxOutputTokens: entry.maxOutputTokens,
+          supportsVision: entry.supportsVision,
+          peak: entry.peak ?? null,
+        })),
+      });
+    }
 
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ ok: true, contract: AI_CONTRACT_VERSION, keyStore: !!env.AI_KEY_ENCRYPTION_KEY, gatewayToken: !!env.AI_GATEWAY_TOKEN });
