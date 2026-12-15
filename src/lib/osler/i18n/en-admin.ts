@@ -2429,6 +2429,7 @@ export const enAdmin = {
     "admin.assistant.clear": "Clear conversation",
     "admin.assistant.send": "Send",
     "admin.assistant.working": "Working…",
+    "admin.assistant.restoring": "Restoring the conversation you left...",
     "admin.assistant.intro": "Ask me to look something up or change something. Reads run straight away; anything that changes the platform waits for your confirmation.",
     "admin.assistant.placeholder": "Ask about content, users, tickets or config…",
     "admin.assistant.proposalTitle": "Waiting for your confirmation",

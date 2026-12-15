@@ -129,21 +129,30 @@ export function AdminAssistantWindow() {
 
       <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
         {assistant.messages.length === 0 ? (
-          <div className="space-y-3">
-            <p className="text-xs text-muted-foreground">{t("admin.assistant.intro")}</p>
-            <div className="flex flex-wrap gap-2">
-              {CHIPS.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => void assistant.send(t(key))}
-                  className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted"
-                >
-                  {t(key)}
-                </button>
-              ))}
+          assistant.restoring ? (
+            // A window that looks new while the history is still loading offers
+            // chips that do nothing: say what is happening instead.
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="size-3 animate-spin" />
+              {t("admin.assistant.restoring")}
             </div>
-          </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">{t("admin.assistant.intro")}</p>
+              <div className="flex flex-wrap gap-2">
+                {CHIPS.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => void assistant.send(t(key))}
+                    className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted"
+                  >
+                    {t(key)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )
         ) : null}
 
         {assistant.messages.map((message) => (

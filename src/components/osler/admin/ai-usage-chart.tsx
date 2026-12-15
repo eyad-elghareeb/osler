@@ -162,7 +162,7 @@ export function AiUsageChart({ days, capUsdPerDay }: Props) {
                 strokeWidth={3}
                 className="stroke-card fill-amber-600 dark:fill-amber-400"
               >
-                {iso(t("admin.ai.usage.cap", { value: money(cap) }))}
+                {t("admin.ai.usage.cap", { value: iso(money(cap)) })}
               </text>
             </>
           ) : null}

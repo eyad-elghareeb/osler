@@ -2429,6 +2429,7 @@ export const arAdmin = {
     "admin.assistant.clear": "مسح المحادثة",
     "admin.assistant.send": "إرسال",
     "admin.assistant.working": "جارٍ العمل…",
+    "admin.assistant.restoring": "جارٍ استعادة المحادثة التي تركتها...",
     "admin.assistant.intro": "اطلب مني البحث عن شيء أو تغييره. القراءة تُنفَّذ فورًا، وأي تغيير في المنصّة ينتظر تأكيدك.",
     "admin.assistant.placeholder": "اسأل عن المحتوى أو المستخدمين أو التذاكر أو الإعدادات…",
     "admin.assistant.proposalTitle": "بانتظار تأكيدك",
