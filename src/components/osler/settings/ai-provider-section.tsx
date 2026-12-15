@@ -53,7 +53,7 @@ export const AI_MODELS = [
 const FEATURES = ["tutor", "explain", "grade", "osce", "admin"] as const;
 
 type InstanceConfig = Record<string, unknown>;
-type FeatureSettings = { enabled?: boolean; model?: string; cache?: boolean };
+type FeatureSettings = { enabled?: boolean; model?: string; cache?: boolean; prompt?: string };
 type AiConfig = {
   providers?: string[];
   features?: Record<string, FeatureSettings>;
@@ -246,6 +246,18 @@ export function AiProviderSettingsSection() {
                 />
                 {t("admin.ai.feature.enabled")}
               </label>
+              <div className="sm:col-span-3">
+                <FormField label={t("admin.ai.feature.prompt")}>
+                  <textarea
+                    className="min-h-[64px] w-full rounded-md border border-input bg-background p-2 text-sm"
+                    dir="auto"
+                    value={current.prompt ?? ""}
+                    placeholder={t("admin.ai.feature.promptPlaceholder")}
+                    onChange={(event) => setFeature(feature, { prompt: event.target.value })}
+                  />
+                </FormField>
+                <p className="mt-1 text-[11px] text-muted-foreground">{t("admin.ai.feature.promptNote")}</p>
+              </div>
             </div>
           );
         })}

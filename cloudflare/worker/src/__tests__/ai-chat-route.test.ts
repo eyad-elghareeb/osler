@@ -227,3 +227,53 @@ describe("GET /v1/ai/usage", () => {
     expect(body.resetsAt).toMatch(/T00:00:00Z$/);
   });
 });
+
+describe("POST /v1/ai/chat: a feature's own system prompt", () => {
+  it("goes first in the messages when an admin wrote one", async () => {
+    let sent: any = null;
+    const { ctx } = harness();
+    const binding = (ctx.env as any).AI_SERVICE;
+    const original = binding.fetch;
+    binding.fetch = async (input: string, init?: RequestInit) => {
+      if (String(input).includes("/chat")) sent = JSON.parse(String(init?.body ?? "{}"));
+      return original(input, init);
+    };
+    (ctx as any).readConfig = async () => ({
+      ai: {
+        providers: ["deepseek"],
+        features: {
+          explain: {
+            enabled: true,
+            model: "deepseek/deepseek-flash",
+            prompt: "Answer in two sentences, and name the mechanism.",
+          },
+        },
+        defaultAllowance: { tokensPerDay: 1_000_000, usdPerDay: 100 },
+        caps: { instanceUsdPerDay: 50, instanceUsdPerMonth: 500, studentUsdPerDay: 5 },
+      },
+    });
+
+    const response = await handleAiRoutes(ctx);
+    expect(response!.status).toBe(200);
+    expect(sent.body.messages[0]).toEqual({
+      role: "system",
+      content: "Answer in two sentences, and name the mechanism.",
+    });
+    expect(sent.body.messages[1].role).toBe("user");
+  });
+
+  it("sends the caller's messages untouched when there is no prompt", async () => {
+    let sent: any = null;
+    const { ctx } = harness();
+    const binding = (ctx.env as any).AI_SERVICE;
+    const original = binding.fetch;
+    binding.fetch = async (input: string, init?: RequestInit) => {
+      if (String(input).includes("/chat")) sent = JSON.parse(String(init?.body ?? "{}"));
+      return original(input, init);
+    };
+    const response = await handleAiRoutes(ctx);
+    expect(response!.status).toBe(200);
+    expect(sent.body.messages).toHaveLength(1);
+    expect(sent.body.messages[0].role).toBe("user");
+  });
+});

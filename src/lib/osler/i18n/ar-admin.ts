@@ -2435,4 +2435,7 @@ export const arAdmin = {
     "admin.assistant.toolRead": "قراءة",
     "admin.assistant.toolWrite": "كتابة",
     "admin.assistant.toolFailed": "(فشل)",
+    "admin.ai.feature.prompt": "توجيه النظام",
+    "admin.ai.feature.promptPlaceholder": "اتركه فارغًا لاستخدام توجيه التطبيق المدمج",
+    "admin.ai.feature.promptNote": "يستبدل التوجيه المدمج لهذه الميزة: يُرسَل أولًا في كل طلب تقوم به.",
 } as const;

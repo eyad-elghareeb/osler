@@ -2435,4 +2435,7 @@ export const enAdmin = {
     "admin.assistant.toolRead": "read",
     "admin.assistant.toolWrite": "write",
     "admin.assistant.toolFailed": "(failed)",
+    "admin.ai.feature.prompt": "System prompt",
+    "admin.ai.feature.promptPlaceholder": "Leave empty to use the app's built-in prompt",
+    "admin.ai.feature.promptNote": "Replaces the built-in prompt for this feature: it goes first in every request the feature makes.",
 } as const;

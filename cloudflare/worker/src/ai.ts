@@ -395,7 +395,10 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
     model: targets[0].model,
     fallback: targets.slice(1),
     body: {
-      messages,
+      // A feature's own system prompt, when an admin wrote one, goes first:
+      // the app's default lives in the client, so this is the replacement, not
+      // a second voice on top of it.
+      messages: feature.prompt ? [{ role: "system", content: feature.prompt }, ...messages] : messages,
       temperature: feature.temperature,
       max_tokens: feature.maxTokens,
     },

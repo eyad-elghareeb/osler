@@ -44,6 +44,9 @@ export interface AiFeatureConfig {
   fallback?: string[];
   temperature?: number;
   maxTokens?: number;
+  /** The feature's own system prompt. Empty means the app's built-in one; an
+   *  admin can replace it without a deploy. */
+  prompt?: string;
   /** Instance-funded only. Off by default: a cached answer is shared between
    *  students, which is only safe for a prompt with no student text in it. */
   cache?: boolean;
@@ -212,6 +215,9 @@ export function readAiSettings(raw: unknown): AiSettings {
       fallback: stringList(override.fallback) ?? base.fallback,
       temperature: num(override.temperature, base.temperature ?? 0.5),
       maxTokens: Math.floor(num(override.maxTokens, base.maxTokens ?? 1_024)),
+      prompt: typeof override.prompt === "string" && override.prompt.trim()
+        ? override.prompt.trim().slice(0, 4_000)
+        : base.prompt,
       cache: typeof override.cache === "boolean" ? override.cache : base.cache,
       cacheTtlSec: typeof override.cacheTtlSec === "number" && override.cacheTtlSec > 0
         ? Math.floor(override.cacheTtlSec)
