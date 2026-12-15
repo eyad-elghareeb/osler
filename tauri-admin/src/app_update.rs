@@ -456,6 +456,14 @@ pub fn download_verified(
     Ok((dest, total, got, signature_state))
 }
 
+/// Whether this build verifies update signatures (feature compiled in AND a
+/// public key compiled in). The window shows it so a digest-only build never
+/// reads as signature-checked.
+#[tauri::command]
+pub fn app_update_signing_enabled() -> bool {
+    crate::update_signature::signing_enabled()
+}
+
 /// Download and verify this platform's asset for the newest release, then open
 /// it: the installer runs, the AppImage runs, a package is handed to the
 /// system, and an archive is shown in its folder because unpacking it is the

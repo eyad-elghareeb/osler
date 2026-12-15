@@ -190,6 +190,13 @@
       if (raw.startsWith("update_digest_mismatch")) return t("settings.about.refusedDigest");
       if (raw.startsWith("update_no_asset")) return t("settings.about.refusedNoAsset");
       if (raw.startsWith("update_no_file_id") || raw.startsWith("update_no_file_name")) return t("settings.about.refusedNoFile");
+      if (raw.startsWith("update_signature_not_configured")) return t("settings.about.refusedSigNotConfigured");
+      if (raw.startsWith("update_signature_bad_pubkey")) return t("settings.about.refusedSigBadPubkey");
+      if (raw.startsWith("update_signature_bad_signature")) return t("settings.about.refusedSigBadSignature");
+      if (raw.startsWith("update_signature_mismatch")) return t("settings.about.refusedSigMismatch");
+      if (raw.startsWith("update_signature_feature_disabled")) return t("settings.about.refusedSigFeatureDisabled");
+      if (raw.startsWith("update_signature_read_failed:")) return t("settings.about.refusedSigReadFailed", { msg: raw.slice("update_signature_read_failed:".length).trim() });
+      if (raw.startsWith("update_signature_download_failed:")) return t("settings.about.refusedSigDownloadFailed", { msg: raw.slice("update_signature_download_failed:".length).trim() });
       if (raw.startsWith("update_download_failed:")) return raw.slice("update_download_failed:".length).trim();
       return raw;
     }
@@ -222,8 +229,12 @@
         // the asset by its id and checks it against the digest GitHub published
         // before anything is opened.
         const res = await invoke("app_update_install", {});
-        const checked = t("settings.about.verified", { short: String((res && res.sha256) || "").slice(0, 12) });
+        const short = String((res && res.sha256) || "").slice(0, 12);
+        const checked = res && res.signature === "verified"
+          ? t("settings.about.verifiedSigned", { short })
+          : t("settings.about.verified", { short });
         aboutResult.textContent = checked + " " + downloadResult(res, fetched.kind);
+        if (res && res.signature === "unsigned") aboutResult.textContent += " " + t("settings.about.verifiedUnsigned");
       } catch (e) {
         aboutResult.textContent = t("settings.about.failed", { msg: updateRefusal(e) });
       } finally {
@@ -233,6 +244,14 @@
     aboutCard.appendChild(aboutRow);
     aboutCard.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.5rem", lineHeight: 1.5 } },
       t("settings.about.manual")));
+
+    // Whether this build checks signatures at all. Asked once when the card
+    // renders; a failed ask reads as digest-only, which is the safe claim.
+    const signingLine = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.5rem", lineHeight: 1.5 } }, "");
+    aboutCard.appendChild(signingLine);
+    invoke("app_update_signing_enabled")
+      .then((on) => { signingLine.textContent = on === true ? t("settings.about.signedBuild") : t("settings.about.digestOnlyBuild"); })
+      .catch(() => { signingLine.textContent = t("settings.about.digestOnlyBuild"); });
 
     function runningVersion() {
       const node = document.getElementById("app-version");

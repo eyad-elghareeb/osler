@@ -39,6 +39,7 @@ fn main() {
             commands::version,
             commands::update_check,
             app_update::app_update_install,
+            app_update::app_update_signing_enabled,
             commands::content_report,
             github::gh_environment_policy,
             commands::set_project_root,
