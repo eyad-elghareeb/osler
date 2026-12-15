@@ -1715,6 +1715,36 @@ export const aiApi = {
   putConfig: (config: Record<string, unknown>) => adminApi.putSiteConfig(config),
 };
 
+export interface InstanceVersionState {
+  instanceVersion: string | null;
+  recordedAt: number | null;
+  codeVersion: string | null;
+  schemaVersion: string | null;
+  schemaMigrations: number;
+  upgrades: Array<{
+    id: string;
+    fromVersion: string | null;
+    toVersion: string;
+    recordedAt: number;
+    actor: string | null;
+    status: string;
+    detail: string | null;
+  }>;
+}
+
+export interface ContentBackupState {
+  binding: boolean;
+  runs: Array<{ runId: string; startedAt: number; finishedAt: number | null; complete: boolean; objects: number; bytes: number }>;
+  setup?: { command: string; config: string; note: string };
+}
+
+export const instanceApi = {
+  version: () => authedFetch<InstanceVersionState>("/v1/admin/instance/version"),
+  contentBackup: () => authedFetch<ContentBackupState>("/v1/admin/instance/content-backup"),
+  contentBackupAction: (body: Record<string, unknown>) =>
+    authedFetch<Record<string, unknown>>("/v1/admin/instance/content-backup", "POST", body),
+};
+
 export const geminiApi = {
   get:    ()                          => authedFetch<GeminiKeyInfo>("/v1/account/gemini-key"),
   save:   (apiKey: string | null, model?: string | null, maxWait?: number | null) =>

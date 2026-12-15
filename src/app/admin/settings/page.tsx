@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Info,
   ShieldAlert,
+  ShieldCheck,
   ArrowLeft,
   ChevronRight,
   Bot,
@@ -57,6 +58,7 @@ import { AiSettingsSection } from "@/components/osler/settings/ai-section";
 import { ApiTokensSection } from "@/components/osler/settings/api-tokens-section";
 import { PlanSettingsSection } from "@/components/osler/settings/plan-section";
 import { AiProviderSettingsSection } from "@/components/osler/settings/ai-provider-section";
+import { InstanceSettingsSection } from "@/components/osler/settings/instance-section";
 import { NavigationStack } from "@/components/osler/navigation-stack";
 import { useIsMobile } from "@/hooks/use-mobile";
 import type { LucideIcon } from "lucide-react";
@@ -74,6 +76,7 @@ const SECTIONS: AdminSectionDef[] = [
   { id: "ai", labelKey: "admin.settings.section.ai", descriptionKey: "admin.settings.section.ai.desc", icon: Sparkles },
   { id: "apiTokens", labelKey: "admin.settings.section.apiTokens", descriptionKey: "admin.settings.section.apiTokens.desc", icon: Bot },
   { id: "plan", labelKey: "admin.settings.section.plan", descriptionKey: "admin.settings.section.plan.desc", icon: Gauge },
+  { id: "instance", labelKey: "admin.settings.section.instance", descriptionKey: "admin.settings.section.instance.desc", icon: ShieldCheck },
   { id: "aiProviders", labelKey: "admin.settings.section.aiProviders", descriptionKey: "admin.settings.section.aiProviders.desc", icon: Bot },
   { id: "behavior", labelKey: "admin.settings.section.behavior", descriptionKey: "admin.settings.section.behavior.desc", icon: RotateCcw },
   { id: "about", labelKey: "admin.settings.section.about", descriptionKey: "admin.settings.section.about.desc", icon: Info },
@@ -105,6 +108,10 @@ function renderSection(id: string) {
       return <ApiTokensSection />;
     case "plan":
       return <PlanSettingsSection />;
+    case "instance":
+      // Version and content backups. Reading them is admin-only, and the
+      // backup runs on the Worker, so a content admin never sees this.
+      return <InstanceSettingsSection />;
     case "aiProviders":
       // Provider keys and models write the Worker's config, which a content
       // admin cannot do.
