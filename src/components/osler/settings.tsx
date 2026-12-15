@@ -35,7 +35,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "sessions",   labelKey: "settings.section.sessions",  descriptionKey: "settings.section.sessions.desc",  icon: MonitorSmartphone, keywords: "sessions devices sign out logout security active login revoke" },
   { id: "appearance", labelKey: "settings.theme.title", descriptionKey: "settings.section.appearance.desc", icon: Palette, keywords: "theme appearance dark light color palette custom" },
   { id: "language",  labelKey: "settings.section.language",  descriptionKey: "settings.section.language.desc",   icon: Languages,    keywords: "language arabic english rtl ui direction locale" },
-  { id: "ai",        labelKey: "settings.section.ai",        descriptionKey: "settings.section.ai.desc",         icon: Sparkles,     keywords: "ai assistant gemini api key model osce voice" },
+  { id: "ai",        labelKey: "settings.section.ai",        descriptionKey: "settings.section.ai.desc",         icon: Sparkles,     keywords: "ai assistant gemini api key model osce voice google direct tts live" },
   { id: "aiKeys",    labelKey: "settings.section.aiKeys",   descriptionKey: "settings.section.aiKeys.desc",    icon: KeyRound,     keywords: "ai provider key deepseek openai google usage tokens allowance bring your own" },
   { id: "agents",    labelKey: "settings.section.agents",    descriptionKey: "settings.section.agents.desc",     icon: Bot,          keywords: "ai agents mcp token connect claude cursor api assistant study planner notes attempts" },
   { id: "flashcards", labelKey: "flash.settings.title",       descriptionKey: "flash.settings.subtitle",           icon: Layers,       keywords: "flashcard card typography font size spacing algorithm sm2 scheduler interval align width study" },

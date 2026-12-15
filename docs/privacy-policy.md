@@ -180,4 +180,4 @@ For privacy-related questions, or to exercise your rights:
 
 ---
 
-*Last updated: 19 November 2026*
+*Last updated: 15 December 2026*

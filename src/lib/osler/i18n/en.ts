@@ -1868,7 +1868,7 @@ export const en = {
     "settings.subtitle":
       "Configure language, AI assistant, keyboard shortcuts, and manage data",
     "settings.section.language": "Language",
-    "settings.section.ai": "AI Assistant",
+    "settings.section.ai": "Voice and OSCE (Google, direct)",
     "settings.section.shortcuts": "Keyboard",
     "settings.section.danger": "Data & Reset",
     "settings.section.backup": "Backup & Restore",
@@ -1939,9 +1939,9 @@ export const en = {
     "settings.language.enName": "English",
     "settings.language.arName": "العربية",
 
-    "settings.ai.title": "AI Assistant",
+    "settings.ai.title": "Voice and OSCE (Google, direct)",
     "settings.ai.subtitle":
-      "Configure the AI study assistant that helps explain questions and concepts during QBank sessions. Changes are saved when you click Save.",
+      "A Gemini key kept on this device and used straight from it for OSCE voice and live transcripts. This is separate from Settings → AI providers, which is where the instance's tutor, grading and OSCE text models are served; a key here is not sent to the instance. Changes are saved when you click Save.",
     "settings.ai.apiKey": "Gemini API Key",
     "settings.ai.apiKeyPlaceholder": "Enter your Gemini API key",
     "settings.ai.unsaved": "Unsaved changes",
@@ -2681,7 +2681,7 @@ export const en = {
     "settings.section.sessions.desc": "Devices currently signed in to your account",
     "settings.section.appearance.desc": "Dark and light themes, custom colors, and display",
     "settings.section.language.desc": "Interface language and content language filter",
-    "settings.section.ai.desc": "Gemini API key, model, and voice features",
+    "settings.section.ai.desc": "Your own Gemini key for voice and OSCE, separate from the AI provider settings",
     "settings.section.shortcuts.desc": "View and customize keyboard shortcuts",
     "settings.section.downloads.desc": "Offline content cache and storage management",
     "settings.section.sync.desc": "Cross-device sync over WebRTC, QR code, or backup file",

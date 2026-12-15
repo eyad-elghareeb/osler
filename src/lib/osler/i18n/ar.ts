@@ -1868,7 +1868,7 @@ export const ar = {
     "settings.subtitle":
       "اضبط اللغة ومساعد الذكاء الاصطناعي واختصارات لوحة المفاتيح وأدِر البيانات",
     "settings.section.language": "اللغة",
-    "settings.section.ai": "مساعد الذكاء الاصطناعي",
+    "settings.section.ai": "الصوت وOSCE (Google، اتصال مباشر)",
     "settings.section.shortcuts": "لوحة المفاتيح",
     "settings.section.danger": "البيانات وإعادة التعيين",
     "settings.section.backup": "النسخ والاستعادة",
@@ -1939,9 +1939,9 @@ export const ar = {
     "settings.language.enName": "English",
     "settings.language.arName": "العربية",
 
-    "settings.ai.title": "مساعد الذكاء الاصطناعي",
+    "settings.ai.title": "الصوت وOSCE (Google، اتصال مباشر)",
     "settings.ai.subtitle":
-      "اضبط مساعد المذاكرة الذي يشرح الأسئلة والمفاهيم خلال جلسات بنك الأسئلة. تُحفظ التغييرات عند النقر على حفظ.",
+      "مفتاح Gemini يُحفظ على هذا الجهاز ويُستخدم منه مباشرة للصوت في OSCE وللنصوص الحيّة. وهذا منفصل عن الإعدادات ← مزوّدو الذكاء الاصطناعي، حيث تُقدَّم موديلات المعلّم والتصحيح ونصوص OSCE من النسخة؛ والمفتاح هنا لا يُرسَل إلى النسخة. تُحفظ التغييرات عند النقر على حفظ.",
     "settings.ai.apiKey": "مفتاح Gemini API",
     "settings.ai.apiKeyPlaceholder": "أدخل مفتاح Gemini API الخاص بك",
     "settings.ai.unsaved": "تغييرات غير محفوظة",
@@ -2676,7 +2676,7 @@ export const ar = {
     "settings.section.sessions.desc": "الأجهزة المسجَّل دخولها حاليًا في حسابك",
     "settings.section.appearance.desc": "السمات الداكنة والفاتحة والألوان المخصصة والعرض",
     "settings.section.language.desc": "لغة الواجهة ومرشِّح لغة المحتوى",
-    "settings.section.ai.desc": "مفتاح Gemini API والنموذج والميزات الصوتية",
+    "settings.section.ai.desc": "مفتاح Gemini الخاص بك للصوت وOSCE، منفصل عن إعدادات مزوّدي الذكاء الاصطناعي",
     "settings.section.shortcuts.desc": "عرض اختصارات لوحة المفاتيح وتخصيصها",
     "settings.section.downloads.desc": "ذاكرة المحتوى دون اتصال وإدارة المساحة",
     "settings.section.sync.desc": "مزامنة عبر الأجهزة عبر WebRTC أو رمز QR أو ملف النسخ الاحتياطي",
