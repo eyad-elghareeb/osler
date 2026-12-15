@@ -272,6 +272,24 @@ function unauthWriteDailyCap(): number {
   return isPaidPlan() ? UNAUTH_WRITE_DAILY_CAP_PAID : UNAUTH_WRITE_DAILY_CAP;
 }
 
+/** Slice of the shared backstop that only signed-in callers may spend.
+ *
+ *  The backstop is one counter for every caller, so a guest flood could spend
+ *  the last row of it and the next thing a signed-in student saw was a 429 on
+ *  their own stats — a user-visible failure caused entirely by someone else.
+ *  Holding a slice back does not raise the ceiling (the total stays the same),
+ *  it only decides who meets it first: guests, who are the cheap surface to
+ *  flood and the cheap surface to lose. */
+const UNAUTH_WRITE_SESSION_RESERVE = 7_000;
+
+/** The backstop as it applies to this caller: signed-in traffic sees the whole
+ *  budget, everyone else sees it minus the reserve. */
+export function unauthWriteDailyCapFor(signedIn: boolean): number {
+  const cap = unauthWriteDailyCap();
+  if (signedIn) return cap;
+  return Math.max(0, cap - Math.min(UNAUTH_WRITE_SESSION_RESERVE, Math.floor(cap / 3)));
+}
+
 /** Daily counter name for one credential's own write budget. Prefixed so it can
  *  never collide with the named caps (`analytics`, `unauth`, …), which are
  *  looked up in the same table. */
@@ -4912,7 +4930,7 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
     return json({ error: "Request body too large" }, 413, origin, log);
   }
   if (!(await dailyWriteCountOk(env, "qstats", QBANK_STATS_DAILY_WRITE_CAP))
-    || !(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCap()))) {
+    || !(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCapFor(!!session)))) {
     return json({ error: "Choice stats daily write cap reached" }, 429, origin, log);
   }
 
@@ -10845,7 +10863,7 @@ export default {
         // stops one device from spending the shared backstop alone.
         const presenceBudget = guestWriteCounter(aid);
         if (!(await dailyWriteCountOk(env, presenceBudget, GUEST_WRITE_DAILY_CAP))
-          || !(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCap()))
+          || !(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCapFor(!!presenceSession)))
           || !(await dailyWriteCountOk(env, "guest_presence", GUEST_PRESENCE_DAILY_WRITE_CAP))) {
           return json({ ok: true }, 200, origin, log);
         }
