@@ -117,6 +117,14 @@ function renderSection(id: string) {
 export default function AdminSettingsPage() {
   const { t, rtl } = useI18n();
   const isMobile = useIsMobile();
+  const identity = useAdminIdentity();
+  // The plan switch writes the Worker's config, which is a super-admin write.
+  // A content admin would only get a 403 from it, so the section is not offered
+  // to them rather than offered and refused.
+  const sections = React.useMemo(
+    () => SECTIONS.filter((s) => s.id !== "plan" || identity.user.role === "admin"),
+    [identity.user.role],
+  );
 
   const [section, setSection] = React.useState<string>("appearance");
   const [mobileHome, setMobileHome] = React.useState<boolean>(true);
@@ -131,7 +139,7 @@ export default function AdminSettingsPage() {
     setMobileHome(true);
   };
 
-  const activeMeta = SECTIONS.find((s) => s.id === section);
+  const activeMeta = sections.find((s) => s.id === section);
 
   // ── Mobile: iOS NavigationController-style stacked pages, mirroring the
   // main app's Settings (full-height NavigationStack, eyebrow + described
@@ -152,7 +160,7 @@ export default function AdminSettingsPage() {
                   {t("admin.settings.mobileHomeSubtitle")}
                 </div>
                 <div className="rounded-xl border border-border overflow-hidden bg-card">
-                  {SECTIONS.map((s, idx) => {
+                  {sections.map((s, idx) => {
                     const I = s.icon;
                     return (
                       <button
@@ -218,7 +226,7 @@ export default function AdminSettingsPage() {
             <aside className="md:sticky md:top-0 md:self-start">
               <div className="osler-section-heading">{t("admin.settings.sidebarTitle")}</div>
               <nav className="space-y-0.5">
-                {SECTIONS.map((s) => {
+                {sections.map((s) => {
                   const I = s.icon;
                   const active = section === s.id;
                   return (
