@@ -199,6 +199,49 @@ every turn expensive in input tokens, so the cheapest model that can call tools
 is the right one, and a long answer here is a bug. The feature is called `admin`
 in the config, so an admin can turn it off or move it.
 
+## What other people shipped, and what is worth taking
+
+Read on 15 December 2026, from each project's own repository. Licences are a
+gate, not a note: nothing here is copied, and where an idea exists only in a
+viral-licence project it is recorded as an idea.
+
+| Project | Licence | What it does that this layer does not | How it models providers, keys, quota and usage |
+|---|---|---|---|
+| chats.is | **AGPL-3.0** — viral, read only, no code | Eight provider types added at runtime, per-model system prompts, file attachments, image/video/speech as tools, web search, artifacts with a live preview, branching conversations, share links, saved prompts, failover across providers behind one model id, resumable streams | Providers and keys are rows created in the console; spend limits per user in the console; usage tracked per message |
+| 99AI (plugin edition) | Apache-2.0 — read and re-implement with attribution | Users, plans and quotas as first-class admin objects, plugin/agent registry, MCP, WeChat login, multi-tenant site branding | Quota per plan and per user; keys per channel; usage counted per request |
+| LLMAdmin | "Other" — unclear, treat as read-only | Little that this layer lacks; it is a thinner admin over several providers | Keys per provider in the admin; no per-student model |
+| qiluo_ai | "Other" — unclear, treat as read-only | RBAC as a product feature, VIP plan tiers, an OpenAI-compatible API for third-party clients | Plan tiers with quotas; usage per request |
+| vercel/ai-chatbot | Apache-2.0 — read and re-implement with attribution | Conversation history with resumable streams, artifacts, message editing and branching, attachment upload | No provider key model: it assumes a deployment-level key and a single user |
+
+**What this layer already does that none of them do:** one deployment per
+instance with a student's own key as a first-class funding source, a hard
+per-student spending cap enforced before the call, an admin assistant that
+derives its tools from an existing MCP catalogue, and a confirmation gate with
+a spent-once proposal. Those are the parts worth keeping.
+
+**Worth doing, in the order I would do it:**
+
+1. **A browsable model catalogue with prices and limits.** Every project above
+   lets an admin see what a model costs before choosing it. Ours is a hardcoded
+   select in the panel. Cheap: the catalog already exists in the AI worker with
+   prices, context and max output.
+2. **Per-feature system prompts with an editable default.** chats.is and 99AI
+   both ship this, and it is the single most-requested kind of control. Cheap:
+   one config field, applied where the request body is built.
+3. **Conversation history for the tutor.** vercel/ai-chatbot's resumable
+   streams are the good version; the cheap version is a local history list.
+4. **A usage chart rather than numbers.** All of them have one. Ours would be
+   an SVG over the daily ledger rows, no new dependency.
+5. **Attachments in the tutor.** Expensive: storage, extraction, size limits and
+   a second content path. Listed, not built.
+
+**Not worth taking:** multi-tenant site branding (one instance, one owner),
+WeChat integration, VIP plan tiers (a plan flag exists; tiers do not earn their
+keep for a single cohort), and any provider abstraction wider than the four
+already wired - each new provider is a catalog row plus a base URL, and adding
+eight at runtime would mean storing request shapes, which is the thing this
+layer avoids.
+
 ## What is not built
 
 Prompt templates, the semantic cache, embeddings, guardrails, and the Arabic
