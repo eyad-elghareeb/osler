@@ -119,7 +119,10 @@ export function withMediaToken(url: string): string {
   const apiUrl = resolveContentApiUrl();
   if (!apiUrl || !url.startsWith(apiUrl)) return url;
   const token = mediaTokenForUrl();
-  if (!token) return withGuestCredential(url);
+  if (!token) {
+    warmMediaToken();
+    return withGuestCredential(url);
+  }
   try {
     const parsed = new URL(url);
     parsed.searchParams.delete("g");
@@ -128,6 +131,26 @@ export function withMediaToken(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** First use of a content URL with no token in hand.
+ *
+ *  Only pages that fetch a pack or a manifest ever called `ensureMediaToken`,
+ *  so a student who landed straight on a video or an article never minted one:
+ *  every URL on that page carried the week-long guest credential, and the
+ *  error listener that recovers a lecture whose token dies mid-playback was
+ *  never installed either. This starts one mint in the background (the URL
+ *  still renders immediately with the credential it has) and installs the
+ *  listener first, so the very first error is recoverable.
+ *
+ *  Browser-only on purpose: the Node test bundles this module with no window,
+ *  and a mint there would be a request the test did not ask for. */
+let warmStarted = false;
+function warmMediaToken(): void {
+  if (warmStarted || typeof window === "undefined") return;
+  warmStarted = true;
+  installMediaErrorRetry();
+  void ensureMediaToken();
 }
 
 function scheduleRefresh(): void {
