@@ -14,10 +14,10 @@
  *   - the last 30 seconds of a token's life still put the token in the URL
  *     rather than falling back to the week-long credential.
  */
-import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { runNpx } from "./lib/npx.mjs";
 
 const out = mkdtempSync(path.join(tmpdir(), "osler-media-token-"));
 const API = "https://api.test";
@@ -40,16 +40,12 @@ export function withGuestCredential(url) {
 // sit next to a copy of the source rather than be aliased.
 writeFileSync(path.join(out, "media-token.ts"), readFileSync("src/lib/osler/media-token.ts"));
 const bundle = path.join(out, "media-token.cjs");
-execFileSync(
-  "npx",
-  [
-    "esbuild", path.join(out, "media-token.ts"),
-    "--bundle", "--platform=node", "--format=cjs",
-    `--outfile=${bundle}`,
-    "--log-level=error",
-  ],
-  { stdio: "inherit" },
-);
+runNpx([
+  "esbuild", path.join(out, "media-token.ts"),
+  "--bundle", "--platform=node", "--format=cjs",
+  `--outfile=${bundle}`,
+  "--log-level=error",
+]);
 
 const checks = [];
 function check(name, condition) {
