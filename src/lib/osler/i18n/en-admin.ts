@@ -2432,4 +2432,6 @@ export const enAdmin = {
     "admin.assistant.chip.pending": "What is waiting in the review queue?",
     "admin.assistant.chip.stats": "How is this instance doing this week?",
     "admin.assistant.chip.tickets": "Any support tickets I should look at?",
+    "admin.assistant.toolRead": "read",
+    "admin.assistant.toolWrite": "write",
 } as const;

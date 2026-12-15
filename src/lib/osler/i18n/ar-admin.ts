@@ -2432,4 +2432,6 @@ export const arAdmin = {
     "admin.assistant.chip.pending": "ما المنتظر في قائمة المراجعة؟",
     "admin.assistant.chip.stats": "كيف حال هذه النسخة هذا الأسبوع؟",
     "admin.assistant.chip.tickets": "هل هناك تذاكر دعم تستحق النظر؟",
+    "admin.assistant.toolRead": "قراءة",
+    "admin.assistant.toolWrite": "كتابة",
 } as const;

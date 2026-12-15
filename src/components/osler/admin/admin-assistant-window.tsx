@@ -76,9 +76,13 @@ export function AdminAssistantWindow() {
   };
 
   return (
-    <div
-      className={cn(
-        "fixed z-50 flex flex-col border border-border bg-card shadow-2xl",
+    <>
+      {/* At phone width the window is a sheet, and a sheet needs something
+          behind it or it reads as a stray panel over a visible page. */}
+      <div className="fixed inset-0 z-40 bg-black/40 sm:hidden" aria-hidden="true" onClick={() => assistant.setOpen(false)} />
+      <div
+        className={cn(
+          "fixed z-50 flex flex-col border border-border bg-card shadow-2xl",
         // A sheet on a phone, a floating panel above it.
         "inset-x-0 bottom-0 h-[85dvh] rounded-t-2xl",
         "sm:inset-x-auto sm:bottom-4 sm:end-4 sm:h-[560px] sm:w-[420px] sm:rounded-2xl",
@@ -142,14 +146,16 @@ export function AdminAssistantWindow() {
 
         {assistant.messages.map((message) => (
           <div key={message.id} className={cn("text-sm", message.role === "user" ? "text-end" : "text-start")}>
-            <div
-              className={cn(
-                "inline-block max-w-[92%] whitespace-pre-wrap rounded-2xl px-3 py-2",
-                message.role === "user" ? "bg-primary text-primary-foreground" : "bg-muted",
-              )}
-            >
-              {message.content}
-            </div>
+            {message.content ? (
+              <div
+                className={cn(
+                  "inline-block max-w-[92%] whitespace-pre-wrap rounded-2xl px-3 py-2",
+                  message.role === "user" ? "bg-primary text-primary-foreground" : "bg-muted",
+                )}
+              >
+                {message.content}
+              </div>
+            ) : null}
             {message.tools?.length ? (
               <div className="mt-1 flex flex-wrap gap-1">
                 {message.tools.map((tool, index) => (
@@ -157,7 +163,7 @@ export function AdminAssistantWindow() {
                     key={`${tool.name}-${index}`}
                     className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
                   >
-                    {tool.kind === "read" ? "read" : "write"}: {tool.name}
+                    {tool.kind === "read" ? t("admin.assistant.toolRead") : t("admin.assistant.toolWrite")}: {tool.name}
                     {tool.ok ? "" : " (failed)"}
                   </span>
                 ))}
@@ -170,7 +176,15 @@ export function AdminAssistantWindow() {
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3">
             <p className="text-xs font-semibold">{t("admin.assistant.proposalTitle")}</p>
             <p className="mt-1 text-xs text-muted-foreground">{assistant.proposal.summary}</p>
-            <pre className="mt-2 max-h-32 overflow-auto rounded bg-background/60 p-2 text-[11px] leading-snug">
+            {/* Code is code in both languages: the block is LTR whatever the
+                page direction, and it wraps rather than clipping, because an
+                admin has to be able to read the whole argument before saying
+                yes to it. */}
+            <pre
+              dir="ltr"
+              style={{ unicodeBidi: "isolate", overflowWrap: "anywhere" }}
+              className="mt-2 max-h-40 overflow-y-auto overflow-x-hidden rounded bg-background/60 p-2 text-start text-[11px] leading-snug whitespace-pre-wrap break-words"
+            >
               {assistant.proposal.call.name}({JSON.stringify(assistant.proposal.call.arguments, null, 2)})
             </pre>
             <div className="mt-2 flex gap-2">
@@ -207,9 +221,9 @@ export function AdminAssistantWindow() {
                 submit();
               }
             }}
-            rows={2}
+            rows={3}
             placeholder={t("admin.assistant.placeholder")}
-            className="min-h-[44px] resize-none text-sm"
+            className="min-h-[60px] resize-none text-sm"
           />
           <Button size="icon" onClick={submit} disabled={assistant.busy || !draft.trim()} aria-label={t("admin.assistant.send")}>
             <Send className="size-4" />
@@ -217,6 +231,7 @@ export function AdminAssistantWindow() {
         </div>
         <p className="mt-1 text-[11px] text-muted-foreground">{t("admin.assistant.sessionNote")}</p>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

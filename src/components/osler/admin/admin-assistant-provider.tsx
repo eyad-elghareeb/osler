@@ -101,9 +101,12 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
             summary: result.summary,
             call: result.call,
           });
+          // The card carries the summary, because the card is what the admin
+          // acts on. Repeating it in a bubble above it says the same thing
+          // twice and pushes the arguments further down.
           setMessages((prev) => [
             ...prev,
-            { id: newId(), role: "assistant", content: result.summary, tools: result.toolCalls ?? [] },
+            { id: newId(), role: "assistant", content: "", tools: result.toolCalls ?? [] },
           ]);
         } else {
           setMessages((prev) => [
