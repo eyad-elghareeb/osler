@@ -496,7 +496,7 @@ fn is_secret_key(key: &str) -> bool {
     if lower.contains("token") || lower == "password" || lower == "api_key" {
         return true;
     }
-    lower == "pat" || lower.ends_with("pat") || lower.contains("_pat") || lower.contains("-pat")
+    lower == "pat" || lower.ends_with("pat")
 }
 
 fn merge_provider(into: &mut Value, from: &Value) {
@@ -1192,8 +1192,10 @@ mod provider_removal_tests {
         let removed = strip_removed_providers(&root);
         assert_eq!(removed.len(), 3);
 
+        // Read back through secret_store: on Windows the rewrite seals the
+        // document in the Credential Manager and the file holds only a marker.
         let after: Value =
-            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            serde_json::from_str(&crate::secret_store::read(&file).unwrap()).unwrap();
         assert!(after.get("vercel").is_none());
         assert!(after.get("netlify").is_none());
         assert!(after.get("github_pages").is_none());

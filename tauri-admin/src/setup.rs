@@ -1134,7 +1134,7 @@ pub struct EmailWorkerSetup {
 #[cfg(test)]
 mod tests {
     use super::EmailWorkerSetup;
-    use super::{password_problem, valid_email, valid_username};
+    use super::{password_problem, valid_admin_username, valid_email, valid_username};
     use super::{core_d1_name, d1_id_for, exams_binding, parse_d1_id, set_exams_database_id};
     use serde_json::json;
 
@@ -1156,6 +1156,8 @@ mod tests {
     fn admin_role_changes_refuse_shell_metacharacters_too() {
         // The username lands in a `cmd /C` command line on Windows (npx is a
         // .cmd shim), where these are metacharacters even inside quotes.
+        // (`bob--` is NOT here: `-` is inside the worker's username charset,
+        // and the rule is deliberate parity with it - see valid_admin_username.)
         for bad in [
             "bob&calc",
             "bob|calc",
@@ -1165,7 +1167,6 @@ mod tests {
             "bob\"x",
             "bob' OR 1=1",
             "bob; DROP TABLE users",
-            "bob--",
             "with space",
             "ab",
             "",

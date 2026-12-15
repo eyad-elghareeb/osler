@@ -72,7 +72,7 @@ pub fn signing_enabled() -> bool {
 #[cfg(feature = "update-signing")]
 pub fn check_file(path: &std::path::Path, signature_b64: &str) -> Result<(), String> {
     use base64::Engine;
-    use dryoc::sign::{PublicKey, Signature};
+    use dryoc::sign::{PublicKey, Signature, VecSignedMessage};
 
     let pubkey_b64 = configured_pubkey().ok_or_else(|| "update_signature_not_configured".to_string())?;
     let engine = base64::engine::general_purpose::STANDARD;
@@ -94,10 +94,12 @@ pub fn check_file(path: &std::path::Path, signature_b64: &str) -> Result<(), Str
         .map_err(|_| "update_signature_bad_signature".to_string())?;
 
     let message = std::fs::read(path).map_err(|e| format!("update_signature_read_failed:{e}"))?;
-    let public_key = PublicKey::from_bytes(pk_bytes);
-    let signature = Signature::from_bytes(sig_bytes);
-    public_key
-        .verify(&signature, &message)
+    // dryoc 0.7: keys are StackByteArray wrappers built from the array, and
+    // detached verification is SignedMessage::verify over (signature, message).
+    let public_key = PublicKey::from(&pk_bytes);
+    let signature = Signature::from(&sig_bytes);
+    VecSignedMessage::from_parts(signature, message)
+        .verify(&public_key)
         .map_err(|_| "update_signature_mismatch".to_string())
 }
 
@@ -121,6 +123,14 @@ mod tests {
         // until he generates one and compiles it in.
         assert_eq!(configured_pubkey(), None);
         assert!(!signing_enabled());
+        // Default build: nothing to verify with, digest-only, check passes.
+        // Feature build: fail closed — a refused check, never a silent skip.
+        #[cfg(not(feature = "update-signing"))]
         assert_eq!(check_file(std::path::Path::new("/nonexistent"), "AAAA"), Ok(()));
+        #[cfg(feature = "update-signing")]
+        assert_eq!(
+            check_file(std::path::Path::new("/nonexistent"), "AAAA"),
+            Err("update_signature_not_configured".to_string())
+        );
     }
 }
