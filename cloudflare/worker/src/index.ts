@@ -108,6 +108,13 @@ import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, min
 import { refreshWorkerPlan, invalidateWorkerPlan } from "./worker-plan";
 import { planLimits, planName, PLAN_LIMIT_NAMES, FREE_LIMITS, PAID_LIMITS } from "./plan-limits";
 import {
+  isVersionString,
+  readRecordedVersion,
+  readSchemaVersion,
+  readUpgrades,
+  recordVersion,
+} from "./instance-version";
+import {
   aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
   aeWebVitals, aeErrors, aeAiUsage, aeVisitorsNow, aeActiveSessions,
 } from "./ae-analytics";
@@ -352,6 +359,10 @@ interface Env {
    *  plain HTTP (push + foreground pull), just without instant pokes. */
   USER_SYNC_HUB?: DurableObjectNamespace<UserSyncHub>;
   JWT_SECRET: string;
+  /** The version the running bundle was built from, set at deploy time by
+   *  the deploy script. Absent on an instance deployed before this existed,
+   *  which reads as unknown rather than as an error. */
+  BUILD_VERSION?: string;
   AUDIT_HMAC_KEY?: string;
   ALLOWED_ORIGIN: string;
   TURNSTILE_ENABLED?: string;
@@ -7281,6 +7292,57 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // capability set were ever split.
       bulkStorage: isAdmin(session),
     }}, 200, origin, log);
+  }
+
+  /* ── Instance version (admin only) ──
+   *
+   * What an instance is running, and the record of how it got here. Three
+   * numbers, because they answer three different questions: the recorded
+   * version is the release tag that was deployed, the code version is what the
+   * running bundle was built from, and the schema version is the last migration
+   * wrangler applied. An upgrade needs the first to know what it is moving
+   * from, and a disagreement between the first two is worth seeing.
+   */
+  if (path === "/v1/admin/instance/version") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (request.method === "GET") {
+      const [recorded, schema, upgrades] = await Promise.all([
+        readRecordedVersion(env.DB).catch(() => null),
+        readSchemaVersion(env.DB),
+        readUpgrades(env.DB, 10).catch(() => []),
+      ]);
+      return json({
+        instanceVersion: recorded?.version ?? null,
+        recordedAt: recorded?.recordedAt ?? null,
+        codeVersion: typeof env.BUILD_VERSION === "string" ? env.BUILD_VERSION : null,
+        schemaVersion: schema.last,
+        schemaMigrations: schema.count,
+        upgrades,
+      }, 200, origin, log);
+    }
+    if (request.method === "PUT") {
+      const body = await readJson(request);
+      if (!isVersionString(body?.version)) {
+        return json({ error: "version must be a release tag or a commit id" }, 400, origin, log);
+      }
+      const note = typeof body?.note === "string" ? body.note.slice(0, 500) : null;
+      const result = await recordVersion(env.DB, {
+        version: body.version,
+        actor: String(session.user.username ?? session.user.id),
+        note,
+        now: now(),
+        id: id(),
+      });
+      // The version an instance runs is a fact about the instance, so it goes in
+      // the audit log beside every other admin action.
+      await auditLog(env, String(session.user.id), "instance_version_recorded", null, {
+        version: result.version,
+        previous: result.previous,
+        changed: result.changed,
+      }, log);
+      return json(result, 200, origin, log);
+    }
+    return json({ error: "Method not allowed" }, 405, origin, log);
   }
 
   /* ── Cloudflare Access email (for the admin shell's "protected" gate) ──
