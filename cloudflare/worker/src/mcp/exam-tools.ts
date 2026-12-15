@@ -29,7 +29,12 @@ function examRouteCtx(ctx: McpCtx, request: Request): ExamRouteCtx {
   return {
     request,
     env: ctx.env as unknown as ExamRouteCtx["env"],
-    session: { user: { id: ctx.userId, role: "admin" }, sessionId: `mcp:${ctx.tokenId}` },
+    // The fabricated session carries the token's REAL scope, not a convenient
+    // "admin". Every route behind this ctx is already gated on ctx.isAdmin, so
+    // an admin-scope token sees the same thing either way — but a session that
+    // claims a role it does not have is the kind of lie that becomes a hole the
+    // moment a route starts reading session.user.role instead of ctx.isAdmin.
+    session: { user: { id: ctx.userId, role: ctx.scope }, sessionId: `mcp:${ctx.tokenId}` },
     url,
     origin: ctx.origin ?? url.origin,
     log: { requestId: ctx.tokenId },
