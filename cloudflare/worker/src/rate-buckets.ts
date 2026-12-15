@@ -153,6 +153,15 @@ export const RATE_LIMIT_MAX = {
   // fallback; declaring them at that value keeps today's behaviour and makes
   // the budget visible instead of accidental. Raise deliberately, with the
   // upstream quota in mind.
+  // AI chat. The per-user ceiling is a loop stopper, not the capacity control:
+  // the instance's daily token allowance is what rations use. The per-IP half
+  // is deliberately roomier than the user half, because a lecture hall leaves
+  // through one address and each student already has their own budget.
+  "ai:chat": 60,
+  "ai:chat:ip": 240,
+  // Attaching or removing a provider key. Tiny: a student does this once, and
+  // the route writes an audit row.
+  "ai:key": 10,
   "gemini:proxy": 60,
   "gemini:proxy:ip": 60,
   "gemini:live": 60,

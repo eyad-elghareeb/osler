@@ -6,7 +6,29 @@
 // main worker consumes and does not forward — the count stays exact, the
 // ledger stays in the main worker, and the browser never sees the marker.
 
-import type { Usage, UsageEvent } from "./contract.ts";
+// Shared with cloudflare/ai-worker, which produces the event this module
+// consumes. The types are declared here rather than imported so the module
+// stands alone: the AI worker's own contract types are structurally identical,
+// and a duplicated type alias is cheaper than a cross-package import cycle.
+//
+// This file is the ONE implementation of the usage frame and its parser. Both
+// ends of the stream use it, so the producer and the consumer cannot drift.
+
+export interface Usage {
+  input: number;
+  output: number;
+  cachedInput: number;
+}
+
+export interface UsageEvent extends Usage {
+  provider: string;
+  model: string;
+  funding: "student" | "instance";
+  feature: string;
+  userId: string;
+  /** USD for this call, estimated from the catalog's prices. */
+  costUsd: number;
+}
 
 export const USAGE_EVENT_NAME = "osler-usage";
 

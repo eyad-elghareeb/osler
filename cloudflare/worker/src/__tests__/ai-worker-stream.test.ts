@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { UsageRelay, usageEventFrame, usageFromProvider } from "../../../ai-worker/src/stream.ts";
-import type { UsageEvent } from "../../../ai-worker/src/contract.ts";
+import { UsageRelay, usageEventFrame, usageFromProvider } from "../ai-usage";
+import type { UsageEvent } from "../ai-usage";
 
 const event: UsageEvent = {
   input: 900,
@@ -11,6 +11,7 @@ const event: UsageEvent = {
   funding: "instance",
   feature: "explain",
   userId: "user-1",
+  costUsd: 0.000375,
 };
 
 describe("AI worker: usageFromProvider", () => {

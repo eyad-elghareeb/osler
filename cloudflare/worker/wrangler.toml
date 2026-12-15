@@ -217,6 +217,21 @@ WORKER_URL = "http://localhost:8787"
 # With none configured, password-reset/verification endpoints report
 # "Email is disabled" instead of failing.
 
+# ── Optional: the AI worker (cloudflare/ai-worker) ──
+# Provider keys, the model catalog, the gateway call and the streaming relay
+# live in their own Worker. This binding is the ONLY way to reach it: the AI
+# worker has no route and no workers_dev hostname, so nothing on the public
+# internet can call it, and its URL never has to exist.
+# Deploy both on one account, then uncomment:
+# [[services]]
+# binding = "AI_SERVICE"
+# service = "osler-ai"
+#      plus the shared secret (must match the AI worker's AI_WORKER_TOKEN):
+#        npx wrangler secret put AI_WORKER_TOKEN
+# Without the binding every /v1/ai route answers 503 "AI is not configured on
+# this instance" and the app hides the features; nothing else changes, which is
+# the same default-off rule worker.paidPlan follows.
+
 # ── Optional: live Cloudflare quota data (admin analytics panel) ──
 # Without these, GET /v1/admin/analytics/cloudflare-limits serves D1-derived
 # estimates and the panel shows "Estimated" + connect steps. To go live:

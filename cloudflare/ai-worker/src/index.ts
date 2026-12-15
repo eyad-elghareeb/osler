@@ -22,7 +22,7 @@ import {
 import { estimateCostUsd, findModel, isSupportedProvider, type ModelEntry } from "./catalog.ts";
 import { buildUpstream, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, targetsFor } from "./providers.ts";
 import { gatewayHeaders } from "./headers.ts";
-import { usageEventFrame, usageFromProvider } from "./stream.ts";
+import { usageEventFrame, usageFromProvider } from "../../worker/src/ai-usage.ts";
 import {
   deleteInstanceKey,
   deleteUserKey,
@@ -283,7 +283,7 @@ async function shapeResponse(
       headers: {
         "content-type": contentType || "application/json",
         "cache-control": "no-store",
-        "x-osler-ai-usage": JSON.stringify(usage),
+        "x-osler-ai-usage": JSON.stringify({ ...usage, costUsd: estimateCostUsd(entry, usage) }),
       },
     });
   }
@@ -305,6 +305,7 @@ async function shapeResponse(
           funding: meta.funding,
           feature: meta.feature,
           userId: meta.userId,
+          costUsd: estimateCostUsd(entry, usage),
         };
         controller.enqueue(encoder.encode(usageEventFrame(event)));
         controller.close();

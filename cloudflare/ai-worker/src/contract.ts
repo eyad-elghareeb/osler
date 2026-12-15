@@ -53,6 +53,9 @@ export interface UsageEvent extends Usage {
   funding: Funding;
   feature: string;
   userId: string;
+  /** USD for this call, estimated from the catalog's prices. The main worker
+   *  records it so a spend cap does not have to carry its own price table. */
+  costUsd: number;
 }
 
 /** The key material a call actually used. Never crosses back to the caller:

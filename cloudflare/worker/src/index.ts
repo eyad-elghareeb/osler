@@ -85,6 +85,7 @@ import {
 } from "./upload-multipart";
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
 import { RATE_LIMIT_MAX, type RateLimitBucket } from "./rate-buckets";
+import { handleAiRoutes, resetAiKeyCaches, type AiRouteCtx } from "./ai";
 import {
   isStagedKey,
   dedupeStagedKeys,
@@ -1187,6 +1188,11 @@ export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
   "guest:token",
   "media:token",
   "exam_user",
+  // AI ceilings stop a loop; they are not capacity, so a paid plan must not
+  // widen them. The daily token allowance is the capacity knob.
+  "ai:chat",
+  "ai:chat:ip",
+  "ai:key",
 ]);
 
 /** The ceiling for one bucket on this instance's plan. */
@@ -4629,11 +4635,26 @@ function bumpCachedDailyCounter(name: string, delta: number): void {
 /** Durable counter bump for flows that cannot put it in a batch — the data row
  *  and `daily_counters` live in different D1 bindings on a sharded instance.
  *  Best-effort by contract: a lost bump only under-counts an advisory budget. */
-async function bumpDailyCounter(env: Env, name: string, delta: number): Promise<void> {
+export async function bumpDailyCounter(env: Env, name: string, delta: number): Promise<void> {
   try {
     await dailyCounterBumpStmt(env, name, delta).run();
     bumpCachedDailyCounter(name, delta);
   } catch { /* advisory */ }
+}
+
+/** Read today's value of one daily counter. Best-effort by contract, like the
+ *  write path: a failed read is zero, and the AI quota check then relies on the
+ *  per-request rate limit alone rather than refusing everyone. */
+async function readDailyCounter(env: Env, name: string): Promise<number> {
+  try {
+    const row = await telemetryDb(env)
+      .prepare("SELECT n FROM daily_counters WHERE name = ? AND day = ?")
+      .bind(name, utcDateString(now()))
+      .first<{ n: number }>();
+    return Number(row?.n ?? 0);
+  } catch {
+    return 0;
+  }
 }
 
 /** SQL fragment appending a `delta` to the named counter's today-row —
@@ -9747,7 +9768,7 @@ function parseAuditDetail(raw: unknown): unknown {
       const body = await readJson(request);
       const text = JSON.stringify(body ?? {});
       if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Config must be a JSON object" }, 400, origin, log);
-      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "contentOrder", "worker", "schemaVersion", "$schema", "$comment"]);
+      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "contentOrder", "worker", "ai", "schemaVersion", "$schema", "$comment"]);
       for (const key of Object.keys(body)) {
         if (!CONFIG_KEYS.has(key)) return json({ error: `Unknown config section: ${key}` }, 400, origin, log);
       }
@@ -11382,6 +11403,24 @@ export default {
           waitUntil: (p) => ctx.waitUntil(p),
         };
         return (await handleExamRoutes(examCtx)) ?? json({ error: "Not found" }, 404, origin, log);
+      }
+
+      // ── AI ──
+      // Registered before the admin namespace: /v1/admin/ai/* belongs to this
+      // module, and the generic admin handler would 404 it.
+      if (url.pathname.startsWith("/v1/ai") || url.pathname.startsWith("/v1/admin/ai")) {
+        const aiCtx: AiRouteCtx = {
+          request, env, session, url, origin, log,
+          isAdmin: isAdmin(session),
+          ip,
+          json, readJson, rateLimit, rateLimitUser,
+          readDailyCounter, bumpDailyCounter, auditLog,
+          waitUntil: (p) => ctx.waitUntil(p),
+          readConfig: () => readConfigForRequest<Record<string, unknown>>(env),
+        };
+        const aiResponse = await handleAiRoutes(aiCtx);
+        if (aiResponse) return aiResponse;
+        return json({ error: "Not found" }, 404, origin, log);
       }
 
       // Admin namespace

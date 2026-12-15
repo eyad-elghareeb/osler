@@ -1,0 +1,228 @@
+// The funding and quota rules, as pure functions.
+//
+// These decide three things and nothing else: who pays for a call, what the
+// ceiling is when the instance pays, and whether the answer may be cached.
+// Keeping them pure is what lets the acceptance tests below prove the rules
+// without a database, a network or a provider.
+
+export type Funding = "student" | "instance";
+/** `off` is a real outcome, not an error: no key anywhere means the feature
+ *  does not exist for that student. */
+export type FundingDecision = Funding | "off";
+
+export interface AiAllowance {
+  tokensPerDay: number;
+  usdPerDay: number;
+}
+
+export interface AiFeatureConfig {
+  enabled?: boolean;
+  /** `provider/model`, as the AI worker's catalog names it. */
+  model?: string;
+  /** Ordered fallbacks, same funding source only. */
+  fallback?: string[];
+  temperature?: number;
+  maxTokens?: number;
+  /** Instance-funded only. Off by default: a cached answer is shared between
+   *  students, which is only safe for a prompt with no student text in it. */
+  cache?: boolean;
+  cacheTtlSec?: number;
+  allowance?: Partial<AiAllowance>;
+}
+
+export interface AiSettings {
+  gateway?: { accountId?: string; id?: string } | null;
+  /** Provider ids in fallback order. */
+  providers?: string[];
+  /** Providers a student key may point at. */
+  studentKeyProviders?: string[];
+  studentKeyRateLimitPerMin?: number;
+  logPayloads?: boolean;
+  defaultAllowance?: Partial<AiAllowance>;
+  features?: Record<string, AiFeatureConfig>;
+}
+
+/** The features the app actually calls. A name that is not here is refused
+ *  rather than invented, so a typo in a client cannot become a model bill. */
+export const AI_FEATURES = ["tutor", "explain", "grade", "osce"] as const;
+export type AiFeature = (typeof AI_FEATURES)[number];
+
+export const DEFAULT_ALLOWANCE: AiAllowance = { tokensPerDay: 20_000, usdPerDay: 0.5 };
+
+/** DeepSeek flash for the high-volume work, v4-pro only where a wrong answer
+ *  is expensive. These are starting points an admin overrides, not verdicts:
+ *  the model comparison has not been run yet. */
+export const DEFAULT_FEATURES: Record<string, AiFeatureConfig> = {
+  tutor: { enabled: true, model: "deepseek/deepseek-flash", maxTokens: 1_024, temperature: 0.7, cache: false },
+  explain: { enabled: true, model: "deepseek/deepseek-flash", maxTokens: 800, temperature: 0.3, cache: false },
+  grade: { enabled: true, model: "deepseek/deepseek-v4-pro", maxTokens: 1_500, temperature: 0.1, cache: false },
+  osce: { enabled: true, model: "deepseek/deepseek-flash", maxTokens: 800, temperature: 0.8, cache: false },
+};
+
+export const DEFAULT_STUDENT_KEY_RATE_LIMIT = 20;
+
+function num(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
+}
+
+function stringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
+  return out.length ? out : undefined;
+}
+
+/** Tolerant read of the `ai` section of the admin config document. Anything
+ *  malformed falls back to a default rather than throwing: a bad config must
+ *  never take the whole admin panel down. */
+export function readAiSettings(raw: unknown): AiSettings {
+  const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const gateway = source.gateway && typeof source.gateway === "object"
+    ? (source.gateway as Record<string, unknown>)
+    : null;
+  const features: Record<string, AiFeatureConfig> = {};
+  const rawFeatures = source.features && typeof source.features === "object"
+    ? (source.features as Record<string, unknown>)
+    : {};
+  for (const name of AI_FEATURES) {
+    const base = DEFAULT_FEATURES[name];
+    const override = (rawFeatures[name] && typeof rawFeatures[name] === "object")
+      ? (rawFeatures[name] as Record<string, unknown>)
+      : {};
+    const allowanceRaw = override.allowance && typeof override.allowance === "object"
+      ? (override.allowance as Record<string, unknown>)
+      : null;
+    features[name] = {
+      enabled: typeof override.enabled === "boolean" ? override.enabled : base.enabled,
+      model: typeof override.model === "string" && override.model.trim() ? override.model.trim() : base.model,
+      fallback: stringList(override.fallback) ?? base.fallback,
+      temperature: num(override.temperature, base.temperature ?? 0.5),
+      maxTokens: Math.floor(num(override.maxTokens, base.maxTokens ?? 1_024)),
+      cache: typeof override.cache === "boolean" ? override.cache : base.cache,
+      cacheTtlSec: typeof override.cacheTtlSec === "number" && override.cacheTtlSec > 0
+        ? Math.floor(override.cacheTtlSec)
+        : base.cacheTtlSec,
+      allowance: allowanceRaw
+        ? {
+            tokensPerDay: num(allowanceRaw.tokensPerDay, DEFAULT_ALLOWANCE.tokensPerDay),
+            usdPerDay: num(allowanceRaw.usdPerDay, DEFAULT_ALLOWANCE.usdPerDay),
+          }
+        : base.allowance,
+    };
+  }
+  const defaultAllowanceRaw = source.defaultAllowance && typeof source.defaultAllowance === "object"
+    ? (source.defaultAllowance as Record<string, unknown>)
+    : null;
+  return {
+    gateway: gateway && typeof gateway.accountId === "string" && typeof gateway.id === "string"
+      ? { accountId: gateway.accountId.trim(), id: gateway.id.trim() }
+      : null,
+    providers: stringList(source.providers) ?? ["deepseek"],
+    studentKeyProviders: stringList(source.studentKeyProviders) ?? ["deepseek", "openai", "google", "workers-ai"],
+    studentKeyRateLimitPerMin: Math.floor(num(source.studentKeyRateLimitPerMin, DEFAULT_STUDENT_KEY_RATE_LIMIT)),
+    logPayloads: source.logPayloads === true,
+    defaultAllowance: defaultAllowanceRaw
+      ? {
+          tokensPerDay: num(defaultAllowanceRaw.tokensPerDay, DEFAULT_ALLOWANCE.tokensPerDay),
+          usdPerDay: num(defaultAllowanceRaw.usdPerDay, DEFAULT_ALLOWANCE.usdPerDay),
+        }
+      : DEFAULT_ALLOWANCE,
+    features,
+  };
+}
+
+export function featureConfig(settings: AiSettings, feature: string): AiFeatureConfig | null {
+  if (!(AI_FEATURES as readonly string[]).includes(feature)) return null;
+  return settings.features?.[feature] ?? null;
+}
+
+/** Who pays. A student key wins whenever the provider is one the admin allows
+ *  a student key to point at; otherwise the instance key, otherwise nothing.
+ *  There is no branch in which a missing student key becomes the instance's
+ *  bill without the admin having configured an instance key. */
+export function resolveFunding(input: {
+  featureEnabled: boolean;
+  providerAllowed: boolean;
+  hasStudentKey: boolean;
+  hasInstanceKey: boolean;
+}): FundingDecision {
+  if (!input.featureEnabled || !input.providerAllowed) return "off";
+  if (input.hasStudentKey) return "student";
+  if (input.hasInstanceKey) return "instance";
+  return "off";
+}
+
+/** The ceiling for a call, or null when the instance is not paying and
+ *  therefore must not refuse it. A student-funded call is still rate-limited
+ *  and counted; it is simply not the instance's money. */
+export function allowanceFor(
+  funding: Funding,
+  feature: AiFeatureConfig | null,
+  settings: AiSettings,
+): AiAllowance | null {
+  if (funding !== "instance") return null;
+  const base = settings.defaultAllowance ?? DEFAULT_ALLOWANCE;
+  const override = feature?.allowance ?? {};
+  return {
+    tokensPerDay: override.tokensPerDay ?? base.tokensPerDay ?? DEFAULT_ALLOWANCE.tokensPerDay,
+    usdPerDay: override.usdPerDay ?? base.usdPerDay ?? DEFAULT_ALLOWANCE.usdPerDay,
+  };
+}
+
+export interface BudgetUse {
+  tokensToday: number;
+  usdToday: number;
+}
+
+/** Whether the next call would cross the ceiling. Checked before the request
+ *  leaves so an over-budget student gets a clear refusal instead of a provider
+ *  bill nobody approved. */
+export function overAllowance(
+  used: BudgetUse,
+  allowance: AiAllowance | null,
+): { over: boolean; reason?: "tokens" | "spend" } {
+  if (!allowance) return { over: false };
+  if (used.tokensToday >= allowance.tokensPerDay) return { over: true, reason: "tokens" };
+  if (used.usdToday >= allowance.usdPerDay) return { over: true, reason: "spend" };
+  return { over: false };
+}
+
+/** Cache policy handed to the AI worker. Only an instance-funded call can be
+ *  cached, and only when the feature opted in. */
+export function cachePolicyFor(
+  funding: Funding,
+  feature: AiFeatureConfig | null,
+): { enabled: boolean; ttlSec?: number } {
+  if (funding !== "instance") return { enabled: false };
+  if (!feature?.cache) return { enabled: false };
+  return { enabled: true, ttlSec: feature.cacheTtlSec ?? 86_400 };
+}
+
+/** Split `provider/model` ids into the target the AI worker takes. */
+export function targetsFromModels(
+  model: string,
+  fallback: string[] | undefined,
+): { provider: string; model: string }[] {
+  const parse = (id: string) => {
+    const slash = id.indexOf("/");
+    return slash > 0 ? { provider: id.slice(0, slash), model: id } : null;
+  };
+  const primary = parse(model);
+  if (!primary) return [];
+  const out = [primary];
+  for (const id of fallback ?? []) {
+    const target = parse(id);
+    if (target && !out.some((entry) => entry.model === target.model)) out.push(target);
+  }
+  return out;
+}
+
+/** USD as integer micro-dollars, the unit the daily counter stores: an integer
+ *  keeps the D1 row exact and avoids a float that drifts across thousands of
+ *  small additions. */
+export function toMicroUsd(usd: number): number {
+  return Math.max(0, Math.round(usd * 1_000_000));
+}
+
+export function fromMicroUsd(micro: number): number {
+  return Math.round(micro) / 1_000_000;
+}
