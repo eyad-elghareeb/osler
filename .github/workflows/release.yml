@@ -27,10 +27,12 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
+      # No Windows leg: the Windows installer is built and signed locally by
+      # the key holder and uploaded by hand (see tauri-admin/src/
+      # update_signature.rs). A CI-built unsigned setup.exe under the same
+      # asset name would defeat the signature the updater checks.
       matrix:
         include:
-          - platform: windows-latest
-            args: ""
           - platform: ubuntu-22.04
             args: ""
     runs-on: ${{ matrix.platform }}
