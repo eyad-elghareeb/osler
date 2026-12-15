@@ -170,6 +170,23 @@ pub fn pick_asset(assets: &Value, platform: &str) -> Option<Value> {
         .iter()
         .filter_map(|a| a.get("name").and_then(Value::as_str).map(|n| (n, a)))
         .collect();
+    // A `.sig` asset sits next to its installer and its name CONTAINS the
+    // installer's ("...x64-setup.exe.sig" contains "x64-setup.exe"), so the
+    // contains() matcher below would pick the signature file as the installer
+    // the moment one is published. Signature files are never installers.
+    let is_signature = |name: &str| {
+        name.to_ascii_lowercase()
+            .ends_with(crate::update_signature::SIGNATURE_SUFFIX)
+    };
+    let shape = |name: &str, asset: &Value| {
+        json!({
+            "name": name,
+            "url": asset.get("browser_download_url").and_then(Value::as_str).unwrap_or(""),
+            "size": asset.get("size").and_then(Value::as_u64).unwrap_or(0),
+            "id": asset.get("id").and_then(Value::as_u64).unwrap_or(0),
+            "digest": asset.get("digest").and_then(Value::as_str).unwrap_or(""),
+        })
+    };
     let wanted: &[&str] = match platform {
         "windows" => &["x64-setup.exe", ".msi", ".exe"],
         "linux" => &[".appimage", ".deb", ".rpm"],
@@ -178,16 +195,22 @@ pub fn pick_asset(assets: &Value, platform: &str) -> Option<Value> {
     for want in wanted {
         if let Some((name, asset)) = named
             .iter()
+            .filter(|(name, _)| !is_signature(name))
             .find(|(name, _)| name.to_ascii_lowercase().contains(want))
         {
-            return Some(json!({
-                "name": name,
-                "url": asset.get("browser_download_url").and_then(Value::as_str).unwrap_or(""),
-                "size": asset.get("size").and_then(Value::as_u64).unwrap_or(0),
-                "id": asset.get("id").and_then(Value::as_u64).unwrap_or(0),
-                "digest": asset.get("digest").and_then(Value::as_str).unwrap_or(""),
-                "kind": asset_kind(name),
-            }));
+            // The detached signature published next to this asset, if any:
+            // carried along so download_verified can fetch and check it,
+            // never itself a candidate for the download.
+            let sig_name = format!("{name}{}", crate::update_signature::SIGNATURE_SUFFIX);
+            let signature = named
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(&sig_name))
+                .map(|(n, a)| shape(n, a))
+                .unwrap_or(Value::Null);
+            let mut picked = shape(name, asset);
+            picked["kind"] = json!(asset_kind(name));
+            picked["signature"] = signature;
+            return Some(picked);
         }
     }
     None
@@ -275,6 +298,54 @@ pub fn verify_asset(asset: &Value, got_size: u64, got_sha256: &str) -> Result<()
     Ok(())
 }
 
+/// The signature check for one verified download, called by
+/// `download_verified` after the digest and before the rename into place.
+///
+/// Returns how the download stands signature-wise so the caller can say so:
+/// `"verified"` (a `<asset>.sig` matched the compiled-in key), `"unsigned"`
+/// (signing is enabled in this build but the release carries no usable `.sig`
+/// for this asset — the update proceeds on the digest alone, never silently),
+/// or `"digest-only"` (this build does not verify signatures). A build with a
+/// key compiled in but without the feature refuses, via `check_file` itself.
+fn verify_download_signature(asset: &Value, tmp: &Path, token: Option<&str>) -> Result<&'static str, String> {
+    use crate::update_signature;
+    if update_signature::signing_enabled() {
+        let sig_id = asset
+            .get("signature")
+            .and_then(|s| s.get("id"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if sig_id == 0 {
+            return Ok("unsigned");
+        }
+        // The signature asset is a few dozen bytes of base64; read it bounded
+        // in memory rather than landing another file in the download folder.
+        let url = format!("{}/repos/{}/releases/assets/{}", github::API_BASE, DEFAULT_REPO, sig_id);
+        let mut request = ureq::get(&url)
+            .set("User-Agent", "osler-admin-tauri")
+            .set("Accept", "application/octet-stream");
+        if let Some(token) = token.map(str::trim).filter(|t| !t.is_empty()) {
+            request = request.set("Authorization", &format!("token {}", token));
+        }
+        let resp = request
+            .call()
+            .map_err(|e| format!("update_signature_download_failed:{e}"))?;
+        let mut text = String::new();
+        resp.into_reader()
+            .take(16 * 1024)
+            .read_to_string(&mut text)
+            .map_err(|e| format!("update_signature_download_failed:{e}"))?;
+        update_signature::check_file(tmp, text.trim())?;
+        Ok("verified")
+    } else if update_signature::configured_pubkey().is_some() {
+        // Fail closed: a key is compiled in but this build cannot verify.
+        update_signature::check_file(tmp, "")?;
+        Ok("digest-only")
+    } else {
+        Ok("digest-only")
+    }
+}
+
 /// Download the resolved asset into a private temporary file, hashing as it
 /// streams, and only move it into place once it is the file GitHub described.
 ///
@@ -285,7 +356,7 @@ pub fn download_verified(
     asset: &Value,
     dir: &Path,
     token: Option<&str>,
-) -> Result<(PathBuf, u64, String), String> {
+) -> Result<(PathBuf, u64, String, &'static str), String> {
     let id = asset.get("id").and_then(Value::as_u64).unwrap_or(0);
     if id == 0 {
         return Err("update_no_file_id".to_string());
@@ -355,13 +426,16 @@ pub fn download_verified(
         return Err(refusal);
     }
 
-    // R3, update signing: this is the place the signature check goes, after the
-    // digest proves the bytes arrived and before anything is moved into place.
-    // It is not wired yet and the feature ships off — see
-    // src/update_signature.rs for the three steps (keypair, OSLER_UPDATE_PUBKEY
-    // at build time, a `<asset>.sig` release asset) and `check_file` for the
-    // check itself. Until then the digest above is the only check, exactly as
-    // before.
+    // R3, update signing: after the digest proves the bytes arrived and
+    // before anything is moved into place. A refused signature deletes the
+    // temporary file and moves nothing, exactly like a digest refusal.
+    let signature_state = match verify_download_signature(asset, &tmp, token) {
+        Ok(state) => state,
+        Err(refusal) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(refusal);
+        }
+    };
 
     let dest = dir.join(&safe);
     if std::fs::rename(&tmp, &dest).is_err() {
@@ -379,7 +453,7 @@ pub fn download_verified(
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755));
     }
-    Ok((dest, total, got))
+    Ok((dest, total, got, signature_state))
 }
 
 /// Download and verify this platform's asset for the newest release, then open
@@ -403,7 +477,7 @@ pub async fn app_update_install(app: AppHandle, token: Option<String>) -> Result
         .download_dir()
         .or_else(|_| app.path().home_dir())
         .unwrap_or_else(|_| std::env::temp_dir());
-    let (path, bytes, sha256) = download_verified(&asset, &dir, token.as_deref())?;
+    let (path, bytes, sha256, signature_state) = download_verified(&asset, &dir, token.as_deref())?;
     let kind = asset.get("kind").and_then(Value::as_str).unwrap_or("archive").to_string();
     let opened = match kind.as_str() {
         // A macOS archive is not an update: it is a file he has to unpack and
@@ -423,6 +497,7 @@ pub async fn app_update_install(app: AppHandle, token: Option<String>) -> Result
         "kind": kind,
         "opened": opened,
         "verified": true,
+        "signature": signature_state,
         "sha256": sha256,
         "version": info.get("latest").cloned().unwrap_or(Value::Null),
     }))
@@ -464,6 +539,38 @@ mod tests {
         let picked = pick_asset(&release_assets(), "linux").expect("an asset");
         assert_eq!(picked["name"], json!("osler-admin_0.4.4_amd64.AppImage"));
         assert_eq!(picked["kind"], json!("appimage"));
+    }
+
+    #[test]
+    fn a_signature_file_is_never_picked_as_the_installer() {
+        // The .sig name contains the installer's, so an unfiltered contains()
+        // match picks it first when it is listed first — the exact case that
+        // breaks the moment a release publishes signatures.
+        let assets = json!([
+            { "id": 201, "name": "Osler.Instance.Manager_0.4.4_x64-setup.exe.sig", "browser_download_url": "u-sig", "size": 9, "digest": SHA },
+            { "id": 101, "name": "Osler.Instance.Manager_0.4.4_x64-setup.exe", "browser_download_url": "u-exe", "size": 10, "digest": SHA }
+        ]);
+        let picked = pick_asset(&assets, "windows").expect("an asset");
+        assert_eq!(picked["id"], json!(101));
+        assert_eq!(picked["signature"]["id"], json!(201));
+        assert_eq!(picked["signature"]["name"], json!("Osler.Instance.Manager_0.4.4_x64-setup.exe.sig"));
+    }
+
+    #[test]
+    fn a_linux_signature_file_is_never_picked_either() {
+        let assets = json!([
+            { "id": 202, "name": "osler-admin_0.4.4_amd64.AppImage.sig", "browser_download_url": "u-sig", "size": 9, "digest": SHA },
+            { "id": 103, "name": "osler-admin_0.4.4_amd64.AppImage", "browser_download_url": "u-appimage", "size": 12, "digest": SHA }
+        ]);
+        let picked = pick_asset(&assets, "linux").expect("an asset");
+        assert_eq!(picked["id"], json!(103));
+        assert_eq!(picked["signature"]["id"], json!(202));
+    }
+
+    #[test]
+    fn an_asset_without_a_signature_says_so() {
+        let picked = pick_asset(&release_assets(), "windows").expect("an asset");
+        assert_eq!(picked["signature"], Value::Null);
     }
 
     #[test]
@@ -640,7 +747,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("osler-update-smoke-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a temporary folder");
 
-        let (path, bytes, sha) = super::download_verified(&asset, &dir, token).expect("a verified download");
+        let (path, bytes, sha, _signature_state) = super::download_verified(&asset, &dir, token).expect("a verified download");
         let expected_size = asset.get("size").and_then(Value::as_u64).unwrap_or(0);
         assert_eq!(bytes, expected_size, "the file is not the size the release reports");
         assert_eq!(

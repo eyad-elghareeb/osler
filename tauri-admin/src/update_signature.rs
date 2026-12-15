@@ -6,7 +6,8 @@
 //! digest. The digest proves the bytes arrived intact; it says nothing about who
 //! made them. A signature is what closes that gap.
 //!
-//! NOT WIRED IN YET, AND OFF BY DEFAULT. Three things are his to do, in order:
+//! WIRED, AND OFF BY DEFAULT. The fetch-and-check is in
+//! `app_update::download_verified`; what is his to do, in order:
 //!
 //! 1. Generate a keypair once, and keep the private half off this machine:
 //!    `minisign -G -p osler-update.pub -s osler-update.key`, or with dryoc/ed25519
@@ -22,10 +23,10 @@
 //!    the installer, then wire the call: `app_update::download_verified` has the
 //!    exact place marked, and `check_file` below is the whole check.
 //!
-//! What is deliberately NOT here: fetching the `.sig` asset. That needs the
-//! release's asset list threaded into `download_verified`, which is a change to
-//! a function that already refuses to move a file it cannot verify — better done
-//! with a compiler in front of it than blind.
+//! Fetching the `.sig` asset is wired in `app_update`: `pick_asset` carries
+//! the matching `<asset>.sig` entry on the picked asset (and never picks it as
+//! the installer), and `download_verified` downloads it and calls `check_file`
+//! on the installer after the digest check, before the rename into place.
 
 #![allow(dead_code)]
 
