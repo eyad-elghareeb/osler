@@ -7675,6 +7675,11 @@ function parseAuditDetail(raw: unknown): unknown {
       // An overwritten pack must move the content version — otherwise it sits
       // behind its old ?v= stamp on immutable edge entries indefinitely.
       await propagateContentWrite(env, key);
+      // Every other content write on this panel leaves a trail; this one did
+      // not. A single PUT can replace a published asset, which is exactly the
+      // change someone later asks "what happened to that file?" about.
+      const writtenBytes = typeof content === "string" ? content.length : (content as Uint8Array).length;
+      await auditLog(env, session.user.id, "content_upload_file", null, { key, bytes: writtenBytes }, log);
       return json({ ok: true, key }, 200, origin, log);
     }
 
@@ -7878,6 +7883,7 @@ function parseAuditDetail(raw: unknown): unknown {
         // Same staleness contract as the single-request path: the assembled
         // bytes must move the content version.
         await propagateContentWrite(env, key);
+        await auditLog(env, session.user.id, "content_upload_file", null, { key, parts: normalized.length, multipart: true }, log);
         return json({ ok: true, key }, 200, origin, log);
       }
 
