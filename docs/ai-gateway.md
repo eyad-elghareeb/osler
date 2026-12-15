@@ -175,6 +175,23 @@ and asserts the delete is proposed and never run.
 audit log as the admin's own action with `assistant: true`, the tool and the
 arguments, before it runs. If the audit write fails, the call does not happen.
 
+**The window.** A floating panel rendered by the admin layout beside the pages,
+not inside one, with its conversation in a provider above the routes: a route
+change swaps the page and leaves the window, its open state and its scroll
+alone. It is one button in the corner when closed, a 420px panel at desktop
+widths and a full-width sheet at phone widths, so it never covers the panel's
+own controls on a small screen. An answer shows the tools it used beneath it; a
+write shows as a card with the plain-language summary, the exact call and its
+arguments, and Confirm and Cancel. Nothing in the conversation can run a write -
+the confirm button is the only path, and the route behind it spends the
+proposal. It is admin-only twice: the window renders nothing unless the role is
+admin, and the route refuses anyone else whatever the browser sends.
+
+The conversation is held in memory for the session and the window says so in
+one line. It is not persisted: tool output carries ticket bodies and user rows,
+and that is not something to leave in a browser store without the owner
+deciding it should be.
+
 **Money.** Each model turn is gated by the same caps and allowance as any other
 call and recorded in the same ledger. It runs on `deepseek/deepseek-flash` with
 `max_tokens` 1,024 and temperature 0.2: tool schemas and a system prompt make
@@ -187,9 +204,9 @@ in the config, so an admin can turn it off or move it.
 Prompt templates, the semantic cache, embeddings, guardrails, and the Arabic
 model comparison. They were explicitly out of scope for this phase.
 
-The assistant has no UI yet: the two routes exist and are tested, and the panel
-that shows a conversation, a proposal card and a confirm button is the next
-piece.
+The assistant's window has not been looked at on screen yet: it is typechecked,
+linted and reviewed against the shape it was asked for, and the routes beneath
+it are tested, but no one has opened it on a running instance.
 
 OSCE voice stays on the direct Google path, unchanged: Gemini Live through the
 gateway is documented but closes with a 1006, so that key and that socket do not
