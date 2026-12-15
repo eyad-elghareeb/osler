@@ -121,3 +121,37 @@ describe("AI caps: reading the config", () => {
     expect(readCaps({ instanceUsdPerMonth: -3 }).instanceUsdPerMonth).toBe(DEFAULT_CAPS.instanceUsdPerMonth);
   });
 });
+
+describe("AI settings: the document shape", () => {
+  it("reads the ai section out of the instance config document", () => {
+    // The route passes the whole config document; the settings live under ai.
+    // Reading the top level instead silently ignored every admin setting and
+    // fell back to the defaults, which is how the caps never fired.
+    const settings = readAiSettings({
+      siteName: "Osler",
+      ai: {
+        providers: ["openai"],
+        defaultAllowance: { tokensPerDay: 5_000, usdPerDay: 1.5 },
+        caps: { instanceUsdPerDay: 3, instanceUsdPerMonth: 60, studentUsdPerDay: 0.4 },
+        features: { tutor: { enabled: false, model: "openai/gpt-6-luna" } },
+      },
+    });
+    expect(settings.providers).toEqual(["openai"]);
+    expect(settings.defaultAllowance).toEqual({ tokensPerDay: 5_000, usdPerDay: 1.5 });
+    expect(settings.caps).toEqual({ instanceUsdPerDay: 3, instanceUsdPerMonth: 60, studentUsdPerDay: 0.4 });
+    expect(settings.features?.tutor?.enabled).toBe(false);
+    expect(settings.features?.tutor?.model).toBe("openai/gpt-6-luna");
+  });
+
+  it("still reads the ai section when it is passed on its own", () => {
+    const settings = readAiSettings({ caps: { studentUsdPerDay: 2 }, providers: ["deepseek"] });
+    expect(settings.caps.studentUsdPerDay).toBe(2);
+    expect(settings.providers).toEqual(["deepseek"]);
+  });
+
+  it("yields the defaults for a document with no ai section", () => {
+    const settings = readAiSettings({ siteName: "Osler" });
+    expect(settings.caps).toEqual(DEFAULT_CAPS);
+    expect(settings.providers).toEqual(["deepseek"]);
+  });
+});

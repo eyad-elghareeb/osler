@@ -179,7 +179,14 @@ export function readCaps(raw: unknown): AiCaps {
  *  malformed falls back to a default rather than throwing: a bad config must
  *  never take the whole admin panel down. */
 export function readAiSettings(raw: unknown): AiSettings {
-  const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  // Two shapes reach this function: the whole instance config document, which
+  // is what the route passes (the AI settings live under `ai`), and the `ai`
+  // section alone, which the tests pass. Unwrap only when the document shape is
+  // there, so a config with no ai section still yields the defaults instead of
+  // reading the top level as if it were settings.
+  const document = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const nested = document.ai;
+  const source = (nested && typeof nested === "object" ? nested : document) as Record<string, unknown>;
   const gateway = source.gateway && typeof source.gateway === "object"
     ? (source.gateway as Record<string, unknown>)
     : null;
