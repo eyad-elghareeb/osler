@@ -7,9 +7,11 @@
 // check, the tool versions, and the list of instances on this computer.
 //
 // It carries no secrets. Nothing here reads `.env`, `.dev.vars`, the Cloudflare
-// wrangler file or the saved GitHub token, and any config value whose name
-// looks like a credential is replaced before it is written, so a value that
-// ends up in a config file by mistake still does not leave the computer.
+// wrangler file or the saved GitHub token. Any config value whose name looks
+// like a credential is replaced before it is written, and a value that looks
+// like a credential whatever its key (a token pasted into the wrong field, a
+// URL with a password in its userinfo) is replaced too, so a secret that ends
+// up in a config file by mistake still does not leave the computer.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -51,8 +53,57 @@ pub fn redact(value: &Value) -> Value {
             Value::Object(out)
         }
         Value::Array(items) => Value::Array(items.iter().map(redact).collect()),
+        Value::String(s) => {
+            if looks_secret_value(s) {
+                json!("<redacted>")
+            } else {
+                Value::String(s.clone())
+            }
+        }
         other => other.clone(),
     }
+}
+
+/// A string that is a credential even though its key did not look like one.
+/// Key-name redaction alone leaves these in the file: a token pasted into a
+/// field called `repository` or `note`, a bearer header captured from a log,
+/// or a URL whose userinfo carries a password. The file claims it holds no
+/// secrets, so the value has to be checked too, not only the name.
+pub fn looks_secret_value(s: &str) -> bool {
+    let t = s.trim();
+    for prefix in [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+        "xoxb-",
+        "xoxp-",
+        "sk-",
+        "AKIA",
+        "ASIA",
+        "-----BEGIN",
+    ] {
+        if t.starts_with(prefix) {
+            return true;
+        }
+    }
+    let lower = t.to_ascii_lowercase();
+    if lower.starts_with("bearer ") || lower.starts_with("basic ") {
+        return true;
+    }
+    // scheme://user:password@host — the password is in the value, not the key.
+    if let Some((_, rest)) = lower.split_once("://") {
+        let authority = rest.split(|c| c == '/' || c == '?' || c == '#').next().unwrap_or("");
+        if let Some((userinfo, host)) = authority.rsplit_once('@') {
+            if userinfo.contains(':') && !host.is_empty() {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn secret_marker(value: &Value) -> Value {
@@ -104,7 +155,8 @@ pub fn render(sections: &[(String, String)]) -> String {
     out.push_str("=======================\n\n");
     out.push_str(
         "This file holds no tokens, passwords or secret keys. Any setting whose name looks \
-         like a credential is written as <set> or <empty>.\n",
+         like a credential is written as <set> or <empty>, and a value that itself looks like a \
+         token or a URL with a password is written as <redacted>.\n",
     );
     for (title, body) in sections {
         out.push_str("\n## ");
@@ -289,6 +341,37 @@ mod tests {
         assert_eq!(safe["deploy"]["d1_id"], json!("00002de2-secret-id"));
         let text = json_block(&safe);
         assert!(!text.contains("ghp_realtoken"), "the token must not appear in the file");
+    }
+
+    #[test]
+    fn a_credential_is_recognised_by_its_value_too() {
+        for value in [
+            "ghp_realtoken",
+            "github_pat_11ABCDEF",
+            "Bearer abcdef123456",
+            "https://user:hunter2@github.com/owner/repo.git",
+            "postgres://osler:pw@db.example.com:5432/main",
+        ] {
+            assert!(looks_secret_value(value), "{} must be treated as a credential", value);
+        }
+        for value in [
+            "https://github.com/owner/repo.git",
+            "git@github.com:owner/repo.git",
+            "Osler",
+            "osler-site",
+            "",
+        ] {
+            assert!(!looks_secret_value(value), "{} must stay readable", value);
+        }
+        let safe = redact(&json!({
+            "repository": "https://user:hunter2@github.com/owner/repo.git",
+            "branch": "dev",
+            "note": "ghp_realtoken"
+        }));
+        assert_eq!(safe["repository"], json!("<redacted>"));
+        assert_eq!(safe["note"], json!("<redacted>"));
+        assert_eq!(safe["branch"], json!("dev"));
+        assert!(!json_block(&safe).contains("hunter2"));
     }
 
     #[test]
