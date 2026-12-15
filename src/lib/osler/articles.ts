@@ -4,6 +4,7 @@ import { loadCategoryTree, fetchWithLocalFallback } from "./content";
 import { contentFileUrl, localContentUrl, cacheBust } from "./content-url";
 import { loadConfig } from "./config";
 import { currentContentVersion } from "./content-version";
+import { withMediaToken } from "./media-token";
 import type { ContentTreeNode, ContentLang } from "./types";
 
 /**
@@ -39,6 +40,20 @@ function libraryBaseUrl(): string {
   return contentFileUrl("library", "");
 }
 
+/** Final URL for one library file: the base plus the path, cache-busted where
+ *  the caller wants it, and carrying the content credential.
+ *
+ *  The credential goes on HERE, after concatenation, and that is the whole
+ *  point: a directory base must not carry a query (the caller appends the path
+ *  to it), so `libraryBaseUrl()` returns a bare prefix. Everything that ends up
+ *  in a `<PdfViewer url>`, an EPUB open, or an `<a href>` download goes through
+ *  this function — pdf.js and the book reader fetch the URL with no headers, so
+ *  a URL without a credential is a 401 on every cloud instance. */
+function libraryFileUrl(filePath: string, opts?: { bust?: boolean }): string {
+  const url = `${libraryBaseUrl()}${filePath}`;
+  return withMediaToken(opts?.bust ? cacheBust(url) : url);
+}
+
 export type ArticleContentType = "md" | "pdf" | "html" | "epub";
 
 /**
@@ -61,7 +76,7 @@ export function resolveArticleAsset(src: string, articleDir: string): string {
     return src;
   }
   const base = src.includes("/") ? src : `images/${src}`;
-  return encodeURI(cacheBust(`${libraryBaseUrl()}${articleDir}${base}`));
+  return encodeURI(withMediaToken(cacheBust(`${libraryBaseUrl()}${articleDir}${base}`)));
 }
 
 /** Directory part of an article file path ("" when root-level). */
@@ -843,7 +858,7 @@ export async function loadArticleContent(filePath: string): Promise<Article | nu
       title: (filePath.split("/").pop() ?? "").replace(/\.pdf$/, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
       content: "",
       html: "",
-      fileUrl: `${libraryBaseUrl()}${filePath}`,
+      fileUrl: libraryFileUrl(filePath),
       lang: (await lookupNodeLangForFile(filePath)) ?? "en",
       contentType: "pdf",
     };
@@ -862,7 +877,7 @@ export async function loadArticleContent(filePath: string): Promise<Article | nu
       title: (filePath.split("/").pop() ?? "").replace(/\.epub$/i, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
       content: "",
       html: "",
-      fileUrl: cacheBust(`${libraryBaseUrl()}${filePath}`),
+      fileUrl: libraryFileUrl(filePath, { bust: true }),
       lang: (await lookupNodeLangForFile(filePath)) ?? "en",
       contentType: "epub",
     };
@@ -879,7 +894,7 @@ export async function loadArticleContent(filePath: string): Promise<Article | nu
       title: titleMatch?.[1]?.trim() ?? (filePath.split("/").pop() ?? "").replace(/\.html$/, "").replace(/-/g, " "),
       content: text,
       html: text,
-      fileUrl: `${libraryBaseUrl()}${filePath}`,
+      fileUrl: libraryFileUrl(filePath),
       lang: (await lookupNodeLangForFile(filePath)) ?? "en",
       contentType: "html",
     });
@@ -899,7 +914,7 @@ export async function loadArticleContent(filePath: string): Promise<Article | nu
       title: titleMatch?.[1]?.trim() ?? (filePath.split("/").pop() ?? "").replace(/\.md$/, "").replace(/-/g, " "),
       content: text,
       html: text,
-      fileUrl: `${libraryBaseUrl()}${filePath}`,
+      fileUrl: libraryFileUrl(filePath),
       lang: (await lookupNodeLangForFile(filePath)) ?? "en",
       contentType: "html",
     });
@@ -945,7 +960,7 @@ export async function loadPdfContent(filePath: string): Promise<Article | null> 
     title: (filePath.split("/").pop() ?? "").replace(/\.pdf$/i, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
     content: "",
     html: "",
-    fileUrl: `${base}${filePath}`,
+    fileUrl: withMediaToken(`${base}${filePath}`),
     lang: "en",
     contentType: "pdf",
   };
