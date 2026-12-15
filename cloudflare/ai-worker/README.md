@@ -74,3 +74,25 @@ package deliberately installs no test runner of its own.
    provider auth header and the body in it.
 4. Prompt and answer payloads are not logged unless an admin turns it on
    (`cf-aig-collect-log-payload: false` by default).
+
+## Smoke test
+
+Two steps, and only the second one needs anything from outside.
+
+1. `npm --prefix ../worker run test:ai` covers the DeepSeek path with a recorded
+   stream: the request that goes out, the headers that decide funding and
+   caching, and the usage numbers that come back. No key, no network, no spend.
+2. Once there is a live key: `DEEPSEEK_API_KEY=sk-... node scripts/smoke-deepseek.mjs`
+   makes one real call, prints the usage DeepSeek reports, and exits non-zero if
+   the key, the model id or `include_usage` is wrong.
+
+A deployed worker is smoke-tested from inside the account, because it has no
+public route:
+
+```bash
+curl -sS https://osler-cloud.<account>.workers.dev/v1/ai/status   # admin token
+```
+
+If `providerKey` reads `none` there, the admin screen's key field has not been
+filled yet, and every call fails with `no_provider_key` rather than spending
+Cloudflare credits. That is the intended failure.
