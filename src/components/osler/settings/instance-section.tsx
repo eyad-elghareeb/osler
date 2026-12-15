@@ -66,14 +66,19 @@ function CodeBlock({ text }: { text: string }) {
     }
   };
   return (
-    <div className="relative">
-      <pre dir="ltr" className="overflow-x-auto rounded bg-background/60 p-2 pe-9 text-[11px]">
+    // The wrapper says LTR, because its contents are: the button is pinned to
+    // the physical right where a left-to-right command begins, and the padding
+    // on that side keeps a long line from sliding underneath it. Pinning it
+    // with `end-1` put it on the left in Arabic, over the "npx" of the command
+    // it was there to help copy.
+    <div className="relative" dir="ltr" style={{ unicodeBidi: "isolate" }}>
+      <pre dir="ltr" className="overflow-x-auto rounded bg-background/60 p-2 pr-10 text-[11px]">
         {text}
       </pre>
       <Button
         size="icon"
         variant="outline"
-        className="absolute end-1 top-1 size-6"
+        className="absolute right-1 top-1 size-6"
         onClick={() => void copy()}
         aria-label={copied ? t("admin.instance.backup.copied") : t("admin.instance.backup.copy")}
       >
@@ -198,7 +203,7 @@ export function InstanceSettingsSection() {
                 t("admin.instance.version.none")
               )}
             </div>
-            <div className="text-[11px] text-muted-foreground">{when(version?.recordedAt ?? null)}</div>
+            <div className="text-[11px] text-muted-foreground"><Latin>{when(version?.recordedAt ?? null)}</Latin></div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{t("admin.instance.version.code")}</div>
@@ -241,7 +246,7 @@ export function InstanceSettingsSection() {
                 <Latin className="tabular-nums">
                   {(row.fromVersion ?? "—") + " → " + row.toVersion}
                 </Latin>
-                <span>{when(row.recordedAt)}</span>
+                <Latin>{when(row.recordedAt)}</Latin>
                 {row.actor ? <Latin>{row.actor}</Latin> : null}
               </div>
             ))}
@@ -290,7 +295,7 @@ export function InstanceSettingsSection() {
                     ) : (
                       <AlertTriangle className="size-3 text-amber-600" />
                     )}
-                    <span>{when(run.startedAt)}</span>
+                    <Latin>{when(run.startedAt)}</Latin>
                     <span>{t("admin.instance.backup.runLine", { objects: String(run.objects), bytes: bytes(run.bytes) })}</span>
                     {/* The tail, not the head: every run id starts the same way,
                         so the first eight characters identify nothing. */}
