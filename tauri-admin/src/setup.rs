@@ -1131,6 +1131,28 @@ pub struct EmailWorkerSetup {
     pub use_service_binding: bool,
 }
 
+/// Inputs for deploying the AI worker (cloudflare/ai-worker). Nothing here is
+/// a provider key: those are set from the admin panel afterwards and never
+/// transit the setup wizard.
+#[derive(Debug, serde::Deserialize)]
+pub struct AiWorkerSetup {
+    /// Shared secret between the main Worker and the AI worker. Generated
+    /// internally when omitted, so the frontend never handles it.
+    pub worker_token: Option<String>,
+    /// Optional Cloudflare API token for an authenticated AI Gateway. Left
+    /// empty for a direct-to-provider instance, which is the default.
+    pub gateway_token: Option<String>,
+    /// Write the private `AI_SERVICE` binding and redeploy the main Worker.
+    /// Defaults to true: unlike the email relay there is deliberately no
+    /// public fallback, so without the binding the AI routes answer 503.
+    #[serde(default = "default_true")]
+    pub use_service_binding: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::EmailWorkerSetup;
@@ -1483,6 +1505,148 @@ pub async fn deploy_email_worker(
     .map_err(|e| e.to_string())?
 }
 
+/// Generate a secret with Node, so it never passes through the frontend.
+fn generate_secret(dir: &Path, encoding: &str) -> Result<String, String> {
+    let expr = if encoding == "base64url" {
+        "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+    } else {
+        "console.log(require('crypto').randomBytes(32).toString('hex'))"
+    };
+    let (code, out) = run_captured(platform_command("node", &["-e", expr], dir), None, 30)?;
+    if code != 0 {
+        return Err("Could not generate a secret — is Node.js installed?".to_string());
+    }
+    Ok(out.lines().last().unwrap_or("").trim().to_string())
+}
+
+/// Deploy the standalone AI worker (cloudflare/ai-worker) and wire it to this
+/// instance's main Worker, A to Z:
+///   1. dependencies (skipped when node_modules is already there)
+///   2. AI_WORKER_TOKEN and AI_KEY_ENCRYPTION_KEY, generated here when the
+///      caller supplies neither, plus AI_GATEWAY_TOKEN when one was given
+///   3. deploys the AI worker
+///   4. the same AI_WORKER_TOKEN on the main Worker
+///   5. the private AI_SERVICE binding, then a main Worker redeploy
+///
+/// Unlike the email relay there is no public fallback: the AI worker has no
+/// route, so a missing binding means the AI routes answer 503. This function
+/// therefore returns Err rather than deploying a main Worker that expects a
+/// binding which is not there — and the redeploy doubles as the binding check,
+/// because wrangler refuses a service binding that names a Worker which does
+/// not exist on the account.
+#[tauri::command]
+pub async fn deploy_ai_worker(
+    target_dir: Option<String>,
+    setup: AiWorkerSetup,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = if let Some(td) = target_dir {
+        PathBuf::from(td)
+    } else {
+        root_or_err_pub(&state)?
+    };
+    let ai_dir = root.join("cloudflare").join("ai-worker");
+    let main_dir = root.join("cloudflare").join("worker");
+    if !ai_dir.is_dir() {
+        return Err(
+            "cloudflare/ai-worker not found in this instance — update the instance to pull in the AI worker"
+                .to_string(),
+        );
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        // 0. Dependencies (skipped when already present).
+        if !ai_dir.join("node_modules").is_dir() {
+            let (code, out) = run_captured(platform_command("npm", &["install"], &ai_dir), None, 600)?;
+            if code != 0 {
+                return Err(format!("npm install failed in ai-worker: {}", last_line(&out)));
+            }
+        }
+
+        // 1. Secrets. The token never transits the UI when the caller omits it.
+        let worker_token = match setup.worker_token.as_deref() {
+            Some(t) if !t.trim().is_empty() => t.trim().to_string(),
+            _ => generate_secret(&root, "hex")?,
+        };
+        let key_encryption = generate_secret(&root, "base64url")?;
+
+        let mut secrets: Vec<(String, String)> = vec![
+            ("AI_WORKER_TOKEN".to_string(), worker_token.clone()),
+            ("AI_KEY_ENCRYPTION_KEY".to_string(), key_encryption),
+        ];
+        let gateway_set = setup
+            .gateway_token
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|token| {
+                secrets.push(("AI_GATEWAY_TOKEN".to_string(), token.to_string()));
+                true
+            })
+            .unwrap_or(false);
+
+        for (name, value) in &secrets {
+            let (code, out) = run_captured(
+                npx_command(&["wrangler", "secret", "put", name], &ai_dir),
+                Some(value),
+                120,
+            )?;
+            if code != 0 {
+                return Err(format!("Failed to set {name}: {}", last_line(&out)));
+            }
+        }
+
+        // 2. Deploy the AI worker.
+        let (code, out) = run_captured(npx_command(&["wrangler", "deploy"], &ai_dir), None, 300)?;
+        if code != 0 {
+            return Err(format!("AI worker deploy failed: {}", last_line(&out)));
+        }
+        let ai_name = wrangler_name(&ai_dir.join("wrangler.toml")).unwrap_or_else(|| "osler-ai".to_string());
+
+        // 3. The same token on the main Worker, or every bound call answers 401.
+        let (code, out) = run_captured(
+            npx_command(&["wrangler", "secret", "put", "AI_WORKER_TOKEN"], &main_dir),
+            Some(worker_token.as_str()),
+            120,
+        )?;
+        if code != 0 {
+            return Err(format!(
+                "Failed to set AI_WORKER_TOKEN on the main Worker: {}",
+                last_line(&out)
+            ));
+        }
+
+        // 4. The binding is not optional. Refuse to deploy without it.
+        if !setup.use_service_binding {
+            return Err(
+                "The AI worker has no public route, so the private AI_SERVICE binding is required. Setup stopped before redeploying a main Worker that could not reach it."
+                    .to_string(),
+            );
+        }
+        ensure_named_service_binding(&main_dir, "AI_SERVICE", &ai_name)?;
+
+        // 5. Redeploy the main Worker. This is the binding check: wrangler
+        //    fails the deploy when the bound service does not exist.
+        let (code, out) = run_captured(npx_command(&["wrangler", "deploy"], &main_dir), None, 300)?;
+        if code != 0 {
+            return Err(format!(
+                "Main Worker redeploy failed — the AI_SERVICE binding may not resolve: {}",
+                last_line(&out)
+            ));
+        }
+
+        Ok(json!({
+            "worker": ai_name,
+            "binding": "AI_SERVICE",
+            "mode": "binding",
+            "gateway_token": gateway_set,
+            "next": "Open Admin -> AI in the app (GET /v1/admin/ai/status) to confirm the binding answers before setting a provider key",
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn last_line(out: &str) -> String {
     out.lines()
         .rev()
@@ -1557,6 +1721,58 @@ fn ensure_service_binding(main_dir: &Path, relay_name: &str) -> Result<bool, Str
             && lines
                 .get(i + 1)
                 .is_some_and(|l| l.trim() == "# binding = \"EMAIL\"")
+            && lines
+                .get(i + 2)
+                .is_some_and(|l| l.trim().starts_with("# service ="))
+        {
+            for part in live.lines() {
+                out.push(part.to_string());
+            }
+            i += 3;
+            replaced = true;
+        } else {
+            out.push(lines[i].to_string());
+            i += 1;
+        }
+    }
+    let mut body = out.join("\n");
+    if content.ends_with('\n') {
+        body.push('\n');
+    }
+    if !replaced {
+        if !body.ends_with('\n') {
+            body.push('\n');
+        }
+        body.push_str(&format!("\n{live}\n"));
+    }
+    std::fs::write(&path, body).map_err(|e| format!("cannot write wrangler.toml: {e}"))?;
+    Ok(true)
+}
+
+/// Uncomment (or append) a private service binding block in the main Worker's
+/// wrangler.toml. Shared by every worker the instance calls privately, so a new
+/// one cannot invent its own half-working variant.
+fn ensure_named_service_binding(
+    main_dir: &Path,
+    binding: &str,
+    service: &str,
+) -> Result<bool, String> {
+    let path = main_dir.join("wrangler.toml");
+    let content =
+        std::fs::read_to_string(&path).map_err(|e| format!("cannot read wrangler.toml: {e}"))?;
+    let binding_line = format!("binding = \"{binding}\"");
+    if content.lines().any(|l| l.trim() == binding_line) {
+        return Ok(false);
+    }
+    let live = format!("[[services]]\n{binding_line}\nservice = \"{service}\"");
+    let lines: Vec<&str> = content.lines().collect();
+    let mut replaced = false;
+    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 3);
+    let mut i = 0;
+    while i < lines.len() {
+        if !replaced
+            && lines[i].trim() == "# [[services]]"
+            && lines.get(i + 1).is_some_and(|l| l.trim() == format!("# {binding_line}"))
             && lines
                 .get(i + 2)
                 .is_some_and(|l| l.trim().starts_with("# service ="))

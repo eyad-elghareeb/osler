@@ -564,6 +564,24 @@ fn generate_instance_sync(opts: InstanceOptions, template_root: Option<PathBuf>)
             .map_err(|e| e.to_string())?;
             created_files.push("cloudflare/email-worker/wrangler.toml".into());
         }
+
+        // Unique AI Worker name, for the same reason as the relay: two
+        // generated instances in one Cloudflare account must not overwrite
+        // each other's worker. setup.rs reads this name when it writes the
+        // AI_SERVICE binding, and the -ai suffix must stay inside Cloudflare's
+        // 63-character Worker name limit.
+        let ai_toml_path = target.join("cloudflare/ai-worker/wrangler.toml");
+        if ai_toml_path.is_file() {
+            let base: String = worker_name.chars().take(58).collect();
+            let ai_name = format!("{base}-ai").trim_end_matches('-').to_string();
+            let ai_toml = fs::read_to_string(&ai_toml_path).map_err(|e| e.to_string())?;
+            fs::write(
+                &ai_toml_path,
+                ai_toml.replacen("name = \"osler-ai\"", &format!("name = \"{ai_name}\""), 1),
+            )
+            .map_err(|e| e.to_string())?;
+            created_files.push("cloudflare/ai-worker/wrangler.toml".into());
+        }
     }
 
     // ── 5. README.md & .gitignore ───────────────────────────────────
@@ -1001,6 +1019,10 @@ mod tests {
             cloud_target.join("cloudflare/email-worker/wrangler.toml"),
         )
         .expect("cloud email config should exist");
+        let cloud_ai = std::fs::read_to_string(
+            cloud_target.join("cloudflare/ai-worker/wrangler.toml"),
+        )
+        .expect("cloud AI worker config should exist");
         let cloud_config = std::fs::read_to_string(cloud_target.join("public/osler.config.json"))
             .expect("cloud Osler config should exist");
         assert!(cloud_package.contains("cloud-school"));
@@ -1008,6 +1030,7 @@ mod tests {
         assert!(cloud_worker.contains("cloud-school-db"));
         assert!(cloud_worker.contains("cloud-school-content"));
         assert!(cloud_email.contains("cloud-school-worker-email"));
+        assert!(cloud_ai.contains("cloud-school-worker-ai"));
         assert!(cloud_config.contains("\"enabled\": true"));
         assert!(!cloud_target.join("public/osler-content/qbank/welcome").exists());
         std::fs::remove_dir_all(cloud_target).expect("cloud test instance should be removable");

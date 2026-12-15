@@ -47,6 +47,7 @@ pub fn is_core_path(rel: &str) -> bool {
         || r.starts_with("cloudflare/worker/migrations/")
         || r.starts_with("cloudflare/worker/migrations-exams/")
         || r.starts_with("cloudflare/email-worker/src/")
+        || r.starts_with("cloudflare/ai-worker/src/")
     {
         return true;
     }
@@ -63,6 +64,8 @@ pub fn is_core_path(rel: &str) -> bool {
             | "cloudflare/worker/tsconfig.json"
             | "cloudflare/email-worker/package.json"
             | "cloudflare/email-worker/tsconfig.json"
+            | "cloudflare/ai-worker/package.json"
+            | "cloudflare/ai-worker/tsconfig.json"
     )
 }
 
@@ -85,6 +88,7 @@ pub fn is_protected_path(rel: &str) -> bool {
         || r == "public/osler.config.json"
         || r == "cloudflare/worker/wrangler.toml"
         || r == "cloudflare/email-worker/wrangler.toml"
+        || r == "cloudflare/ai-worker/wrangler.toml"
         || r == ".env"
         || r == ".env.local"
         || r.starts_with(".env.")

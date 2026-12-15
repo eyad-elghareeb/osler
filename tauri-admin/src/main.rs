@@ -164,6 +164,7 @@ fn main() {
             setup::setup_apply_exams_migrations,
             setup::setup_check_health,
             setup::deploy_email_worker,
+            setup::deploy_ai_worker,
             // Instance updater & patches
             cf_limits::cf_limits_prepare,
             cf_limits::cf_limits_connect,
