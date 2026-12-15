@@ -66,15 +66,21 @@ function CodeBlock({ text }: { text: string }) {
     }
   };
   return (
-    // The wrapper says LTR, because its contents are: the button is pinned to
-    // the physical right where a left-to-right command begins, and the padding
-    // on that side keeps a long line from sliding underneath it. Pinning it
-    // with `end-1` put it on the left in Arabic, over the "npx" of the command
-    // it was there to help copy.
-    <div className="relative" dir="ltr" style={{ unicodeBidi: "isolate" }}>
-      <pre dir="ltr" className="overflow-x-auto rounded bg-background/60 p-2 pr-10 text-[11px]">
-        {text}
-      </pre>
+    // The scroller ends where the button's gutter begins, so the button is not
+    // over the code at all: no character can pass beneath it at any width, and
+    // at full scroll the last character sits at the scroller's edge, clear of
+    // it. Padding on the pre would not have done this — a single unbreakable
+    // line paints across its own padding and under anything placed on top.
+    //
+    // The wrapper says LTR because its contents are, and the button is pinned
+    // physically right: with `end-1` it landed on the left in Arabic, over the
+    // "npx" of the command it exists to help copy.
+    <div className="relative pr-10" dir="ltr" style={{ unicodeBidi: "isolate" }}>
+      <div className="overflow-x-auto rounded bg-background/60">
+        <pre dir="ltr" className="p-2 text-[11px]">
+          {text}
+        </pre>
+      </div>
       <Button
         size="icon"
         variant="outline"
