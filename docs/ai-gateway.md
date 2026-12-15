@@ -6,6 +6,7 @@ One gateway per Osler instance. Three pieces, in the order they are deployed:
 |---|---|---|
 | AI worker | `cloudflare/ai-worker` (its own Worker, `osler-ai`) | Every provider key, the model catalog and prices, the provider request, retries, the stream relay, the logging policy |
 | Main worker module | `cloudflare/worker/src/ai.ts`, `ai-policy.ts`, `ai-usage.ts` | Identity, funding, quota, spending caps, attribution, the usage ledger, the admin routes |
+| App client | `src/lib/osler/ai-instance.ts`, `ai-instance-protocol.ts` | How the browser calls `/v1/ai/chat`: the SSE reader, the availability probe, and every refusal turned into a sentence |
 | App screens | `src/components/osler/settings/ai-provider-section.tsx` | Admin: providers, model per feature, allowance, caps, instance key. Student: own usage, own key |
 
 The split is the point: quota and caps need the user table and the database the
@@ -28,6 +29,26 @@ a second deployable, so a provider problem cannot take the app down.
 
 Without the binding every `/v1/ai` route answers 503 "AI is not configured on
 this instance" and the app hides the features. That is the default, on purpose.
+
+## How the app calls it
+
+The tutor chat (`src/components/osler/ai-assistant.tsx`) asks the instance
+first. `instanceAiReady()` probes `GET /v1/ai/keys` once a minute and answers
+true when the instance has a key or the student attached one; when it is true
+the message goes to `POST /v1/ai/chat` with `{ feature: "tutor", stream: true,
+messages }` and the answer streams back as OpenAI-shape SSE. When it is false
+the app keeps the direct Gemini path it had before, so an instance with no AI
+configured behaves exactly as it did.
+
+A key attached or removed on the student screen calls
+`resetInstanceAiAvailability()`, so the next message does not wait out the
+cache.
+
+A refusal is a sentence, never a raw 429. `instanceErrorFromResponse` maps each
+code to one: the instance's daily or monthly cap, the student's own daily cap,
+the token or the dollar allowance, no key, a key out of credit, a rate-limited
+key, a rejected key. The ones that lift on their own say when, in the student's
+own clock.
 
 ## Rules, and where each one lives
 
@@ -76,7 +97,9 @@ can turn it on.
 
 ## Configuration
 
-The admin screen writes the `ai` section of the instance config document:
+The admin screen writes the `ai` section of the instance config document, and
+`readAiSettings` reads that section out of the document (it also accepts the
+section on its own, which is what the tests pass). The shape it writes:
 
 ```json
 {
@@ -117,6 +140,11 @@ AI worker, reachable only over the service binding: `GET /health`,
 Prompt templates, the semantic cache, embeddings, guardrails, and the Arabic
 model comparison. They were explicitly out of scope for this phase.
 
+OSCE voice stays on the direct Google path, unchanged: Gemini Live through the
+gateway is documented but closes with a 1006, so that key and that socket do not
+go through this layer. Its screen is now "Voice and OSCE (Google, direct)" and
+says so.
+
 ## What he has to provide
 
 - The per-student allowance number (tokens and dollars per day).
@@ -128,7 +156,13 @@ model comparison. They were explicitly out of scope for this phase.
 ## Testing
 
 - `npm --prefix cloudflare/worker run test` — the whole worker suite, including
-  the AI policy, headers, catalog, providers, stream and DeepSeek smoke tests.
+  the AI policy, headers, catalog, providers, stream and DeepSeek smoke tests,
+  and `ai-chat-route.test.ts`, which drives `handleAiRoutes` with a fake env: a
+  stubbed AI worker on the binding and an in-memory ledger.
+- `npm run test:ai-instance` — the browser client's wire, loading the real
+  protocol module: SSE frames split at every size, `[DONE]` and malformed frames,
+  a mid-stream error, every refusal mapped to its sentence with its reset time,
+  and the request body the route validates. It runs in `npm run build`.
 - `DEEPSEEK_API_KEY=sk-... node cloudflare/ai-worker/scripts/smoke-deepseek.mjs`
   — one real, billed call. The only thing that can prove the provider accepts
   the key, the model id and `include_usage`. **It has not been run yet: there is
