@@ -134,4 +134,19 @@ mod tests {
             Err("update_signature_not_configured".to_string())
         );
     }
+
+    #[test]
+    fn a_compiled_in_key_without_the_feature_refuses() {
+        // Only meaningful in a build that compiled a key in (OSLER_UPDATE_PUBKEY
+        // set at build time): without the feature such a build must refuse
+        // rather than silently skip back to digest-only.
+        if configured_pubkey().is_none() {
+            return;
+        }
+        #[cfg(not(feature = "update-signing"))]
+        assert_eq!(
+            check_file(std::path::Path::new("/nonexistent"), "AAAA"),
+            Err("update_signature_feature_disabled".to_string())
+        );
+    }
 }
