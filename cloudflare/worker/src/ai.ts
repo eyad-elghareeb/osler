@@ -184,14 +184,16 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
       return ctx.json({ ok: true, provider }, 200, origin, log);
     }
     if (request.method === "DELETE") {
+      const target = String(url.searchParams.get("provider") ?? provider).trim();
+      if (!target) return ctx.json({ error: "provider is required" }, 400, origin, log);
       const response = await callAiWorker(env, "/keys/user", {
         method: "DELETE",
-        body: JSON.stringify({ userId, provider }),
+        body: JSON.stringify({ userId, provider: target }),
       });
       if (!response?.ok) return ctx.json({ error: "Could not remove the key" }, 502, origin, log);
       invalidateStudent(userId);
-      await ctx.auditLog(env, userId, "ai_key_cleared", null, { provider }, log);
-      return ctx.json({ ok: true, provider }, 200, origin, log);
+      await ctx.auditLog(env, userId, "ai_key_cleared", null, { provider: target }, log);
+      return ctx.json({ ok: true, provider: target }, 200, origin, log);
     }
     return ctx.json({ error: "Not found" }, 404, origin, log);
   }
