@@ -54,7 +54,7 @@ export function refusalMessage(reason: BackupRefusal): string {
     case "no_content_bucket":
       return "This instance has no content bucket bound, so there is nothing to back up.";
     case "no_backup_bucket":
-      return "No backup bucket is bound. Create one and bind it as CONTENT_BACKUP; until then content has no second copy.";
+      return "No backup bucket is bound, so content has no second copy. Create one with `npx wrangler r2 bucket create osler-content-backup`, then add the [[r2_buckets]] block with binding = \"CONTENT_BACKUP\" to cloudflare/worker/wrangler.toml and redeploy.";
     case "missing_manifest":
       return "That backup has no manifest, so it cannot be verified. Start a new one.";
     case "run_not_found":
@@ -185,4 +185,119 @@ export async function verifyContentBackup(
     }
   }
   return { ok: true, checked, missing, mismatched, complete: manifest.complete };
+}
+
+export interface ContentBackupSummary {
+  runId: string;
+  startedAt: number;
+  finishedAt: number | null;
+  complete: boolean;
+  objects: number;
+  bytes: number;
+}
+
+/** Every backup run in the backup bucket, newest first. Read from the manifests
+ *  rather than from a list of keys, so a half-written run shows as incomplete
+ *  instead of looking like a backup. */
+export async function listContentBackups(env: any): Promise<
+  { ok: true; runs: ContentBackupSummary[] } | { ok: false; reason: BackupRefusal; message: string }
+> {
+  const pair = bucketPair(env);
+  if ("refusal" in pair) return { ok: false, reason: pair.refusal, message: refusalMessage(pair.refusal) };
+  const listed = await pair.backup.list({ prefix: CONTENT_BACKUP_PREFIX, limit: 1000 });
+  const runIds = new Set<string>();
+  for (const object of listed.objects ?? []) {
+    const match = object.key.slice(CONTENT_BACKUP_PREFIX.length).split("/")[0];
+    if (match) runIds.add(match);
+  }
+  const runs: ContentBackupSummary[] = [];
+  for (const runId of runIds) {
+    const manifest = await readManifest(pair.backup, runId);
+    if (!manifest) continue;
+    runs.push({
+      runId: manifest.runId,
+      startedAt: manifest.startedAt,
+      finishedAt: manifest.finishedAt,
+      complete: manifest.complete,
+      objects: manifest.objects,
+      bytes: manifest.bytes,
+    });
+  }
+  runs.sort((a, b) => b.startedAt - a.startedAt);
+  return { ok: true, runs };
+}
+
+/**
+ * Put the backup back.
+ *
+ * Every object is verified against its recorded sha256 before it is written:
+ * restoring a corrupted copy over a live one turns a backup into a second
+ * problem. A dry run reports exactly what would be written and writes nothing,
+ * because the first question after a loss is "what would this do", not "do it".
+ *
+ * The cursor is an index into the manifest, so a restore that stops halfway
+ * resumes at the object it stopped on.
+ */
+export async function restoreContentBackup(
+  env: any,
+  input: { runId: string; dryRun?: boolean; limit?: number; cursor?: string | null },
+): Promise<
+  | {
+      ok: true;
+      dryRun: boolean;
+      restored: number;
+      wouldRestore: string[];
+      skipped: number;
+      corrupted: string[];
+      nextCursor: string | null;
+      done: boolean;
+      total: number;
+    }
+  | { ok: false; reason: BackupRefusal; message: string }
+> {
+  const pair = bucketPair(env);
+  if ("refusal" in pair) return { ok: false, reason: pair.refusal, message: refusalMessage(pair.refusal) };
+  const manifest = await readManifest(pair.backup, input.runId);
+  if (!manifest) return { ok: false, reason: "missing_manifest", message: refusalMessage("missing_manifest") };
+
+  const dryRun = input.dryRun === true;
+  const limit = Math.min(40, Math.max(1, Math.floor(input.limit ?? 20)));
+  const start = Math.max(0, Number.parseInt(String(input.cursor ?? "0"), 10) || 0);
+  const slice = manifest.entries.slice(start, start + limit);
+  let restored = 0;
+  let skipped = 0;
+  const corrupted: string[] = [];
+  const wouldRestore: string[] = [];
+
+  for (const entry of slice) {
+    const object = await pair.backup.get(entry.key);
+    if (!object) {
+      skipped += 1;
+      continue;
+    }
+    const buffer = await object.arrayBuffer();
+    const digest = await sha256Hex(buffer);
+    if (digest !== entry.sha256) {
+      corrupted.push(entry.key);
+      continue;
+    }
+    wouldRestore.push(entry.key);
+    if (dryRun) continue;
+    await pair.content.put(entry.key, buffer, { httpMetadata: object.httpMetadata });
+    restored += 1;
+  }
+
+  const next = start + slice.length;
+  const done = next >= manifest.entries.length;
+  return {
+    ok: true,
+    dryRun,
+    restored,
+    wouldRestore,
+    skipped,
+    corrupted,
+    nextCursor: done ? null : String(next),
+    done,
+    total: manifest.entries.length,
+  };
 }

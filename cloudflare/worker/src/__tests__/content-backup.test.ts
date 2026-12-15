@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { env as testEnv } from "cloudflare:test";
 import {
   backupChunk,
+  listContentBackups,
   readManifest,
   refusalMessage,
+  restoreContentBackup,
   sha256Hex,
   startContentBackup,
   verifyContentBackup,
@@ -114,5 +116,87 @@ describe("content backup", () => {
     if (!second.ok) return;
     // The second chunk adds to the first, it does not replace it.
     expect(second.manifest.objects).toBe(4);
+  });
+});
+
+describe("content restore, as a drill rather than a paragraph", () => {
+  /** The whole point: lose the bucket, put it back, compare what came back. */
+  it("restores every object byte for byte after the content bucket is emptied", async () => {
+    const originals = new Map([
+      ["qbank/pack-1.json", "{\"questions\":[1,2,3]}"],
+      ["library/article.md", "# A heading and some prose"],
+      ["pdf/exam.pdf", "pretend this is a pdf"],
+    ]);
+    for (const [key, body] of originals) await content().put(key, body);
+
+    await startContentBackup(env(), { runId: "drill-1", now: 1_000 });
+    await drain("drill-1");
+
+    // The loss.
+    for (const key of originals.keys()) await content().delete(key);
+    expect((await content().list({ limit: 100 })).objects).toHaveLength(0);
+
+    let cursor: string | null = null;
+    for (let guard = 0; guard < 10; guard += 1) {
+      const step = await restoreContentBackup(env(), { runId: "drill-1", cursor, limit: 2 });
+      expect(step.ok).toBe(true);
+      if (!step.ok) return;
+      if (step.done) break;
+      cursor = step.nextCursor;
+    }
+
+    for (const [key, body] of originals) {
+      const restored = await content().get(key);
+      expect(restored, key).not.toBeNull();
+      expect(await restored!.text()).toBe(body);
+    }
+    // And the restored copy verifies against the manifest it came from.
+    const verified = await verifyContentBackup(env(), "drill-1");
+    expect(verified.ok && verified.missing).toEqual([]);
+  });
+
+  it("a dry run says what it would write and writes nothing", async () => {
+    await content().put("qbank/a.json", "alpha");
+    await startContentBackup(env(), { runId: "drill-2", now: 1_000 });
+    await drain("drill-2");
+    await content().delete("qbank/a.json");
+
+    const dry = await restoreContentBackup(env(), { runId: "drill-2", dryRun: true });
+    expect(dry.ok).toBe(true);
+    if (!dry.ok) return;
+    expect(dry.wouldRestore).toEqual(["qbank/a.json"]);
+    expect(dry.restored).toBe(0);
+    expect(await content().get("qbank/a.json")).toBeNull();
+  });
+
+  it("refuses to write a corrupted object over a live one", async () => {
+    await content().put("qbank/a.json", "alpha");
+    await startContentBackup(env(), { runId: "drill-3", now: 1_000 });
+    await drain("drill-3");
+    // The backup copy rots.
+    await backup().put("qbank/a.json", "alpha but not the same bytes");
+
+    const step = await restoreContentBackup(env(), { runId: "drill-3" });
+    expect(step.ok).toBe(true);
+    if (!step.ok) return;
+    expect(step.corrupted).toEqual(["qbank/a.json"]);
+    expect(step.restored).toBe(0);
+  });
+
+  it("lists runs, including one that never finished", async () => {
+    await content().put("qbank/a.json", "alpha");
+    await startContentBackup(env(), { runId: "drill-4", now: 2_000 });
+    const listed = await listContentBackups(env());
+    expect(listed.ok).toBe(true);
+    if (!listed.ok) return;
+    expect(listed.runs.map((run) => [run.runId, run.complete])).toEqual([["drill-4", false]]);
+  });
+
+  it("tells the admin the command to run when no backup bucket is bound", async () => {
+    const started = await startContentBackup({ CONTENT: content() }, { runId: "drill-5", now: 1_000 });
+    expect(started.ok).toBe(false);
+    if (started.ok) return;
+    expect(started.message).toContain("wrangler r2 bucket create");
+    expect(started.message).toContain("CONTENT_BACKUP");
   });
 });

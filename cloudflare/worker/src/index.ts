@@ -114,7 +114,7 @@ import {
   readUpgrades,
   recordVersion,
 } from "./instance-version";
-import { backupChunk, startContentBackup, verifyContentBackup } from "./content-backup";
+import { backupChunk, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
 import {
   aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
   aeWebVitals, aeErrors, aeAiUsage, aeVisitorsNow, aeActiveSessions,
@@ -347,6 +347,10 @@ interface Env {
    *  mode). */
   DB_TELEMETRY?: D1Database;
   CONTENT?: R2Bucket;
+  /** Optional second bucket the content backup copies into. Absent means
+   *  content has no second copy, which the admin surface says plainly rather
+   *  than reporting a backup that never happened. */
+  CONTENT_BACKUP?: R2Bucket;
   /** Optional KV read-through cache for the admin config document. Absent ⇒
    *  config is read from R2 exactly as before. Never used for auth/sessions. */
   CONFIG_CACHE?: KVNamespace;
@@ -7354,6 +7358,28 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
    * rather than trusted. A chunk returns a cursor and the caller repeats it;
    * one request cannot walk a bucket.
    */
+  if (path === "/v1/admin/instance/content-backup" && request.method === "GET") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    // Whether the binding exists is the first thing an admin needs to know: the
+    // bucket is his to create, and without it there is no second copy at all.
+    const bound = !!env.CONTENT_BACKUP;
+    if (!bound) {
+      return json({
+        ok: true,
+        binding: false,
+        runs: [],
+        setup: {
+          command: "npx wrangler r2 bucket create osler-content-backup",
+          config: "[[r2_buckets]]\nbinding = \"CONTENT_BACKUP\"\nbucket_name = \"osler-content-backup\"",
+          note: "Create the bucket, add that block to cloudflare/worker/wrangler.toml, and redeploy. Until then content has no second copy.",
+        },
+      }, 200, origin, log);
+    }
+    const listed = await listContentBackups(env);
+    if (!listed.ok) return json({ error: listed.message, reason: listed.reason }, 409, origin, log);
+    return json({ ok: true, binding: true, runs: listed.runs }, 200, origin, log);
+  }
+
   if (path === "/v1/admin/instance/content-backup" && request.method === "POST") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const body = await readJson(request);
@@ -7406,7 +7432,30 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       }, log);
       return json({ ...verified, ok: true }, 200, origin, log);
     }
-    return json({ error: "action must be start, chunk or verify" }, 400, origin, log);
+    if (action === "restore" || action === "restore-dry-run") {
+      const runId = typeof body?.runId === "string" ? body.runId : "";
+      if (!runId) return json({ error: "runId is required" }, 400, origin, log);
+      const dryRun = action === "restore-dry-run";
+      const restored = await restoreContentBackup(env, {
+        runId,
+        dryRun,
+        cursor: typeof body?.cursor === "string" ? body.cursor : null,
+        limit: typeof body?.limit === "number" ? body.limit : undefined,
+      });
+      if (!restored.ok) return json({ error: restored.message, reason: restored.reason }, 409, origin, log);
+      // A dry run is a question, not a change: it is not audited as one. A real
+      // restore is, before it is reported as done.
+      if (!dryRun) {
+        await auditLog(env, String(session.user.id), "content_restored", null, {
+          runId,
+          restored: restored.restored,
+          corrupted: restored.corrupted.length,
+          skipped: restored.skipped,
+        }, log);
+      }
+      return json({ runId, ...restored }, 200, origin, log);
+    }
+    return json({ error: "action must be start, chunk, verify, restore or restore-dry-run" }, 400, origin, log);
   }
 
   /* ── Cloudflare Access email (for the admin shell's "protected" gate) ──
