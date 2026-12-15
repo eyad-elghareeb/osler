@@ -4,11 +4,12 @@
  * The admin assistant's conversation, held above the admin routes.
  *
  * It lives in the admin layout, not in a page, so moving between admin pages
- * does not remount it and the conversation survives the navigation. It is held
- * in memory for the session on purpose: the conversation carries tool output -
- * ticket bodies, user rows - and that does not belong in a browser store
- * without the owner deciding it should. A reload starts fresh, and the window
- * says so.
+ * does not remount it and the conversation survives the navigation. The
+ * conversation itself is kept in the database, one row per admin: it carries
+ * tool output - ticket bodies, user rows - so it belongs where the instance
+ * already keeps admin data, not in a browser store, and only the admin who had
+ * it can read it back. A row is dropped 30 days after its last change, and
+ * clearing deletes it immediately.
  *
  * Admin-only twice over: the window renders nothing unless the signed-in user
  * is an admin, and the route refuses anyone else regardless of what the browser
@@ -73,6 +74,47 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   const [error, setError] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
   const [collapsed, setCollapsed] = React.useState(false);
+  // Saving is only allowed once the stored conversation has been read: writing
+  // before that would replace a real history with the empty state.
+  const loaded = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+    aiApi
+      .assistantConversation()
+      .then((result) => {
+        if (cancelled) return;
+        const restored = Array.isArray(result?.messages) ? (result.messages as AssistantMessage[]) : [];
+        if (restored.length) setMessages(restored.filter((m) => m && typeof m.content === "string"));
+        loaded.current = true;
+      })
+      .catch(() => {
+        // An unreadable history is not worth blocking the assistant over; it
+        // starts empty and the next turn saves over it.
+        loaded.current = true;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin]);
+
+  // Persist after the turn settles, not per streamed token: the whole
+  // conversation is one row.
+  const persistTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(() => {
+    if (!isAdmin || !loaded.current) return;
+    if (!messages.length) return;
+    if (persistTimer.current) clearTimeout(persistTimer.current);
+    const snapshot = messages;
+    persistTimer.current = setTimeout(() => {
+      persistTimer.current = null;
+      void aiApi.saveAssistantConversation(snapshot).catch(() => undefined);
+    }, 900);
+    return () => {
+      if (persistTimer.current) clearTimeout(persistTimer.current);
+    };
+  }, [isAdmin, messages]);
 
   const send = React.useCallback(
     async (text: string) => {
@@ -160,6 +202,10 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
     setMessages([]);
     setProposal(null);
     setError(null);
+    // Clearing deletes the stored row now. A failure here leaves the screen
+    // clear and the row to the retention pass, so it is not surfaced as an
+    // error the admin has to act on.
+    void aiApi.clearAssistantConversation().catch(() => undefined);
   }, []);
 
   const value: AssistantState = {

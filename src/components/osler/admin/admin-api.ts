@@ -1692,6 +1692,18 @@ export const aiApi = {
   /** One assistant turn. Reads run; a write comes back as a proposal. */
   assistant: (messages: Array<{ role: string; content: string }>) =>
     authedFetch<AiAssistantReply>("/v1/admin/ai/assistant", "POST", { messages }),
+  /** Instance spend per UTC day, from the ledger the caps enforce. */
+  usageDaily: (days = 14) =>
+    authedFetch<{ days: Array<{ day: string; usd: number; tokens: number }>; capUsdPerDay: number | null }>(
+      `/v1/admin/ai/usage/daily?days=${days}`,
+    ),
+  /** The admin's own conversation, as it was left. */
+  assistantConversation: () =>
+    authedFetch<{ messages: unknown[]; updatedAt: number | null }>("/v1/admin/ai/assistant/conversation"),
+  saveAssistantConversation: (messages: unknown[]) =>
+    authedFetch<{ ok: boolean; updatedAt: number }>("/v1/admin/ai/assistant/conversation", "PUT", { messages }),
+  clearAssistantConversation: () =>
+    authedFetch<{ ok: boolean }>("/v1/admin/ai/assistant/conversation", "DELETE"),
   /** Run the exact call a proposal was signed for. The token is spent once. */
   assistantConfirm: (token: string) =>
     authedFetch<{ ok: boolean; tool: string; summary: string; result?: unknown; error?: string }>(

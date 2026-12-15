@@ -231,7 +231,6 @@ export function AdminAssistantWindow() {
             <Send className="size-4" />
           </Button>
         </div>
-        <p className="mt-1 text-[11px] text-muted-foreground">{t("admin.assistant.sessionNote")}</p>
       </div>
       </div>
     </>
