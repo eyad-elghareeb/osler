@@ -3414,4 +3414,17 @@ export const en = {
     "settings.aiKeys.neverShown": "You can remove a key at any time. Nobody, including an administrator, can read it back.",
 
     "settings.aiKeys.capLine": "You have used {used} of your {cap} daily limit on this instance's key. It resets at 00:00 UTC.",
+
+    // ── Instance AI (the /v1/ai/chat route) ──
+    "ai.instance.capDay": "The instance has reached its daily AI spending cap. It resets at {time}. You can attach your own provider key in Settings → AI providers to keep using AI.",
+    "ai.instance.capMonth": "The instance has reached its monthly AI spending cap. It resets at {time}. You can attach your own provider key in Settings → AI providers to keep using AI.",
+    "ai.instance.capStudentDay": "You have reached your daily AI limit on this instance's key. It resets at {time}. Your own key is not limited by it.",
+    "ai.instance.allowanceTokens": "You have used today's allowance of {tokens} tokens. It resets at {time}.",
+    "ai.instance.allowanceSpend": "You have used today's allowance of ${usd}. It resets at {time}.",
+    "ai.instance.off": "AI is not available on this account yet. Ask your administrator, or attach your own provider key.",
+    "ai.instance.noKey": "There is no provider key for this request. Attach one in Settings → AI providers.",
+    "ai.instance.outOfCredit": "The provider account for your key is out of credit. Top it up, or attach a different key.",
+    "ai.instance.rateLimited": "Your provider is rate-limiting this key. Try again in a moment.",
+    "ai.instance.invalidKey": "Your provider rejected this key. Replace it in Settings → AI providers.",
+    "ai.instance.failed": "The AI request failed. Try again.",
 } as const;

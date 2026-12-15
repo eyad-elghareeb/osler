@@ -33,6 +33,7 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import { FormField } from "@/components/osler/ui-primitives";
 import { aiApi, type AiCapsState } from "@/components/osler/admin/admin-api";
+import { resetInstanceAiAvailability } from "@/lib/osler/ai-instance";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -436,6 +437,7 @@ export function AiKeySettingsSection() {
     setError(null);
     try {
       await aiApi.saveKey(provider, key);
+      resetInstanceAiAvailability();
       setDraft("");
       await refresh();
       toast({ title: t("settings.aiKeys.attached"), description: providerLabel(provider) });
@@ -450,6 +452,7 @@ export function AiKeySettingsSection() {
     setBusy(true);
     try {
       await aiApi.clearKey(name);
+      resetInstanceAiAvailability();
       await refresh();
       toast({ title: t("settings.aiKeys.removed"), description: providerLabel(name) });
     } catch (err) {

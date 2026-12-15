@@ -33,6 +33,7 @@ import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 
 import { GEMINI_MODELS as MODELS, DEFAULT_GEMINI_MODEL } from "@/lib/osler/gemini-models";
 import { geminiRequest, hasGeminiAccess } from "@/lib/osler/gemini-transport";
+import { InstanceChatRefusal, instanceAiReady, streamInstanceChat } from "@/lib/osler/ai-instance";
 
 const STORAGE_KEYS = {
   apiKey: "osler_gemini_api_key",
@@ -233,9 +234,14 @@ export function AiAssistant({
   const send = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || loading) return;
+    // Two ways in, and the instance's is preferred when it exists: the key stays
+    // on the server, the instance's caps and ledger apply, and the student never
+    // holds a provider secret. The direct Gemini path remains for an instance
+    // that has no AI configured.
+    const viaInstance = await instanceAiReady();
     // A signed-in user's key lives on their account and is used server-side, so
     // "no key in localStorage" no longer means "cannot ask".
-    if (!hasGeminiAccess(apiKey)) {
+    if (!viaInstance && !hasGeminiAccess(apiKey)) {
       setError(t("ai.error.noKey"));
       setShowSettings(true);
       return;
@@ -291,6 +297,34 @@ export function AiAssistant({
         clearTimeout(timeoutId);
         timeoutId = setTimeout(() => controller.abort(), timeoutMs);
       };
+
+      if (viaInstance) {
+        // The tutor feature as the instance configures it: model, temperature
+        // and output cap are the server's, and the answer streams back the same
+        // way it does from Google.
+        await streamInstanceChat({
+          feature: "tutor",
+          signal: controller.signal,
+          messages: [
+            { role: "system", content: buildSystemPrompt() },
+            ...messages
+              .filter((m) => m.content && m.content.trim())
+              .map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: m.content })),
+            {
+              role: "user",
+              content: questionContext ? buildUserPrompt(questionContext, trimmed) : trimmed,
+            },
+          ],
+          onDelta: (piece) => {
+            streamed += piece;
+            resetIdleTimeout();
+            paintStreamed();
+          },
+        });
+        clearTimeout(timeoutId);
+        if (!streamed.trim()) throw new Error(t("ai.error.noResponse"));
+        return;
+      }
 
       const res = await geminiRequest({
         endpoint: "streamGenerateContent",
@@ -365,7 +399,11 @@ export function AiAssistant({
       if (!streamed.trim()) {
         setMessages((prev) => prev.filter((m) => m.id !== assistantId));
       }
-      if (err.name === "AbortError") {
+      if (err instanceof InstanceChatRefusal) {
+        // A refusal the route named: the sentence says what happened and, when
+        // the limit lifts on its own, when. A raw 429 tells a student nothing.
+        setError(t(err.detail.key as Parameters<typeof t>[0], err.detail.params));
+      } else if (err.name === "AbortError") {
         setError(t("ai.error.timeout"));
       } else {
         setError(

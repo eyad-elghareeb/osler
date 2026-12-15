@@ -1,0 +1,169 @@
+/**
+ * The wire protocol of the instance AI route, as pure functions.
+ *
+ * `/v1/ai/chat` speaks the OpenAI chat-completions shape: SSE lines of
+ * `data: {"choices":[{"delta":{"content":"..."}}]}`, then `data: [DONE]`. Its
+ * refusals are JSON with a code that says exactly why, and every one of them
+ * has a sentence a student can act on. Keeping the parsing and the mapping
+ * here, with no imports, is what lets `scripts/test-ai-instance-client.mjs`
+ * exercise them directly.
+ */
+
+export interface InstanceChatError {
+  /** The server's code, when it sent one. */
+  code: string;
+  /** i18n key for the sentence the student sees. */
+  key: string;
+  /** Values that sentence needs, already formatted. */
+  params: Record<string, string>;
+  /** When the refusal lifts, if it lifts on its own. */
+  resetsAt?: string;
+}
+
+/** One SSE line to the text it adds, or null when it adds nothing. */
+export function deltaFromLine(line: string): string | null {
+  if (!line.startsWith("data:")) return null;
+  const payload = line.slice(5).trim();
+  if (!payload || payload === "[DONE]") return null;
+  let chunk: {
+    error?: { message?: string };
+    choices?: Array<{ delta?: { content?: unknown } }>;
+  };
+  try {
+    chunk = JSON.parse(payload);
+  } catch {
+    return null;
+  }
+  const delta = chunk?.choices?.[0]?.delta?.content;
+  return typeof delta === "string" && delta.length > 0 ? delta : null;
+}
+
+/** A mid-stream error frame, if this line is one. */
+export function errorFromLine(line: string): string | null {
+  if (!line.startsWith("data:")) return null;
+  const payload = line.slice(5).trim();
+  if (!payload || payload === "[DONE]") return null;
+  try {
+    const chunk = JSON.parse(payload) as { error?: { message?: string } };
+    return typeof chunk?.error?.message === "string" ? chunk.error.message : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Split a decoded chunk into complete lines, returning the unfinished tail so
+ *  a frame cut across two reads is not lost. */
+export function splitLines(buffer: string, chunk: string): { lines: string[]; rest: string } {
+  const combined = buffer + chunk;
+  const parts = combined.split("\n");
+  const rest = parts.pop() ?? "";
+  return { lines: parts.map((line) => line.trim()).filter(Boolean), rest };
+}
+
+/** `HH:MM` in the viewer's own clock, from the UTC instant the server sends.
+ *  Inside the next day the clock time is enough; further out it names the day,
+ *  because "resets at 00:00" three weeks from now is not an answer. */
+export function formatResetTime(iso: string, now: Date, timeZone?: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  const sameDay = at.getTime() - now.getTime() < 24 * 60 * 60 * 1000;
+  const formatter = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone,
+  });
+  const time = formatter.format(at);
+  if (sameDay) return time;
+  const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone }).format(at);
+  return `${time} on ${day}`;
+}
+
+interface ServerErrorBody {
+  error?: string;
+  code?: string;
+  reason?: string;
+  resetsAt?: string;
+  canAddKey?: boolean;
+  allowance?: { tokensPerDay?: number; usdPerDay?: number };
+  used?: { tokens?: number; costUsd?: number };
+}
+
+/**
+ * Turn a refusal into the sentence the student reads.
+ *
+ * A raw 429 is not an answer to "why can I not ask a question". Each code below
+ * names what happened and, where the limit lifts on its own, when it lifts.
+ */
+export function instanceErrorFromResponse(
+  status: number,
+  body: unknown,
+  now: Date = new Date(),
+  timeZone?: string,
+): InstanceChatError {
+  const data = (body && typeof body === "object" ? body : {}) as ServerErrorBody;
+  const code = String(data.code ?? data.error ?? (status ? `http_${status}` : "unknown"));
+  const resetsAt = typeof data.resetsAt === "string" ? data.resetsAt : undefined;
+  const when = resetsAt ? formatResetTime(resetsAt, now, timeZone) : "";
+
+  switch (code) {
+    case "ai_cap_reached": {
+      if (data.reason === "instance_month") {
+        return { code, key: "ai.instance.capMonth", params: { time: when }, resetsAt };
+      }
+      if (data.reason === "student_day") {
+        return { code, key: "ai.instance.capStudentDay", params: { time: when }, resetsAt };
+      }
+      return { code, key: "ai.instance.capDay", params: { time: when }, resetsAt };
+    }
+    case "ai_allowance_reached": {
+      if (data.reason === "tokens") {
+        return {
+          code,
+          key: "ai.instance.allowanceTokens",
+          params: { tokens: String(data.allowance?.tokensPerDay ?? ""), time: when },
+          resetsAt,
+        };
+      }
+      return {
+        code,
+        key: "ai.instance.allowanceSpend",
+        params: {
+          usd: Number(data.allowance?.usdPerDay ?? 0).toFixed(2),
+          time: when,
+        },
+        resetsAt,
+      };
+    }
+    case "ai_off":
+      return { code, key: "ai.instance.off", params: {} };
+    case "no_key":
+      return { code, key: "ai.instance.noKey", params: {} };
+    case "key_out_of_credit":
+      return { code, key: "ai.instance.outOfCredit", params: {} };
+    case "key_rate_limited":
+      return { code, key: "ai.instance.rateLimited", params: {} };
+    case "key_invalid":
+      return { code, key: "ai.instance.invalidKey", params: {} };
+    case "ai_not_configured":
+    case "not_configured":
+      return { code, key: "ai.instance.off", params: {} };
+    default:
+      return { code, key: "ai.instance.failed", params: {} };
+  }
+}
+
+/** The body the route expects. Kept here so the client test can assert it. */
+export function chatRequestBody(
+  feature: string,
+  messages: Array<{ role: string; content: string }>,
+): Record<string, unknown> {
+  return {
+    feature,
+    stream: true,
+    messages: messages.map((message) => ({
+      role: message.role === "assistant" ? "assistant" : message.role === "system" ? "system" : "user",
+      content: message.content,
+    })),
+  };
+}
