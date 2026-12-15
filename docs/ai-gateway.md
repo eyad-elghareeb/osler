@@ -76,6 +76,15 @@ dollars and all optional. An empty field means no cap. Daily caps reset at
 ceiling, instance-funded calls stop; a student-funded call at the same moment
 goes through.
 
+**The usage chart.** `GET /v1/admin/ai/usage/daily?days=14` sums the instance
+cost ledger for each UTC day of the window (7 to 30 days, clamped server-side)
+and returns the series with the daily cap. The panel draws it as bars in
+`src/components/osler/admin/ai-usage-chart.tsx`: hand-written SVG, no charting
+dependency for one series over fourteen points, mirrored for RTL so the oldest
+day is on the right. The cap is a dashed line in the same scale, so a bar that
+reaches it is visible at a glance. Because it reads the ledger the caps enforce
+rather than a second tally, the chart and the refusal cannot disagree.
+
 **A billed call is counted even when it does not finish.** The AI worker
 estimates usage when a provider never reports it or the stream breaks and marks
 the event `estimated`; the main worker keeps reading the upstream stream after

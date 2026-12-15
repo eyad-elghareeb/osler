@@ -33,6 +33,7 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import { FormField } from "@/components/osler/ui-primitives";
 import { aiApi, type AiCapsState } from "@/components/osler/admin/admin-api";
+import { AiUsageChart, type UsageDay } from "@/components/osler/admin/ai-usage-chart";
 import { resetInstanceAiAvailability } from "@/lib/osler/ai-instance";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -95,6 +96,8 @@ export function AiProviderSettingsSection() {
   const [ai, setAi] = React.useState<AiConfig>({});
   const [instanceProviders, setInstanceProviders] = React.useState<string[]>([]);
   const [capState, setCapState] = React.useState<AiCapsState | null>(null);
+  const [usageDays, setUsageDays] = React.useState<UsageDay[]>([]);
+  const [usageCap, setUsageCap] = React.useState<number | null>(null);
   const [keyProvider, setKeyProvider] = React.useState<string>("deepseek");
   const [keyDraft, setKeyDraft] = React.useState("");
   const [keyBusy, setKeyBusy] = React.useState(false);
@@ -104,16 +107,21 @@ export function AiProviderSettingsSection() {
     let cancelled = false;
     (async () => {
       try {
-        const [cfg, keys, capsState] = await Promise.all([
+        const [cfg, keys, capsState, daily] = await Promise.all([
           aiApi.getConfig(),
           aiApi.instanceKeys().catch(() => ({ providers: [] })),
           aiApi.caps().catch(() => null),
+          aiApi.usageDaily(14).catch(() => null),
         ]);
         if (cancelled) return;
         setConfig(cfg);
         setAi(aiSection(cfg));
         setInstanceProviders(keys.providers ?? []);
         setCapState(capsState);
+        if (daily) {
+          setUsageDays(daily.days ?? []);
+          setUsageCap(daily.capUsdPerDay ?? null);
+        }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -295,6 +303,10 @@ export function AiProviderSettingsSection() {
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
           <span className="ms-2">{t("admin.ai.save")}</span>
         </Button>
+      </Card>
+
+      <Card className="p-6 space-y-4">
+        <AiUsageChart days={usageDays} capUsdPerDay={usageCap} />
       </Card>
 
       <Card className="p-6 space-y-4">

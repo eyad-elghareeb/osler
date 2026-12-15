@@ -896,6 +896,33 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     }
   }
 
+  // ── Daily usage, for the chart ──
+  // Read from the same ledger the caps enforce, so the picture and the number
+  // that refuses a call cannot disagree. One sum per day rather than a new
+  // table: the ledger is already the record of what was spent and when.
+  if (request.method === "GET" && url.pathname === "/v1/admin/ai/usage/daily") {
+    const requestedDays = Number(url.searchParams.get("days") ?? 14);
+    const days = Number.isFinite(requestedDays) ? Math.min(30, Math.max(7, Math.floor(requestedDays))) : 14;
+    const settings = readAiSettings(await ctx.readConfig().catch(() => null));
+    const cap = settings.caps?.instanceUsdPerDay ?? null;
+    const today = new Date();
+    const labels: string[] = [];
+    for (let offset = days - 1; offset >= 0; offset -= 1) {
+      const date = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - offset));
+      labels.push(date.toISOString().slice(0, 10));
+    }
+    const series = await Promise.all(
+      labels.map(async (day) => {
+        const [micros, tokens] = await Promise.all([
+          ctx.sumDailyCounters(env, "ai_cost_micros_inst:", day, day),
+          ctx.sumDailyCounters(env, "ai_tokens_inst:", day, day),
+        ]);
+        return { day, usd: fromMicroUsd(micros), tokens };
+      }),
+    );
+    return json({ days: series, capUsdPerDay: typeof cap === "number" ? cap : null }, 200, origin, log);
+  }
+
   // ── The conversation, kept for the admin who had it ──
   // Every statement carries the session's own user id, so one admin's history
   // is not reachable from another's session: the primary key is the access
