@@ -159,6 +159,31 @@ export function AiAssistant({
     setApiKey(localStorage.getItem(STORAGE_KEYS.apiKey) || "");
     setModel(localStorage.getItem(STORAGE_KEYS.model) || DEFAULT_GEMINI_MODEL);
     setMaxWait(localStorage.getItem(STORAGE_KEYS.maxWait) || "30");
+    // The conversation is kept on this device and nowhere else, so it is read
+    // back here. Before this it was written and never restored, which is a
+    // history that exists only until the panel closes.
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          const restored = parsed
+            .filter((m) => m && typeof m.content === "string" && (m.role === "user" || m.role === "assistant"))
+            .slice(-60)
+            .map((m) => ({
+              id: typeof m.id === "string" ? m.id : randomId(),
+              role: m.role as "user" | "assistant",
+              content: m.content,
+              timestamp: typeof m.timestamp === "number" ? m.timestamp : Date.now(),
+            }));
+          if (restored.length) setMessages(restored);
+        }
+      }
+    } catch {
+      // A corrupted entry is dropped rather than shown: a bad history is worse
+      // than none.
+      try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+    }
   }, []);
 
   // Persist (trailing-throttled): every streamed token updates `messages`,
@@ -202,14 +227,20 @@ export function AiAssistant({
   // Initialize welcome message on open / question change
   React.useEffect(() => {
     if (open) {
-      setMessages([
-        {
-          id: randomId(),
-          role: "assistant",
-          content: t("ai.chatCleared"),
-          timestamp: Date.now(),
-        },
-      ]);
+      // Seed the welcome line only when there is nothing to show. Reopening
+      // the panel used to replace the conversation with it.
+      setMessages((prev) =>
+        prev.length
+          ? prev
+          : [
+              {
+                id: randomId(),
+                role: "assistant",
+                content: t("ai.chatCleared"),
+                timestamp: Date.now(),
+              },
+            ],
+      );
       setError(null);
       setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 150);
     }
@@ -418,6 +449,9 @@ export function AiAssistant({
   };
 
   const clear = () => {
+    // Clearing means gone from this device, not hidden: the stored copy goes
+    // with it.
+    try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
     setMessages([
       {
         id: randomId(),

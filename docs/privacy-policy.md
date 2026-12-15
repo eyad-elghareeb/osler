@@ -76,6 +76,8 @@ Osler does **not** use advertising networks, cross-site tracking, or third-party
 
 The AI tutor, written-answer grading and the other AI features are optional: if you do not use them, nothing is sent to a provider.
 
+**Tutor conversation history.** Your conversation with the AI tutor is kept in this browser, on this device. It is not sent to or stored on the instance, and it does not follow you to another device or browser. Clearing it in the tutor deletes it from this device.
+
 AI features. When you use an AI feature, your prompt and the material it refers to are sent from your browser to our server, then to Cloudflare's AI Gateway, and then to the AI provider that serves the model. The instance you are on may pay for those calls, or you may attach your own provider key, in which case the call is billed to your own provider account, is never counted against the instance's allowance, and is never cached or shared with another student. By default the instance does not store the content of your prompts or the answers; an administrator can turn payload logging on, and when it is on Cloudflare keeps a record of the request and the response. Your prompts are not used to train models. Limits, spending caps and usage counts are recorded per student so the instance can enforce them.
 
 ## 3. Data We Do NOT Collect
