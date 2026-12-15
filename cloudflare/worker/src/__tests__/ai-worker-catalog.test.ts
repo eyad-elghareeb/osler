@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import {
+  MODEL_CATALOG,
+  clampMaxTokens,
+  estimateCostUsd,
+  findModel,
+  isSupportedProvider,
+} from "../../../ai-worker/src/catalog.ts";
+
+const flash = findModel("deepseek/deepseek-flash")!;
+
+describe("AI worker: cost estimation", () => {
+  it("prices a 900-in, 400-out explanation at the off-peak rate", () => {
+    // 900 * 0.15/M + 400 * 0.60/M = 0.000135 + 0.00024
+    expect(estimateCostUsd(flash, { input: 900, output: 400, cachedInput: 0 })).toBeCloseTo(0.000375, 9);
+  });
+
+  it("bills cached input at its own rate", () => {
+    const uncached = estimateCostUsd(flash, { input: 1000, output: 0, cachedInput: 0 });
+    const cached = estimateCostUsd(flash, { input: 1000, output: 0, cachedInput: 1000 });
+    expect(cached).toBeLessThan(uncached);
+    // 1000 cached tokens at $0.003 per 1M
+expect(cached).toBeCloseTo(0.000003, 12);
+  });
+
+  it("never reports a free call for real tokens", () => {
+    for (const entry of MODEL_CATALOG) {
+      expect(estimateCostUsd(entry, { input: 1, output: 1, cachedInput: 0 })).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("AI worker: catalog integrity", () => {
+  it("gives every model a provider this worker can reach", () => {
+    for (const entry of MODEL_CATALOG) expect(isSupportedProvider(entry.provider)).toBe(true);
+  });
+
+  it("uses provider/model ids that agree with their provider field", () => {
+    for (const entry of MODEL_CATALOG) expect(entry.id.startsWith(`${entry.provider}/`)).toBe(true);
+  });
+
+  it("has no duplicate ids", () => {
+    const ids = MODEL_CATALOG.map((entry) => entry.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("refuses an unknown model", () => {
+    expect(findModel("nobody/nothing")).toBeNull();
+  });
+});
+
+describe("AI worker: output cap", () => {
+  it("falls back to a small default rather than a model maximum", () => {
+    expect(clampMaxTokens(flash, undefined)).toBe(2_048);
+    expect(clampMaxTokens(flash, "lots")).toBe(2_048);
+    expect(clampMaxTokens(flash, -5)).toBe(2_048);
+  });
+
+  it("honours a sane request and caps an insane one", () => {
+    expect(clampMaxTokens(flash, 512)).toBe(512);
+    expect(clampMaxTokens(flash, 999_999)).toBe(flash.maxOutputTokens);
+  });
+});

@@ -1,0 +1,384 @@
+// Osler AI worker.
+//
+// Everything provider-shaped lives here: the keys, the model catalog, the
+// request builder, retries, the gateway call, the streaming relay and the
+// logging policy. The main `osler-cloud` worker reaches it over a private
+// service binding and nothing else, so there is no public URL to discover and
+// no second auth scheme beyond the shared token.
+//
+// What this worker does NOT own, on purpose: session identity, per-user quota,
+// the usage ledger and the admin settings. Those need the user table and the
+// database the rest of the app writes, which is the main worker's job. This
+// worker is told who is calling and who is paying; it does not decide either.
+
+import {
+  AI_CONTRACT_VERSION,
+  CONTRACT_HEADER,
+  TOKEN_HEADER,
+  type ChatRequest,
+  type Funding,
+  type UsageEvent,
+} from "./contract.ts";
+import { estimateCostUsd, findModel, isSupportedProvider, type ModelEntry } from "./catalog.ts";
+import { buildUpstream, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, targetsFor } from "./providers.ts";
+import { gatewayHeaders } from "./headers.ts";
+import { usageEventFrame, usageFromProvider } from "./stream.ts";
+import {
+  deleteInstanceKey,
+  deleteUserKey,
+  ensureAiSchema,
+  getInstanceProviders,
+  listUserProviders,
+  markUserKeyStatus,
+  resolveKey,
+  setInstanceKey,
+  setUserKey,
+  type AiEnv,
+} from "./store.ts";
+
+export default {
+  async fetch(request: Request, env: AiEnv): Promise<Response> {
+    const url = new URL(request.url);
+
+    // Auth first, for every route including health: with workers_dev off this
+    // worker has no public address, and the token is the second lock on the
+    // door for a mis-wired binding.
+    const unauthorized = authorize(request, env);
+    if (unauthorized) return unauthorized;
+
+    const contractError = checkContract(request);
+    if (contractError) return contractError;
+
+    if (request.method === "GET" && url.pathname === "/health") {
+      return json({ ok: true, contract: AI_CONTRACT_VERSION, keyStore: !!env.AI_KEY_ENCRYPTION_KEY, gatewayToken: !!env.AI_GATEWAY_TOKEN });
+    }
+
+    if (!env.DB) return json({ error: "not_configured", message: "No D1 binding" }, 503);
+    try {
+      await ensureAiSchema(env);
+    } catch (error) {
+      return json({ error: "not_configured", message: `Key store unavailable: ${errorText(error)}` }, 503);
+    }
+
+    if (request.method === "POST" && url.pathname === "/chat") return handleChat(request, env);
+
+    if (url.pathname === "/keys/instance") {
+      if (request.method === "GET") return json({ providers: await getInstanceProviders(env) });
+      const body = await readJson(request);
+      if (!body) return json({ error: "bad_request", message: "Malformed body" }, 400);
+      const provider = String(body.provider ?? "").trim();
+      if (!isSupportedProvider(provider)) return json({ error: "provider_unsupported", message: provider }, 400);
+      if (request.method === "PUT") {
+        const apiKey = String(body.apiKey ?? "").trim();
+        if (!apiKey) return json({ error: "bad_request", message: "apiKey is required" }, 400);
+        await setInstanceKey(env, provider, apiKey);
+        return json({ ok: true, provider });
+      }
+      if (request.method === "DELETE") {
+        await deleteInstanceKey(env, provider);
+        return json({ ok: true, provider });
+      }
+      return json({ error: "bad_request", message: "Unsupported method" }, 405);
+    }
+
+    if (url.pathname === "/keys/user") {
+      const body = request.method === "GET" ? null : await readJson(request);
+      const userId = String((body?.userId ?? url.searchParams.get("userId") ?? "")).trim();
+      if (!userId) return json({ error: "bad_request", message: "userId is required" }, 400);
+      if (request.method === "GET") return json({ providers: await listUserProviders(env, userId) });
+      if (!body) return json({ error: "bad_request", message: "Malformed body" }, 400);
+      const provider = String(body.provider ?? "").trim();
+      if (!isSupportedProvider(provider)) return json({ error: "provider_unsupported", message: provider }, 400);
+      if (request.method === "PUT") {
+        const apiKey = String(body.apiKey ?? "").trim();
+        if (!apiKey) return json({ error: "bad_request", message: "apiKey is required" }, 400);
+        await setUserKey(env, userId, provider, apiKey);
+        return json({ ok: true, provider });
+      }
+      if (request.method === "DELETE") {
+        await deleteUserKey(env, userId, provider);
+        return json({ ok: true, provider });
+      }
+      return json({ error: "bad_request", message: "Unsupported method" }, 405);
+    }
+
+    return json({ error: "bad_request", message: "Not found" }, 404);
+  },
+};
+
+/* ── Auth and contract ─────────────────────────────────────────────────── */
+
+function authorize(request: Request, env: AiEnv): Response | null {
+  if (!env.AI_WORKER_TOKEN) {
+    return json({ error: "not_configured", message: "AI_WORKER_TOKEN is not set" }, 503);
+  }
+  const presented = request.headers.get(TOKEN_HEADER) ?? "";
+  if (!timingSafeEqual(presented, env.AI_WORKER_TOKEN)) {
+    return json({ error: "unauthorized", message: "Bad or missing worker token" }, 401);
+  }
+  return null;
+}
+
+function checkContract(request: Request): Response | null {
+  const raw = request.headers.get(CONTRACT_HEADER);
+  const version = Number(raw);
+  if (!raw || version !== AI_CONTRACT_VERSION) {
+    return json(
+      { error: "contract_mismatch", message: `This worker speaks contract ${AI_CONTRACT_VERSION}`, saw: raw ?? null },
+      426,
+    );
+  }
+  return null;
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i += 1) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return mismatch === 0;
+}
+
+/* ── Chat ──────────────────────────────────────────────────────────────── */
+
+async function handleChat(request: Request, env: AiEnv): Promise<Response> {
+  const body = (await readJson(request)) as ChatRequest | null;
+  if (!body || typeof body !== "object") return json({ error: "bad_request", message: "Malformed body" }, 400);
+
+  const funding: Funding = body.funding === "student" ? "student" : "instance";
+  const userId = String(body.userId ?? "").trim();
+  const feature = String(body.feature ?? "").trim();
+  if (!userId || !feature) return json({ error: "bad_request", message: "userId and feature are required" }, 400);
+  if (!isSupportedProvider(String(body.provider ?? ""))) {
+    return json({ error: "provider_unsupported", message: String(body.provider ?? "") }, 400);
+  }
+
+  const targets = targetsFor(body).filter((target) => {
+    if (!isSupportedProvider(target.provider)) return false;
+    const entry = findModel(target.model);
+    return !!entry && entry.provider === target.provider;
+  });
+  if (targets.length === 0) return json({ error: "provider_unsupported", message: body.model }, 400);
+
+  const primary = findModel(targets[0].model) as ModelEntry;
+  const key = await resolveKey(env, userId, primary.provider, funding);
+  if (!key.key) {
+    // Constraint 3: a call never borrows the other payer's key. A student with
+    // no key and no instance key is "off", not "try the instance's".
+    return json({ error: "no_key", message: `No ${funding} key for ${primary.provider}`, funding }, 409);
+  }
+
+  let lastError: { status: number; message: string } | null = null;
+  for (const target of targets) {
+    const entry = findModel(target.model);
+    if (!entry) continue;
+    // A fallback provider needs a key under the SAME funding source. If the
+    // student's key is for DeepSeek only, the OpenAI fallback is skipped
+    // rather than billed to the instance.
+    const targetKey = target.provider === primary.provider
+      ? key.key
+      : (await resolveKey(env, userId, target.provider, funding)).key;
+    if (!targetKey) continue;
+
+    const outcome = await attemptTarget(env, body, entry, targetKey, funding, userId, feature);
+    if (outcome.response) return outcome.response;
+    lastError = outcome.error ?? lastError;
+    if (outcome.keyRejected && funding === "student") {
+      await markUserKeyStatus(env, userId, target.provider, outcome.keyRejected).catch(() => undefined);
+    }
+  }
+
+  return json(
+    {
+      error: "provider_error",
+      message: lastError?.message ?? "No provider answered",
+      upstreamStatus: lastError?.status ?? null,
+      funding,
+    },
+    502,
+  );
+}
+
+interface AttemptOutcome {
+  response?: Response;
+  error?: { status: number; message: string };
+  /** Set when the provider rejected the key itself (401/403/402/429). */
+  keyRejected?: string;
+}
+
+async function attemptTarget(
+  env: AiEnv,
+  req: ChatRequest,
+  entry: ModelEntry,
+  providerKey: string,
+  funding: Funding,
+  userId: string,
+  feature: string,
+): Promise<AttemptOutcome> {
+  let upstream: ReturnType<typeof buildUpstream>;
+  try {
+    upstream = buildUpstream(entry, { body: req.body, stream: !!req.stream, gateway: req.gateway });
+  } catch (error) {
+    if (error instanceof ProviderUnsupported) {
+      return { error: { status: 400, message: error.message } };
+    }
+    throw error;
+  }
+
+  const headers = gatewayHeaders(req, providerKey, env.AI_GATEWAY_TOKEN);
+  let lastError: { status: number; message: string } | null = null;
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_TARGET; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetch(upstream.url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(upstream.body),
+        signal: AbortSignal.timeout(90_000),
+      });
+    } catch (error) {
+      lastError = { status: 0, message: `Transport failure: ${errorText(error)}` };
+      continue;
+    }
+
+    if (response.ok) {
+      return { response: await shapeResponse(response, entry, { funding, feature, userId }) };
+    }
+
+    const detail = await safeText(response);
+    lastError = { status: response.status, message: sanitize(detail, providerKey) };
+    if (response.status === 401 || response.status === 403 || response.status === 402) {
+      return { error: lastError, keyRejected: "invalid" };
+    }
+    if (response.status === 429) {
+      // The provider is answering about THIS key. A student sees it; an
+      // instance key is the admin's problem, not the student's.
+      return { error: lastError, keyRejected: funding === "student" ? "rate_limited" : undefined };
+    }
+    if (!isRetryable(response.status)) return { error: lastError };
+  }
+  return { error: lastError ?? { status: 0, message: "No response" } };
+}
+
+/** Streaming: forward the provider's bytes untouched and append one usage
+ *  event at the end. Non-streaming: hand back the JSON with the usage in a
+ *  header, so the main worker never has to parse an answer it is relaying. */
+async function shapeResponse(
+  response: Response,
+  entry: ModelEntry,
+  meta: { funding: Funding; feature: string; userId: string },
+): Promise<Response> {
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!response.body || !contentType.includes("text/event-stream")) {
+    const text = await response.text();
+    let usage = { input: 0, output: 0, cachedInput: 0 };
+    try {
+      usage = usageFromProvider(JSON.parse(text));
+    } catch {
+      // A provider that answers 200 with something unparseable still gets its
+      // bytes back; the count is simply zero.
+    }
+    return new Response(text, {
+      status: response.status,
+      headers: {
+        "content-type": contentType || "application/json",
+        "cache-control": "no-store",
+        "x-osler-ai-usage": JSON.stringify(usage),
+      },
+    });
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let buffered = "";
+  let usage = { input: 0, output: 0, cachedInput: 0 };
+
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) {
+        const event: UsageEvent = {
+          ...usage,
+          provider: entry.provider,
+          model: entry.id,
+          funding: meta.funding,
+          feature: meta.feature,
+          userId: meta.userId,
+        };
+        controller.enqueue(encoder.encode(usageEventFrame(event)));
+        controller.close();
+        return;
+      }
+      buffered += decoder.decode(value, { stream: true });
+      let newline = buffered.indexOf("\n");
+      while (newline !== -1) {
+        const line = buffered.slice(0, newline);
+        buffered = buffered.slice(newline + 1);
+        if (line.startsWith("data:")) {
+          const payload = line.slice(5).trim();
+          if (payload && payload !== "[DONE]") {
+            try {
+              const parsed = usageFromProvider(JSON.parse(payload));
+              if (parsed.input || parsed.output) usage = parsed;
+            } catch {
+              // keep-alive comments and partial frames are not usage
+            }
+          }
+        }
+        newline = buffered.indexOf("\n");
+      }
+      controller.enqueue(value);
+    },
+    cancel() {
+      reader.cancel().catch(() => undefined);
+    },
+  });
+
+  return new Response(stream, {
+    status: response.status,
+    headers: {
+      "content-type": contentType,
+      "cache-control": "no-store",
+      "x-osler-ai-model": entry.id,
+    },
+  });
+}
+
+/* ── Small helpers ─────────────────────────────────────────────────────── */
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
+async function readJson(request: Request): Promise<any | null> {
+  try {
+    return await request.json();
+  } catch {
+    return null;
+  }
+}
+
+async function safeText(response: Response): Promise<string> {
+  try {
+    return (await response.text()).slice(0, 400);
+  } catch {
+    return "";
+  }
+}
+
+/** Provider error bodies can echo the key back. Strip it before it reaches a
+ *  log line or an error message a student will see. */
+function sanitize(text: string, secret: string): string {
+  if (!text) return "";
+  return secret && text.includes(secret) ? text.split(secret).join("[redacted]") : text;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export { estimateCostUsd };

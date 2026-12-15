@@ -1,0 +1,37 @@
+name = "osler-ai"
+main = "src/index.ts"
+compatibility_date = "2026-07-23"
+
+# The AI worker: every provider key, the provider abstraction, the gateway
+# call, retries, streaming, and the logging policy live here. The main
+# `osler-cloud` worker reaches it over a private service binding and nothing
+# else — there is deliberately no route, no custom domain and no
+# workers_dev hostname, so the only caller that can exist is a Worker on this
+# same Cloudflare account.
+workers_dev = false
+
+# Provider keys are stored encrypted in the instance database, in tables this
+# worker owns (`ai_instance_keys`, `ai_user_keys`). Same D1 database as the
+# main worker, different tables: the main worker never reads the key material.
+[[d1_databases]]
+binding = "DB"
+database_name = "osler-cloud"
+
+# Secrets — set once, never committed:
+#
+#   npx wrangler secret put AI_WORKER_TOKEN        # shared secret; MUST match
+#                                                  # AI_WORKER_TOKEN on the main
+#                                                  # osler-cloud Worker
+#   npx wrangler secret put AI_KEY_ENCRYPTION_KEY  # 32+ bytes, base64url:
+#                                                  #   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+#   npx wrangler secret put AI_GATEWAY_TOKEN       # optional; only when calls
+#                                                  # go through a Cloudflare AI
+#                                                  # Gateway (its own API token)
+#
+# Without AI_WORKER_TOKEN every request is refused: the binding keeps the
+# worker unreachable from the internet, and the token keeps a mis-wired
+# binding from spending someone else's provider key.
+#
+# Deploy:  npx wrangler deploy
+# Verify:  curl https://osler-ai.<account>.workers.dev/health   (workers_dev is
+#          off, so use `npx wrangler dev` or the binding from the main worker)

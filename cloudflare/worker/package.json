@@ -23,7 +23,8 @@
     "test:account-deletion-sqlite": "node --test scripts/account-deletion-sqlite.test.mjs",
     "test:watch": "vitest",
     "db:migrate:exams": "wrangler d1 migrations apply osler-exams --remote",
-    "db:migrate:exams:local": "wrangler d1 migrations apply osler-exams --local"
+    "db:migrate:exams:local": "wrangler d1 migrations apply osler-exams --local",
+    "test:ai": "vitest run src/__tests__/ai-worker"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.22.0",
