@@ -577,8 +577,17 @@ pub async fn setup_delete_secrets(
 
 /// Validate a username for role changes. Shared by promote/demote so both
 /// refuse the same injection shapes (quotes, statement chaining, comments).
+///
+/// It is deliberately the SAME rule as `valid_username`, not a hand-written
+/// blocklist. The username reaches a SQL string here, and on Windows it also
+/// reaches a `cmd /C` command line, because `npx` is a `.cmd` shim and the
+/// wrangler call goes through cmd.exe. There `& | < > ^ % "` are
+/// metacharacters even inside quotes, so a blocklist that only refuses `'`,
+/// `;` and `--` would still let `bob&calc` through. The Worker already refuses
+/// every character outside this class at registration, so no real account is
+/// turned away by matching it exactly.
 fn valid_admin_username(user: &str) -> bool {
-    !(user.is_empty() || user.len() > 32 || user.contains('\'') || user.contains(';') || user.contains("--"))
+    valid_username(user)
 }
 
 /// Promote a registered user to admin in the instance's D1 database.
@@ -624,7 +633,10 @@ async fn set_user_role(
     }
     let user = username.trim().to_string();
     if !valid_admin_username(&user) {
-        return Err("Invalid username".to_string());
+        return Err(
+            "Invalid username: use 3–32 letters, digits, dots, dashes or underscores (the same rule the instance uses at registration)."
+                .to_string(),
+        );
     }
     let db = d1_name.unwrap_or_else(|| "osler-cloud".to_string());
     if !valid_resource_name(&db) {
@@ -1137,6 +1149,31 @@ mod tests {
         }
         for bad in ["ab", "", "with space", "üser", "a@b", &"x".repeat(33)] {
             assert!(!valid_username(bad), "{} should be rejected", bad);
+        }
+    }
+
+    #[test]
+    fn admin_role_changes_refuse_shell_metacharacters_too() {
+        // The username lands in a `cmd /C` command line on Windows (npx is a
+        // .cmd shim), where these are metacharacters even inside quotes.
+        for bad in [
+            "bob&calc",
+            "bob|calc",
+            "bob>out.txt",
+            "bob^calc",
+            "bob%PATH%",
+            "bob\"x",
+            "bob' OR 1=1",
+            "bob; DROP TABLE users",
+            "bob--",
+            "with space",
+            "ab",
+            "",
+        ] {
+            assert!(!valid_admin_username(bad), "{:?} must be rejected", bad);
+        }
+        for good in ["admin", "dr.house", "a_b-c.d", "Abc123"] {
+            assert!(valid_admin_username(good), "{} should be accepted", good);
         }
     }
 
