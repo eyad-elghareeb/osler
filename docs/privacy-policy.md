@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Effective date:** 19 November 2026
+**Effective date:** 15 December 2026
 **Platform:** Osler Medical Study Platform
 **Applies to:** the Osler web app, the installed PWA, and the optional cloud services that back them.
 
@@ -35,7 +35,7 @@ If you sign in and use cloud mode, we store:
 - **Hashed password** — passwords are hashed before storage; plaintext passwords are never retained
 - **Google account identifier** — only if you choose "Sign in with Google"; we receive a stable identifier and basic profile information from Google
 - **Study progress and preferences** — synced to our servers to enable cross-device access
-- **AI configuration** — your Gemini model choice and, where cloud sync of settings is enabled, your API key (see §2.6)
+- **AI configuration** — which model each AI feature uses, and the provider key you attach if you attach one (see §2.6)
 - **Audit logs** — records of administrative actions (admin accounts only), including action type, target, and timestamp. An admin-initiated account deletion leaves its audit record in place for security and accountability.
 
 ### 2.3 Support tickets
@@ -64,7 +64,7 @@ Osler can be configured to use the following third parties. Some are always part
 | Hosting & storage | **Cloudflare** (Pages, Workers, R2 object storage, D1 databases) | Serves the app, stores published study content and account/sync data, and runs the API. Required for cloud features. |
 | Bot protection | **Cloudflare Turnstile** | A challenge widget on sign-in, sign-up, guest verification and password/email flows. It verifies that a request comes from a person; the site key is public and the secret is held only by the server. |
 | Authentication | **Google OAuth** | Used only if you choose "Sign in with Google". Google authenticates you and returns a stable identifier and basic profile data. |
-| AI assistant & grading | **Google Gemini** | Powers the optional AI tutor and written-answer grading. Requests are sent either directly from your browser using an API key you provide, or through the instance's server proxy using that same key when settings sync is enabled; the instance encrypts stored keys when configured with an encryption key, otherwise the key is kept in the account record. The prompt content (the question and your answer) is sent to Google to generate a response. |
+| AI assistant & grading | **Cloudflare AI Gateway** and the **AI provider** that serves the model (DeepSeek by default; OpenAI, Google or Workers AI where the instance enables them) | Powers the optional AI tutor, written-answer grading and OSCE dialogue. A request goes from your browser to the instance's server, through Cloudflare's AI Gateway, to the provider. The prompt content (the question and your answer) is sent to generate a response. The instance may pay for the call, or a key you attach is used and billed to your own provider account. Request and response bodies are not logged by default; an administrator can turn payload logging on, in which case Cloudflare keeps a record of both. |
 | Peer-to-peer sync | **PeerJS** (`0.peerjs.com`) and **EMQX MQTT** (`broker.emqx.io`) | Used only for the optional cross-device P2P sync transport. These services carry connection signalling and metadata; study data travels directly between your own devices over WebRTC. They never see your account credentials. |
 | Video delivery | **YouTube / an optional Invidious host** | When you play a video from one of these providers, the player connects to that provider, which may see that your device requested a video. Other lessons are served from the instance's own storage (Cloudflare R2) or bundled files, with no third party involved. |
 | Transactional email | **Resend** (or the configured mail provider) | Used only by the instance to send account, verification and notification emails. The provider receives the recipient address, subject and delivery status — not message bodies or links. |
@@ -74,7 +74,9 @@ Osler does **not** use advertising networks, cross-site tracking, or third-party
 
 ### 2.6 AI features and your data
 
-The AI tutor and written-answer grading are optional. When you use them, the relevant question text and your answer are sent to Google Gemini to produce a response. You supply your own API key, which is stored locally and — only if you enable cloud sync of settings — also stored on the server so your other devices can use it through the server proxy (encrypted when the instance has an encryption key configured). There is no instance-wide shared key. We do not use your AI conversations to train models. If you do not configure or enable AI features, no data is sent to Gemini.
+The AI tutor, written-answer grading and the other AI features are optional: if you do not use them, nothing is sent to a provider.
+
+AI features. When you use an AI feature, your prompt and the material it refers to are sent from your browser to our server, then to Cloudflare's AI Gateway, and then to the AI provider that serves the model. The instance you are on may pay for those calls, or you may attach your own provider key, in which case the call is billed to your own provider account, is never counted against the instance's allowance, and is never cached or shared with another student. By default the instance does not store the content of your prompts or the answers; an administrator can turn payload logging on, and when it is on Cloudflare keeps a record of the request and the response. Your prompts are not used to train models. Limits, spending caps and usage counts are recorded per student so the instance can enforce them.
 
 ## 3. Data We Do NOT Collect
 
@@ -95,7 +97,7 @@ We do not:
 | Account authentication | Username, hashed password, or Google identifier |
 | Cross-device sync | Study progress and preferences |
 | Performance & usage monitoring | Anonymised telemetry described in §2.4 |
-| AI tutor & grading | Question text and your answer, sent to Gemini only when you use the feature |
+| AI tutor & grading | Question text and your answer, sent to the AI provider through Cloudflare's AI Gateway only when you use the feature |
 | Sending account emails | Email address, subject, delivery status |
 | Responding to support requests | Ticket content and attached context |
 | Platform security & integrity | Turnstile verification results, audit logs (admin accounts) |
