@@ -130,43 +130,25 @@ async function readLimitedBody(request: Request, maxBytes: number): Promise<{ ok
  * Handles one MCP HTTP request end-to-end:
  * method check → bearer-token auth → JSON-RPC dispatch → tool execution → response.
  */
-export async function handleMcpRequest(request: Request, env: any & McpEnv, origin: string, log: any, host: McpHost): Promise<Response> {
-  // Cheap check first: avoids a D1 round-trip (the auth lookup below) for
-  // wrong-method scans/bots hitting this public path, which is the common
-  // case for unsolicited traffic against it.
-  if (request.method !== "POST") return jsonError(405, "MCP transport is POST-only (Streamable HTTP)");
-
-  const auth = await verifyApiToken(env, request);
-  if (!auth) {
-    // RFC 9728 resource-metadata pointer so OAuth-capable MCP clients
-    // (Claude, Cursor, …) auto-discover the authorization flow instead of
-    // surfacing a bare 401 to the user.
-    const resourceMetadata = `${new URL(request.url).origin}/.well-known/oauth-protected-resource`;
-    return jsonError(401, "Valid API token required (Authorization: Bearer osler_mcp_...) — mint one from the web admin panel, or connect via OAuth", {
-      "www-authenticate": `Bearer resource_metadata="${resourceMetadata}"`,
-    });
-  }
-
-  if (host.rateLimitToken && !host.rateLimitToken(auth.tokenId)) {
-    return jsonError(429, "Too many MCP requests for this token — slow down, or mint a second token to run parallel workloads");
-  }
-
-  const touchPromise = touchToken(env, auth.tokenId);
-  if (host.waitUntil) host.waitUntil(touchPromise);
-
-  const bodyRead = await readLimitedBody(request, MAX_BODY_BYTES);
-  if (!bodyRead.ok) return jsonError(413, "Request body too large");
-
-  let body: unknown;
-  try {
-    body = bodyRead.text ? JSON.parse(bodyRead.text) : {};
-  } catch {
-    // Unparseable input can't be a known batch — answer a single error object.
-    return rpcResponse({ jsonrpc: "2.0", id: null, error: { code: ERR_PARSE, message: "Invalid JSON body" } }, origin);
-  }
-
+/** Everything a tool handler may touch, built once for one identity. Both the
+ *  MCP endpoint and the admin assistant use this, so the two paths cannot drift
+ *  in what a tool is given - or in whose authority it runs under. */
+export function createMcpCtx(args: {
+  env: any & McpEnv;
+  log: any;
+  host: McpHost;
+  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; syncShard?: number | null };
+}): McpCtx {
+  const { env, log, host, identity } = args;
+  const auth = {
+    userId: identity.userId,
+    username: identity.username,
+    tokenId: identity.tokenId,
+    scope: identity.scope,
+    syncShard: identity.syncShard ?? null,
+  };
   const mcpLedger: OpLedger = ledgerFrom(env as any);
-  const ctx: McpCtx = {
+  return {
     env,
     userId: auth.userId,
     username: auth.username,
@@ -222,6 +204,50 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     origin,
     waitUntil: host.waitUntil ? (promise) => host.waitUntil!(promise) : undefined,
   };
+}
+
+
+export async function handleMcpRequest(request: Request, env: any & McpEnv, origin: string, log: any, host: McpHost): Promise<Response> {
+  // Cheap check first: avoids a D1 round-trip (the auth lookup below) for
+  // wrong-method scans/bots hitting this public path, which is the common
+  // case for unsolicited traffic against it.
+  if (request.method !== "POST") return jsonError(405, "MCP transport is POST-only (Streamable HTTP)");
+
+  const auth = await verifyApiToken(env, request);
+  if (!auth) {
+    // RFC 9728 resource-metadata pointer so OAuth-capable MCP clients
+    // (Claude, Cursor, …) auto-discover the authorization flow instead of
+    // surfacing a bare 401 to the user.
+    const resourceMetadata = `${new URL(request.url).origin}/.well-known/oauth-protected-resource`;
+    return jsonError(401, "Valid API token required (Authorization: Bearer osler_mcp_...) — mint one from the web admin panel, or connect via OAuth", {
+      "www-authenticate": `Bearer resource_metadata="${resourceMetadata}"`,
+    });
+  }
+
+  if (host.rateLimitToken && !host.rateLimitToken(auth.tokenId)) {
+    return jsonError(429, "Too many MCP requests for this token — slow down, or mint a second token to run parallel workloads");
+  }
+
+  const touchPromise = touchToken(env, auth.tokenId);
+  if (host.waitUntil) host.waitUntil(touchPromise);
+
+  const bodyRead = await readLimitedBody(request, MAX_BODY_BYTES);
+  if (!bodyRead.ok) return jsonError(413, "Request body too large");
+
+  let body: unknown;
+  try {
+    body = bodyRead.text ? JSON.parse(bodyRead.text) : {};
+  } catch {
+    // Unparseable input can't be a known batch — answer a single error object.
+    return rpcResponse({ jsonrpc: "2.0", id: null, error: { code: ERR_PARSE, message: "Invalid JSON body" } }, origin);
+  }
+
+  const ctx = createMcpCtx({
+    env,
+    log,
+    host,
+    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, syncShard: auth.syncShard },
+  });
 
   log.info("mcp_request", { tokenId: auth.tokenId, username: auth.username, scope: auth.scope });
   const payload = await handleRpc(ctx, body).catch((e: any) => (

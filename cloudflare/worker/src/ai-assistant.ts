@@ -289,6 +289,9 @@ export interface ProposalPayload {
   userId: string;
   scope: TokenScope;
   tool: string;
+  /** The exact arguments shown to the admin. Carried in the signed body so the
+   *  confirmation needs nothing the client could have edited. */
+  args: Record<string, unknown>;
   /** SHA-256 of the canonical arguments: the confirmation covers these exact
    *  arguments and no others. */
   argsHash: string;

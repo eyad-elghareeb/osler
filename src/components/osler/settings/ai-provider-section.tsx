@@ -50,7 +50,7 @@ export const AI_MODELS = [
   "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214",
 ] as const;
 
-const FEATURES = ["tutor", "explain", "grade", "osce"] as const;
+const FEATURES = ["tutor", "explain", "grade", "osce", "admin"] as const;
 
 type InstanceConfig = Record<string, unknown>;
 type FeatureSettings = { enabled?: boolean; model?: string; cache?: boolean };

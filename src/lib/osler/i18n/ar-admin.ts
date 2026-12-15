@@ -2412,4 +2412,5 @@ export const arAdmin = {
     "admin.ai.caps.noCap": "بلا حد",
     "admin.ai.caps.resetNote": "تُصفَّر الحدود اليومية عند 00:00 بالتوقيت العالمي، والشهرية في أول الشهر الساعة 00:00. لا شيء يُرحَّل: كل يوم وكل شهر يبدأ بالحد كاملًا.",
     "admin.ai.caps.placeholderNote": "هذه الأرقام مؤقتة وليست قرارًا.",
+    "admin.ai.feature.admin": "مساعد المسؤول",
 } as const;

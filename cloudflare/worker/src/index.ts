@@ -41,7 +41,7 @@ import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { validateContent } from "./content-validation";
 import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
 import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
-import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
+import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS } from "./realtime-hub";
@@ -11218,6 +11218,154 @@ export default {
         });
       }
 
+      // One host object, shared by the MCP endpoint and the admin assistant, so
+      // a tool is given the same bindings - and the same authority - whichever
+      // path called it.
+      const mcpHost = (): McpHost => ({
+          auditLog,
+          r2Get,
+          r2Put,
+          r2Delete: async (e, k) => { if (e.CONTENT) await e.CONTENT.delete(k); },
+          r2List: async (e, prefix, limit, cursor) => {
+            if (!e.CONTENT) return { keys: [], truncated: false };
+            const listed: any = await e.CONTENT.list({ prefix, limit: limit ?? 1000, cursor });
+            return { keys: (listed?.objects || []).map((o: any) => o.key), truncated: !!listed?.truncated, cursor: listed?.cursor };
+          },
+          validateContent,
+          publishObject: async (e, id, rev, target, opts) => publishContentObject(e, id, rev, target, opts),
+          unpublishObject: async (e, id, act) => unpublishContentObject(e, id, act),
+          deleteObject: async (e, id, act) => deleteContentObject(e, id, act),
+          updateManifestIncremental: async (e, cat, paths, ledger) => updateManifestIncremental(e, cat, paths, ledger),
+          regenerateManifestScope: async (e, cat, folder, preloaded, ledger) => regenerateManifestForScope(e, cat, folder, preloaded, ledger),
+          getConfig: async (e) => {
+            if (!e.CONTENT) throw new Error("Content storage not configured");
+            const obj = await e.CONTENT.get("_osler.config.json");
+            return obj ? JSON.parse(await obj.text()) : null;
+          },
+          putConfig: async (e, cfg) => {
+            if (!e.CONTENT) throw new Error("Content storage not configured");
+            await e.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+            await invalidateWorkerConfigCache(e);
+            resetCacheFlags();
+            invalidateWorkerPlan();
+          },
+          readContentVersion: async (e) => readContentVersion(e),
+          getAuditTrail: async (e, opts) => {
+            const limit = clampInt(opts.limit, 50, 100);
+            const offset = (Math.max(1, opts.page || 1) - 1) * limit;
+            if (opts.action) {
+              const [rows, total] = await Promise.all([
+                e.DB.prepare("SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id WHERE a.action = ? ORDER BY a.created_at DESC LIMIT ? OFFSET ?").bind(opts.action, limit, offset).all(),
+                e.DB.prepare("SELECT COUNT(*) as n FROM admin_audit WHERE action = ?").bind(opts.action).first(),
+              ]);
+              return { items: rows.results || [], total: (total as any)?.n ?? 0 };
+            }
+            const [rows, total] = await Promise.all([
+              e.DB.prepare("SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.created_at DESC LIMIT ? OFFSET ?").bind(limit, offset).all(),
+              e.DB.prepare("SELECT COUNT(*) as n FROM admin_audit").first(),
+            ]);
+            return { items: rows.results || [], total: (total as any)?.n ?? 0 };
+          },
+          getAnalyticsOverview: async (e, days) => {
+            const since = Date.now() - days * 86_400_000;
+            const since24h = Date.now() - 24 * 60 * 60 * 1000;
+            const todayIso = utcDateString(Date.now());
+            // Same rollup-backed shape as the HTTP admin overview: volumes
+            // for closed days come from analytics_daily, sessions from
+            // analytics_day_stats, and only today's tail is a raw scan.
+            const [rollupRow, dayStatsRow, row, row24] = await Promise.all([
+              telemetryDb(e).prepare(
+                `SELECT
+                   COALESCE(SUM(events), 0) AS total_events,
+                   COALESCE(SUM(CASE WHEN event_type = 'page_view'    THEN events ELSE 0 END), 0) AS page_views,
+                   COALESCE(SUM(CASE WHEN event_type = 'js_error'     THEN events ELSE 0 END), 0) AS js_errors,
+                   COALESCE(SUM(CASE WHEN event_type = 'web_vital'    THEN events ELSE 0 END), 0) AS web_vitals,
+                   COALESCE(SUM(CASE WHEN event_type = 'api_call'     THEN events ELSE 0 END), 0) AS api_calls,
+                   COALESCE(SUM(CASE WHEN event_type = 'route_change' THEN events ELSE 0 END), 0) AS route_changes
+                 FROM analytics_daily WHERE day >= ? AND day < ? AND event_type != 'ping'`
+              ).bind(utcDateString(since), todayIso).first<any>().catch(() => null),
+              telemetryDb(e).prepare(
+                "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
+              ).bind(utcDateString(since), todayIso).first<{ n: number }>().catch(() => ({ n: 0 })),
+              telemetryDb(e).prepare(
+                `SELECT
+                   SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS total_events,
+                   COUNT(DISTINCT session_id) AS total_sessions,
+                   SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS page_views,
+                   SUM(CASE WHEN event_type = 'js_error' THEN 1 ELSE 0 END) AS js_errors,
+                   SUM(CASE WHEN event_type = 'web_vital' THEN 1 ELSE 0 END) AS web_vitals,
+                   SUM(CASE WHEN event_type = 'api_call' THEN 1 ELSE 0 END) AS api_calls,
+                   SUM(CASE WHEN event_type = 'route_change' THEN 1 ELSE 0 END) AS route_changes,
+                   MAX(created_at) AS last_event_at
+                 FROM analytics_events WHERE created_at >= ?`
+              ).bind(Math.max(since, Date.parse(todayIso))).first<any>(),
+              telemetryDb(e).prepare(
+                `SELECT
+                   SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS events_24h,
+                   COUNT(DISTINCT session_id) AS sessions_24h,
+                   SUM(CASE WHEN event_type = 'js_error' THEN 1 ELSE 0 END) AS js_errors_24h
+                 FROM analytics_events WHERE created_at >= ?`
+              ).bind(since24h).first<any>(),
+            ]);
+            return {
+              totalEvents: (Number(rollupRow?.total_events) || 0) + (Number(row?.total_events) || 0),
+              totalSessions: (Number(dayStatsRow?.n) || 0) + (Number(row?.total_sessions) || 0),
+              pageViews: (Number(rollupRow?.page_views) || 0) + (Number(row?.page_views) || 0),
+              jsErrors: (Number(rollupRow?.js_errors) || 0) + (Number(row?.js_errors) || 0),
+              webVitals: (Number(rollupRow?.web_vitals) || 0) + (Number(row?.web_vitals) || 0),
+              apiCalls: (Number(rollupRow?.api_calls) || 0) + (Number(row?.api_calls) || 0),
+              routeChanges: (Number(rollupRow?.route_changes) || 0) + (Number(row?.route_changes) || 0),
+              lastEventAt: row?.last_event_at ?? null,
+              events24h: row24?.events_24h ?? 0,
+              sessions24h: row24?.sessions_24h ?? 0,
+              jsErrors24h: row24?.js_errors_24h ?? 0,
+            };
+          },
+          getJsErrors: async (e, opts) => {
+            const rows = await telemetryDb(e).prepare(
+              `SELECT
+                  CASE WHEN json_valid(detail)
+                    THEN COALESCE(json_extract(detail, '$.message'), detail, '(unknown)')
+                    ELSE detail END AS message,
+                  COUNT(*) AS count,
+                  MIN(created_at) AS first_seen,
+                  MAX(created_at) AS last_seen,
+                  COUNT(DISTINCT path) AS affected_paths,
+                  COUNT(DISTINCT session_id) AS affected_sessions
+                FROM analytics_events
+                WHERE event_type = 'js_error' AND created_at >= ?
+                GROUP BY message
+                ORDER BY last_seen DESC                LIMIT ?`
+            ).bind(opts.since, opts.limit).all<any>();
+            return (rows.results || []).map((r: any) => ({
+              message: String(r.message).slice(0, 500),
+              count: Number(r.count),
+              firstSeen: Number(r.first_seen),
+              lastSeen: Number(r.last_seen),
+              affectedPaths: Number(r.affected_paths),
+              affectedSessions: Number(r.affected_sessions),
+            }));
+          },
+          // ── Student-scope sync store ──
+          // Binds the worker's own sync machinery for the student MCP tools:
+          // reads go through the one-query batch assembler (segmented kinds
+          // included), writes through applySyncPush — the exact merge the app
+          // pushes with, so agent-organized data converges with the client.
+          // Tool scope-gating happens in rpc dispatch; these bindings are
+          // dropped entirely for authoring tokens by the host interface.
+          studentSyncRead: async (e, user, kinds) => {
+            const { docs, usedBytes } = await getDocumentsBatch(e as Env, user, kinds);
+            return { docs, quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } };
+          },
+          studentSyncWrite: async (e, user, body, opts) =>
+            applySyncPush(e as Env, user, toSyncPushBody(body), {
+              sinceByKind: opts.sinceByKind,
+              waitUntil: (p) => ctx.waitUntil(p),
+            }),
+          waitUntil: (p) => ctx.waitUntil(p),
+          rateLimitToken: (tokenId) => rateLimit(tokenId, "mcp_token"),
+        });
+
       // ── MCP endpoint for AI agents ──
       // Authenticated with dedicated API tokens (not sessions) minted from
       // the web admin panel; capped at the content-authoring surface —
@@ -11435,11 +11583,15 @@ export default {
         const aiCtx: AiRouteCtx = {
           request, env, session, url, origin, log,
           isAdmin: isAdmin(session),
+          isAdminOrContent: isAdminOrContent(session),
           ip,
           json, readJson, rateLimit, rateLimitUser,
           readDailyCounter, bumpDailyCounter, sumDailyCounters, auditLog,
           waitUntil: (p) => ctx.waitUntil(p),
           readConfig: () => readConfigForRequest<Record<string, unknown>>(env),
+          // Built above for the MCP endpoint: the assistant's tools get the
+          // same host, so the two paths cannot diverge in what a tool can do.
+          mcpHost: mcpHost(),
         };
         const aiResponse = await handleAiRoutes(aiCtx);
         if (aiResponse) return aiResponse;

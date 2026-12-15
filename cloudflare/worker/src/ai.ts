@@ -19,6 +19,22 @@
 
 import { UsageRelay, type UsageEvent } from "./ai-usage";
 import {
+  ASSISTANT_SYSTEM_PROMPT,
+  PROPOSAL_TTL_MS,
+  canonicalJson,
+  findTool,
+  runAssistant,
+  sha256Hex,
+  signProposal,
+  summarizeCall,
+  toolAllowedForScope,
+  toolKind,
+  verifyProposal,
+  type ModelReply,
+  type ModelToolCall,
+} from "./ai-assistant";
+import { createMcpCtx, type McpHost } from "./mcp";
+import {
   allowanceFor,
   capWindows,
   cachePolicyFor,
@@ -44,6 +60,9 @@ export interface AiRouteCtx {
   origin: string;
   log: any;
   isAdmin: boolean;
+  /** An admin or a content admin: the assistant's caller. Content admins get
+   *  the assistant with their own narrower scope, never the admin one. */
+  isAdminOrContent?: boolean;
   ip: string;
   json: (body: unknown, status?: number, origin?: string, options?: any) => Response;
   readJson: (request: Request) => Promise<any>;
@@ -57,6 +76,9 @@ export interface AiRouteCtx {
   auditLog: (env: any, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null, log?: any) => Promise<void>;
   waitUntil: (promise: Promise<unknown>) => void;
   readConfig: () => Promise<any>;
+  /** The same host the MCP endpoint gives its tools. The assistant runs tools
+   *  through it, so both paths bind identical capabilities. */
+  mcpHost: McpHost;
 }
 
 /** Key presence is read from the AI worker, which owns the rows, and cached
@@ -443,6 +465,20 @@ async function drainStream(
   }
 }
 
+/** Write one call's usage into the ledger. The relay and the assistant both go
+ *  through this, so the two cannot count differently. */
+function recordUsage(ctx: AiRouteCtx, funding: Funding, userId: string, usage: Partial<UsageEvent> | null): void {
+  if (!usage) return;
+  const tokens = Math.max(0, Math.floor((usage.input ?? 0) + (usage.output ?? 0)));
+  const micros = toMicroUsd(usage.costUsd ?? 0);
+  const calls = ctx.bumpDailyCounter(ctx.env, funding === "instance" ? `ai_calls_inst:${userId}` : `ai_calls_own:${userId}`, 1);
+  const tokenWrite = tokens > 0 ? ctx.bumpDailyCounter(ctx.env, tokenCounter(funding, userId), tokens) : Promise.resolve();
+  const costWrite = funding === "instance" && micros > 0
+    ? ctx.bumpDailyCounter(ctx.env, costCounter(userId), micros)
+    : Promise.resolve();
+  ctx.waitUntil(Promise.all([calls, tokenWrite, costWrite]).catch(() => undefined));
+}
+
 /** Relay the AI worker's answer to the browser, consuming the usage event on
  *  the way through. The event never reaches the client: it carries the user id
  *  and the cost, and the client has no business seeing either. */
@@ -462,17 +498,7 @@ function relay(
     headers.set(name, value);
   }
 
-  const record = (usage: Partial<UsageEvent> | null) => {
-    if (!usage) return;
-    const tokens = Math.max(0, Math.floor((usage.input ?? 0) + (usage.output ?? 0)));
-    const micros = toMicroUsd(usage.costUsd ?? 0);
-    const calls = ctx.bumpDailyCounter(ctx.env, funding === "instance" ? `ai_calls_inst:${userId}` : `ai_calls_own:${userId}`, 1);
-    const tokenWrite = tokens > 0 ? ctx.bumpDailyCounter(ctx.env, tokenCounter(funding, userId), tokens) : Promise.resolve();
-    const costWrite = funding === "instance" && micros > 0
-      ? ctx.bumpDailyCounter(ctx.env, costCounter(userId), micros)
-      : Promise.resolve();
-    ctx.waitUntil(Promise.all([calls, tokenWrite, costWrite]).catch(() => undefined));
-  };
+  const record = (usage: Partial<UsageEvent> | null) => recordUsage(ctx, funding, userId, usage);
 
   if (!upstream.body || !contentType.includes("text/event-stream")) {
     return (async () => {
@@ -534,11 +560,171 @@ function relay(
   return new Response(stream, { status: upstream.status, headers });
 }
 
+/* ── The assistant's model call ─────────────────────────────────────────── */
+
+/** A refusal the assistant route turns straight into a response: the same cap
+ *  and allowance answers a student gets, in the same shape. */
+class AssistantRefusal extends Error {
+  readonly status: number;
+  readonly payload: Record<string, unknown>;
+  constructor(status: number, payload: Record<string, unknown>) {
+    super(String(payload.error ?? "refused"));
+    this.status = status;
+    this.payload = payload;
+  }
+}
+
+/** The HMAC key for proposal tokens. JWT_SECRET already exists on every
+ *  instance; the domain prefix keeps a proposal token from ever verifying as
+ *  something else. */
+function proposalSecret(env: any): string {
+  const secret = String(env?.JWT_SECRET ?? "");
+  return secret ? `osler-ai-proposal:${secret}` : "osler-ai-proposal:unconfigured";
+}
+
+/** One non-streamed model turn with tools. Counted like every other call:
+ *  the same caps, the same allowance, the same ledger. */
+async function callAssistantModel(
+  ctx: AiRouteCtx,
+  env: any,
+  settings: AiSettings,
+  userId: string,
+  messages: Array<Record<string, unknown>>,
+  tools: Array<{ type: "function"; function: { name: string; description: string; parameters: unknown } }>,
+): Promise<ModelReply> {
+  const feature = featureConfig(settings, "admin");
+  if (!feature || feature.enabled === false) {
+    throw new AssistantRefusal(403, { error: "The admin assistant is turned off", code: "ai_off" });
+  }
+  const targets = targetsFromModels(feature.model ?? "", feature.fallback);
+  if (targets.length === 0) {
+    throw new AssistantRefusal(503, { error: "No model is configured for the admin assistant" });
+  }
+  const provider = targets[0].provider;
+  const [student, instance] = await Promise.all([studentProviders(env, userId), instanceProviders(env)]);
+  const funding = resolveFunding({
+    featureEnabled: true,
+    providerAllowed: (settings.studentKeyProviders ?? []).includes(provider) || (settings.providers ?? []).includes(provider),
+    hasStudentKey: student.includes(provider),
+    hasInstanceKey: instance.includes(provider),
+  });
+  if (funding === "off") {
+    throw new AssistantRefusal(403, { error: "AI is not available for this account", code: "ai_off", canAddKey: true });
+  }
+
+  // Money first: a model turn with a tool schema is the most expensive call
+  // this worker makes, so it is checked before it is built.
+  if (funding === "instance") {
+    const spend = await readSpend(ctx, env, userId);
+    const verdict = overCap(funding, spend, settings.caps);
+    if (verdict.over) {
+      throw new AssistantRefusal(429, {
+        error: CAP_MESSAGES[verdict.reason as CapReason],
+        code: "ai_cap_reached",
+        reason: verdict.reason,
+        capUsd: verdict.capUsd,
+        caps: settings.caps,
+        resetsAt: verdict.reason === "instance_month" ? spend.windows.monthResetsAt : spend.windows.dayResetsAt,
+        canAddKey: true,
+      });
+    }
+    const allowance = allowanceFor(funding, feature, settings);
+    const [tokensToday, microsToday] = await Promise.all([
+      ctx.readDailyCounter(env, tokenCounter("instance", userId)),
+      ctx.readDailyCounter(env, costCounter(userId)),
+    ]);
+    const allowanceVerdict = overAllowance({ tokensToday, usdToday: fromMicroUsd(microsToday) }, allowance);
+    if (allowanceVerdict.over) {
+      throw new AssistantRefusal(429, {
+        error: "You have reached today's AI allowance",
+        code: "ai_allowance_reached",
+        reason: allowanceVerdict.reason,
+        allowance,
+        resetsAt: spend.windows.dayResetsAt,
+        canAddKey: true,
+      });
+    }
+  }
+
+  const upstream = await callAiWorker(env, "/chat", {
+    method: "POST",
+    body: JSON.stringify({
+      contract: 1,
+      userId,
+      funding,
+      feature: "admin",
+      provider,
+      model: targets[0].model,
+      fallback: targets.slice(1),
+      body: {
+        messages,
+        temperature: feature.temperature,
+        max_tokens: feature.maxTokens,
+        tools,
+        tool_choice: "auto",
+      },
+      stream: false,
+      gateway: settings.gateway ?? null,
+      cache: { enabled: false },
+      logPayloads: settings.logPayloads === true,
+    }),
+  });
+  if (!upstream) throw new AssistantRefusal(503, { error: "AI is not configured on this instance" });
+  if (!upstream.ok) {
+    const detail = (await upstream.json().catch(() => null)) as { error?: string; message?: string } | null;
+    throw new AssistantRefusal(502, {
+      error: detail?.message ?? "The AI provider refused the request",
+      code: detail?.error ?? "provider_error",
+    });
+  }
+
+  // Usage comes back in a header, like every non-streamed call.
+  const header = upstream.headers.get("x-osler-ai-usage");
+  if (header) {
+    try {
+      recordUsage(ctx, funding, userId, JSON.parse(header));
+    } catch {
+      // An unreadable usage header costs a count, not the answer.
+    }
+  }
+
+  const payload = (await upstream.json().catch(() => null)) as {
+    choices?: Array<{
+      message?: {
+        content?: string | null;
+        tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
+      };
+    }>;
+  } | null;
+  const message = payload?.choices?.[0]?.message;
+  if (!message) throw new AssistantRefusal(502, { error: "The model returned nothing usable", code: "provider_error" });
+
+  const toolCalls: ModelToolCall[] = (message.tool_calls ?? [])
+    .filter((call) => call?.function?.name)
+    .map((call, index) => {
+      let args: Record<string, unknown> = {};
+      try {
+        const parsed = JSON.parse(call.function?.arguments ?? "{}");
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed as Record<string, unknown>;
+      } catch {
+        // A model that writes broken JSON gets an empty argument set, which the
+        // tool will refuse on its own terms.
+      }
+      return { id: String(call.id ?? `call-${index}`), name: String(call.function?.name), args };
+    });
+
+  return { content: message.content ?? undefined, toolCalls };
+}
+
 /* ── Admin ─────────────────────────────────────────────────────────────── */
 
 async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
   const { request, env, url, origin, log, json } = ctx;
-  if (!ctx.isAdmin) return json({ error: "Forbidden" }, 403, origin, log);
+  // The assistant is the one admin-AI route a content admin may use: it runs
+  // with their scope, and every admin-only tool is filtered out of it.
+  const assistantRoute = url.pathname.startsWith("/v1/admin/ai/assistant");
+  const allowed = ctx.isAdmin || (assistantRoute && ctx.isAdminOrContent === true);
+  if (!allowed) return json({ error: "Forbidden" }, 403, origin, log);
 
   if (request.method === "GET" && url.pathname === "/v1/admin/ai/status") {
     const binding = !!aiBinding(env);
@@ -598,6 +784,140 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
       origin,
       log,
     );
+  }
+
+  // ── The admin assistant ──
+  // Two routes, and the split is the safety property: the conversation can
+  // read, and it can ask for a write, but the write runs only from the second
+  // route, with the token the first one signed.
+  if (request.method === "POST" && url.pathname === "/v1/admin/ai/assistant") {
+    if (!aiBinding(env)) return json({ error: "AI is not configured on this instance" }, 503, origin, log);
+    const body = await ctx.readJson(request);
+    const incoming = Array.isArray(body?.messages) ? body.messages : [];
+    if (!incoming.length) return json({ error: "messages is required" }, 400, origin, log);
+    if (incoming.length > 40) return json({ error: "Too many messages" }, 400, origin, log);
+
+    const settings = readAiSettings(await ctx.readConfig().catch(() => null));
+    const feature = featureConfig(settings, "admin");
+    if (!feature || feature.enabled === false) {
+      return json({ error: "The admin assistant is turned off", code: "ai_off" }, 403, origin, log);
+    }
+
+    const scope = ctx.isAdmin ? "admin" : "content_admin";
+    const userId = String(ctx.session.user.id);
+    const mcpCtx = createMcpCtx({
+      env,
+      log,
+      host: ctx.mcpHost,
+      identity: { userId, username: String(ctx.session.user.username ?? ""), tokenId: "assistant", scope },
+    });
+
+    try {
+      const result = await runAssistant({
+        scope,
+        messages: [
+          { role: "system", content: ASSISTANT_SYSTEM_PROMPT },
+          ...incoming
+            .filter((message: any) => message && typeof message.content === "string")
+            .slice(-20)
+            .map((message: any) => ({
+              role: message.role === "assistant" ? "assistant" : "user",
+              content: String(message.content).slice(0, 8_000),
+            })),
+        ],
+        callModel: (messages, tools) => callAssistantModel(ctx, env, settings, userId, messages, tools),
+        runTool: async (name, args) => {
+          // Authority again, per call: the schema was filtered, but a model can
+          // name anything it likes.
+          if (!toolAllowedForScope(name, scope)) throw new Error(`Tool ${name} is not available to you`);
+          const tool = findTool(name);
+          if (!tool) throw new Error(`Unknown tool: ${name}`);
+          // Audited before it runs. A tool call that cannot be recorded does
+          // not happen.
+          await ctx.auditLog(env, userId, "ai_assistant_tool", null, {
+            assistant: true,
+            kind: "read",
+            tool: name,
+            args,
+          }, log);
+          return tool.run(mcpCtx, args);
+        },
+        signProposal: async (payload) => {
+          const argsHash = await sha256Hex(canonicalJson(payload.args));
+          return signProposal(proposalSecret(env), {
+            userId,
+            scope,
+            tool: payload.tool,
+            args: payload.args,
+            argsHash,
+            exp: Date.now() + PROPOSAL_TTL_MS,
+          });
+        },
+      });
+      return json(result, 200, origin, log);
+    } catch (error) {
+      if (error instanceof AssistantRefusal) return json(error.payload, error.status, origin, log);
+      return json({ error: error instanceof Error ? error.message : String(error) }, 502, origin, log);
+    }
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/admin/ai/assistant/confirm") {
+    const body = await ctx.readJson(request);
+    const verified = await verifyProposal(proposalSecret(env), String(body?.token ?? ""));
+    if (!verified.ok) {
+      return json({ error: "This action can no longer be confirmed", reason: verified.reason }, 400, origin, log);
+    }
+    const payload = verified.payload;
+    const scope = ctx.isAdmin ? "admin" : "content_admin";
+    const userId = String(ctx.session.user.id);
+    if (payload.userId !== userId) {
+      return json({ error: "That proposal belongs to another administrator" }, 403, origin, log);
+    }
+    if (payload.scope !== scope) {
+      return json({ error: "Your privileges changed since that was proposed" }, 403, origin, log);
+    }
+    if (toolKind(payload.tool) !== "write") {
+      return json({ error: "Only a write needs confirming" }, 400, origin, log);
+    }
+    if (!toolAllowedForScope(payload.tool, scope)) {
+      return json({ error: `This token scope cannot call ${payload.tool}` }, 403, origin, log);
+    }
+    // The signature covers the arguments; this proves they are the ones shown.
+    if (await sha256Hex(canonicalJson(payload.args)) !== payload.argsHash) {
+      return json({ error: "The arguments do not match what was shown" }, 400, origin, log);
+    }
+    const tool = findTool(payload.tool);
+    if (!tool) return json({ error: `Unknown tool: ${payload.tool}` }, 400, origin, log);
+
+    const mcpCtx = createMcpCtx({
+      env,
+      log,
+      host: ctx.mcpHost,
+      identity: { userId, username: String(ctx.session.user.username ?? ""), tokenId: "assistant", scope },
+    });
+    try {
+      await ctx.auditLog(env, userId, "ai_assistant_tool", null, {
+        assistant: true,
+        kind: "write",
+        tool: payload.tool,
+        args: payload.args,
+        confirmed: true,
+      }, log);
+    } catch (error) {
+      // No audit, no action.
+      return json({ error: "The action could not be recorded, so it was not run" }, 503, origin, log);
+    }
+    try {
+      const result = await tool.run(mcpCtx, payload.args);
+      return json({ ok: true, tool: payload.tool, summary: summarizeCall(tool, payload.args), result }, 200, origin, log);
+    } catch (error) {
+      return json(
+        { error: error instanceof Error ? error.message : String(error), tool: payload.tool },
+        502,
+        origin,
+        log,
+      );
+    }
   }
 
   if (url.pathname === "/v1/admin/ai/instance-key") {

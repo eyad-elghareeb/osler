@@ -2412,4 +2412,5 @@ export const enAdmin = {
     "admin.ai.caps.noCap": "No cap",
     "admin.ai.caps.resetNote": "Daily caps reset at 00:00 UTC and monthly caps on the 1st at 00:00 UTC. Nothing carries over: each day and each month starts with the full cap.",
     "admin.ai.caps.placeholderNote": "These numbers are placeholders, not a decision.",
+    "admin.ai.feature.admin": "Admin assistant",
 } as const;

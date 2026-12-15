@@ -67,7 +67,7 @@ export interface AiSettings {
 
 /** The features the app actually calls. A name that is not here is refused
  *  rather than invented, so a typo in a client cannot become a model bill. */
-export const AI_FEATURES = ["tutor", "explain", "grade", "osce"] as const;
+export const AI_FEATURES = ["tutor", "explain", "grade", "osce", "admin"] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
 
 export const DEFAULT_ALLOWANCE: AiAllowance = { tokensPerDay: 20_000, usdPerDay: 0.5 };
@@ -80,6 +80,10 @@ export const DEFAULT_FEATURES: Record<string, AiFeatureConfig> = {
   explain: { enabled: true, model: "deepseek/deepseek-flash", maxTokens: 800, temperature: 0.3, cache: false },
   grade: { enabled: true, model: "deepseek/deepseek-v4-pro", maxTokens: 1_500, temperature: 0.1, cache: false },
   osce: { enabled: true, model: "deepseek/deepseek-flash", maxTokens: 800, temperature: 0.8, cache: false },
+  // The admin assistant: tool schemas and a system prompt make every call
+  // expensive in input tokens, so it runs on the cheapest model that can call
+  // tools, with a small output cap. A long answer here is a bug.
+  admin: { enabled: true, model: "deepseek/deepseek-flash", maxTokens: 1_024, temperature: 0.2, cache: false },
 };
 
 export const DEFAULT_STUDENT_KEY_RATE_LIMIT = 20;
