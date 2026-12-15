@@ -43,6 +43,9 @@ interface AssistantState {
   error: string | null;
   open: boolean;
   collapsed: boolean;
+  /** True until the stored conversation has been read, so the composer can
+   *  wait rather than race the restore. */
+  restoring: boolean;
   send: (text: string) => Promise<void>;
   confirm: () => Promise<void>;
   cancel: () => void;
@@ -74,25 +77,37 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   const [error, setError] = React.useState<string | null>(null);
   const [open, setOpen] = React.useState(false);
   const [collapsed, setCollapsed] = React.useState(false);
+  const [restoring, setRestoring] = React.useState(false);
   // Saving is only allowed once the stored conversation has been read: writing
   // before that would replace a real history with the empty state.
   const loaded = React.useRef(false);
+  // What is already on the server. Mounting must not write anything: a page
+  // load is not a change, and a save per load is a write per load.
+  const lastSaved = React.useRef<string>("[]");
 
   React.useEffect(() => {
     if (!isAdmin) return;
     let cancelled = false;
+    setRestoring(true);
     aiApi
       .assistantConversation()
       .then((result) => {
         if (cancelled) return;
-        const restored = Array.isArray(result?.messages) ? (result.messages as AssistantMessage[]) : [];
-        if (restored.length) setMessages(restored.filter((m) => m && typeof m.content === "string"));
-        loaded.current = true;
+        const restored = Array.isArray(result?.messages)
+          ? (result.messages as AssistantMessage[]).filter((m) => m && typeof m.content === "string")
+          : [];
+        lastSaved.current = JSON.stringify(restored);
+        if (restored.length) setMessages(restored);
       })
       .catch(() => {
         // An unreadable history is not worth blocking the assistant over; it
         // starts empty and the next turn saves over it.
+        lastSaved.current = "[]";
+      })
+      .finally(() => {
+        if (cancelled) return;
         loaded.current = true;
+        setRestoring(false);
       });
     return () => {
       cancelled = true;
@@ -105,11 +120,20 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   React.useEffect(() => {
     if (!isAdmin || !loaded.current) return;
     if (!messages.length) return;
-    if (persistTimer.current) clearTimeout(persistTimer.current);
     const snapshot = messages;
+    if (JSON.stringify(snapshot) === lastSaved.current) return;
+    if (persistTimer.current) clearTimeout(persistTimer.current);
     persistTimer.current = setTimeout(() => {
       persistTimer.current = null;
-      void aiApi.saveAssistantConversation(snapshot).catch(() => undefined);
+      const payload = JSON.stringify(snapshot);
+      if (payload === lastSaved.current) return;
+      lastSaved.current = payload;
+      void aiApi.saveAssistantConversation(snapshot).catch(() => {
+        // The write failed, so the server still holds the older conversation:
+        // forget the claim that it is saved, or the next edit would think
+        // there is nothing to send.
+        lastSaved.current = "";
+      });
     }, 900);
     return () => {
       if (persistTimer.current) clearTimeout(persistTimer.current);
@@ -119,7 +143,7 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
   const send = React.useCallback(
     async (text: string) => {
       const trimmed = text.trim();
-      if (!trimmed || busy || !isAdmin) return;
+      if (!trimmed || busy || !isAdmin || restoring) return;
       setError(null);
       setBusy(true);
       const userMessage: AssistantMessage = { id: newId(), role: "user", content: trimmed };
@@ -163,7 +187,7 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
         setBusy(false);
       }
     },
-    [busy, isAdmin, messages],
+    [busy, isAdmin, messages, restoring],
   );
 
   const confirm = React.useCallback(async () => {
@@ -215,6 +239,7 @@ export function AdminAssistantProvider({ children }: { children: React.ReactNode
     error,
     open,
     collapsed,
+    restoring,
     send,
     confirm,
     cancel,

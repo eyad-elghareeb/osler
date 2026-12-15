@@ -222,7 +222,9 @@ export function AiAssistant({
     } else {
       el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     }
-  }, [messages, loading]);
+    // `open` is a dependency because a restored conversation opens at the top:
+    // the newest turn, the one being answered, would be off screen.
+  }, [messages, loading, open]);
 
   // Initialize welcome message on open / question change
   React.useEffect(() => {

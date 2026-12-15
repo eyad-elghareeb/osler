@@ -33,7 +33,9 @@ export function AdminAssistantWindow() {
   React.useEffect(() => {
     const node = scrollRef.current;
     if (node) node.scrollTop = node.scrollHeight;
-  }, [assistant.messages.length, assistant.proposal, assistant.busy]);
+    // Opening the window scrolls to the newest turn: a restored conversation
+    // would otherwise open at the oldest message with the latest one cut off.
+  }, [assistant.messages.length, assistant.proposal, assistant.busy, assistant.open]);
 
   // Admin-only in the markup: a content admin or anyone else renders nothing at
   // all, and the route refuses them too.
@@ -214,6 +216,8 @@ export function AdminAssistantWindow() {
 
       <div className="border-t border-border p-2">
         <div className="flex items-end gap-2">
+          {/* Held until the stored conversation has been read: typing into an
+              empty window while the restore lands would lose the turn. */}
           <Textarea
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
@@ -224,10 +228,16 @@ export function AdminAssistantWindow() {
               }
             }}
             rows={3}
+            disabled={assistant.restoring}
             placeholder={t("admin.assistant.placeholder")}
             className="min-h-[60px] resize-none text-sm"
           />
-          <Button size="icon" onClick={submit} disabled={assistant.busy || !draft.trim()} aria-label={t("admin.assistant.send")}>
+          <Button
+            size="icon"
+            onClick={submit}
+            disabled={assistant.busy || assistant.restoring || !draft.trim()}
+            aria-label={t("admin.assistant.send")}
+          >
             <Send className="size-4" />
           </Button>
         </div>
