@@ -484,6 +484,21 @@ fn merge_config(into: &mut Value, from: &Value) {
     }
 }
 
+/// Whether a config key names a credential.
+///
+/// `token` is safe to substring-match. `pat` is not: `path`, `pattern`, `patch`
+/// and `compatible` all contain it, so a provider field called `path` was being
+/// redacted to bullets on read and then skipped on write, which made a cleared
+/// path silently keep its old value. A PAT key is `pat` on its own or at the end
+/// of a camel/snake name (`github_pat`, `githubPat`).
+fn is_secret_key(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    if lower.contains("token") || lower == "password" || lower == "api_key" {
+        return true;
+    }
+    lower == "pat" || lower.ends_with("pat") || lower.contains("_pat") || lower.contains("-pat")
+}
+
 fn merge_provider(into: &mut Value, from: &Value) {
     if !into.is_object() || !from.is_object() {
         return;
@@ -495,7 +510,7 @@ fn merge_provider(into: &mut Value, from: &Value) {
         // values ("••••••••") and re-sends them on every save, so if we
         // don't skip them here the real token gets overwritten with the
         // sentinel whenever the user clicks Deploy or Test.
-        let is_secret = k.contains("token") || k.contains("pat") || k == "password" || k == "api_key";
+        let is_secret = is_secret_key(k);
         if is_secret && v.is_string() {
             let s = v.as_str().unwrap_or("");
             if s.is_empty() || s == "••••••••" {
@@ -516,12 +531,7 @@ fn redact_config(mut cfg: Value) -> Value {
 fn redact_object(v: &mut Value) {
     if let Some(obj) = v.as_object_mut() {
         for (k, val) in obj.iter_mut() {
-            if val.is_string()
-                && (k.contains("token")
-                    || k.contains("pat")
-                    || k == "password"
-                    || k == "api_key")
-            {
+            if val.is_string() && is_secret_key(k) {
                 let s = val.as_str().unwrap_or("");
                 if !s.is_empty() && s != "••••••••" {
                     *val = json!("••••••••");
@@ -1206,5 +1216,29 @@ pub fn verify_cloudflare_token(token: &str) -> (u16, String) {
         Ok(resp) => (resp.status(), resp.into_string().unwrap_or_default()),
         Err(ureq::Error::Status(code, resp)) => (code, resp.into_string().unwrap_or_default()),
         Err(_) => (0, String::new()),
+    }
+}
+
+#[cfg(test)]
+mod secret_key_tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_not_a_credential() {
+        for key in ["path", "pattern", "patch", "compatible", "deploy_path", "site_name"] {
+            assert!(!is_secret_key(key), "{} must stay readable and overwritable", key);
+        }
+        for key in ["github_pat", "githubPat", "pat", "api_token", "cf_token", "password", "api_key"] {
+            assert!(is_secret_key(key), "{} must be treated as a credential", key);
+        }
+    }
+
+    #[test]
+    fn a_cleared_path_survives_the_merge() {
+        let mut into = json!({ "provider": { "path": "/api/deploy", "api_token": "real" } });
+        let from = json!({ "provider": { "path": "", "api_token": "" } });
+        merge_provider(&mut into["provider"], &from["provider"]);
+        assert_eq!(into["provider"]["path"], json!(""));
+        assert_eq!(into["provider"]["api_token"], json!("real"));
     }
 }
