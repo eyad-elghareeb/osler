@@ -20,7 +20,7 @@ import {
   type UsageEvent,
 } from "./contract.ts";
 import { estimateCostUsd, findModel, isSupportedProvider, type ModelEntry } from "./catalog.ts";
-import { buildUpstream, estimateTokens, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, targetsFor } from "./providers.ts";
+import { buildUpstream, CALL_DEADLINE_MS, estimateTokens, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, targetsFor } from "./providers.ts";
 import { gatewayHeaders } from "./headers.ts";
 import { usageEventFrame, usageFromProvider } from "../../worker/src/ai-usage.ts";
 import {
@@ -168,7 +168,15 @@ async function handleChat(request: Request, env: AiEnv): Promise<Response> {
   }
 
   let lastError: { status: number; message: string } | null = null;
+  let keyRejected: string | undefined;
+  const startedAt = Date.now();
   for (const target of targets) {
+    // One budget for the whole call, not one per attempt: a student waiting on
+    // three hanging providers is worse served than one who is told no.
+    if (Date.now() - startedAt > CALL_DEADLINE_MS) {
+      lastError = lastError ?? { status: 504, message: "The AI provider did not answer in time" };
+      break;
+    }
     const entry = findModel(target.model);
     if (!entry) continue;
     // A fallback provider needs a key under the SAME funding source. If the
@@ -182,14 +190,24 @@ async function handleChat(request: Request, env: AiEnv): Promise<Response> {
     const outcome = await attemptTarget(env, body, entry, targetKey, funding, userId, feature);
     if (outcome.response) return outcome.response;
     lastError = outcome.error ?? lastError;
+    if (outcome.keyRejected) keyRejected = outcome.keyRejected;
     if (outcome.keyRejected && funding === "student") {
       await markUserKeyStatus(env, userId, target.provider, outcome.keyRejected).catch(() => undefined);
     }
   }
 
+  // The provider's answer about the key is the student's to act on, so it keeps
+  // its own code instead of collapsing into a generic provider error.
+  const code = keyRejected === "out_of_credit"
+    ? "key_out_of_credit"
+    : keyRejected === "rate_limited"
+      ? "key_rate_limited"
+      : keyRejected === "invalid"
+        ? "key_invalid"
+        : "provider_error";
   return json(
     {
-      error: "provider_error",
+      error: code,
       message: lastError?.message ?? "No provider answered",
       upstreamStatus: lastError?.status ?? null,
       funding,
@@ -216,7 +234,7 @@ async function attemptTarget(
 ): Promise<AttemptOutcome> {
   let upstream: ReturnType<typeof buildUpstream>;
   try {
-    upstream = buildUpstream(entry, { body: req.body, stream: !!req.stream, gateway: req.gateway });
+    upstream = buildUpstream(entry, { body: req.body, stream: !!req.stream, gateway: req.gateway, userId });
   } catch (error) {
     if (error instanceof ProviderUnsupported) {
       return { error: { status: 400, message: error.message } };
@@ -254,13 +272,23 @@ async function attemptTarget(
 
     const detail = await safeText(response);
     lastError = { status: response.status, message: sanitize(detail, providerKey) };
-    if (response.status === 401 || response.status === 403 || response.status === 402) {
+    if (response.status === 402) {
+      // Out of credit is not a bad key: the fix is topping up, not replacing.
+      return {
+        error: { status: 402, message: "The provider account for this key is out of credit" },
+        keyRejected: "out_of_credit",
+      };
+    }
+    if (response.status === 401 || response.status === 403) {
       return { error: lastError, keyRejected: "invalid" };
     }
     if (response.status === 429) {
       // The provider is answering about THIS key. A student sees it; an
       // instance key is the admin's problem, not the student's.
-      return { error: lastError, keyRejected: funding === "student" ? "rate_limited" : undefined };
+      return {
+        error: { status: 429, message: "The provider is rate-limiting this key; try again in a moment" },
+        keyRejected: "rate_limited",
+      };
     }
     if (!isRetryable(response.status)) return { error: lastError };
   }

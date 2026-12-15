@@ -21,7 +21,7 @@ describe("AI worker: direct provider calls", () => {
 
   it("clamps an output cap the model cannot honour", () => {
     const built = buildUpstream(deepseek, { body: { max_tokens: 10_000_000 }, stream: false, gateway: null });
-    expect(built.body.max_tokens).toBe(deepseek.maxOutputTokens);
+    expect(built.body.max_tokens).toBe(8_192);
   });
 
   it("defaults a missing output cap rather than sending none", () => {

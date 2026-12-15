@@ -389,7 +389,13 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
     // key failing is the admin's. Both are reported, never retried against the
     // other account.
     const code = detail?.error ?? "provider_error";
-    const status = code === "no_key" ? 409 : 502;
+    // A provider answer about the key keeps a status the client can branch on:
+    // 402 is a top-up, 429 is a wait, 409 is a missing key.
+    const status =
+      code === "no_key" ? 409
+        : code === "key_out_of_credit" ? 402
+          : code === "key_rate_limited" ? 429
+            : 502;
     return json(
       {
         error: detail?.message || "The AI provider refused the request",

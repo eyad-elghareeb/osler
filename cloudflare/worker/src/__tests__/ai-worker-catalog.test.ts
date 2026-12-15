@@ -58,6 +58,9 @@ describe("AI worker: output cap", () => {
 
   it("honours a sane request and caps an insane one", () => {
     expect(clampMaxTokens(flash, 512)).toBe(512);
-    expect(clampMaxTokens(flash, 999_999)).toBe(flash.maxOutputTokens);
+    // The app's own ceiling, not the model's 384K maximum: an answer that long
+    // is a bug, and a bill nobody approved.
+    expect(clampMaxTokens(flash, 999_999)).toBe(8_192);
+    expect(clampMaxTokens(flash, 8_192)).toBe(8_192);
   });
 });

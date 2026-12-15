@@ -44,9 +44,13 @@ function gatewayBase(gateway: GatewayConfig): string {
  *  streamed answer still reports its tokens on the last chunk). */
 export function buildUpstream(
   entry: ModelEntry,
-  req: Pick<ChatRequest, "body" | "stream" | "gateway">,
+  req: Pick<ChatRequest, "body" | "stream" | "gateway" | "userId">,
 ): UpstreamRequest {
   const body: Record<string, unknown> = { ...req.body };
+  // DeepSeek isolates its prompt cache by `user_id`. Sending it keeps one
+  // student's cached prefix from being served to another, which is what the
+  // privacy text promises. It is our opaque user id, not a name or an email.
+  if (entry.provider === "deepseek" && req.userId) body.user_id = req.userId;
   body.max_tokens = clampMaxTokens(entry, body.max_tokens ?? body.max_completion_tokens);
   if (body.max_completion_tokens !== undefined) delete body.max_completion_tokens;
   body.stream = req.stream;
@@ -72,6 +76,11 @@ export function buildUpstream(
 /** Timeout for one attempt. A model that has not started answering in this
  *  long is not going to answer usefully inside a student's session. */
 export const ATTEMPT_TIMEOUT_MS = 90_000;
+
+/** Wall-clock budget for one call across every target and retry. Without it a
+ *  primary that hangs plus a fallback that hangs is three minutes of a student
+ *  staring at a spinner, and every one of those attempts is billed. */
+export const CALL_DEADLINE_MS = 100_000;
 
 /** Retries are for transport failures and 5xx only. A 401/403/402/429 is the
  *  provider answering about this key, and retrying it would be noise at best

@@ -8,6 +8,12 @@
 // reports usage on its last chunk. What it does not prove: that the deployed
 // worker is wired to it. For that, run the curl in the README against the
 // worker once it is deployed.
+//
+// HONESTY NOTE, 15 Dec 2026: the DeepSeek path in this repo is code-complete
+// and has never made a real call, because there is no DeepSeek key on this
+// instance. The recorded-stream test in cloudflare/worker/src/__tests__ proves
+// the request shape, the headers and the usage parsing; only this script can
+// prove that DeepSeek accepts the key, the model id and include_usage.
 
 const key = process.env.DEEPSEEK_API_KEY;
 if (!key) {

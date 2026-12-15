@@ -29,21 +29,40 @@ export interface ModelEntry {
   supportsVision: boolean;
   /** Native Gemini models speak Google's own request shape, not chat/completions. */
   native?: "gemini";
+  /** Time-of-day pricing. DeepSeek charges double in its peak windows, and a
+   *  cap that priced every call at the off-peak rate would let an instance
+   *  spend twice what it thinks it is spending. */
+  peak?: {
+    /** UTC hours the peak rate applies, as [startHour, endHour) pairs. */
+    windows: Array<[number, number]>;
+    /** Peak applies Monday to Friday only. */
+    weekdaysOnly: boolean;
+    multiplier: number;
+  };
 }
 
+// NOTE, 15 Dec 2026: the DeepSeek path is code-complete and has never made a
+// real call. There is no DeepSeek key on this instance yet. The recorded-stream
+// test proves the request shape, the headers and the usage parsing; it cannot
+// prove that DeepSeek accepts the key, the model id or the streaming options.
+// The first live call is scripts/smoke-deepseek.mjs, run by hand with a key.
 export const MODEL_CATALOG: readonly ModelEntry[] = [
   {
     id: "deepseek/deepseek-flash",
     provider: "deepseek",
     model: "deepseek-flash",
     label: "DeepSeek Flash",
-    // Off-peak rates. Peak (01:00-04:00 and 06:00-10:00 UTC, Mon-Fri) is double.
+    // Off-peak rates from DeepSeek's pricing page, read 15 Dec 2026. Peak
+    // windows are double and are applied by estimateCostUsd, not ignored.
+    // The model name is `deepseek-flash` (served by DeepSeek-V4.1-Flash-1214);
+    // this row has never made a live call - see the note on the provider.
     priceIn: 0.15,
     priceOut: 0.6,
     priceCachedIn: 0.003,
     contextTokens: 1_000_000,
     maxOutputTokens: 384_000,
     supportsVision: true,
+    peak: { windows: [[1, 4], [6, 10]], weekdaysOnly: true, multiplier: 2 },
   },
   {
     id: "deepseek/deepseek-v4-pro",
@@ -56,6 +75,7 @@ export const MODEL_CATALOG: readonly ModelEntry[] = [
     contextTokens: 1_000_000,
     maxOutputTokens: 384_000,
     supportsVision: false,
+    peak: { windows: [[1, 4], [6, 10]], weekdaysOnly: true, multiplier: 2 },
   },
   {
     id: "openai/gpt-6-luna",
@@ -113,22 +133,43 @@ export function isSupportedProvider(provider: string): provider is ProviderId {
   return (SUPPORTED_PROVIDERS as readonly string[]).includes(provider);
 }
 
+/** Whether a moment falls in a model's peak-pricing window. DeepSeek's are
+ *  01:00-04:00 and 06:00-10:00 UTC, Monday to Friday. */
+export function isPeak(entry: ModelEntry, at: Date): boolean {
+  const peak = entry.peak;
+  if (!peak) return false;
+  const day = at.getUTCDay();
+  if (peak.weekdaysOnly && (day === 0 || day === 6)) return false;
+  const hour = at.getUTCHours();
+  return peak.windows.some(([start, end]) => hour >= start && hour < end);
+}
+
 /** USD for one call, rounded to 1e-9 so a single call is never free by
- *  rounding. Cached input is billed at its own rate when the model has one. */
-export function estimateCostUsd(entry: ModelEntry, usage: Usage): number {
+ *  rounding. Cached input is billed at its own rate when the model has one,
+ *  and a peak window doubles the whole call: the caps are only honest if the
+ *  price they are counted at is the price the provider will charge. */
+export function estimateCostUsd(entry: ModelEntry, usage: Usage, at: Date = new Date()): number {
   const fresh = Math.max(0, usage.input - usage.cachedInput);
   const cachedRate = entry.priceCachedIn ?? entry.priceIn;
-  const cost =
+  const base =
     (fresh / 1_000_000) * entry.priceIn +
     (usage.cachedInput / 1_000_000) * cachedRate +
     (usage.output / 1_000_000) * entry.priceOut;
-  return Math.round(cost * 1e9) / 1e9;
+  const multiplier = isPeak(entry, at) ? (entry.peak?.multiplier ?? 1) : 1;
+  return Math.round(base * multiplier * 1e9) / 1e9;
 }
 
-/** Clamp a requested output cap to what the model can produce, so a config
- *  typo cannot ask for 400K tokens from a model that tops out at 64K. */
+/** The most any single answer may generate, whatever the model could produce.
+ *  A tutor reply or an OSCE turn longer than this is a bug, and 384K tokens of
+ *  output is a bill nobody meant to approve. */
+export const HARD_MAX_OUTPUT_TOKENS = 8_192;
+
+/** Clamp a requested output cap to what the model can produce and to what this
+ *  app is willing to pay for, so neither a config typo nor a model's maximum
+ *  can run away. */
 export function clampMaxTokens(entry: ModelEntry, requested: unknown): number {
-  const fallback = Math.min(2_048, entry.maxOutputTokens);
+  const ceiling = Math.min(HARD_MAX_OUTPUT_TOKENS, entry.maxOutputTokens);
+  const fallback = Math.min(2_048, ceiling);
   if (typeof requested !== "number" || !Number.isFinite(requested) || requested <= 0) return fallback;
-  return Math.min(Math.floor(requested), entry.maxOutputTokens);
+  return Math.min(Math.floor(requested), ceiling);
 }
