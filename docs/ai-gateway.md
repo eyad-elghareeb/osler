@@ -1,0 +1,136 @@
+# The AI layer
+
+One gateway per Osler instance. Three pieces, in the order they are deployed:
+
+| Piece | Where | What it owns |
+|---|---|---|
+| AI worker | `cloudflare/ai-worker` (its own Worker, `osler-ai`) | Every provider key, the model catalog and prices, the provider request, retries, the stream relay, the logging policy |
+| Main worker module | `cloudflare/worker/src/ai.ts`, `ai-policy.ts`, `ai-usage.ts` | Identity, funding, quota, spending caps, attribution, the usage ledger, the admin routes |
+| App screens | `src/components/osler/settings/ai-provider-section.tsx` | Admin: providers, model per feature, allowance, caps, instance key. Student: own usage, own key |
+
+The split is the point: quota and caps need the user table and the database the
+rest of the app writes, so they stay in the main worker. Keys and providers are
+a second deployable, so a provider problem cannot take the app down.
+
+## Deploy order
+
+1. **The AI worker.** `cd cloudflare/ai-worker && npx wrangler deploy`. Set its
+   secrets first: `AI_WORKER_TOKEN` (shared with the main worker),
+   `AI_KEY_ENCRYPTION_KEY` (32+ bytes, base64url), and `AI_GATEWAY_TOKEN` only
+   if calls go through a Cloudflare AI Gateway. `workers_dev = false`: there is
+   no public address, and the token is the second lock on the door.
+2. **The binding.** In `cloudflare/worker/wrangler.toml`, uncomment the
+   `[[services]]` block (`binding = "AI_SERVICE"`, `service = "osler-ai"`), and
+   `npx wrangler secret put AI_WORKER_TOKEN` on the main worker with the same
+   value. The binding is named `AI_SERVICE` because `AI` is Cloudflare's own
+   Workers AI binding name.
+3. **The app.** Nothing to deploy beyond the normal app build.
+
+Without the binding every `/v1/ai` route answers 503 "AI is not configured on
+this instance" and the app hides the features. That is the default, on purpose.
+
+## Rules, and where each one lives
+
+**Who pays** (`resolveFunding`, `ai-policy.ts`). A student's own key for the
+provider wins. Otherwise the instance's key. Otherwise the feature is off for
+that student. There is no branch in which a missing student key becomes the
+instance's bill.
+
+**A student's key is never the instance's problem** — and never the instance's
+saving. A call funded by a student key is billed to their provider account,
+is not counted against the instance allowance or caps, is never cached, and
+never falls back to the instance's key. A provider answer about that key
+(invalid, out of credit, rate limited) is shown to the student as that answer.
+
+**The ledger** (`ai_cost_micros_inst:<userId>`, `ai_tokens_inst:<userId>`,
+`ai_tokens_own:<userId>`, `ai_calls_inst|own:<userId>` in `daily_counters`).
+Every call writes there once, when the stream ends. One row per student per
+day; the instance totals are a sum over the prefix at read time, so the number
+an admin sees and the number enforced cannot drift apart.
+
+**Spending caps** (`overCap`, enforced in `handleChat` before the request is
+built). Instance per day, instance per month, per student per day, all in
+dollars and all optional. An empty field means no cap. Daily caps reset at
+00:00 UTC, monthly caps on the 1st at 00:00 UTC, and nothing carries. At a
+ceiling, instance-funded calls stop; a student-funded call at the same moment
+goes through.
+
+**A billed call is counted even when it does not finish.** The AI worker
+estimates usage when a provider never reports it or the stream breaks and marks
+the event `estimated`; the main worker keeps reading the upstream stream after
+the browser disconnects. A closed tab is not a free call.
+
+**Cache** (`cacheHeaders`, `headers.ts`). Instance-funded only, and only for a
+feature that opted in. A student-funded call sends `cf-aig-skip-cache: true`
+explicitly, so a gateway-wide default TTL cannot capture it. We never send
+`cf-aig-cache-key`: a prompt-only key would serve one payer's answer to another.
+
+**No fall-through to Cloudflare credits.** Every request carries
+`cf-aig-no-wholesale: true`, so a missing or rejected provider key fails instead
+of quietly billing the account.
+
+**Payload logging** (`cf-aig-collect-log-payload: false`). Off by default. The
+gateway keeps the metadata line (model, tokens, cost, status, `user_id`,
+`feature`, `funding`) and neither the prompt nor the answer. An administrator
+can turn it on.
+
+## Configuration
+
+The admin screen writes the `ai` section of the instance config document:
+
+```json
+{
+  "ai": {
+    "providers": ["deepseek"],
+    "features": { "tutor": { "model": "deepseek/deepseek-flash", "enabled": true } },
+    "defaultAllowance": { "tokensPerDay": 20000, "usdPerDay": 0.5 },
+    "caps": { "instanceUsdPerDay": 2, "instanceUsdPerMonth": 40, "studentUsdPerDay": 0.25 },
+    "studentKeyProviders": ["deepseek", "openai", "google", "workers-ai"],
+    "studentKeyRateLimitPerMin": 20,
+    "logPayloads": false,
+    "gateway": null
+  }
+}
+```
+
+`gateway` is `{ "accountId": "...", "id": "..." }` to route through a Cloudflare
+AI Gateway. The allowance and cap numbers above are placeholders.
+
+## Endpoints
+
+Main worker (`/v1/ai` for a signed-in student, `/v1/admin/ai` for an admin):
+
+| Route | Purpose |
+|---|---|
+| `POST /v1/ai/chat` | One completion, streamed by default |
+| `GET /v1/ai/usage` | Own usage today, the allowance, the caps and own spend against them |
+| `GET/PUT/DELETE /v1/ai/keys` | The caller's provider keys (write-only; `?provider=` on DELETE) |
+| `GET /v1/admin/ai/status` | Binding, reachability, contract version, which instance keys exist |
+| `GET /v1/admin/ai/caps` | Caps, allowance, and spend against them |
+| `GET/PUT/DELETE /v1/admin/ai/instance-key` | The instance's own provider key (write-only) |
+
+AI worker, reachable only over the service binding: `GET /health`,
+`POST /chat`, `GET/PUT/DELETE /keys/instance`, `GET/PUT/DELETE /keys/user`.
+
+## What is not built
+
+Prompt templates, the semantic cache, embeddings, guardrails, and the Arabic
+model comparison. They were explicitly out of scope for this phase.
+
+## What he has to provide
+
+- The per-student allowance number (tokens and dollars per day).
+- The three spending cap numbers. The screen labels its defaults as placeholders.
+- A DeepSeek key, for the first live call and for the instance key field.
+- A machine with the Rust toolchain and the Linux/macOS webview libraries, to
+  run `cargo check` and `cargo test` on `tauri-admin`.
+
+## Testing
+
+- `npm --prefix cloudflare/worker run test` — the whole worker suite, including
+  the AI policy, headers, catalog, providers, stream and DeepSeek smoke tests.
+- `DEEPSEEK_API_KEY=sk-... node cloudflare/ai-worker/scripts/smoke-deepseek.mjs`
+  — one real, billed call. The only thing that can prove the provider accepts
+  the key, the model id and `include_usage`. **It has not been run yet: there is
+  no DeepSeek key on this instance, so the DeepSeek path is code-complete and
+  has never made a real call.**
