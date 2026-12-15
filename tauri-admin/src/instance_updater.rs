@@ -202,6 +202,13 @@ pub async fn apply_instance_patch(
         .map_err(|e| e.to_string())?
 }
 
+/// Apply the core file update, for the upgrade runner. The command above and
+/// the runner call this same function, so an upgrade and a manual patch cannot
+/// behave differently.
+pub(crate) fn apply_instance_patch_pub(target_root: PathBuf) -> Result<Value, String> {
+    apply_instance_patch_sync(target_root)
+}
+
 fn apply_instance_patch_sync(target_root: PathBuf) -> Result<Value, String> {
     let target_root = target_root;
     if !target_root.is_dir() {

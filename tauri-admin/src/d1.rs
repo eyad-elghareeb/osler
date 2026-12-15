@@ -767,6 +767,11 @@ fn record_bookmark(root: &Path, record: BookmarkRecord) -> Result<(), String> {
 /// no file and no disk — and it is deliberately used for migrations even though
 /// a file backup now exists, because a migration is the one change where the
 /// undo should be one call rather than a restore.
+/// Capture a Time Travel bookmark for callers outside this module.
+pub(crate) fn capture_bookmark_pub(root: &Path, target: &D1Target, label: &str) -> Result<String, String> {
+    capture_bookmark(root, target, label)
+}
+
 fn capture_bookmark(root: &Path, target: &D1Target, label: &str) -> Result<String, String> {
     let cmd = crate::setup::npx_command_pub(
         &[

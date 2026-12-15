@@ -103,6 +103,7 @@ fn main() {
             d1::d1_migration_status,
             d1::d1_backup,
             upgrade::upgrade_plan,
+            upgrade::upgrade_run,
             d1::d1_apply_migrations,
             d1::d1_backups,
             d1::d1_restore,

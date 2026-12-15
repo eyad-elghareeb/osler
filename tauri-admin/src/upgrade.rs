@@ -220,24 +220,17 @@ pub fn recorded_version_from_json(output: &str) -> Option<String> {
     }
 }
 
-/// Build the plan for this instance from what is on disk and what Cloudflare
-/// reports. Read-only: nothing here writes, deploys or migrates.
-#[tauri::command]
-pub async fn upgrade_plan(
-    to_version: String,
-    content_backup_bound: Option<bool>,
-    state: State<'_, ProjectRoot>,
-) -> Result<Value, String> {
-    let root = crate::commands::root_or_err_pub(&state)?;
-    let targets = d1::targets_pub(&root)?;
+/// Gather everything the planner needs, then plan. Read-only: nothing here
+/// writes, deploys or migrates.
+fn gather(root: &Path, to_version: String, content_backup_bound: bool) -> Result<(UpgradePlan, Vec<d1::D1Target>), String> {
+    let targets = d1::targets_pub(root)?;
     let databases: Vec<String> = targets.iter().map(|t| t.database.clone()).collect();
 
     let mut pending: Vec<String> = Vec::new();
     for target in &targets {
-        let dir = d1::worker_dir_pub(&root);
         let cmd = crate::setup::npx_command_pub(
             &["wrangler", "d1", "migrations", "list", &target.database, "--remote"],
-            &dir,
+            &d1::worker_dir_pub(root),
         );
         if let Ok((_code, output)) = crate::setup::run_captured_pub(cmd, None, 120) {
             let (p, _applied) = d1::parse_migration_list(&output);
@@ -249,8 +242,8 @@ pub async fn upgrade_plan(
         }
     }
 
-    // The recorded version lives in the core database, which is the first one
-    // in the config.
+    // The recorded version lives in the core database, which is the first one in
+    // the config. None means nothing recorded one, which the planner refuses.
     let from_version = match targets.first() {
         Some(target) => {
             let cmd = crate::setup::npx_command_pub(
@@ -264,7 +257,7 @@ pub async fn upgrade_plan(
                     "--command",
                     "SELECT value FROM instance_meta WHERE key = 'app_version'",
                 ],
-                &d1::worker_dir_pub(&root),
+                &d1::worker_dir_pub(root),
             );
             match crate::setup::run_captured_pub(cmd, None, 120) {
                 Ok((0, output)) => recorded_version_from_json(&output),
@@ -280,10 +273,236 @@ pub async fn upgrade_plan(
         databases,
         pending_migrations: pending,
         files_changed: 0,
-        content_backup_bound: content_backup_bound.unwrap_or(false),
+        content_backup_bound,
         flagged_migrations: Vec::new(),
     });
+    Ok((plan, targets))
+}
+
+/// The plan, for the window to show before anything runs.
+#[tauri::command]
+pub async fn upgrade_plan(
+    to_version: String,
+    content_backup_bound: Option<bool>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    let (plan, _targets) = gather(&root, to_version, content_backup_bound.unwrap_or(false))?;
     Ok(json!(plan))
+}
+
+/* ── The executor ──────────────────────────────────────────────────────── */
+
+/// One step's outcome, in the order it was attempted.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StepReport {
+    pub id: String,
+    /// "ok", "failed" or "skipped".
+    pub status: String,
+    pub detail: String,
+}
+
+/// The SQL that records where an upgrade ended.
+///
+/// Two statements: the version the instance is on, and a row in the history.
+/// Written as one string so a failure to record is one failure. Values are
+/// escaped here rather than interpolated, because a version string is the one
+/// thing an operator types by hand.
+pub fn record_version_sql(version: &str, from_version: Option<&str>, at_millis: u64, id: &str) -> String {
+    let quote = |value: &str| value.replace('\'', "''");
+    let from = match from_version {
+        Some(value) => format!("'{}'", quote(value)),
+        None => "NULL".to_string(),
+    };
+    format!(
+        "INSERT INTO instance_meta (key, value, updated_at) VALUES ('app_version', '{version}', {at}) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at; \
+         INSERT INTO instance_upgrades (id, from_version, to_version, recorded_at, actor, status, detail) \
+         VALUES ('{id}', {from}, '{version}', {at}, 'instance-generator', 'ok', 'upgrade runner');",
+        version = quote(version),
+        at = at_millis,
+        id = quote(id),
+        from = from,
+    )
+}
+
+fn report(id: &str, status: &str, detail: impl Into<String>) -> StepReport {
+    StepReport {
+        id: id.to_string(),
+        status: status.to_string(),
+        detail: detail.into(),
+    }
+}
+
+/// Run the plan, in its order, and stop at the first thing that fails.
+///
+/// The rule is the same as the planner's, carried into execution: a step that
+/// cannot be done stops the upgrade rather than being skipped, and everything
+/// already done is reported with the way back — the backup files, the
+/// bookmarks, and the file snapshot — so a half-run upgrade is recoverable
+/// rather than mysterious.
+#[tauri::command]
+pub async fn upgrade_run(
+    to_version: String,
+    content_backup_bound: Option<bool>,
+    content_backup_confirmed: Option<bool>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = crate::commands::root_or_err_pub(&state)?;
+    let confirmed = content_backup_confirmed.unwrap_or(false);
+    let (plan, targets) = gather(&root, to_version.clone(), content_backup_bound.unwrap_or(false))?;
+
+    if !plan.can_run {
+        // Fail closed: nothing runs, and the window gets the refusals to show.
+        return Ok(json!({ "ran": false, "plan": plan, "steps": Vec::<StepReport>::new() }));
+    }
+    if !confirmed {
+        return Ok(json!({
+            "ran": false,
+            "plan": plan,
+            "steps": Vec::<StepReport>::new(),
+            "refusals": vec![
+                "The content bucket has not been copied yet. Run the content backup from the admin panel \
+                 (Admin → Instance → content backup) and confirm it here; D1 can be re-exported and Time \
+                 Travel covers a window, but nothing else holds a copy of the packs, PDFs and images."
+            ],
+        }));
+    }
+
+    let mut steps: Vec<StepReport> = Vec::new();
+    let mut backups: Vec<String> = Vec::new();
+    let mut bookmarks: Vec<(String, String)> = Vec::new();
+
+    // 1. Back up every database, before anything changes.
+    for target in &targets {
+        match d1::export_database_pub(&root, target) {
+            Ok((path, bytes)) => {
+                backups.push(path.display().to_string());
+                steps.push(report(
+                    "backup-d1",
+                    "ok",
+                    format!("{}: {} bytes to {}", target.database, bytes, path.display()),
+                ));
+            }
+            Err(error) => {
+                steps.push(report("backup-d1", "failed", format!("{}: {}", target.database, error)));
+                return Ok(json!({ "ran": true, "plan": plan, "steps": steps, "stoppedAt": "backup-d1",
+                                  "rollback": { "backups": backups, "bookmarks": Vec::<(String, String)>::new() } }));
+            }
+        }
+    }
+
+    // 2. A bookmark per database, tied to this run: the fastest undo there is.
+    for target in &targets {
+        match d1::capture_bookmark_pub(&root, target, "upgrade") {
+            Ok(bookmark) => {
+                bookmarks.push((target.database.clone(), bookmark.clone()));
+                steps.push(report("bookmark", "ok", format!("{}: {}", target.database, bookmark)));
+            }
+            Err(error) => {
+                steps.push(report("bookmark", "failed", format!("{}: {}", target.database, error)));
+                return Ok(json!({ "ran": true, "plan": plan, "steps": steps, "stoppedAt": "bookmark",
+                                  "rollback": { "backups": backups, "bookmarks": bookmarks } }));
+            }
+        }
+    }
+
+    // 3. The files. The snapshot inside this call is what the rollback restores.
+    match crate::instance_updater::apply_instance_patch_pub(root.clone()) {
+        Ok(result) => {
+            let changed = result.get("updatedCount").and_then(|v| v.as_u64()).unwrap_or(0);
+            let snapshot = result
+                .get("backupDir")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            steps.push(report(
+                "apply-files",
+                "ok",
+                format!("{} file(s) copied; the snapshot before the copy is {}", changed, snapshot),
+            ));
+        }
+        Err(error) => {
+            steps.push(report("apply-files", "failed", error));
+            return Ok(json!({ "ran": true, "plan": plan, "steps": steps, "stoppedAt": "apply-files",
+                              "rollback": { "backups": backups, "bookmarks": bookmarks } }));
+        }
+    }
+
+    // 4. The migrations, per database, in the order wrangler reports them.
+    for target in &targets {
+        let cmd = crate::setup::npx_command_pub(
+            &["wrangler", "d1", "migrations", "apply", &target.database, "--remote"],
+            &d1::worker_dir_pub(&root),
+        );
+        match crate::setup::run_captured_pub(cmd, None, 900) {
+            Ok((0, output)) => steps.push(report("apply-migrations", "ok", format!("{}: {}", target.database, output.trim()))),
+            Ok((code, output)) => {
+                steps.push(report(
+                    "apply-migrations",
+                    "failed",
+                    format!("{}: wrangler exited {}. {}", target.database, code, output.trim()),
+                ));
+                return Ok(json!({ "ran": true, "plan": plan, "steps": steps, "stoppedAt": "apply-migrations",
+                                  "rollback": { "backups": backups, "bookmarks": bookmarks } }));
+            }
+            Err(error) => {
+                steps.push(report("apply-migrations", "failed", format!("{}: {}", target.database, error)));
+                return Ok(json!({ "ran": true, "plan": plan, "steps": steps, "stoppedAt": "apply-migrations",
+                                  "rollback": { "backups": backups, "bookmarks": bookmarks } }));
+            }
+        }
+    }
+
+    // 5. Record where it ended, in the instance's own database.
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let statement = record_version_sql(&to_version, plan.from_version.as_deref(), at, &format!("upgrade-{}", at));
+    match targets.first() {
+        Some(target) => {
+            let cmd = crate::setup::npx_command_pub(
+                &["wrangler", "d1", "execute", &target.database, "--remote", "--command", &statement],
+                &d1::worker_dir_pub(&root),
+            );
+            match crate::setup::run_captured_pub(cmd, None, 120) {
+                Ok((0, _)) => steps.push(report("record-version", "ok", format!("recorded {}", to_version))),
+                Ok((code, output)) => {
+                    steps.push(report("record-version", "failed", format!("wrangler exited {}. {}", code, output.trim())));
+                    return Ok(json!({ "ran": true, "plan": plan, "steps": steps, "stoppedAt": "record-version",
+                                      "rollback": { "backups": backups, "bookmarks": bookmarks } }));
+                }
+                Err(error) => {
+                    steps.push(report("record-version", "failed", error));
+                    return Ok(json!({ "ran": true, "plan": plan, "steps": steps, "stoppedAt": "record-version",
+                                      "rollback": { "backups": backups, "bookmarks": bookmarks } }));
+                }
+            }
+        }
+        None => steps.push(report("record-version", "skipped", "no database to record it in")),
+    }
+
+    // 6. Read it back. A plan that ran is not the same as an upgrade that took.
+    let (after, _targets) = gather(&root, to_version.clone(), true)?;
+    let verified = after.from_version.as_deref() == Some(to_version.as_str());
+    steps.push(report(
+        "verify",
+        if verified { "ok" } else { "failed" },
+        match &after.from_version {
+            Some(version) => format!("the instance now reports {}", version),
+            None => "the instance still reports no version".to_string(),
+        },
+    ));
+
+    Ok(json!({
+        "ran": true,
+        "verified": verified,
+        "plan": plan,
+        "steps": steps,
+        "rollback": { "backups": backups, "bookmarks": bookmarks },
+    }))
 }
 
 #[cfg(test)]
@@ -390,6 +609,27 @@ mod upgrade_tests {
         assert!(!plan.can_run);
         // Target, recorded version, content bucket, no databases, nothing to do.
         assert!(plan.refusals.len() >= 5, "{:?}", plan.refusals);
+    }
+
+    #[test]
+    fn the_record_sql_writes_both_the_version_and_the_history() {
+        let sql = record_version_sql("v1.1.0", Some("v1.0.3"), 1_700_000_000_000, "upgrade-1");
+        assert!(sql.contains("INSERT INTO instance_meta"));
+        assert!(sql.contains("INSERT INTO instance_upgrades"));
+        assert!(sql.contains("'v1.1.0'"));
+        assert!(sql.contains("'v1.0.3'"));
+        assert!(sql.contains("ON CONFLICT(key) DO UPDATE"));
+    }
+
+    #[test]
+    fn a_version_string_cannot_break_out_of_the_sql() {
+        let sql = record_version_sql("v1'; DROP TABLE users; --", None, 1, "upgrade-1");
+        // The quote that would end the string is doubled, so the version stays a
+        // value and never becomes a statement.
+        assert!(sql.contains("'v1''; DROP TABLE users; --'"));
+        assert!(!sql.contains("'v1'; DROP"));
+        // The first record has no previous version, and NULL is written for it.
+        assert!(sql.contains("NULL"));
     }
 
     #[test]
