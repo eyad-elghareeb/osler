@@ -509,32 +509,174 @@ pub async fn d1_migration_status(
     }))
 }
 
-/// Export a whole database to a new SQL file in the backup folder.
+/// The sentence to show when wrangler refuses a database because of a virtual
+/// table.
+///
+/// Cloudflare's D1 export cannot copy a database that contains a virtual table,
+/// and this schema has one: `content_fts`, the full-text index. The old export
+/// passed wrangler's own error through, which reads like a backup that mostly
+/// worked. This names the table, says plainly that nothing was written, and
+/// says what the app does instead — the ordinary tables are exported one at a
+/// time and the index is rebuilt after a restore.
+pub fn virtual_table_sentence(output: &str) -> Option<String> {
+    let lower = output.to_ascii_lowercase();
+    if lower.contains("virtual table") || lower.contains("fts5") {
+        Some(
+            "Cloudflare's D1 export cannot copy a database that contains a full-text search table, \
+             and this instance has one (`content_fts`). The backup was not taken and nothing was \
+             changed. The app exports the ordinary tables one at a time and rebuilds the search \
+             index after a restore; if you are reading this, a virtual table other than `content_fts` \
+             is in the database and has to be added to the skip list."
+                .to_string(),
+        )
+    } else {
+        None
+    }
+}
+
+/// Every table the export can copy: real tables only.
+///
+/// The filter lives in the SQL rather than in Rust, so there is one list of what
+/// to skip and the database is the thing that answers. `sqlite_%` is SQLite's
+/// own bookkeeping, `%_fts%` is the FTS5 virtual table and its shadow tables,
+/// and `_cf_%` is Cloudflare's. The virtual table is not lost by skipping it:
+/// the restore rebuilds it from the content table.
+pub const EXPORTABLE_TABLES_SQL: &str = "SELECT name FROM sqlite_master WHERE type='table' \
+     AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%' AND name NOT LIKE '_cf_%'";
+
+/// Table names out of `wrangler d1 execute --json` output. A shape this does not
+/// recognise yields no tables, which the caller turns into a refusal rather than
+/// an empty backup.
+pub fn exportable_tables_from_json(output: &str) -> Vec<String> {
+    let Some(start) = output.find('[') else {
+        return Vec::new();
+    };
+    let end = output.rfind(']').map(|i| i + 1).unwrap_or(output.len());
+    let Ok(value) = serde_json::from_str::<Value>(&output[start..end]) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    if let Some(rows) = value
+        .get(0)
+        .and_then(|entry| entry.get("results"))
+        .and_then(|results| results.as_array())
+    {
+        for row in rows {
+            if let Some(name) = row.get("name").and_then(|v| v.as_str()) {
+                if !name.is_empty() {
+                    out.push(name.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Export the database to a new SQL file in the backup folder.
+///
+/// Table by table, because a whole-database export fails on this schema: D1
+/// refuses any database with a virtual table and `content_fts` is one. Data
+/// only (`--no-schema`), because the schema comes from the migrations the
+/// instance already has; the pieces are joined into one file so everything
+/// downstream — one path, one sha256, the R2 copy, the restore list — keeps
+/// working unchanged.
 fn export_database(root: &Path, target: &D1Target) -> Result<(PathBuf, u64), String> {
     let dir = backup_dir(root);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("Could not create the backup folder: {}", e))?;
-    let path = dir.join(backup_file_name(&target.database, now_secs()));
-    let path_str = path.display().to_string();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create the backup folder: {}", e))?;
+    let stamp = now_secs();
+    let path = dir.join(backup_file_name(&target.database, stamp));
+    let staging = dir.join(format!(".staging-{}", stamp));
+    std::fs::create_dir_all(&staging).map_err(|e| format!("Could not create the staging folder: {}", e))?;
 
-    let cmd = crate::setup::npx_command_pub(
+    let worker = worker_dir(root);
+
+    // 1. Which tables can be copied.
+    let list_cmd = crate::setup::npx_command_pub(
         &[
             "wrangler",
             "d1",
-            "export",
+            "execute",
             &target.database,
             "--remote",
-            "--output",
-            &path_str,
+            "--json",
+            "--command",
+            EXPORTABLE_TABLES_SQL,
         ],
-        &worker_dir(root),
+        &worker,
     );
-    let (code, output) = crate::setup::run_captured_pub(cmd, None, 600)?;
-    if code != 0 || !backup_is_usable(&path) {
+    let (list_code, list_output) = crate::setup::run_captured_pub(list_cmd, None, 120)?;
+    if list_code != 0 {
+        if let Some(sentence) = virtual_table_sentence(&list_output) {
+            return Err(sentence);
+        }
         return Err(format!(
-            "The backup did not finish, so nothing was changed. wrangler exited {}.\n{}",
-            code,
-            output.trim()
+            "Could not read the table list for {}, so no backup was taken and nothing was changed. \
+             wrangler exited {}.\n{}",
+            target.database,
+            list_code,
+            list_output.trim()
+        ));
+    }
+    let tables = exportable_tables_from_json(&list_output);
+    if tables.is_empty() {
+        return Err(format!(
+            "{} reported no tables to copy, so no backup was taken. That is either an empty database \
+             or a wrangler output this app does not understand; either way it is not a backup.",
+            target.database
+        ));
+    }
+
+    // 2. One file per table, then one file for the backup.
+    let mut combined = String::new();
+    combined.push_str(&format!(
+        "-- Osler backup of {} taken {}\n\
+         -- Data only: the schema comes from the migrations the instance already has.\n\
+         -- `content_fts` is not here: D1 cannot export a virtual table, and the restore\n\
+         -- rebuilds the search index from the content table afterwards.\n",
+        target.database, stamp
+    ));
+    for table in &tables {
+        let part = staging.join(format!("{}.sql", table));
+        let part_str = part.display().to_string();
+        let cmd = crate::setup::npx_command_pub(
+            &[
+                "wrangler",
+                "d1",
+                "export",
+                &target.database,
+                "--remote",
+                "--table",
+                table,
+                "--no-schema",
+                "--output",
+                &part_str,
+            ],
+            &worker,
+        );
+        let (code, output) = crate::setup::run_captured_pub(cmd, None, 600)?;
+        if code != 0 {
+            let _ = std::fs::remove_dir_all(&staging);
+            if let Some(sentence) = virtual_table_sentence(&output) {
+                return Err(sentence);
+            }
+            return Err(format!(
+                "The backup stopped at table `{}`, so nothing was changed. wrangler exited {}.\n{}",
+                table,
+                code,
+                output.trim()
+            ));
+        }
+        if let Ok(text) = std::fs::read_to_string(&part) {
+            combined.push_str(&format!("\n-- {}\n{}\n", table, text.trim_end()));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&staging);
+
+    std::fs::write(&path, combined).map_err(|e| format!("Could not write the backup file: {}", e))?;
+    if !backup_is_usable(&path) {
+        return Err(format!(
+            "The backup file {} is empty, so it was not kept and nothing was changed.",
+            path.display()
         ));
     }
     let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -609,9 +751,10 @@ fn record_bookmark(root: &Path, record: BookmarkRecord) -> Result<(), String> {
 ///
 /// This is the undo the migration path relies on: Time Travel restores a
 /// database to a point in time, so the bookmark has to be taken immediately
-/// before the change and tied to that database. It is also the only undo that
-/// works here, because `wrangler d1 export` does not support databases with
-/// virtual tables and this schema has an FTS5 table.
+/// before the change and tied to that database. It is the fast undo — it needs
+/// no file and no disk — and it is deliberately used for migrations even though
+/// a file backup now exists, because a migration is the one change where the
+/// undo should be one call rather than a restore.
 fn capture_bookmark(root: &Path, target: &D1Target, label: &str) -> Result<String, String> {
     let cmd = crate::setup::npx_command_pub(
         &[
@@ -1033,12 +1176,41 @@ pub async fn d1_restore(
             output.trim()
         ));
     }
+    // The backup carries data only, and it cannot carry `content_fts`: D1 will
+    // not export a virtual table. The index is rebuilt from the content table
+    // here. A failure to rebuild does not undo a restore that worked — the rows
+    // are in — so it is reported as a warning with the command that fixes it.
+    let rebuild_cmd = crate::setup::npx_command_pub(
+        &[
+            "wrangler",
+            "d1",
+            "execute",
+            &target.database,
+            "--remote",
+            "--command",
+            "INSERT INTO content_fts(content_fts) VALUES('rebuild')",
+        ],
+        &worker_dir(&root),
+    );
+    let (rebuild_code, rebuild_output) = crate::setup::run_captured_pub(rebuild_cmd, None, 300)?;
+    let rebuilt = rebuild_code == 0;
     Ok(json!({
         "restored": true,
         "database": target.database,
         "backup": path_str,
         "safetyBackup": safety.display().to_string(),
         "safetyBytes": safety_bytes,
+        "searchIndexRebuilt": rebuilt,
+        "searchIndexWarning": if rebuilt {
+            Value::Null
+        } else {
+            json!(format!(
+                "The data was restored, but the search index could not be rebuilt (wrangler exited {}). Run: wrangler d1 execute {} --remote --command \"INSERT INTO content_fts(content_fts) VALUES('rebuild')\"\n{}",
+                rebuild_code,
+                target.database,
+                rebuild_output.trim()
+            ))
+        },
         "output": output,
     }))
 }
@@ -1051,10 +1223,10 @@ pub async fn d1_apply_migrations(
 ) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
     let target = find_target(&root, &database)?;
-    // The undo here is D1 Time Travel, not a dump: `wrangler d1 export` does
-    // not support a database that contains virtual tables, and this schema has
-    // an FTS5 table. So the gate is a bookmark taken right now, for this
-    // database, in this run.
+    // The gate is a Time Travel bookmark taken right now, for this database, in
+    // this run. A file backup exists too (`export_database` copies the ordinary
+    // tables one at a time), but a bookmark is the undo that needs nothing on
+    // disk and cannot be the wrong file.
     let bookmark = capture_bookmark(&root, &target, "apply")?;
 
     let cmd = crate::setup::npx_command_pub(
@@ -1081,6 +1253,35 @@ pub async fn d1_apply_migrations(
 #[cfg(test)]
 mod d1_tests {
     use super::*;
+
+    #[test]
+    fn a_virtual_table_refusal_becomes_a_sentence_that_names_the_table() {
+        let sentence = virtual_table_sentence(
+            "D1 Export error: cannot export databases with Virtual Tables (fts5)",
+        )
+        .expect("the fts5 refusal is recognised");
+        assert!(sentence.contains("content_fts"));
+        assert!(sentence.contains("not taken"));
+        assert!(virtual_table_sentence("some other wrangler failure").is_none());
+    }
+
+    #[test]
+    fn the_skip_list_lives_in_the_sql() {
+        assert!(EXPORTABLE_TABLES_SQL.contains("name NOT LIKE 'sqlite_%'"));
+        assert!(EXPORTABLE_TABLES_SQL.contains("name NOT LIKE '%_fts%'"));
+        assert!(EXPORTABLE_TABLES_SQL.contains("name NOT LIKE '_cf_%'"));
+    }
+
+    #[test]
+    fn table_names_come_out_of_wranglers_json() {
+        let output = "[\n  {\"results\": [{\"name\": \"users\"}, {\"name\": \"sessions\"}], \"success\": true}\n]";
+        assert_eq!(
+            exportable_tables_from_json(output),
+            vec!["users".to_string(), "sessions".to_string()]
+        );
+        assert!(exportable_tables_from_json("no json here").is_empty());
+        assert!(exportable_tables_from_json("[{\"results\": []}]").is_empty());
+    }
 
     const CONFIG: &str = r#"
 name = "osler-cloud"
