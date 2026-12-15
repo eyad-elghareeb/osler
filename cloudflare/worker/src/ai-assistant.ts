@@ -404,6 +404,61 @@ export async function saveProposal(
     .run();
 }
 
+/* ── The conversation ──────────────────────────────────────────────────── */
+
+/** A conversation row is dropped 30 days after its last change. */
+export const ASSISTANT_CONVERSATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Every read, write and delete is scoped by user_id, so the primary key is
+ *  the access rule: an admin can only ever reach their own rows. */
+export async function ensureConversationTable(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      "CREATE TABLE IF NOT EXISTS ai_assistant_conversations (user_id TEXT NOT NULL, conversation_id TEXT NOT NULL, messages TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, conversation_id))",
+    )
+    .run();
+}
+
+export async function loadConversation(
+  db: D1Database,
+  userId: string,
+  conversationId: string,
+): Promise<{ messages: unknown[]; updatedAt: number } | null> {
+  const row = await db
+    .prepare("SELECT messages, updated_at FROM ai_assistant_conversations WHERE user_id = ? AND conversation_id = ?")
+    .bind(userId, conversationId)
+    .first<{ messages: string; updated_at: number }>();
+  if (!row) return null;
+  try {
+    const parsed = JSON.parse(row.messages);
+    return { messages: Array.isArray(parsed) ? parsed : [], updatedAt: Number(row.updated_at) };
+  } catch {
+    // A row that cannot be read is worse than none: it would render as an
+    // empty conversation forever. Drop it and start clean.
+    await deleteConversation(db, userId, conversationId).catch(() => undefined);
+    return null;
+  }
+}
+
+export async function saveConversation(
+  db: D1Database,
+  row: { userId: string; conversationId: string; messages: unknown[]; now: number },
+): Promise<void> {
+  await db
+    .prepare(
+      "INSERT INTO ai_assistant_conversations (user_id, conversation_id, messages, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, conversation_id) DO UPDATE SET messages = excluded.messages, updated_at = excluded.updated_at",
+    )
+    .bind(row.userId, row.conversationId, JSON.stringify(row.messages), row.now)
+    .run();
+}
+
+export async function deleteConversation(db: D1Database, userId: string, conversationId: string): Promise<void> {
+  await db
+    .prepare("DELETE FROM ai_assistant_conversations WHERE user_id = ? AND conversation_id = ?")
+    .bind(userId, conversationId)
+    .run();
+}
+
 export type ConsumeResult =
   | { ok: true }
   | { ok: false; reason: "unknown" | "used" | "expired" | "mismatch" };

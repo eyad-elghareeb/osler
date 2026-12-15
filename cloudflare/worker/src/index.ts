@@ -2791,6 +2791,14 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
       .bind(now() - 24 * 60 * 60 * 1000)
       .run()
       .catch(() => undefined);
+
+    // The admin assistant's conversations go the same way, on the same pass:
+    // a row is kept 30 days after its last change, so the history an admin
+    // comes back to is the recent one and nothing older lingers in the table.
+    await env.DB.prepare("DELETE FROM ai_assistant_conversations WHERE updated_at < ?")
+      .bind(now() - 30 * 24 * 60 * 60 * 1000)
+      .run()
+      .catch(() => undefined);
     log.info("cleanupStale completed");
   } catch (error: any) {
     log.error("cleanupStale failed", { error: error.message });

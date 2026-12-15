@@ -151,6 +151,7 @@ exposes. Two routes, and the split between them is the safety property:
 |---|---|
 | `POST /v1/admin/ai/assistant` | One turn. Reads run and are fed back; a write comes back as a proposal |
 | `POST /v1/admin/ai/assistant/confirm` | Runs exactly the call the proposal was signed for |
+| `GET/PUT/DELETE /v1/admin/ai/assistant/conversation` | The admin's own conversation: read back, saved, cleared |
 
 **One catalogue.** `assistantTools(scope)` builds the model's function schema
 from `mcp/tools.ts` at request time: same names, same descriptions, same input
@@ -194,10 +195,18 @@ the confirm button is the only path, and the route behind it spends the
 proposal. It is admin-only twice: the window renders nothing unless the role is
 admin, and the route refuses anyone else whatever the browser sends.
 
-The conversation is held in memory for the session and the window says so in
-one line. It is not persisted: tool output carries ticket bodies and user rows,
-and that is not something to leave in a browser store without the owner
-deciding it should be.
+**The conversation.** It is kept in D1, one row per admin per conversation
+(`ai_assistant_conversations`, keyed by `user_id` and `conversation_id`), because
+tool output carries ticket bodies and user rows and that belongs where the
+instance already keeps admin data rather than in a browser store. Every read,
+save and delete carries the session's own user id, so the primary key is the
+access rule: one admin cannot reach another's history at all. A save keeps the
+last 40 turns, 8,000 characters each. The row is dropped 30 days after its last
+change by the same cleanup pass that clears spent proposals, and "clear
+conversation" deletes it immediately rather than waiting for the prune. The
+tutor's conversation is the opposite case and is handled the opposite way: it is
+device-local, in the browser, never on the instance, and clearing it removes it
+from the device (privacy policy §2.6).
 
 **Money.** Each model turn is gated by the same caps and allowance as any other
 call and recorded in the same ledger. It runs on `deepseek/deepseek-flash` with
@@ -254,9 +263,10 @@ layer avoids.
 Prompt templates, the semantic cache, embeddings, guardrails, and the Arabic
 model comparison. They were explicitly out of scope for this phase.
 
-The assistant's window has not been looked at on screen yet: it is typechecked,
-linted and reviewed against the shape it was asked for, and the routes beneath
-it are tested, but no one has opened it on a running instance.
+The assistant's window has been rendered and its layout checked on screen at
+desktop and phone widths; its routes and its conversation store are tested
+against a real D1 binding. What has not been exercised is a live model turn
+through a real provider key on a running instance.
 
 OSCE voice stays on the direct Google path, unchanged: Gemini Live through the
 gateway is documented but closes with a 1006, so that key and that socket do not
@@ -265,9 +275,11 @@ says so.
 
 ## What he has to provide
 
-- The per-student allowance number (tokens and dollars per day).
-- The three spending cap numbers. The screen labels its defaults as placeholders.
 - A DeepSeek key, for the first live call and for the instance key field.
+
+The numbers are his, not placeholders: 60,000 tokens and $0.25 a day per
+student, $8 a day and $120 a month for the instance. They are the defaults on
+the screen and stay editable.
 - A machine with the Rust toolchain and the Linux/macOS webview libraries, to
   run `cargo check` and `cargo test` on `tauri-admin`.
 

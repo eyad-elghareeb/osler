@@ -20,12 +20,17 @@
 import { UsageRelay, type UsageEvent } from "./ai-usage";
 import {
   ASSISTANT_SYSTEM_PROMPT,
+  ASSISTANT_CONVERSATION_RETENTION_MS,
   PROPOSAL_TTL_MS,
   canonicalJson,
   consumeProposal,
+  deleteConversation,
+  ensureConversationTable,
   ensureProposalTable,
+  loadConversation,
   findTool,
   runAssistant,
+  saveConversation,
   saveProposal,
   sha256Hex,
   signProposal,
@@ -888,6 +893,60 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
     } catch (error) {
       if (error instanceof AssistantRefusal) return json(error.payload, error.status, origin, log);
       return json({ error: error instanceof Error ? error.message : String(error) }, 502, origin, log);
+    }
+  }
+
+  // ── The conversation, kept for the admin who had it ──
+  // Every statement carries the session's own user id, so one admin's history
+  // is not reachable from another's session: the primary key is the access
+  // rule. It is kept in D1 rather than the browser because the conversation
+  // carries tool output - ticket bodies, user rows - and that is the owner's
+  // call, not a browser store's.
+  if (url.pathname === "/v1/admin/ai/assistant/conversation") {
+    const userId = String(ctx.session.user.id);
+    const requested = url.searchParams.get("conversation");
+    const conversationId = requested && requested.length <= 64 ? requested : "default";
+    await ensureConversationTable(env.DB).catch(() => undefined);
+
+    if (request.method === "GET") {
+      const row = await loadConversation(env.DB, userId, conversationId).catch(() => null);
+      // Past its retention it is gone as far as the caller is concerned, even
+      // before the prune reaches the row.
+      if (!row || row.updatedAt < Date.now() - ASSISTANT_CONVERSATION_RETENTION_MS) {
+        return json({ messages: [], updatedAt: null }, 200, origin, log);
+      }
+      return json(row, 200, origin, log);
+    }
+
+    if (request.method === "PUT") {
+      const body = await ctx.readJson(request);
+      const incoming = Array.isArray(body?.messages) ? body.messages : null;
+      if (!incoming) return json({ error: "messages is required" }, 400, origin, log);
+      if (incoming.length > 40) return json({ error: "Too many messages" }, 400, origin, log);
+      const messages = incoming
+        .filter((m: any) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+        .slice(-40)
+        .map((m: any) => ({
+          id: typeof m.id === "string" ? m.id.slice(0, 64) : undefined,
+          role: m.role as "user" | "assistant",
+          content: String(m.content).slice(0, 8_000),
+          tools: Array.isArray(m.tools)
+            ? m.tools.slice(0, 20).map((tool: any) => ({
+                name: String(tool?.name ?? "").slice(0, 80),
+                kind: tool?.kind === "write" ? ("write" as const) : ("read" as const),
+                ok: !!tool?.ok,
+              }))
+            : undefined,
+        }));
+      const now = Date.now();
+      await saveConversation(env.DB, { userId, conversationId, messages, now });
+      return json({ ok: true, updatedAt: now }, 200, origin, log);
+    }
+
+    if (request.method === "DELETE") {
+      // Clearing means gone now, not at the next prune.
+      await deleteConversation(env.DB, userId, conversationId);
+      return json({ ok: true }, 200, origin, log);
     }
   }
 
