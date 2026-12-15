@@ -13,6 +13,7 @@ import {
   ArrowLeft,
   ChevronRight,
   Bot,
+  Gauge,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { AdminRouteGuard } from "@/components/osler/admin/admin-route-guard";
@@ -54,6 +55,7 @@ import { LanguageSettingsSection } from "@/components/osler/settings/language-se
 import { ThemeSettingsSection } from "@/components/osler/settings/theme-section";
 import { AiSettingsSection } from "@/components/osler/settings/ai-section";
 import { ApiTokensSection } from "@/components/osler/settings/api-tokens-section";
+import { PlanSettingsSection } from "@/components/osler/settings/plan-section";
 import { NavigationStack } from "@/components/osler/navigation-stack";
 import { useIsMobile } from "@/hooks/use-mobile";
 import type { LucideIcon } from "lucide-react";
@@ -70,6 +72,7 @@ const SECTIONS: AdminSectionDef[] = [
   { id: "language", labelKey: "admin.settings.section.language", descriptionKey: "admin.settings.section.language.desc", icon: Languages },
   { id: "ai", labelKey: "admin.settings.section.ai", descriptionKey: "admin.settings.section.ai.desc", icon: Sparkles },
   { id: "apiTokens", labelKey: "admin.settings.section.apiTokens", descriptionKey: "admin.settings.section.apiTokens.desc", icon: Bot },
+  { id: "plan", labelKey: "admin.settings.section.plan", descriptionKey: "admin.settings.section.plan.desc", icon: Gauge },
   { id: "behavior", labelKey: "admin.settings.section.behavior", descriptionKey: "admin.settings.section.behavior.desc", icon: RotateCcw },
   { id: "about", labelKey: "admin.settings.section.about", descriptionKey: "admin.settings.section.about.desc", icon: Info },
   { id: "danger", labelKey: "admin.settings.section.danger", descriptionKey: "admin.settings.section.danger.desc", icon: ShieldAlert },
@@ -98,6 +101,8 @@ function renderSection(id: string) {
       return <AiSettingsSection />;
     case "apiTokens":
       return <ApiTokensSection />;
+    case "plan":
+      return <PlanSettingsSection />;
     case "behavior":
       return <BehaviorSettingsSection />;
     case "about":
