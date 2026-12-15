@@ -4657,6 +4657,29 @@ async function readDailyCounter(env: Env, name: string): Promise<number> {
   }
 }
 
+/** Sum every daily counter whose name starts with `prefix`, over a closed
+ *  range of UTC days. This is how the spending caps read the ledger the usage
+ *  counting already writes: one source of truth, summed at read time, so the
+ *  number an admin sees and the number enforced cannot drift apart. A failed
+ *  read is zero, like readDailyCounter: the per-request rate limit still
+ *  stands in the way of a runaway. */
+export async function sumDailyCounters(
+  env: Env,
+  namePrefix: string,
+  fromDay: string,
+  toDay: string,
+): Promise<number> {
+  try {
+    const row = await telemetryDb(env)
+      .prepare("SELECT COALESCE(SUM(n), 0) AS n FROM daily_counters WHERE day >= ? AND day <= ? AND name LIKE ?")
+      .bind(fromDay, toDay, `${namePrefix}%`)
+      .first<{ n: number }>();
+    return Number(row?.n ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
 /** SQL fragment appending a `delta` to the named counter's today-row —
  *  pushed into the ingest batch itself so no extra round-trip is needed. */
 function dailyCounterBumpStmt(env: Env, name: string, delta: number): D1PreparedStatement {
@@ -11414,7 +11437,7 @@ export default {
           isAdmin: isAdmin(session),
           ip,
           json, readJson, rateLimit, rateLimitUser,
-          readDailyCounter, bumpDailyCounter, auditLog,
+          readDailyCounter, bumpDailyCounter, sumDailyCounters, auditLog,
           waitUntil: (p) => ctx.waitUntil(p),
           readConfig: () => readConfigForRequest<Record<string, unknown>>(env),
         };

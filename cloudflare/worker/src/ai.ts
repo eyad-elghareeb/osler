@@ -20,15 +20,19 @@
 import { UsageRelay, type UsageEvent } from "./ai-usage";
 import {
   allowanceFor,
+  capWindows,
   cachePolicyFor,
   featureConfig,
   fromMicroUsd,
   overAllowance,
+  overCap,
   readAiSettings,
   resolveFunding,
   targetsFromModels,
   toMicroUsd,
   type AiSettings,
+  type CapReason,
+  type CapUse,
   type Funding,
 } from "./ai-policy";
 
@@ -46,6 +50,9 @@ export interface AiRouteCtx {
   rateLimit: (ip: string, bucket: any) => boolean;
   rateLimitUser: (userId: string, bucket: any) => boolean;
   readDailyCounter: (env: any, name: string) => Promise<number>;
+  /** Sum every `prefix*` counter over a closed range of UTC days: the caps'
+   *  read path over the same ledger the usage counting writes. */
+  sumDailyCounters: (env: any, namePrefix: string, fromDay: string, toDay: string) => Promise<number>;
   bumpDailyCounter: (env: any, name: string, delta: number) => Promise<void>;
   auditLog: (env: any, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null, log?: any) => Promise<void>;
   waitUntil: (promise: Promise<unknown>) => void;
@@ -121,6 +128,32 @@ function utcDay(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/** What has been spent, read from the ledger for the two cap windows and for
+ *  this student. All instance-funded cost lives in `ai_cost_micros_inst:<id>`
+ *  rows, so the instance totals are a sum over that prefix and the student's
+ *  own total is the one row. Student-funded spend is in neither: their key,
+ *  their bill, and no cap here may refuse it. */
+async function readSpend(ctx: AiRouteCtx, env: any, userId: string): Promise<CapUse & { windows: ReturnType<typeof capWindows> }> {
+  const windows = capWindows(new Date());
+  const [instanceToday, instanceMonth, studentToday] = await Promise.all([
+    ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.day, windows.day),
+    ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.monthStart, windows.day),
+    ctx.readDailyCounter(env, costCounter(userId)),
+  ]);
+  return {
+    instanceUsdToday: fromMicroUsd(instanceToday),
+    instanceUsdThisMonth: fromMicroUsd(instanceMonth),
+    studentUsdToday: fromMicroUsd(studentToday),
+    windows,
+  };
+}
+
+const CAP_MESSAGES: Record<CapReason, string> = {
+  instance_day: "This instance has reached its daily AI spending cap. It resets at midnight UTC; until then, attach your own provider key to keep using AI.",
+  instance_month: "This instance has reached its monthly AI spending cap. It resets on the 1st at midnight UTC; until then, attach your own provider key to keep using AI.",
+  student_day: "You have reached your daily AI spending limit on this instance's key. It resets at midnight UTC; your own key is not limited by it.",
+};
+
 export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> {
   const { request, env, session, url, origin, log } = ctx;
 
@@ -135,6 +168,7 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
     const ownTokens = await ctx.readDailyCounter(env, tokenCounter("student", userId));
     const instanceMicros = await ctx.readDailyCounter(env, costCounter(userId));
     const allowance = allowanceFor("instance", null, settings);
+    const spend = await readSpend(ctx, env, userId);
     return ctx.json(
       {
         today: {
@@ -146,8 +180,16 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
           ownCalls: await ctx.readDailyCounter(env, `ai_calls_own:${userId}`),
         },
         allowance,
-        day: utcDay(),
-        resetsAt: `${utcDay()}T24:00:00Z`,
+        caps: settings.caps,
+        spend: {
+          studentUsdToday: spend.studentUsdToday,
+          instanceUsdToday: spend.instanceUsdToday,
+          instanceUsdThisMonth: spend.instanceUsdThisMonth,
+        },
+        day: spend.windows.day,
+        monthStart: spend.windows.monthStart,
+        resetsAt: spend.windows.dayResetsAt,
+        monthResetsAt: spend.windows.monthResetsAt,
       },
       200,
       origin,
@@ -285,6 +327,38 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
     }
   }
 
+  // ── Spending caps (instance-funded only) ──
+  // A hard ceiling, checked before the request is built so nothing is spent to
+  // discover it. The instance caps are the instance's own money, and the
+  // per-student cap is what one student may cost it; neither can refuse a
+  // student who is spending their own. That is why the whole block is behind
+  // `funding === "instance"` rather than inside it.
+  if (funding === "instance") {
+    const spend = await readSpend(ctx, env, userId);
+    const verdict = overCap(funding, spend, settings.caps);
+    if (verdict.over) {
+      return json(
+        {
+          error: CAP_MESSAGES[verdict.reason as CapReason],
+          code: "ai_cap_reached",
+          reason: verdict.reason,
+          capUsd: verdict.capUsd,
+          caps: settings.caps,
+          spend: {
+            instanceUsdToday: spend.instanceUsdToday,
+            instanceUsdThisMonth: spend.instanceUsdThisMonth,
+            studentUsdToday: spend.studentUsdToday,
+          },
+          resetsAt: verdict.reason === "instance_month" ? spend.windows.monthResetsAt : spend.windows.dayResetsAt,
+          canAddKey: true,
+        },
+        429,
+        origin,
+        log,
+      );
+    }
+  }
+
   // ── The call ──
   const stream = body.stream !== false;
   const requestBody = {
@@ -348,6 +422,21 @@ function rateLimitByCustomCap(ctx: AiRouteCtx, userId: string, bucket: string, c
   return entry.count <= cap;
 }
 
+/** Read an upstream stream to its end, keeping only what the usage relay
+ *  needs. Used when nobody is listening any more but the bill is still
+ *  running. */
+async function drainStream(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  relay: UsageRelay,
+  decoder: TextDecoder,
+): Promise<void> {
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    relay.push(decoder.decode(value, { stream: true }));
+  }
+}
+
 /** Relay the AI worker's answer to the browser, consuming the usage event on
  *  the way through. The event never reaches the client: it carries the user id
  *  and the cost, and the client has no business seeing either. */
@@ -399,20 +488,40 @@ function relay(
   const encoder = new TextEncoder();
   const relayState = new UsageRelay();
 
+  // One record per call, whichever way the stream ends: normally, with a
+  // provider error, or with the browser gone.
+  let settled = false;
+  const settle = () => {
+    if (settled) return;
+    settled = true;
+    const usage = relayState.end();
+    if (usage) record(usage);
+  };
+
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const { done, value } = await reader.read();
-      if (done) {
-        const usage = relayState.end();
-        if (usage) record(usage);
-        controller.close();
-        return;
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          settle();
+          controller.close();
+          return;
+        }
+        const forwarded = relayState.push(decoder.decode(value, { stream: true }));
+        if (forwarded) controller.enqueue(encoder.encode(forwarded));
+      } catch (error) {
+        // The answer broke mid-flight. The AI worker sends a usage frame
+        // before it closes in that case, so read what is left of it and
+        // record the cost rather than losing it with the connection.
+        settle();
+        controller.error(error);
       }
-      const forwarded = relayState.push(decoder.decode(value, { stream: true }));
-      if (forwarded) controller.enqueue(encoder.encode(forwarded));
     },
     cancel() {
-      reader.cancel().catch(() => undefined);
+      // The browser closed the tab. The provider is still generating, and
+      // still billing, so this keeps reading to the end and records what it
+      // charged: a closed tab is not a free call, and the cap must see it.
+      ctx.waitUntil(drainStream(reader, relayState, decoder).then(settle).catch(() => undefined));
     },
   });
 
@@ -450,6 +559,34 @@ async function handleAdminAi(ctx: AiRouteCtx): Promise<Response | null> {
         tokenSet: !!env.AI_WORKER_TOKEN,
         instanceProviders: providers,
         error: health?.ok ? null : (healthBody?.message ?? "The AI worker did not answer"),
+      },
+      200,
+      origin,
+      log,
+    );
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/admin/ai/caps") {
+    // The panel needs the ceiling and the number against it in the same
+    // breath, or an admin cannot tell a quiet instance from a full one.
+    const windows = capWindows(new Date());
+    const [instanceToday, instanceMonth] = await Promise.all([
+      ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.day, windows.day),
+      ctx.sumDailyCounters(env, "ai_cost_micros_inst:", windows.monthStart, windows.day),
+    ]);
+    const settings = readAiSettings(await ctx.readConfig().catch(() => null));
+    return json(
+      {
+        caps: settings.caps,
+        allowance: allowanceFor("instance", null, settings),
+        spend: {
+          instanceUsdToday: fromMicroUsd(instanceToday),
+          instanceUsdThisMonth: fromMicroUsd(instanceMonth),
+        },
+        day: windows.day,
+        monthStart: windows.monthStart,
+        resetsAt: windows.dayResetsAt,
+        monthResetsAt: windows.monthResetsAt,
       },
       200,
       origin,

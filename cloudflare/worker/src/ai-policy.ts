@@ -15,6 +15,27 @@ export interface AiAllowance {
   usdPerDay: number;
 }
 
+/** Hard spending ceilings, in dollars. `null` means no cap: an admin who
+ *  leaves a field empty is saying "spend what it takes", and 0 would be a cap
+ *  that blocks every call, which is never what an empty box means. */
+export interface AiCaps {
+  /** What the instance may pay in one UTC day. */
+  instanceUsdPerDay: number | null;
+  /** What the instance may pay in one UTC month. */
+  instanceUsdPerMonth: number | null;
+  /** What one student may cost the instance in one UTC day. */
+  studentUsdPerDay: number | null;
+}
+
+/** Placeholders, like DEFAULT_ALLOWANCE: the numbers are the admin's to set.
+ *  They default to a cap rather than to no cap because an unset ceiling on
+ *  somebody else's money is the failure mode worth avoiding. */
+export const DEFAULT_CAPS: AiCaps = {
+  instanceUsdPerDay: 2,
+  instanceUsdPerMonth: 40,
+  studentUsdPerDay: 0.25,
+};
+
 export interface AiFeatureConfig {
   enabled?: boolean;
   /** `provider/model`, as the AI worker's catalog names it. */
@@ -39,6 +60,8 @@ export interface AiSettings {
   studentKeyRateLimitPerMin?: number;
   logPayloads?: boolean;
   defaultAllowance?: Partial<AiAllowance>;
+  /** Always fully resolved by readAiSettings. */
+  caps: AiCaps;
   features?: Record<string, AiFeatureConfig>;
 }
 
@@ -69,6 +92,87 @@ function stringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out = value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
   return out.length ? out : undefined;
+}
+
+/** One cap from config. An empty box (null, "") and an explicit zero both mean
+ *  no cap: zero as a ceiling would refuse every call, which is never what a
+ *  blank field means. A negative or non-numeric value is treated as unset and
+ *  takes the default, because a typo in a config file must not become an
+ *  unlimited budget. */
+function capValue(value: unknown, fallback: number | null): number | null {
+  if (value === null) return null;
+  if (typeof value === "string" && value.trim() === "") return null;
+  if (typeof value === "number" && Number.isFinite(value)) {
+    if (value === 0) return null;
+    return value > 0 ? value : fallback;
+  }
+  return fallback;
+}
+
+/** The two windows a cap is measured over, and when each one resets. Caps are
+ *  counted from the daily ledger rows, which are keyed by UTC day, so a daily
+ *  cap resets at 00:00 UTC and a monthly cap on the 1st at 00:00 UTC. Nothing
+ *  carries: a cap is a fresh allowance in each window, not a running balance. */
+export function capWindows(now: Date): {
+  day: string;
+  monthStart: string;
+  dayResetsAt: string;
+  monthResetsAt: string;
+} {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const date = now.getUTCDate();
+  const iso = (value: Date) => value.toISOString().replace(/\.000Z$/, "Z");
+  return {
+    day: now.toISOString().slice(0, 10),
+    monthStart: new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10),
+    dayResetsAt: iso(new Date(Date.UTC(year, month, date + 1))),
+    monthResetsAt: iso(new Date(Date.UTC(year, month + 1, 1))),
+  };
+}
+
+export interface CapUse {
+  /** Everything the instance paid today, across all students. */
+  instanceUsdToday: number;
+  /** Everything the instance paid this UTC month. */
+  instanceUsdThisMonth: number;
+  /** What this one student cost the instance today. */
+  studentUsdToday: number;
+}
+
+export type CapReason = "instance_day" | "instance_month" | "student_day";
+
+/** Whether the next call would cross a cap. Instance-funded calls only: a
+ *  student spending their own money is not spending the instance's, so no cap
+ *  here can refuse them. */
+export function overCap(
+  funding: Funding,
+  use: CapUse,
+  caps: AiCaps,
+): { over: boolean; reason?: CapReason; capUsd?: number } {
+  if (funding !== "instance") return { over: false };
+  if (caps.instanceUsdPerDay !== null && use.instanceUsdToday >= caps.instanceUsdPerDay) {
+    return { over: true, reason: "instance_day", capUsd: caps.instanceUsdPerDay };
+  }
+  if (caps.instanceUsdPerMonth !== null && use.instanceUsdThisMonth >= caps.instanceUsdPerMonth) {
+    return { over: true, reason: "instance_month", capUsd: caps.instanceUsdPerMonth };
+  }
+  if (caps.studentUsdPerDay !== null && use.studentUsdToday >= caps.studentUsdPerDay) {
+    return { over: true, reason: "student_day", capUsd: caps.studentUsdPerDay };
+  }
+  return { over: false };
+}
+
+/** Caps from config. An absent section takes the defaults; a present section
+ *  is read field by field, so setting only the per-student cap leaves the
+ *  instance caps at their defaults rather than switching them off. */
+export function readCaps(raw: unknown): AiCaps {
+  const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return {
+    instanceUsdPerDay: capValue(source.instanceUsdPerDay, DEFAULT_CAPS.instanceUsdPerDay),
+    instanceUsdPerMonth: capValue(source.instanceUsdPerMonth, DEFAULT_CAPS.instanceUsdPerMonth),
+    studentUsdPerDay: capValue(source.studentUsdPerDay, DEFAULT_CAPS.studentUsdPerDay),
+  };
 }
 
 /** Tolerant read of the `ai` section of the admin config document. Anything
@@ -126,6 +230,7 @@ export function readAiSettings(raw: unknown): AiSettings {
           usdPerDay: num(defaultAllowanceRaw.usdPerDay, DEFAULT_ALLOWANCE.usdPerDay),
         }
       : DEFAULT_ALLOWANCE,
+    caps: readCaps(source.caps),
     features,
   };
 }

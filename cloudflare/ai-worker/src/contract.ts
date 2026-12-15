@@ -56,6 +56,9 @@ export interface UsageEvent extends Usage {
   /** USD for this call, estimated from the catalog's prices. The main worker
    *  records it so a spend cap does not have to carry its own price table. */
   costUsd: number;
+  /** Estimated from the streamed text when the provider never reported
+   *  usage: a broken stream was still billed. */
+  estimated?: boolean;
 }
 
 /** The key material a call actually used. Never crosses back to the caller:

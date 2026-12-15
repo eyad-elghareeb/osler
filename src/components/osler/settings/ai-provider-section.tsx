@@ -32,7 +32,7 @@ import {
 } from "@/components/ui/select";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { FormField } from "@/components/osler/ui-primitives";
-import { aiApi } from "@/components/osler/admin/admin-api";
+import { aiApi, type AiCapsState } from "@/components/osler/admin/admin-api";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -57,6 +57,7 @@ type AiConfig = {
   providers?: string[];
   features?: Record<string, FeatureSettings>;
   defaultAllowance?: { tokensPerDay?: number; usdPerDay?: number };
+  caps?: { instanceUsdPerDay?: number | null; instanceUsdPerMonth?: number | null; studentUsdPerDay?: number | null };
   studentKeyProviders?: string[];
   studentKeyRateLimitPerMin?: number;
   logPayloads?: boolean;
@@ -78,6 +79,11 @@ function providerLabel(provider: string): string {
   }
 }
 
+/** Dollars, at the precision a cap is written in. */
+function money(value: number): string {
+  return `$${value.toFixed(2)}`;
+}
+
 /* ── Admin ─────────────────────────────────────────────────────────────── */
 
 export function AiProviderSettingsSection() {
@@ -87,6 +93,7 @@ export function AiProviderSettingsSection() {
   const [config, setConfig] = React.useState<InstanceConfig | null>(null);
   const [ai, setAi] = React.useState<AiConfig>({});
   const [instanceProviders, setInstanceProviders] = React.useState<string[]>([]);
+  const [capState, setCapState] = React.useState<AiCapsState | null>(null);
   const [keyProvider, setKeyProvider] = React.useState<string>("deepseek");
   const [keyDraft, setKeyDraft] = React.useState("");
   const [keyBusy, setKeyBusy] = React.useState(false);
@@ -96,11 +103,16 @@ export function AiProviderSettingsSection() {
     let cancelled = false;
     (async () => {
       try {
-        const [cfg, keys] = await Promise.all([aiApi.getConfig(), aiApi.instanceKeys().catch(() => ({ providers: [] }))]);
+        const [cfg, keys, capsState] = await Promise.all([
+          aiApi.getConfig(),
+          aiApi.instanceKeys().catch(() => ({ providers: [] })),
+          aiApi.caps().catch(() => null),
+        ]);
         if (cancelled) return;
         setConfig(cfg);
         setAi(aiSection(cfg));
         setInstanceProviders(keys.providers ?? []);
+        setCapState(capsState);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -274,6 +286,48 @@ export function AiProviderSettingsSection() {
       </Card>
 
       <Card className="p-6 space-y-4">
+        <h3 className="text-sm font-semibold">{t("admin.ai.caps.title")}</h3>
+        <p className="text-xs text-muted-foreground">{t("admin.ai.caps.desc")}</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {([
+            ["instanceUsdPerDay", "admin.ai.caps.instanceDay", "admin.ai.caps.atDay", capState?.spend.instanceUsdToday],
+            ["instanceUsdPerMonth", "admin.ai.caps.instanceMonth", "admin.ai.caps.atMonth", capState?.spend.instanceUsdThisMonth],
+            ["studentUsdPerDay", "admin.ai.caps.studentDay", "admin.ai.caps.atStudent", undefined],
+          ] as const).map(([field, labelKey, noteKey, spent]) => {
+            const value = ai.caps?.[field];
+            return (
+              <div key={field} className="space-y-1">
+                <FormField label={t(labelKey)}>
+                  <Input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    placeholder={t("admin.ai.caps.noCap")}
+                    value={value === null || value === undefined ? "" : String(value)}
+                    onChange={(event) => {
+                      const raw = event.target.value.trim();
+                      setAi((prev) => ({
+                        ...prev,
+                        caps: { ...(prev.caps ?? {}), [field]: raw === "" ? null : Number(raw) },
+                      }));
+                    }}
+                  />
+                </FormField>
+                <p className="text-[11px] leading-snug text-muted-foreground">{t(noteKey)}</p>
+                {typeof spent === "number" && value ? (
+                  <p className="text-[11px] font-medium tabular-nums">
+                    {t("admin.ai.caps.spend", { used: money(spent), cap: money(value) })}
+                  </p>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+        <p className="text-xs text-muted-foreground">{t("admin.ai.caps.resetNote")}</p>
+        <p className="text-xs text-muted-foreground">{t("admin.ai.caps.placeholderNote")}</p>
+      </Card>
+
+      <Card className="p-6 space-y-4">
         <h3 className="text-sm font-semibold">{t("admin.ai.key.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.ai.key.desc")}</p>
         <div className="flex flex-wrap gap-2">
@@ -335,6 +389,9 @@ export function AiKeySettingsSection() {
   const [usage, setUsage] = React.useState<{
     today: { tokens: number; instanceTokens: number; ownTokens: number; instanceCostUsd: number; ownCalls: number };
     allowance: { tokensPerDay: number; usdPerDay: number } | null;
+    caps: { instanceUsdPerDay: number | null; instanceUsdPerMonth: number | null; studentUsdPerDay: number | null };
+    spend: { studentUsdToday: number; instanceUsdToday: number; instanceUsdThisMonth: number };
+    resetsAt: string;
   } | null>(null);
   const [provider, setProvider] = React.useState<string>("deepseek");
   const [draft, setDraft] = React.useState("");
@@ -347,7 +404,15 @@ export function AiKeySettingsSection() {
       aiApi.usage().catch(() => null),
     ]);
     setKeys({ providers: keyState.providers ?? [], instanceProviders: keyState.instanceProviders ?? [] });
-    if (usageState) setUsage({ today: usageState.today, allowance: usageState.allowance });
+    if (usageState) {
+      setUsage({
+        today: usageState.today,
+        allowance: usageState.allowance,
+        caps: usageState.caps,
+        spend: usageState.spend,
+        resetsAt: usageState.resetsAt,
+      });
+    }
   }, []);
 
   React.useEffect(() => {
@@ -418,6 +483,14 @@ export function AiKeySettingsSection() {
             ? t("settings.aiKeys.allowance", { tokens: String(allowance.tokensPerDay), usd: String(allowance.usdPerDay) })
             : t("settings.aiKeys.noAllowance")}
         </p>
+        {usage && usage.caps?.studentUsdPerDay ? (
+          <p className="text-xs font-medium tabular-nums">
+            {t("settings.aiKeys.capLine", {
+              used: money(usage.spend.studentUsdToday),
+              cap: money(usage.caps.studentUsdPerDay),
+            })}
+          </p>
+        ) : null}
         <p className="text-xs text-muted-foreground">{t("settings.aiKeys.fundingNote")}</p>
       </Card>
 

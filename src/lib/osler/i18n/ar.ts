@@ -3405,4 +3405,6 @@ export const ar = {
     "settings.aiKeys.attached": "تمت إضافة المفتاح",
     "settings.aiKeys.removed": "تمت إزالة المفتاح",
     "settings.aiKeys.neverShown": "يمكنك إزالة المفتاح في أي وقت. لا أحد، ولا حتى المسؤول، يستطيع قراءته.",
+
+    "settings.aiKeys.capLine": "استخدمت {used} من حدّك اليومي {cap} على مفتاح هذه النسخة. يُصفَّر عند 00:00 بالتوقيت العالمي.",
 } as const;

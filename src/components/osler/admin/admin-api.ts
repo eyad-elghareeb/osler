@@ -1621,6 +1621,22 @@ export interface AiProviderStatus {
   error?: string | null;
 }
 
+export interface AiCaps {
+  instanceUsdPerDay: number | null;
+  instanceUsdPerMonth: number | null;
+  studentUsdPerDay: number | null;
+}
+
+export interface AiCapsState {
+  caps: AiCaps;
+  allowance: { tokensPerDay: number; usdPerDay: number } | null;
+  spend: { instanceUsdToday: number; instanceUsdThisMonth: number };
+  day: string;
+  monthStart: string;
+  resetsAt: string;
+  monthResetsAt: string;
+}
+
 export interface AiUsage {
   today: {
     instanceTokens: number;
@@ -1631,8 +1647,12 @@ export interface AiUsage {
     ownCalls: number;
   };
   allowance: { tokensPerDay: number; usdPerDay: number } | null;
+  caps: AiCaps;
+  spend: { studentUsdToday: number; instanceUsdToday: number; instanceUsdThisMonth: number };
   day: string;
+  monthStart: string;
   resetsAt: string;
+  monthResetsAt: string;
 }
 
 /** The AI layer's client. The instance key goes in and never comes back: the
@@ -1654,6 +1674,8 @@ export const aiApi = {
   clearKey: (provider: string) =>
     authedFetch<{ ok: boolean; provider: string }>(`/v1/ai/keys?provider=${encodeURIComponent(provider)}`, "DELETE"),
   usage: () => authedFetch<AiUsage>("/v1/ai/usage"),
+  /** Caps plus what has been spent against them: the panel needs both. */
+  caps: () => authedFetch<AiCapsState>("/v1/admin/ai/caps"),
   getConfig: () => adminApi.getSiteConfig(),
   putConfig: (config: Record<string, unknown>) => adminApi.putSiteConfig(config),
 };

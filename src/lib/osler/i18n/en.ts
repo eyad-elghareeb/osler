@@ -3412,4 +3412,6 @@ export const en = {
     "settings.aiKeys.attached": "Key attached",
     "settings.aiKeys.removed": "Key removed",
     "settings.aiKeys.neverShown": "You can remove a key at any time. Nobody, including an administrator, can read it back.",
+
+    "settings.aiKeys.capLine": "You have used {used} of your {cap} daily limit on this instance's key. It resets at 00:00 UTC.",
 } as const;

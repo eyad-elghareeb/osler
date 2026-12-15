@@ -2399,4 +2399,17 @@ export const enAdmin = {
     "admin.ai.key.writeOnly": "Write-only: saving replaces the stored key, and the field clears itself. Nothing on this screen can show a key.",
     "admin.ai.keySaved": "Key saved",
     "admin.ai.keyCleared": "Key removed",
+
+    "admin.ai.caps.title": "Spending caps",
+    "admin.ai.caps.desc": "Hard ceilings on what this instance pays. At a ceiling, calls the instance pays for stop. A student using their own key keeps working, because that money is not the instance's.",
+    "admin.ai.caps.instanceDay": "Instance per day (USD)",
+    "admin.ai.caps.instanceMonth": "Instance per month (USD)",
+    "admin.ai.caps.studentDay": "Per student per day (USD)",
+    "admin.ai.caps.atDay": "At the ceiling: instance-funded calls stop until 00:00 UTC.",
+    "admin.ai.caps.atMonth": "At the ceiling: instance-funded calls stop until the 1st at 00:00 UTC.",
+    "admin.ai.caps.atStudent": "At the ceiling: that student's instance-funded calls stop until 00:00 UTC. Their own key is not affected.",
+    "admin.ai.caps.spend": "{used} of {cap}",
+    "admin.ai.caps.noCap": "No cap",
+    "admin.ai.caps.resetNote": "Daily caps reset at 00:00 UTC and monthly caps on the 1st at 00:00 UTC. Nothing carries over: each day and each month starts with the full cap.",
+    "admin.ai.caps.placeholderNote": "These numbers are placeholders, not a decision.",
 } as const;

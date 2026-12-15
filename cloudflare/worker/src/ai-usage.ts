@@ -28,6 +28,10 @@ export interface UsageEvent extends Usage {
   userId: string;
   /** USD for this call, estimated from the catalog's prices. */
   costUsd: number;
+  /** Set when the provider never reported usage and the numbers were
+   *  estimated from what was streamed. The call was still billed, so it is
+   *  still recorded. */
+  estimated?: boolean;
 }
 
 export const USAGE_EVENT_NAME = "osler-usage";

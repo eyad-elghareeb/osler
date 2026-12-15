@@ -20,7 +20,7 @@ import {
   type UsageEvent,
 } from "./contract.ts";
 import { estimateCostUsd, findModel, isSupportedProvider, type ModelEntry } from "./catalog.ts";
-import { buildUpstream, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, targetsFor } from "./providers.ts";
+import { buildUpstream, estimateTokens, isRetryable, MAX_ATTEMPTS_PER_TARGET, ProviderUnsupported, targetsFor } from "./providers.ts";
 import { gatewayHeaders } from "./headers.ts";
 import { usageEventFrame, usageFromProvider } from "../../worker/src/ai-usage.ts";
 import {
@@ -242,7 +242,14 @@ async function attemptTarget(
     }
 
     if (response.ok) {
-      return { response: await shapeResponse(response, entry, { funding, feature, userId }) };
+      return {
+        response: await shapeResponse(response, entry, {
+          funding,
+          feature,
+          userId,
+          inputTokens: estimateTokens(JSON.stringify(upstream.body)),
+        }),
+      };
     }
 
     const detail = await safeText(response);
@@ -266,7 +273,7 @@ async function attemptTarget(
 async function shapeResponse(
   response: Response,
   entry: ModelEntry,
-  meta: { funding: Funding; feature: string; userId: string },
+  meta: { funding: Funding; feature: string; userId: string; inputTokens: number },
 ): Promise<Response> {
   const contentType = response.headers.get("content-type") ?? "";
   if (!response.body || !contentType.includes("text/event-stream")) {
@@ -276,14 +283,24 @@ async function shapeResponse(
       usage = usageFromProvider(JSON.parse(text));
     } catch {
       // A provider that answers 200 with something unparseable still gets its
-      // bytes back; the count is simply zero.
+      // bytes back; the count is estimated from its length below.
     }
+    // No usage in the body but an answer in hand: the provider billed for it,
+    // so estimate rather than record nothing.
+    const estimated = !usage.input && !usage.output && text.length > 0;
+    const final = estimated
+      ? { input: meta.inputTokens, output: estimateTokens(text), cachedInput: 0 }
+      : usage;
     return new Response(text, {
       status: response.status,
       headers: {
         "content-type": contentType || "application/json",
         "cache-control": "no-store",
-        "x-osler-ai-usage": JSON.stringify({ ...usage, costUsd: estimateCostUsd(entry, usage) }),
+        "x-osler-ai-usage": JSON.stringify({
+          ...final,
+          costUsd: estimateCostUsd(entry, final),
+          ...(estimated ? { estimated: true } : {}),
+        }),
       },
     });
   }
@@ -293,22 +310,49 @@ async function shapeResponse(
   const encoder = new TextEncoder();
   let buffered = "";
   let usage = { input: 0, output: 0, cachedInput: 0 };
+  /** Characters of answer text relayed so far, for the estimate below. */
+  let answerChars = 0;
+  let closed = false;
+
+  /** The usage event, from the provider when it reported one and from what was
+   *  streamed when it did not. A stream that breaks after the provider has
+   *  been generating has still been billed, so the event goes out either way:
+   *  a call the ledger never sees is a call the cap cannot stop. */
+  const finish = (controller: ReadableStreamDefaultController<Uint8Array>) => {
+    if (closed) return;
+    closed = true;
+    const estimated = !usage.input && !usage.output;
+    const final = estimated
+      ? { input: meta.inputTokens, output: estimateTokens(String(answerChars)), cachedInput: 0 }
+      : usage;
+    const event: UsageEvent = {
+      ...final,
+      provider: entry.provider,
+      model: entry.id,
+      funding: meta.funding,
+      feature: meta.feature,
+      userId: meta.userId,
+      costUsd: estimateCostUsd(entry, final),
+      ...(estimated ? { estimated: true } : {}),
+    };
+    controller.enqueue(encoder.encode(usageEventFrame(event)));
+    controller.close();
+  };
 
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      const { done, value } = await reader.read();
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch {
+        // The provider's connection died mid-answer. Close normally with an
+        // estimated usage event so the main worker still records the spend.
+        finish(controller);
+        return;
+      }
+      const { done, value } = chunk;
       if (done) {
-        const event: UsageEvent = {
-          ...usage,
-          provider: entry.provider,
-          model: entry.id,
-          funding: meta.funding,
-          feature: meta.feature,
-          userId: meta.userId,
-          costUsd: estimateCostUsd(entry, usage),
-        };
-        controller.enqueue(encoder.encode(usageEventFrame(event)));
-        controller.close();
+        finish(controller);
         return;
       }
       buffered += decoder.decode(value, { stream: true });
@@ -320,8 +364,14 @@ async function shapeResponse(
           const payload = line.slice(5).trim();
           if (payload && payload !== "[DONE]") {
             try {
-              const parsed = usageFromProvider(JSON.parse(payload));
-              if (parsed.input || parsed.output) usage = parsed;
+              const parsed = JSON.parse(payload) as {
+                choices?: Array<{ delta?: { content?: unknown } }>;
+                usage?: unknown;
+              };
+              const delta = parsed?.choices?.[0]?.delta?.content;
+              if (typeof delta === "string") answerChars += delta.length;
+              const counted = usageFromProvider(parsed);
+              if (counted.input || counted.output) usage = counted;
             } catch {
               // keep-alive comments and partial frames are not usage
             }
@@ -332,7 +382,10 @@ async function shapeResponse(
       controller.enqueue(value);
     },
     cancel() {
-      reader.cancel().catch(() => undefined);
+      // The main worker stopped reading. Do not abandon the provider mid-
+      // answer: it is billing for tokens it is still producing.
+      closed = true;
+      void drain(reader).catch(() => undefined);
     },
   });
 
@@ -347,6 +400,14 @@ async function shapeResponse(
 }
 
 /* ── Small helpers ─────────────────────────────────────────────────────── */
+
+/** Read a stream to its end, discarding the bytes. */
+async function drain(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  for (;;) {
+    const { done } = await reader.read();
+    if (done) return;
+  }
+}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

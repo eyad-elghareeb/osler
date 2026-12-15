@@ -97,3 +97,12 @@ export function targetsFor(req: Pick<ChatRequest, "provider" | "model" | "fallba
   }
   return list;
 }
+
+/** A rough token count for text, used only when a provider never reported
+ *  usage: four characters per token is the usual rule of thumb across these
+ *  tokenizers. Overestimating a broken call is the safe direction, because the
+ *  provider has already billed for it and the cap has to see it. */
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  return Math.ceil(text.length / 4);
+}
