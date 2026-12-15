@@ -114,6 +114,7 @@ import {
   readUpgrades,
   recordVersion,
 } from "./instance-version";
+import { backupChunk, startContentBackup, verifyContentBackup } from "./content-backup";
 import {
   aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
   aeWebVitals, aeErrors, aeAiUsage, aeVisitorsNow, aeActiveSessions,
@@ -7343,6 +7344,69 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       return json(result, 200, origin, log);
     }
     return json({ error: "Method not allowed" }, 405, origin, log);
+  }
+
+  /* ── Content backup (admin only) ──
+   *
+   * The content bucket has no Time Travel and no export: if it goes, the packs,
+   * the PDFs and the images go with it. This copies it into the backup bucket
+   * one page at a time and records a manifest, so the copy can be verified
+   * rather than trusted. A chunk returns a cursor and the caller repeats it;
+   * one request cannot walk a bucket.
+   */
+  if (path === "/v1/admin/instance/content-backup" && request.method === "POST") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const body = await readJson(request);
+    const action = typeof body?.action === "string" ? body.action : "start";
+    if (action === "start") {
+      const runId = id();
+      const started = await startContentBackup(env, { runId, now: now() });
+      if (!started.ok) return json({ error: started.message, reason: started.reason }, 409, origin, log);
+      await auditLog(env, String(session.user.id), "content_backup_started", null, { runId }, log);
+      return json({ ok: true, runId, cursor: null, done: false, objects: 0, bytes: 0 }, 200, origin, log);
+    }
+    if (action === "chunk") {
+      const runId = typeof body?.runId === "string" ? body.runId : "";
+      if (!runId) return json({ error: "runId is required" }, 400, origin, log);
+      const chunk = await backupChunk(env, {
+        runId,
+        cursor: typeof body?.cursor === "string" ? body.cursor : null,
+        limit: typeof body?.limit === "number" ? body.limit : undefined,
+        now: now(),
+      });
+      if (!chunk.ok) return json({ error: chunk.message, reason: chunk.reason }, 409, origin, log);
+      if (chunk.done) {
+        await auditLog(env, String(session.user.id), "content_backup_finished", null, {
+          runId,
+          objects: chunk.manifest.objects,
+          bytes: chunk.manifest.bytes,
+        }, log);
+      }
+      return json({
+        ok: true,
+        runId,
+        processed: chunk.processed,
+        bytes: chunk.bytes,
+        cursor: chunk.nextCursor,
+        done: chunk.done,
+        objects: chunk.manifest.objects,
+        totalBytes: chunk.manifest.bytes,
+      }, 200, origin, log);
+    }
+    if (action === "verify") {
+      const runId = typeof body?.runId === "string" ? body.runId : "";
+      if (!runId) return json({ error: "runId is required" }, 400, origin, log);
+      const verified = await verifyContentBackup(env, runId);
+      if (!verified.ok) return json({ error: verified.message, reason: verified.reason }, 409, origin, log);
+      await auditLog(env, String(session.user.id), "content_backup_verified", null, {
+        runId,
+        checked: verified.checked,
+        missing: verified.missing.length,
+        mismatched: verified.mismatched.length,
+      }, log);
+      return json({ ...verified, ok: true }, 200, origin, log);
+    }
+    return json({ error: "action must be start, chunk or verify" }, 400, origin, log);
   }
 
   /* ── Cloudflare Access email (for the admin shell's "protected" gate) ──

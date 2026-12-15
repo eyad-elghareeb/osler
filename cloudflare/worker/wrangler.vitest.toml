@@ -93,6 +93,13 @@ migrations_dir = "migrations-exams"
 binding = "CONTENT"
 bucket_name = "osler-content"
 
+# Test-only: the second bucket the content backup copies into. A real instance
+# binds this only when its owner has created one, which is why the route refuses
+# with a readable reason when it is absent.
+[[r2_buckets]]
+binding = "CONTENT_BACKUP"
+bucket_name = "osler-content-backup"
+
 # Durable Object that holds per-user WebSocket connections for realtime sync
 # pokes ("your other device just pushed — pull now"). SQLite-backed classes
 # are free-tier eligible; the hub hibernates between pokes, so idle sockets
