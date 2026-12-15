@@ -39,6 +39,8 @@ the single table; nothing else in the worker hardcodes a plan-dependent limit.
 | `analyticsJsErrorDailyWriteCap` | Analytics `js_error` rows | 2,000/day | 20,000/day |
 | `opBudget` | Subrequests per bulk run and per publish asset copy | 40 | 900 |
 | `rateMultiplier` | Multiplier on every per-IP and per-user rate-limit bucket | 1× | 2× |
+| `staleUploadAbortLimit` | Abandoned multipart uploads aborted per cron run | 100 | 400 |
+| `pruneRowsPerRun` | Rows each retention sweep deletes per cron run, per table | 500 | 2,000 |
 
 ## Why these numbers
 
@@ -71,7 +73,8 @@ budget at all:
 - **Pruning and retention windows** (30-day analytics, 90-day choice stats). They
   are about storage growth and query cost, not the daily write budget, and
   widening them on paid would change how long data is kept — a product decision,
-  not a capacity one.
+  not a capacity one. How much of a backlog each cron run drains DOES move
+  (`pruneRowsPerRun`), because that is bounded by what one invocation can do.
 - **Cache TTLs** (edge TTLs, the 60-second config cache, the content-version
   stamp). These are about correctness and freshness, not capacity.
 - **Upload and pack size ceilings** (multipart part size, pack asset count). They

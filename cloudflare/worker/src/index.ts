@@ -2658,8 +2658,8 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
     if (env.CONTENT) {
       try {
         const stale = await env.DB.prepare(
-          "SELECT upload_id, r2_key FROM content_uploads WHERE touched_at < ? LIMIT 100"
-        ).bind(now() - UPLOAD_EXPIRY_MS).all<{ upload_id: string; r2_key: string }>();
+          "SELECT upload_id, r2_key FROM content_uploads WHERE touched_at < ? LIMIT ?"
+        ).bind(now() - UPLOAD_EXPIRY_MS, planLimits().staleUploadAbortLimit).all<{ upload_id: string; r2_key: string }>();
         for (const row of stale.results) {
           try { await env.CONTENT.resumeMultipartUpload(row.r2_key, row.upload_id).abort(); } catch { }
           await env.DB.batch([
@@ -2737,7 +2737,7 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
       // operation (see ANALYTICS_RETENTION_MS): the backlog it creates must be
       // drained in planned chunks, because this bound would otherwise sit
       // maxed for weeks and bill the delete path every day.
-      tdb.prepare("DELETE FROM analytics_events WHERE id IN (SELECT id FROM analytics_events WHERE created_at < ? LIMIT 500)").bind(analyticsCutoff),
+      tdb.prepare("DELETE FROM analytics_events WHERE id IN (SELECT id FROM analytics_events WHERE created_at < ? LIMIT ?)").bind(analyticsCutoff, planLimits().pruneRowsPerRun),
       // Presence rows expire one day after their last heartbeat: the table
       // only needs to answer "who is live right now" (5-minute window), so
       // this keeps it at one row per tab-session seen today.
@@ -2750,7 +2750,7 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
       // Bounded like the event prune: steady state deletes what the day wrote
       // (~2.6K rows), and a bound keeps a backlog from billing the whole table
       // in one hourly burst.
-      telemetryDb(env).prepare("DELETE FROM question_choice_respondents WHERE rowid IN (SELECT rowid FROM question_choice_respondents WHERE created_at < ? LIMIT 500)").bind(now() - QBANK_STATS_RESPONDENT_RETENTION_MS),
+      telemetryDb(env).prepare("DELETE FROM question_choice_respondents WHERE rowid IN (SELECT rowid FROM question_choice_respondents WHERE created_at < ? LIMIT ?)").bind(now() - QBANK_STATS_RESPONDENT_RETENTION_MS, planLimits().pruneRowsPerRun),
     ]);
     log.info("cleanupStale completed");
   } catch (error: any) {

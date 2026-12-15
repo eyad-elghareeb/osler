@@ -48,6 +48,13 @@ export interface PlanLimits {
   opBudget: number;
   /** Multiplier applied to every per-IP and per-user rate-limit bucket. */
   rateMultiplier: number;
+  /** Abandoned multipart uploads aborted per cron run. Each abort is two
+   *  subrequests, so this is bounded by the invocation's subrequest ceiling,
+   *  not by rows. */
+  staleUploadAbortLimit: number;
+  /** Rows each retention sweep deletes per cron run, per table. The window
+   *  itself does not move; only how fast a backlog drains. */
+  pruneRowsPerRun: number;
 }
 
 /** Today's numbers, unchanged: an instance that never sets the flag must behave
@@ -62,6 +69,8 @@ export const FREE_LIMITS: PlanLimits = {
   analyticsJsErrorDailyWriteCap: 2_000,
   opBudget: 40,
   rateMultiplier: 1,
+  staleUploadAbortLimit: 100,
+  pruneRowsPerRun: 500,
 };
 
 /** The same knobs where the plan actually carries the budget. Sum of the daily
@@ -78,6 +87,8 @@ export const PAID_LIMITS: PlanLimits = {
   analyticsJsErrorDailyWriteCap: 20_000,
   opBudget: 900,
   rateMultiplier: 2,
+  staleUploadAbortLimit: 400,
+  pruneRowsPerRun: 2_000,
 };
 
 /** The effective limits for this instance. `isPaidPlan()` is a memory read of
@@ -106,4 +117,6 @@ export const PLAN_LIMIT_NAMES: Array<{ key: keyof PlanLimits; label: string }> =
   { key: "analyticsJsErrorDailyWriteCap", label: "Analytics error rows/day" },
   { key: "opBudget", label: "Subrequests per bulk run" },
   { key: "rateMultiplier", label: "Rate-limit multiplier" },
+  { key: "staleUploadAbortLimit", label: "Abandoned uploads aborted per cron run" },
+  { key: "pruneRowsPerRun", label: "Rows pruned per cron run, per table" },
 ];
