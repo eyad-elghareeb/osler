@@ -56,15 +56,26 @@ export function mediaTokenValue(): string | null {
   return cached.token;
 }
 
+/** The token a URL may carry: still valid, even if it is inside the margin that
+ *  makes it not worth MINTING against. The distinction matters — falling back to
+ *  the week-long guest credential for the last 30 seconds of every token would
+ *  put the long credential back in URLs for half a minute out of every fifteen,
+ *  which is the whole thing this module exists to avoid. A token that is still
+ *  valid works; if it expires mid-flight, the 401 path mints and retries. */
+function mediaTokenForUrl(): string | null {
+  if (!cached || cached.expiresAt <= Date.now()) return null;
+  return cached.token;
+}
+
 /** Ensure this tab holds a usable media token. Concurrent callers share one
- *  request. `force` mints even when the current token still has time left. */
+ *  request. `force` mints even when the current token still has time left — the
+ *  fetch 401 path needs that, because a token can be invalid for a reason other
+ *  than its clock (a guest epoch bump kills every credential at once). The mint
+ *  STORM guard lives in the error handler instead, where storms come from. */
 export async function ensureMediaToken(force = false): Promise<string | null> {
   const apiUrl = resolveContentApiUrl();
   if (!apiUrl) return null;
-  // A forced mint inside the cooldown reuses whatever is in hand: an error
-  // storm from a page full of media must not turn into a mint storm.
-  const cooling = Date.now() - lastMintAt < FORCE_MINT_COOLDOWN_MS;
-  if (!force || cooling) {
+  if (!force) {
     const live = mediaTokenValue();
     if (live) {
       scheduleRefresh();
@@ -107,7 +118,7 @@ export async function ensureMediaToken(force = false): Promise<string | null> {
 export function withMediaToken(url: string): string {
   const apiUrl = resolveContentApiUrl();
   if (!apiUrl || !url.startsWith(apiUrl)) return url;
-  const token = mediaTokenValue();
+  const token = mediaTokenForUrl();
   if (!token) return withGuestCredential(url);
   try {
     const parsed = new URL(url);
@@ -176,7 +187,13 @@ function installMediaErrorRetry(): void {
 }
 
 async function retryMediaElement(el: HTMLImageElement | HTMLVideoElement | HTMLAudioElement): Promise<void> {
-  const token = await ensureMediaToken(true);
+  // The mint storm guard belongs here, where the storm comes from: a page full
+  // of images whose token died together fires one error per element, and each
+  // one forcing a mint would be hundreds of requests. Inside the cooldown the
+  // elements reuse the token just minted and only rebuild their src.
+  const cooling = Date.now() - lastMintAt < FORCE_MINT_COOLDOWN_MS;
+  const reuse = cooling ? mediaTokenForUrl() : null;
+  const token = reuse ?? (await ensureMediaToken(true));
   if (!token) return;
   const next = withMediaToken(el.src);
   if (!next || next === el.src) return;
