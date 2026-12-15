@@ -3411,7 +3411,7 @@ export const en = {
     "settings.aiKeys.attach": "Attach",
     "settings.aiKeys.attached": "Key attached",
     "settings.aiKeys.removed": "Key removed",
-    "settings.aiKeys.neverShown": "You can remove a key at any time. Nobody, including an administrator, can read it back.",
+    "settings.aiKeys.neverShown": "The key is yours: it is stored encrypted and never shown again, nobody including an administrator can read it back, your provider's terms and costs apply to you rather than to the instance, and you can remove it at any time.",
 
     "settings.aiKeys.capLine": "You have used {used} of your {cap} daily limit on this instance's key. It resets at 00:00 UTC.",
 

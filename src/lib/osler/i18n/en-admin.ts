@@ -2417,6 +2417,7 @@ export const enAdmin = {
     "admin.ai.caps.atStudent": "At the ceiling: that student's instance-funded calls stop until 00:00 UTC. Their own key is not affected.",
     "admin.ai.caps.spend": "{used} of {cap}",
     "admin.ai.caps.noCap": "No cap",
+    "admin.ai.caps.studentKeyNote": "A student's own key is the student's responsibility: the instance neither pays for those calls nor controls them, and the per-student cap above applies only to calls the instance pays for.",
     "admin.ai.caps.resetNote": "Daily caps reset at 00:00 UTC and monthly caps on the 1st at 00:00 UTC. Nothing carries over: each day and each month starts with the full cap.",
     "admin.ai.caps.placeholderNote": "These numbers are placeholders, not a decision.",
     "admin.ai.feature.admin": "Admin assistant",

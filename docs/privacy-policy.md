@@ -86,6 +86,8 @@ If you are an administrator using the assistant, that conversation is stored on 
 
 We do not send your prompts to train models. Whether a provider uses them for anything else is governed by that provider's terms: for calls the instance pays for, the provider the administrator chose; for calls on your own key, your provider's terms apply.
 
+When you attach your own provider key, that key and the calls made with it are your responsibility, and your provider's terms and costs apply rather than the instance's.
+
 Limits, spending caps and usage counts are recorded per student so the instance can enforce them.
 
 ## 3. Data We Do NOT Collect

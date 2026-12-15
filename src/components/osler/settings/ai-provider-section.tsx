@@ -347,6 +347,7 @@ export function AiProviderSettingsSection() {
             );
           })}
         </div>
+        <p className="text-xs text-muted-foreground">{t("admin.ai.caps.studentKeyNote")}</p>
         <p className="text-xs text-muted-foreground">{t("admin.ai.caps.resetNote")}</p>
       </Card>
 
