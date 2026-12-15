@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers, Bot, ShieldCheck } from "lucide-react";
+import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers, Bot, ShieldCheck, KeyRound } from "lucide-react";
 
 import { useI18n } from "@/components/osler/i18n-provider";
 import { type StringKey } from "@/lib/osler/i18n";
@@ -18,7 +18,7 @@ import dynamic from "next/dynamic";
 
 /* ─── Section catalog ─────────────────────────────────────────────── */
 
-export type SettingsSection = "account" | "sessions" | "appearance" | "language" | "ai" | "agents" | "flashcards" | "shortcuts" | "downloads" | "sync" | "backup" | "native" | "privacy" | "support" | "about" | "danger";
+export type SettingsSection = "account" | "sessions" | "appearance" | "language" | "ai" | "aiKeys" | "agents" | "flashcards" | "shortcuts" | "downloads" | "sync" | "backup" | "native" | "privacy" | "support" | "about" | "danger";
 
 interface SectionMeta {
   id: SettingsSection;
@@ -36,6 +36,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "appearance", labelKey: "settings.theme.title", descriptionKey: "settings.section.appearance.desc", icon: Palette, keywords: "theme appearance dark light color palette custom" },
   { id: "language",  labelKey: "settings.section.language",  descriptionKey: "settings.section.language.desc",   icon: Languages,    keywords: "language arabic english rtl ui direction locale" },
   { id: "ai",        labelKey: "settings.section.ai",        descriptionKey: "settings.section.ai.desc",         icon: Sparkles,     keywords: "ai assistant gemini api key model osce voice" },
+  { id: "aiKeys",    labelKey: "settings.section.aiKeys",   descriptionKey: "settings.section.aiKeys.desc",    icon: KeyRound,     keywords: "ai provider key deepseek openai google usage tokens allowance bring your own" },
   { id: "agents",    labelKey: "settings.section.agents",    descriptionKey: "settings.section.agents.desc",     icon: Bot,          keywords: "ai agents mcp token connect claude cursor api assistant study planner notes attempts" },
   { id: "flashcards", labelKey: "flash.settings.title",       descriptionKey: "flash.settings.subtitle",           icon: Layers,       keywords: "flashcard card typography font size spacing algorithm sm2 scheduler interval align width study" },
   { id: "shortcuts", labelKey: "settings.section.shortcuts", descriptionKey: "settings.section.shortcuts.desc",  icon: Keyboard,     keywords: "keyboard shortcuts hotkeys bindings" },
@@ -71,6 +72,7 @@ const mkSection = (
 const ThemeSettingsSection = mkSection(() => import("@/components/osler/settings/theme-section").then((m) => ({ default: m.ThemeSettingsSection })));
 const LanguageSettingsSection = mkSection(() => import("@/components/osler/settings/language-section").then((m) => ({ default: m.LanguageSettingsSection })));
 const AiSettingsSection = mkSection(() => import("@/components/osler/settings/ai-section").then((m) => ({ default: m.AiSettingsSection })));
+const AiKeySettingsSection = mkSection(() => import("@/components/osler/settings/ai-provider-section").then((m) => ({ default: m.AiKeySettingsSection })));
 const AgentsSettingsSection = mkSection(() => import("@/components/osler/settings/self-api-tokens-section").then((m) => ({ default: m.SelfApiTokensSection })));
 const FlashcardsSettingsSection = mkSection(() => import("@/components/osler/settings/flashcards-section").then((m) => ({ default: m.FlashcardsSettingsSection })));
 const ShortcutsSettingsSection = mkSection(() => import("@/components/osler/settings/shortcuts-section").then((m) => ({ default: m.ShortcutsSettingsSection })));
@@ -92,6 +94,7 @@ const SECTION_PRELOAD: Record<SettingsSection, () => void> = {
   appearance: () => ThemeSettingsSection.preloadSection(),
   language: () => LanguageSettingsSection.preloadSection(),
   ai: () => AiSettingsSection.preloadSection(),
+  aiKeys: () => AiKeySettingsSection.preloadSection(),
   agents: () => AgentsSettingsSection.preloadSection(),
   flashcards: () => FlashcardsSettingsSection.preloadSection(),
   shortcuts: () => ShortcutsSettingsSection.preloadSection(),
@@ -112,6 +115,7 @@ function renderSection(id: SettingsSection) {
     case "appearance": return <ThemeSettingsSection />;
     case "language":  return <LanguageSettingsSection />;
     case "ai":        return <AiSettingsSection />;
+    case "aiKeys":    return <AiKeySettingsSection />;
     case "agents":    return <AgentsSettingsSection />;
     case "flashcards": return <FlashcardsSettingsSection />;
     case "shortcuts": return <ShortcutsSettingsSection />;

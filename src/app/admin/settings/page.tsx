@@ -56,6 +56,7 @@ import { ThemeSettingsSection } from "@/components/osler/settings/theme-section"
 import { AiSettingsSection } from "@/components/osler/settings/ai-section";
 import { ApiTokensSection } from "@/components/osler/settings/api-tokens-section";
 import { PlanSettingsSection } from "@/components/osler/settings/plan-section";
+import { AiProviderSettingsSection } from "@/components/osler/settings/ai-provider-section";
 import { NavigationStack } from "@/components/osler/navigation-stack";
 import { useIsMobile } from "@/hooks/use-mobile";
 import type { LucideIcon } from "lucide-react";
@@ -73,6 +74,7 @@ const SECTIONS: AdminSectionDef[] = [
   { id: "ai", labelKey: "admin.settings.section.ai", descriptionKey: "admin.settings.section.ai.desc", icon: Sparkles },
   { id: "apiTokens", labelKey: "admin.settings.section.apiTokens", descriptionKey: "admin.settings.section.apiTokens.desc", icon: Bot },
   { id: "plan", labelKey: "admin.settings.section.plan", descriptionKey: "admin.settings.section.plan.desc", icon: Gauge },
+  { id: "aiProviders", labelKey: "admin.settings.section.aiProviders", descriptionKey: "admin.settings.section.aiProviders.desc", icon: Bot },
   { id: "behavior", labelKey: "admin.settings.section.behavior", descriptionKey: "admin.settings.section.behavior.desc", icon: RotateCcw },
   { id: "about", labelKey: "admin.settings.section.about", descriptionKey: "admin.settings.section.about.desc", icon: Info },
   { id: "danger", labelKey: "admin.settings.section.danger", descriptionKey: "admin.settings.section.danger.desc", icon: ShieldAlert },
@@ -103,6 +105,10 @@ function renderSection(id: string) {
       return <ApiTokensSection />;
     case "plan":
       return <PlanSettingsSection />;
+    case "aiProviders":
+      // Provider keys and models write the Worker's config, which a content
+      // admin cannot do.
+      return <AiProviderSettingsSection />;
     case "behavior":
       return <BehaviorSettingsSection />;
     case "about":
@@ -122,7 +128,7 @@ export default function AdminSettingsPage() {
   // A content admin would only get a 403 from it, so the section is not offered
   // to them rather than offered and refused.
   const sections = React.useMemo(
-    () => SECTIONS.filter((s) => s.id !== "plan" || identity.user.role === "admin"),
+    () => SECTIONS.filter((s) => (s.id !== "plan" && s.id !== "aiProviders") || identity.user.role === "admin"),
     [identity.user.role],
   );
 

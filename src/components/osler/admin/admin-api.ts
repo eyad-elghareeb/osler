@@ -1610,6 +1610,54 @@ async function authedFetch<T>(path: string, method: string = "GET", body?: unkno
   return data;
 }
 
+export interface AiProviderStatus {
+  binding: boolean;
+  reachable?: boolean;
+  contract?: number | null;
+  keyStore?: boolean;
+  gatewayToken?: boolean;
+  tokenSet?: boolean;
+  instanceProviders?: string[];
+  error?: string | null;
+}
+
+export interface AiUsage {
+  today: {
+    instanceTokens: number;
+    ownTokens: number;
+    tokens: number;
+    instanceCostUsd: number;
+    instanceCalls: number;
+    ownCalls: number;
+  };
+  allowance: { tokensPerDay: number; usdPerDay: number } | null;
+  day: string;
+  resetsAt: string;
+}
+
+/** The AI layer's client. The instance key goes in and never comes back: the
+ *  admin routes answer with the provider list, not the key. */
+export const aiApi = {
+  status: () => authedFetch<AiProviderStatus>("/v1/admin/ai/status"),
+  instanceKeys: () => authedFetch<{ providers: string[] }>("/v1/admin/ai/instance-key"),
+  saveInstanceKey: (provider: string, apiKey: string) =>
+    authedFetch<{ ok: boolean; provider: string; providers: string[] }>("/v1/admin/ai/instance-key", "PUT", { provider, apiKey }),
+  clearInstanceKey: (provider: string) =>
+    authedFetch<{ ok: boolean; provider: string; providers: string[] }>(
+      `/v1/admin/ai/instance-key?provider=${encodeURIComponent(provider)}`,
+      "DELETE",
+    ),
+  /** The caller's own keys, plus which providers the instance pays for. */
+  keys: () => authedFetch<{ providers: string[]; instanceProviders: string[] }>("/v1/ai/keys"),
+  saveKey: (provider: string, apiKey: string) =>
+    authedFetch<{ ok: boolean; provider: string }>("/v1/ai/keys", "PUT", { provider, apiKey }),
+  clearKey: (provider: string) =>
+    authedFetch<{ ok: boolean; provider: string }>(`/v1/ai/keys?provider=${encodeURIComponent(provider)}`, "DELETE"),
+  usage: () => authedFetch<AiUsage>("/v1/ai/usage"),
+  getConfig: () => adminApi.getSiteConfig(),
+  putConfig: (config: Record<string, unknown>) => adminApi.putSiteConfig(config),
+};
+
 export const geminiApi = {
   get:    ()                          => authedFetch<GeminiKeyInfo>("/v1/account/gemini-key"),
   save:   (apiKey: string | null, model?: string | null, maxWait?: number | null) =>

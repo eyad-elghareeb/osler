@@ -1,0 +1,464 @@
+"use client";
+
+// AI provider settings.
+//
+// Two surfaces, one file, because they are two halves of the same rule:
+//   AiProviderSettingsSection — admin. Which providers this instance offers,
+//     their fallback order, the model each feature uses, the per-student daily
+//     allowance for instance-funded calls, and the instance's own provider
+//     keys (write-only: the panel can set one and see that it exists, never
+//     read it back).
+//   AiKeySettingsSection — student. Which providers they have attached, and
+//     what they have used today. Attaching a key is always allowed; whether
+//     the instance also offers its own is the admin's business.
+//
+// The settings live in the `ai` section of the instance config document, which
+// the admin API replaces wholesale — so the whole document is read first and
+// written back with one section changed. The instance key never goes in there:
+// it is stored encrypted by the AI worker and reaches it through the Worker.
+
+import * as React from "react";
+import { Bot, Check, Loader2, Trash2 } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { FormField } from "@/components/osler/ui-primitives";
+import { aiApi } from "@/components/osler/admin/admin-api";
+import { toast } from "@/hooks/use-toast";
+import { cn } from "@/lib/utils";
+
+export const AI_PROVIDERS = ["deepseek", "openai", "google", "workers-ai"] as const;
+
+/** The models the AI worker's catalog ships. Kept in step with
+ *  cloudflare/ai-worker/src/catalog.ts: a model that is not there cannot be
+ *  called, so offering it here would be a lie. */
+export const AI_MODELS = [
+  "deepseek/deepseek-flash",
+  "deepseek/deepseek-v4-pro",
+  "openai/gpt-6-luna",
+  "google/gemini-3.5-flash-lite",
+  "workers-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+] as const;
+
+const FEATURES = ["tutor", "explain", "grade", "osce"] as const;
+
+type InstanceConfig = Record<string, unknown>;
+type FeatureSettings = { enabled?: boolean; model?: string; cache?: boolean };
+type AiConfig = {
+  providers?: string[];
+  features?: Record<string, FeatureSettings>;
+  defaultAllowance?: { tokensPerDay?: number; usdPerDay?: number };
+  studentKeyProviders?: string[];
+  studentKeyRateLimitPerMin?: number;
+  logPayloads?: boolean;
+};
+
+function aiSection(config: InstanceConfig): AiConfig {
+  const ai = config.ai;
+  if (!ai || typeof ai !== "object" || Array.isArray(ai)) return {};
+  return { ...(ai as AiConfig) };
+}
+
+function providerLabel(provider: string): string {
+  switch (provider) {
+    case "deepseek": return "DeepSeek";
+    case "openai": return "OpenAI";
+    case "google": return "Google";
+    case "workers-ai": return "Workers AI";
+    default: return provider;
+  }
+}
+
+/* ── Admin ─────────────────────────────────────────────────────────────── */
+
+export function AiProviderSettingsSection() {
+  const { t } = useI18n();
+  const [loading, setLoading] = React.useState(true);
+  const [saving, setSaving] = React.useState(false);
+  const [config, setConfig] = React.useState<InstanceConfig | null>(null);
+  const [ai, setAi] = React.useState<AiConfig>({});
+  const [instanceProviders, setInstanceProviders] = React.useState<string[]>([]);
+  const [keyProvider, setKeyProvider] = React.useState<string>("deepseek");
+  const [keyDraft, setKeyDraft] = React.useState("");
+  const [keyBusy, setKeyBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [cfg, keys] = await Promise.all([aiApi.getConfig(), aiApi.instanceKeys().catch(() => ({ providers: [] }))]);
+        if (cancelled) return;
+        setConfig(cfg);
+        setAi(aiSection(cfg));
+        setInstanceProviders(keys.providers ?? []);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  const order = ai.providers?.length ? ai.providers : ["deepseek"];
+
+  const setFeature = (feature: string, patch: FeatureSettings) => {
+    setAi((prev) => ({
+      ...prev,
+      features: { ...(prev.features ?? {}), [feature]: { ...(prev.features?.[feature] ?? {}), ...patch } },
+    }));
+  };
+
+  const save = async () => {
+    if (!config) return;
+    setSaving(true);
+    setError(null);
+    const updated: InstanceConfig = { ...config, ai };
+    try {
+      await aiApi.putConfig(updated);
+      setConfig(updated);
+      toast({ title: t("admin.ai.saved") });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveInstanceKey = async () => {
+    const key = keyDraft.trim();
+    if (!key) return;
+    setKeyBusy(true);
+    setError(null);
+    try {
+      const result = await aiApi.saveInstanceKey(keyProvider, key);
+      setInstanceProviders(result.providers ?? []);
+      // The field is cleared the moment the server confirms: the panel has no
+      // reason to keep a provider key in memory or on screen.
+      setKeyDraft("");
+      toast({ title: t("admin.ai.keySaved"), description: providerLabel(keyProvider) });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setKeyBusy(false);
+    }
+  };
+
+  const clearInstanceKey = async (provider: string) => {
+    setKeyBusy(true);
+    try {
+      const result = await aiApi.clearInstanceKey(provider);
+      setInstanceProviders(result.providers ?? []);
+      toast({ title: t("admin.ai.keyCleared"), description: providerLabel(provider) });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setKeyBusy(false);
+    }
+  };
+
+  if (loading) {
+    return <Card className="p-6"><div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("admin.ai.loading")}</div></Card>;
+  }
+
+  return (
+    <div className="space-y-4">
+      <Card className="p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <Bot className="h-4 w-4" />
+          <h3 className="text-sm font-semibold">{t("admin.ai.providers.title")}</h3>
+        </div>
+        <p className="text-xs text-muted-foreground">{t("admin.ai.providers.desc")}</p>
+        <div className="space-y-2">
+          <Label>{t("admin.ai.providers.order")}</Label>
+          {AI_PROVIDERS.map((provider) => {
+            const enabled = order.includes(provider);
+            return (
+              <label key={provider} className="flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2">
+                <span className="text-sm">{providerLabel(provider)}</span>
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-current"
+                  checked={enabled}
+                  onChange={(event) => {
+                    const next = event.target.checked
+                      ? [...order, provider]
+                      : order.filter((entry) => entry !== provider);
+                    setAi((prev) => ({ ...prev, providers: next.length ? next : ["deepseek"] }));
+                  }}
+                />
+              </label>
+            );
+          })}
+        </div>
+      </Card>
+
+      <Card className="p-6 space-y-4">
+        <h3 className="text-sm font-semibold">{t("admin.ai.features.title")}</h3>
+        <p className="text-xs text-muted-foreground">{t("admin.ai.features.desc")}</p>
+        {FEATURES.map((feature) => {
+          const current = ai.features?.[feature] ?? {};
+          return (
+            <div key={feature} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+              <div className="text-sm font-medium">{t(`admin.ai.feature.${feature}`)}</div>
+              <div>
+                <Select
+                  value={current.model ?? "deepseek/deepseek-flash"}
+                  onValueChange={(value) => setFeature(feature, { model: value })}
+                >
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {AI_MODELS.map((model) => (
+                      <SelectItem key={model} value={model}>{model}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  checked={current.enabled !== false}
+                  onChange={(event) => setFeature(feature, { enabled: event.target.checked })}
+                />
+                {t("admin.ai.feature.enabled")}
+              </label>
+            </div>
+          );
+        })}
+      </Card>
+
+      <Card className="p-6 space-y-4">
+        <h3 className="text-sm font-semibold">{t("admin.ai.allowance.title")}</h3>
+        <p className="text-xs text-muted-foreground">{t("admin.ai.allowance.desc")}</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <FormField label={t("admin.ai.allowance.tokens")}>
+            <Input
+              type="number"
+              min={0}
+              value={String(ai.defaultAllowance?.tokensPerDay ?? 20000)}
+              onChange={(event) => setAi((prev) => ({
+                ...prev,
+                defaultAllowance: { ...(prev.defaultAllowance ?? {}), tokensPerDay: Number(event.target.value) || 0 },
+              }))}
+            />
+          </FormField>
+          <FormField label={t("admin.ai.allowance.usd")}>
+            <Input
+              type="number"
+              min={0}
+              step="0.01"
+              value={String(ai.defaultAllowance?.usdPerDay ?? 0.5)}
+              onChange={(event) => setAi((prev) => ({
+                ...prev,
+                defaultAllowance: { ...(prev.defaultAllowance ?? {}), usdPerDay: Number(event.target.value) || 0 },
+              }))}
+            />
+          </FormField>
+        </div>
+        <p className="text-xs text-muted-foreground">{t("admin.ai.allowance.placeholderNote")}</p>
+        <Button onClick={save} disabled={saving} className="w-full sm:w-auto">
+          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+          <span className="ms-2">{t("admin.ai.save")}</span>
+        </Button>
+      </Card>
+
+      <Card className="p-6 space-y-4">
+        <h3 className="text-sm font-semibold">{t("admin.ai.key.title")}</h3>
+        <p className="text-xs text-muted-foreground">{t("admin.ai.key.desc")}</p>
+        <div className="flex flex-wrap gap-2">
+          {instanceProviders.length === 0
+            ? <span className="text-xs text-muted-foreground">{t("admin.ai.key.none")}</span>
+            : instanceProviders.map((provider) => (
+              <span key={provider} className="inline-flex items-center gap-2 rounded-full border border-border/60 px-3 py-1 text-xs">
+                {providerLabel(provider)}
+                <button
+                  type="button"
+                  aria-label={t("admin.ai.key.clear")}
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() => clearInstanceKey(provider)}
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,160px)_1fr_auto] sm:items-end">
+          <FormField label={t("admin.ai.key.provider")}>
+            <Select value={keyProvider} onValueChange={setKeyProvider}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {AI_PROVIDERS.map((provider) => (
+                  <SelectItem key={provider} value={provider}>{providerLabel(provider)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FormField>
+          <FormField label={t("admin.ai.key.value")}>
+            <Input
+              type="password"
+              autoComplete="off"
+              value={keyDraft}
+              onChange={(event) => setKeyDraft(event.target.value)}
+              placeholder="sk-…"
+            />
+          </FormField>
+          <Button onClick={saveInstanceKey} disabled={keyBusy || !keyDraft.trim()}>
+            {keyBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            <span className={cn(keyBusy && "ms-2")}>{t("admin.ai.key.save")}</span>
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">{t("admin.ai.key.writeOnly")}</p>
+      </Card>
+
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+    </div>
+  );
+}
+
+/* ── Student ───────────────────────────────────────────────────────────── */
+
+export function AiKeySettingsSection() {
+  const { t } = useI18n();
+  const [loading, setLoading] = React.useState(true);
+  const [keys, setKeys] = React.useState<{ providers: string[]; instanceProviders: string[] }>({ providers: [], instanceProviders: [] });
+  const [usage, setUsage] = React.useState<{
+    today: { tokens: number; instanceTokens: number; ownTokens: number; instanceCostUsd: number; ownCalls: number };
+    allowance: { tokensPerDay: number; usdPerDay: number } | null;
+  } | null>(null);
+  const [provider, setProvider] = React.useState<string>("deepseek");
+  const [draft, setDraft] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const refresh = React.useCallback(async () => {
+    const [keyState, usageState] = await Promise.all([
+      aiApi.keys().catch(() => ({ providers: [], instanceProviders: [] })),
+      aiApi.usage().catch(() => null),
+    ]);
+    setKeys({ providers: keyState.providers ?? [], instanceProviders: keyState.instanceProviders ?? [] });
+    if (usageState) setUsage({ today: usageState.today, allowance: usageState.allowance });
+  }, []);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        await refresh();
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [refresh]);
+
+  const attach = async () => {
+    const key = draft.trim();
+    if (!key) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await aiApi.saveKey(provider, key);
+      setDraft("");
+      await refresh();
+      toast({ title: t("settings.aiKeys.attached"), description: providerLabel(provider) });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (name: string) => {
+    setBusy(true);
+    try {
+      await aiApi.clearKey(name);
+      await refresh();
+      toast({ title: t("settings.aiKeys.removed"), description: providerLabel(name) });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (loading) {
+    return <Card className="p-6"><div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{t("settings.aiKeys.loading")}</div></Card>;
+  }
+
+  const allowance = usage?.allowance ?? null;
+  return (
+    <div className="space-y-4">
+      <Card className="p-6 space-y-3">
+        <h3 className="text-sm font-semibold">{t("settings.aiKeys.usageTitle")}</h3>
+        <div className="grid grid-cols-2 gap-3 text-sm">
+          <div>
+            <div className="text-xs text-muted-foreground">{t("settings.aiKeys.tokensToday")}</div>
+            <div className="font-semibold tabular-nums">{usage?.today.tokens ?? 0}</div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">{t("settings.aiKeys.callsToday")}</div>
+            <div className="font-semibold tabular-nums">{(usage?.today.ownCalls ?? 0)}</div>
+          </div>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {allowance
+            ? t("settings.aiKeys.allowance", { tokens: String(allowance.tokensPerDay), usd: String(allowance.usdPerDay) })
+            : t("settings.aiKeys.noAllowance")}
+        </p>
+        <p className="text-xs text-muted-foreground">{t("settings.aiKeys.fundingNote")}</p>
+      </Card>
+
+      <Card className="p-6 space-y-3">
+        <h3 className="text-sm font-semibold">{t("settings.aiKeys.title")}</h3>
+        <p className="text-xs text-muted-foreground">{t("settings.aiKeys.desc")}</p>
+        <div className="flex flex-wrap gap-2">
+          {keys.providers.length === 0
+            ? <span className="text-xs text-muted-foreground">{t("settings.aiKeys.none")}</span>
+            : keys.providers.map((name) => (
+              <span key={name} className="inline-flex items-center gap-2 rounded-full border border-border/60 px-3 py-1 text-xs">
+                {providerLabel(name)}
+                <button type="button" aria-label={t("settings.aiKeys.remove")} onClick={() => remove(name)} className="text-muted-foreground hover:text-foreground">
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,160px)_1fr_auto] sm:items-end">
+          <FormField label={t("settings.aiKeys.provider")}>
+            <Select value={provider} onValueChange={setProvider}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {AI_PROVIDERS.map((name) => (
+                  <SelectItem key={name} value={name}>{providerLabel(name)}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FormField>
+          <FormField label={t("settings.aiKeys.value")}>
+            <Input type="password" autoComplete="off" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="sk-…" />
+          </FormField>
+          <Button onClick={attach} disabled={busy || !draft.trim()}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+            <span className={cn(busy && "ms-2")}>{t("settings.aiKeys.attach")}</span>
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">{t("settings.aiKeys.neverShown")}</p>
+      </Card>
+
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+    </div>
+  );
+}
