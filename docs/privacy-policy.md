@@ -76,9 +76,17 @@ Osler does **not** use advertising networks, cross-site tracking, or third-party
 
 The AI tutor, written-answer grading and the other AI features are optional: if you do not use them, nothing is sent to a provider.
 
-**Tutor conversation history.** Your conversation with the AI tutor is kept in this browser, on this device. It is not sent to or stored on the instance, and it does not follow you to another device or browser. Clearing it in the tutor deletes it from this device.
+When you use an AI feature, your message and the material it refers to are sent from your browser to this instance's server, then to Cloudflare's AI Gateway, and then to the AI provider that serves the model. That happens on every turn; it is how the answer is produced. The instance may pay for those calls, or you may attach your own provider key, in which case the call is billed to your own provider account, is not counted against the instance's allowance, and is never cached or shared with another student.
 
-AI features. When you use an AI feature, your prompt and the material it refers to are sent from your browser to our server, then to Cloudflare's AI Gateway, and then to the AI provider that serves the model. The instance you are on may pay for those calls, or you may attach your own provider key, in which case the call is billed to your own provider account, is never counted against the instance's allowance, and is never cached or shared with another student. By default the instance does not store the content of your prompts or the answers; an administrator can turn payload logging on, and when it is on Cloudflare keeps a record of the request and the response. Your prompts are not used to train models. Limits, spending caps and usage counts are recorded per student so the instance can enforce them.
+By default the instance does not store the content of your messages or the answers. An administrator can turn payload logging on, and when it is on Cloudflare keeps a record of the request and the response. Independently of that setting, the provider that was selected may retain data under its own terms, and those terms are not controlled by the instance.
+
+Your tutor conversation is kept in this browser on this device so you can continue where you left off. Clearing it deletes it from this device. It does not delete anything the provider or Cloudflare may have kept.
+
+If you are an administrator using the assistant, that conversation is stored on the instance for 30 days from its last change, is readable only by you, and is deleted immediately when you clear it.
+
+We do not send your prompts to train models. Whether a provider uses them for anything else is governed by that provider's terms: for calls the instance pays for, the provider the administrator chose; for calls on your own key, your provider's terms apply.
+
+Limits, spending caps and usage counts are recorded per student so the instance can enforce them.
 
 ## 3. Data We Do NOT Collect
 
