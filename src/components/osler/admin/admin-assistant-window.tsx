@@ -164,7 +164,7 @@ export function AdminAssistantWindow() {
                     className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
                   >
                     {tool.kind === "read" ? t("admin.assistant.toolRead") : t("admin.assistant.toolWrite")}: {tool.name}
-                    {tool.ok ? "" : " (failed)"}
+                    {tool.ok ? "" : ` ${t("admin.assistant.toolFailed")}`}
                   </span>
                 ))}
               </div>
@@ -183,7 +183,9 @@ export function AdminAssistantWindow() {
             <pre
               dir="ltr"
               style={{ unicodeBidi: "isolate", overflowWrap: "anywhere" }}
-              className="mt-2 max-h-40 overflow-y-auto overflow-x-hidden rounded bg-background/60 p-2 text-start text-[11px] leading-snug whitespace-pre-wrap break-words"
+              // No height cap: the transcript scrolls, and a card an admin has
+              // to read in full before saying yes should be as tall as it needs.
+              className="mt-2 rounded bg-background/60 p-2 text-start text-[11px] leading-snug whitespace-pre-wrap break-words"
             >
               {assistant.proposal.call.name}({JSON.stringify(assistant.proposal.call.arguments, null, 2)})
             </pre>

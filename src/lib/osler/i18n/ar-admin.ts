@@ -2434,4 +2434,5 @@ export const arAdmin = {
     "admin.assistant.chip.tickets": "هل هناك تذاكر دعم تستحق النظر؟",
     "admin.assistant.toolRead": "قراءة",
     "admin.assistant.toolWrite": "كتابة",
+    "admin.assistant.toolFailed": "(فشل)",
 } as const;

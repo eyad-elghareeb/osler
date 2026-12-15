@@ -2434,4 +2434,5 @@ export const enAdmin = {
     "admin.assistant.chip.tickets": "Any support tickets I should look at?",
     "admin.assistant.toolRead": "read",
     "admin.assistant.toolWrite": "write",
+    "admin.assistant.toolFailed": "(failed)",
 } as const;
