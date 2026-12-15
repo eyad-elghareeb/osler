@@ -1637,6 +1637,19 @@ export interface AiCapsState {
   monthResetsAt: string;
 }
 
+export type AiAssistantReply =
+  | { kind: "content"; content: string; toolCalls: Array<{ name: string; kind: "read" | "write"; ok: boolean }> }
+  | {
+      kind: "proposal";
+      token: string;
+      tool: string;
+      args: Record<string, unknown>;
+      summary: string;
+      call: { name: string; arguments: Record<string, unknown> };
+      toolCalls?: Array<{ name: string; kind: "read" | "write"; ok: boolean }>;
+    }
+  | { kind: "refused"; reason: string; tool?: string };
+
 export interface AiUsage {
   today: {
     instanceTokens: number;
@@ -1676,6 +1689,16 @@ export const aiApi = {
   usage: () => authedFetch<AiUsage>("/v1/ai/usage"),
   /** Caps plus what has been spent against them: the panel needs both. */
   caps: () => authedFetch<AiCapsState>("/v1/admin/ai/caps"),
+  /** One assistant turn. Reads run; a write comes back as a proposal. */
+  assistant: (messages: Array<{ role: string; content: string }>) =>
+    authedFetch<AiAssistantReply>("/v1/admin/ai/assistant", "POST", { messages }),
+  /** Run the exact call a proposal was signed for. The token is spent once. */
+  assistantConfirm: (token: string) =>
+    authedFetch<{ ok: boolean; tool: string; summary: string; result?: unknown; error?: string }>(
+      "/v1/admin/ai/assistant/confirm",
+      "POST",
+      { token },
+    ),
   getConfig: () => adminApi.getSiteConfig(),
   putConfig: (config: Record<string, unknown>) => adminApi.putSiteConfig(config),
 };

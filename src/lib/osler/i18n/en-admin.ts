@@ -2413,4 +2413,23 @@ export const enAdmin = {
     "admin.ai.caps.resetNote": "Daily caps reset at 00:00 UTC and monthly caps on the 1st at 00:00 UTC. Nothing carries over: each day and each month starts with the full cap.",
     "admin.ai.caps.placeholderNote": "These numbers are placeholders, not a decision.",
     "admin.ai.feature.admin": "Admin assistant",
+
+    // ── Admin assistant ──
+    "admin.assistant.title": "Admin assistant",
+    "admin.assistant.open": "Ask the assistant",
+    "admin.assistant.close": "Close",
+    "admin.assistant.collapse": "Minimize",
+    "admin.assistant.clear": "Clear conversation",
+    "admin.assistant.send": "Send",
+    "admin.assistant.working": "Working…",
+    "admin.assistant.intro": "Ask me to look something up or change something. Reads run straight away; anything that changes the platform waits for your confirmation.",
+    "admin.assistant.placeholder": "Ask about content, users, tickets or config…",
+    "admin.assistant.proposalTitle": "Waiting for your confirmation",
+    "admin.assistant.confirm": "Confirm",
+    "admin.assistant.cancel": "Cancel",
+    "admin.assistant.confirmNote": "Nothing runs until you confirm, and it runs once.",
+    "admin.assistant.sessionNote": "The conversation stays while you move around the panel; a reload starts a new one.",
+    "admin.assistant.chip.pending": "What is waiting in the review queue?",
+    "admin.assistant.chip.stats": "How is this instance doing this week?",
+    "admin.assistant.chip.tickets": "Any support tickets I should look at?",
 } as const;

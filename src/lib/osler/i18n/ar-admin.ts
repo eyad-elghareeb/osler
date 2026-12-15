@@ -2413,4 +2413,23 @@ export const arAdmin = {
     "admin.ai.caps.resetNote": "تُصفَّر الحدود اليومية عند 00:00 بالتوقيت العالمي، والشهرية في أول الشهر الساعة 00:00. لا شيء يُرحَّل: كل يوم وكل شهر يبدأ بالحد كاملًا.",
     "admin.ai.caps.placeholderNote": "هذه الأرقام مؤقتة وليست قرارًا.",
     "admin.ai.feature.admin": "مساعد المسؤول",
+
+    // ── مساعد المسؤول ──
+    "admin.assistant.title": "مساعد المسؤول",
+    "admin.assistant.open": "اسأل المساعد",
+    "admin.assistant.close": "إغلاق",
+    "admin.assistant.collapse": "تصغير",
+    "admin.assistant.clear": "مسح المحادثة",
+    "admin.assistant.send": "إرسال",
+    "admin.assistant.working": "جارٍ العمل…",
+    "admin.assistant.intro": "اطلب مني البحث عن شيء أو تغييره. القراءة تُنفَّذ فورًا، وأي تغيير في المنصّة ينتظر تأكيدك.",
+    "admin.assistant.placeholder": "اسأل عن المحتوى أو المستخدمين أو التذاكر أو الإعدادات…",
+    "admin.assistant.proposalTitle": "بانتظار تأكيدك",
+    "admin.assistant.confirm": "تأكيد",
+    "admin.assistant.cancel": "إلغاء",
+    "admin.assistant.confirmNote": "لا شيء يُنفَّذ قبل تأكيدك، ويُنفَّذ مرة واحدة.",
+    "admin.assistant.sessionNote": "تبقى المحادثة أثناء تنقّلك في اللوحة؛ وإعادة التحميل تبدأ محادثة جديدة.",
+    "admin.assistant.chip.pending": "ما المنتظر في قائمة المراجعة؟",
+    "admin.assistant.chip.stats": "كيف حال هذه النسخة هذا الأسبوع؟",
+    "admin.assistant.chip.tickets": "هل هناك تذاكر دعم تستحق النظر؟",
 } as const;

@@ -193,7 +193,8 @@
     "test:text-box": "node scripts/test-text-box.mjs",
     "test:csp-connect": "node scripts/test-csp-connect.mjs",
     "test:pdf-viewer-default": "node scripts/test-pdf-viewer-default.mjs",
-    "test:ai-instance": "node scripts/test-ai-instance-client.mjs"
+    "test:ai-instance": "node scripts/test-ai-instance-client.mjs",
+    "test:admin-assistant-nav": "node scripts/test-admin-assistant-nav.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

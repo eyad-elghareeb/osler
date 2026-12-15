@@ -4,6 +4,8 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { CloudOff } from "lucide-react";
 import { AdminShell } from "@/components/osler/admin/admin-shell";
+import { AdminAssistantProvider } from "@/components/osler/admin/admin-assistant-provider";
+import { AdminAssistantWindow } from "@/components/osler/admin/admin-assistant-window";
 import { LoadingState } from "@/components/osler/ui-primitives";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
@@ -98,6 +100,16 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     );
   }
 
-  return <AdminShell>{children}</AdminShell>;
+  // The assistant lives here, beside the pages rather than inside one: a route
+  // change swaps `children` and leaves the provider and its window mounted, so
+  // the conversation survives navigation.
+  return (
+    <AdminShell>
+      <AdminAssistantProvider>
+        <AdminAssistantWindow />
+        {children}
+      </AdminAssistantProvider>
+    </AdminShell>
+  );
 }
 

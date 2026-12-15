@@ -1,0 +1,222 @@
+"use client";
+
+/**
+ * The assistant's window: floating over the panel, never a page.
+ *
+ * Collapsed it is one button in the corner; open it is a panel at desktop
+ * widths and a full-width sheet at phone widths, so it never sits on top of the
+ * panel's own controls on a small screen. The conversation and both of those
+ * flags live in the provider above the routes, so navigating between admin
+ * pages neither closes it nor clears it.
+ */
+
+import * as React from "react";
+import { Bot, Check, ChevronDown, Loader2, Send, Trash2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { useAdminIdentity } from "@/components/osler/admin/admin-context";
+import { useAdminAssistant } from "@/components/osler/admin/admin-assistant-provider";
+import { cn } from "@/lib/utils";
+
+/** Starting points, not a menu: each one sends a turn when clicked. */
+const CHIPS = ["admin.assistant.chip.pending", "admin.assistant.chip.stats", "admin.assistant.chip.tickets"] as const;
+
+export function AdminAssistantWindow() {
+  const { t } = useI18n();
+  const identity = useAdminIdentity();
+  const assistant = useAdminAssistant();
+  const [draft, setDraft] = React.useState("");
+  const scrollRef = React.useRef<HTMLDivElement | null>(null);
+
+  // A new message scrolls the transcript, never the page behind it.
+  React.useEffect(() => {
+    const node = scrollRef.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [assistant.messages.length, assistant.proposal, assistant.busy]);
+
+  // Admin-only in the markup: a content admin or anyone else renders nothing at
+  // all, and the route refuses them too.
+  if (identity.user.role !== "admin") return null;
+
+  if (assistant.collapsed) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          assistant.setCollapsed(false);
+          assistant.setOpen(true);
+        }}
+        className="fixed bottom-4 end-4 z-50 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg"
+        aria-label={t("admin.assistant.open")}
+      >
+        <Bot className="size-5" />
+      </button>
+    );
+  }
+
+  if (!assistant.open) {
+    return (
+      <button
+        type="button"
+        onClick={() => assistant.setOpen(true)}
+        className="fixed bottom-4 end-4 z-50 flex items-center gap-2 rounded-full bg-primary px-4 py-3 text-sm font-medium text-primary-foreground shadow-lg"
+      >
+        <Bot className="size-4" />
+        {t("admin.assistant.open")}
+      </button>
+    );
+  }
+
+  const submit = () => {
+    const text = draft.trim();
+    if (!text) return;
+    setDraft("");
+    void assistant.send(text);
+  };
+
+  return (
+    <div
+      className={cn(
+        "fixed z-50 flex flex-col border border-border bg-card shadow-2xl",
+        // A sheet on a phone, a floating panel above it.
+        "inset-x-0 bottom-0 h-[85dvh] rounded-t-2xl",
+        "sm:inset-x-auto sm:bottom-4 sm:end-4 sm:h-[560px] sm:w-[420px] sm:rounded-2xl",
+      )}
+      role="dialog"
+      aria-label={t("admin.assistant.title")}
+    >
+      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+        <Bot className="size-4 text-primary" />
+        <span className="text-sm font-semibold">{t("admin.assistant.title")}</span>
+        <div className="ms-auto flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label={t("admin.assistant.clear")}
+            onClick={assistant.clear}
+            disabled={assistant.busy || assistant.messages.length === 0}
+          >
+            <Trash2 className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label={t("admin.assistant.collapse")}
+            onClick={() => assistant.setCollapsed(true)}
+          >
+            <ChevronDown className="size-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7"
+            aria-label={t("admin.assistant.close")}
+            onClick={() => assistant.setOpen(false)}
+          >
+            <X className="size-4" />
+          </Button>
+        </div>
+      </div>
+
+      <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
+        {assistant.messages.length === 0 ? (
+          <div className="space-y-3">
+            <p className="text-xs text-muted-foreground">{t("admin.assistant.intro")}</p>
+            <div className="flex flex-wrap gap-2">
+              {CHIPS.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => void assistant.send(t(key))}
+                  className="rounded-full border border-border px-3 py-1 text-xs hover:bg-muted"
+                >
+                  {t(key)}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {assistant.messages.map((message) => (
+          <div key={message.id} className={cn("text-sm", message.role === "user" ? "text-end" : "text-start")}>
+            <div
+              className={cn(
+                "inline-block max-w-[92%] whitespace-pre-wrap rounded-2xl px-3 py-2",
+                message.role === "user" ? "bg-primary text-primary-foreground" : "bg-muted",
+              )}
+            >
+              {message.content}
+            </div>
+            {message.tools?.length ? (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {message.tools.map((tool, index) => (
+                  <span
+                    key={`${tool.name}-${index}`}
+                    className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+                  >
+                    {tool.kind === "read" ? "read" : "write"}: {tool.name}
+                    {tool.ok ? "" : " (failed)"}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ))}
+
+        {assistant.proposal ? (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3">
+            <p className="text-xs font-semibold">{t("admin.assistant.proposalTitle")}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{assistant.proposal.summary}</p>
+            <pre className="mt-2 max-h-32 overflow-auto rounded bg-background/60 p-2 text-[11px] leading-snug">
+              {assistant.proposal.call.name}({JSON.stringify(assistant.proposal.call.arguments, null, 2)})
+            </pre>
+            <div className="mt-2 flex gap-2">
+              <Button size="sm" onClick={() => void assistant.confirm()} disabled={assistant.busy}>
+                {assistant.busy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
+                <span className="ms-1">{t("admin.assistant.confirm")}</span>
+              </Button>
+              <Button size="sm" variant="outline" onClick={assistant.cancel} disabled={assistant.busy}>
+                <X className="size-4" />
+                <span className="ms-1">{t("admin.assistant.cancel")}</span>
+              </Button>
+            </div>
+            <p className="mt-2 text-[11px] text-muted-foreground">{t("admin.assistant.confirmNote")}</p>
+          </div>
+        ) : null}
+
+        {assistant.busy ? (
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="size-3 animate-spin" />
+            {t("admin.assistant.working")}
+          </div>
+        ) : null}
+        {assistant.error ? <p className="text-xs text-destructive">{assistant.error}</p> : null}
+      </div>
+
+      <div className="border-t border-border p-2">
+        <div className="flex items-end gap-2">
+          <Textarea
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                submit();
+              }
+            }}
+            rows={2}
+            placeholder={t("admin.assistant.placeholder")}
+            className="min-h-[44px] resize-none text-sm"
+          />
+          <Button size="icon" onClick={submit} disabled={assistant.busy || !draft.trim()} aria-label={t("admin.assistant.send")}>
+            <Send className="size-4" />
+          </Button>
+        </div>
+        <p className="mt-1 text-[11px] text-muted-foreground">{t("admin.assistant.sessionNote")}</p>
+      </div>
+    </div>
+  );
+}
