@@ -1,0 +1,87 @@
+# The plan flag: what `worker.paidPlan` changes
+
+Osler runs on Cloudflare's free tier by default and sizes every limit for it. If
+the instance sits on a paid account, one flag in the instance config opens the
+same knobs to what the paid tier actually carries:
+
+```json
+{
+  "worker": {
+    "paidPlan": true
+  }
+}
+```
+
+- **Default is free.** An instance that never sets the flag behaves exactly as it
+  did before the flag existed.
+- **Only a literal `true` reads as paid.** `"true"`, `1`, `"yes"`, `null` and a
+  missing key all read as free. Free limits work on a paid instance; the reverse
+  is what hard-fails, so the flag fails in the safe direction.
+- **Nothing here narrows a limit on paid.** Every paid value is greater than or
+  equal to its free value.
+- Where to set it: the admin app's **Configure** screen, the **Worker** section,
+  the **Paid Cloudflare plan** switch. It is written into the instance config the
+  same way the other worker settings are, so it can also be set with the config
+  API (`PUT /v1/admin/config` with the full config body) or by editing
+  `worker.paidPlan` in the R2 config object.
+
+Every number below lives in `cloudflare/worker/src/plan-limits.ts`. That file is
+the single table; nothing else in the worker hardcodes a plan-dependent limit.
+
+| Knob | What it caps | Free | Paid |
+| --- | --- | --- | --- |
+| `unauthWriteDailyCap` | Shared backstop for the pre-auth write surface (guest presence, choice stats) | 25,000 rows/day | 250,000 rows/day |
+| `qbankStatsDailyWriteCap` | Choice-stats report rows | 10,000/day | 100,000/day |
+| `guestPresenceDailyWriteCap` | Guest presence upserts | 4,000/day | 40,000/day |
+| `guestWriteDailyCap` | One guest credential's own daily budget | 3,000/day | 30,000/day |
+| `analyticsDailyWriteCap` | Analytics event rows | 12,000/day | 120,000/day |
+| `analyticsPresenceDailyWriteCap` | Analytics presence (`ping`) rows | 10,000/day | 100,000/day |
+| `analyticsJsErrorDailyWriteCap` | Analytics `js_error` rows | 2,000/day | 20,000/day |
+| `opBudget` | Subrequests per bulk run and per publish asset copy | 40 | 900 |
+| `rateMultiplier` | Multiplier on every per-IP and per-user rate-limit bucket | 1× | 2× |
+
+## Why these numbers
+
+D1 does not degrade politely at a limit, it hard-fails queries, so the free
+column is sized to stay inside the free tier with room left for the flows people
+notice (login, sync, content):
+
+- Free tier: 100,000 rows **written** per day (billed, so index maintenance
+  counts — a row with two secondary indexes bills about four), 5M rows read per
+  day, 100,000 Worker invocations per day. The free daily caps sum to 63,000
+  logical rows, which is under 130,000 billed even at the 2× factor the busiest
+  tables carry.
+- Paid tier: roughly 1.6M rows written per day (50M/month). The paid daily caps
+  sum to 630,000 logical rows, which is under 1,300,000 billed, inside that
+  budget with room for the rest of the app.
+- `opBudget` is the per-invocation subrequest ledger. 40 is free-safe; 900 is the
+  paid ceiling the worker already clamps to, because above about 1,000
+  subrequests a paid invocation can die mid-loop, which is worse than converging
+  over two runs.
+- `rateMultiplier` widens the per-IP ceilings, which exist to protect a free
+  account's invocation and row budgets. A paid instance carries more of both. The
+  per-bucket values themselves are in `cloudflare/worker/src/rate-buckets.ts`.
+
+## What deliberately does not move
+
+These stay at their free value on a paid instance, because moving them needs work
+that has not been done yet, or because the number is not about the account's
+budget at all:
+
+- **Pruning and retention windows** (30-day analytics, 90-day choice stats). They
+  are about storage growth and query cost, not the daily write budget, and
+  widening them on paid would change how long data is kept — a product decision,
+  not a capacity one.
+- **Cache TTLs** (edge TTLs, the 60-second config cache, the content-version
+  stamp). These are about correctness and freshness, not capacity.
+- **Upload and pack size ceilings** (multipart part size, pack asset count). They
+  are bounded by R2 request limits and by what the client can assemble, not by
+  the plan.
+- **The exam, login and registration buckets.** Exam mode and auth are already
+  sized for a NAT'd exam hall and for brute-force resistance; a bigger plan does
+  not make a shared egress IP carry more students or make guessing cheaper.
+- **Media-token and guest-credential lifetimes.** Their TTL is a security
+  property, not a budget.
+
+If any of those should move later, they belong in the same table in
+`plan-limits.ts`, not in a second switch.

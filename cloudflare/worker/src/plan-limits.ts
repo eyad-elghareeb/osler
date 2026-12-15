@@ -1,0 +1,109 @@
+// ---------------------------------------------------------------------------
+// One table for every limit the instance's plan moves.
+//
+// `worker.paidPlan` in the instance config is the single switch (see
+// worker-plan.ts for how it is read and cached). This module is the only place
+// that turns that switch into numbers, so the answer to "what changes on paid?"
+// is one file, not a grep.
+//
+// Two rules hold every number here:
+//
+//   FREE — comfortably inside Cloudflare's free ceilings, because D1 does not
+//   degrade politely when a limit is hit, it hard-fails queries. The free tier
+//   is 100K rows WRITTEN per day (billed, so index maintenance counts: a row
+//   with two secondary indexes is ~4), 5M rows read per day, and 100K Worker
+//   invocations per day. The free column below is sized so the write caps sum
+//   to well under 100K logical rows even if every one of them is spent, leaving
+//   room for login, sync and content, which are the flows people notice.
+//
+//   PAID — the paid tier is ~1.6M rows written per day (50M/month) and 25B rows
+//   read per month, so the same knobs open by roughly an order of magnitude
+//   while their SUM stays inside that budget. Nothing here is set to "the
+//   platform maximum": a cap that sits above the account budget protects
+//   nothing, because the platform limit is the thing that fails, and it fails
+//   for every query rather than shedding one feature.
+//
+// Anything not listed here was left at its free value on purpose — see
+// docs/plan-limits.md for the list and the reason for each.
+// ---------------------------------------------------------------------------
+
+import { isPaidPlan } from "./worker-plan";
+
+export interface PlanLimits {
+  /** Shared backstop for the pre-auth write surface (guest presence, qstats). */
+  unauthWriteDailyCap: number;
+  /** Choice-stats reports, logical rows/day. */
+  qbankStatsDailyWriteCap: number;
+  /** Guest presence upserts, one per device per day. */
+  guestPresenceDailyWriteCap: number;
+  /** One guest credential's own daily write budget. */
+  guestWriteDailyCap: number;
+  /** Analytics event rows/day. */
+  analyticsDailyWriteCap: number;
+  /** Analytics presence (ping) rows/day. */
+  analyticsPresenceDailyWriteCap: number;
+  /** Analytics js_error rows/day. */
+  analyticsJsErrorDailyWriteCap: number;
+  /** Per-invocation subrequest ledger for bulk tools and pack copies. */
+  opBudget: number;
+  /** Multiplier applied to every per-IP and per-user rate-limit bucket. */
+  rateMultiplier: number;
+}
+
+/** Today's numbers, unchanged: an instance that never sets the flag must behave
+ *  exactly as it did before the flag existed. */
+export const FREE_LIMITS: PlanLimits = {
+  unauthWriteDailyCap: 25_000,
+  qbankStatsDailyWriteCap: 10_000,
+  guestPresenceDailyWriteCap: 4_000,
+  guestWriteDailyCap: 3_000,
+  analyticsDailyWriteCap: 12_000,
+  analyticsPresenceDailyWriteCap: 10_000,
+  analyticsJsErrorDailyWriteCap: 2_000,
+  opBudget: 40,
+  rateMultiplier: 1,
+};
+
+/** The same knobs where the plan actually carries the budget. Sum of the daily
+ *  caps is 630K logical rows, which is under 1.3M billed even at the 2x
+ *  index-maintenance factor the busiest tables carry, against a paid budget of
+ *  roughly 1.6M written rows a day. */
+export const PAID_LIMITS: PlanLimits = {
+  unauthWriteDailyCap: 250_000,
+  qbankStatsDailyWriteCap: 100_000,
+  guestPresenceDailyWriteCap: 40_000,
+  guestWriteDailyCap: 30_000,
+  analyticsDailyWriteCap: 120_000,
+  analyticsPresenceDailyWriteCap: 100_000,
+  analyticsJsErrorDailyWriteCap: 20_000,
+  opBudget: 900,
+  rateMultiplier: 2,
+};
+
+/** The effective limits for this instance. `isPaidPlan()` is a memory read of
+ *  the flag cached once a minute per isolate, and it is false unless the config
+ *  says exactly `true` — a missing, null, "true"-as-string or malformed value
+ *  all read as free, which is the safe direction: free limits work on a paid
+ *  instance, and the reverse is what hard-fails. */
+export function planLimits(): PlanLimits {
+  return isPaidPlan() ? PAID_LIMITS : FREE_LIMITS;
+}
+
+/** "free" or "paid", for anything that shows the operator which column applies. */
+export function planName(): "free" | "paid" {
+  return isPaidPlan() ? "paid" : "free";
+}
+
+/** Every limit the flag moves, as free/paid pairs, for the admin panel and the
+ *  docs. Kept beside the table so the two cannot drift. */
+export const PLAN_LIMIT_NAMES: Array<{ key: keyof PlanLimits; label: string }> = [
+  { key: "unauthWriteDailyCap", label: "Unauthenticated write backstop (rows/day)" },
+  { key: "qbankStatsDailyWriteCap", label: "Choice-stats rows/day" },
+  { key: "guestPresenceDailyWriteCap", label: "Guest presence rows/day" },
+  { key: "guestWriteDailyCap", label: "One guest credential's rows/day" },
+  { key: "analyticsDailyWriteCap", label: "Analytics events/day" },
+  { key: "analyticsPresenceDailyWriteCap", label: "Analytics presence rows/day" },
+  { key: "analyticsJsErrorDailyWriteCap", label: "Analytics error rows/day" },
+  { key: "opBudget", label: "Subrequests per bulk run" },
+  { key: "rateMultiplier", label: "Rate-limit multiplier" },
+];

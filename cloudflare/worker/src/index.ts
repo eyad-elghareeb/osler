@@ -104,7 +104,8 @@ import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./teleme
 import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
-import { refreshWorkerPlan, invalidateWorkerPlan, isPaidPlan } from "./worker-plan";
+import { refreshWorkerPlan, invalidateWorkerPlan } from "./worker-plan";
+import { planLimits, planName, PLAN_LIMIT_NAMES, FREE_LIMITS, PAID_LIMITS } from "./plan-limits";
 import {
   aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
   aeWebVitals, aeErrors, aeAiUsage, aeVisitorsNow, aeActiveSessions,
@@ -195,7 +196,7 @@ const ANALYTICS_MAX_DETAIL_BYTES = 512;
 // are the flows users actually notice. The cap MUST actually stop event
 // writes (see planShed): D1 started hard-failing queries on limit breach in
 // Sep 2026, so an advisory cap would trade a panel for the whole app.
-const ANALYTICS_DAILY_WRITE_CAP = 12_000;
+// Free value 12_000; the effective number comes from plan-limits.ts.
 
 // Per-day cap for `ping` presence writes (its own daily counter). A ping
 // never becomes an analytics_events row - it upserts one row in
@@ -204,7 +205,7 @@ const ANALYTICS_DAILY_WRITE_CAP = 12_000;
 // at most every HEARTBEAT_MIN_INTERVAL_MS, so this covers ~600 tab-hours/day
 // with headroom. At the cap, idle-tab visibility degrades to an undercount in
 // "visitors now" while measurements keep flowing.
-const ANALYTICS_PRESENCE_DAILY_WRITE_CAP = 10_000;
+// Free value 10_000; the effective number comes from plan-limits.ts.
 
 // Per-day sub-cap for `js_error` rows, counted on its own daily counter.
 // Errors are the one event type whose volume is driven by a DEFECT rather than
@@ -216,7 +217,7 @@ const ANALYTICS_PRESENCE_DAILY_WRITE_CAP = 10_000;
 // A genuine rare error still lands well inside this budget (it is the top of
 // the panel, not the tail), so the cap costs fidelity only for a message that
 // has already been reported thousands of times.
-const ANALYTICS_JS_ERROR_DAILY_WRITE_CAP = 2_000;
+// Free value 2_000; the effective number comes from plan-limits.ts.
 
 // Per-question choice stats ("62% of users chose B") — pre-aggregated counters
 // in question_choice_stats, one upsert row per answered question per finished
@@ -232,7 +233,7 @@ const QBANK_STATS_ID_MAX_LEN = 160;
 // of the free tier's account-wide 100K), while current traffic sits near 5.5K
 // logical (~14K billed) - leaving 2x headroom for a class-sized exam day before
 // the cap sheds rather than letting the account limit fail every query.
-const QBANK_STATS_DAILY_WRITE_CAP = 10_000;
+// Free value 10_000; the effective number comes from plan-limits.ts.
 
 // ── Global guard for UNAUTHENTICATED writes ──
 // The pre-auth write routes (guest presence, analytics, qbank stats) each carry
@@ -247,29 +248,29 @@ const QBANK_STATS_DAILY_WRITE_CAP = 10_000;
 // minute exhausted the old 25K in about 35 minutes, after which every guest's
 // presence and stats stopped and signed-in students got a user-visible 429 on
 // qstats: a cheap global denial of service. The real ceiling is now per
-// credential (see GUEST_WRITE_DAILY_CAP), and this number is sized so a single
+// credential (see plan-limits.ts), and this number is sized so a single
 // caller can never spend it alone. On a free instance it also has to stay under
 // the account-wide 100K/day D1 write budget, which is why the paid figure — the
 // order of magnitude the backstop wants to be — is only used where the plan
 // actually carries that budget. Above the budget the cap protects nothing: D1
 // hard-fails the writes it was meant to ration.
-const UNAUTH_WRITE_DAILY_CAP = 25_000;
-const UNAUTH_WRITE_DAILY_CAP_PAID = 250_000;
+// Free value 25_000; the effective number comes from plan-limits.ts.
+// Paid value 250_000; the effective number comes from plan-limits.ts.
 // Guest presence is one upsert row per device per day, so its own sub-cap is
 // far below the shared one: it is the cheapest flow to lose (an admin stat)
 // and the cheapest to flood (no account, no form).
-const GUEST_PRESENCE_DAILY_WRITE_CAP = 4_000;
+// Free value 4_000; the effective number comes from plan-limits.ts.
 // Per-credential ceiling on the guest write routes, counted on a counter keyed
 // by the credential's contributor id. 3,000 logical rows is roughly 1,500
 // answered questions (each answer is a stats upsert plus a respondent row) plus
 // a presence report a day — far above any real student's day, and small enough
 // that exhausting the shared backstop takes many distinct credentials, each of
 // which costs a Turnstile solve to mint.
-const GUEST_WRITE_DAILY_CAP = 3_000;
+// Free value 3_000; the effective number comes from plan-limits.ts.
 
 /** The shared unauthenticated-write backstop for this instance's plan. */
 function unauthWriteDailyCap(): number {
-  return isPaidPlan() ? UNAUTH_WRITE_DAILY_CAP_PAID : UNAUTH_WRITE_DAILY_CAP;
+  return planLimits().unauthWriteDailyCap;
 }
 
 /** Slice of the shared backstop that only signed-in callers may spend.
@@ -1176,15 +1177,20 @@ function rateLimit(ip: string, bucket: RateLimitBucket): boolean {
   const t = now();
   let ipEntry = RATE_LIMIT_BUCKETS.get(ipKey);
   if (!ipEntry || ipEntry.expiresAt < t) ipEntry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
+  // The plan multiplier widens every bucket at once on a paid instance: the
+  // ceilings exist to protect a free account's invocation and row budgets, and
+  // a paid instance carries more of both. It never narrows anything, so a wrong
+  // flag reading as free is the only failure mode, and that one is safe.
+  const planMultiplier = planLimits().rateMultiplier;
   ipEntry.count += 1;
   RATE_LIMIT_BUCKETS.set(ipKey, ipEntry);
-  if (ipEntry.count > RATE_LIMIT_MAX["ip:global"]) return false;
+  if (ipEntry.count > RATE_LIMIT_MAX["ip:global"] * planMultiplier) return false;
   let entry = RATE_LIMIT_BUCKETS.get(bucketKey);
   if (!entry || entry.expiresAt < t) entry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
   entry.count += 1;
   RATE_LIMIT_BUCKETS.set(bucketKey, entry);
   if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
-  return entry.count <= RATE_LIMIT_MAX[bucket];
+  return entry.count <= RATE_LIMIT_MAX[bucket] * planMultiplier;
 }
 
 /** Per-USER rate limit for authenticated routes. Same window/prune as
@@ -1199,7 +1205,7 @@ function rateLimitUser(userId: string, bucket: RateLimitBucket): boolean {
   entry.count += 1;
   RATE_LIMIT_BUCKETS.set(key, entry);
   if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
-  return entry.count <= RATE_LIMIT_MAX[bucket];
+  return entry.count <= RATE_LIMIT_MAX[bucket] * planLimits().rateMultiplier;
 }
 
 /** Entry ceiling for the in-memory rate-limit table, plus the cheap bounded
@@ -4541,8 +4547,8 @@ const ANALYTICS_VALID_CONNECTIONS = new Set([
 // on the account — splitting into shards does not multiply it). Telemetry
 // that ignored caps could exhaust this in minutes, taking down auth, sync,
 // and content management with it. Two flows are capped per day:
-//   analytics — ANALYTICS_DAILY_WRITE_CAP rows
-//   qstats    — QBANK_STATS_DAILY_WRITE_CAP row writes
+//   analytics — the analytics daily cap (plan-limits.ts)
+//   qstats    — the choice-stats daily cap (plan-limits.ts)
 // Together with the uncapped-but-bounded sync/auth writes, a ~1000-MAU
 // deployment stays inside the budget (see README "Free-tier capacity").
 //
@@ -4835,9 +4841,9 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   // Shed cheapest-information-first so a scarce budget is spent on the panels
   // that actually diagnose regressions. See analytics-shed.ts for the ordering
   // and why arrival order made a positional splice wrong.
-  const analyticsAtCap = !(await dailyWriteCountOk(env, "analytics", ANALYTICS_DAILY_WRITE_CAP));
-  const jsErrorAtCap = !(await dailyWriteCountOk(env, "analytics_js_error", ANALYTICS_JS_ERROR_DAILY_WRITE_CAP));
-  const presenceAtCap = !(await dailyWriteCountOk(env, "analytics_presence", ANALYTICS_PRESENCE_DAILY_WRITE_CAP));
+  const analyticsAtCap = !(await dailyWriteCountOk(env, "analytics", planLimits().analyticsDailyWriteCap));
+  const jsErrorAtCap = !(await dailyWriteCountOk(env, "analytics_js_error", planLimits().analyticsJsErrorDailyWriteCap));
+  const presenceAtCap = !(await dailyWriteCountOk(env, "analytics_presence", planLimits().analyticsPresenceDailyWriteCap));
   const { kept, droppedPings, droppedJsErrors, droppedEvents } = planShed(candidates, { analyticsAtCap, jsErrorAtCap, presenceAtCap });
 
   // Any accepted batch also refreshes this session's presence row, so an
@@ -4912,7 +4918,7 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
  * (the respondent table records THAT a question was answered, not the
  * choice). Guests are included because the deployed app runs most sessions
  * as local guests; abuse is bounded by the per-IP / per-user rate limits,
- * the shared UNAUTH_WRITE_DAILY_CAP and QBANK_STATS_DAILY_WRITE_CAP.
+ * the shared unauth backstop and the choice-stats cap (see plan-limits.ts).
  */
 
 function sanitizeStatsId(raw: unknown): string | null {
@@ -4929,7 +4935,7 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
   if (contentLength > 100_000) {
     return json({ error: "Request body too large" }, 413, origin, log);
   }
-  if (!(await dailyWriteCountOk(env, "qstats", QBANK_STATS_DAILY_WRITE_CAP))
+  if (!(await dailyWriteCountOk(env, "qstats", planLimits().qbankStatsDailyWriteCap))
     || !(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCapFor(!!session)))) {
     return json({ error: "Choice stats daily write cap reached" }, 429, origin, log);
   }
@@ -4971,7 +4977,7 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
   // credential can no longer exhaust the shared backstop and 429 every other
   // student for the rest of the day.
   const budgetCounter = guestWriteCounter(aid);
-  if (!(await dailyWriteCountOk(env, budgetCounter, GUEST_WRITE_DAILY_CAP))) {
+  if (!(await dailyWriteCountOk(env, budgetCounter, planLimits().guestWriteDailyCap))) {
     return json({ error: "Choice stats daily write cap reached for this device" }, 429, origin, log);
   }
   const seen = new Set<string>();
@@ -6459,8 +6465,8 @@ async function r2BucketBytes(env: Env): Promise<number | null> {
       r2MonthlyClassB: 10_000_000,
       workerCpuTimeMs: 10,
       workerSubrequests: 50,
-      analyticsDailyWriteCap: ANALYTICS_DAILY_WRITE_CAP,
-      qstatsDailyWriteCap: QBANK_STATS_DAILY_WRITE_CAP,
+      analyticsDailyWriteCap: planLimits().analyticsDailyWriteCap,
+      qstatsDailyWriteCap: planLimits().qbankStatsDailyWriteCap,
     };
 
     // Table stats with estimated byte sizes. `shard` names the D1 database
@@ -6672,12 +6678,17 @@ async function r2BucketBytes(env: Env): Promise<number | null> {
       d1Databases: live.d1Databases ?? undefined,
       d1DatabaseLimitBytes: D1_FREE_TIER_DB_BYTES,
       d1Shards: d1ShardCount(env),
+      // The quota these throttles protect depends on the plan the operator
+      // declared, so the panel says which one it is protecting instead of
+      // always naming the free tier.
+      plan: planName(),
+      planLimits: PLAN_LIMIT_NAMES.map(({ key, label }) => ({ name: label, free: FREE_LIMITS[key], paid: PAID_LIMITS[key], active: planLimits()[key] })),
       safetyThrottles: [
-        { name: "Analytics Daily Write Cap", threshold: `${ANALYTICS_DAILY_WRITE_CAP.toLocaleString("en-US")} / day`, status: "active", protectedQuota: "D1 Database Writes (100k/day)" },
-        { name: "QBank Choice Stats Write Cap", threshold: `${QBANK_STATS_DAILY_WRITE_CAP.toLocaleString("en-US")} / day`, status: "active", protectedQuota: "D1 Database Writes (100k/day)" },
+        { name: "Analytics Daily Write Cap", threshold: `${planLimits().analyticsDailyWriteCap.toLocaleString("en-US")} / day`, status: "active", protectedQuota: planName() === "paid" ? "D1 Database Writes (paid tier)" : "D1 Database Writes (100k/day)" },
+        { name: "QBank Choice Stats Write Cap", threshold: `${planLimits().qbankStatsDailyWriteCap.toLocaleString("en-US")} / day`, status: "active", protectedQuota: planName() === "paid" ? "D1 Database Writes (paid tier)" : "D1 Database Writes (100k/day)" },
         { name: "Per-IP Analytics Ingest Rate Limit", threshold: "12 batches / min", status: "active", protectedQuota: "Worker Requests & D1 Writes" },
         { name: "Per-User Analytics Rate Limit", threshold: "12 batches / min", status: "active", protectedQuota: "D1 User Write Quota" },
-        { name: "Subrequest Batch Chunking", threshold: "Bounded ≤40 / run", status: "active", protectedQuota: "Worker Subrequests (50/req free cap)" },
+        { name: "Subrequest Batch Chunking", threshold: `Bounded ≤${planLimits().opBudget} / run`, status: "active", protectedQuota: planName() === "paid" ? "Worker Subrequests (paid cap)" : "Worker Subrequests (50/req free cap)" },
         { name: "Automated Data Pruning Crons", threshold: "30-day analytics / 90-day qstats", status: "active", protectedQuota: "D1 Storage & Row Budgets" },
         { name: "Client PII & Token Redaction", threshold: "6 scrub regexes", status: "active", protectedQuota: "Telemetry Privacy" },
       ],
@@ -10862,9 +10873,9 @@ export default {
         // write quota login and sync need. The per-credential budget is what
         // stops one device from spending the shared backstop alone.
         const presenceBudget = guestWriteCounter(aid);
-        if (!(await dailyWriteCountOk(env, presenceBudget, GUEST_WRITE_DAILY_CAP))
+        if (!(await dailyWriteCountOk(env, presenceBudget, planLimits().guestWriteDailyCap))
           || !(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCapFor(!!presenceSession)))
-          || !(await dailyWriteCountOk(env, "guest_presence", GUEST_PRESENCE_DAILY_WRITE_CAP))) {
+          || !(await dailyWriteCountOk(env, "guest_presence", planLimits().guestPresenceDailyWriteCap))) {
           return json({ ok: true }, 200, origin, log);
         }
         try {
@@ -10889,7 +10900,7 @@ export default {
       // sit BEFORE the authenticated-route gate: the deployed app runs most
       // sessions as guests (local-only), and those would otherwise 401 before
       // anything reached the database. Guests are rate-limited per IP; the
-      // global daily write cap (ANALYTICS_DAILY_WRITE_CAP) backstops abuse.
+      // global daily write cap (plan-limits.ts) backstops abuse.
       if (request.method === "POST" && url.pathname === "/v1/analytics/events") {
         if (!rateLimit(ip, "analytics")) return json({ error: "Too many requests" }, 429, origin, log);
         const ingestSession = await requireUser(request, env, ctx);

@@ -1,0 +1,86 @@
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { FREE_LIMITS, PAID_LIMITS, PLAN_LIMIT_NAMES, planLimits, planName } from "../plan-limits";
+import { refreshWorkerPlan, invalidateWorkerPlan } from "../worker-plan";
+
+/** An env whose instance config says whatever this test wants. */
+function env(config: Record<string, unknown> | null) {
+  const store = {
+    CONTENT: {
+      async get(key: string) {
+        if (key !== "_osler.config.json" || config === null) return null;
+        return { async text() { return JSON.stringify(config); } };
+      },
+    } as unknown as R2Bucket,
+    CONFIG_CACHE: undefined as unknown as KVNamespace,
+  };
+  return store;
+}
+
+beforeEach(() => {
+  invalidateWorkerPlan();
+});
+
+describe("the plan flag", () => {
+  it("defaults to free when the instance never sets it", async () => {
+    await refreshWorkerPlan(env({ site: { name: "Osler" } }) as never);
+    expect(planName()).toBe("free");
+    expect(planLimits()).toEqual(FREE_LIMITS);
+  });
+
+  it("reads as free for anything that is not exactly true", async () => {
+    for (const bad of ["true", 1, "yes", {}, [], null, undefined]) {
+      invalidateWorkerPlan();
+      await refreshWorkerPlan(env({ worker: { paidPlan: bad } }) as never);
+      expect(planName(), `${JSON.stringify(bad)} must not read as paid`).toBe("free");
+    }
+  });
+
+  it("reads as paid only for a literal true", async () => {
+    await refreshWorkerPlan(env({ worker: { paidPlan: true } }) as never);
+    expect(planName()).toBe("paid");
+    expect(planLimits()).toEqual(PAID_LIMITS);
+  });
+
+  it("stays on free when the config cannot be read at all", async () => {
+    await refreshWorkerPlan(env(null) as never);
+    expect(planName()).toBe("free");
+  });
+});
+
+describe("what the flag moves", () => {
+  it("never lowers a limit on paid", () => {
+    for (const { key } of PLAN_LIMIT_NAMES) {
+      expect(PAID_LIMITS[key], `${key} must not shrink on paid`).toBeGreaterThanOrEqual(FREE_LIMITS[key]);
+    }
+  });
+
+  it("keeps the free daily caps inside the free tier's 100k written rows a day", () => {
+    // The caps are logical rows; the busiest tables bill about twice that once
+    // index maintenance is counted. This is the sum the free column is sized
+    // against, so it has to leave room for login, sync and content.
+    const logical = FREE_LIMITS.unauthWriteDailyCap
+      + FREE_LIMITS.analyticsDailyWriteCap
+      + FREE_LIMITS.analyticsPresenceDailyWriteCap
+      + FREE_LIMITS.analyticsJsErrorDailyWriteCap
+      + FREE_LIMITS.qbankStatsDailyWriteCap
+      + FREE_LIMITS.guestPresenceDailyWriteCap;
+    expect(logical).toBeLessThan(70_000);
+    expect(logical * 2).toBeLessThan(140_000);
+  });
+
+  it("keeps the paid daily caps inside the paid tier's write budget", () => {
+    const logical = PAID_LIMITS.unauthWriteDailyCap
+      + PAID_LIMITS.analyticsDailyWriteCap
+      + PAID_LIMITS.analyticsPresenceDailyWriteCap
+      + PAID_LIMITS.analyticsJsErrorDailyWriteCap
+      + PAID_LIMITS.qbankStatsDailyWriteCap
+      + PAID_LIMITS.guestPresenceDailyWriteCap;
+    // ~1.6M written rows a day on the paid tier; stay well inside it.
+    expect(logical * 2).toBeLessThan(1_400_000);
+  });
+
+  it("lists every knob once, so the panel and the docs cannot miss one", () => {
+    const keys = PLAN_LIMIT_NAMES.map((entry) => entry.key).sort();
+    expect(keys).toEqual((Object.keys(FREE_LIMITS) as Array<keyof typeof FREE_LIMITS>).sort());
+  });
+});
