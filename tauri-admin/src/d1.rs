@@ -394,6 +394,18 @@ pub fn add_bookmark(list: &mut Vec<BookmarkRecord>, record: BookmarkRecord) -> b
 // ─── commands ───────────────────────────────────────────────────────────────
 
 /// Where wrangler runs: the Worker folder of the project.
+/// The databases this instance has, for callers outside this module.
+pub(crate) fn targets_pub(root: &Path) -> Result<Vec<D1Target>, String> {
+    targets_from_project(root)
+}
+
+/// Take one database's backup, for callers outside this module. The upgrade
+/// runner calls exactly this, so an upgrade's backup and a backup taken by hand
+/// are the same code and cannot drift apart.
+pub(crate) fn export_database_pub(root: &Path, target: &D1Target) -> Result<(PathBuf, u64), String> {
+    export_database(root, target)
+}
+
 pub(crate) fn worker_dir_pub(root: &Path) -> PathBuf {
     worker_dir(root)
 }

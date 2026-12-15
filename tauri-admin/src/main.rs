@@ -7,7 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use osler_admin_lib::commands::{ProjectRoot, RunnerState};
-use osler_admin_lib::{app_update, cf_limits, commands, config, core_sync, credential_health, d1, deploy, diagnostics, github, health, instance_updater, instances, prereq, r2_backup, setup, worker_logs};
+use osler_admin_lib::{app_update, cf_limits, commands, config, core_sync, credential_health, d1, deploy, diagnostics, github, health, instance_updater, instances, prereq, r2_backup, setup, upgrade, worker_logs};
 use std::sync::Arc;
 
 /// Run one command line and return the exit code, or None when there is no
@@ -102,6 +102,7 @@ fn main() {
             d1::d1_targets,
             d1::d1_migration_status,
             d1::d1_backup,
+            upgrade::upgrade_plan,
             d1::d1_apply_migrations,
             d1::d1_backups,
             d1::d1_restore,
