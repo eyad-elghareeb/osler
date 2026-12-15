@@ -14,7 +14,7 @@
  *   - the last 30 seconds of a token's life still put the token in the URL
  *     rather than falling back to the week-long credential.
  */
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runNpx } from "./lib/npx.mjs";
@@ -101,9 +101,40 @@ const nearExpiry = withMediaToken(`${API}/v1/content/qbank/y.json`);
 check("a token inside its last 30 seconds still rides in the URL", nearExpiry.includes("m=media-expiring") && !nearExpiry.includes("g="));
 check("a token inside its last 30 seconds is not offered for a new mint", mediaTokenValue() === null);
 
+
+// 7. A page that never minted. Only the pack fetch ever called
+//    ensureMediaToken, so a student who landed straight on a video or an
+//    article never minted one: every content URL there carried the week-long
+//    guest credential, and the listener that recovers a lecture whose token
+//    dies mid-playback was never installed. The first content URL with no token
+//    must start one mint and install that listener, without delaying the URL.
+const warmBundle = path.join(out, "media-token-warm.cjs");
+copyFileSync(bundle, warmBundle);
+const listeners = [];
+globalThis.window = { addEventListener: (...args) => listeners.push(args) };
+globalThis.document = { addEventListener: () => {}, visibilityState: "visible" };
+let warmMints = 0;
+globalThis.fetch = async () => {
+  warmMints += 1;
+  return { ok: true, status: 200, json: async () => ({ token: "media-warm", expiresAt: Date.now() + 15 * 60 * 1000 }) };
+};
+const warm = await import(`file://${warmBundle}`);
+const coldUrl = warm.withMediaToken(`${API}/v1/content/qbank/z.json`);
+check("a page that never minted still renders with the guest credential", coldUrl.includes("g=guest-credential"));
+await new Promise((resolve) => setTimeout(resolve, 25));
+check("a page that never minted starts exactly one mint", warmMints === 1);
+check("a page that never minted installs the media error listener", listeners.some(([type]) => type === "error"));
+check("after that mint the next URL carries m=", warm.withMediaToken(`${API}/v1/content/qbank/z2.json`).includes("m=media-warm"));
+delete globalThis.window;
+delete globalThis.document;
+
 const failed = checks.filter((c) => !c.ok);
 if (failed.length) {
   console.error(`test-media-token: ${failed.length} check(s) failed`);
   process.exit(1);
 }
 console.log(`test-media-token: ${checks.length} checks passed`);
+// A successful mint under the stubbed window schedules its own 12-minute
+// refresh timer, which would hold the Node event loop open after the checks
+// are done. Exit explicitly instead of waiting it out.
+process.exit(0);
