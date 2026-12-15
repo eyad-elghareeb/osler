@@ -271,7 +271,7 @@ export function AiProviderSettingsSection() {
             <Input
               type="number"
               min={0}
-              value={String(ai.defaultAllowance?.tokensPerDay ?? 20000)}
+              value={String(ai.defaultAllowance?.tokensPerDay ?? 60000)}
               onChange={(event) => setAi((prev) => ({
                 ...prev,
                 defaultAllowance: { ...(prev.defaultAllowance ?? {}), tokensPerDay: Number(event.target.value) || 0 },
@@ -283,7 +283,7 @@ export function AiProviderSettingsSection() {
               type="number"
               min={0}
               step="0.01"
-              value={String(ai.defaultAllowance?.usdPerDay ?? 0.5)}
+              value={String(ai.defaultAllowance?.usdPerDay ?? 0.25)}
               onChange={(event) => setAi((prev) => ({
                 ...prev,
                 defaultAllowance: { ...(prev.defaultAllowance ?? {}), usdPerDay: Number(event.target.value) || 0 },
@@ -291,7 +291,6 @@ export function AiProviderSettingsSection() {
             />
           </FormField>
         </div>
-        <p className="text-xs text-muted-foreground">{t("admin.ai.allowance.placeholderNote")}</p>
         <Button onClick={save} disabled={saving} className="w-full sm:w-auto">
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
           <span className="ms-2">{t("admin.ai.save")}</span>
@@ -337,7 +336,6 @@ export function AiProviderSettingsSection() {
           })}
         </div>
         <p className="text-xs text-muted-foreground">{t("admin.ai.caps.resetNote")}</p>
-        <p className="text-xs text-muted-foreground">{t("admin.ai.caps.placeholderNote")}</p>
       </Card>
 
       <Card className="p-6 space-y-4">

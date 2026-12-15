@@ -117,7 +117,14 @@ section on its own, which is what the tests pass). The shape it writes:
 ```
 
 `gateway` is `{ "accountId": "...", "id": "..." }` to route through a Cloudflare
-AI Gateway. The allowance and cap numbers above are placeholders.
+AI Gateway.
+
+The shipped numbers are the owner's, settled on 15 December 2026: 60,000 tokens
+and $0.25 a day per student, $8 a day and $120 a month for the instance. They
+were sized against DeepSeek's published prices at roughly $0.0004 per
+explanation, and the daily ceiling is what absorbs the peak-pricing doubling -
+a day of peak-hour use spends the same budget twice as fast, so the cap that
+protects the instance is the daily one, not the monthly.
 
 ## Endpoints
 

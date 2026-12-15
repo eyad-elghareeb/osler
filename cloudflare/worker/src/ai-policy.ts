@@ -31,8 +31,8 @@ export interface AiCaps {
  *  They default to a cap rather than to no cap because an unset ceiling on
  *  somebody else's money is the failure mode worth avoiding. */
 export const DEFAULT_CAPS: AiCaps = {
-  instanceUsdPerDay: 2,
-  instanceUsdPerMonth: 40,
+  instanceUsdPerDay: 8,
+  instanceUsdPerMonth: 120,
   studentUsdPerDay: 0.25,
 };
 
@@ -73,7 +73,11 @@ export interface AiSettings {
 export const AI_FEATURES = ["tutor", "explain", "grade", "osce", "admin"] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
 
-export const DEFAULT_ALLOWANCE: AiAllowance = { tokensPerDay: 20_000, usdPerDay: 0.5 };
+/** Sized against DeepSeek's published prices: an explanation is roughly
+ *  $0.0004, so a dollar a day per student was ~1,250 explanations. The owner
+ *  settled on 60,000 tokens and $0.25 a day per student, which is generous for
+ *  a study session and cheap if a whole cohort uses it at once. */
+export const DEFAULT_ALLOWANCE: AiAllowance = { tokensPerDay: 60_000, usdPerDay: 0.25 };
 
 /** DeepSeek flash for the high-volume work, v4-pro only where a wrong answer
  *  is expensive. These are starting points an admin overrides, not verdicts:

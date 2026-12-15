@@ -74,21 +74,26 @@ describe("AI budget enforcement", () => {
   });
 
   it("refuses at the token ceiling", () => {
-    expect(overAllowance({ tokensToday: 20_000, usdToday: 0 }, DEFAULT_ALLOWANCE)).toEqual({
+    expect(overAllowance({ tokensToday: DEFAULT_ALLOWANCE.tokensPerDay, usdToday: 0 }, DEFAULT_ALLOWANCE)).toEqual({
       over: true,
       reason: "tokens",
     });
   });
 
   it("refuses at the spend ceiling", () => {
-    expect(overAllowance({ tokensToday: 1, usdToday: 0.5 }, DEFAULT_ALLOWANCE)).toEqual({
+    expect(overAllowance({ tokensToday: 1, usdToday: DEFAULT_ALLOWANCE.usdPerDay }, DEFAULT_ALLOWANCE)).toEqual({
       over: true,
       reason: "spend",
     });
   });
 
   it("allows a call under both ceilings", () => {
-    expect(overAllowance({ tokensToday: 19_999, usdToday: 0.49 }, DEFAULT_ALLOWANCE)).toEqual({ over: false });
+    expect(
+      overAllowance(
+        { tokensToday: DEFAULT_ALLOWANCE.tokensPerDay - 1, usdToday: DEFAULT_ALLOWANCE.usdPerDay - 0.01 },
+        DEFAULT_ALLOWANCE,
+      ),
+    ).toEqual({ over: false });
   });
 });
 
