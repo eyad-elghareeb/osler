@@ -67,6 +67,15 @@ mod rhythm {
     pub const SENTENCE_TO_ACTIONS: f32 = 8.0;
 }
 
+/// The toolbar's buttons. Two of them leave the screen, so the screen records
+/// the click and the window acts on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListAction {
+    AddFolder,
+    NewInstance,
+    UpdateGithub,
+}
+
 pub struct Instances {
     pub rows: Vec<InstanceRow>,
     /// What the two fields in each row's card hold while it is being edited,
@@ -77,6 +86,13 @@ pub struct Instances {
     /// confirmation and the second click does it, the way the Tauri window asks
     /// with the name and the path before it forgets an instance.
     pub confirm_remove: Option<String>,
+    /// What the toolbar was asked to do this frame. The window handles it,
+    /// because adding a folder and starting a new instance both leave this
+    /// screen.
+    pub action: Option<ListAction>,
+    /// `<details open>`: the local update lives behind the disclosure, so the
+    /// arrow has to open it.
+    pub advanced_open: bool,
     pub default_root: Option<String>,
     pub error: Option<String>,
     pub loaded: bool,
@@ -103,6 +119,8 @@ impl Default for Instances {
             rows: Vec::new(),
             edits: std::collections::HashMap::new(),
             confirm_remove: None,
+            action: None,
+            advanced_open: false,
             default_root: None,
             error: None,
             loaded: false,
@@ -213,41 +231,78 @@ impl Instances {
         // are drawn so the row is the same shape, and do nothing until the
         // screens behind them exist.
         let mut refresh = false;
+        let mut action: Option<ListAction> = None;
         row_ui(ui, lang, 30.0, |ui| {
-            let _ = action_button(
+            if action_button(
                 ui,
                 theme,
                 i18n::t(lang, "instances.addFolder"),
                 Btn::Primary,
-            );
+            ) {
+                action = Some(ListAction::AddFolder);
+            }
             ui.add_space(8.0);
-            let _ = action_button(
+            if action_button(
                 ui,
                 theme,
                 i18n::t(lang, "instances.newInstance"),
                 Btn::Secondary,
-            );
+            ) {
+                action = Some(ListAction::NewInstance);
+            }
             ui.add_space(8.0);
             if action_button(ui, theme, i18n::t(lang, "common.refresh"), Btn::Ghost) {
                 refresh = true;
             }
             ui.add_space(8.0);
-            let _ = action_button(
+            if action_button(
                 ui,
                 theme,
                 i18n::t(lang, "instances.updateOnGithub"),
                 Btn::Primary,
-            );
+            ) {
+                action = Some(ListAction::UpdateGithub);
+            }
             // `<details><summary>` sits on this same row in the reference, not
             // under it: its `margin-top: 0.5rem` inside a wrapping flex row only
             // shifts it a little and does not change the row's height.
             ui.add_space(8.0);
+            let arrow = if self.advanced_open {
+                "\u{25BE}"
+            } else {
+                "\u{25B8}"
+            };
+            let summary = ui.add(
+                Label::new(format!(
+                    "{arrow} {}",
+                    i18n::t(lang, "instances.advanced")
+                ))
+                .font(TextRole::Subheadline)
+                .color(theme.muted()),
+            );
+            if summary.interact(Sense::click()).clicked() {
+                self.advanced_open = !self.advanced_open;
+            }
+        });
+
+        // `<details>` content: the hint line and the button that writes upstream
+        // changes straight into the folder. It is behind the disclosure because
+        // it writes to this computer, unlike the repository update above it.
+        if self.advanced_open {
+            ui.add_space(8.0);
             ui.add(
-                Label::new(format!("\u{25B8} {}", i18n::t(lang, "instances.advanced")))
+                Label::new(i18n::t(lang, "instances.updateLocalHint"))
                     .font(TextRole::Subheadline)
                     .color(theme.muted()),
             );
-        });
+            ui.add_space(8.0);
+            let _ = action_button(
+                ui,
+                theme,
+                i18n::t(lang, "instances.updateFromMain"),
+                Btn::Secondary,
+            );
+        }
 
         if let Some(default_root) = self.default_root.clone() {
             ui.add_space(rhythm::TOOLBAR_TO_CAPTION);
@@ -336,6 +391,7 @@ impl Instances {
         if refresh {
             self.load(&ctx);
         }
+        self.action = action;
     }
 
     /// The Tauri window's first-run panel: three numbered moves, so an empty

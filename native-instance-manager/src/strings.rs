@@ -27,6 +27,7 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("common.saved", "Saved", "تم الحفظ"),
     ("common.cancel", "Cancel", "إلغاء"),
     ("common.open", "Open", "افتح"),
+    ("common.add", "Add", "إضافة"),
     ("common.delete", "Delete", "حذف"),
     ("common.create", "Create", "إنشاء"),
     ("common.rename", "Rename", "إعادة تسمية"),

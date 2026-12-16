@@ -11,6 +11,7 @@
 // every label in it collapsed to a one-character column. A rectangle computed
 // here is the same arithmetic in both directions.
 
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 
 use egui::{Align, Layout, Rect, Sense, Stroke, UiBuilder, Vec2};
@@ -46,10 +47,26 @@ pub struct App {
     toasts: Vec<Toast>,
     instances: Instances,
     booted: bool,
-    /// The project picker's text while it is open. There is no native folder
-    /// dialog in this crate (no rfd, and nothing in the offline registry), so the
-    /// picker is a small window of our own that takes a path.
+    /// The project picker's text while it is open. The window asks for a folder
+    /// with `rfd`, the same native dialog the Tauri app gets, and this panel is
+    /// the fallback when no desktop portal answers: it takes a path instead.
     picker: Option<String>,
+    /// What the picker's path is for: opening a project, or adding a folder that
+    /// already holds an instance.
+    picker_mode: PickerMode,
+    /// The folder dialog runs on its own thread, because `pick_folder` blocks
+    /// until the person answers. The result comes back here and is picked up on
+    /// the next frame.
+    folder_rx: Option<Receiver<Option<std::path::PathBuf>>>,
+}
+
+/// Which question the picker's answer belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickerMode {
+    /// Open this folder as the project root.
+    Root,
+    /// Add this folder to the instance list.
+    Add,
 }
 
 /// The topbar's own padding: `padding-inline: 0.875rem 0`.
@@ -72,6 +89,8 @@ impl App {
         Self {
             ctx,
             route: Route::Instances,
+            picker_mode: PickerMode::Root,
+            folder_rx: None,
             lang: match std::env::var("OSLER_LANG").as_deref() {
                 Ok("ar") => Lang::Ar,
                 _ => Lang::En,
@@ -373,6 +392,54 @@ impl App {
         response.clicked()
     }
 
+    /// Ask for a folder with the desktop's own dialog, off the UI thread.
+    fn ask_for_folder(&mut self, mode: PickerMode) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let title = i18n::t(self.lang, "project.pickTitle").to_string();
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new().set_title(title).pick_folder();
+            let _ = tx.send(picked);
+        });
+        self.picker_mode = mode;
+        self.folder_rx = Some(rx);
+    }
+
+    /// Pick up the dialog's answer. No answer means the person cancelled, which
+    /// changes nothing; a folder is applied the way the Tauri window applies it.
+    fn poll_folder_dialog(&mut self) {
+        let Some(rx) = &self.folder_rx else { return };
+        match rx.try_recv() {
+            Ok(Some(path)) => {
+                self.folder_rx = None;
+                self.apply_folder(path);
+            }
+            Ok(None) => self.folder_rx = None,
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => self.folder_rx = None,
+        }
+    }
+
+    fn apply_folder(&mut self, path: std::path::PathBuf) {
+        match self.picker_mode {
+            PickerMode::Root => {
+                self.ctx.set_root(Some(path));
+                self.instances.load(&self.ctx);
+            }
+            PickerMode::Add => {
+                let text = path.to_string_lossy().to_string();
+                match osler_core::instances::add(&self.ctx, &text) {
+                    Ok(_) => self.instances.load(&self.ctx),
+                    Err(error) => {
+                        let now = 0.0;
+                        let message =
+                            i18n::t_args(self.lang, "toast.error", &[("msg", &error.to_string())]);
+                        self.toast(now, message, ToastKind::Error);
+                    }
+                }
+            }
+        }
+    }
+
     /// The project picker: a panel over the window that takes a path and sets it
     /// as the project root, which is what the Tauri pill's folder dialog does.
     /// It is ours because this crate has no native file dialog available offline,
@@ -387,7 +454,7 @@ impl App {
         ui.painter().rect_filled(
             full,
             0.0,
-            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 120),
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 160),
         );
         let width = 520.0_f32.min(full.width() - 64.0);
         let panel = Rect::from_center_size(full.center(), Vec2::new(width, 132.0));
@@ -402,7 +469,14 @@ impl App {
         let title = Rect::from_min_size(inner.min, Vec2::new(inner.width(), 20.0));
         ui.scope_builder(UiBuilder::new().max_rect(title), |ui| {
             ui.add(
-                Label::new(i18n::t(lang, "project.pick"))
+                Label::new(i18n::t(
+                    lang,
+                    if self.picker_mode == PickerMode::Add {
+                        "instances.addFolder"
+                    } else {
+                        "project.pick"
+                    },
+                ))
                     .text_size(15.0)
                     .color(theme.text()),
             );
@@ -468,7 +542,15 @@ impl App {
             )),
             |ui| {
                 if ui
-                    .add(Label::new(i18n::t(lang, "common.open")).text_size(12.0))
+                    .add(Label::new(i18n::t(
+                        lang,
+                        if self.picker_mode == PickerMode::Add {
+                            "common.add"
+                        } else {
+                            "common.open"
+                        },
+                    ))
+                    .text_size(12.0))
                     .interact(Sense::click())
                     .clicked()
                 {
@@ -491,9 +573,8 @@ impl App {
             },
         );
         if open {
-            self.ctx.set_root(Some(std::path::PathBuf::from(text.clone())));
-            self.instances.load(&self.ctx);
             self.picker = None;
+            self.apply_folder(std::path::PathBuf::from(text.clone()));
         } else if cancel {
             self.picker = None;
         } else {
@@ -599,10 +680,7 @@ impl App {
                 Vec2::new(pill_width, metrics::PILL_PAD_Y * 2.0 + 19.0),
             );
             if self.project_pill(ui, pill_rect) {
-                self.picker = Some(match self.ctx.root() {
-                    Some(path) => path.to_string_lossy().to_string(),
-                    None => String::new(),
-                });
+                self.ask_for_folder(PickerMode::Root);
             }
         }
 
@@ -945,12 +1023,19 @@ impl eframe::App for App {
             if let Ok(path) = std::env::var("OSLER_PICKER") {
                 self.picker = Some(path);
             }
+            // Also a render hook: the disclosure is a click away, and a
+            // screenshot of the row it opens should not need one.
+            if std::env::var("OSLER_ADVANCED").is_ok() {
+                self.instances.advanced_open = true;
+            }
             if let Some(error) = self.instances.error.clone() {
                 let now = ui.input(|i| i.time);
                 let text = i18n::t_args(self.lang, "toast.error", &[("msg", &error)]);
                 self.toast(now, text, ToastKind::Error);
             }
         }
+
+        self.poll_folder_dialog();
 
         let theme = self.theme;
         let lang = self.lang;
@@ -999,6 +1084,16 @@ impl eframe::App for App {
                 other => screens::stub(ui, lang, other, theme),
             },
         );
+
+        // The toolbar's actions come back here because two of the three leave
+        // the screen: a folder dialog, and the instance generator.
+        if let Some(action) = self.instances.action.take() {
+            match action {
+                screens::instances::ListAction::AddFolder => self.ask_for_folder(PickerMode::Add),
+                screens::instances::ListAction::NewInstance => self.route = Route::Instance,
+                screens::instances::ListAction::UpdateGithub => {}
+            }
+        }
 
         self.picker_window(ui, full);
         self.toasts(ui, now);
