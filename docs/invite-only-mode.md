@@ -124,11 +124,23 @@ The OAuth column is written in a separate best-effort statement, so an instance
 that has not migrated still signs people in — and then refuses to create an
 account rather than creating one without a key.
 
+## The screens
+
+Admin → Access (`/admin/access`) is where an invite-only instance is run: the
+mode and its dry run, minting, the invite list with revoke, and the request
+queue with approve/deny. A minted code appears in a card with a copy button and
+stays until it is dismissed, because nothing can read it back afterwards. If the
+clipboard API is unavailable (a plain-http origin) the copy button selects the
+text instead.
+
+The sign-in screen shows the invite field only when the instance needs one: a
+register attempt without a code comes back `403` with `code: "invite_required"`,
+and the form switches to asking for it, with the refusal explained and a
+"request access" form underneath. An open instance never shows a field nobody
+has to fill. Google sign-in carries the code from the same field.
+
 ## Not built yet
 
-- The admin screens for minting invites and working the request queue. The API
-  is in place; until the screens land, use the calls above.
-- The invite field on the sign-in screen and the "request access" form. The
-  register endpoint accepts `inviteCode` today, and the Google start URL takes
-  `?invite=`.
-- Emailing an invite. Deliberate for now, see above.
+- Emailing an invite. Deliberate for now: a private instance may have no mail
+  relay, and a silent send would be a worse surprise than a code an admin can
+  see and paste into the reply they are already writing.
