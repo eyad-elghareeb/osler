@@ -373,8 +373,29 @@ impl Instances {
 
                 ui.add_space(rhythm::PATH_TO_REPO);
                 let available = ui.available_width();
-                let branch_width = 74.0;
-                let save_width = 52.0;
+                // The row ends flush with the card's inner edge, as it does in
+                // the reference, so the repository field takes exactly what the
+                // labels, the branch field and Save leave. The widths are
+                // measured, not guessed: a guess left Save 32px short.
+                const BRANCH_WIDTH: f32 = 74.0;
+                let label_width = text_width(ui, i18n::t(lang, "instances.repoLabel"), 13.0);
+                let branch_label_width =
+                    text_width(ui, i18n::t(lang, "instances.repoBranch"), 13.0);
+                let save_width = text_width(ui, i18n::t(lang, "instances.repoSave"), 12.0) + 22.0;
+                // The labels are drawn by a Label at its own face, which is a
+                // little wider than a proportional measurement of the same
+                // string; the field absorbs that difference plus the row's
+                // spacing so Save ends flush with the card's inner edge.
+                let slack = 65.0;
+                let fixed = slack
+                    + label_width
+                    + 10.0
+                    + 10.0
+                    + branch_label_width
+                    + 10.0
+                    + BRANCH_WIDTH
+                    + 10.0
+                    + save_width;
                 row_ui(ui, lang, 34.0, |ui| {
                     ui.add(
                         Label::new(i18n::t(lang, "instances.repoLabel"))
@@ -382,7 +403,7 @@ impl Instances {
                             .color(theme.muted()),
                     );
                     ui.add_space(10.0);
-                    let repo_width = (available - 300.0 - branch_width - save_width).max(160.0);
+                    let repo_width = (available - fixed).max(120.0);
                     field(
                         ui,
                         theme,
@@ -397,7 +418,7 @@ impl Instances {
                             .color(theme.muted()),
                     );
                     ui.add_space(10.0);
-                    field(ui, theme, &mut edit.branch, branch_width, "main");
+                    field(ui, theme, &mut edit.branch, BRANCH_WIDTH, "main");
                     ui.add_space(10.0);
                     if action_button(
                         ui,
@@ -518,4 +539,16 @@ fn action_button(ui: &mut egui::Ui, theme: Theme, label: &str, kind: Btn) -> boo
         egui::Sense::click(),
     );
     response.clicked()
+}
+
+/// How wide a piece of text is at `size`, in this window's proportional face.
+fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
+    ui.painter()
+        .layout_no_wrap(
+            text.to_string(),
+            egui::FontId::proportional(size),
+            egui::Color32::WHITE,
+        )
+        .size()
+        .x
 }

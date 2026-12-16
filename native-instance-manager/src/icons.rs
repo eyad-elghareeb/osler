@@ -28,6 +28,8 @@ fn png(name: &str) -> &'static [u8] {
         "prereq" => include_bytes!("../icons/prereq.png"),
         // The Instances view's own title icon: svgIcon("M3 7h18M3 12h18M3 17h10", 20).
         "title-instances" => include_bytes!("../icons/title-instances.png"),
+        // The project pill's folder, 13px in the page.
+        "folder" => include_bytes!("../icons/folder.png"),
         other => panic!("no icon named {other}"),
     }
 }

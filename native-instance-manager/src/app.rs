@@ -110,12 +110,21 @@ impl App {
         let lang = self.lang;
         let height = metrics::BRAND_MARK;
         let name = "Osler Instance Manager";
-        let tagline = i18n::t(lang, "app.mode.instanceManagerSub");
+        // What the shipped window shows. index.html carries this string in its
+        // own markup and nothing translates the brand block, so it is the same
+        // in Arabic; i18n.js holds a different English value the page never
+        // reaches. Copied from the render, not from the dictionary.
+        let tagline = "Generate, Deploy & Manage Instances";
 
         // The block's own width, so the tagline has the whole of it to sit on
         // one line: a narrower box wraps it, and the stylesheet does not wrap it.
         let width = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+        // The block is centred in the bar: 32px inside 56px leaves 12 above it,
+        // which is where the reference's mark and its two lines sit.
+        let bar_height = ui.available_height();
+        let top_pad = ((bar_height - height) / 2.0).max(0.0);
+        let (mut rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+        rect = rect.translate(Vec2::new(0.0, top_pad));
         // The mark leads the block, so in Arabic it takes the right edge and the
         // text sits to its left.
         let mark = if lang.rtl() {
@@ -198,19 +207,53 @@ impl App {
                 .unwrap_or_else(|| path.to_string_lossy().to_string()),
             None => i18n::t(lang, "project.notPicked").to_string(),
         };
+        // `.project-pill { padding: 6px 12px; max-width: 320px }` with a 13px
+        // folder before the name: as wide as its content, centred in the bar,
+        // not stretched across it.
+        const ICON: f32 = 13.0;
+        const GAP: f32 = 6.0;
+        let galley = ui.painter().layout_no_wrap(
+            text.clone(),
+            egui::FontId::proportional(13.0),
+            theme.text(),
+        );
+        let width = (metrics::PILL_PAD_X * 2.0 + ICON + GAP + galley.size().x).min(320.0);
+        let height = 28.0_f32.min(rect.height());
+        let pill =
+            Rect::from_center_size(rect.center(), Vec2::new(width.min(rect.width()), height));
         ui.painter().rect(
-            rect,
+            pill,
             999.0,
             theme.palette().surface_2,
             Stroke::new(1.0, theme.palette().border_strong),
             egui::StrokeKind::Inside,
         );
+        let icon_center = egui::pos2(
+            if lang.rtl() {
+                pill.max.x - metrics::PILL_PAD_X - ICON / 2.0
+            } else {
+                pill.min.x + metrics::PILL_PAD_X + ICON / 2.0
+            },
+            pill.center().y,
+        );
+        crate::icons::paint(ui, "folder", icon_center, ICON, theme.muted());
+        let text_rect = if lang.rtl() {
+            Rect::from_min_max(
+                egui::pos2(pill.min.x + metrics::PILL_PAD_X, pill.min.y),
+                egui::pos2(pill.max.x - metrics::PILL_PAD_X - ICON - GAP, pill.max.y),
+            )
+        } else {
+            Rect::from_min_max(
+                egui::pos2(pill.min.x + metrics::PILL_PAD_X + ICON + GAP, pill.min.y),
+                egui::pos2(pill.max.x - metrics::PILL_PAD_X, pill.max.y),
+            )
+        };
         self.text_start(
             ui,
-            rect.shrink2(Vec2::new(metrics::PILL_PAD_X, 0.0)),
+            text_rect,
             Label::new(text)
                 .font(TextRole::Callout)
-                .color(theme.muted()),
+                .color(theme.text()),
         );
     }
 
