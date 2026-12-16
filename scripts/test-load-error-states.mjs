@@ -305,6 +305,15 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- the reader: a refused bookmark write must not flip the icon ----------
+const articleModal = read("src/components/osler/article-modal.tsx");
+check(/const next = new Set\(articleBookmarks\.live\(\)\)/.test(articleModal), "the bookmark state must be read back from the store, not taken from the toggle's return");
+check(/library\.bookmarkSaveFailed/.test(articleModal), "the reader must say when the store refused the bookmark");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"library.bookmarkSaveFailed"'), `${dict} is missing library.bookmarkSaveFailed`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

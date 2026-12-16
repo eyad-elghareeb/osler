@@ -1751,6 +1751,7 @@ export const en = {
     "library.bookmarkHint": "Bookmark articles by clicking the bookmark icon",
     "library.readTime": "{n} min read",
     "library.readTimeShort": "{n} min",
+    "library.bookmarkSaveFailed": "This browser refused to store the bookmark, so it was not kept.",
     "library.specialty": "Specialty",
     "library.topic": "Topic",
     "library.relatedArticles": "Related articles",

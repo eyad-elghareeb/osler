@@ -1751,6 +1751,7 @@ export const ar = {
     "library.bookmarkHint": "احفظ المقالات بالنقر على أيقونة الإشارة المرجعية",
     "library.readTime": "{n} دقيقة قراءة",
     "library.readTimeShort": "{n} دقيقة",
+    "library.bookmarkSaveFailed": "رفض هذا المتصفّح حفظ الإشارة المرجعية، فلم تُحفظ.",
     "library.specialty": "التخصص",
     "library.topic": "الموضوع",
     "library.relatedArticles": "مقالات ذات صلة",
