@@ -26,7 +26,7 @@ import {
   Search,
   GraduationCap,
   FileDown,
-  Share2, KeyRound } from "lucide-react";
+  Share2, KeyRound, GitBranch } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
 import {
   DropdownMenu,
@@ -310,6 +310,11 @@ function AdminShellInner({ children }: AdminShellProps) {
       : []),
     ...(isAdmin
       ? ([{ href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", badge: openTicketCount, badgeTone: "info" as const }] satisfies NavItemDef[])
+      : []),
+    // Pipeline is the publish loop: dry run, batch publish, undo. Admin-only
+    // because the worker refuses these endpoints to a content_admin.
+    ...(isAdmin
+      ? ([{ href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline" }] satisfies NavItemDef[])
       : []),
     // Access is where an invite-only instance is run: the keys and the queue of
     // people asking for one. Admin-only because the worker refuses these

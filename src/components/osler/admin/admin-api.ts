@@ -556,6 +556,12 @@ export const adminApi = {
   userSessions:    (id: string)                  => req<{ sessions: AdminSession[] }>(`/v1/admin/users/${id}/sessions`),
   revokeUserSessions: (id: string)               => req<{ ok: boolean }>(`/v1/admin/users/${id}/sessions`, "DELETE"),
 
+  // Content pipeline (admin only): the dry run, a batch publish, and undo.
+  pipelineDryRun:  (keys?: string[])              => req<AdminDryRun>("/v1/admin/content/pipeline/dry-run", "POST", keys?.length ? { keys } : {}),
+  publishBatch:    (keys: string[])               => req<AdminPublishBatchResult>("/v1/admin/content/publish-batch", "POST", { keys }),
+  listBatches:     ()                             => req<{ batches: AdminPublishBatch[] }>("/v1/admin/content/batches"),
+  undoBatch:       (id: string)                   => req<AdminUndoResult>(`/v1/admin/content/batches/${encodeURIComponent(id)}/undo`, "POST", {}),
+
   // Access: invite-only mode (admin only). The mode itself is a config value
   // (`worker.access.mode`); these calls are everything around it — minting the
   // keys, revoking them, and working the queue of people asking for one.
@@ -2068,4 +2074,66 @@ export interface AdminAccessPreview {
   /** Warning codes, not sentences: the panel writes them in the UI language. */
   warnings: Array<"no_usable_invites" | "guests_closed">;
   counts: { activeInvites: number; pendingRequests: number; registeredUsers: number };
+}
+
+
+/** Content pipeline, as the admin screens read it. Reasons are codes so the
+ *  screen can write them in the reader's language. */
+export type AdminDryRunBlock = "invalid_key" | "unknown_category" | "invalid_content" | "missing_object";
+
+export interface AdminDryRunItem {
+  key: string;
+  dstKey: string | null;
+  category: string;
+  kind: "new" | "changed" | "unchanged" | null;
+  block: AdminDryRunBlock | null;
+  errors: string[];
+}
+
+export interface AdminDryRun {
+  ok: boolean;
+  checked: number;
+  discovered: boolean;
+  partial: boolean;
+  verdict: "nothing_to_publish" | "blocked_only" | "ready";
+  counts: { total: number; publishable: number; blocked: number; new: number; changed: number; unchanged: number };
+  items: AdminDryRunItem[];
+  blocks: AdminDryRunBlock[];
+  categories: string[];
+  truncated: boolean;
+}
+
+export interface AdminPublishBatchResult {
+  ok: boolean;
+  batchId: string;
+  published: string[];
+  failed: number;
+  failedKeys: string[];
+  skippedKeys: string[];
+  remaining: number;
+  complete: boolean;
+  categories: string[];
+}
+
+export interface AdminPublishBatch {
+  id: string;
+  actor_id: string | null;
+  created_at: number;
+  files: number;
+  published: number;
+  failed: number;
+  status: "open" | "undone";
+  undone_at: number | null;
+}
+
+export interface AdminUndoResult {
+  ok: boolean;
+  batchId: string;
+  verdict: "clean" | "partial_conflict" | "all_conflict" | "nothing_to_undo";
+  restored: string[];
+  deleted: string[];
+  conflicts: Array<{ dstKey: string; reason?: "changed_since_batch" | "missing_now" }>;
+  skipped: Array<{ dstKey: string; reason?: string }>;
+  remaining: number;
+  complete: boolean;
 }
