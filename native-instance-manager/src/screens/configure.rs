@@ -104,6 +104,7 @@ pub struct ConfigEditor {
     email: EmailState,
     defaults: DefaultsState,
     themes: ThemesState,
+    curriculum: CurriculumState,
     /// Which dropdown is open, by the key of the field it belongs to.
     open_select: Option<String>,
 }
@@ -120,6 +121,7 @@ impl Default for ConfigEditor {
             email: EmailState::default(),
             defaults: DefaultsState::default(),
             themes: ThemesState::default(),
+            curriculum: CurriculumState::default(),
             open_select: None,
         }
     }
@@ -344,6 +346,216 @@ impl Default for ThemesState {
             was_default: None,
             rows: Vec::new(),
             added: 0,
+        }
+    }
+}
+
+/// One to-do line: the text and nothing else. The reference edits to-do text
+/// here and leaves the rest of the object to the raw JSON tab.
+struct TodoRow {
+    original: Option<serde_json::Map<String, serde_json::Value>>,
+    text: String,
+    was_text: String,
+}
+
+/// One content link: a kind, then a uid or a URL, then an optional title.
+struct LinkRow {
+    original: Option<serde_json::Map<String, serde_json::Value>>,
+    kind: String,
+    was_kind: String,
+    uid: String,
+    was_uid: String,
+    url: String,
+    was_url: String,
+    title: String,
+    was_title: String,
+}
+
+/// One lecture: its identity, its subject and date, and its links and to-dos.
+struct LectureRow {
+    original: Option<serde_json::Map<String, serde_json::Value>>,
+    id: String,
+    was_id: String,
+    name: String,
+    was_name: String,
+    subject: String,
+    was_subject: String,
+    date: String,
+    was_date: String,
+    links: Vec<LinkRow>,
+    todos: Vec<TodoRow>,
+    deleted: bool,
+}
+
+/// One course: its identity and its lectures.
+struct CourseRow {
+    original: Option<serde_json::Map<String, serde_json::Value>>,
+    id: String,
+    was_id: String,
+    name: String,
+    was_name: String,
+    lectures: Vec<LectureRow>,
+    deleted: bool,
+}
+
+fn json_text(map: &serde_json::Map<String, serde_json::Value>, key: &str) -> String {
+    map.get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+impl TodoRow {
+    fn from_value(value: &serde_json::Value) -> Self {
+        let map = value.as_object().cloned().unwrap_or_default();
+        let text = json_text(&map, "text");
+        Self {
+            original: Some(map),
+            was_text: text.clone(),
+            text,
+        }
+    }
+}
+
+impl LinkRow {
+    fn from_value(value: &serde_json::Value) -> Self {
+        let map = value.as_object().cloned().unwrap_or_default();
+        let kind = {
+            let kind = json_text(&map, "kind");
+            if kind.is_empty() { "qbank".to_string() } else { kind }
+        };
+        let uid = json_text(&map, "uid");
+        let url = json_text(&map, "url");
+        let title = json_text(&map, "title");
+        Self {
+            original: Some(map),
+            was_kind: kind.clone(),
+            kind,
+            was_uid: uid.clone(),
+            uid,
+            was_url: url.clone(),
+            url,
+            was_title: title.clone(),
+            title,
+        }
+    }
+
+    /// What the reference's Add link pushes.
+    fn added() -> Self {
+        Self {
+            original: None,
+            kind: "qbank".to_string(),
+            was_kind: String::new(),
+            uid: String::new(),
+            was_uid: String::new(),
+            url: String::new(),
+            was_url: String::new(),
+            title: String::new(),
+            was_title: String::new(),
+        }
+    }
+}
+
+impl LectureRow {
+    fn from_value(value: &serde_json::Value) -> Self {
+        let map = value.as_object().cloned().unwrap_or_default();
+        let id = json_text(&map, "id");
+        let name = json_text(&map, "name");
+        let subject = json_text(&map, "subject");
+        let date = json_text(&map, "date");
+        let links = map
+            .get("links")
+            .and_then(|v| v.as_array())
+            .map(|links| links.iter().map(LinkRow::from_value).collect())
+            .unwrap_or_default();
+        let todos = map
+            .get("todos")
+            .and_then(|v| v.as_array())
+            .map(|todos| todos.iter().map(TodoRow::from_value).collect())
+            .unwrap_or_default();
+        Self {
+            original: Some(map),
+            was_id: id.clone(),
+            id,
+            was_name: name.clone(),
+            name,
+            was_subject: subject.clone(),
+            subject,
+            was_date: date.clone(),
+            date,
+            links,
+            todos,
+            deleted: false,
+        }
+    }
+
+    /// What the reference's Add lecture pushes: an id from the course number
+    /// and the lecture count, an empty name, and empty links and to-dos.
+    fn added(course_number: usize, lectures: usize) -> Self {
+        Self {
+            original: None,
+            id: format!("lec-{}-{}", course_number + 1, lectures + 1),
+            was_id: String::new(),
+            name: String::new(),
+            was_name: String::new(),
+            subject: String::new(),
+            was_subject: String::new(),
+            date: String::new(),
+            was_date: String::new(),
+            links: Vec::new(),
+            todos: Vec::new(),
+            deleted: false,
+        }
+    }
+}
+
+impl CourseRow {
+    fn from_value(value: &serde_json::Value) -> Self {
+        let map = value.as_object().cloned().unwrap_or_default();
+        let id = json_text(&map, "id");
+        let name = json_text(&map, "name");
+        let lectures = map
+            .get("lectures")
+            .and_then(|v| v.as_array())
+            .map(|lectures| lectures.iter().map(LectureRow::from_value).collect())
+            .unwrap_or_default();
+        Self {
+            original: Some(map),
+            was_id: id.clone(),
+            id,
+            was_name: name.clone(),
+            name,
+            lectures,
+            deleted: false,
+        }
+    }
+
+    fn added(number: usize) -> Self {
+        Self {
+            original: None,
+            id: format!("course-{number}"),
+            was_id: String::new(),
+            name: String::new(),
+            was_name: String::new(),
+            lectures: Vec::new(),
+            deleted: false,
+        }
+    }
+}
+
+/// The Curriculum tab: courses, their lectures, and each lecture's links and
+/// to-dos. The nested tree and the tracks belong to the web admin and the R2
+/// document; this editor never touches them.
+struct CurriculumState {
+    courses: Vec<CourseRow>,
+    has_tree: bool,
+}
+
+impl Default for CurriculumState {
+    fn default() -> Self {
+        Self {
+            courses: Vec::new(),
+            has_tree: false,
         }
     }
 }
@@ -1287,6 +1499,119 @@ impl Configure {
                     self.commit(&root, lang);
                 }
             }
+            InnerTab::Curriculum => {
+                let mut save = false;
+                let mut open = self.config.open_select.clone();
+                let mut add_course = false;
+                let mut course_actions: Vec<(usize, CourseAction)> = Vec::new();
+                {
+                    let c = &mut self.config.curriculum;
+                    let has_tree = c.has_tree;
+                    card(ui, lang, theme, |ui| {
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.tab.curriculum"))
+                                .font(TextRole::Headline),
+                        );
+                        ui.add_space(8.0);
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.curriculum.desc"))
+                                .text_size(13.0)
+                                .color(theme.muted()),
+                        );
+                        ui.add_space(6.0);
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.curriculum.uidHint"))
+                                .text_size(12.0)
+                                .color(theme.dim()),
+                        );
+                        ui.add_space(12.0);
+                        if has_tree {
+                            note(ui, lang, theme, i18n::t(lang, "config.curriculum.treeNotice"));
+                            ui.add_space(12.0);
+                        }
+                        let visible: Vec<usize> = (0..c.courses.len())
+                            .filter(|index| !c.courses[*index].deleted)
+                            .collect();
+                        if visible.is_empty() {
+                            note(ui, lang, theme, i18n::t(lang, "config.curriculum.noCourses"));
+                        }
+                        for (position, index) in visible.iter().enumerate() {
+                            if position > 0 {
+                                ui.add_space(12.0);
+                            }
+                            let action = course_tile(
+                                ui,
+                                lang,
+                                theme,
+                                &mut c.courses[*index],
+                                *index,
+                                &mut open,
+                            );
+                            course_actions.push((*index, action));
+                        }
+                        ui.add_space(12.0);
+                        let label = format!("+ {}", i18n::t(lang, "config.curriculum.addCourse"));
+                        if secondary_button_for(ui, theme, &label) {
+                            add_course = true;
+                        }
+                        ui.add_space(16.0);
+                        save = crate::screens::content::primary_button_for(
+                            ui,
+                            theme,
+                            i18n::t(lang, "config.save"),
+                        );
+                    });
+                }
+                self.config.open_select = open;
+                for (index, action) in course_actions {
+                    if action.delete {
+                        self.config.curriculum.courses[index].deleted = true;
+                    }
+                    if action.add_lecture {
+                        let lectures = self.config.curriculum.courses[index].lectures.len();
+                        self.config.curriculum.courses[index]
+                            .lectures
+                            .push(LectureRow::added(index, lectures));
+                    }
+                    if let Some(lecture) = action.delete_lecture {
+                        self.config.curriculum.courses[index].lectures[lecture].deleted = true;
+                    }
+                    if let Some((lecture, link)) = action.delete_link {
+                        self.config.curriculum.courses[index].lectures[lecture]
+                            .links
+                            .remove(link);
+                    }
+                    if let Some((lecture, todo)) = action.delete_todo {
+                        self.config.curriculum.courses[index].lectures[lecture]
+                            .todos
+                            .remove(todo);
+                    }
+                    if let Some(lecture) = action.add_link {
+                        self.config.curriculum.courses[index].lectures[lecture]
+                            .links
+                            .push(LinkRow::added());
+                    }
+                    if let Some(lecture) = action.add_todo {
+                        self.config.curriculum.courses[index].lectures[lecture]
+                            .todos
+                            .push(TodoRow {
+                                original: None,
+                                text: String::new(),
+                                was_text: String::new(),
+                            });
+                    }
+                }
+                if add_course {
+                    let number = self.config.curriculum.courses.len() + 1;
+                    self.config
+                        .curriculum
+                        .courses
+                        .push(CourseRow::added(number));
+                }
+                if save {
+                    self.commit(&root, lang);
+                }
+            }
             InnerTab::Themes => {
                 let mut save = false;
                 let mut open = self.config.open_select.clone();
@@ -1803,6 +2128,167 @@ impl ConfigEditor {
         Ok(())
     }
 
+    /// Write the course plan. Everything the editor does not show (the nested
+    /// tree, the tracks, any key a course or lecture carries) is kept: each
+    /// object starts from the one the file gave and is changed in place.
+    fn save_curriculum(&mut self, lang: Lang) -> Result<(), String> {
+        if !self.file.is_object() {
+            return Err(i18n::t(lang, "config.title").to_string());
+        }
+        if !self
+            .file
+            .get("curriculum")
+            .map(|c| c.is_object())
+            .unwrap_or(false)
+        {
+            self.file["curriculum"] = serde_json::json!({});
+        }
+        let mut courses: Vec<serde_json::Value> = Vec::new();
+        for course in self.curriculum.courses.iter().filter(|c| !c.deleted) {
+            let mut map = course.original.clone().unwrap_or_default();
+            if course.original.is_none() {
+                // What the reference's Add course pushes, keys and all.
+                map.insert(
+                    "id".to_string(),
+                    serde_json::Value::String(course.id.clone()),
+                );
+                map.insert(
+                    "name".to_string(),
+                    serde_json::Value::String(course.name.clone()),
+                );
+            }
+            for (key, now, was) in [
+                ("id", &course.id, &course.was_id),
+                ("name", &course.name, &course.was_name),
+            ] {
+                if now != was {
+                    map.insert(key.to_string(), serde_json::Value::String(now.clone()));
+                }
+            }
+            let mut lectures: Vec<serde_json::Value> = Vec::new();
+            for lecture in course.lectures.iter().filter(|l| !l.deleted) {
+                let mut lec = lecture.original.clone().unwrap_or_default();
+                if lecture.original.is_none() {
+                    lec.insert(
+                        "id".to_string(),
+                        serde_json::Value::String(lecture.id.clone()),
+                    );
+                    lec.insert(
+                        "name".to_string(),
+                        serde_json::Value::String(lecture.name.clone()),
+                    );
+                }
+                for (key, now, was) in [
+                    ("id", &lecture.id, &lecture.was_id),
+                    ("name", &lecture.name, &lecture.was_name),
+                ] {
+                    if now != was {
+                        lec.insert(key.to_string(), serde_json::Value::String(now.clone()));
+                    }
+                }
+                for (key, now, was) in [
+                    ("subject", &lecture.subject, &lecture.was_subject),
+                    ("date", &lecture.date, &lecture.was_date),
+                ] {
+                    let value = now.trim();
+                    if value == was {
+                        continue;
+                    }
+                    if value.is_empty() {
+                        lec.remove(key);
+                    } else {
+                        lec.insert(
+                            (*key).to_string(),
+                            serde_json::Value::String(value.to_string()),
+                        );
+                    }
+                }
+                let mut links: Vec<serde_json::Value> = Vec::new();
+                for link in lecture.links.iter() {
+                    let mut l = link.original.clone().unwrap_or_default();
+                    if link.original.is_none() {
+                        // The reference pushes kind, the address field and the
+                        // title, empty strings included.
+                        l.insert(
+                            "kind".to_string(),
+                            serde_json::Value::String(link.kind.clone()),
+                        );
+                        let key = if link.kind == "external" { "url" } else { "uid" };
+                        let value = if link.kind == "external" {
+                            link.url.clone()
+                        } else {
+                            link.uid.clone()
+                        };
+                        l.insert(key.to_string(), serde_json::Value::String(value));
+                        l.insert(
+                            "title".to_string(),
+                            serde_json::Value::String(link.title.clone()),
+                        );
+                    }
+                    if link.kind != link.was_kind {
+                        l.insert(
+                            "kind".to_string(),
+                            serde_json::Value::String(link.kind.clone()),
+                        );
+                    }
+                    if link.kind == "external" {
+                        if link.url != link.was_url {
+                            l.insert(
+                                "url".to_string(),
+                                serde_json::Value::String(link.url.clone()),
+                            );
+                        }
+                    } else if link.uid != link.was_uid {
+                        l.insert(
+                            "uid".to_string(),
+                            serde_json::Value::String(link.uid.clone()),
+                        );
+                    }
+                    if link.title != link.was_title {
+                        if link.title.is_empty() {
+                            l.remove("title");
+                        } else {
+                            l.insert(
+                                "title".to_string(),
+                                serde_json::Value::String(link.title.clone()),
+                            );
+                        }
+                    }
+                    links.push(serde_json::Value::Object(l));
+                }
+                let todos: Vec<serde_json::Value> = lecture
+                    .todos
+                    .iter()
+                    .map(|todo| {
+                        let mut t = todo.original.clone().unwrap_or_default();
+                        if todo.original.is_none() {
+                            t.insert(
+                                "text".to_string(),
+                                serde_json::Value::String(todo.text.clone()),
+                            );
+                        }
+                        if todo.text != todo.was_text {
+                            t.insert(
+                                "text".to_string(),
+                                serde_json::Value::String(todo.text.clone()),
+                            );
+                        }
+                        serde_json::Value::Object(t)
+                    })
+                    .collect();
+                lec.insert("links".to_string(), serde_json::Value::Array(links));
+                lec.insert("todos".to_string(), serde_json::Value::Array(todos));
+                lectures.push(serde_json::Value::Object(lec));
+            }
+            map.insert("lectures".to_string(), serde_json::Value::Array(lectures));
+            courses.push(serde_json::Value::Object(map));
+        }
+        if let Some(curriculum) = self.file["curriculum"].as_object_mut() {
+            curriculum.insert("courses".to_string(), serde_json::Value::Array(courses));
+        }
+        Ok(())
+    }
+
     fn save_email(&mut self, lang: Lang) -> Result<(), String> {
         if !self.file.is_object() {
             return Err(i18n::t(lang, "config.title").to_string());
@@ -1855,6 +2341,24 @@ impl ConfigEditor {
         self.load_email();
         self.load_defaults();
         self.load_themes();
+        self.load_curriculum();
+    }
+
+    fn load_curriculum(&mut self) {
+        let curriculum = self.file.get("curriculum");
+        let mut state = CurriculumState::default();
+        state.has_tree = curriculum
+            .and_then(|c| c.get("tree"))
+            .and_then(|t| t.as_array())
+            .map(|tree| !tree.is_empty())
+            .unwrap_or(false);
+        if let Some(courses) = curriculum
+            .and_then(|c| c.get("courses"))
+            .and_then(|c| c.as_array())
+        {
+            state.courses = courses.iter().map(CourseRow::from_value).collect();
+        }
+        self.curriculum = state;
     }
 
     fn load_themes(&mut self) {
@@ -2045,6 +2549,7 @@ impl ConfigEditor {
         self.save_email(lang)?;
         self.save_defaults(lang)?;
         self.save_themes(lang)?;
+        self.save_curriculum(lang)?;
         let pretty = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
         std::fs::write(Self::path(root), format!("{pretty}\n")).map_err(|e| e.to_string())?;
         // Read back what was just written, so every section's "what the file
@@ -2059,6 +2564,7 @@ impl ConfigEditor {
         self.load_email();
         self.load_defaults();
         self.load_themes();
+        self.load_curriculum();
         Ok(())
     }
 }
@@ -2211,6 +2717,16 @@ fn field(ui: &mut egui::Ui, lang: Lang, theme: Theme, label: &str, help: &str, v
 /// Its width is the box, not the text: the box fills what it is given.
 fn input_box(ui: &mut egui::Ui, theme: Theme, value: &mut String, width: f32) {
     let palette = theme.palette();
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        let rect = ui.available_rect_before_wrap();
+        eprintln!(
+            "OSLER_RECT input text={:?} px={:.0},{:.0} ppp={ppp}",
+            value.as_str(),
+            (rect.left() + width / 2.0) * ppp,
+            (rect.top() + 16.0) * ppp,
+        );
+    }
     egui::Frame::NONE
         .fill(palette.surface_2)
         .stroke(Stroke::new(1.0, palette.border_strong))
@@ -2625,6 +3141,383 @@ fn theme_tile(
             });
         });
     deleted
+}
+
+/// What one course's tile asked for, collected so the borrow of the course
+/// ends before the editor changes it.
+#[derive(Default)]
+struct CourseAction {
+    delete: bool,
+    add_lecture: bool,
+    delete_lecture: Option<usize>,
+    delete_link: Option<(usize, usize)>,
+    delete_todo: Option<(usize, usize)>,
+    add_link: Option<usize>,
+    add_todo: Option<usize>,
+}
+
+/// A small destructive × at the end of a line. Returns true when clicked.
+fn small_delete(ui: &mut egui::Ui, theme: Theme, id: egui::Id) -> bool {
+    let palette = theme.palette();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(22.0, 22.0), Sense::click());
+    let galley = crate::text::galley(
+        ui,
+        "×".to_string(),
+        egui::FontId::proportional(15.0),
+        palette.danger,
+    );
+    ui.painter().galley(
+        rect.center() - galley.size() / 2.0,
+        galley,
+        palette.danger,
+    );
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        eprintln!(
+            "OSLER_RECT small-delete px={:.0},{:.0} ppp={ppp}",
+            rect.center().x * ppp,
+            rect.center().y * ppp
+        );
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let _ = id;
+    response.clicked()
+}
+
+/// A small button with a label, the reference's `btn btn-sm`: used for the
+/// Add lecture / Add link / Add to-do lines inside a course.
+fn small_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
+    let palette = theme.palette();
+    let galley = crate::text::galley(
+        ui,
+        label.to_string(),
+        egui::FontId::proportional(12.0),
+        theme.text(),
+    );
+    let size = Vec2::new(galley.size().x + 20.0, 26.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let fill = if response.hovered() {
+        palette.surface_3
+    } else {
+        palette.surface_2
+    };
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS_SM,
+        fill,
+        Stroke::new(1.0, palette.border_strong),
+        StrokeKind::Inside,
+    );
+    ui.painter().galley(
+        rect.center() - galley.size() / 2.0,
+        galley,
+        theme.text(),
+    );
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        eprintln!(
+            "OSLER_RECT small-button label={label:?} px={:.0},{:.0} ppp={ppp}",
+            rect.center().x * ppp,
+            rect.center().y * ppp
+        );
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.clicked()
+}
+
+/// One course: its id and name, then each lecture, then Add lecture.
+fn course_tile(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    course: &mut CourseRow,
+    index: usize,
+    open: &mut Option<String>,
+) -> CourseAction {
+    let palette = theme.palette();
+    let mut action = CourseAction::default();
+    egui::Frame::NONE
+        .fill(palette.surface_2)
+        .stroke(Stroke::new(1.0, theme.border()))
+        .corner_radius(metrics::RADIUS_LG)
+        .inner_margin(egui::Margin::symmetric(14, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width() - 2.0);
+            ui.with_layout(column(lang), |ui| {
+                let gap = 12.0;
+                let cell = ((ui.available_width() - gap * 2.0) / 3.0).max(70.0);
+                row_ui(ui, lang, 52.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    ui.allocate_ui_with_layout(Vec2::new(cell, 52.0), column(lang), |ui| {
+                        ui.set_min_width(cell);
+                        cell_label(ui, lang, theme, "config.curriculum.courseId");
+                        input_box(ui, theme, &mut course.id, cell);
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(cell, 52.0), column(lang), |ui| {
+                        ui.set_min_width(cell);
+                        cell_label(ui, lang, theme, "config.curriculum.courseName");
+                        input_box(ui, theme, &mut course.name, cell);
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(cell, 52.0), column(lang), |ui| {
+                        ui.set_min_width(cell);
+                        ui.add_space(18.0);
+                        if secondary_button_for(ui, theme, i18n::t(lang, "common.delete")) {
+                            action.delete = true;
+                        }
+                    });
+                });
+
+                ui.add_space(10.0);
+                let lectures_label = format!(
+                    "{} ({})",
+                    i18n::t(lang, "config.curriculum.lectures"),
+                    course.lectures.iter().filter(|l| !l.deleted).count()
+                );
+                ui.add(
+                    Label::new(lectures_label)
+                        .text_size(13.0)
+                        .color(theme.muted()),
+                );
+                ui.add_space(8.0);
+                let visible: Vec<usize> = (0..course.lectures.len())
+                    .filter(|i| !course.lectures[*i].deleted)
+                    .collect();
+                for (position, lecture_index) in visible.iter().enumerate() {
+                    if position > 0 {
+                        ui.add_space(10.0);
+                    }
+                    let (delete, add_link, add_todo, delete_link, delete_todo) = lecture_box(
+                        ui,
+                        lang,
+                        theme,
+                        &mut course.lectures[*lecture_index],
+                        index,
+                        *lecture_index,
+                        open,
+                    );
+                    if delete {
+                        action.delete_lecture = Some(*lecture_index);
+                    }
+                    if add_link {
+                        action.add_link = Some(*lecture_index);
+                    }
+                    if add_todo {
+                        action.add_todo = Some(*lecture_index);
+                    }
+                    if let Some(link) = delete_link {
+                        action.delete_link = Some((*lecture_index, link));
+                    }
+                    if let Some(todo) = delete_todo {
+                        action.delete_todo = Some((*lecture_index, todo));
+                    }
+                }
+                ui.add_space(10.0);
+                let label = format!("+ {}", i18n::t(lang, "config.curriculum.addLecture"));
+                if small_button(ui, theme, &label) {
+                    action.add_lecture = true;
+                }
+            });
+        });
+    action
+}
+
+/// One lecture: its identity, its subject and date, then its links and to-dos.
+#[allow(clippy::type_complexity)]
+fn lecture_box(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    lecture: &mut LectureRow,
+    course_index: usize,
+    index: usize,
+    open: &mut Option<String>,
+) -> (
+    bool,
+    bool,
+    bool,
+    Option<usize>,
+    Option<usize>,
+) {
+    let palette = theme.palette();
+    let mut delete = false;
+    let mut add_link = false;
+    let mut add_todo = false;
+    let mut delete_link = None;
+    let mut delete_todo = None;
+    egui::Frame::NONE
+        .fill(palette.surface)
+        .stroke(Stroke::new(1.0, palette.border))
+        .corner_radius(metrics::RADIUS_SM)
+        .inner_margin(egui::Margin::symmetric(12, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width() - 2.0);
+            ui.with_layout(column(lang), |ui| {
+                let gap = 12.0;
+                let cell = ((ui.available_width() - gap * 2.0) / 3.0).max(70.0);
+                row_ui(ui, lang, 52.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    ui.allocate_ui_with_layout(Vec2::new(cell, 52.0), column(lang), |ui| {
+                        ui.set_min_width(cell);
+                        cell_label(ui, lang, theme, "config.curriculum.lectureId");
+                        input_box(ui, theme, &mut lecture.id, cell);
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(cell, 52.0), column(lang), |ui| {
+                        ui.set_min_width(cell);
+                        cell_label(ui, lang, theme, "config.curriculum.lectureName");
+                        input_box(ui, theme, &mut lecture.name, cell);
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(cell, 52.0), column(lang), |ui| {
+                        ui.set_min_width(cell);
+                        ui.add_space(18.0);
+                        if secondary_button_for(ui, theme, i18n::t(lang, "common.delete")) {
+                            delete = true;
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                row_ui(ui, lang, 58.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
+                        ui.set_min_width(cell);
+                        cell_label(ui, lang, theme, "config.curriculum.subject");
+                        input_box(ui, theme, &mut lecture.subject, cell);
+                        ui.add_space(2.0);
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.curriculum.subjectHint"))
+                                .text_size(11.0)
+                                .color(theme.dim()),
+                        );
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(cell, 58.0), column(lang), |ui| {
+                        ui.set_min_width(cell);
+                        cell_label(ui, lang, theme, "config.curriculum.date");
+                        input_box(ui, theme, &mut lecture.date, cell);
+                    });
+                });
+
+                ui.add_space(10.0);
+                ui.add(
+                    Label::new(i18n::t(lang, "config.curriculum.links"))
+                        .text_size(13.0)
+                        .color(theme.muted()),
+                );
+                ui.add_space(6.0);
+                for (link_index, link) in lecture.links.iter_mut().enumerate() {
+                    let kind_cell = 150.0_f32.min(cell);
+                    let rest = ((ui.available_width() - kind_cell - gap * 3.0 - 26.0) / 2.0).max(70.0);
+                    let mut removed = false;
+                    row_ui(ui, lang, 54.0, |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(kind_cell, 54.0),
+                            column(lang),
+                            |ui| {
+                                ui.set_min_width(kind_cell);
+                                cell_label(ui, lang, theme, "config.curriculum.linkKind");
+                                let key = format!("link-{course_index}-{index}-{link_index}");
+                                select(
+                                    ui,
+                                    lang,
+                                    theme,
+                                    &key,
+                                    open,
+                                    &mut link.kind,
+                                    &[
+                                        ("qbank", "QBank pack"),
+                                        ("flashcard", "Flashcard deck"),
+                                        ("osce", "OSCE station"),
+                                        ("video", "Video"),
+                                        ("library", "Library article"),
+                                        ("external", "External URL"),
+                                    ],
+                                );
+                            },
+                        );
+                        let external = link.kind == "external";
+                        let (key, value) = if external {
+                            ("config.curriculum.linkUrl", &mut link.url)
+                        } else {
+                            ("config.curriculum.linkUid", &mut link.uid)
+                        };
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(rest, 54.0),
+                            column(lang),
+                            |ui| {
+                                ui.set_min_width(rest);
+                                cell_label(ui, lang, theme, key);
+                                input_box(ui, theme, value, rest);
+                            },
+                        );
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(rest, 54.0),
+                            column(lang),
+                            |ui| {
+                                ui.set_min_width(rest);
+                                cell_label(ui, lang, theme, "config.curriculum.linkTitle");
+                                input_box(ui, theme, &mut link.title, rest);
+                            },
+                        );
+                        ui.allocate_ui_with_layout(Vec2::new(26.0, 54.0), column(lang), |ui| {
+                            ui.add_space(18.0);
+                            if small_delete(ui, theme, ui.scope_id().with(("link-del", link_index))) {
+                                removed = true;
+                            }
+                        });
+                    });
+                    if removed {
+                        delete_link = Some(link_index);
+                    }
+                    ui.add_space(6.0);
+                }
+                let label = format!("+ {}", i18n::t(lang, "config.curriculum.addLink"));
+                if small_button(ui, theme, &label) {
+                    add_link = true;
+                }
+
+                ui.add_space(10.0);
+                ui.add(
+                    Label::new(i18n::t(lang, "config.curriculum.todos"))
+                        .text_size(13.0)
+                        .color(theme.muted()),
+                );
+                ui.add_space(6.0);
+                let todo_width = (ui.available_width() - 34.0).max(80.0);
+                for (todo_index, todo) in lecture.todos.iter_mut().enumerate() {
+                    let mut removed = false;
+                    row_ui(ui, lang, 54.0, |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(todo_width, 54.0),
+                            column(lang),
+                            |ui| {
+                                ui.set_min_width(todo_width);
+                                cell_label(ui, lang, theme, "config.curriculum.todoText");
+                                input_box(ui, theme, &mut todo.text, todo_width);
+                            },
+                        );
+                        ui.allocate_ui_with_layout(Vec2::new(26.0, 54.0), column(lang), |ui| {
+                            ui.add_space(18.0);
+                            if small_delete(ui, theme, ui.scope_id().with(("todo-del", todo_index))) {
+                                removed = true;
+                            }
+                        });
+                    });
+                    if removed {
+                        delete_todo = Some(todo_index);
+                    }
+                    ui.add_space(6.0);
+                }
+                let label = format!("+ {}", i18n::t(lang, "config.curriculum.addTodo"));
+                if small_button(ui, theme, &label) {
+                    add_todo = true;
+                }
+            });
+        });
+    (delete, add_link, add_todo, delete_link, delete_todo)
 }
 
 /// The swatch's colour: an oklch() string turned into a pixel colour, so the
