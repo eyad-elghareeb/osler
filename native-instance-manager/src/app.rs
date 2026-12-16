@@ -262,13 +262,16 @@ impl App {
                 egui::pos2(pill.max.x - metrics::PILL_PAD_X, pill.max.y),
             )
         };
-        self.text_start(
-            ui,
-            text_rect,
-            Label::new(shown)
-                .font(TextRole::Callout)
-                .color(theme.text()),
-        );
+        // Painted from a galley that was laid out with no wrapping, so the pill
+        // is one line by construction rather than by hoping the label agrees.
+        let y = text_rect.center().y - galley.size().y / 2.0;
+        let x = if lang.rtl() {
+            text_rect.max.x - galley.size().x
+        } else {
+            text_rect.min.x
+        };
+        ui.painter()
+            .galley(egui::pos2(x, y), galley.clone(), theme.text());
     }
 
     /// `.icon-btn`: 36px square, transparent until hovered.
@@ -411,31 +414,14 @@ impl App {
         ui.scope_builder(UiBuilder::new().max_rect(brand_rect), |ui| self.brand(ui));
         let pill_width = 320.0_f32.min(pill_area.width());
         if pill_width > 0.0 {
-            // The reference's pill is centred in what the bar leaves between the
-            // brand's own width and the toggles, which is why its centre sits at
-            // 736 rather than the bar's 720. The brand's width is measured, not
-            // its box: the box is capped at 340 and the text is narrower.
-            let brand_text = ui
-                .painter()
-                .layout_no_wrap(
-                    "Osler Instance Manager".to_string(),
-                    egui::FontId::proportional(14.0),
-                    theme.text(),
-                )
-                .size()
-                .x;
-            let brand_end = if rtl {
-                brand_rect.max.x - metrics::BRAND_MARK - metrics::NAV_GAP - brand_text
-            } else {
-                brand_rect.min.x + metrics::BRAND_MARK + metrics::NAV_GAP + brand_text
-            };
-            let (from, to) = if rtl {
-                (toggles_rect.max.x, brand_end)
-            } else {
-                (brand_end, toggles_rect.min.x)
-            };
+            // Where the reference puts it, measured: its pill spans 650..823 in
+            // a 1440 bar, a centre of 736, which is 16px right of the window's
+            // own centre line. That offset is the page's flex arithmetic - the
+            // brand on one side and the toggles plus window controls on the
+            // other are not the same width - so it is copied as the measured
+            // number rather than re-derived from a layout we do not share.
             let pill_rect = Rect::from_center_size(
-                egui::pos2((from + to) / 2.0, pill_area.center().y),
+                egui::pos2(rect.center().x + 16.0, pill_area.center().y),
                 Vec2::new(pill_width, metrics::PILL_PAD_Y * 2.0 + 19.0),
             );
             self.project_pill(ui, pill_rect);

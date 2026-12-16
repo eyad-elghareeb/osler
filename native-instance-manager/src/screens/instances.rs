@@ -195,7 +195,7 @@ impl Instances {
             // `<details><summary>` sits on this same row in the reference, not
             // under it: its `margin-top: 0.5rem` inside a wrapping flex row only
             // shifts it a little and does not change the row's height.
-            ui.add_space(12.0);
+            ui.add_space(8.0);
             ui.add(
                 Label::new(format!("\u{25B8} {}", i18n::t(lang, "instances.advanced")))
                     .font(TextRole::Subheadline)
@@ -378,15 +378,15 @@ impl Instances {
                 // labels, the branch field and Save leave. The widths are
                 // measured, not guessed: a guess left Save 32px short.
                 const BRANCH_WIDTH: f32 = 74.0;
-                let label_width = text_width(ui, i18n::t(lang, "instances.repoLabel"), 13.0);
+                let label_width = text_width(ui, i18n::t(lang, "instances.repoLabel"), 14.0);
                 let branch_label_width =
-                    text_width(ui, i18n::t(lang, "instances.repoBranch"), 13.0);
-                let save_width = text_width(ui, i18n::t(lang, "instances.repoSave"), 12.0) + 22.0;
+                    text_width(ui, i18n::t(lang, "instances.repoBranch"), 14.0);
+                let save_width = text_width(ui, i18n::t(lang, "instances.repoSave"), 12.0) + 24.0;
                 // The labels are drawn by a Label at its own face, which is a
                 // little wider than a proportional measurement of the same
                 // string; the field absorbs that difference plus the row's
                 // spacing so Save ends flush with the card's inner edge.
-                let slack = 65.0;
+                let slack = 96.0;
                 let fixed = slack
                     + label_width
                     + 10.0
@@ -430,21 +430,20 @@ impl Instances {
                     }
                 });
 
-                ui.add_space(rhythm::REPO_TO_ACTIONS);
-                let line = if repo_linked {
-                    i18n::t_args(
-                        lang,
-                        "instances.repoLinked",
-                        &[("repo", &repo_saved), ("branch", &branch_saved)],
-                    )
-                } else {
-                    i18n::t(lang, "instances.repoNone").to_string()
-                };
-                ui.add(
-                    Label::new(line)
+                // The reference prints this line only when there is something to
+                // say; with no repository the row goes straight to its buttons.
+                if repo_linked {
+                    ui.add_space(rhythm::REPO_TO_ACTIONS);
+                    ui.add(
+                        Label::new(i18n::t_args(
+                            lang,
+                            "instances.repoLinked",
+                            &[("repo", &repo_saved), ("branch", &branch_saved)],
+                        ))
                         .font(TextRole::Subheadline)
                         .color(theme.muted()),
-                );
+                    );
+                }
 
                 ui.add_space(rhythm::REPO_TO_ACTIONS);
                 row_ui(ui, lang, 30.0, |ui| {
@@ -531,7 +530,10 @@ fn action_button(ui: &mut egui::Ui, theme: Theme, label: &str, kind: Btn) -> boo
         .corner_radius(metrics::RADIUS)
         .inner_margin(egui::Margin::symmetric(10, 5))
         .show(ui, |ui| {
-            ui.add(Label::new(label).text_size(12.0).color(color));
+            // A fixed width, so the label can never be squeezed into one
+            // character per line by a row that ran out of room.
+            let width = text_width(ui, label, 12.0) + 2.0;
+            ui.add_sized([width, 16.0], Label::new(label).text_size(12.0).color(color));
         });
     let response = ui.interact(
         inner.response.rect,
