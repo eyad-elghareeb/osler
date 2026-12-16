@@ -399,6 +399,30 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- the settings saves: the cache follows the store, never leads it -------
+// A cache moved before `await idbPut` means every synchronous reader sees a
+// value the store refused, until the next reload drops it. One structural rule
+// covers the whole file: no setCached or cached-settings assignment may sit on
+// the line directly above an idbPut.
+// A write whose rejection is swallowed inline (`await idbPut(...).catch(...)`)
+// is deliberately fire-and-forget - video positions and tracker records are
+// written every few seconds and nothing on screen claims they were saved - so
+// those may move the cache first. A write whose failure the caller has to see
+// may not.
+const storageLines = storageLib.split("\n");
+const cacheBeforeWrite = storageLines
+  .map((line, i) => {
+    const next = storageLines[i + 1] ?? "";
+    const leads =
+      /^\s*(?:setCached\(|cached\w+\s*=)/.test(line) &&
+      /await idb(?:Put|PutBatch)\(/.test(next) &&
+      !/\.catch\(/.test(next);
+    return leads ? `${i + 1}: ${line.trim()} then ${next.trim()}` : null;
+  })
+  .filter(Boolean);
+check(cacheBeforeWrite.length === 0, `the cache must be moved after the write, not before: ${cacheBeforeWrite.join(" | ")}`);
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

@@ -276,6 +276,10 @@ export const videoProgress = {
       ...(Number.isFinite(d) && (d as number) > 0 ? { d: Math.floor(d as number) } : {}),
       updatedAt: Math.max(Date.now(), (cur?.updatedAt ?? 0) + 1),
     };
+    // Deliberately optimistic, unlike the settings saves: this runs on a
+    // playing video every few seconds, and waiting for the write would put
+    // IndexedDB latency in the scroll path. A lost write costs a resume
+    // position, and nothing on screen claims the position was saved.
     setCached(VIDEO_PROGRESS_STORE, id, entry);
     await idbPut(VIDEO_PROGRESS_STORE, id, entry).catch(console.warn);
     if (!opts?.silent) dispatchChange(VIDEO_PROGRESS_EVENT);
@@ -1416,8 +1420,8 @@ export const storage = {
         const merged = pruneHighlightTombstones(mergeItemArraysById(current, incoming, (h) => itemVersion(h)));
         if (merged.length !== current.length || merged.some((it, i) => it !== current[i])) {
           changed = true;
-          setCached(kind, key, merged);
           await idbPut(kind, key, merged);
+          setCached(kind, key, merged);
         }
       }
       if (changed) dispatchChange("osler-article-highlights-changed");
@@ -1643,8 +1647,8 @@ export const storage = {
       const current = getCached<HighlightItem[]>("articleHighlights", e.key) ?? [];
       const merged = pruneHighlightTombstones(mergeItemArraysById(current, e.value, (h) => itemVersion(h)));
       if (merged.length !== current.length || merged.some((it, i) => it !== current[i])) {
-        setCached("articleHighlights", e.key, merged);
         await idbPut("articleHighlights", e.key, merged);
+        setCached("articleHighlights", e.key, merged);
       }
     }
     if (articleHlEntries.length > 0) {
@@ -2365,14 +2369,17 @@ export const settings = {
   },
 
   async set(key: string, value: string): Promise<void> {
-    setCached("settings", key, value);
+    // Persist first: a cache that holds a value storage refused would be read
+    // back by every synchronous caller until the next reload dropped it.
     await idbPut("settings", key, value);
+    setCached("settings", key, value);
     dispatchChange("osler-settings-changed");
   },
 
   async delete(key: string): Promise<void> {
-    deleteCached("settings", key);
+    // Same order as set(): the cache follows the store, never leads it.
     await idbDelete("settings", key);
+    deleteCached("settings", key);
     dispatchChange("osler-settings-changed");
   },
 
@@ -2937,9 +2944,9 @@ export const quizSettings = {
       ...(cachedQuizSettings ?? { ...DEFAULT_QUIZ_SETTINGS, questionAlign: getDefaultQuestionAlign() }),
       ...patch,
     };
+    await idbPut("settings", QUIZ_SETTINGS_KEY, next);
     cachedQuizSettings = next;
     setCached("settings", QUIZ_SETTINGS_KEY, next);
-    await idbPut("settings", QUIZ_SETTINGS_KEY, next);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(QUIZ_SETTINGS_EVENT));
       window.dispatchEvent(new CustomEvent("osler-settings-changed"));
@@ -3114,9 +3121,9 @@ export const flashcardSettings = {
       ...patch,
       scheduler: { ...flashcardSettings.getSync().scheduler, ...(patch.scheduler ?? {}) },
     });
+    await idbPut("settings", FLASHCARD_SETTINGS_KEY, next);
     cachedFlashcardSettings = next;
     setCached("settings", FLASHCARD_SETTINGS_KEY, next);
-    await idbPut("settings", FLASHCARD_SETTINGS_KEY, next);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(FLASHCARD_SETTINGS_EVENT));
       window.dispatchEvent(new CustomEvent("osler-settings-changed"));
