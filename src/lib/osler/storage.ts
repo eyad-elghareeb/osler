@@ -587,8 +587,6 @@ function summarizeProgress(uid: string, records: QuestionRecord[]): PackProgress
 
 
 
-
-
 /* ── Merge helpers (shared by cloud snapshot merge) ─────────────────── */
 
 function sessionVersion(s: SavedSession): number {
@@ -726,14 +724,6 @@ export interface HighlightItem {
    *  retention window. */
   deletedAt?: number;
   updatedAt?: number;
-}
-
-export interface StickyNoteData {
-  id: string;
-  x: number;
-  y: number;
-  text: string;
-  color: string;
 }
 
 export interface WrittenEvaluation {
@@ -1994,72 +1984,6 @@ export const articleHighlights = {
   },
 };
 
-/* ── Sticky Notes (per question in a pack) ──────────────────────────── */
-
-function stickyNotesKey(packUid: string, questionIdx?: number): string {
-  return questionIdx !== undefined
-    ? `${packUid}:${questionIdx}`
-    : packUid;
-}
-
-export const stickyNotes = {
-  get(packUid: string, questionIdx: number): StickyNoteData[] {
-    const key = stickyNotesKey(packUid, questionIdx);
-    return getCached<StickyNoteData[]>("stickyNotes", key) ?? [];
-  },
-
-  add(packUid: string, questionIdx: number, note: StickyNoteData) {
-    const existing = stickyNotes.get(packUid, questionIdx);
-    const updated = [...existing, note];
-    const key = stickyNotesKey(packUid, questionIdx);
-    setCached("stickyNotes", key, updated);
-    idbPut("stickyNotes", key, updated).catch(console.warn);
-  },
-
-  update(packUid: string, questionIdx: number, id: string, text: string) {
-    const existing = stickyNotes.get(packUid, questionIdx);
-    const note = existing.find((n) => n.id === id);
-    if (note) {
-      note.text = text;
-      const key = stickyNotesKey(packUid, questionIdx);
-      setCached("stickyNotes", key, existing);
-      idbPut("stickyNotes", key, existing).catch(console.warn);
-    }
-  },
-
-  move(packUid: string, questionIdx: number, id: string, x: number, y: number) {
-    const existing = stickyNotes.get(packUid, questionIdx);
-    const note = existing.find((n) => n.id === id);
-    if (note) {
-      note.x = x;
-      note.y = y;
-      const key = stickyNotesKey(packUid, questionIdx);
-      setCached("stickyNotes", key, existing);
-      idbPut("stickyNotes", key, existing).catch(console.warn);
-    }
-  },
-
-  delete(packUid: string, questionIdx: number, id: string) {
-    const existing = stickyNotes.get(packUid, questionIdx);
-    const updated = existing.filter((n) => n.id !== id);
-    const key = stickyNotesKey(packUid, questionIdx);
-    setCached("stickyNotes", key, updated);
-    idbPut("stickyNotes", key, updated).catch(console.warn);
-  },
-
-  clearAll(packUid: string) {
-    const prefix = `stickyNotes:${packUid}:`;
-    const keys: string[] = [];
-    for (const [k] of memoryCache) {
-      if (k.startsWith(prefix)) keys.push(k);
-    }
-    for (const k of keys) {
-      const rawKey = k.replace("stickyNotes:", "");
-      memoryCache.delete(k);
-      idbDelete("stickyNotes", rawKey).catch(console.warn);
-    }
-  },
-};
 
 /* ── Flashcard Review Data (spaced repetition) ──────────────────────── */
 
