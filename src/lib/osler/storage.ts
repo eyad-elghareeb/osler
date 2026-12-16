@@ -1,6 +1,24 @@
 /**
  * Osler storage — progress tracking + sessions + highlights + notes + quiz settings.
  * Powered by IndexedDB for robust, large-capacity local persistence.
+ *
+ * Two kinds of write live here, and the order of the cache and the store is
+ * what tells them apart:
+ *
+ *  - A save the user asked for and will look for (settings, the daily goal, a
+ *    note, a deck's schedule) persists FIRST and only then moves the in-memory
+ *    cache. If the store refuses it, nothing has changed, the rejection reaches
+ *    the caller, and the surface can say the change did not stick. Moving the
+ *    cache first would show every synchronous reader a value storage does not
+ *    hold, until the next reload quietly dropped it.
+ *  - A write that runs on every answer or every few seconds of playback
+ *    (recordAnswer, setFlagged, recordReview, video positions, tracker records)
+ *    moves the cache first and lets the store catch up, because waiting would
+ *    put IndexedDB latency in the interaction path. Those swallow their own
+ *    rejection with `.catch(console.warn)` and no surface claims they were
+ *    saved, so a lost write costs a stat, not a lie.
+ *
+ * `scripts/test-load-error-states.mjs` enforces the first rule structurally.
  */
 
 import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
