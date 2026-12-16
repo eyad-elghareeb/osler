@@ -28,7 +28,6 @@ const BASELINE = {
   "src/components/osler/admin/content-studio/content-studio.tsx": 8,
   "src/components/osler/calculator.tsx": 3,
   "src/components/osler/global-search-panel.tsx": 3,
-  "src/components/osler/osce-studio.tsx": 11,
   "src/components/osler/qbank/uworld/uworld-view.tsx": 2,
   "src/components/osler/serwist-provider.tsx": 1,
   "src/components/osler/settings/ai-section.tsx": 4,
