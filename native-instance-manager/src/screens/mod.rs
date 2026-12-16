@@ -8,6 +8,7 @@
 
 pub mod content;
 pub mod instances;
+pub mod updater;
 
 use crate::i18n::{self, Lang};
 use crate::theme::Theme;

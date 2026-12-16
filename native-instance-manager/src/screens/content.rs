@@ -72,7 +72,7 @@ impl Content {
                         );
                     });
                 ui.add_space(8.0);
-                if button(ui, theme, i18n::t(lang, "content.refresh"), Kind::Secondary) {
+                if button_for(ui, theme, i18n::t(lang, "content.refresh")) {
                     refresh = true;
                 }
             });
@@ -484,26 +484,20 @@ fn card(ui: &mut egui::Ui, lang: Lang, theme: Theme, kind: &str, pack: &Value, r
             );
             let count = pack.get("count").and_then(Value::as_u64).unwrap_or(0);
             ui.add(Label::new(count_line(lang, kind, count)).font(TextRole::Body));
-            let tags = pack
+            let tags: Vec<&str> = pack
                 .get("tags")
                 .and_then(Value::as_array)
-                .map(|tags| {
-                    tags.iter()
-                        .filter_map(Value::as_str)
-                        .take(8)
-                        .collect::<Vec<_>>()
-                        .join(" · ")
-                })
+                .map(|tags| tags.iter().filter_map(Value::as_str).take(8).collect())
                 .unwrap_or_default();
             if !tags.is_empty() {
-                // One joined string, as the reference draws it. A tag list that
-                // mixes Arabic and Latin runs does not lay out in this renderer
-                // (it comes out as a hairline); that is a shaping bug to fix in
-                // the text layer, not something to paper over here.
+                // One Label, added straight into the card's column: the row
+                // layouts and hand-placed galleys both painted the Arabic tags
+                // as nothing, while a Label in this column paints them.
                 ui.add(
-                    Label::new(tags)
-                        .font(TextRole::Subheadline)
-                        .color(theme.muted()),
+                    Label::new(tags.join(" \u{00B7} "))
+                        .font(TextRole::Body)
+                        .color(theme.muted())
+                        .max_lines(1),
                 );
             }
             let missing = pack
@@ -522,7 +516,12 @@ fn card(ui: &mut egui::Ui, lang: Lang, theme: Theme, kind: &str, pack: &Value, r
                     Label::new(i18n::t_args(lang, "content.missing", &[("files", &missing)]))
                         .font(TextRole::Subheadline)
                         .color(theme.warning())
-                        .max_lines(1),
+                        .max_lines(1)
+                        .align(if lang.rtl() {
+                            egui::Align::Max
+                        } else {
+                            egui::Align::Min
+                        }),
                 );
             }
         });
@@ -560,13 +559,8 @@ fn count_line(lang: Lang, kind: &str, count: u64) -> String {
     i18n::t_args(lang, key, &[("count", &n)])
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Secondary,
-}
-
 /// `.btn.btn-sm`: 5/10 padding, 12px, --surface-2 with a strong border.
-fn button(ui: &mut egui::Ui, theme: Theme, label: &str, _kind: Kind) -> bool {
+pub(crate) fn button_for(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
     let palette = theme.palette();
     let galley = ui.painter().layout_no_wrap(
         label.to_string(),

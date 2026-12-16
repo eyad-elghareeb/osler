@@ -1,0 +1,373 @@
+// screens/updater.rs — sync one instance's core code from upstream.
+//
+// The engine is `osler_core::core_sync`, the same one the Instances screen uses:
+// plan first (read-only), show what would change, then apply with a safety copy
+// of every file it touches. The policy that keeps content, config and secrets
+// out of the write set lives in that module and is tested there, not here.
+//
+// What is not here yet: the Tauri view's patch half (check/apply/rollback of an
+// instance patch) and the backups list. This is the core-update half.
+
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+
+use egui::{Sense, Vec2};
+use fastframe_ui::{Label, TextRole};
+
+use crate::i18n::{self, Lang};
+use crate::screens::row_ui;
+use crate::theme::Theme;
+use crate::tokens::metrics;
+use osler_core::core_sync::{self, ApplyReport, CoreUpdatePlan};
+
+mod rhythm {
+    pub const HEADER_TO_CARD: f32 = 20.0;
+    pub const CARD_GAP: f32 = 16.0;
+    pub const LINE: f32 = 18.0;
+}
+
+pub struct Updater {
+    target: String,
+    plan: Option<CoreUpdatePlan>,
+    plan_rx: Option<Receiver<CoreUpdatePlan>>,
+    apply_rx: Option<Receiver<Result<ApplyReport, String>>>,
+    notice: Option<(String, bool)>,
+    /// Apply asks once, like Remove on the list does.
+    confirm: bool,
+    booted: bool,
+    lang: Lang,
+}
+
+impl Default for Updater {
+    fn default() -> Self {
+        Self {
+            target: String::new(),
+            plan: None,
+            plan_rx: None,
+            apply_rx: None,
+            notice: None,
+            confirm: false,
+            booted: false,
+            lang: Lang::En,
+        }
+    }
+}
+
+impl Updater {
+    pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<osler_core::Ctx>) {
+        self.lang = lang;
+        self.poll(&ctx);
+        if self.plan_rx.is_some() || self.apply_rx.is_some() {
+            ui.ctx().request_repaint();
+        }
+        if !self.booted {
+            self.booted = true;
+            if let Some(root) = ctx.root() {
+                self.target = root.to_string_lossy().to_string();
+            }
+        }
+        let rtl = lang.rtl();
+        ui.with_layout(crate::screens::column(lang), |ui| {
+            ui.add_space(24.0);
+            row_ui(ui, lang, 30.0, |ui| {
+                let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                crate::icons::paint(ui, "instance-updater", icon_rect.center(), 20.0, theme.text());
+                ui.add_space(2.0);
+                let (text_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
+                let galley = ui.painter().layout_no_wrap(
+                    i18n::t(lang, "updater.title").to_string(),
+                    egui::FontId::new(23.0, egui::FontFamily::Proportional),
+                    theme.text(),
+                );
+                let x = if rtl {
+                    text_rect.max.x - galley.size().x
+                } else {
+                    text_rect.min.x
+                };
+                ui.painter().galley(
+                    egui::pos2(x, text_rect.center().y - galley.size().y / 2.0),
+                    galley,
+                    theme.text(),
+                );
+            });
+            ui.add_space(4.0);
+            ui.add(
+                Label::new(i18n::t(lang, "updater.subtitle"))
+                    .font(TextRole::Subheadline)
+                    .color(theme.muted()),
+            );
+
+            ui.add_space(rhythm::HEADER_TO_CARD);
+            self.target_card(ui, lang, theme, &ctx);
+            ui.add_space(rhythm::CARD_GAP);
+
+            if let Some((text, is_error)) = self.notice.clone() {
+                ui.add(
+                    Label::new(text)
+                        .font(TextRole::Subheadline)
+                        .color(if is_error { theme.danger() } else { theme.muted() }),
+                );
+                ui.add_space(rhythm::CARD_GAP);
+            }
+
+            self.plan_card(ui, lang, theme, &ctx);
+        });
+    }
+
+    fn target_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &osler_core::Ctx) {
+        egui::Frame::NONE
+            .fill(theme.surface())
+            .stroke(egui::Stroke::new(1.0, theme.border()))
+            .corner_radius(metrics::RADIUS_LG)
+            .inner_margin(egui::Margin::symmetric(
+                metrics::CARD_PAD_X as i8,
+                metrics::CARD_PAD_Y as i8,
+            ))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width() - 2.0);
+                ui.with_layout(crate::screens::column(lang), |ui| {
+                    ui.add(
+                        Label::new(i18n::t(lang, "updater.targetInstance"))
+                            .font(TextRole::Subheadline)
+                            .color(theme.muted()),
+                    );
+                    ui.add_space(6.0);
+                    let mut check = false;
+                    row_ui(ui, lang, 32.0, |ui| {
+                        let width = (ui.available_width() - 150.0).max(200.0);
+                        egui::Frame::NONE
+                            .fill(theme.palette().surface_2)
+                            .stroke(egui::Stroke::new(1.0, theme.palette().border_strong))
+                            .corner_radius(metrics::RADIUS)
+                            .inner_margin(egui::Margin::symmetric(12, 6))
+                            .show(ui, |ui| {
+                                ui.add_sized(
+                                    [width - 26.0, 20.0],
+                                    egui::TextEdit::singleline(&mut self.target)
+                                        .hint_text("/path/to/osler-instance")
+                                        .frame(egui::Frame::NONE)
+                                        .text_color(theme.text())
+                                        .font(egui::FontId::monospace(13.0)),
+                                );
+                            });
+                        ui.add_space(8.0);
+                        if crate::screens::content::button_for(
+                            ui,
+                            theme,
+                            i18n::t(lang, "updater.checkUpdates"),
+                        ) {
+                            check = true;
+                        }
+                    });
+                    if check {
+                        self.start_plan(ctx, lang);
+                    }
+                });
+            });
+    }
+
+    fn plan_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &osler_core::Ctx) {
+        let Some(plan) = self.plan.clone() else {
+            return;
+        };
+        let mut apply = false;
+        let mut close = false;
+        egui::Frame::NONE
+            .fill(theme.surface())
+            .stroke(egui::Stroke::new(1.0, theme.border()))
+            .corner_radius(metrics::RADIUS_LG)
+            .inner_margin(egui::Margin::symmetric(
+                metrics::CARD_PAD_X as i8,
+                metrics::CARD_PAD_Y as i8,
+            ))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width() - 2.0);
+                ui.with_layout(crate::screens::column(lang), |ui| {
+                    let head = if plan.can_update {
+                        i18n::t_args(
+                            lang,
+                            "updater.updatesAvailable",
+                            &[("count", &plan.changed.len().to_string())],
+                        )
+                    } else {
+                        i18n::t(lang, "updater.upToDate").to_string()
+                    };
+                    ui.add(Label::new(head).font(TextRole::Headline));
+                    ui.add(
+                        Label::new(format!(
+                            "{} · {}",
+                            i18n::t_args(
+                                lang,
+                                "updater.modified",
+                                &[("count", &plan.changed_count.to_string())],
+                            ),
+                            i18n::t_args(
+                                lang,
+                                "updater.added",
+                                &[("count", &plan.added_count.to_string())],
+                            ),
+                        ))
+                        .font(TextRole::Subheadline)
+                        .color(theme.muted()),
+                    );
+                    ui.add_space(8.0);
+                    for change in plan.changed.iter().take(12) {
+                        let status = if change.status == "added" {
+                            i18n::t(lang, "updater.diff.added")
+                        } else {
+                            i18n::t(lang, "updater.diff.modified")
+                        };
+                        row_ui(ui, lang, rhythm::LINE, |ui| {
+                            ui.add(
+                                Label::new(change.path.clone())
+                                    .font(TextRole::Subheadline)
+                                    .color(theme.text()),
+                            );
+                            ui.add_space(8.0);
+                            ui.add(
+                                Label::new(status.to_string())
+                                    .font(TextRole::Subheadline)
+                                    .color(theme.muted()),
+                            );
+                        });
+                    }
+                    if plan.changed.len() > 12 {
+                        ui.add(
+                            Label::new(format!("+{}", plan.changed.len() - 12))
+                                .font(TextRole::Subheadline)
+                                .color(theme.muted()),
+                        );
+                    }
+                    ui.add_space(10.0);
+                    row_ui(ui, lang, 28.0, |ui| {
+                        if plan.can_update {
+                            let label = if self.confirm {
+                                i18n::t(lang, "common.confirm")
+                            } else {
+                                i18n::t(lang, "updater.applyUpdates")
+                            };
+                            if crate::screens::content::button_for(ui, theme, label) {
+                                if self.confirm {
+                                    self.confirm = false;
+                                    apply = true;
+                                } else {
+                                    self.confirm = true;
+                                    self.notice = Some((
+                                        i18n::t(lang, "instances.updateConfirm").to_string(),
+                                        false,
+                                    ));
+                                }
+                            }
+                            ui.add_space(8.0);
+                        }
+                        if crate::screens::content::button_for(
+                            ui,
+                            theme,
+                            i18n::t(lang, "instances.planClose"),
+                        ) {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if apply {
+            self.start_apply(ctx, lang);
+        } else if close {
+            self.plan = None;
+            self.confirm = false;
+        }
+    }
+
+    fn start_plan(&mut self, ctx: &osler_core::Ctx, lang: Lang) {
+        if self.plan_rx.is_some() {
+            return;
+        }
+        let path = self.target.trim().to_string();
+        if path.is_empty() {
+            self.notice = Some((i18n::t(lang, "project.notPicked").to_string(), true));
+            return;
+        }
+        let repo = osler_core::instances::list(ctx)
+            .into_iter()
+            .find(|row| osler_core::instances::same_path(&row.path, &path))
+            .map(|row| row.repo)
+            .filter(|repo| !repo.is_empty())
+            .unwrap_or_else(|| core_sync::DEFAULT_REPO.to_string());
+        let branch = core_sync::DEFAULT_BRANCH.to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.notice = Some((i18n::t(lang, "updater.checking").to_string(), false));
+        std::thread::spawn(move || {
+            let plan = core_sync::build_plan(std::path::Path::new(&path), &repo, &branch);
+            let _ = tx.send(plan);
+        });
+        self.plan_rx = Some(rx);
+    }
+
+    fn start_apply(&mut self, ctx: &osler_core::Ctx, lang: Lang) {
+        if self.apply_rx.is_some() {
+            return;
+        }
+        let Some(plan) = self.plan.clone() else {
+            return;
+        };
+        let path = self.target.trim().to_string();
+        let _ = ctx;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.notice = Some((i18n::t(lang, "updater.applying").to_string(), false));
+        std::thread::spawn(move || {
+            let mut progress = |_: usize, _: usize, _: &str| {};
+            let result = core_sync::apply_plan(std::path::Path::new(&path), &plan, &mut progress);
+            let _ = tx.send(result);
+        });
+        self.apply_rx = Some(rx);
+    }
+
+    fn poll(&mut self, ctx: &osler_core::Ctx) {
+        use std::sync::mpsc::TryRecvError;
+        if let Some(rx) = &self.plan_rx {
+            match rx.try_recv() {
+                Ok(plan) => {
+                    self.plan_rx = None;
+                    if let Some(blocker) = plan.blocker.clone() {
+                        self.notice = Some((blocker, true));
+                        self.plan = None;
+                    } else {
+                        self.notice = None;
+                        self.plan = Some(plan);
+                    }
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.plan_rx = None,
+            }
+        }
+        if let Some(rx) = &self.apply_rx {
+            match rx.try_recv() {
+                Ok(Ok(report)) => {
+                    self.apply_rx = None;
+                    self.plan = None;
+                    self.notice = Some((
+                        if report.success {
+                            format!(
+                                "{} ({} updated, {} added)",
+                                i18n::t(self.lang, "instances.updateDone"),
+                                report.updated,
+                                report.added
+                            )
+                        } else {
+                            report.failures.join("; ")
+                        },
+                        !report.success,
+                    ));
+                    let _ = ctx;
+                }
+                Ok(Err(error)) => {
+                    self.apply_rx = None;
+                    self.notice = Some((error, true));
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.apply_rx = None,
+            }
+        }
+    }
+}

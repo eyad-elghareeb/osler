@@ -47,6 +47,7 @@ pub struct App {
     toasts: Vec<Toast>,
     instances: Instances,
     content: crate::screens::content::Content,
+    updater: crate::screens::updater::Updater,
     booted: bool,
     /// The project picker's text while it is open. The window asks for a folder
     /// with `rfd`, the same native dialog the Tauri app gets, and this panel is
@@ -100,6 +101,7 @@ impl App {
             toasts: Vec::new(),
             instances: Instances::default(),
             content: crate::screens::content::Content::default(),
+            updater: crate::screens::updater::Updater::default(),
             booted: false,
             picker: None,
         }
@@ -1101,11 +1103,13 @@ impl eframe::App for App {
         let ctx = Arc::clone(&self.ctx);
         let instances = &mut self.instances;
         let content = &mut self.content;
+        let updater = &mut self.updater;
         ui.scope_builder(
             UiBuilder::new().max_rect(content_rect.shrink2(Vec2::new(28.0, 24.0))),
             |ui| match route {
                 Route::Instances => instances.ui(ui, lang, theme, ctx),
                 Route::Content => content.ui(ui, lang, theme, ctx),
+                Route::InstanceUpdater => updater.ui(ui, lang, theme, ctx),
                 other => screens::stub(ui, lang, other, theme),
             },
         );
