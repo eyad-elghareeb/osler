@@ -48,7 +48,7 @@ import {
 import { summarizeMetrics, weakestTopics, type MetricsSummary } from "@/lib/osler/metrics";
 import type { OslerView } from "./app-shell";
 import { useI18n } from "./i18n-provider";
-import type { StringKey } from "@/lib/osler/i18n";
+import { dateLocale } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -388,7 +388,7 @@ const HEATMAP_LEVELS = [
  * no card chrome of its own so it can live inside the consistency card.
  */
 function ActivityHeatmapGrid() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [activity, setActivity] = React.useState<DailyActivity[]>(() =>
     streak.dailyActivity(HEATMAP_DAYS),
   );
@@ -430,7 +430,7 @@ function ActivityHeatmapGrid() {
       if (!mid) return;
       const d = new Date(mid.date + "T00:00:00Z");
       if (d.getUTCMonth() !== lastMonth && wi - lastLabelWeek >= 3) {
-        labels.push({ week: wi, label: d.toLocaleDateString(undefined, { month: "short" }) });
+        labels.push({ week: wi, label: d.toLocaleDateString(dateLocale(lang), { month: "short" }) });
         lastMonth = d.getUTCMonth();
         lastLabelWeek = wi;
       }
@@ -482,7 +482,7 @@ function ActivityHeatmapGrid() {
             fontSize={11}
             fill="var(--muted-foreground)"
           >
-            {new Date(Date.UTC(2024, 0, 7 + di)).toLocaleDateString(undefined, { weekday: "short" })}
+            {new Date(Date.UTC(2024, 0, 7 + di)).toLocaleDateString(dateLocale(lang), { weekday: "short" })}
           </text>
         ))}
         {/* Month labels — same mid-week convention as before */}
@@ -519,7 +519,7 @@ function ActivityHeatmapGrid() {
                 className="osler-heat-cell"
               >
                 <title>
-                  {new Date(day.date + "T00:00:00Z").toLocaleDateString(undefined, {
+                  {new Date(day.date + "T00:00:00Z").toLocaleDateString(dateLocale(lang), {
                     weekday: "short",
                     month: "short",
                     day: "numeric",
@@ -868,7 +868,7 @@ function CollapsibleSection({
 const PROFILE_STREAK_DAYS = 30;
 
 const ProfileStreakSection = React.memo(function ProfileStreakSection() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [view, setView] = React.useState<"chart" | "heatmap">("chart");
   const [streakData, setStreakData] = React.useState(() => streak.compute());
   const [activity, setActivity] = React.useState(() =>
@@ -954,7 +954,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
             </div>
             <div className="text-2xl font-extrabold tabular-nums flex items-baseline gap-1">
               <span>{activeDaysCount}</span>
-              <span className="text-xs font-normal text-muted-foreground">/ {PROFILE_STREAK_DAYS}d ({Math.round((activeDaysCount / PROFILE_STREAK_DAYS) * 100)}%)</span>
+              <span className="text-xs font-normal text-muted-foreground">/ {t("dash.streak.windowShort", { n: PROFILE_STREAK_DAYS })} ({Math.round((activeDaysCount / PROFILE_STREAK_DAYS) * 100)}%)</span>
             </div>
           </div>
 
@@ -1082,7 +1082,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
                   <span className="text-foreground">
                     {activity[hovered].date === today
                       ? t("dash.streak.today")
-                      : new Date(activity[hovered].date + "T00:00:00Z").toLocaleDateString(undefined, {
+                      : new Date(activity[hovered].date + "T00:00:00Z").toLocaleDateString(dateLocale(lang), {
                           month: "short",
                           day: "numeric",
                         })}
@@ -1100,10 +1100,10 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
           {/* Timeline Date Footer */}
           <div className="flex justify-between items-center text-2xs text-muted-foreground/70 mt-2 font-medium">
             <span>
-              {activity[0]?.date ? new Date(activity[0].date + "T00:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric" }) : ""}
+              {activity[0]?.date ? new Date(activity[0].date + "T00:00:00Z").toLocaleDateString(dateLocale(lang), { month: "short", day: "numeric" }) : ""}
             </span>
             <span>
-              {activity[Math.floor(activity.length / 2)]?.date ? new Date(activity[Math.floor(activity.length / 2)].date + "T00:00:00Z").toLocaleDateString(undefined, { month: "short", day: "numeric" }) : ""}
+              {activity[Math.floor(activity.length / 2)]?.date ? new Date(activity[Math.floor(activity.length / 2)].date + "T00:00:00Z").toLocaleDateString(dateLocale(lang), { month: "short", day: "numeric" }) : ""}
             </span>
             <span className="font-semibold text-warning">
               {t("dash.streak.today")}
@@ -1277,22 +1277,5 @@ function Achievement({
   );
 }
 
-/* ── Profile Notes Section ───────────────────────────────────────────── */
-
-function timeAgo(
-  ts: number,
-  t: (key: StringKey, params?: Record<string, string | number>) => string,
-): string {
-  const diff = Date.now() - ts;
-  const sec = Math.floor(diff / 1000);
-  if (sec < 60) return t("dash.timeAgo.justNow");
-  const min = Math.floor(sec / 60);
-  if (min < 60) return t("dash.timeAgo.minutes", { n: min });
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return t("dash.timeAgo.hours", { n: hr });
-  const day = Math.floor(hr / 24);
-  if (day < 7) return t("dash.timeAgo.days", { n: day });
-  return new Date(ts).toLocaleDateString();
-}
 
 

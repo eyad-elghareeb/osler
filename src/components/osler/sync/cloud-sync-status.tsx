@@ -21,6 +21,7 @@ import {
 } from "@/lib/osler/cloud";
 import { getRealtimeState, REALTIME_STATE_EVENT, type RealtimeState } from "@/lib/osler/cloud/realtime";
 import { haptic } from "@/lib/osler/native";
+import { dateLocale } from "@/lib/osler/i18n";
 
 /**
  * CloudSyncStatusCard — the canonical "Cloud Sync" card shared by the Account
@@ -33,7 +34,7 @@ import { haptic } from "@/lib/osler/native";
  * out), it stays a compact prompt and makes no requests.
  */
 export function CloudSyncStatusCard() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { navigate } = useOslerRouter();
   const [session, setSession] = React.useState<{ token: string } | null>(() => readCloudSession());
   const [cloudActive, setCloudActive] = React.useState(false);
@@ -195,7 +196,7 @@ export function CloudSyncStatusCard() {
                 </div>
                 <div className="text-2xs text-muted-foreground">
                   {lastSyncedAt
-                    ? t("settings.account.lastSynced", { time: new Date(lastSyncedAt).toLocaleTimeString() })
+                    ? t("settings.account.lastSynced", { time: new Date(lastSyncedAt).toLocaleTimeString(dateLocale(lang)) })
                     : t("login.footer")}
                 </div>
               </div>

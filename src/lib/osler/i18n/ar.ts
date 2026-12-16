@@ -628,6 +628,7 @@ export const ar = {
     "dash.streak.days7": "7 أيام",
     "dash.streak.days14": "14 يوم",
     "dash.streak.noActivity": "لسه مفيش نشاط: أول جلسة هترسم المنحنى.",
+    "dash.streak.windowShort": "{n} يوم",
 
     "dash.today.title": "النهاردة",
     "dash.today.reviewsDue": "{n} مراجعات مستحقة",

@@ -628,6 +628,7 @@ export const en = {
     "dash.streak.days7": "7d",
     "dash.streak.days14": "14d",
     "dash.streak.noActivity": "No activity yet: your first session draws the curve.",
+    "dash.streak.windowShort": "{n}d",
 
     "dash.today.title": "Today",
     "dash.today.reviewsDue": "{n} reviews due",

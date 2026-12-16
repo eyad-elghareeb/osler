@@ -47,10 +47,11 @@ import { haptic } from "@/lib/osler/native";
 import { useI18n } from "../i18n-provider";
 import { MilkdownEditor } from "@/components/osler/lazy-tools";
 import { downloadBlob } from "@/lib/osler/download";
+import { dateLocale, type UiLang } from "@/lib/osler/i18n";
 
 /* ── Time-ago formatter ─────────────────────────────────────────────── */
 
-export function timeAgo(ts: number, t: (k: any, p?: any) => string): string {
+export function timeAgo(ts: number, t: (k: any, p?: any) => string, lang: UiLang): string {
   const diff = Date.now() - ts;
   const sec = Math.floor(diff / 1000);
   if (sec < 60) return t("qbank.notes.time.now");
@@ -60,7 +61,7 @@ export function timeAgo(ts: number, t: (k: any, p?: any) => string): string {
   if (hr < 24) return t("qbank.notes.time.hourAgo", { n: hr });
   const day = Math.floor(hr / 24);
   if (day < 7) return t("qbank.notes.time.dayAgo", { n: day });
-  return new Date(ts).toLocaleDateString();
+  return new Date(ts).toLocaleDateString(dateLocale(lang));
 }
 
 /* ── Sort modes for the notes list ──────────────────────────── */
@@ -519,7 +520,7 @@ export function NoteCard({
   onDragPointerDown?: (e: React.PointerEvent) => void;
   dragGhosting?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const gateRef = useDragPressGate(onDragPointerDown);
   const preview = React.useMemo(() => {
     const body = note.body || "";
@@ -563,7 +564,7 @@ export function NoteCard({
           </div>
           <div className="flex items-center gap-0.5 text-2xs text-muted-foreground shrink-0">
             <Clock className="size-3" />
-            <span>{timeAgo(note.updatedAt, t)}</span>
+            <span>{timeAgo(note.updatedAt, t, lang)}</span>
           </div>
         </div>
         {preview && (

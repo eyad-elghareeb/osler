@@ -32,6 +32,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { apiTokens, getMcpEndpoint, type AdminApiToken } from "@/components/osler/admin/admin-api";
+import { dateLocale, type UiLang } from "@/lib/osler/i18n";
 
 const EXPIRY_OPTIONS = [
   { value: "0", labelKey: "admin.tokens.expiry.never" },
@@ -49,7 +50,7 @@ const CLIENTS = [
 
 /** Admin → Settings → "AI Agents" section: mint/revoke MCP API tokens. */
 export function ApiTokensSection() {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const [tokens, setTokens] = React.useState<AdminApiToken[]>([]);
   // A failed list used to fall through to the empty state, which says the
   // account has no tokens - a claim the request never established.
@@ -292,8 +293,8 @@ export function ApiTokensSection() {
                       </Badge>
                     </div>
                     <div className="text-xs text-muted-foreground truncate" dir="ltr">
-                      {tok.prefix}… · {t("admin.tokens.lastUsed")}: {tok.lastUsedAt ? fmtDate(tok.lastUsedAt) : t("admin.tokens.neverUsed")}
-                      {tok.expiresAt ? ` · ${t("admin.tokens.expires")}: ${fmtDate(tok.expiresAt)}` : ""}
+                      {tok.prefix}… · {t("admin.tokens.lastUsed")}: {tok.lastUsedAt ? fmtDate(tok.lastUsedAt, lang) : t("admin.tokens.neverUsed")}
+                      {tok.expiresAt ? ` · ${t("admin.tokens.expires")}: ${fmtDate(tok.expiresAt, lang)}` : ""}
                     </div>
                   </div>
                   {status !== "revoked" && status !== "expired" && (
@@ -325,6 +326,6 @@ export function ApiTokensSection() {
   );
 }
 
-function fmtDate(ts: number): string {
-  return new Date(ts).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+function fmtDate(ts: number, lang: UiLang): string {
+  return new Date(ts).toLocaleDateString(dateLocale(lang), { year: "numeric", month: "short", day: "numeric" });
 }

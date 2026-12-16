@@ -59,6 +59,7 @@ import { DashboardInsights } from "./dashboard-insights";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, routeForContentNode } from "@/lib/osler/deep-link";
 import { useOslerSession } from "@/lib/osler/session-context";
+import { dateLocale } from "@/lib/osler/i18n";
 import {
   useActiveSession,
   ResumeSessionDialog,
@@ -758,7 +759,7 @@ function ContinueHeroCard({
   onOpenArticle: (id: string) => void;
   onOpenVideo: (id: string) => void;
 }) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const Icon =
     item.kind === "video"
       ? PlayCircle
@@ -846,7 +847,7 @@ function ContinueHeroCard({
               <span className="flex items-center gap-1 text-muted-foreground">
                 <Clock className="size-3" />
                 {item.progress.lastAttempt
-                  ? new Date(item.progress.lastAttempt).toLocaleDateString()
+                  ? new Date(item.progress.lastAttempt).toLocaleDateString(dateLocale(lang))
                   : ""}
               </span>
             </div>
