@@ -141,7 +141,7 @@ impl Admin {
                 let mut used = 0.0_f32;
                 let avail = ui.available_width();
                 for (index, (_, key)) in LINKS.iter().enumerate() {
-                    let galley = ui.painter().layout_no_wrap(
+                    let galley = crate::text::galley(ui, 
                         i18n::t(lang, key).to_string(),
                         egui::FontId::proportional(12.0),
                         theme.text(),
@@ -295,7 +295,7 @@ fn header(ui: &mut egui::Ui, lang: Lang, theme: Theme, rtl: bool) {
         ui.add_space(2.0);
         let (text_rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
-        let galley = ui.painter().layout_no_wrap(
+        let galley = crate::text::galley(ui, 
             i18n::t(lang, "admin.title").to_string(),
             egui::FontId::new(23.0, egui::FontFamily::Proportional),
             theme.text(),
@@ -313,7 +313,7 @@ fn header(ui: &mut egui::Ui, lang: Lang, theme: Theme, rtl: bool) {
     });
     ui.add_space(4.0);
     let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
-    let galley = ui.painter().layout_no_wrap(
+    let galley = crate::text::galley(ui, 
         i18n::t(lang, "admin.subtitle").to_string(),
         egui::FontId::new(metrics::BODY_SIZE, egui::FontFamily::Proportional),
         theme.muted(),

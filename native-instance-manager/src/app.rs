@@ -249,7 +249,7 @@ impl App {
         // amounts to.
         let budget = 320.0 - metrics::PILL_PAD_X * 2.0 - ICON - GAP;
         let mut shown = text.clone();
-        let mut galley = ui.painter().layout_no_wrap(
+        let mut galley = crate::text::galley(ui, 
             shown.clone(),
             egui::FontId::proportional(13.0),
             theme.text(),
@@ -257,7 +257,7 @@ impl App {
         while galley.size().x > budget && shown.chars().count() > 4 {
             let keep: String = shown.chars().take(shown.chars().count() - 2).collect();
             shown = format!("{}…", keep.trim_end());
-            galley = ui.painter().layout_no_wrap(
+            galley = crate::text::galley(ui, 
                 shown.clone(),
                 egui::FontId::proportional(13.0),
                 theme.text(),
@@ -359,7 +359,7 @@ impl App {
         crate::icons::paint(ui, icon, egui::pos2(x, rect.center().y), icon_size, color);
         if let Some(text) = label {
             x += icon_size / 2.0 + gap;
-            let galley = ui.painter().layout_no_wrap(
+            let galley = crate::text::galley(ui, 
                 text.to_string(),
                 egui::FontId::new(12.0, egui::FontFamily::Proportional),
                 color,

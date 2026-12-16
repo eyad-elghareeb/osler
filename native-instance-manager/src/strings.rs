@@ -329,6 +329,8 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("content.noun.issue.few", "problems", "مشكلات"),
     ("content.noun.issue.many", "problems", "مشكلةً"),
     ("prereq.checkFailed", "The prerequisite checks could not run.", "تعذّر تشغيل فحص المتطلبات."),
+    ("prereq.loginStarting", "Opening the Cloudflare login in your browser…", "جارٍ فتح تسجيل الدخول إلى Cloudflare في المتصفح…"),
+    ("prereq.loginDone", "Cloudflare login opened. Approve it in the browser, then check again.", "تم فتح تسجيل الدخول إلى Cloudflare. وافق عليه في المتصفح ثم تحقّق مرة أخرى."),
     ("prereq.autoTitle", "Installing what is missing", "تثبيت ما ينقص"),
     ("prereq.label.node", "Node.js", "Node.js"),
     ("prereq.label.git", "Git", "Git"),

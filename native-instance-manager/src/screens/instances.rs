@@ -220,7 +220,7 @@ impl Instances {
             // The size is 24px in the stylesheet; at 24 this renderer sets the
             // word 4px wider than the browser does, and 23.5 lands it on the
             // reference's ink with the same cap height.
-            let galley = ui.painter().layout_no_wrap(
+            let galley = crate::text::galley(ui, 
                 i18n::t(lang, "instances.title").to_string(),
                 heading_font(23.0),
                 theme.text(),
@@ -242,7 +242,7 @@ impl Instances {
         // 468.3 wide against the reference's 467, where 13px was 434.
         let (line_rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
-        let galley = ui.painter().layout_no_wrap(
+        let galley = crate::text::galley(ui, 
             i18n::t(lang, "instances.subtitle").to_string(),
             body_font(14.0),
             theme.muted(),
@@ -875,7 +875,7 @@ fn chip(ui: &mut egui::Ui, theme: Theme, text: &str, ok: bool) {
     };
     // Painted at its own measured size. A frame inside a right-to-left row takes
     // the row's whole width, which drew the chip as a band across the card.
-    let galley = ui.painter().layout_no_wrap(
+    let galley = crate::text::galley(ui, 
         text.to_string(),
         egui::FontId::new(11.0, egui::FontFamily::Proportional),
         color,
@@ -965,8 +965,7 @@ fn body_font(size: f32) -> egui::FontId {
 
 /// How wide a piece of text is at `size`, in this window's proportional face.
 fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
-    ui.painter()
-        .layout_no_wrap(
+    crate::text::galley(ui, 
             text.to_string(),
             egui::FontId::proportional(size),
             egui::Color32::WHITE,

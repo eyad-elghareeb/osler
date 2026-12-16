@@ -86,7 +86,7 @@ impl Updater {
                 ui.add_space(2.0);
                 let (text_rect, _) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
-                let galley = ui.painter().layout_no_wrap(
+                let galley = crate::text::galley(ui, 
                     i18n::t(lang, "updater.title").to_string(),
                     egui::FontId::new(23.0, egui::FontFamily::Proportional),
                     theme.text(),

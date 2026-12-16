@@ -49,6 +49,9 @@ pub struct Prereq {
     auto_lines: Vec<(String, bool)>,
     /// A tool being installed from its own row, by name.
     installing: Option<String>,
+    /// Whether the run in flight was started by a row's own button rather than
+    /// by the automatic pass. The two end with different sentences.
+    manual: bool,
     /// A toast for the window: the sentence, and whether it is a failure.
     pub toast: Option<(String, bool)>,
     booted: bool,
@@ -64,6 +67,7 @@ impl Default for Prereq {
             auto_ran: false,
             auto_lines: Vec::new(),
             installing: None,
+            manual: false,
             toast: None,
             booted: false,
         }
@@ -175,6 +179,7 @@ impl Prereq {
             return;
         }
         self.auto_ran = true;
+        self.manual = false;
         self.start_install_many(missing, lang);
     }
 
@@ -183,6 +188,7 @@ impl Prereq {
             return;
         }
         self.installing = Some(name.clone());
+        self.manual = true;
         self.start_install_many(vec![name], lang);
     }
 
@@ -206,10 +212,12 @@ impl Prereq {
         std::thread::spawn(move || {
             let mut failed = false;
             for (name, label) in labels {
-                let _ = tx.send(InstallEvent::Line(
-                    i18n::t_args(lang_copy, "prereq.autoInstalling", &[("name", &label)]),
-                    false,
-                ));
+                let starting = if name == "cloudflare_auth" {
+                    i18n::t(lang_copy, "prereq.loginStarting").to_string()
+                } else {
+                    i18n::t_args(lang_copy, "prereq.autoInstalling", &[("name", &label)])
+                };
+                let _ = tx.send(InstallEvent::Line(starting, false));
                 match prereq::install_prerequisite(&name) {
                     Ok(value) => {
                         let message = value
@@ -217,15 +225,15 @@ impl Prereq {
                             .and_then(|message| message.as_str())
                             .unwrap_or_default()
                             .to_string();
-                        let mut line = i18n::t_args(
-                            lang_copy,
-                            "prereq.autoDone",
-                            &[("name", &label)],
-                        );
-                        if !message.is_empty() {
-                            line.push_str(" — ");
-                            line.push_str(&message);
-                        }
+                        // The core's own sentence is English, and on success
+                        // it says nothing the line above it does not; it is a
+                        // reason only when something went wrong.
+                        let _ = message;
+                        let line = if name == "cloudflare_auth" {
+                            i18n::t(lang_copy, "prereq.loginDone").to_string()
+                        } else {
+                            i18n::t_args(lang_copy, "prereq.autoDone", &[("name", &label)])
+                        };
                         let _ = tx.send(InstallEvent::Line(line, true));
                     }
                     Err(error) => {
@@ -285,7 +293,14 @@ impl Prereq {
             if let Some(failed) = done {
                 self.install_rx = None;
                 self.installing = None;
-                self.toast = Some((
+                // A row's own button answers with what happened to that tool;
+                // the automatic pass answers with what happened to the machine.
+                let text = if self.manual {
+                    self.auto_lines
+                        .last()
+                        .map(|(line, _)| line.clone())
+                        .unwrap_or_else(|| i18n::t(lang, "common.saved").to_string())
+                } else {
                     i18n::t(
                         lang,
                         if failed {
@@ -294,9 +309,9 @@ impl Prereq {
                             "prereq.autoFinished"
                         },
                     )
-                    .to_string(),
-                    failed,
-                ));
+                    .to_string()
+                };
+                self.toast = Some((text, failed));
                 // A finished install changes what the probes will find, so the
                 // screen checks again rather than showing the list it had.
                 self.start_check();
@@ -347,7 +362,7 @@ fn banner(ui: &mut egui::Ui, lang: Lang, theme: Theme, all_satisfied: bool) {
             ui.with_layout(crate::screens::column(lang), |ui| {
                 row_ui(ui, lang, 26.0, |ui| {
                     let (mark, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                    let galley = ui.painter().layout_no_wrap(
+                    let galley = crate::text::galley(ui, 
                         glyph.to_string(),
                         egui::FontId::proportional(18.0),
                         glyph_color,
@@ -359,7 +374,7 @@ fn banner(ui: &mut egui::Ui, lang: Lang, theme: Theme, all_satisfied: bool) {
                         Vec2::new(ui.available_width(), 26.0),
                         Sense::hover(),
                     );
-                    let galley = ui.painter().layout_no_wrap(
+                    let galley = crate::text::galley(ui, 
                         i18n::t(
                             lang,
                             if all_satisfied {
@@ -470,7 +485,7 @@ fn item_row(
                         egui::Stroke::NONE,
                         egui::StrokeKind::Inside,
                     );
-                    let galley = ui.painter().layout_no_wrap(
+                    let galley = crate::text::galley(ui, 
                         if item.satisfied { "✓" } else { "✗" }.to_string(),
                         egui::FontId::proportional(12.0),
                         ink,
@@ -499,12 +514,12 @@ fn item_row(
                         (ui.available_width() - tail - version_width - 16.0).max(120.0);
                     let (text, _) =
                         ui.allocate_exact_size(Vec2::new(text_width, 34.0), Sense::hover());
-                    let name = ui.painter().layout_no_wrap(
+                    let name = crate::text::galley(ui, 
                         label_for(lang, &item.name, &item.label),
                         egui::FontId::new(14.0, egui::FontFamily::Name("inter-semibold".into())),
                         theme.text(),
                     );
-                    let detail = ui.painter().layout_no_wrap(
+                    let detail = crate::text::galley(ui, 
                         detail_for(lang, item),
                         egui::FontId::proportional(12.0),
                         theme.muted(),
@@ -541,7 +556,7 @@ fn item_row(
                         Vec2::new(version_width, 34.0),
                         Sense::hover(),
                     );
-                    let galley = ui.painter().layout_no_wrap(
+                    let galley = crate::text::galley(ui, 
                         item.version.clone(),
                         egui::FontId::monospace(12.0),
                         version_color,
@@ -573,8 +588,7 @@ fn item_row(
 }
 
 fn measure_button(ui: &egui::Ui, label: &str) -> f32 {
-    ui.painter()
-        .layout_no_wrap(
+    crate::text::galley(ui, 
             label.to_string(),
             egui::FontId::proportional(12.0),
             egui::Color32::WHITE,
@@ -636,7 +650,7 @@ fn header(ui: &mut egui::Ui, lang: Lang, theme: Theme, rtl: bool, refresh: &mut 
         ui.add_space(2.0);
         let width = (ui.available_width() - button_width - 12.0).max(120.0);
         let (text_rect, _) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::hover());
-        let galley = ui.painter().layout_no_wrap(
+        let galley = crate::text::galley(ui, 
             i18n::t(lang, "prereq.title").to_string(),
             egui::FontId::new(23.0, egui::FontFamily::Proportional),
             theme.text(),
@@ -658,7 +672,7 @@ fn header(ui: &mut egui::Ui, lang: Lang, theme: Theme, rtl: bool, refresh: &mut 
     });
     ui.add_space(4.0);
     let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
-    let galley = ui.painter().layout_no_wrap(
+    let galley = crate::text::galley(ui, 
         i18n::t(lang, "prereq.subtitle").to_string(),
         egui::FontId::new(metrics::BODY_SIZE, egui::FontFamily::Proportional),
         theme.muted(),

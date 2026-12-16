@@ -19,6 +19,7 @@ mod look;
 mod platform;
 mod screens;
 mod strings;
+mod text;
 mod theme;
 mod tokens;
 
@@ -59,4 +60,16 @@ fn main() -> eframe::Result {
             Ok(Box::new(app::App::new(cc, ctx)))
         }),
     )
+}
+
+#[cfg(test)]
+mod bidi_probe {
+    /// Arabic is only readable when fastframe-ui's reordering is compiled in.
+    #[test]
+    fn reordering_is_compiled_in() {
+        assert!(
+            fastframe_ui::bidi::REORDERS,
+            "fastframe-ui built without the egui_bidi cfg: Arabic renders in logical order"
+        );
+    }
 }

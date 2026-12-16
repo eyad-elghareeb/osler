@@ -161,7 +161,7 @@ impl Content {
             ui.add_space(2.0);
             let (text_rect, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
-            let galley = ui.painter().layout_no_wrap(
+            let galley = crate::text::galley(ui, 
                 i18n::t(lang, "content.title").to_string(),
                 egui::FontId::new(23.0, egui::FontFamily::Proportional),
                 theme.text(),
@@ -182,7 +182,7 @@ impl Content {
             Vec2::new(ui.available_width(), 20.0),
             Sense::hover(),
         );
-        let galley = ui.painter().layout_no_wrap(
+        let galley = crate::text::galley(ui, 
             i18n::t(lang, "content.subtitle").to_string(),
             egui::FontId::new(metrics::BODY_SIZE, egui::FontFamily::Proportional),
             theme.muted(),
@@ -602,7 +602,7 @@ fn count_line(lang: Lang, kind: &str, count: u64) -> String {
 /// `color-mix(primary 85%, white)` does.
 pub(crate) fn primary_button_for(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
     let palette = theme.palette();
-    let galley = ui.painter().layout_no_wrap(
+    let galley = crate::text::galley(ui, 
         label.to_string(),
         egui::FontId::proportional(13.0),
         palette.primary_foreground,
@@ -633,7 +633,7 @@ pub(crate) fn primary_button_for(ui: &mut egui::Ui, theme: Theme, label: &str) -
 /// own size, 12px text with 5/10 padding.
 pub(crate) fn primary_button_small_for(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
     let palette = theme.palette();
-    let galley = ui.painter().layout_no_wrap(
+    let galley = crate::text::galley(ui, 
         label.to_string(),
         egui::FontId::proportional(12.0),
         palette.primary_foreground,
@@ -667,7 +667,7 @@ fn lighten(color: egui::Color32, amount: f32) -> egui::Color32 {
 
 pub(crate) fn button_for(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
     let palette = theme.palette();
-    let galley = ui.painter().layout_no_wrap(
+    let galley = crate::text::galley(ui, 
         label.to_string(),
         egui::FontId::proportional(12.0),
         theme.text(),
