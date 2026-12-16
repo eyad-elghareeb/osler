@@ -443,6 +443,19 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- downloads: a failed tree read must not read as "nothing downloaded" ---
+const downloadsSection = read("src/components/osler/settings/downloads-section.tsx");
+check(
+  !/loadCategoryTrees\(\)\s*\n?\s*\.then\(setTrees\)\s*\n?\s*\.catch\(\(\) => setTrees\(\{\}\)\)/.test(downloadsSection),
+  "the downloads manager must not fold a failed tree read into an empty map",
+);
+check(/setLoadFailed\(true\)/.test(downloadsSection), "the downloads manager must record the failure");
+check(/settings\.downloads\.loadFailed/.test(downloadsSection), "the downloads manager must say the read failed");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"settings.downloads.loadFailed"'), `${dict} is missing settings.downloads.loadFailed`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

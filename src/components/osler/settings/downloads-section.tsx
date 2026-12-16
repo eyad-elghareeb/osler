@@ -26,6 +26,7 @@ export function DownloadsSettingsSection() {
   const [confirmClear, setConfirmClear] = React.useState(false);
   const [clearing, setClearing] = React.useState(false);
   const [trees, setTrees] = React.useState<Record<string, ContentTreeNode[]> | null>(null);
+  const [loadFailed, setLoadFailed] = React.useState(false);
   const [typeFilter, setTypeFilter] = React.useState<EngineType | "all">("all");
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
 
@@ -57,11 +58,25 @@ export function DownloadsSettingsSection() {
     }, 3000);
   }, []);
 
-  React.useEffect(() => {
+  // A failed read used to become an empty map, which renders "nothing to
+  // download here" over a device that may well have packs. Keep the failure
+  // separate and offer the read again.
+  const loadTrees = React.useCallback(() => {
+    setLoadFailed(false);
     loadCategoryTrees()
-      .then(setTrees)
-      .catch(() => setTrees({}));
+      .then((next) => {
+        setTrees(next);
+        setLoadFailed(false);
+      })
+      .catch(() => {
+        setTrees(null);
+        setLoadFailed(true);
+      });
   }, []);
+
+  React.useEffect(() => {
+    loadTrees();
+  }, [loadTrees]);
 
   React.useEffect(() => {
     if (!swReady) return;
@@ -316,7 +331,14 @@ export function DownloadsSettingsSection() {
               {t("settings.downloads.managerSubtitle")}
             </p>
 
-            {!trees ? (
+            {loadFailed ? (
+              <div className="flex items-center gap-2 text-sm text-destructive py-4">
+                {t("settings.downloads.loadFailed")}
+                <button type="button" onClick={loadTrees} className="underline underline-offset-2">
+                  {t("common.retry")}
+                </button>
+              </div>
+            ) : !trees ? (
               <div className="text-sm text-muted-foreground py-4">{t("settings.downloads.loading")}</div>
             ) : visibleTypes.length === 0 ? (
               <div className="text-sm text-muted-foreground py-4">{t("settings.downloads.empty")}</div>

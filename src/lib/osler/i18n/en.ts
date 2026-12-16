@@ -2324,6 +2324,7 @@ export const en = {
     "settings.downloads.typeLabel": "{label} ({n})",
     "settings.downloads.folder": "Folder",
     "settings.downloads.empty": "No content available to manage.",
+    "settings.downloads.loadFailed": "Could not read what is on this device.",
     "settings.downloads.cachedBadge": "Cached",
     "settings.downloads.notCachedBadge": "Not saved",
 

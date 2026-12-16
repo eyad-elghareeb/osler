@@ -2320,6 +2320,7 @@ export const ar = {
     "settings.downloads.typeLabel": "{label} ({n})",
     "settings.downloads.folder": "مجلد",
     "settings.downloads.empty": "لا يوجد محتوى متاح للإدارة.",
+    "settings.downloads.loadFailed": "تعذّرت قراءة ما هو محفوظ على هذا الجهاز.",
     "settings.downloads.cachedBadge": "محفوظ",
     "settings.downloads.notCachedBadge": "غير محفوظ",
 
