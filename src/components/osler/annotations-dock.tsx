@@ -178,6 +178,9 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
   const [items, setItems] = React.useState<Annotation[]>([]);
   const [open, setOpen] = React.useState(false);
   const [loadFailed, setLoadFailed] = React.useState(false);
+  // A note that could not be created used to fail silently: the dock stayed
+  // open and nothing said the tap had done nothing.
+  const [noteFailed, setNoteFailed] = React.useState(false);
   const [backupNote, setBackupNote] = React.useState<string | null>(null);
   // A sheet over the reader is a modal: it has to take focus, keep Tab inside
   // it, and give focus back to the pill when it closes.
@@ -293,7 +296,11 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
         createdAt: now,
         updatedAt: now,
       })
-      .then(() => setOpen(false));
+      .then(() => {
+        setNoteFailed(false);
+        setOpen(false);
+      })
+      .catch(() => setNoteFailed(true));
   };
 
   return (
@@ -356,6 +363,7 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
             {stale.size > 0 && (
               <p className="text-[11px] text-warning">{t("annotations.stale", { count: stale.size })}</p>
             )}
+            {noteFailed && <p className="text-[11px] text-destructive">{t("annotations.noteFailed")}</p>}
             <p className="text-[11px] text-muted-foreground">{t("annotations.localOnly")}</p>
           </div>
         </div>
@@ -369,6 +377,9 @@ export function AnnotationsFromReading({ scope = "all" }: { scope?: "all" | "pdf
   const enabled = isExperimentalOn("annotations");
   const [items, setItems] = React.useState<Annotation[]>([]);
   const [loadFailed, setLoadFailed] = React.useState(false);
+  // A note that could not be created used to fail silently: the dock stayed
+  // open and nothing said the tap had done nothing.
+  const [noteFailed, setNoteFailed] = React.useState(false);
   const [backupNote, setBackupNote] = React.useState<string | null>(null);
   // The pens, so a backup carries them and a restore puts them back. They are
   // preferences in their own settings record, so nothing here can reach a
@@ -429,14 +440,17 @@ export function AnnotationsFromReading({ scope = "all" }: { scope?: "all" | "pdf
   const toNote = (item: Annotation) => {
     const draft = noteDraftFrom(item);
     const now = Date.now();
-    void notes.save({
-      id: noteIdFor(item.id),
-      title: draft.title,
-      body: draft.body,
-      tags: draft.tags,
-      createdAt: now,
-      updatedAt: now,
-    });
+    void notes
+      .save({
+        id: noteIdFor(item.id),
+        title: draft.title,
+        body: draft.body,
+        tags: draft.tags,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .then(() => setNoteFailed(false))
+      .catch(() => setNoteFailed(true));
   };
 
   /** A file the student owns: sync only helps a device that is signed in and
@@ -508,6 +522,7 @@ export function AnnotationsFromReading({ scope = "all" }: { scope?: "all" | "pdf
         </div>
       </div>
       {backupNote && <p className="text-xs text-muted-foreground">{backupNote}</p>}
+      {noteFailed && <p className="text-xs text-destructive">{t("annotations.noteFailed")}</p>}
       <div>
         <p className="sr-only">{subtitle}</p>
         {loadFailed ? (

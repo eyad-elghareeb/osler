@@ -1166,6 +1166,7 @@ export const en = {
     "annotations.dock.title": "Your notes on this article",
     "annotations.dock.empty": "Nothing marked yet. Highlight a passage in the article and it will show up here.",
     "annotations.loadFailed": "Your marks could not be loaded. They are still on this device.",
+    "annotations.noteFailed": "The note could not be created. Your mark is still saved.",
     "annotations.close": "Close",
     "annotations.cancel": "Cancel",
     "annotations.delete": "Delete",

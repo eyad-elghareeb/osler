@@ -496,6 +496,14 @@ for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-adm
 }
 
 
+// --- "to note": a failed note must not look like a successful tap ---------
+check((annotationsDock.match(/setNoteFailed\(true\)/g) ?? []).length >= 2, "both annotation lists must record a failed note");
+check(/annotations\.noteFailed/.test(annotationsDock), "both annotation lists must say the note could not be created");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"annotations.noteFailed"'), `${dict} is missing annotations.noteFailed`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The
