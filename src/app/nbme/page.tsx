@@ -56,6 +56,26 @@ const ITEMS: NbmeItem[] = [
   },
 ];
 
+/** Demo-only third item, reached with `?demo=review`. The review has to show
+ *  an unanswered row, a marked row and an ungraded row together, and the
+ *  captured block only has two items; this gives the third row something real
+ *  to print without touching the item screen's own renders. */
+const REVIEW_DEMO_ITEM: NbmeItem = {
+  id: "nbme-demo-3",
+  stem: [
+    {
+      kind: "paragraph",
+      text: "A 54-year-old man is brought to the emergency department 30 minutes after the sudden onset of substernal chest pressure that radiates to the left arm. He is diaphoretic. An electrocardiogram shows ST-segment elevation in leads II, III, and aVF. Which of the following arteries is most likely occluded?",
+    },
+  ],
+  options: [
+    { letter: "A", text: "Left anterior descending artery" },
+    { letter: "B", text: "Left circumflex artery" },
+    { letter: "C", text: "Right coronary artery" },
+    { letter: "D", text: "Left main coronary artery" },
+  ],
+};
+
 const LAB_VALUES = [
   { test: "Alanine aminotransferase", range: "7–55 U/L" },
   { test: "Albumin", range: "3.5–5.5 g/dL" },
@@ -77,26 +97,36 @@ export default function NbmePage() {
   // be rendered and compared against the capture.
   const [theme, setTheme] = React.useState<"default" | "dark">("default");
   const [zoom, setZoom] = React.useState<100 | 125 | 150 | 175 | 200>(100);
+  const [demoReview, setDemoReview] = React.useState(false);
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("theme") === "dark") setTheme("dark");
     const z = Number(params.get("zoom"));
     if ([125, 150, 175, 200].includes(z)) setZoom(z as 125 | 150 | 175 | 200);
+    if (params.get("demo") === "review") setDemoReview(true);
   }, []);
+
+  const items = demoReview ? [...ITEMS, REVIEW_DEMO_ITEM] : ITEMS;
 
   return (
     <>
       <RouteReady />
       <NbmeScreen
-        items={ITEMS}
-        block={{ item: 1, total: ITEMS.length, block: 1, blocks: 1 }}
+        items={items}
+        block={{ item: 1, total: items.length, block: 1, blocks: 1 }}
         blockSeconds={29 * 60 + 15}
         daySeconds={29 * 60 + 15}
         labValues={LAB_VALUES}
-        result={{ correct: 1, total: ITEMS.length }}
+        result={{ correct: 1, total: items.length }}
         // Demo grading for the reconstructed review screen: the skin prints
         // these, it never derives them. A real caller passes the engine's.
-        review={ITEMS.map((it, i) => ({ id: it.id, correct: i === 0 ? true : i === 1 ? false : null }))}
+        review={items.map((it, i) =>
+          demoReview
+            ? // The mixed render: row 1 unanswered and ungraded, row 2 marked
+              // and wrong, row 3 answered and right.
+              { id: it.id, correct: i === 2 ? true : i === 1 ? false : null }
+            : { id: it.id, correct: i === 0 ? true : false },
+        )}
         theme={theme}
         zoom={zoom}
       />
