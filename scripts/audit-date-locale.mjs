@@ -58,10 +58,20 @@ if (stale.length) {
   for (const s of stale) failures.push(s);
 }
 
+// Numbers are the same decision (docs/numerals.md): a device-locale number on
+// an Arabic phone prints Eastern-Arabic digits beside Western counters.
+const NUMBER_BYPASS = /toLocaleString\(\s*(?:undefined)?\s*,?\s*\{[^}]*\b(?:maximumFractionDigits|minimumFractionDigits)\b/;
+for (const file of walk("src")) {
+  if (EXEMPT.has(file) || file === "src/lib/number-format.ts") continue;
+  const text = readFileSync(file, "utf8");
+  const hits = text.split("\n").filter((line) => NUMBER_BYPASS.test(line)).length;
+  if (hits > 0) failures.push(`${file}: ${hits} number(s) bypass formatNumber`);
+}
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} date-locale problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);
-  console.error("Format user-facing dates with dateLocale(lang) from @/lib/osler/i18n.");
+  console.error("Dates go through dateLocale(lang) (@/lib/osler/i18n); numbers through formatNumber (@/lib/number-format).");
   process.exit(1);
 }
 console.log("OK  - every user-facing date goes through dateLocale(lang)");

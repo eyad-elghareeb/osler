@@ -41,7 +41,7 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
           <div>
             <div className="flex items-baseline gap-2">
               <span className="text-2xl font-bold tracking-tight tabular-nums">
-                {data.keys.pct.toLocaleString(undefined, { maximumFractionDigits: 1 })}%
+                {formatNumber(data.keys.pct, { maximumFractionDigits: 1 })}%
               </span>
               <span className="text-xs text-muted-foreground">
                 {t("admin.analytics.ai.keysShare", {
@@ -65,7 +65,7 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
                 { value: data.usage.proxyCalls, label: t("admin.analytics.ai.proxyCalls") },
                 { value: data.usage.aiSessions, label: t("admin.analytics.ai.aiSessions") },
                 {
-                  value: `${data.usage.aiSessionPct.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`,
+                  value: `${formatNumber(data.usage.aiSessionPct, { maximumFractionDigits: 1 })}%`,
                   label: t("admin.analytics.ai.aiSessionShare"),
                 },
               ] as const
