@@ -388,14 +388,21 @@ npm run db:migrate
 npx wrangler d1 execute osler-cloud --remote --command "SELECT * FROM d1_migrations;"
 ```
 
-**Fix.** Roll back manually by dropping the partial tables and the migration row, then re-run:
+**Fix.** Delete the migration's row so it runs again, then re-run it:
 
 ```bash
 npx wrangler d1 execute osler-cloud --remote --command \
   "DELETE FROM d1_migrations WHERE id = '0001_schema.sql';"
-npx wrangler d1 execute osler-cloud --remote --command "DROP TABLE IF EXISTS content_objects; DROP TABLE IF EXISTS admin_audit;"
 npm run db:migrate
 ```
+
+Every `CREATE TABLE` in the migrations is `IF NOT EXISTS`, so re-running one
+creates the tables that are missing and leaves the ones that already exist, with
+their rows, alone. **Do not drop tables to make a migration re-run.** An earlier
+version of this page told you to drop `content_objects` and `admin_audit`
+first; dropping `admin_audit` destroys the audit trail, which is the one table
+here that nothing else can reconstruct, and dropping `content_objects` loses
+every content record while the R2 objects stay behind.
 
 > Always back up first, with the Instance Generator's table-by-table backup. A
 > whole-database `wrangler d1 export --output=backup.sql` refuses this schema (it has an
