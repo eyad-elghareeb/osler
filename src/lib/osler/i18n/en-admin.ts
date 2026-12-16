@@ -2518,6 +2518,8 @@ export const enAdmin = {
     "admin.ai.key.title": "Instance provider key",
     "admin.ai.key.desc": "The key this instance uses when a student has none. It is stored encrypted by the AI worker and can never be read back here.",
     "admin.ai.key.none": "No instance key yet",
+    "admin.ai.key.loadFailed": "Could not load the instance keys. This list may be out of date.",
+    "admin.ai.usage.loadFailed": "Could not load AI usage for the last 14 days.",
     "admin.ai.key.clear": "Remove",
     "admin.ai.key.provider": "Provider",
     "admin.ai.key.value": "API key",

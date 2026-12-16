@@ -98,6 +98,10 @@ export function AiProviderSettingsSection() {
   const [capState, setCapState] = React.useState<AiCapsState | null>(null);
   const [usageDays, setUsageDays] = React.useState<UsageDay[]>([]);
   const [usageCap, setUsageCap] = React.useState<number | null>(null);
+  /** A failed read is not "no keys" and not "no usage in 14 days". */
+  const [instanceKeysFailed, setInstanceKeysFailed] = React.useState(false);
+  const [usageFailed, setUsageFailed] = React.useState(false);
+  const [reloadKey, setReloadKey] = React.useState(0);
   const [keyProvider, setKeyProvider] = React.useState<string>("deepseek");
   const [keyDraft, setKeyDraft] = React.useState("");
   const [keyBusy, setKeyBusy] = React.useState(false);
@@ -109,18 +113,20 @@ export function AiProviderSettingsSection() {
       try {
         const [cfg, keys, capsState, daily] = await Promise.all([
           aiApi.getConfig(),
-          aiApi.instanceKeys().catch(() => ({ providers: [] })),
+          aiApi.instanceKeys().then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
           aiApi.caps().catch(() => null),
-          aiApi.usageDaily(14).catch(() => null),
+          aiApi.usageDaily(14).then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
         ]);
         if (cancelled) return;
         setConfig(cfg);
         setAi(aiSection(cfg));
-        setInstanceProviders(keys.providers ?? []);
+        setInstanceKeysFailed(!keys.ok);
+        if (keys.ok) setInstanceProviders(keys.value.providers ?? []);
         setCapState(capsState);
-        if (daily) {
-          setUsageDays(daily.days ?? []);
-          setUsageCap(daily.capUsdPerDay ?? null);
+        setUsageFailed(!daily.ok);
+        if (daily.ok) {
+          setUsageDays(daily.value.days ?? []);
+          setUsageCap(daily.value.capUsdPerDay ?? null);
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
@@ -129,7 +135,7 @@ export function AiProviderSettingsSection() {
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [reloadKey]);
 
   const order = ai.providers?.length ? ai.providers : ["deepseek"];
 
@@ -306,7 +312,17 @@ export function AiProviderSettingsSection() {
       </Card>
 
       <Card className="p-6 space-y-4">
-        <AiUsageChart days={usageDays} capUsdPerDay={usageCap} />
+        {usageFailed ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+            <span>{t("admin.ai.usage.loadFailed")}</span>
+            <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)} className="gap-1.5 text-xs">
+              <RefreshCw className="size-3.5" />
+              {t("common.retry")}
+            </Button>
+          </div>
+        ) : (
+          <AiUsageChart days={usageDays} capUsdPerDay={usageCap} />
+        )}
       </Card>
 
       <Card className="p-6 space-y-4">
@@ -354,6 +370,16 @@ export function AiProviderSettingsSection() {
       <Card className="p-6 space-y-4">
         <h3 className="text-sm font-semibold">{t("admin.ai.key.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.ai.key.desc")}</p>
+        {instanceKeysFailed ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+            <span>{t("admin.ai.key.loadFailed")}</span>
+            <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)} className="gap-1.5 text-xs">
+              <RefreshCw className="size-3.5" />
+              {t("common.retry")}
+            </Button>
+          </div>
+        ) : (
+        <>
         <div className="flex flex-wrap gap-2">
           {instanceProviders.length === 0
             ? <span className="text-xs text-muted-foreground">{t("admin.ai.key.none")}</span>
@@ -397,6 +423,8 @@ export function AiProviderSettingsSection() {
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">{t("admin.ai.key.writeOnly")}</p>
+        </>
+        )}
       </Card>
 
       {error ? <p className="text-xs text-destructive">{error}</p> : null}

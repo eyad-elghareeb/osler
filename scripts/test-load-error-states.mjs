@@ -202,6 +202,27 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   }
 }
 
+// The instance section of the same file had the same shape: a failed usage
+// read rendered the usage chart as "no usage in 14 days", and a failed keys
+// read rendered "No instance key yet".
+check(!/aiApi\.instanceKeys\(\)\.catch\(\(\) =>/.test(aiKeys), "the instance panel must not fold a failed keys call into an empty list");
+check(!/aiApi\.usageDaily\(14\)\.catch\(\(\) => null\)/.test(aiKeys), "the instance panel must not fold a failed usage call into an empty chart");
+check(/setInstanceKeysFailed\(/.test(aiKeys), "the instance panel must record a failed keys call");
+check(
+  aiKeys.indexOf("usageFailed ?") !== -1 && aiKeys.indexOf("usageFailed ?") < aiKeys.indexOf("<AiUsageChart"),
+  "the usage failure must be checked before the usage chart",
+);
+check(
+  aiKeys.indexOf("instanceKeysFailed ?") !== -1 && aiKeys.indexOf("instanceKeysFailed ?") < aiKeys.indexOf('t("admin.ai.key.none")'),
+  "the keys failure must be checked before the no-key state",
+);
+for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-admin.ts"]) {
+  const text = read(dict);
+  for (const key of ["admin.ai.key.loadFailed", "admin.ai.usage.loadFailed"]) {
+    check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
+  }
+}
+
 
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure

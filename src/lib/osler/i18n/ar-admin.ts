@@ -2518,6 +2518,8 @@ export const arAdmin = {
     "admin.ai.key.title": "مفتاح المزوّد للنسخة",
     "admin.ai.key.desc": "المفتاح الذي تستخدمه النسخة عندما لا يملك الطالب مفتاحًا. يُخزَّن مشفّرًا في عامل الذكاء الاصطناعي ولا يمكن قراءته من هنا.",
     "admin.ai.key.none": "لا يوجد مفتاح للنسخة بعد",
+    "admin.ai.key.loadFailed": "تعذّر تحميل مفاتيح النسخة. قد تكون هذه القائمة غير محدّثة.",
+    "admin.ai.usage.loadFailed": "تعذّر تحميل استخدام الذكاء الاصطناعي لآخر 14 يومًا.",
     "admin.ai.key.clear": "إزالة",
     "admin.ai.key.provider": "المزوّد",
     "admin.ai.key.value": "مفتاح الـ API",
