@@ -57,7 +57,13 @@ const ICON_BUTTON: f32 = 36.0;
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, ctx: Arc<osler_core::Ctx>) -> Self {
-        let theme = Theme::Dark;
+        // A render has to be able to ask for either theme without a click;
+        // `OSLER_THEME` does for the theme what `OSLER_LANG` does for the
+        // language. Anything else keeps the app's own default.
+        let theme = match std::env::var("OSLER_THEME").as_deref() {
+            Ok("light") => Theme::Light,
+            _ => Theme::Dark,
+        };
         theme.apply(&cc.egui_ctx);
         Self {
             ctx,
