@@ -247,6 +247,7 @@ export const enAdmin = {
     "admin.search.hint": "Type to jump to any section.",
     "admin.search.noResults": "No matching sections.",
     "admin.search.noUsers": "No users found.",
+    "admin.search.usersFailed": "The user search could not run. Try again.",
     "admin.search.shortcut": "Search admin (pages and users); press {key}",
     "admin.audit.subtitle": "Immutable trail of every administrative action.",
     "admin.audit.filterBy": "Filter by action",

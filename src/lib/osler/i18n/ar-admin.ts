@@ -247,6 +247,7 @@ export const arAdmin = {
     "admin.search.hint": "اكتب للانتقال إلى أي قسم.",
     "admin.search.noResults": "لا أقسام مطابقة.",
     "admin.search.noUsers": "لا مستخدمون.",
+    "admin.search.usersFailed": "تعذّر تشغيل البحث عن المستخدمين. حاول مرة أخرى.",
     "admin.search.shortcut": "ابحث في الإدارة (الصفحات والمستخدمون)؛ اضغط {key}",
     "admin.audit.subtitle": "سجل دائم لكل إجراء إداري.",
     "admin.audit.filterBy": "تصفية حسب الإجراء",

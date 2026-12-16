@@ -74,6 +74,9 @@ export function AdminCommandPalette({
   const [query, setQuery] = React.useState("");
   const [activeIdx, setActiveIdx] = React.useState(0);
   const [users, setUsers] = React.useState<AdminUser[]>([]);
+  // A failed user search must not read as "no user with that name" - an admin
+  // looking for an account has to know the search did not run.
+  const [usersFailed, setUsersFailed] = React.useState(false);
   const [usersLoading, setUsersLoading] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const listRef = React.useRef<HTMLDivElement | null>(null);
@@ -107,15 +110,23 @@ export function AdminCommandPalette({
   React.useEffect(() => {
     if (!open || !isAdmin || q.length < 2) {
       setUsers([]);
+      setUsersFailed(false);
       setUsersLoading(false);
       return;
     }
     setUsersLoading(true);
+    setUsersFailed(false);
     const id = window.setTimeout(() => {
       adminApi
         .users(1, query.trim(), {}, 5)
-        .then((r) => setUsers(r.users ?? []))
-        .catch(() => setUsers([]))
+        .then((r) => {
+          setUsers(r.users ?? []);
+          setUsersFailed(false);
+        })
+        .catch(() => {
+          setUsers([]);
+          setUsersFailed(true);
+        })
         .finally(() => setUsersLoading(false));
     }, 300);
     return () => window.clearTimeout(id);
@@ -257,6 +268,8 @@ export function AdminCommandPalette({
                         </div>
                       ))}
                     </div>
+                  ) : usersFailed ? (
+                    <div className="px-3 py-3 text-xs text-destructive">{t("admin.search.usersFailed")}</div>
                   ) : users.length === 0 ? (
                     <div className="px-3 py-3 text-xs text-muted-foreground">{t("admin.search.noUsers")}</div>
                   ) : (

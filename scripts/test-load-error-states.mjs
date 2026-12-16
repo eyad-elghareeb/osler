@@ -469,6 +469,19 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- the admin user search: a failed query must not read as "no users" ----
+const commandPalette = read("src/components/osler/admin/admin-command-palette.tsx");
+check(
+  !/\.catch\(\(\) => setUsers\(\[\]\)\)/.test(commandPalette),
+  "the admin user search must not fold a failed query into an empty list",
+);
+check(/setUsersFailed\(true\)/.test(commandPalette), "the admin user search must record the failure");
+check(/admin\.search\.usersFailed/.test(commandPalette), "the admin user search must say it could not run");
+for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-admin.ts"]) {
+  check(read(dict).includes('"admin.search.usersFailed"'), `${dict} is missing admin.search.usersFailed`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The
