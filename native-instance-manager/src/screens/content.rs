@@ -588,6 +588,43 @@ fn count_line(lang: Lang, kind: &str, count: u64) -> String {
 }
 
 /// `.btn.btn-sm`: 5/10 padding, 12px, --surface-2 with a strong border.
+/// `.btn.btn-primary`: 13px text, 8/14 padding, the primary fill and its
+/// foreground, brightening toward white on hover the way the stylesheet's
+/// `color-mix(primary 85%, white)` does.
+pub(crate) fn primary_button_for(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
+    let palette = theme.palette();
+    let galley = ui.painter().layout_no_wrap(
+        label.to_string(),
+        egui::FontId::proportional(13.0),
+        palette.primary_foreground,
+    );
+    let size = Vec2::new(galley.size().x + 28.0, galley.size().y + 16.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let fill = if response.hovered() {
+        lighten(palette.primary, 0.15)
+    } else {
+        palette.primary
+    };
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS,
+        fill,
+        egui::Stroke::new(1.0, fill),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().galley(
+        rect.center() - galley.size() / 2.0,
+        galley,
+        palette.primary_foreground,
+    );
+    response.clicked()
+}
+
+fn lighten(color: egui::Color32, amount: f32) -> egui::Color32 {
+    let mix = |channel: u8| (channel as f32 + (255.0 - channel as f32) * amount) as u8;
+    egui::Color32::from_rgb(mix(color.r()), mix(color.g()), mix(color.b()))
+}
+
 pub(crate) fn button_for(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
     let palette = theme.palette();
     let galley = ui.painter().layout_no_wrap(

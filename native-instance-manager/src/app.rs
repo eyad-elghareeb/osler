@@ -46,6 +46,7 @@ pub struct App {
     theme: Theme,
     toasts: Vec<Toast>,
     instances: Instances,
+    admin: crate::screens::admin::Admin,
     content: crate::screens::content::Content,
     updater: crate::screens::updater::Updater,
     booted: bool,
@@ -100,6 +101,7 @@ impl App {
             theme,
             toasts: Vec::new(),
             instances: Instances::default(),
+            admin: crate::screens::admin::Admin::default(),
             content: crate::screens::content::Content::default(),
             updater: crate::screens::updater::Updater::default(),
             booted: false,
@@ -998,11 +1000,30 @@ impl App {
                         .corner_radius(metrics::RADIUS)
                         .inner_margin(egui::Margin::symmetric(12, 8))
                         .show(ui, |ui| {
-                            ui.add(
-                                Label::new(&toast.text)
-                                    .font(TextRole::Subheadline)
-                                    .color(color),
+                            // A toast is as wide as its sentence, not as wide as
+                            // the window: a label in a right-to-left column
+                            // spans whatever width it is handed, which stretched
+                            // the pill across the bottom of the screen. The box
+                            // is the sentence's own size, and the sentence is
+                            // drawn at the size it was measured at.
+                            let galley = ui.painter().layout(
+                                toast.text.clone(),
+                                egui::FontId::proportional(12.0),
+                                color,
+                                440.0,
                             );
+                            let size = galley.size();
+                            let (rect, _) = ui.allocate_exact_size(
+                                Vec2::new(size.x + 1.0, size.y),
+                                Sense::hover(),
+                            );
+                            ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                                ui.add(
+                                    Label::new(&toast.text)
+                                        .text_size(12.0)
+                                        .color(color),
+                                );
+                            });
                         });
                     ui.add_space(6.0);
                 }
@@ -1109,17 +1130,33 @@ impl eframe::App for App {
         let route = self.route;
         let ctx = Arc::clone(&self.ctx);
         let instances = &mut self.instances;
+        let admin = &mut self.admin;
         let content = &mut self.content;
         let updater = &mut self.updater;
         ui.scope_builder(
             UiBuilder::new().max_rect(content_rect.shrink2(Vec2::new(28.0, 24.0))),
             |ui| match route {
                 Route::Instances => instances.ui(ui, lang, theme, ctx),
+                Route::Admin => admin.ui(ui, lang, theme, ctx),
                 Route::Content => content.ui(ui, lang, theme, ctx),
                 Route::InstanceUpdater => updater.ui(ui, lang, theme, ctx),
                 other => screens::stub(ui, lang, other, theme),
             },
         );
+
+        // The admin screen opens the console in the browser and hands back the
+        // sentence that goes with it; the toast layer is the window's.
+        if let Some((text, is_error)) = self.admin.toast.take() {
+            self.toast(
+                now,
+                text,
+                if is_error {
+                    ToastKind::Error
+                } else {
+                    ToastKind::Success
+                },
+            );
+        }
 
         // The toolbar's actions come back here because two of the three leave
         // the screen: a folder dialog, and the instance generator.
