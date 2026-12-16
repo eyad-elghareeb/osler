@@ -114,7 +114,8 @@ mod tests {
     #[test]
     fn arabic_counts_take_the_form_the_number_asks_for() {
         let cases = [
-            (0, "0 أسئلة"),
+            // Zero takes the bare singular: "0 سؤال", not "0 أسئلة".
+            (0, "0 سؤال"),
             (1, "سؤال واحد"),
             (2, "سؤالان"),
             (3, "3 أسئلة"),
