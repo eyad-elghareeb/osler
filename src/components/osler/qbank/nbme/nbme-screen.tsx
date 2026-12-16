@@ -91,9 +91,14 @@ export function NbmeScreen({
   const [zoomNow, setZoomNow] = React.useState(zoom);
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [submenu, setSubmenu] = React.useState<null | "text" | "theme">(null);
+  // Help was a dead row: it closed the menu and did nothing. It now names the
+  // keyboard the skin answers to, which is the only help this screen can give
+  // without the reference's own help text.
+  const [helpOpen, setHelpOpen] = React.useState(false);
   // The End Block warning is a real modal: it takes the keyboard while it is
   // open and gives it back to End Block when it closes.
   const warnRef = useModalFocus<HTMLDivElement>(warnOpen);
+  const helpRef = useModalFocus<HTMLDivElement>(helpOpen);
   const [labTab, setLabTab] = React.useState(0);
   const [labQuery, setLabQuery] = React.useState("");
 
@@ -167,15 +172,19 @@ export function NbmeScreen({
 
   // A menu that only closes on its own gear strands a keyboard user inside it.
   React.useEffect(() => {
-    if (!menuOpen && !submenu) return;
+    if (!menuOpen && !submenu && !warnOpen && !helpOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // Dialogs first: Escape on the warning or the help panel must not also
+      // close something behind it.
+      if (warnOpen) { setWarnOpen(false); return; }
+      if (helpOpen) { setHelpOpen(false); return; }
       setSubmenu(null);
       setMenuOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [menuOpen, submenu]);
+  }, [menuOpen, submenu, warnOpen, helpOpen]);
 
   const [mounted, setMounted] = React.useState(false);
   React.useEffect(() => setMounted(true), []);
@@ -230,7 +239,12 @@ export function NbmeScreen({
           </button>
         </div>
       ) : null}
-      <button type="button" role="menuitem" className={styles.menuRow} onClick={() => setMenuOpen(false)}>
+      <button
+        type="button"
+        role="menuitem"
+        className={styles.menuRow}
+        onClick={() => { setMenuOpen(false); setSubmenu(null); setHelpOpen(true); }}
+      >
         {t("nbme.help")}
       </button>
     </div>
@@ -561,6 +575,31 @@ export function NbmeScreen({
       </div>
 
       {settingsMenu}
+
+      {/* ── Help ── */}
+      {helpOpen ? (
+        <div className={styles.dialogWrap} role="dialog" aria-modal="true" aria-labelledby="nbme-help-title" ref={helpRef}>
+          <div className={styles.dialog}>
+            <div className={styles.dialogTitle}>
+              <span id="nbme-help-title" className={styles.dialogTitleText}>
+                {t("nbme.helpTitle")}
+              </span>
+              <button type="button" className={styles.dialogClose} onClick={() => setHelpOpen(false)} aria-label={t("nbme.close")}>
+                <X size={12} />
+              </button>
+            </div>
+            <div className={styles.dialogBody}>
+              <p>{t("nbme.helpKeys")}</p>
+              <p>{t("nbme.helpMark")}</p>
+              <div className={styles.dialogButtons}>
+                <button type="button" className={styles.dialogPrimary} onClick={() => setHelpOpen(false)}>
+                  {t("nbme.close")}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* ── End Block warning ── */}
       {warnOpen ? (
