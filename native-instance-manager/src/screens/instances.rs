@@ -350,6 +350,7 @@ impl Instances {
                         let title = format!("firstRun.{step}Title");
                         let body = format!("firstRun.{step}Body");
                         row_ui(ui, lang, 34.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
                             ui.add(
                                 Label::new(format!("{}.", index + 1))
                                     .color(theme.accent())
@@ -404,7 +405,9 @@ impl Instances {
         ui.scope_builder(
             UiBuilder::new().max_rect(egui::Rect::from_min_size(
                 egui::pos2(x, y),
-                Vec2::new(width, 2000.0),
+                // A few pixels of slack: the frame's own 1px border sits on the
+                // rect's edge, and a scope exactly the card's width clips it.
+                Vec2::new(width + 4.0, 2000.0),
             )),
             |ui| {
         let frame = egui::Frame::NONE
@@ -416,10 +419,15 @@ impl Instances {
                 rhythm::ROW_PAD_Y as i8,
             ))
             .show(ui, |ui| {
-                ui.set_width(width);
+                // The width is the card's OUTER width: set_width sets the content
+                // width, and the frame adds its own 20px of padding on each side
+                // plus a 1px border, which made every card 42px wider than the
+                // content area and pushed its right border past the window.
+                ui.set_width(width - rhythm::ROW_PAD_X * 2.0 - 4.0);
 
 
                 row_ui(ui, lang, 24.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
                     label_exact(
                         ui,
                         &name,
@@ -459,7 +467,10 @@ impl Instances {
                 // little wider than a proportional measurement of the same
                 // string; the field absorbs that difference plus the row's
                 // spacing so Save ends flush with the card's inner edge.
-                let slack = 56.0;
+                // Each  frame adds 12px of inline padding and a 1px border
+                // on both sides: 26px the budget must leave for, or the row is
+                // 52px wider than the card and the card grows past the window.
+                let slack = 200.0;
                 let fixed = slack
                     + label_width
                     + 10.0
@@ -470,6 +481,7 @@ impl Instances {
                     + 10.0
                     + save_width;
                 row_ui(ui, lang, 34.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
                     label_exact(
                         ui,
                         i18n::t(lang, "instances.repoLabel"),
@@ -479,6 +491,7 @@ impl Instances {
                     );
                     ui.add_space(10.0);
                     let repo_width = (available - fixed).max(120.0);
+
                     field(
                         ui,
                         theme,
@@ -531,6 +544,7 @@ impl Instances {
 
                 ui.add_space(rhythm::SENTENCE_TO_ACTIONS);
                 row_ui(ui, lang, 30.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
                     if action_button(ui, theme, i18n::t(lang, "instances.open"), Btn::Secondary) {
                         action = Some(RowAction::Open);
                     }
@@ -541,6 +555,9 @@ impl Instances {
                 });
             });
         height = frame.response.rect.height();
+
+
+
         drawn = action;
         });
         (drawn, height)
