@@ -21,6 +21,10 @@ export const RATE_LIMIT_MAX = {
   "auth:google:start": 10,
   "auth:google:consume": 12,
   "auth:refresh": 30,
+  // Public "request access" submissions on a private instance. One person
+  // writes one request; the ceiling stops a form loop from filling an admin's
+  // queue. Turnstile gates it too when the instance has it on.
+  "access:request": 6,
   "guest": 12,
   // Guest CONTENT credentials (POST /v1/guest/token). Separate from `guest`
   // because that bucket is the bot-check path (12/min) and this one is a

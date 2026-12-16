@@ -106,7 +106,21 @@ import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./teleme
 import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
-import { refreshWorkerPlan, invalidateWorkerPlan } from "./worker-plan";
+import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings } from "./worker-plan";
+import {
+  accessPreview,
+  claimInviteUse,
+  findInviteByCode,
+  generateInviteCode,
+  inviteCodeHash,
+  inviteVerdict,
+  normalizeInviteCode,
+  parseAccessRequest,
+  parseMintInvite,
+  releaseInviteUse,
+  INVITE_REFUSED_MESSAGE,
+  type InviteRow,
+} from "./access";
 import { planLimits, planName, PLAN_LIMIT_NAMES, FREE_LIMITS, PAID_LIMITS } from "./plan-limits";
 import {
   isVersionString,
@@ -1202,6 +1216,7 @@ export function adminRateBucket(path: string): "admin" | "admin:bulk" {
 export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
   "auth:login",
   "auth:register",
+  "access:request",
   "auth:reset",
   "auth:google:start",
   "auth:google:consume",
@@ -9934,6 +9949,99 @@ function parseAuditDetail(raw: unknown): unknown {
     return json({ ok: true }, 200, origin, log);
   }
 
+  /* ── Access: invites and requests (invite-only mode) ── */
+  // The mode itself lives in the instance config (`worker.access.mode`), so
+  // turning it on is a config write an admin already knows how to make. What
+  // needs endpoints is everything around it: minting keys, revoking them,
+  // working the request queue, and the dry run that says what the mode would
+  // mean for this instance before it is switched on.
+  if (path === "/v1/admin/access/preview" && request.method === "GET") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const [activeInvites, pendingRequests, registeredUsers] = await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) AS n FROM invites WHERE revoked_at IS NULL AND uses < max_uses AND (expires_at IS NULL OR expires_at > ?)").bind(now()).first<{ n: number }>(),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM access_requests WHERE status = 'pending'").first<{ n: number }>(),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>(),
+    ]);
+    return json({
+      settings: accessSettings(),
+      ...accessPreview({
+        settings: accessSettings(),
+        activeInvites: Number(activeInvites?.n ?? 0),
+        pendingRequests: Number(pendingRequests?.n ?? 0),
+        registeredUsers: Number(registeredUsers?.n ?? 0),
+      }),
+    }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/invites" && request.method === "GET") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const rows = await env.DB.prepare("SELECT id, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites ORDER BY created_at DESC LIMIT 200").all<Record<string, unknown>>();
+    return json({ invites: rows.results ?? [] }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/invites" && request.method === "POST") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const body = await readJson(request).catch(() => null);
+    const parsed = parseMintInvite(body, now());
+    if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+    const code = generateInviteCode();
+    const inviteId = id();
+    await env.DB.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)")
+      .bind(inviteId, await inviteCodeHash(code), code.slice(-4), parsed.value.cohortId, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, session.user.id, now())
+      .run();
+    await auditLog(env, session.user.id, "create_invite", inviteId, { cohortId: parsed.value.cohortId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt }, log);
+    // The plaintext is returned exactly once. Nothing can read it back later,
+    // which is the point: the database cannot hand out a working key.
+    return json({ ok: true, id: inviteId, code, cohortId: parsed.value.cohortId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt }, 201, origin, log);
+  }
+
+  if (path === "/v1/admin/invites/revoke" && request.method === "POST") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const body = await readJson(request).catch(() => null);
+    const inviteId = typeof body?.id === "string" ? body.id : "";
+    if (!inviteId) return json({ error: "id is required" }, 400, origin, log);
+    const result = await env.DB.prepare("UPDATE invites SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), inviteId).run();
+    if ((result.meta?.changes ?? 0) === 0) return json({ error: "No such invite, or it is already revoked" }, 404, origin, log);
+    await auditLog(env, session.user.id, "revoke_invite", inviteId, null, log);
+    return json({ ok: true }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/access/requests" && request.method === "GET") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const onlyPending = url.searchParams.get("status") !== "all";
+    const rows = onlyPending
+      ? await env.DB.prepare("SELECT * FROM access_requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT 200").all<Record<string, unknown>>()
+      : await env.DB.prepare("SELECT * FROM access_requests ORDER BY created_at DESC LIMIT 200").all<Record<string, unknown>>();
+    return json({ requests: rows.results ?? [] }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/access/requests/decide" && request.method === "POST") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const body = await readJson(request).catch(() => null);
+    const requestId = typeof body?.id === "string" ? body.id : "";
+    const decision = body?.decision === "approve" ? "approve" : body?.decision === "deny" ? "deny" : "";
+    if (!requestId || !decision) return json({ error: "id and decision (approve or deny) are required" }, 400, origin, log);
+    const row = await env.DB.prepare("SELECT * FROM access_requests WHERE id = ? AND status = 'pending'").bind(requestId).first<{ id: string; email: string }>();
+    if (!row) return json({ error: "No pending request with that id" }, 404, origin, log);
+    if (decision === "deny") {
+      await env.DB.prepare("UPDATE access_requests SET status = 'denied', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, requestId).run();
+      await auditLog(env, session.user.id, "deny_access_request", requestId, null, log);
+      return json({ ok: true, decision: "deny" }, 200, origin, log);
+    }
+    // Approving mints a single-use invite in the default cohort and returns the
+    // code once, so the admin can paste it into the reply they are already
+    // writing. Nothing is emailed from here: a private instance may have no
+    // mail relay at all, and a silent send would be a worse surprise.
+    const code = generateInviteCode();
+    const inviteId = id();
+    await env.DB.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, 'default', ?, 1, 0, NULL, NULL, ?, ?)")
+      .bind(inviteId, await inviteCodeHash(code), code.slice(-4), `access request from ${row.email}`.slice(0, 200), session.user.id, now())
+      .run();
+    await env.DB.prepare("UPDATE access_requests SET status = 'approved', decided_at = ?, decided_by = ?, invite_id = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, inviteId, requestId).run();
+    await auditLog(env, session.user.id, "approve_access_request", requestId, { inviteId }, log);
+    return json({ ok: true, decision: "approve", inviteId, code }, 200, origin, log);
+  }
+
   /* ── Config ── */
   if (path === "/v1/admin/guest/revoke" && request.method === "POST") {
     // Kill switch for guest credentials. Every guest credential and media token
@@ -10790,10 +10898,38 @@ export default {
         const displayName = String(body.displayName || username).trim().slice(0, 80);
         if (!validUsername(username) || !validEmail(email) || !validPassword(body.password) || !displayName) return json({ error: "Invalid registration details" }, 400, origin, log);
         if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
+        // Invite-only mode. Checked after Turnstile (a bot never reaches the
+        // invite lookup) and before anything is written. The refusal says the
+        // code cannot be used and never whether it exists, so the endpoint is
+        // not an oracle for guessing codes.
+        let invite: InviteRow | null = null;
+        if (accessSettings().mode === "invite") {
+          const submitted = typeof body.inviteCode === "string" ? body.inviteCode : "";
+          const verdict = inviteVerdict(await findInviteByCode(env.DB, submitted), now());
+          if (!verdict.usable) return json({ error: INVITE_REFUSED_MESSAGE, code: "invite_required" }, 403, origin, log);
+          invite = verdict.invite;
+          // Take the use BEFORE creating the account: two people racing for the
+          // last use of one code cannot both win, and a use that is taken and
+          // then fails is given back below.
+          if (!await claimInviteUse(env.DB, invite.id, now())) {
+            return json({ error: INVITE_REFUSED_MESSAGE, code: "invite_required" }, 403, origin, log);
+          }
+        }
         const userId = id(); const password = await passwordHash(body.password);
         try {
-          await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'default')").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now()).run();
-        } catch { return json({ error: "That username or email is already in use" }, 409, origin, log); }
+          await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now(), invite?.cohort_id || "default").run();
+        } catch {
+          // The account was not created, so the use it claimed goes back: a
+          // spent use on a single-use invite is a person who cannot join.
+          if (invite) await releaseInviteUse(env.DB, invite.id).catch(() => {});
+          return json({ error: "That username or email is already in use" }, 409, origin, log);
+        }
+        if (invite) {
+          // The audit row outlives the account: the invite spent a use whether
+          // or not that person stays.
+          await env.DB.prepare("INSERT INTO invite_uses (id, invite_id, user_id, used_at) VALUES (?, ?, ?, ?)").bind(id(), invite.id, userId, now()).run().catch(() => {});
+          await auditLog(env, userId, "redeem_invite", invite.id, { cohortId: invite.cohort_id, via: "register" }, log);
+        }
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<any>();
         // Email signups verify before their first session: the account is
         // created and the link goes out, but no session is issued — a wallet
@@ -11057,6 +11193,13 @@ export default {
         // demand a challenge the app has no UI for mid-session.
         const presented = typeof body?.refresh === "string" ? body.refresh : guestTokenFromRequest(request, url);
         const renewing = await verifyGuestToken(env, presented, GUEST_RENEW_GRACE_MS);
+        // Invite-only mode closes the anonymous tier: a guest credential reads
+        // content without an account, which is the door this mode is closing.
+        // A renewal still goes through, so a device already inside keeps
+        // working until its credential lapses instead of breaking mid-session.
+        if (!renewing && !accessSettings().guestsAllowed) {
+          return json({ error: "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
+        }
         if (!renewing && env.TURNSTILE_ENABLED === "true") {
           // A signed-in student is not a bot and has no widget to solve: the
           // guest challenge exists for callers with no credential at all. The
@@ -11085,6 +11228,7 @@ export default {
       // call passes and guests are unaffected. The response also carries a
       // content credential so the guest login path gets both in one round trip.
       if (request.method === "POST" && url.pathname === "/v1/guest/verify") {
+        if (!accessSettings().guestsAllowed) return json({ error: "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
         if (!rateLimit(ip, "guest")) return json({ error: "Too many requests" }, 429, origin, log);
         const body = await readJson(request).catch(() => null);
         if (!body || typeof body.turnstileToken !== "string") return json({ error: "Invalid request" }, 400, origin, log);
@@ -11750,6 +11894,26 @@ export default {
       {
         const examAssetResponse = await handleExamAssetRequest(env, request, url, origin, rateLimit, clientIp);
         if (examAssetResponse) return examAssetResponse;
+      }
+
+      // ── Request access (pre-auth) ──
+      // The person who arrives at a private instance without a code. Stored as
+      // a row for an admin to work through; nothing here grants anything, and
+      // the response never says whether the address is already known.
+      if (request.method === "POST" && url.pathname === "/v1/access/request") {
+        if (!accessSettings().requestsOpen) return json({ error: "This instance is not taking access requests" }, 404, origin, log);
+        if (!rateLimit(ip, "access:request")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        const body = await readJson(request).catch(() => null);
+        const parsed = parseAccessRequest(body);
+        if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+        if (!await verifyTurnstile(body?.turnstileToken, env, "osler-access")) return json({ error: "Verification failed" }, 400, origin, log);
+        const duplicate = await env.DB.prepare("SELECT id FROM access_requests WHERE email = ? AND status = 'pending'").bind(parsed.value.email).first<{ id: string }>();
+        if (!duplicate) {
+          await env.DB.prepare("INSERT INTO access_requests (id, name, email, note, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)")
+            .bind(id(), parsed.value.name, parsed.value.email, parsed.value.note, now())
+            .run();
+        }
+        return json({ ok: true }, 202, origin, log);
       }
 
       // ── From here on: authenticated routes ──

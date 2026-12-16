@@ -14,6 +14,7 @@
 // ---------------------------------------------------------------------------
 
 import { readConfigForRequest } from "./caching";
+import { ACCESS_OPEN, parseAccessSettings, type AccessSettings } from "./access";
 
 export interface PlanEnv {
   CONTENT?: R2Bucket;
@@ -26,7 +27,7 @@ export const PAID_BUDGET = 900;
 export const MAX_BUDGET = 900;
 const PLAN_TTL_MS = 60_000;
 
-let planMemory: { paid: boolean; guestEpoch: number; at: number } | null = null;
+let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; at: number } | null = null;
 
 /** Refresh the cached plan flag from admin config. Call once per request
  *  (await it early in the fetch handler); the TTL keeps it to one read/minute
@@ -35,7 +36,7 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
   const now = Date.now();
   if (planMemory && now - planMemory.at < PLAN_TTL_MS) return;
   try {
-    const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown; guestEpoch?: unknown } }>(env);
+    const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown } }>(env);
     // readWorkerConfig returns null on ANY read failure. Keep the last known
     // plan in that case instead of silently dropping a paid instance to the
     // 40-op free ledger for a minute.
@@ -44,11 +45,22 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
     planMemory = {
       paid: cfg?.worker?.paidPlan === true,
       guestEpoch: Number.isFinite(epoch) && epoch > 0 ? Math.floor(epoch) : 0,
+      // Invite-only mode rides the same config read: the registration and
+      // guest gates check it on the hot path, and a mode change reaches the
+      // instance within the same minute as a plan change.
+      access: parseAccessSettings(cfg?.worker?.access),
       at: now,
     };
   } catch {
     // A failed read must not change the last known plan (fail-safe).
   }
+}
+
+/** The instance's access settings (open registration, or invite-only). Reads
+ *  the cache the plan flag already fills; before the first successful read the
+ *  instance is open, which is the behaviour it has always had. */
+export function accessSettings(): AccessSettings {
+  return planMemory?.access ?? ACCESS_OPEN;
 }
 
 export function isPaidPlan(): boolean {
@@ -80,6 +92,6 @@ export function invalidateWorkerPlan(): void {
 }
 
 /** Test seam: set the cached plan and guest epoch without a config read. */
-export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number): void {
-  planMemory = { paid, guestEpoch, at: Date.now() };
+export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN): void {
+  planMemory = { paid, guestEpoch, access, at: Date.now() };
 }
