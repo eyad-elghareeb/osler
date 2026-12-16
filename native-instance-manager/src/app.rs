@@ -46,6 +46,7 @@ pub struct App {
     theme: Theme,
     toasts: Vec<Toast>,
     instances: Instances,
+    content: crate::screens::content::Content,
     booted: bool,
     /// The project picker's text while it is open. The window asks for a folder
     /// with `rfd`, the same native dialog the Tauri app gets, and this panel is
@@ -98,6 +99,7 @@ impl App {
             theme,
             toasts: Vec::new(),
             instances: Instances::default(),
+            content: crate::screens::content::Content::default(),
             booted: false,
             picker: None,
         }
@@ -1030,6 +1032,22 @@ impl eframe::App for App {
             }
             // And the same for the update plan, which needs a GitHub round trip
             // before it can be drawn.
+            // A render hook: which screen the window opens on, so a screenshot
+            // of a screen does not need a click on the sidebar.
+            if let Ok(route) = std::env::var("OSLER_ROUTE") {
+                self.route = match route.as_str() {
+                    "content" => Route::Content,
+                    "instance-updater" => Route::InstanceUpdater,
+                    "admin" => Route::Admin,
+                    "instance" => Route::Instance,
+                    "configure" => Route::Configure,
+                    "cloud-services" => Route::CloudServices,
+                    "run-publish" => Route::RunPublish,
+                    "migrations" => Route::Migrations,
+                    "prereq" => Route::Prereq,
+                    _ => Route::Instances,
+                };
+            }
             if std::env::var("OSLER_PLAN").is_ok() {
                 self.instances.start_plan(&self.ctx, self.lang);
             }
@@ -1082,10 +1100,12 @@ impl eframe::App for App {
         let route = self.route;
         let ctx = Arc::clone(&self.ctx);
         let instances = &mut self.instances;
+        let content = &mut self.content;
         ui.scope_builder(
             UiBuilder::new().max_rect(content_rect.shrink2(Vec2::new(28.0, 24.0))),
             |ui| match route {
                 Route::Instances => instances.ui(ui, lang, theme, ctx),
+                Route::Content => content.ui(ui, lang, theme, ctx),
                 other => screens::stub(ui, lang, other, theme),
             },
         );

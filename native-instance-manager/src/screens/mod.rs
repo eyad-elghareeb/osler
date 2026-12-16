@@ -6,6 +6,7 @@
 // says so, in both languages, rather than showing an empty page that looks
 // broken.
 
+pub mod content;
 pub mod instances;
 
 use crate::i18n::{self, Lang};

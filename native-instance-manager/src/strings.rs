@@ -71,6 +71,7 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("nav.github", "GitHub", "GitHub"),
     ("nav.migrations", "Migrations", "قواعد البيانات"),
     ("nav.content", "Content", "المحتوى"),
+    ("content.readOnly", "Read-only: this screen only reads the instance's own files. Nothing here writes, deletes or changes the site.", "قراءة فقط: الشاشة دي بتقرأ ملفات النسخة بس. مفيش حاجة هنا بتكتب أو بتمسح أو بتغيّر الموقع."),
     ("content.refresh", "Check again", "اتأكد تاني"),
     ("content.loading", "Reading the content folder…", "بقرأ فولدر المحتوى…"),
     ("content.summary", "{packs} packs, {items} items, across {types} types.", "{packs} حزمة، {items} عنصر، على {types} أنواع."),

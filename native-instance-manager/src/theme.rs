@@ -97,6 +97,13 @@ impl Theme {
         self.palette().success
     }
 
+    /// `var(--warning, #b7791f)`: the stylesheet never defines --warning, so
+    /// every use falls back to this amber. The Content screen's problem border
+    /// and missing-file lines use it.
+    pub fn warning(self) -> Color32 {
+        Color32::from_rgb(0xb7, 0x79, 0x1f)
+    }
+
     pub fn danger(self) -> Color32 {
         self.palette().danger
     }
