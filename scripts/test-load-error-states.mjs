@@ -178,6 +178,31 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- student AI keys: a failed request is not an empty account ------------
+// `aiApi.keys().catch(() => ({ providers: [] }))` and `aiApi.usage().catch(()
+// => null)` made a dropped request render as "0 tokens, 0 calls, no key
+// attached" - the same false all-clear as an empty list over a failed load.
+const aiKeys = read("src/components/osler/settings/ai-provider-section.tsx");
+check(!/aiApi\.keys\(\)\.catch\(\(\) =>/.test(aiKeys), "AI keys must not fold a failed keys call into an empty result");
+check(!/aiApi\.usage\(\)\.catch\(\(\) => null\)/.test(aiKeys), "AI keys must not fold a failed usage call into null");
+check(/setKeysFailed\(/.test(aiKeys), "AI keys must record a failed keys call");
+check(/setUsageFailed\(/.test(aiKeys), "AI keys must record a failed usage call");
+check(
+  aiKeys.indexOf("usageFailed ?") !== -1 && aiKeys.indexOf("usageFailed ?") < aiKeys.indexOf('t("settings.aiKeys.tokensToday")'),
+  "the usage failure must be checked before the usage numbers",
+);
+check(
+  aiKeys.indexOf("keysFailed ?") !== -1 && aiKeys.indexOf("keysFailed ?") < aiKeys.indexOf('t("settings.aiKeys.none")'),
+  "the keys failure must be checked before the no-key state",
+);
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  const text = read(dict);
+  for (const key of ["settings.aiKeys.keysLoadFailed", "settings.aiKeys.usageLoadFailed"]) {
+    check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
+  }
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

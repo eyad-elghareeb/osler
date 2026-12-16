@@ -3505,6 +3505,8 @@ export const ar = {
     "settings.aiKeys.title": "مفاتيح المزوّدين",
     "settings.aiKeys.desc": "المفتاح الذي تضيفه هنا يُستخدم لطلباتك ويُحاسب عليه حسابك عند المزوّد. يُخزَّن مشفّرًا ولا يُعرض مرة أخرى.",
     "settings.aiKeys.none": "لا يوجد مفتاح بعد",
+    "settings.aiKeys.keysLoadFailed": "تعذّر تحميل مفاتيح الذكاء الاصطناعي. قد تكون هذه القائمة غير محدّثة.",
+    "settings.aiKeys.usageLoadFailed": "تعذّر تحميل استخدام الذكاء الاصطناعي لهذا اليوم.",
     "settings.aiKeys.remove": "إزالة",
     "settings.aiKeys.provider": "المزوّد",
     "settings.aiKeys.value": "مفتاح الـ API",

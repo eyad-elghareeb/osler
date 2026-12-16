@@ -18,7 +18,7 @@
 // it is stored encrypted by the AI worker and reaches it through the Worker.
 
 import * as React from "react";
-import { Bot, Check, Loader2, Trash2 } from "lucide-react";
+import { Bot, Check, Loader2, RefreshCw, Trash2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -421,20 +421,30 @@ export function AiKeySettingsSection() {
   const [draft, setDraft] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  /** A failed keys call is not "no keys", and a failed usage call is not "0
+   *  tokens": both used to be folded into an empty result, so a dropped
+   *  request read as an empty account. */
+  const [keysFailed, setKeysFailed] = React.useState(false);
+  const [usageFailed, setUsageFailed] = React.useState(false);
 
   const refresh = React.useCallback(async () => {
     const [keyState, usageState] = await Promise.all([
-      aiApi.keys().catch(() => ({ providers: [], instanceProviders: [] })),
-      aiApi.usage().catch(() => null),
+      aiApi.keys().then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
+      aiApi.usage().then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
     ]);
-    setKeys({ providers: keyState.providers ?? [], instanceProviders: keyState.instanceProviders ?? [] });
-    if (usageState) {
+    setKeysFailed(!keyState.ok);
+    setUsageFailed(!usageState.ok);
+    if (keyState.ok) {
+      setKeys({ providers: keyState.value.providers ?? [], instanceProviders: keyState.value.instanceProviders ?? [] });
+    }
+    if (usageState.ok) {
+      const value = usageState.value;
       setUsage({
-        today: usageState.today,
-        allowance: usageState.allowance,
-        caps: usageState.caps,
-        spend: usageState.spend,
-        resetsAt: usageState.resetsAt,
+        today: value.today,
+        allowance: value.allowance,
+        caps: value.caps,
+        spend: value.spend,
+        resetsAt: value.resetsAt,
       });
     }
   }, []);
@@ -494,6 +504,16 @@ export function AiKeySettingsSection() {
     <div className="space-y-4">
       <Card className="p-6 space-y-3">
         <h3 className="text-sm font-semibold">{t("settings.aiKeys.usageTitle")}</h3>
+        {usageFailed ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+            <span>{t("settings.aiKeys.usageLoadFailed")}</span>
+            <Button variant="outline" size="sm" onClick={() => { void refresh(); }} className="gap-1.5 text-xs">
+              <RefreshCw className="size-3.5" />
+              {t("common.retry")}
+            </Button>
+          </div>
+        ) : (
+        <>
         <div className="grid grid-cols-2 gap-3 text-sm">
           <div>
             <div className="text-xs text-muted-foreground">{t("settings.aiKeys.tokensToday")}</div>
@@ -517,12 +537,24 @@ export function AiKeySettingsSection() {
             })}
           </p>
         ) : null}
+        </>
+        )}
         <p className="text-xs text-muted-foreground">{t("settings.aiKeys.fundingNote")}</p>
       </Card>
 
       <Card className="p-6 space-y-3">
         <h3 className="text-sm font-semibold">{t("settings.aiKeys.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("settings.aiKeys.desc")}</p>
+        {keysFailed ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+            <span>{t("settings.aiKeys.keysLoadFailed")}</span>
+            <Button variant="outline" size="sm" onClick={() => { void refresh(); }} className="gap-1.5 text-xs">
+              <RefreshCw className="size-3.5" />
+              {t("common.retry")}
+            </Button>
+          </div>
+        ) : (
+        <>
         <div className="flex flex-wrap gap-2">
           {keys.providers.length === 0
             ? <span className="text-xs text-muted-foreground">{t("settings.aiKeys.none")}</span>
@@ -555,6 +587,8 @@ export function AiKeySettingsSection() {
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">{t("settings.aiKeys.neverShown")}</p>
+        </>
+        )}
       </Card>
 
       {error ? <p className="text-xs text-destructive">{error}</p> : null}

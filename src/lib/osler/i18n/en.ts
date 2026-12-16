@@ -3512,6 +3512,8 @@ export const en = {
     "settings.aiKeys.title": "Your provider keys",
     "settings.aiKeys.desc": "A key you attach here is used for your calls and billed to your provider account. It is stored encrypted and is never shown again.",
     "settings.aiKeys.none": "No key attached yet",
+    "settings.aiKeys.keysLoadFailed": "Could not load your AI keys. This list may be out of date.",
+    "settings.aiKeys.usageLoadFailed": "Could not load today\u2019s AI usage.",
     "settings.aiKeys.remove": "Remove",
     "settings.aiKeys.provider": "Provider",
     "settings.aiKeys.value": "API key",
