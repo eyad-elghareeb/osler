@@ -70,3 +70,8 @@ LTR-isolated inside the RTL shell.
 
 Nothing. The skin is opt-in at `/nbme`, adds no storage keys, no worker routes
 and no migration. `?theme=` and `?zoom=` exist for renders only.
+
+`?demo=review` appends a third demo item (an ungraded one) so a render can show
+an unanswered row, a marked row and a `null` grade side by side. It is the only
+thing that reaches the demo item: the route adds it solely when that parameter
+is present, and a normal visit never sees it.
