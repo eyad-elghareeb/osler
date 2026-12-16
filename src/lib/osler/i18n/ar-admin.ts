@@ -91,6 +91,7 @@ export const arAdmin = {
     "admin.users.view": "عرض",
     "admin.users.changeRole": "تغيير الدور",
     "admin.users.deleteUser": "حذف المستخدم",
+    "admin.users.deleted": "تم حذف المستخدم.",
     "admin.users.deleteConfirm": "حذف {name}؟ سيتم حذف الحساب وجميع البيانات بشكل نهائي.",
     "admin.users.confirmRoleTitle": "تغيير دور هذا المستخدم؟",
     "admin.users.confirmRoleBody": "تعيين {name} كـ {role}؟",

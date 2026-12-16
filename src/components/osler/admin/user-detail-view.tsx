@@ -178,7 +178,9 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
     setDeleting(true);
     try {
       await adminApi.deleteUser(user.id);
-      toast({ title: t("admin.users.deleteUser") });
+      // The action label says "Delete user"; after it succeeded the toast has
+      // to report the outcome, not repeat the button.
+      toast({ title: t("admin.users.deleted") });
       router.push("/admin/users");
     } catch (err) {
       toast({ title: t("admin.toast.failedDeleteUser"), description: errText(err), variant: "destructive" });

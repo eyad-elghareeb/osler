@@ -91,6 +91,7 @@ export const enAdmin = {
     "admin.users.view": "View",
     "admin.users.changeRole": "Change role",
     "admin.users.deleteUser": "Delete user",
+    "admin.users.deleted": "User deleted.",
     "admin.users.deleteConfirm": "Delete {name}? This will permanently remove their account and all data.",
     "admin.users.confirmRoleTitle": "Change this user's role?",
     "admin.users.confirmRoleBody": "Set {name} to {role}?",
