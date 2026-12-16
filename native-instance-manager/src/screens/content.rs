@@ -516,18 +516,13 @@ fn card(ui: &mut egui::Ui, lang: Lang, theme: Theme, kind: &str, pack: &Value, r
                 // One Label, added straight into the card's column: the row
                 // layouts and hand-placed galleys both painted the Arabic tags
                 // as nothing, while a Label in this column paints them.
-                // The first tag decides the paragraph's direction, and most of
-                // these are Latin terms, so in Arabic the line is opened with a
-                // right-to-left mark to start at the card's own edge.
-                // The separator is wrapped in right-to-left marks in Arabic.
-                // Without them a Latin tag, the separator and the next Latin tag
-                // read as one left-to-right run, so the pair stayed in manifest
-                // order inside the line and the first tag did not land on the
-                // right edge. The marks end the run at every separator, so each
-                // tag is placed right to left while its own letters stay left to
-                // right, which is what the manifest order means in Arabic.
+                // The tags are Latin terms in manifest order, and a reader of
+                // Latin reads them left to right. One first-strong isolate
+                // around the whole joined line keeps it that way inside the
+                // Arabic paragraph: the isolate is one unit, placed at the
+                // card's edge, and its contents stay in source order.
                 let text = if lang.rtl() {
-                    format!("\u{200F}{}", tags.join("\u{200F} \u{00B7} \u{200F}"))
+                    format!("\u{2068}{}\u{2069}", tags.join(" \u{00B7} "))
                 } else {
                     tags.join(" \u{00B7} ")
                 };
@@ -657,6 +652,15 @@ pub(crate) fn primary_button_small_for(ui: &mut egui::Ui, theme: Theme, label: &
         galley,
         palette.primary_foreground,
     );
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        let center = rect.center();
+        eprintln!(
+            "OSLER_RECT button label={label:?} px={:.0},{:.0} ppp={ppp}",
+            center.x * ppp,
+            center.y * ppp,
+        );
+    }
     response.clicked()
 }
 
