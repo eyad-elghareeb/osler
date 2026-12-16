@@ -13,6 +13,7 @@
 
 mod app;
 mod fonts;
+mod diagnostics;
 mod i18n;
 mod icons;
 mod look;

@@ -12,6 +12,7 @@
 // same reordering every other line in this window goes through.
 
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
 use egui::{pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
@@ -77,6 +78,27 @@ pub enum Change {
 pub struct Configure {
     tab: Tab,
     pub change: Option<Change>,
+    /// A sentence the window shows as a toast, and whether it is a failure.
+    pub toast: Option<(String, bool)>,
+    /// A diagnostics file being chosen and written on its own thread: the
+    /// dialog blocks, and the frame loop must not.
+    diagnostics: Option<Receiver<Result<String, String>>>,
+    diagnostics_result: Option<Result<String, String>>,
+    /// The GitHub release lookup, on its own thread for the same reason.
+    update: Option<Receiver<UpdateOutcome>>,
+    update_result: Option<UpdateOutcome>,
+}
+
+/// What the update check found.
+pub enum UpdateOutcome {
+    Newest(String),
+    Newer {
+        latest: String,
+        date: String,
+        url: String,
+    },
+    NoRelease(String),
+    Failed(String),
 }
 
 impl Default for Configure {
@@ -86,6 +108,11 @@ impl Default for Configure {
             // that tab is a single honest line until the editor lands.
             tab: Tab::Config,
             change: None,
+            toast: None,
+            diagnostics: None,
+            diagnostics_result: None,
+            update: None,
+            update_result: None,
         }
     }
 }
@@ -103,15 +130,52 @@ impl Configure {
             }
 
             ui.add_space(rhythm::TABS_TO_CARD);
-            match self.tab {
-                Tab::Config => config_pending(ui, lang, theme),
-                Tab::Settings => self.settings_tab(ui, lang, theme, &ctx),
-            }
+            // The settings tab is taller than the window, as it is in the Tauri
+            // view, so the tab host scrolls. A scroll area inherits the screen's
+            // right-to-left layout, which stacks its contents sideways, so the
+            // column is stated again inside it.
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.with_layout(column(lang), |ui| match self.tab {
+                        Tab::Config => config_pending(ui, lang, theme),
+                        Tab::Settings => self.settings_tab(ui, lang, theme, &ctx),
+                    });
+                });
         });
     }
 
     /// App settings: the three cards this cut builds, in the Tauri order.
-    fn settings_tab(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &osler_core::Ctx) {
+    fn settings_tab(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &Arc<osler_core::Ctx>) {
+        // Both pieces of work finish on their own thread, and egui only draws
+        // when something asks it to: without this the answer would sit in the
+        // channel until the next mouse move, and the card would say "asking
+        // GitHub" for ever.
+        if self.diagnostics.is_some() || self.update.is_some() {
+            ui.ctx().request_repaint();
+        }
+
+        // Both pieces of work finish on their own thread; the frame picks the
+        // answer up here.
+        if let Some(rx) = &self.diagnostics {
+            if let Ok(result) = rx.try_recv() {
+                self.diagnostics = None;
+                if let Err(message) = &result {
+                    self.toast = Some((
+                        i18n::t_args(lang, "toast.error", &[("msg", message)]),
+                        true,
+                    ));
+                }
+                self.diagnostics_result = Some(result);
+            }
+        }
+        if let Some(rx) = &self.update {
+            if let Ok(outcome) = rx.try_recv() {
+                self.update = None;
+                self.update_result = Some(outcome);
+            }
+        }
+
         let root = ctx.root();
         let facts = root.as_ref().map(|root| git_facts(root));
 
@@ -235,7 +299,329 @@ impl Configure {
                 meta_grid(ui, lang, theme, &remote, &branch);
             }
         });
+
+        ui.add_space(rhythm::CARD_GAP);
+        self.diagnostics_card(ui, lang, theme, ctx);
+
+        ui.add_space(rhythm::CARD_GAP);
+        self.about_card(ui, lang, theme, ctx);
     }
+
+    /// The diagnostics card: one button, one file.
+    fn diagnostics_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        lang: Lang,
+        theme: Theme,
+        ctx: &Arc<osler_core::Ctx>,
+    ) {
+        let busy = self.diagnostics.is_some();
+        let saved = match &self.diagnostics_result {
+            Some(Ok(path)) => Some(i18n::t_args(lang, "settings.diagnostics.saved", &[("path", path)])),
+            _ => None,
+        };
+        card(ui, lang, theme, |ui| {
+            section_label(ui, lang, theme, "settings.section.diagnostics");
+            body(ui, lang, theme, i18n::t(lang, "settings.diagnostics.desc"));
+            ui.add_space(rhythm::BODY_TO_CONTROLS);
+            if crate::screens::content::primary_button_for(
+                ui,
+                theme,
+                i18n::t(lang, "settings.diagnostics.save"),
+            ) && !busy
+            {
+                self.start_diagnostics(ctx, lang, theme);
+            }
+            if let Some(line) = saved {
+                ui.add_space(8.0);
+                ui.add(Label::new(line).text_size(12.0).color(theme.text()));
+            }
+            ui.add_space(8.0);
+            ui.add(
+                Label::new(i18n::t(lang, "settings.diagnostics.privacy"))
+                    .text_size(12.0)
+                    .color(theme.dim()),
+            );
+        });
+    }
+
+    fn start_diagnostics(&mut self, ctx: &Arc<osler_core::Ctx>, lang: Lang, theme: Theme) {
+        // A render has no dialog to answer, so a path in the environment stands
+        // in for the one the person would pick.
+        if let Some(path) = std::env::var_os("OSLER_DIAGNOSTICS_PATH") {
+            let path = PathBuf::from(path);
+            let result = crate::diagnostics::write(ctx, &path, lang, theme);
+            self.diagnostics_result = Some(result);
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = Arc::clone(ctx);
+        let title = i18n::t(lang, "settings.diagnostics.save").to_string();
+        let default_name = format!("osler-diagnostics-{}.txt", today());
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .set_title(title)
+                .set_file_name(default_name)
+                .add_filter("Text", &["txt"])
+                .save_file();
+            let result = match picked {
+                Some(path) => crate::diagnostics::write(&ctx, &path, lang, theme),
+                None => Err(String::new()),
+            };
+            let _ = tx.send(result);
+        });
+        self.diagnostics = Some(rx);
+    }
+
+    /// The about card: which build this is, and whether a newer one exists.
+    /// Check and open only; this window installs nothing.
+    fn about_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        lang: Lang,
+        theme: Theme,
+        ctx: &Arc<osler_core::Ctx>,
+    ) {
+        let busy = self.update.is_some();
+        let mut asked = false;
+        let mut open_url: Option<String> = None;
+        let running = i18n::t_args(
+            lang,
+            "settings.about.running",
+            &[("version", env!("CARGO_PKG_VERSION"))],
+        );
+        let result_line = match &self.update_result {
+            Some(UpdateOutcome::Newest(version)) => Some(i18n::t_args(
+                lang,
+                "settings.about.upToDate",
+                &[("version", version)],
+            )),
+            Some(UpdateOutcome::Newer { latest, date, .. }) => Some(i18n::t_args(
+                lang,
+                "settings.about.available",
+                &[("latest", latest), ("date", date)],
+            )),
+            Some(UpdateOutcome::NoRelease(repo)) => Some(i18n::t_args(
+                lang,
+                "settings.about.noRelease",
+                &[("repo", repo)],
+            )),
+            Some(UpdateOutcome::Failed(message)) => Some(i18n::t_args(
+                lang,
+                "settings.about.failed",
+                &[("msg", message)],
+            )),
+            None if busy => Some(i18n::t(lang, "settings.about.checking").to_string()),
+            None => None,
+        };
+        let release_url = match &self.update_result {
+            Some(UpdateOutcome::Newer { url, .. }) => Some(url.clone()),
+            _ => None,
+        };
+
+        card(ui, lang, theme, |ui| {
+            section_label(ui, lang, theme, "settings.section.about");
+            ui.add(Label::new(running).text_size(14.0).color(theme.text()));
+            if let Some(line) = &result_line {
+                ui.add_space(6.0);
+                ui.add(Label::new(line).text_size(13.0).color(theme.muted()));
+            }
+            ui.add_space(rhythm::BODY_TO_CONTROLS);
+            row_ui(ui, lang, 32.0, |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if crate::screens::content::button_for(
+                    ui,
+                    theme,
+                    i18n::t(lang, "settings.about.check"),
+                ) && !busy
+                {
+                    asked = true;
+                }
+                if let Some(url) = &release_url {
+                    let label = format!("{} ↗", i18n::t(lang, "settings.about.open"));
+                    if crate::screens::content::primary_button_for(ui, theme, &label) {
+                        open_url = Some(url.clone());
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.add(
+                Label::new(i18n::t(lang, "settings.about.manual"))
+                    .text_size(12.0)
+                    .color(theme.dim()),
+            );
+        });
+
+        if asked {
+            self.start_update_check();
+        }
+        if let Some(url) = open_url {
+            let _ = ctx.platform().open_url(&url);
+        }
+    }
+
+    fn start_update_check(&mut self) {
+        if self.update.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(check_release());
+        });
+        self.update = Some(rx);
+    }
+}
+
+/// `admin-v0.4.4` names version `0.4.4`; anything else is not an admin release.
+fn version_from_tag(tag: &str) -> Option<String> {
+    let rest = tag.trim().strip_prefix("admin-v")?.trim().to_string();
+    if rest.is_empty() || !rest.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(rest)
+}
+
+fn version_parts(version: &str) -> Vec<u64> {
+    let mut out = Vec::new();
+    for piece in version.trim().trim_start_matches('v').split('.') {
+        let digits: String = piece.chars().take_while(char::is_ascii_digit).collect();
+        if digits.is_empty() {
+            break;
+        }
+        match digits.parse::<u64>() {
+            Ok(number) => out.push(number),
+            Err(_) => break,
+        }
+    }
+    out
+}
+
+fn is_newer(latest: &str, current: &str) -> bool {
+    let a = version_parts(latest);
+    let b = version_parts(current);
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    for index in 0..a.len().max(b.len()) {
+        let x = a.get(index).copied().unwrap_or(0);
+        let y = b.get(index).copied().unwrap_or(0);
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+/// The newest published admin release: highest version, drafts and prereleases
+/// skipped, so a hotfix published out of order still wins.
+fn check_release() -> UpdateOutcome {
+    let repo = osler_core::core_sync::DEFAULT_REPO;
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
+    let body: serde_json::Value = match osler_core::github::agent().get(&url).call() {
+        Ok(response) => match response.into_json() {
+            Ok(value) => value,
+            Err(error) => return UpdateOutcome::Failed(error.to_string()),
+        },
+        Err(error) => return UpdateOutcome::Failed(error.to_string()),
+    };
+    let Some(list) = body.as_array() else {
+        return UpdateOutcome::Failed("unexpected answer".to_string());
+    };
+    let mut best: Option<(Vec<u64>, UpdateOutcome)> = None;
+    for release in list {
+        if release.get("draft").and_then(serde_json::Value::as_bool).unwrap_or(false)
+            || release
+                .get("prerelease")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        {
+            continue;
+        }
+        let tag = release.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
+        let Some(version) = version_from_tag(tag) else {
+            continue;
+        };
+        let parts = version_parts(&version);
+        if best.as_ref().is_some_and(|(best_parts, _)| *best_parts >= parts) {
+            continue;
+        }
+        let date = release
+            .get("published_at")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .chars()
+            .take(10)
+            .collect::<String>();
+        let page = release
+            .get("html_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        best = Some((
+            parts,
+            UpdateOutcome::Newer {
+                latest: version,
+                date,
+                url: page,
+            },
+        ));
+    }
+    match best {
+        Some((_, outcome)) => {
+            let current = env!("CARGO_PKG_VERSION");
+            match &outcome {
+                UpdateOutcome::Newer { latest, .. } if !is_newer(latest, current) => {
+                    UpdateOutcome::Newest(current.to_string())
+                }
+                _ => outcome,
+            }
+        }
+        None => UpdateOutcome::NoRelease(repo.to_string()),
+    }
+}
+
+fn today() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = seconds / 86_400;
+    // Civil date from the epoch, so the file name needs no clock crate.
+    let (mut year, mut month, mut day) = (1970i64, 1i64, 1i64);
+    let mut remaining = days as i64;
+    loop {
+        let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+        let length = if leap { 366 } else { 365 };
+        if remaining < length {
+            break;
+        }
+        remaining -= length;
+        year += 1;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let months = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    for (index, length) in months.iter().enumerate() {
+        if remaining < *length {
+            month = index as i64 + 1;
+            day = remaining + 1;
+            break;
+        }
+        remaining -= length;
+    }
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 fn header(ui: &mut egui::Ui, lang: Lang, theme: Theme) {
@@ -512,11 +898,10 @@ fn note(ui: &mut egui::Ui, _lang: Lang, theme: Theme, text: &str) {
         .inner_margin(egui::Margin::symmetric(12, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width() - 2.0);
-            ui.add(
-                Label::new(format!("ℹ {text}"))
-                    .text_size(12.0)
-                    .color(theme.muted()),
-            );
+            // The stylesheet's note strip carries a "ℹ" glyph; this window's
+            // font has none, so the strip is the sentence alone rather than a
+            // box the reader has to ignore.
+            ui.add(Label::new(text).text_size(12.0).color(theme.muted()));
         });
 }
 

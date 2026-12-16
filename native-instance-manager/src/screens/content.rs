@@ -621,6 +621,14 @@ pub(crate) fn primary_button_for(ui: &mut egui::Ui, theme: Theme, label: &str) -
         galley,
         palette.primary_foreground,
     );
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        eprintln!(
+            "OSLER_RECT primary label={label:?} px={:.0},{:.0} ppp={ppp}",
+            rect.center().x * ppp,
+            rect.center().y * ppp,
+        );
+    }
     response.clicked()
 }
 
@@ -695,5 +703,13 @@ pub(crate) fn button_for(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
         galley,
         theme.text(),
     );
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        eprintln!(
+            "OSLER_RECT secondary label={label:?} px={:.0},{:.0} ppp={ppp}",
+            rect.center().x * ppp,
+            rect.center().y * ppp,
+        );
+    }
     response.clicked()
 }

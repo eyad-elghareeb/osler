@@ -1179,7 +1179,12 @@ impl eframe::App for App {
 
         // The admin screen opens the console in the browser and hands back the
         // sentence that goes with it; the toast layer is the window's.
-        let screen_toast = self.admin.toast.take().or_else(|| self.prereq.toast.take());
+        let screen_toast = self
+            .admin
+            .toast
+            .take()
+            .or_else(|| self.prereq.toast.take())
+            .or_else(|| self.configure.toast.take());
         if let Some((text, is_error)) = screen_toast {
             self.toast(
                 now,
