@@ -623,3 +623,12 @@
   cursor: pointer;
 }
 .reviewOpen { margin: 0 auto; }
+
+/* The capture moves this menu to the bottom edge once the text is scaled up:
+   at 150% and above the top bar and the stem leave no room under the gear. */
+.zoom150 .menu,
+.zoom175 .menu,
+.zoom200 .menu {
+  top: auto;
+  bottom: 10px;
+}

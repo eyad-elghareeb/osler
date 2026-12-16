@@ -159,6 +159,12 @@ export function NbmeScreen({
     return () => window.removeEventListener("keydown", onKey);
   }, [phase, warnOpen, labsOpen, menuOpen, item, items.length]);
 
+  // The menu owns theme and zoom once it is used, but a caller that changes
+  // the prop (the preview page reads ?theme= and ?zoom= after mount) still has
+  // to win: without this the query-string states silently rendered as default.
+  React.useEffect(() => setThemeNow(theme), [theme]);
+  React.useEffect(() => setZoomNow(zoom), [zoom]);
+
   // A menu that only closes on its own gear strands a keyboard user inside it.
   React.useEffect(() => {
     if (!menuOpen && !submenu) return;
