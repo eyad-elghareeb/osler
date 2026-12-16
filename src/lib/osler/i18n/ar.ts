@@ -1859,6 +1859,7 @@ export const ar = {
     "videos.markWatched": "تعليم كتمت مشاهدته",
     "videos.markUnwatched": "تعليم كغير مشاهَد",
     "videos.loadFailed": "تعذّر تحميل مكتبة الفيديوهات.",
+    "videos.linkNotFound": "تعذّر فتح هذا الفيديو. ربما تمت إزالته.",
     "videos.loadFailedDesc": "تعذّر جلب فهرس الفيديوهات. تحقق من الاتصال وحاول مجددًا.",
     "videos.noWatchedYet": "لا توجد فيديوهات مشاهَدة بعد: ستظهر هنا بعد إتمام المشاهدة.",
     "videos.allWatched": "تمت مشاهدة كل شيء: عمل رائع.",

@@ -1859,6 +1859,7 @@ export const en = {
     "videos.markWatched": "Mark as watched",
     "videos.markUnwatched": "Mark as unwatched",
     "videos.loadFailed": "Couldn't load the video library.",
+    "videos.linkNotFound": "That video could not be opened. It may have been removed.",
     "videos.loadFailedDesc": "The video index couldn't be fetched. Check your connection and try again.",
     "videos.noWatchedYet": "No watched videos yet: finished videos will appear here.",
     "videos.allWatched": "Everything watched: nice work.",

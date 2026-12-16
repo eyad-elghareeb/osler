@@ -374,8 +374,13 @@ export function VideosStudio({
           (v) => v.id === initialVideoId || v.rawId === initialVideoId || v.source?.id === initialVideoId,
         );
         if (found) openVideo(found);
+        // The link was meant to open one video. Landing on the hub with
+        // nothing said reads as "the link was wrong"; say what happened.
+        else toast({ title: t("videos.linkNotFound"), variant: "destructive" });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) toast({ title: t("videos.linkNotFound"), variant: "destructive" });
+      });
     return () => {
       cancelled = true;
     };
@@ -394,8 +399,11 @@ export function VideosStudio({
         if (cancelled) return;
         const inPack = all.filter((v) => v.nodeUid === initialPackUid);
         if (inPack[0]) openVideo(inPack[0]);
+        else toast({ title: t("videos.linkNotFound"), variant: "destructive" });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) toast({ title: t("videos.linkNotFound"), variant: "destructive" });
+      });
     return () => {
       cancelled = true;
     };

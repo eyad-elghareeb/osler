@@ -504,6 +504,15 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- a shared video link that opens nothing must say so -------------------
+const videosStudio = read("src/components/osler/videos-studio.tsx");
+check(!/if \(found\) openVideo\(found\);\s*\n\s*\}\)\s*\n\s*\.catch\(\(\) => \{\}\)/.test(videosStudio), "the video deep link must not fail silently");
+check(/videos\.linkNotFound/.test(videosStudio), "the video deep link must say the video could not be opened");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"videos.linkNotFound"'), `${dict} is missing videos.linkNotFound`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The
