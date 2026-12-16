@@ -52,7 +52,7 @@ export function ShortcutCheatsheet() {
       const binding = bindings[action.id] ?? "";
       if (!binding.trim()) continue;
       const rows = map.get(action.scope) ?? [];
-      rows.push({ id: action.id, label: t(action.labelKey as StringKey), keys: describeBinding(binding) });
+      rows.push({ id: action.id, label: t(action.labelKey as StringKey), keys: describeBinding(binding, { then: t("settings.shortcuts.then") }) });
       map.set(action.scope, rows);
     }
     return map;

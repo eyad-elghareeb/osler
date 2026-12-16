@@ -2093,6 +2093,7 @@ export const en = {
     "shortcuts.sheet.none": "No shortcuts are bound right now.",
     "shortcuts.sheet.customize": "Customize in Settings",
     "settings.shortcuts.default": "Default",
+    "settings.shortcuts.then": "then",
     "settings.shortcuts.disabled": "Disabled",
     "settings.shortcuts.resetOne": "Reset to default",
     "settings.shortcuts.clickToSet": "Click to set",

@@ -2089,6 +2089,7 @@ export const ar = {
     "shortcuts.sheet.none": "لا توجد اختصارات مرتبطة حاليًا.",
     "shortcuts.sheet.customize": "تخصيص من الإعدادات",
     "settings.shortcuts.default": "الافتراضي",
+    "settings.shortcuts.then": "ثم",
     "settings.shortcuts.disabled": "معطّل",
     "settings.shortcuts.resetOne": "إعادة التعيين إلى الافتراضي",
     "settings.shortcuts.clickToSet": "انقر للتعيين",

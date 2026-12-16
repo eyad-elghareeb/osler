@@ -242,8 +242,13 @@ export function captureChord(e: KeyboardEvent): string | null {
   return parts.join("+");
 }
 
-export function describeBinding(binding: string): string {
-  if (!binding || !binding.trim()) return "Disabled";
+export function describeBinding(
+  binding: string,
+  /** Localized words for the pieces that are prose rather than keys. The key
+   *  names themselves stay Latin so a chord reads the same everywhere. */
+  words?: { then?: string; disabled?: string },
+): string {
+  if (!binding || !binding.trim()) return words?.disabled ?? "Disabled";
   const isMac = PLATFORM_MAC;
   const chords = parseBinding(binding);
   return chords
@@ -255,7 +260,7 @@ export function describeBinding(binding: string): string {
       parts.push(prettyKey(chord.key));
       return parts.join(isMac ? "" : "+");
     })
-    .join(isMac ? " " : " then ");
+    .join(isMac ? " " : ` ${words?.then ?? "then"} `);
 }
 
 function prettyKey(k: string): string {

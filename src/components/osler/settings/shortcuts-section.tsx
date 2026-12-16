@@ -112,7 +112,7 @@ export function ShortcutsSettingsSection() {
                               />
                               {!isDefault && currentBinding && (
                                 <div className="text-2xs text-muted-foreground mt-1">
-                                  {t("settings.shortcuts.default")}: <span className="font-mono">{describeBinding(a.defaultBinding)}</span>
+                                  {t("settings.shortcuts.default")}: <span className="font-mono">{describeBinding(a.defaultBinding, { then: t("settings.shortcuts.then") })}</span>
                                 </div>
                               )}
                               {!currentBinding && (
@@ -223,7 +223,7 @@ function KeyCaptureInput({
         onClick={() => setCapturing(true)}
         className="w-full h-8 px-2 rounded border border-border bg-card text-xs font-mono text-start hover:border-primary/60 transition-colors"
       >
-        {value ? describeBinding(value) : <span className="text-muted-foreground italic">{t("settings.shortcuts.clickToSet")}</span>}
+        {value ? describeBinding(value, { then: t("settings.shortcuts.then") }) : <span className="text-muted-foreground italic">{t("settings.shortcuts.clickToSet")}</span>}
       </button>
       {value && (
         <button
