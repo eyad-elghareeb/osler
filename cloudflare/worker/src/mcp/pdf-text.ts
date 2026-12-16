@@ -8,7 +8,14 @@
  */
 
 /** Decoded-PDF hard cap. Base64 inflates by 4/3, so ~27 MB of arguments. */
-const MAX_PDF_BYTES = 20_000_000;
+export const MAX_PDF_BYTES = 20_000_000;
+
+/** True when the bytes start with the `%PDF-` header. Exported because the
+ *  upload endpoint checks it too: a wrong payload should fail with a sentence,
+ *  not a PDF.js parse error. */
+export function looksLikePdf(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+}
 
 export function decodePdfInput(raw: string): Uint8Array {
   if (typeof raw !== "string" || !raw.trim()) throw new Error("pdfDataUri is required (data:application/pdf;base64,… or raw base64)");
@@ -27,7 +34,7 @@ export function decodePdfInput(raw: string): Uint8Array {
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   // Cheap header check — a wrong payload should fail fast with a clear
   // message instead of a cryptic PDF.js parse error.
-  if (!(bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46)) {
+  if (!looksLikePdf(bytes)) {
     throw new Error("Payload does not look like a PDF (missing %PDF- header)");
   }
   return bytes;

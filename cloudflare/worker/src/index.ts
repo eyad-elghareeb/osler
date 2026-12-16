@@ -106,6 +106,7 @@ import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./teleme
 import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
+import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings } from "./worker-plan";
 import {
   accessPreview,
@@ -12205,6 +12206,46 @@ export default {
             .run();
         }
         return json({ ok: true }, 202, origin, log);
+      }
+
+      // ── PDF text extraction (student path) ──
+      // The browser has a hand-written extractor that handles glyph cases
+      // nobody wrote down; this is the other path, so an import can be parsed
+      // once on the server instead of once per device. Same engine the MCP
+      // tools use (unpdf), so the two cannot disagree about what a page says.
+      // The client falls back to its own reader when this refuses.
+      if (request.method === "POST" && url.pathname === "/v1/pdf/text") {
+        const pdfSession = await requireUser(request, env, ctx);
+        if (!pdfSession) return json({ error: "Authentication required" }, 401, origin, log);
+        if (!rateLimit(ip, "pdf:text")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        const declared = Number(request.headers.get("content-length") ?? "0");
+        if (Number.isFinite(declared) && declared > MAX_PDF_BYTES) {
+          return json({ error: `PDF too large — the limit is ${MAX_PDF_BYTES / 1e6} MB` }, 413, origin, log);
+        }
+        let bytes: Uint8Array;
+        try {
+          bytes = new Uint8Array(await request.arrayBuffer());
+        } catch {
+          return json({ error: "Could not read the upload" }, 400, origin, log);
+        }
+        if (bytes.length === 0) return json({ error: "No PDF in the request body" }, 400, origin, log);
+        if (bytes.length > MAX_PDF_BYTES) {
+          return json({ error: `PDF too large — the limit is ${MAX_PDF_BYTES / 1e6} MB` }, 413, origin, log);
+        }
+        if (!looksLikePdf(bytes)) return json({ error: "That does not look like a PDF" }, 400, origin, log);
+        // A page cap the caller controls, clamped: an import never needs more
+        // than a few hundred pages, and an unbounded parse is a way to spend
+        // the instance's whole CPU budget in one request.
+        const requestedPages = Number(url.searchParams.get("maxPages") ?? "0");
+        const maxPages = Number.isFinite(requestedPages) && requestedPages > 0 ? Math.min(Math.floor(requestedPages), 400) : 400;
+        try {
+          const result = await extractPdfPages(bytes, maxPages);
+          return json(result, 200, origin, log);
+        } catch (error: any) {
+          const message = String(error?.message ?? "Could not read the PDF");
+          log.info("pdf text extraction failed", { message });
+          return json({ error: message }, 422, origin, log);
+        }
       }
 
       // ── From here on: authenticated routes ──

@@ -25,6 +25,10 @@ export const RATE_LIMIT_MAX = {
   // writes one request; the ceiling stops a form loop from filling an admin's
   // queue. Turnstile gates it too when the instance has it on.
   "access:request": 6,
+  // PDF text extraction on the student path (POST /v1/pdf/text). Each call is
+  // one unpdf parse of up to 20 MB, so the ceiling is sized for an admin
+  // importing a batch of papers, not for a loop.
+  "pdf:text": 30,
   "guest": 12,
   // Guest CONTENT credentials (POST /v1/guest/token). Separate from `guest`
   // because that bucket is the bot-check path (12/min) and this one is a
