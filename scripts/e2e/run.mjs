@@ -8,9 +8,9 @@
  * half — a session that does not persist, a form that never leaves the screen,
  * a screen that throws while rendering.
  *
- * The roadmap's three flows are sign in, an exam sitting, and publishing.
- * Sign in is here; the other two are named in FLOWS below and are not written
- * yet, so nothing claims they pass.
+ * The roadmap's three flows are sign in, an exam sitting, and publishing. Sign
+ * in and publishing run by default. The exam flow is written but has never had
+ * a green run: see docs/e2e.md.
  *
  * Usage:
  *   npm run test:e2e                 # boots a dev server on :3100, runs every flow
@@ -180,8 +180,51 @@ const FLOWS = [
       return "dry run, published 2, batch undone";
     },
   },
-  // Not written yet, and listed so nobody reads a green run as full coverage:
-  //   exam        start an attempt, answer, submit, see the score
+  {
+    name: "exam",
+    what: "a student starts a quiz from a pack, answers every question, ends the test and sees a score",
+    async run(page, errors) {
+      const step = (name) => { if (process.env.E2E_TRACE) console.log(`        step: ${name}`); };
+      // The repo ships a real qbank pack under public/osler-content, so this
+      // flow loads content the same way a student does instead of stubbing it.
+      step("open the pack");
+      await page.goto(`${BASE}/qbank/?uid=quiz-cardiology-acute-coronary`, { waitUntil: "domcontentloaded" });
+      const start = page.getByRole("button", { name: /^\s*Start (quiz|session)\s*$|^\s*ابدأ/i });
+      await start.first().waitFor({ timeout: 90_000 });
+      step("start");
+      await start.first().click();
+      // Answer every question: the option rows are radios, and the view moves
+      // on its own or through a next control, so try both.
+      let answered = 0;
+      for (let i = 0; i < 12; i++) {
+        const radio = page.locator('[role="radio"]').first();
+        if (!(await radio.count())) break;
+        await radio.click();
+        answered += 1;
+        await page.waitForTimeout(400);
+        const next = page.getByRole("button", { name: /^\s*(Next|Next question|التالي)\s*$/i });
+        if (await next.count()) await next.first().click().catch(() => {});
+        await page.waitForTimeout(300);
+      }
+      if (answered === 0) throw new Error("no answer options ever appeared");
+      step(`answered ${answered}, ending the test`);
+      const finish = page.getByRole("button", { name: /^\s*(End test|Finish|Submit)\s*$|^\s*إنهاء/i });
+      if (!(await finish.count())) throw new Error(`no end-test control after answering ${answered}`);
+      await finish.first().click();
+      const confirm = page.getByRole("dialog").getByRole("button", { name: /^\s*(End test|Submit exam|إنهاء)\s*$/i });
+      await confirm.first().waitFor({ timeout: 15_000 });
+      await confirm.first().click();
+      // The score is the point of the flow: the result screen has to appear and
+      // carry a percentage, not just a "session saved" toast.
+      step("waiting for the result");
+      await page.waitForSelector("text=/%/", { timeout: 30_000 });
+      const body = await page.locator("body").innerText();
+      if (!/(score|correct|result|النتيجة|صحيح)/i.test(body)) throw new Error("no result summary on screen");
+      const hard = errors.filter((e) => !/favicon|ResizeObserver/i.test(e));
+      if (hard.length) throw new Error(`console errors: ${hard.slice(0, 3).join(" | ")}`);
+      return `started, answered ${answered}, ended, result shown`;
+    },
+  },
 ];
 
 let server = null;
@@ -207,6 +250,13 @@ try {
   const browser = await chromium.launch({ executablePath: CHROME, args: ["--no-sandbox"] });
   for (const flow of FLOWS) {
     if (only && flow.name !== only) continue;
+    // The exam flow is written but unverified: compiling /qbank in dev takes
+    // longer than this machine gives a single command window, so the flow has
+    // never had a green run. E2E_EXAM=1 runs it on a machine that can.
+    if (flow.name === "exam" && process.env.E2E_EXAM !== "1") {
+      console.log("  skip  exam  (E2E_EXAM=1 to run; needs a dev server that can compile /qbank)");
+      continue;
+    }
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     // Without this the app reads the repo's own osler.config.json (cloud off)
     // and every flow would be exercising a different app than the one we ship.

@@ -43,9 +43,16 @@ means the browser half works against the contract the app expects.
 - The publishing flow's stub keeps the batch list in memory. A stub that
   answers every call identically cannot tell a real undo from a no-op.
 
-## Not written yet
+## The exam flow: written, not verified
 
-- `exam` - start an attempt, answer, submit, see the score. It needs a pack the
-  studio can load: a stubbed content manifest for one `?uid=` pack plus its
-  pack JSON, then the start dialog, the runner, the submit and the result
-  handoff. That fixture is the work, not the driving.
+`exam` starts a quiz from the pack the repo ships under `public/osler-content`
+(`?uid=quiz-cardiology-acute-coronary`), answers every question through the
+`role="radio"` option rows, ends the test and asserts a percentage reaches the
+screen. It is skipped by default and runs with `E2E_EXAM=1`.
+
+It has never had a green run here: `/qbank` takes longer to compile in dev than
+this machine allows a single command window (over 110s, and a Turbopack panic
+once left `.next` stale enough that the route answered 500 until the cache was
+cleared). The flow has therefore not been proven, and it is skipped rather than
+committed as a green claim. On a machine or CI runner that can compile `/qbank`
+in the background, `E2E_EXAM=1 npm run test:e2e -- --only exam` is the check.
