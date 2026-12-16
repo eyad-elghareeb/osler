@@ -51,6 +51,28 @@ check(
   "the error branch must be checked before the empty state",
 );
 
+// A failed revoke is the same lie one step further on: the spinner stopped and
+// nothing changed, so "sign out all other devices" that never reached the
+// server left the user believing the other devices were gone.
+check(!/catch \(err\) \{\s*console\.error\([^)]*\);\s*\}\s*finally/.test(sessions), "sessions must not swallow a failed revoke");
+check(/catch \(err\)[\s\S]{0,400}settings\.sessions\.revokeFailed/.test(sessions), "a failed device revoke must tell the user");
+check(
+  /catch \(err\)[\s\S]{0,400}settings\.sessions\.signOutOthersFailed/.test(sessions),
+  "a failed 'sign out all other devices' must tell the user",
+);
+check(/describeDevice\(info\.userAgent, t\)/.test(sessions), "the device label's prose fallbacks must come from the dictionaries");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  const text = read(dict);
+  for (const key of [
+    "settings.sessions.unknownDevice",
+    "settings.sessions.browser",
+    "settings.sessions.revokeFailed",
+    "settings.sessions.signOutOthersFailed",
+  ]) {
+    check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
+  }
+}
+
 // --- admin access --------------------------------------------------------
 // The load's catch was empty, so the panel's own error branch could never be
 // reached and a failed fetch read as "No invites yet / No one is waiting".

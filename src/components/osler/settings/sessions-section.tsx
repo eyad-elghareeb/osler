@@ -13,7 +13,9 @@ import { Monitor, Smartphone, Loader2, LogOut, ShieldCheck, RefreshCw } from "lu
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import type { StringKey, UiLang } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import {
   readCloudSession,
@@ -24,10 +26,15 @@ import {
   type CloudSessionInfo,
 } from "@/lib/osler/cloud";
 
-/** Browser/OS label parsed from the raw sign-in User-Agent (best effort). */
-function describeDevice(userAgent: string | null): string {
-  if (!userAgent) return "Unknown device";
-  let browser = "Browser";
+/** Browser/OS label parsed from the raw sign-in User-Agent (best effort).
+ *  Browser and OS names are brands and stay as written; the two fallbacks are
+ *  prose, so they come from the dictionaries like every other label here. */
+function describeDevice(
+  userAgent: string | null,
+  t: (key: StringKey, params?: Record<string, string | number>) => string,
+): string {
+  if (!userAgent) return t("settings.sessions.unknownDevice");
+  let browser = "";
   if (/Edg\//.test(userAgent)) browser = "Edge";
   else if (/OPR\//.test(userAgent)) browser = "Opera";
   else if (/Chrome\//.test(userAgent)) browser = "Chrome";
@@ -41,7 +48,8 @@ function describeDevice(userAgent: string | null): string {
   else if (/Mac OS X|Macintosh/.test(userAgent)) os = "macOS";
   else if (/Linux/.test(userAgent)) os = "Linux";
 
-  return os ? `${browser} · ${os}` : browser;
+  const parts = [browser, os].filter(Boolean);
+  return parts.length ? parts.join(" · ") : t("settings.sessions.browser");
 }
 
 /** Mobile-ish device heuristic for the icon. */
@@ -50,22 +58,41 @@ function isMobileDevice(userAgent: string | null): boolean {
   return /Mobi|Android|iPhone|iPad|iPod/.test(userAgent);
 }
 
-/** Compact relative formatter for the "last active" hint. */
-function formatRelative(ts: number): string {
+/** Compact relative formatter for the "last active" hint. Localized: the
+ *  English abbreviations ("5m", "3h") read as noise in the Arabic UI. */
+function formatRelative(ts: number, lang: UiLang): string {
+  const locale = lang === "ar" ? "ar" : "en";
   const diff = Date.now() - ts;
   const sec = Math.floor(diff / 1000);
-  if (sec < 60) return "<1m";
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" });
+  if (sec < 60) return rtf.format(-Math.max(sec, 1), "second");
   const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m`;
+  if (min < 60) return rtf.format(-min, "minute");
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h`;
+  if (hr < 24) return rtf.format(-hr, "hour");
   const day = Math.floor(hr / 24);
-  if (day < 30) return `${day}d`;
-  return new Date(ts).toLocaleDateString();
+  if (day < 30) return rtf.format(-day, "day");
+  return new Date(ts).toLocaleDateString(locale);
+}
+
+/** A device label is either a Latin brand string ("Chrome · Windows") or the
+ *  localized fallback ("جهاز غير معروف"). Only the Latin form needs its own LTR
+ *  isolation, so Arabic prose is not laid out on an LTR base direction. */
+function DeviceLabel({ label }: { label: string }) {
+  const latin = !/[\u0600-\u06FF]/.test(label);
+  return (
+    <span
+      className="text-sm font-medium truncate"
+      dir={latin ? "ltr" : undefined}
+      style={latin ? { unicodeBidi: "isolate" } : undefined}
+    >
+      {label}
+    </span>
+  );
 }
 
 export function SessionsSettingsSection() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [session, setSession] = React.useState(() => readCloudSession());
   const [cloudActive, setCloudActive] = React.useState<boolean | null>(null);
   const [sessions, setSessions] = React.useState<CloudSessionInfo[]>([]);
@@ -109,6 +136,11 @@ export function SessionsSettingsSection() {
       await refresh();
     } catch (err) {
       console.error("[osler/sessions] revoke failed:", err);
+      toast({
+        title: t("settings.sessions.revokeFailed"),
+        description: err instanceof Error ? err.message : undefined,
+        variant: "destructive",
+      });
     } finally {
       setBusyId(null);
     }
@@ -123,6 +155,13 @@ export function SessionsSettingsSection() {
       await refresh();
     } catch (err) {
       console.error("[osler/sessions] revoke-others failed:", err);
+      // Security-relevant: silence here lets the user walk away believing the
+      // other devices are signed out when every one of them is still live.
+      toast({
+        title: t("settings.sessions.signOutOthersFailed"),
+        description: err instanceof Error ? err.message : undefined,
+        variant: "destructive",
+      });
     } finally {
       setSigningOutOthers(false);
     }
@@ -204,9 +243,7 @@ export function SessionsSettingsSection() {
                 </span>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium truncate">
-                      {describeDevice(info.userAgent)}
-                    </span>
+                    <DeviceLabel label={describeDevice(info.userAgent, t)} />
                     {info.current && (
                       <span className="text-2xs uppercase font-semibold px-1.5 py-0.5 rounded-full bg-primary/15 text-primary-bright shrink-0">
                         {t("settings.sessions.current")}
@@ -214,7 +251,7 @@ export function SessionsSettingsSection() {
                     )}
                   </div>
                   <div className="text-2xs text-muted-foreground mt-0.5">
-                    {t("settings.sessions.lastActive", { when: formatRelative(info.lastSeenAt) })}
+                    {t("settings.sessions.lastActive", { when: formatRelative(info.lastSeenAt, lang) })}
                   </div>
                 </div>
                 <Button
