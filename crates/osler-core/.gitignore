@@ -1,0 +1,2 @@
+# A library: the app that consumes it owns the lock file.
+Cargo.lock

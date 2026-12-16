@@ -1,0 +1,39 @@
+// lib.rs — the logic both Osler desktop apps share.
+//
+// The Tauri admin app and the native Instance Manager must not drift on the
+// instance registry, the update preserve-list, the D1 safety rules, the GitHub
+// workflow payloads, or the sentences users read when something fails. So the
+// code that does those things lives here, once, and both apps are thin shells
+// around it.
+//
+// Three rules hold for everything in this crate:
+//
+//   1. No Tauri, no egui, no windowing. The crate is plain Rust, synchronous,
+//      and testable without a running app. Whatever needs a platform goes
+//      through `platform::Platform`, which the app implements.
+//   2. A failure is an `OslerError`, not a bare `String`: it carries the
+//      sentence the user reads *and* a stable code, so the native app can say
+//      the same thing in Arabic while the Tauri app keeps showing the sentence
+//      it shows today. `From<String>` exists so the existing code kept its
+//      `return Err("...".into())` shape during the extraction.
+//   3. Long work reports through `events::EventSink` instead of owning a UI.
+//      The Tauri app appends events to the buffer its views poll; the native
+//      app forwards them to its frame loop. One implementation, two deliveries.
+//
+// The extraction ladder that fills this crate is in
+// native-instance-manager/CRATE-SPLIT.md. Until the last commit of that ladder
+// lands, `tauri-admin/` still holds its own copy of the modules already moved
+// here, and each of those files says so at the top.
+
+pub mod cli;
+pub mod content;
+pub mod ctx;
+pub mod error;
+pub mod events;
+pub mod platform;
+pub mod upstream;
+
+pub use ctx::Ctx;
+pub use error::OslerError;
+pub use events::{Event, EventSink, JobId, JobStatus, Stream};
+pub use platform::{OpenMode, Platform};
