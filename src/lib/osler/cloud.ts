@@ -1,4 +1,5 @@
 import { swapLocalWithCloud } from "./cloud-swap";
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { annotationsStore } from "./annotations-store";
 import { getConfig, loadConfig } from "@/lib/osler/config";
 import {
@@ -462,20 +463,20 @@ export function applyGeminiKeyInfo(info: {
 }): void {
   if (typeof window === "undefined") return;
   if (!info.apiKey) return;
-  localStorage.setItem(GEMINI_API_KEY, info.apiKey);
-  if (info.model) localStorage.setItem(GEMINI_MODEL, info.model);
-  if (info.maxWait != null) localStorage.setItem(GEMINI_MAX_WAIT, String(info.maxWait));
-  localStorage.setItem(GEMINI_CLOUD_SYNCED_FLAG, "1");
+  writeLocal(GEMINI_API_KEY, info.apiKey);
+  if (info.model) writeLocal(GEMINI_MODEL, info.model);
+  if (info.maxWait != null) writeLocal(GEMINI_MAX_WAIT, String(info.maxWait));
+  writeLocal(GEMINI_CLOUD_SYNCED_FLAG, "1");
   window.dispatchEvent(new CustomEvent("osler-gemini-key-synced", { detail: info }));
 }
 
 /** Remove the locally-cached Gemini key copy entirely. */
 export function clearGeminiLocalKey(): void {
   if (typeof window === "undefined") return;
-  localStorage.removeItem(GEMINI_API_KEY);
-  localStorage.removeItem(GEMINI_MODEL);
-  localStorage.removeItem(GEMINI_MAX_WAIT);
-  localStorage.removeItem(GEMINI_CLOUD_SYNCED_FLAG);
+  removeLocal(GEMINI_API_KEY);
+  removeLocal(GEMINI_MODEL);
+  removeLocal(GEMINI_MAX_WAIT);
+  removeLocal(GEMINI_CLOUD_SYNCED_FLAG);
 }
 
 /**
@@ -505,7 +506,7 @@ export async function syncGeminiKeyFromCloud(): Promise<void> {
     } else if (info?.hasKey === false) {
       // Key removed on another device — drop the stale local copy only if it
       // was cloud-synced before. Never a locally-entered key.
-      if (localStorage.getItem(GEMINI_CLOUD_SYNCED_FLAG) === "1") {
+      if (readLocal(GEMINI_CLOUD_SYNCED_FLAG) === "1") {
         clearGeminiLocalKey();
       }
     }
@@ -1366,7 +1367,7 @@ export function startCloudSync(session: CloudSession): () => void {
 
   const loadPersistedDirtyKinds = (): Set<SyncKind> => {
     try {
-      const raw = localStorage.getItem(DIRTY_KINDS_STORAGE_KEY);
+      const raw = readLocal(DIRTY_KINDS_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) return new Set(parsed.filter((k) => (SYNC_KINDS as readonly string[]).includes(k)));
@@ -1377,8 +1378,8 @@ export function startCloudSync(session: CloudSession): () => void {
 
   const persistDirtyKinds = (set: Set<SyncKind>) => {
     try {
-      if (set.size === 0) localStorage.removeItem(DIRTY_KINDS_STORAGE_KEY);
-      else localStorage.setItem(DIRTY_KINDS_STORAGE_KEY, JSON.stringify(Array.from(set)));
+      if (set.size === 0) removeLocal(DIRTY_KINDS_STORAGE_KEY);
+      else writeLocal(DIRTY_KINDS_STORAGE_KEY, JSON.stringify(Array.from(set)));
     } catch {}
   };
 

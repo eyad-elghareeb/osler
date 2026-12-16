@@ -37,7 +37,6 @@ const BASELINE = {
   "src/lib/osler/analytics.ts": 4,
   "src/lib/osler/article-bookmarks.ts": 2,
   "src/lib/osler/cards/drafts.ts": 2,
-  "src/lib/osler/cloud.ts": 12,
   "src/lib/osler/cloud/session-store.ts": 10,
   "src/lib/osler/config.ts": 6,
   "src/lib/osler/content-version.ts": 2,
