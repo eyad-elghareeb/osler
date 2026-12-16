@@ -212,11 +212,25 @@ impl App {
         // not stretched across it.
         const ICON: f32 = 13.0;
         const GAP: f32 = 6.0;
-        let galley = ui.painter().layout_no_wrap(
-            text.clone(),
+        // One line, never wrapped: the pill is capped at 320px and a name longer
+        // than that is cut with an ellipsis, which is what the page's `max-width`
+        // amounts to.
+        let budget = 320.0 - metrics::PILL_PAD_X * 2.0 - ICON - GAP;
+        let mut shown = text.clone();
+        let mut galley = ui.painter().layout_no_wrap(
+            shown.clone(),
             egui::FontId::proportional(13.0),
             theme.text(),
         );
+        while galley.size().x > budget && shown.chars().count() > 4 {
+            let keep: String = shown.chars().take(shown.chars().count() - 2).collect();
+            shown = format!("{}…", keep.trim_end());
+            galley = ui.painter().layout_no_wrap(
+                shown.clone(),
+                egui::FontId::proportional(13.0),
+                theme.text(),
+            );
+        }
         let width = (metrics::PILL_PAD_X * 2.0 + ICON + GAP + galley.size().x).min(320.0);
         let height = 28.0_f32.min(rect.height());
         let pill =
@@ -251,7 +265,7 @@ impl App {
         self.text_start(
             ui,
             text_rect,
-            Label::new(text)
+            Label::new(shown)
                 .font(TextRole::Callout)
                 .color(theme.text()),
         );
@@ -397,8 +411,31 @@ impl App {
         ui.scope_builder(UiBuilder::new().max_rect(brand_rect), |ui| self.brand(ui));
         let pill_width = 320.0_f32.min(pill_area.width());
         if pill_width > 0.0 {
+            // The reference's pill is centred in what the bar leaves between the
+            // brand's own width and the toggles, which is why its centre sits at
+            // 736 rather than the bar's 720. The brand's width is measured, not
+            // its box: the box is capped at 340 and the text is narrower.
+            let brand_text = ui
+                .painter()
+                .layout_no_wrap(
+                    "Osler Instance Manager".to_string(),
+                    egui::FontId::proportional(14.0),
+                    theme.text(),
+                )
+                .size()
+                .x;
+            let brand_end = if rtl {
+                brand_rect.max.x - metrics::BRAND_MARK - metrics::NAV_GAP - brand_text
+            } else {
+                brand_rect.min.x + metrics::BRAND_MARK + metrics::NAV_GAP + brand_text
+            };
+            let (from, to) = if rtl {
+                (toggles_rect.max.x, brand_end)
+            } else {
+                (brand_end, toggles_rect.min.x)
+            };
             let pill_rect = Rect::from_center_size(
-                pill_area.center(),
+                egui::pos2((from + to) / 2.0, pill_area.center().y),
                 Vec2::new(pill_width, metrics::PILL_PAD_Y * 2.0 + 19.0),
             );
             self.project_pill(ui, pill_rect);
@@ -725,6 +762,13 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if !self.booted {
             self.booted = true;
+            // A render has to be able to open the same project the reference
+            // render is given, or the two windows show different pills. Same
+            // shape as OSLER_LANG and OSLER_THEME: an environment hook, not a
+            // setting the app reads on its own.
+            if let Ok(root) = std::env::var("OSLER_ROOT") {
+                self.ctx.set_root(Some(std::path::PathBuf::from(root)));
+            }
             self.instances.load(&self.ctx);
             if let Some(error) = self.instances.error.clone() {
                 let now = ui.input(|i| i.time);

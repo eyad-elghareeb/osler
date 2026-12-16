@@ -27,7 +27,7 @@ export GALLIUM_DRIVER=llvmpipe
 
 for lang in en ar; do
   for theme in dark light; do
-    OSLER_LANG="$lang" OSLER_THEME="$theme" "$bin" >/tmp/app-$lang-$theme.log 2>&1 &
+    OSLER_LANG="$lang" OSLER_THEME="$theme" OSLER_ROOT=/tmp/osler-demo-instance "$bin" >/tmp/app-$lang-$theme.log 2>&1 &
     pid=$!
     sleep 9
     xwd -root -display :99 | ffmpeg -loglevel error -y -i - "$out/native-$lang-$theme.png"
