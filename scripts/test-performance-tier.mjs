@@ -14,7 +14,7 @@ import { createRequire } from "node:module";
 import { runNpx } from "./lib/npx.mjs";
 
 runNpx(
-  ["esbuild", "src/lib/osler/performance.ts", "--bundle", "--platform=node", "--format=cjs", "--outfile=out/.performance.cjs", "--log-level=error"],
+  ["esbuild", "src/lib/osler/performance.ts", "--bundle", "--platform=node", "--format=cjs", "--alias:@=./src", "--outfile=out/.performance.cjs", "--log-level=error"],
 );
 
 const requireBundle = createRequire(import.meta.url);
@@ -224,7 +224,27 @@ try {
   threw = error;
 }
 eq(threw, null, "and setting it never throws out of the toggle");
+
+// A refused write used to leave the switch and the tier disagreeing: nothing
+// was stored, so the reader said off while Settings showed it on. The choice
+// now applies for the session and the setter reports that it did not persist,
+// which is what the Settings row warns about.
+reset();
+setNav({ hardwareConcurrency: 8, deviceMemory: 8, userAgent: "Mozilla/5.0 Chrome/120" });
+eq(attributes.has("data-perf"), false, "a capable device with low power off carries no flag");
+const persisted = setLowPowerModeEnabled(true);
+eq(persisted, false, "a refused write reports that nothing was persisted");
+eq(isLowPowerModeEnabled(), true, "while the choice still applies for this session");
+eq(attributes.get("data-perf"), "low", "so the constrained tier is on and the user sees what they asked for");
+eq(getPerformanceTier(), "constrained", "and the tier reads it back");
+
+// A reload starts from storage again, which is exactly what the row warns.
+delete requireBundle.cache[requireBundle.resolve("../out/.performance.cjs")];
+const reloaded = requireBundle("../out/.performance.cjs");
+eq(reloaded.isLowPowerModeEnabled(), false, "and a reloaded page is back to the stored value");
+
 win.localStorage = good;
+globalThis.localStorage = good;
 
 if (failures.length) {
   console.error(`test:performance-tier - ${failures.length} failure(s)`);

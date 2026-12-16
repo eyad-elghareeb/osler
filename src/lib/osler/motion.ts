@@ -17,32 +17,37 @@
 import * as React from "react";
 import { type Variants, type Transition } from "framer-motion";
 import { isConstrainedDevice } from "@/lib/osler/performance";
+import { createBooleanPref } from "@/lib/osler/prefs";
 
 /* ───────────────────────── Storage ────────────────────────────── */
 
 const ANIMATIONS_KEY = "osler-animations-enabled";
 const ANIMATIONS_EVENT = "osler-animations-changed";
 
+const animationsPref = createBooleanPref({
+  key: ANIMATIONS_KEY,
+  fallback: true,
+  // Off is the stored value; on is the absence of one, so an old build that
+  // never wrote the key keeps animating.
+  encode: (enabled) => (enabled ? null : "false"),
+});
+
 export function isAnimationsEnabled(): boolean {
   if (typeof window === "undefined") return true;
   if (isConstrainedDevice()) return false;
-  try {
-    return localStorage.getItem(ANIMATIONS_KEY) !== "false";
-  } catch {
-    return true;
-  }
+  return animationsPref.get();
 }
 
-export function setAnimationsEnabled(enabled: boolean): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (enabled) localStorage.removeItem(ANIMATIONS_KEY);
-    else localStorage.setItem(ANIMATIONS_KEY, "false");
-  } catch {
-    // Private browsing and storage-disabled contexts should not break Settings.
-  }
+/**
+ * Apply the switch. Returns false when the browser refused to store it — the
+ * choice still applies for this session, but Settings has to say so.
+ */
+export function setAnimationsEnabled(enabled: boolean): boolean {
+  if (typeof window === "undefined") return false;
+  const persisted = animationsPref.set(enabled);
   applyAnimationsFlag(enabled && !isConstrainedDevice());
   window.dispatchEvent(new CustomEvent(ANIMATIONS_EVENT));
+  return persisted;
 }
 
 /** Reflect the flag on <html data-animations="off"> so CSS can react. */

@@ -16,16 +16,16 @@
  *    prefers-reduced-transparency only shape the blur-off default.
  */
 
+import { createBooleanPref } from "@/lib/osler/prefs";
+
 const BLUR_KEY = "osler-blur-effects-enabled";
 const BLUR_EVENT = "osler-blur-changed";
 
+const blurPref = createBooleanPref({ key: BLUR_KEY, fallback: false });
+
 export function isBlurEffectsEnabled(): boolean {
   if (typeof window === "undefined") return false;
-  try {
-    return window.localStorage.getItem(BLUR_KEY) === "true";
-  } catch {
-    return false;
-  }
+  return blurPref.get();
 }
 
 /** Reflect the flag on <html data-blur="off|on"> so CSS can react. */
@@ -34,13 +34,14 @@ export function applyBlurEffectsFlag(enabled: boolean): void {
   document.documentElement.setAttribute("data-blur", enabled ? "on" : "off");
 }
 
-export function setBlurEffectsEnabled(enabled: boolean): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(BLUR_KEY, String(enabled));
-  } catch {
-    /* noop */
-  }
+/**
+ * Apply the switch. Returns false when the browser refused to store it — the
+ * flag still flips for this session, but Settings has to say so.
+ */
+export function setBlurEffectsEnabled(enabled: boolean): boolean {
+  if (typeof window === "undefined") return false;
+  const persisted = blurPref.set(enabled);
   applyBlurEffectsFlag(enabled);
   window.dispatchEvent(new CustomEvent(BLUR_EVENT));
+  return persisted;
 }

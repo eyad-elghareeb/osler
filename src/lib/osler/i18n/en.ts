@@ -2750,6 +2750,7 @@ export const en = {
     "native.iosBlur.desc": "Installed iOS PWAs paint a system blur over the top of the app. This draws a solid strip in the status-bar area and shifts content below it.",
     "native.iosBlur.enable": "Reduce top blur",
     "native.iosBlur.onlyHint": "Only available in the installed iOS app.",
+    "native.pref.sessionOnly": "This browser would not save the change, so it applies until you reload the page.",
 
     /* ── Global search ──────────────────────────────────────────────── */
     "search.globalPlaceholder": "Search everything: articles, decks, videos, settings…",

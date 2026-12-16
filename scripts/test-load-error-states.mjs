@@ -314,6 +314,41 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- preference toggles: a refused write must not look saved ---------------
+// `try { setItem } catch {}` on its own splits a preference in two: the caller
+// applies the value it was handed while every reader re-reads storage and gets
+// the old one back. The switch then either snaps back (setting looks ignored)
+// or stays put while the flag behind it disagrees, and either way the user is
+// never told the choice will not survive a reload. Every stored preference now
+// goes through lib/osler/prefs.ts, whose setter reports whether it persisted.
+const prefs = read("src/lib/osler/prefs.ts");
+check(/export function createBooleanPref/.test(prefs), "prefs.ts must own the boolean-preference writer");
+check(/return !sessionOnly;/.test(prefs), "createBooleanPref.set must report whether the value persisted");
+const PREF_MODULES = [
+  "src/lib/osler/motion.ts",
+  "src/lib/osler/performance.ts",
+  "src/lib/osler/native/blur-effects.ts",
+  "src/lib/osler/native/ios-pwa-blur.ts",
+];
+for (const file of PREF_MODULES) {
+  const text = read(file);
+  check(/createBooleanPref\(/.test(text), `${file} must store its preference through createBooleanPref`);
+  check(!/localStorage\.(?:set|remove)Item/.test(text), `${file} must not write storage behind the preference's back`);
+  check(/return persisted;/.test(text), `${file} must report whether the write persisted`);
+}
+const nativeSection = read("src/components/osler/settings/backup-native-section.tsx");
+for (const setter of ["setAnimationsEnabled", "setBlurEffectsEnabled", "setLowPowerModeEnabled", "setIosPwaBlurFixEnabled"]) {
+  check(
+    new RegExp(`SessionOnly\\(!${setter}\\(`).test(nativeSection),
+    `the native section must keep the outcome of ${setter}`,
+  );
+}
+check(/native\.pref\.sessionOnly/.test(nativeSection), "the native section must say when a preference was not saved");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"native.pref.sessionOnly"'), `${dict} is missing native.pref.sessionOnly`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The
