@@ -159,6 +159,18 @@ export function NbmeScreen({
     return () => window.removeEventListener("keydown", onKey);
   }, [phase, warnOpen, labsOpen, menuOpen, item, items.length]);
 
+  // A menu that only closes on its own gear strands a keyboard user inside it.
+  React.useEffect(() => {
+    if (!menuOpen && !submenu) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setSubmenu(null);
+      setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen, submenu]);
+
   const [mounted, setMounted] = React.useState(false);
   React.useEffect(() => setMounted(true), []);
 
