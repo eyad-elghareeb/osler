@@ -104,6 +104,8 @@ export function PipelinePanel() {
       setReport(null);
       await loadBatches();
     } catch (e) {
+      // Same as the undo path: keep the reason after the toast is gone.
+      console.error("pipeline publish failed", e);
       toast({ title: errText(e), variant: "destructive" });
     } finally {
       setBusy(null);
@@ -117,6 +119,9 @@ export function PipelinePanel() {
       setUndoResult(result);
       await loadBatches();
     } catch (e) {
+      // The toast carries the worker's reason while it is on screen; the
+      // console line keeps it afterwards and feeds the js_error series.
+      console.error("pipeline undo failed", e);
       toast({ title: errText(e), variant: "destructive" });
     } finally {
       setBusy(null);

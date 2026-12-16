@@ -18,7 +18,14 @@ questions. Use the right one before you go looking for a bug.
 A browser that has not signed in calls this to decide whether to show the
 Google button. It says nothing about the database or the content bucket.
 
-## The admin one
+## The admin one, in the panel
+
+**Admin → Health** shows the same answer without a terminal: build id, D1 with
+the user and invite counts, whether the content bucket answers, and the gap
+between the server clock and the device you are looking at. A red row names the
+dependency that failed. The page is read-only.
+
+## The admin one, by hand
 
 ```bash
 curl -s https://your-instance.example/v1/admin/health \

@@ -565,6 +565,9 @@ export const adminApi = {
   // Access: invite-only mode (admin only). The mode itself is a config value
   // (`worker.access.mode`); these calls are everything around it — minting the
   // keys, revoking them, and working the queue of people asking for one.
+  // Instance health: dependency status and counts, never content. Read-only,
+  // and the worker answers it only for an admin session.
+  instanceHealth:  ()                            => req<AdminInstanceHealth>("/v1/admin/health"),
   accessPreview:   ()                            => req<AdminAccessPreview>("/v1/admin/access/preview"),
   listInvites:     ()                            => req<{ invites: AdminInvite[] }>("/v1/admin/invites"),
   createInvite:    (input: { cohortId?: string; note?: string | null; maxUses?: number; expiresInDays?: number }) => req<AdminInviteMinted>("/v1/admin/invites", "POST", input),
@@ -2066,6 +2069,15 @@ export interface AdminAccessDecision {
   decision: "approve" | "deny";
   inviteId?: string;
   code?: string;
+}
+
+/** What GET /v1/admin/health answers. Codes and counts only: no content, no
+ *  student data. */
+export interface AdminInstanceHealth {
+  version: string | null;
+  database: { ok: boolean; users: number | null; invites: number | null };
+  storage: { ok: boolean; bound: boolean };
+  now: number;
 }
 
 export interface AdminAccessPreview {

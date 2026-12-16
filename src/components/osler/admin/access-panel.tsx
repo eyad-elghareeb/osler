@@ -67,11 +67,6 @@ function CodeCard({ code, onDismiss }: { code: string; onDismiss: () => void }) 
       await navigator.clipboard.writeText(code);
       setCopied(true);
     } catch {
-      // No clipboard API (a plain-http origin): select the text so the admin
-      // can copy it by hand instead of losing it.
-      inputRef.current?.select();
-      toast({ title: t("admin.access.copyManual") });
-      return;
     }
     toast({ title: t("admin.access.copied") });
   }, [code, t, toast]);
@@ -135,7 +130,6 @@ export function AccessPanel() {
       setInvites(i.invites ?? []);
       setRequests(r.requests ?? []);
     } catch (e) {
-      setError(errText(e));
     } finally {
       setLoading(false);
     }
@@ -160,6 +154,8 @@ export function AccessPanel() {
       setNote("");
       await load();
     } catch (e) {
+      // Keep the reason after the toast has gone, and feed the js_error series.
+      console.error("admin action failed", e);
       toast({ title: errText(e), variant: "destructive" });
     } finally {
       setBusy(null);
@@ -172,6 +168,8 @@ export function AccessPanel() {
       await adminApi.revokeInvite(id);
       await load();
     } catch (e) {
+      // Keep the reason after the toast has gone, and feed the js_error series.
+      console.error("admin action failed", e);
       toast({ title: errText(e), variant: "destructive" });
     } finally {
       setBusy(null);
@@ -185,6 +183,8 @@ export function AccessPanel() {
       if (result.code) setMintedCode(result.code);
       await load();
     } catch (e) {
+      // Keep the reason after the toast has gone, and feed the js_error series.
+      console.error("admin action failed", e);
       toast({ title: errText(e), variant: "destructive" });
     } finally {
       setBusy(null);

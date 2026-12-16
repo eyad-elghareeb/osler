@@ -26,7 +26,7 @@ import {
   Search,
   GraduationCap,
   FileDown,
-  Share2, KeyRound, GitBranch } from "lucide-react";
+  Share2, KeyRound, GitBranch, Activity } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
 import {
   DropdownMenu,
@@ -324,6 +324,12 @@ function AdminShellInner({ children }: AdminShellProps) {
       : []),
     ...(isAdmin
       ? [{ href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications" }]
+      : []),
+    // Health is the "what is broken right now" page: dependency status and
+    // counts, nothing that changes anything. Admin-only because the worker
+    // refuses /v1/admin/health to a content_admin.
+    ...(isAdmin
+      ? [{ href: "/admin/health", icon: Activity, labelKey: "admin.nav.health" }]
       : []),
   ];
   const systemItems: NavItemDef[] = [
