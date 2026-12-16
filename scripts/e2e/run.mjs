@@ -110,9 +110,78 @@ const FLOWS = [
       return "session stored, login form dismissed";
     },
   },
+  {
+    name: "publishing",
+    what: "an admin dry-runs the pipeline, publishes the batch, then takes it back",
+    async run(page, errors) {
+      const step = (name) => { if (process.env.E2E_TRACE) console.log(`        step: ${name}`); };
+      // A signed-in super admin: the pipeline page is guarded, and a guard that
+      // bounces the page would make the rest of the flow assert on nothing.
+      await page.addInitScript((s) => {
+        sessionStorage.setItem("osler-cloud-session-v1", JSON.stringify(s));
+      }, session);
+      // The batch list is the page's memory of what publishing did, so the stub
+      // keeps it: the publish adds a batch and the undo marks it undone. A stub
+      // that answers every call the same way cannot prove the undo happened.
+      let batches = [];
+      const DRY_RUN = {
+        ok: true,
+        checked: 2,
+        discovered: true,
+        partial: false,
+        verdict: "ready",
+        counts: { total: 2, publishable: 2, blocked: 0, new: 1, changed: 1, unchanged: 0 },
+        items: [
+          { key: "qbank/cardio/q1.json", dstKey: "qbank/cardio/q1.json", category: "qbank", kind: "new", block: null, errors: [] },
+          { key: "qbank/cardio/q2.json", dstKey: "qbank/cardio/q2.json", category: "qbank", kind: "changed", block: null, errors: [] },
+        ],
+        blocks: [],
+        categories: ["qbank"],
+        truncated: false,
+      };
+      await page.route("**/v1/admin/content/**", async (route) => {
+        const p = new URL(route.request().url()).pathname;
+        if (p.endsWith("/pipeline/dry-run")) return route.fulfill({ json: DRY_RUN });
+        if (p.endsWith("/publish-batch")) {
+          const keys = JSON.parse(route.request().postData() || "{}").keys || [];
+          batches = [{ id: "batch-1", actor_id: "u1", created_at: Math.floor(Date.now() / 1000), files: keys.length, published: keys.length, failed: 0, status: "open", undone_at: null }];
+          return route.fulfill({ json: { ok: true, batchId: "batch-1", published: keys, failed: 0, failedKeys: [], skippedKeys: [], remaining: 0, complete: true, categories: ["qbank"] } });
+        }
+        if (p.endsWith("/undo")) {
+          batches = batches.map((b) => ({ ...b, status: "undone", undone_at: Math.floor(Date.now() / 1000) }));
+          return route.fulfill({ json: { ok: true, batchId: "batch-1", verdict: "clean", restored: ["qbank/cardio/q2.json"], deleted: ["qbank/cardio/q1.json"], conflicts: [], skipped: [], remaining: 0 } });
+        }
+        if (p.endsWith("/batches")) return route.fulfill({ json: { batches } });
+        return route.fulfill({ json: {} });
+      });
+      step("open the pipeline");
+      await page.goto(`${BASE}/admin/pipeline/`, { waitUntil: "domcontentloaded" });
+      const dryRun = page.getByRole("button", { name: /^\s*Dry run\s*$|^\s*فحص مبدئي\s*$/i });
+      await dryRun.waitFor({ timeout: 60_000 });
+      step("dry run");
+      await dryRun.click();
+      // The verdict is the page's own statement that the dry run read the
+      // staging area, so the flow asserts on it rather than on a spinner.
+      await page.waitForSelector("text=/Ready to publish|جاهز للنشر/i", { timeout: 30_000 });
+      const publish = page.getByRole("button", { name: /^\s*Publish 2\s*$|^\s*نشر 2\s*$/i });
+      if (!(await publish.count())) throw new Error("the dry run listed no publishable count");
+      step("publish");
+      await publish.first().click();
+      await page.waitForSelector("text=/2 files published, 0 left to send|نُشر 2 ملفًا/i", { timeout: 30_000 });
+      step("undo");
+      const undo = page.getByRole("button", { name: /^\s*Undo\s*$|^\s*تراجع\s*$/i });
+      await undo.first().waitFor({ timeout: 30_000 });
+      await undo.first().click();
+      await page.waitForSelector("text=/Batch undone|تم التراجع عن الدفعة/i", { timeout: 30_000 });
+      // The batch row has to say it too: a toast alone can outlive the truth.
+      await page.waitForSelector("text=/^Undone$|^تم التراجع$/i", { timeout: 30_000 });
+      const hard = errors.filter((e) => !/favicon|ResizeObserver/i.test(e));
+      if (hard.length) throw new Error(`console errors: ${hard.slice(0, 3).join(" | ")}`);
+      return "dry run, published 2, batch undone";
+    },
+  },
   // Not written yet, and listed so nobody reads a green run as full coverage:
   //   exam        start an attempt, answer, submit, see the score
-  //   publishing  dry run, publish a batch, undo it
 ];
 
 let server = null;

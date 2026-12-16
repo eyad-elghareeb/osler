@@ -1,0 +1,51 @@
+# End-to-end flows
+
+`npm run test:e2e` boots `next dev` on :3100 and drives the real app in real
+Chrome against a stubbed Worker. The split is deliberate: the Worker's own
+behaviour has about a thousand vitest tests in `cloudflare/worker`, and what
+those cannot see is the browser half - a session that never persists, a form
+that never leaves the screen, a page that throws while rendering.
+
+```
+npm run test:e2e                       # every flow, booting its own server
+npm run test:e2e -- --only publishing  # one flow
+E2E_TRACE=1 npm run test:e2e           # step-by-step trace on stdout
+```
+
+`--keep-open` screenshots a failing flow to `/tmp/e2e-<flow>.png`. A failure
+also prints the screen's own text and the app's cached `cloud` config, because
+the usual cause of a red flow is the app reading the repo's cloud-off config
+instead of the stub.
+
+## What each flow proves
+
+| Flow | Proves |
+| --- | --- |
+| `signin` | a credential submit reaches the Worker, the session lands in `sessionStorage`, no local profile is created alongside it, the form is dismissed and the dashboard replaces it |
+| `publishing` | the pipeline page reads a dry run, publishes the batch it lists, shows the published count, lists the batch, and takes it back: the undo marks the batch undone on the server response and in the row |
+
+## What they do not prove
+
+The Worker is stubbed, so no flow covers real D1/R2 behaviour, real auth, or the
+real publish endpoints. Those are the worker suite's job. A flow passing here
+means the browser half works against the contract the app expects.
+
+## Traps worth knowing
+
+- The stub must be applied per flow (`stub(context)` inside the loop). Without
+  it the app reads the repo's `osler.config.json`, which has cloud off, and the
+  flow quietly exercises a different app.
+- A stray `next dev -p 3100` from an earlier run makes the harness talk to a
+  stale build. Kill it before a run.
+- The login fields exist in the server-rendered HTML before React attaches its
+  handler, so a flow that fills immediately submits nothing. Wait for the
+  instance check (~1500ms after `#username` appears).
+- The publishing flow's stub keeps the batch list in memory. A stub that
+  answers every call identically cannot tell a real undo from a no-op.
+
+## Not written yet
+
+- `exam` - start an attempt, answer, submit, see the score. It needs a pack the
+  studio can load: a stubbed content manifest for one `?uid=` pack plus its
+  pack JSON, then the start dialog, the runner, the submit and the result
+  handoff. That fixture is the work, not the driving.
