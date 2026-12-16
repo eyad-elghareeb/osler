@@ -90,6 +90,7 @@ export function AdminAssistantWindow() {
         "sm:inset-x-auto sm:bottom-4 sm:end-4 sm:h-[560px] sm:w-[420px] sm:rounded-2xl",
       )}
       role="dialog"
+      aria-modal="false"
       aria-label={t("admin.assistant.title")}
     >
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">

@@ -279,7 +279,7 @@ export function AccessPanel() {
         ) : (
           <div className="overflow-x-auto rounded-lg border border-border">
             <table className="w-full text-sm">
-              <thead className="bg-muted/40 text-left">
+              <thead className="bg-muted/40 text-start">
                 <tr>
                   <th className="p-2 font-medium">{t("admin.access.col.code")}</th>
                   <th className="p-2 font-medium">{t("admin.access.col.cohort")}</th>
@@ -303,7 +303,7 @@ export function AccessPanel() {
                       <td className="p-2">
                         <Badge variant="outline" className={STATUS_TONE[status]}>{t(`admin.access.status.${status}` as "admin.access.status.active")}</Badge>
                       </td>
-                      <td className="p-2 text-right">
+                      <td className="p-2 text-end">
                         {status === "active" ? (
                           <Button variant="ghost" size="sm" onClick={() => void revoke(invite.id)} disabled={busy === invite.id}>
                             {t("admin.access.revoke")}

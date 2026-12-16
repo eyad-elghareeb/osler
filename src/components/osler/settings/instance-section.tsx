@@ -52,6 +52,11 @@ function Latin({ children, className }: { children: React.ReactNode; className?:
   );
 }
 
+/** The gutter the copy button sits in. Physical on purpose: the wrapper is
+ *  dir="ltr", and with `end-1` the button landed on the left in Arabic, over the
+ *  "npx" of the command it exists to help copy. */
+const CODE_WRAPPER = "relative pr-10"; // rtl-physical-ok: dir="ltr" wrapper, physical gutter
+
 function CodeBlock({ text }: { text: string }) {
   const { t } = useI18n();
   const [copied, setCopied] = React.useState(false);
@@ -75,7 +80,7 @@ function CodeBlock({ text }: { text: string }) {
     // The wrapper says LTR because its contents are, and the button is pinned
     // physically right: with `end-1` it landed on the left in Arabic, over the
     // "npx" of the command it exists to help copy.
-    <div className="relative pr-10" dir="ltr" style={{ unicodeBidi: "isolate" }}>
+    <div className={CODE_WRAPPER} dir="ltr" style={{ unicodeBidi: "isolate" }}>
       <div className="overflow-x-auto rounded bg-background/60">
         <pre dir="ltr" className="p-2 text-[11px]">
           {text}

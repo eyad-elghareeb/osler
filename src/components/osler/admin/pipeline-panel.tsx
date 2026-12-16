@@ -191,7 +191,7 @@ export function PipelinePanel() {
             ) : (
               <div className="overflow-x-auto rounded-lg border border-border">
                 <table className="w-full text-sm">
-                  <thead className="bg-muted/40 text-left">
+                  <thead className="bg-muted/40 text-start">
                     <tr>
                       <th className="p-2 font-medium">{t("admin.pipeline.col.file")}</th>
                       <th className="p-2 font-medium">{t("admin.pipeline.col.category")}</th>
