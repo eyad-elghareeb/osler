@@ -390,10 +390,15 @@ pub async fn instances_upstream_status(app: AppHandle) -> Value {
 /// What an update run would do to one instance, in one word. A blocked
 /// instance is never written to, and that check comes before anything else so
 /// a missing credential cannot look like "nothing to do".
+///
+/// A file the instance does not have yet counts as work exactly like a changed
+/// one. Counting only modified files made an instance that is missing files
+/// read as "current", and the run skips anything that is not "behind" - so the
+/// files it was missing would never arrive.
 pub fn plan_state(plan: &crate::core_sync::CoreUpdatePlan) -> &'static str {
     if plan.blocker.is_some() {
         "blocked"
-    } else if plan.up_to_date || plan.changed_count == 0 {
+    } else if plan.up_to_date || (plan.changed_count == 0 && plan.added_count == 0) {
         "current"
     } else {
         "behind"
@@ -622,6 +627,24 @@ mod instance_tests {
         assert_eq!(plan_state(&empty_plan(None, true, 0)), "current");
         assert_eq!(plan_state(&empty_plan(None, false, 0)), "current");
         assert_eq!(plan_state(&empty_plan(None, false, 3)), "behind");
+    }
+
+    #[test]
+    fn an_instance_that_is_only_missing_files_is_behind() {
+        // The bug this covers: a plan whose only work is files the instance
+        // does not have yet used to read as "current", and the run skips
+        // anything that is not "behind", so those files never arrived.
+        let mut missing_only = empty_plan(None, false, 0);
+        missing_only.added_count = 4;
+        assert_eq!(plan_state(&missing_only), "behind");
+
+        let mut nothing_to_do = empty_plan(None, false, 0);
+        nothing_to_do.added_count = 0;
+        assert_eq!(plan_state(&nothing_to_do), "current");
+
+        let mut both = empty_plan(None, false, 2);
+        both.added_count = 4;
+        assert_eq!(plan_state(&both), "behind");
     }
 
     #[test]
