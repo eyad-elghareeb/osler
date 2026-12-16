@@ -17,6 +17,7 @@
  *    the user wants less motion, we suppress haptics too (they're a form
  *    of motion feedback).
  */
+import { readLocal, writeLocal } from "../local";
 
 export type HapticPatternName =
   | "light"
@@ -63,7 +64,7 @@ function readEnabled(): boolean {
   if (cachedEnabled !== null) return cachedEnabled;
   if (typeof window === "undefined") return false;
   try {
-    const v = window.localStorage.getItem(HAPTICS_ENABLED_KEY);
+    const v = readLocal(HAPTICS_ENABLED_KEY);
     // If not set, default to enabled if the browser supports vibration or touch
     cachedEnabled = v === null
       ? (typeof navigator !== "undefined" && typeof navigator.vibrate === "function")
@@ -107,7 +108,7 @@ export function setHapticsEnabled(enabled: boolean): void {
   cachedEnabled = enabled;
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(HAPTICS_ENABLED_KEY, String(enabled));
+    writeLocal(HAPTICS_ENABLED_KEY, String(enabled));
   } catch {
     /* noop */
   }

@@ -24,6 +24,7 @@
  *      anything its background flush already reported.
  */
 
+import { readLocal, writeLocal } from "./local";
 import {
   fetchQuestionStats,
   reportQuestionStats,
@@ -73,10 +74,10 @@ let contributorId: string | null = null;
 function ensureContributorId(): string {
   if (contributorId) return contributorId;
   try {
-    const stored = window.localStorage.getItem(CONTRIBUTOR_ID_KEY);
+    const stored = readLocal(CONTRIBUTOR_ID_KEY);
     if (stored) return (contributorId = stored);
     const fresh = randomId();
-    window.localStorage.setItem(CONTRIBUTOR_ID_KEY, fresh);
+    writeLocal(CONTRIBUTOR_ID_KEY, fresh);
     return (contributorId = fresh);
   } catch {
     // Storage unavailable (private mode) ⇒ ephemeral id; dedup degrades to

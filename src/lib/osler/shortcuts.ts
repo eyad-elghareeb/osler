@@ -1,3 +1,4 @@
+import { readLocal, writeLocal, removeLocal } from "./local";
 import type { StringKey } from "@/lib/osler/i18n";
 
 export type ShortcutScope = "global" | "qbank" | "flashcard" | "reader" | "videos" | "admin";
@@ -110,7 +111,7 @@ export function defaultBindings(): Record<string, string> {
 export function loadBindings(): Record<string, string> {
   if (typeof window === "undefined") return defaultBindings();
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readLocal(STORAGE_KEY);
     if (!raw) return defaultBindings();
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const merged = defaultBindings();
@@ -128,7 +129,7 @@ export function loadBindings(): Record<string, string> {
     }
     if (migrated) {
       try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        writeLocal(STORAGE_KEY, JSON.stringify(merged));
       } catch {}
     }
     return merged;
@@ -142,7 +143,7 @@ export function loadBindings(): Record<string, string> {
 export function saveBindings(bindings: Record<string, string>): boolean {
   if (typeof window === "undefined") return false;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(bindings));
+    writeLocal(STORAGE_KEY, JSON.stringify(bindings));
     window.dispatchEvent(new CustomEvent("osler:shortcuts-changed"));
     return true;
   } catch {
@@ -154,7 +155,7 @@ export function resetBindings(): Record<string, string> {
   const d = defaultBindings();
   if (typeof window !== "undefined") {
     try {
-      window.localStorage.removeItem(STORAGE_KEY);
+      removeLocal(STORAGE_KEY);
       window.dispatchEvent(new CustomEvent("osler:shortcuts-changed"));
     } catch {}
   }

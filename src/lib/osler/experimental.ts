@@ -11,6 +11,7 @@
  * configuration an admin publishes, and an experiment is not something one
  * student's browser should be able to change for everyone.
  */
+import { readLocal, writeLocal } from "./local";
 
 export type ExperimentalFeature = "annotations";
 
@@ -35,7 +36,7 @@ function buildDefaults(): string[] {
 function readList(): string[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readLocal(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((name) => typeof name === "string") : [];
@@ -51,7 +52,7 @@ export function isExperimentalOn(feature: ExperimentalFeature): boolean {
   if (typeof window === "undefined") return false;
   if (buildDefaults().includes(feature)) return true;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readLocal(STORAGE_KEY);
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) && parsed.includes(feature);
@@ -97,7 +98,7 @@ export function setExperimentalOn(feature: ExperimentalFeature, on: boolean): vo
   if (typeof window === "undefined") return;
   let list: string[] = [];
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readLocal(STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
     if (Array.isArray(parsed)) list = parsed.filter((name) => typeof name === "string");
   } catch {
@@ -107,7 +108,7 @@ export function setExperimentalOn(feature: ExperimentalFeature, on: boolean): vo
   if (on) next.add(feature);
   else next.delete(feature);
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify([...next]));
+    writeLocal(STORAGE_KEY, JSON.stringify([...next]));
   } catch {
     return;
   }

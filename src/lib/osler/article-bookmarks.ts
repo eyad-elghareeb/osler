@@ -9,6 +9,7 @@
  * when `a > (d ?? 0)`, so a re-add after a removal wins, and a remote merge is
  * a per-field max, which converges no matter which device syncs first.
  */
+import { readLocal, writeLocal } from "./local";
 
 export const ARTICLE_BOOKMARKS_KEY = "osler-article-bookmarks";
 
@@ -21,7 +22,7 @@ export interface BookmarkEntry {
 export function readBookmarkState(): Record<string, BookmarkEntry> {
   if (typeof window === "undefined") return {};
   try {
-    const raw = localStorage.getItem(ARTICLE_BOOKMARKS_KEY);
+    const raw = readLocal(ARTICLE_BOOKMARKS_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
@@ -50,7 +51,7 @@ export function readBookmarkState(): Record<string, BookmarkEntry> {
 function writeBookmarkState(state: Record<string, BookmarkEntry>): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(ARTICLE_BOOKMARKS_KEY, JSON.stringify(state));
+    writeLocal(ARTICLE_BOOKMARKS_KEY, JSON.stringify(state));
   } catch {}
 }
 

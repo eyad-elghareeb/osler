@@ -32,27 +32,12 @@ const BASELINE = {
   "src/components/osler/theme-provider.tsx": 5,
   "src/components/osler/walkthrough/spotlight-walkthrough.tsx": 3,
   "src/hooks/use-resizable-sidebar.tsx": 2,
-  "src/lib/osler/analytics.ts": 4,
-  "src/lib/osler/article-bookmarks.ts": 2,
-  "src/lib/osler/cards/drafts.ts": 2,
   "src/lib/osler/cloud/session-store.ts": 10,
   "src/lib/osler/config.ts": 6,
-  "src/lib/osler/content-version.ts": 2,
-  "src/lib/osler/experimental.ts": 4,
   "src/lib/osler/guest-credential.ts": 3,
-  "src/lib/osler/guest-presence.ts": 2,
   "src/lib/osler/i18n/index.ts": 5,
-  "src/lib/osler/labs.ts": 3,
-  "src/lib/osler/native/haptics.ts": 2,
-  "src/lib/osler/notifications.ts": 2,
-  "src/lib/osler/question-stats.ts": 2,
-  "src/lib/osler/reader-display.ts": 2,
   "src/lib/osler/session-context.tsx": 8,
-  "src/lib/osler/shortcuts.ts": 4,
-  "src/lib/osler/storage.ts": 14,
-  "src/lib/osler/sync/p2p-pairing.ts": 3,
-  "src/lib/osler/sync/sync-helpers.ts": 1,
-  "src/lib/osler/tracker/logic.ts": 1
+  "src/lib/osler/storage.ts": 14
 };
 
 const CALL = /localStorage\.(?:get|set|remove)Item/g;

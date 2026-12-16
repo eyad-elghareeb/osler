@@ -19,6 +19,7 @@
  *   fetch it through the existing public `/v1/content/` endpoint.
  */
 
+import { readLocal, writeLocal } from "./local";
 import { getConfig, enabledEngines } from "@/lib/osler/config";
 import { readCloudSession } from "@/lib/osler/cloud";
 import { ensureGuestCredential, contentRequestHeaders } from "@/lib/osler/guest-credential";
@@ -414,7 +415,7 @@ const PACK_UIDS_KEY = "osler-notif-pack-uids-v2";
 function readKnownUids(): Set<string> | null {
   try {
     if (typeof window === "undefined" || !window.localStorage) return null;
-    const raw = window.localStorage.getItem(PACK_UIDS_KEY);
+    const raw = readLocal(PACK_UIDS_KEY);
     if (!raw) return null;
     const arr: unknown = JSON.parse(raw);
     if (!Array.isArray(arr)) return null;
@@ -427,7 +428,7 @@ function readKnownUids(): Set<string> | null {
 function writeKnownUids(uids: Set<string>): void {
   try {
     if (typeof window === "undefined" || !window.localStorage) return;
-    window.localStorage.setItem(PACK_UIDS_KEY, JSON.stringify([...uids].slice(0, 10000)));
+    writeLocal(PACK_UIDS_KEY, JSON.stringify([...uids].slice(0, 10000)));
   } catch {}
 }
 

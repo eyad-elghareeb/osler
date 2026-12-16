@@ -4,6 +4,7 @@
  * No I/O, no React — unit-testable on its own.
  */
 
+import { readLocal } from "../local";
 import {
   TRACKER_COLORS,
   type TrackerBoard,
@@ -26,7 +27,7 @@ import { TRACKER_STATUSES } from "./defaults";
 export function uiLocale(): string | undefined {
   if (typeof window === "undefined") return undefined;
   try {
-    const lang = window.localStorage.getItem("osler-ui-lang");
+    const lang = readLocal("osler-ui-lang");
     return lang ? LANG_BCP47[lang as keyof typeof LANG_BCP47] : undefined;
   } catch {
     return undefined;

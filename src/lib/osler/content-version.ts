@@ -27,6 +27,7 @@
  * (focus / visibility) always checks immediately regardless of cadence.
  */
 
+import { readLocal, writeLocal } from "./local";
 import { getConfig } from "./config";
 import { ensureGuestCredential } from "./guest-credential";
 
@@ -110,7 +111,7 @@ export async function refreshContentVersion(force = false): Promise<boolean> {
       unchangedStreak = 0;
       currentVersion = next;
       try {
-        localStorage.setItem(storageKey(), next ?? "");
+        writeLocal(storageKey(), next ?? "");
       } catch {}
       notify();
       return true;
@@ -159,7 +160,7 @@ export function startContentVersionSync(): void {
   if (started || typeof window === "undefined") return;
   started = true;
   try {
-    const saved = localStorage.getItem(storageKey());
+    const saved = readLocal(storageKey());
     if (saved) currentVersion = saved;
   } catch {}
 

@@ -7,6 +7,7 @@
  * wrong-typed or out-of-range value falls back to the default instead of
  * reaching the page as `NaNpx` / `0px` text with an undefined line height.
  */
+import { readLocal, writeLocal } from "./local";
 
 export type FontFamilyPref = "serif" | "sans";
 export type LineSpacingPref = "compact" | "cozy" | "relaxed";
@@ -82,7 +83,7 @@ export function parseDisplayPrefs(raw: string | null | undefined): ReaderDisplay
 export function loadDisplayPrefs(): ReaderDisplayPrefs {
   if (typeof window === "undefined") return { ...DEFAULT_DISPLAY };
   try {
-    return parseDisplayPrefs(window.localStorage.getItem(DISPLAY_STORAGE_KEY));
+    return parseDisplayPrefs(readLocal(DISPLAY_STORAGE_KEY));
   } catch {
     return { ...DEFAULT_DISPLAY };
   }
@@ -91,7 +92,7 @@ export function loadDisplayPrefs(): ReaderDisplayPrefs {
 export function saveDisplayPrefs(prefs: ReaderDisplayPrefs): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(DISPLAY_STORAGE_KEY, JSON.stringify(normalizeDisplayPrefs(prefs)));
+    writeLocal(DISPLAY_STORAGE_KEY, JSON.stringify(normalizeDisplayPrefs(prefs)));
   } catch {
     // ignore storage failures (private mode, quota)
   }

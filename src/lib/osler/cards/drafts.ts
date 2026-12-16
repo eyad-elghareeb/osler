@@ -1,3 +1,4 @@
+import { readLocal, writeLocal } from "../local";
 import type { CardDraft } from "./types";
 
 /**
@@ -14,7 +15,7 @@ const MAX_DRAFTS = 20;
 
 function readAll(): CardDraft[] {
   try {
-    const raw = window.localStorage.getItem(DRAFTS_KEY);
+    const raw = readLocal(DRAFTS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as CardDraft[]) : [];
@@ -28,7 +29,7 @@ function readAll(): CardDraft[] {
  *  rejected write is a claim the store never made. */
 function writeAll(drafts: CardDraft[]): boolean {
   try {
-    window.localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts));
+    writeLocal(DRAFTS_KEY, JSON.stringify(drafts));
     return true;
   } catch {
     return false;

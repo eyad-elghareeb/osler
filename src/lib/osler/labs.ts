@@ -1,3 +1,5 @@
+import { readLocal, writeLocal, removeLocal } from "./local";
+
 export type LabCategory = "chem" | "hem" | "abg" | "coag" | "other";
 
 export interface LabUnit {
@@ -243,18 +245,18 @@ export async function loadLabsOverride(): Promise<EffectiveLabs | null> {
     if (res.ok) {
       const parsed: unknown = await res.json();
       const effective = mergeLabsFile(parsed);
-      try { localStorage.setItem(LABS_CACHE_KEY, JSON.stringify(parsed)); } catch {}
+      try { writeLocal(LABS_CACHE_KEY, JSON.stringify(parsed)); } catch {}
       return effective;
     }
     if (res.status === 404) {
-      try { localStorage.removeItem(LABS_CACHE_KEY); } catch {}
+      try { removeLocal(LABS_CACHE_KEY); } catch {}
       return null;
     }
   } catch {
     // Offline or the static host is unreachable — below, the cache decides.
   }
   try {
-    const raw = localStorage.getItem(LABS_CACHE_KEY);
+    const raw = readLocal(LABS_CACHE_KEY);
     if (!raw) return null;
     return mergeLabsFile(JSON.parse(raw));
   } catch {

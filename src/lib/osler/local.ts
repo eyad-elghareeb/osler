@@ -13,19 +13,32 @@
  * there. `scripts/audit-local-storage.mjs` keeps new direct calls out.
  */
 
-export function readLocal(key: string): string | null {
-  if (typeof window === "undefined") return null;
+/** The store, or null when there is none or reading it is refused. */
+function store(): Storage | null {
   try {
-    return window.localStorage.getItem(key);
+    // `window` first: in a browser it is the same object as globalThis, and in
+    // a test harness it is whichever stub the harness installed.
+    const win = (globalThis as { window?: { localStorage?: Storage } }).window;
+    return win?.localStorage ?? globalThis.localStorage ?? null;
+  } catch {
+    // Reading the property itself throws when storage is blocked.
+    return null;
+  }
+}
+
+export function readLocal(key: string): string | null {
+  try {
+    return store()?.getItem(key) ?? null;
   } catch {
     return null;
   }
 }
 
 export function writeLocal(key: string, value: string): boolean {
-  if (typeof window === "undefined") return false;
   try {
-    window.localStorage.setItem(key, value);
+    const ls = store();
+    if (!ls) return false;
+    ls.setItem(key, value);
     return true;
   } catch {
     return false;
@@ -33,9 +46,10 @@ export function writeLocal(key: string, value: string): boolean {
 }
 
 export function removeLocal(key: string): boolean {
-  if (typeof window === "undefined") return false;
   try {
-    window.localStorage.removeItem(key);
+    const ls = store();
+    if (!ls) return false;
+    ls.removeItem(key);
     return true;
   } catch {
     return false;
