@@ -30,6 +30,28 @@ The Worker is stubbed, so no flow covers real D1/R2 behaviour, real auth, or the
 real publish endpoints. Those are the worker suite's job. A flow passing here
 means the browser half works against the contract the app expects.
 
+## The route sweep
+
+`npm run test:routes` walks every route under `src/app` and asserts each one
+answers, renders text and logs no error. It is the cheap proxy for the part of
+`next build` that tsc and eslint cannot see: the build renders every route, and
+a `window` touched during render, `useSearchParams` outside Suspense, or a route
+segment config static export refuses all fail there and nowhere else.
+
+```
+npm run test:routes                             # all 38 routes, boots its own server
+npm run test:routes -- --only /login,/nbme      # named routes
+npm run test:routes -- --limit 6                # first six
+```
+
+A route that cannot compile inside `--route-timeout` (default 60s) is reported
+`UNVERIFIED`, not as a pass: on a 2GB box `/qbank`, `/settings` and `/library`
+each take longer than that to compile in dev. That is a statement about the
+machine, and the sweep says so rather than hiding it.
+
+What the sweep cannot replace: the export itself, the asset graph, and bundle
+boundaries. Only a real build in CI proves those.
+
 ## Traps worth knowing
 
 - The stub must be applied per flow (`stub(context)` inside the loop). Without
@@ -42,6 +64,12 @@ means the browser half works against the contract the app expects.
   instance check (~1500ms after `#username` appears).
 - The publishing flow's stub keeps the batch list in memory. A stub that
   answers every call identically cannot tell a real undo from a no-op.
+- A stub that returns `{}` for `/v1/admin/me` makes the admin shell throw on
+  `user.role`, which reads like a page defect and is not. Both harnesses answer
+  that path with the session user.
+- On a small machine the dev server and Chrome compete for memory: launch
+  Chrome with `--disable-dev-shm-usage --disable-gpu --no-zygote`, or it fails
+  to open a tab mid-sweep.
 
 ## The exam flow: written, not verified
 

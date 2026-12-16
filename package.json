@@ -200,7 +200,8 @@
     "test:csp-connect": "node scripts/test-csp-connect.mjs",
     "test:pdf-viewer-default": "node scripts/test-pdf-viewer-default.mjs",
     "test:ai-instance": "node scripts/test-ai-instance-client.mjs",
-    "test:admin-assistant-nav": "node scripts/test-admin-assistant-nav.mjs"
+    "test:admin-assistant-nav": "node scripts/test-admin-assistant-nav.mjs",
+    "test:routes": "node scripts/e2e/routes.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",
