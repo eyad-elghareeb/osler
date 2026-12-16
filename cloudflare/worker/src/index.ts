@@ -122,6 +122,13 @@ import {
   INVITE_REFUSED_MESSAGE,
   type InviteRow,
 } from "./access";
+import {
+  DRY_RUN_ITEM_LIMIT,
+  dryRunContent,
+  dryRunVerdict,
+  stagedRelative,
+  type StagedFacts,
+} from "./content-pipeline";
 import { planLimits, planName, PLAN_LIMIT_NAMES, FREE_LIMITS, PAID_LIMITS } from "./plan-limits";
 import {
   isVersionString,
@@ -8306,6 +8313,81 @@ function parseAuditDetail(raw: unknown): unknown {
       }
       const body = await obj.text();
       return json({ body, contentType: obj.httpMetadata?.contentType ?? "application/octet-stream" }, 200, origin, log);
+    }
+    // Content pipeline, first step: the dry run. Reads what is staged, compares
+    // it with what is published, validates the packs, and reports what a batch
+    // publish would change and what it would refuse — without writing anything.
+    // Same ledger as the publish itself, so a free instance checks a few files
+    // per run and the screen says how many it managed.
+    if (request.method === "POST" && path === "/v1/admin/content/pipeline/dry-run") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request).catch(() => null);
+      const ledger: OpLedger = ledgerFrom(env);
+      // Two heads per key (staged + published) and one body read for a JSON
+      // pack, so three subrequests a key with headroom left for the response.
+      const maxKeys = Math.max(1, Math.min(DRY_RUN_ITEM_LIMIT, Math.floor((ledger.cap - opReserve(ledger.cap) - 6) / 3)));
+      let keys: string[] = Array.isArray(body?.keys)
+        ? body.keys.filter((k: unknown): k is string => typeof k === "string").slice(0, maxKeys)
+        : [];
+      let discovered = false;
+      if (!keys.length) {
+        const listed = await env.CONTENT.list({ prefix: "content-staging/", limit: Math.min(maxKeys, 1000) });
+        keys = (listed.objects ?? []).map((o) => o.key).slice(0, maxKeys);
+        discovered = true;
+      }
+      const facts: StagedFacts[] = [];
+      for (const key of keys) {
+        const rel = stagedRelative(key);
+        if (!rel) {
+          facts.push({ key, category: "", dstKey: null, exists: false, identical: false, missing: false, errors: [] });
+          continue;
+        }
+        const category = rel.split("/")[0];
+        const dstKey = `content-files/${rel}`;
+        const staged = await env.CONTENT.head(key);
+        const published = await env.CONTENT.head(dstKey);
+        let errors: string[] = [];
+        const contentType = CATEGORY_TYPE_MAP[category];
+        // Only JSON packs are parsed here: an image or a video has nothing to
+        // validate, and reading one to prove it would cost the whole budget.
+        if (staged && rel.endsWith(".json") && contentType && contentType !== "library" && (staged.size ?? 0) <= 2 * 1024 * 1024) {
+          try {
+            const obj = await env.CONTENT.get(key);
+            const parsed = obj ? JSON.parse(await obj.text()) : null;
+            errors = validateContent(contentType, parsed);
+          } catch (e: any) {
+            errors = [`Invalid JSON: ${String(e?.message ?? e).slice(0, 160)}`];
+          }
+        }
+        facts.push({
+          key,
+          category,
+          dstKey,
+          exists: Boolean(published),
+          // An etag we could not compare counts as changed: publishing it is
+          // harmless, and calling it unchanged could hide a real change.
+          identical: Boolean(
+            published && staged && published.etag && staged.etag &&
+            published.etag === staged.etag && published.size === staged.size,
+          ),
+          missing: !staged,
+          errors,
+        });
+      }
+      const report = dryRunContent(facts, (cat) => cat in CATEGORY_TYPE_MAP);
+      await auditLog(env, session.user.id, "content_dry_run", null, { checked: keys.length, publishable: report.counts.publishable, blocked: report.counts.blocked }, log);
+      return json({
+        ok: true,
+        checked: keys.length,
+        discovered,
+        // True when the ledger stopped the run short: the screen says so rather
+        // than implying the tree was checked whole.
+        partial: keys.length >= maxKeys,
+        verdict: dryRunVerdict(report),
+        ...report,
+      }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/publish-staged") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
