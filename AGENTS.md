@@ -946,3 +946,15 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Native Instance Manager (Rust)
+
+`native-instance-manager/` is a native rebuild of the Tauri Instance Manager, and
+`crates/osler-core/` is the logic both apps share. Rules for that work live in
+`native-instance-manager/AGENTS.md`; the two that matter most:
+
+- **Never lay out text by hand.** Arabic is only correct through fastframe-ui's
+  `bidi::layout_job` / `bidi::layout_field` on the patched egui fork. A hand-made galley
+  renders Arabic sentences in the wrong order and looks perfect in English.
+- **`tauri-admin/` is the shipped app.** Nothing in the native work changes its build, its
+  releases or its behaviour; parity is counted in `native-instance-manager/PARITY.md`.
