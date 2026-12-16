@@ -1,5 +1,6 @@
 "use client";
 
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { Sparkles, Trash2, Check, Save, Undo2, Cloud } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -40,50 +41,24 @@ interface AiFormState {
   maxWait: string;
 }
 
-/**
- * A storage-denied context (private window, full quota, a partitioned embed)
- * must still render this section: the reads happen in a state initializer, so
- * an unguarded `localStorage.getItem` there takes the whole Settings page down
- * instead of showing an empty form.
- */
-function readStored(key: string): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
 function loadAiForm(): AiFormState {
   return {
-    apiKey: readStored(STORAGE_KEYS.apiKey) ?? "",
-    model: readStored(STORAGE_KEYS.model) ?? DEFAULT_GEMINI_MODEL,
-    maxWait: readStored(STORAGE_KEYS.maxWait) ?? "30",
+    apiKey: readLocal(STORAGE_KEYS.apiKey) ?? "",
+    model: readLocal(STORAGE_KEYS.model) ?? DEFAULT_GEMINI_MODEL,
+    maxWait: readLocal(STORAGE_KEYS.maxWait) ?? "30",
   };
-}
-
-/** Write one value. Returns false when the browser refused it. */
-function writeStored(key: string, value: string): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    localStorage.setItem(key, value);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Store the form. Returns false when the browser refused it, so the section
  *  cannot show a green "Saved" over a write that never landed. */
 function saveAiForm(state: AiFormState): boolean {
   const wrote =
-    writeStored(STORAGE_KEYS.apiKey, state.apiKey) &&
-    writeStored(STORAGE_KEYS.model, state.model) &&
-    writeStored(STORAGE_KEYS.maxWait, state.maxWait);
+    writeLocal(STORAGE_KEYS.apiKey, state.apiKey) &&
+    writeLocal(STORAGE_KEYS.model, state.model) &&
+    writeLocal(STORAGE_KEYS.maxWait, state.maxWait);
   // A locally-edited key is no longer a pristine cloud-synced copy, so the
   // removal-reconciliation flag no longer applies.
-  try { localStorage.removeItem(GEMINI_CLOUD_SYNCED_FLAG); } catch { /* nothing to clear */ }
+  removeLocal(GEMINI_CLOUD_SYNCED_FLAG);
   return wrote;
 }
 
@@ -192,7 +167,7 @@ export function AiSettingsSection() {
   // the Live API WebSocket setup can read it on every connection without a
   // round-trip through the cloud DB.
   const [liveTranscripts, setLiveTranscripts] = React.useState<boolean>(() =>
-    readStored(OSCE_STORAGE_KEYS.liveTranscripts) === "true"
+    readLocal(OSCE_STORAGE_KEYS.liveTranscripts) === "true"
   );
   const toggleLiveTranscripts = React.useCallback(() => {
     setLiveTranscripts((prev) => {
@@ -200,7 +175,7 @@ export function AiSettingsSection() {
       // A refused write must not throw out of the updater: the switch still
       // flips for this session and the OSCE studio falls back to its default
       // on reload.
-      writeStored(OSCE_STORAGE_KEYS.liveTranscripts, String(next));
+      writeLocal(OSCE_STORAGE_KEYS.liveTranscripts, String(next));
       return next;
     });
   }, []);
@@ -406,8 +381,8 @@ export function AiSettingsSection() {
               >
                 <select
                   id="ai-live-model"
-                  value={readStored(OSCE_STORAGE_KEYS.liveModel) || DEFAULT_GEMINI_LIVE_MODEL}
-                  onChange={(e) => { writeStored(OSCE_STORAGE_KEYS.liveModel, e.target.value); }}
+                  value={readLocal(OSCE_STORAGE_KEYS.liveModel) || DEFAULT_GEMINI_LIVE_MODEL}
+                  onChange={(e) => { writeLocal(OSCE_STORAGE_KEYS.liveModel, e.target.value); }}
                   className="w-full h-9 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
                 >
                   {OSCE_VOICE_MODELS.map(([id, label]) => (
@@ -422,8 +397,8 @@ export function AiSettingsSection() {
               >
                 <select
                   id="ai-tts-rate"
-                  value={readStored(OSCE_STORAGE_KEYS.ttsRate) || "0.95"}
-                  onChange={(e) => { writeStored(OSCE_STORAGE_KEYS.ttsRate, e.target.value); }}
+                  value={readLocal(OSCE_STORAGE_KEYS.ttsRate) || "0.95"}
+                  onChange={(e) => { writeLocal(OSCE_STORAGE_KEYS.ttsRate, e.target.value); }}
                   className="w-full h-9 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
                 >
                   <option value="0.5">{t("settings.ai.ttsRate.slow")}</option>

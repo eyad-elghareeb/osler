@@ -28,14 +28,12 @@ const BASELINE = {
   "src/components/osler/global-search-panel.tsx": 3,
   "src/components/osler/qbank/uworld/uworld-view.tsx": 2,
   "src/components/osler/serwist-provider.tsx": 1,
-  "src/components/osler/settings/ai-section.tsx": 4,
-  "src/components/osler/theme-provider.tsx": 5,
+  "src/components/osler/theme-provider.tsx": 1,
   "src/components/osler/walkthrough/spotlight-walkthrough.tsx": 3,
   "src/hooks/use-resizable-sidebar.tsx": 2,
   "src/lib/osler/cloud/session-store.ts": 10,
-  "src/lib/osler/config.ts": 6,
   "src/lib/osler/guest-credential.ts": 3,
-  "src/lib/osler/i18n/index.ts": 5,
+  "src/lib/osler/i18n/index.ts": 1,
   "src/lib/osler/session-context.tsx": 8,
   "src/lib/osler/storage.ts": 14
 };

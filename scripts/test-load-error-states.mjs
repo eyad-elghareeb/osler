@@ -356,22 +356,20 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 // button to "Saved". Reads and writes go through guarded helpers now, and the
 // save reports its outcome.
 const aiSection = read("src/components/osler/settings/ai-section.tsx");
-check(/function readStored\(key: string\): string \| null/.test(aiSection), "the AI form must read storage through a guarded helper");
+check(/import \{ readLocal, writeLocal, removeLocal \} from "@\/lib\/osler\/local";/.test(aiSection), "the AI form must read and write storage through lib/osler/local");
 check(/function saveAiForm\(state: AiFormState\): boolean/.test(aiSection), "saveAiForm must report whether the write landed");
 check(/const wrote = saveAiForm\(draft\)/.test(aiSection), "saving the AI form must look at the write outcome");
 check(/const wrote = saveAiForm\(next\)/.test(aiSection), "clearing the key must look at the write outcome");
 check(/setJustSaved\(wrote\)/.test(aiSection), "the green Saved state must follow the write, not the click");
 check(/settings\.ai\.saveRefused/.test(aiSection), "the form must say when the browser refused the write");
-// Every storage call must live inside the two guarded helpers: a bare one in a
-// state initializer or a click handler is what took Settings down.
-const aiHelpers = aiSection.slice(aiSection.indexOf("function readStored"), aiSection.indexOf("function syncAiFormFromCloud"));
-const aiOutsideHelpers = aiSection
-  .replace(aiHelpers, "")
+// A bare storage call in a state initializer or a click handler is what took
+// Settings down; the section goes through lib/osler/local now.
+const aiCodeLines = aiSection
   .split("\n")
   .filter((line) => !/^\s*(?:\*|\/\*|\/\/)/.test(line));
 check(
-  !aiOutsideHelpers.some((line) => /localStorage\.(?:get|set|remove)Item/.test(line)),
-  "the AI section must not touch localStorage outside readStored/writeStored",
+  !aiCodeLines.some((line) => /localStorage\.(?:get|set|remove)Item/.test(line)),
+  "the AI section must not touch localStorage directly",
 );
 check(/setSaveRefused\(wrote \? null : "save"\)/.test(aiSection), "a refused save must say so");
 check(/setSaveRefused\(wrote \? null : "clear"\)/.test(aiSection), "a refused clear must say the key is still stored");

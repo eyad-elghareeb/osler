@@ -37,6 +37,7 @@
  *     helpers (`getSiteName()`, `isEngineEnabled()`, `getActiveTheme()`).
  */
 
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import type { EngineType } from "./types";
 import { resolveSameOriginApiUrl } from "./same-origin";
 import type { UiLang, ContentLangFilter } from "./i18n/languages";
@@ -1337,17 +1338,13 @@ export async function loadConfig(): Promise<OslerConfig> {
       await fetchCloudConfigOverlay(staticRaw);
       // Persist a copy to localStorage so subsequent boots can read it
       // synchronously (avoids a flash of default config before fetch resolves).
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(cached));
-      } catch {
-        // ignore quota errors
-      }
+      writeLocal(STORAGE_KEY, JSON.stringify(cached));
       return cached;
     } catch {
       // Network/parse failure — fall back to cached localStorage value if any,
       // otherwise the default config.
       try {
-        const stored = localStorage.getItem(STORAGE_KEY);
+        const stored = readLocal(STORAGE_KEY);
         if (stored) {
           cached = mergeConfig(JSON.parse(stored));
           return cached;
@@ -1400,11 +1397,7 @@ async function fetchCloudConfigOverlay(staticRaw: unknown): Promise<void> {
           : val;
     }
     cached = mergeConfig(layered);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(cached));
-    } catch {
-      // ignore quota errors
-    }
+    writeLocal(STORAGE_KEY, JSON.stringify(cached));
   } catch {
     // keep the static config
   }
@@ -1433,7 +1426,7 @@ function getConfigUnresolved(): OslerConfig {
   // engine plugin) would never reach clients that booted before the change.
   if (typeof window !== "undefined") {
     try {
-      const stored = localStorage.getItem(STORAGE_KEY);
+      const stored = readLocal(STORAGE_KEY);
       if (stored) return mergeConfig(JSON.parse(stored));
     } catch {
       // ignore
@@ -1451,21 +1444,13 @@ function getConfigUnresolved(): OslerConfig {
 export function isConfigCached(): boolean {
   if (cached) return true;
   if (typeof window === "undefined") return false;
-  try {
-    return localStorage.getItem(STORAGE_KEY) !== null;
-  } catch {
-    return false;
-  }
+  return readLocal(STORAGE_KEY) !== null;
 }
 
 /** Replace the in-memory cache (used after admin writes a new config). */
 export function setCachedConfig(cfg: OslerConfig): void {
   cached = cfg;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
-  } catch {
-    // ignore
-  }
+  writeLocal(STORAGE_KEY, JSON.stringify(cfg));
 }
 
 /* ─────────────────────────── Helpers ──────────────────────────────── */
