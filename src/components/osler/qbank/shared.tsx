@@ -1,5 +1,6 @@
 "use client";
 
+import { readSession, writeSession, removeSession } from "@/lib/osler/local";
 import * as React from "react";
 import { ClipboardCheck, Check, Sparkles, BookOpen, PenTool, Activity, Layers, Video as VideoIcon, FileBadge } from "lucide-react";
 import { contentToQuestions as poolContentToQuestions, countQuestions as poolCountQuestions, type OnlyMode, type PoolQuestion } from "@/lib/osler/qbank-pool";
@@ -721,16 +722,10 @@ export function saveSession(s: SessionData) {
 const LAST_FOLDER_KEY = "osler_qbank_last_folder";
 
 export function getLastFolderUid(): string | null {
-  try {
-    return sessionStorage.getItem(LAST_FOLDER_KEY);
-  } catch {
-    return null;
-  }
+  return readSession(LAST_FOLDER_KEY);
 }
 
 export function setLastFolderUid(uid: string | null): void {
-  try {
-    if (uid) sessionStorage.setItem(LAST_FOLDER_KEY, uid);
-    else sessionStorage.removeItem(LAST_FOLDER_KEY);
-  } catch {}
+  if (uid) writeSession(LAST_FOLDER_KEY, uid);
+  else removeSession(LAST_FOLDER_KEY);
 }

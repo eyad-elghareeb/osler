@@ -1,5 +1,6 @@
 "use client";
 
+import { readSession, writeSession } from "@/lib/osler/local";
 import * as React from "react";
 import { Loader2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -38,9 +39,10 @@ function currentRouteKey(): string {
 }
 
 function readSessionRoutes(): Set<string> {
+  const raw = readSession(SESSION_ROUTES_KEY);
+  if (!raw) return new Set();
   try {
-    const raw = sessionStorage.getItem(SESSION_ROUTES_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    const parsed: unknown = JSON.parse(raw);
     return new Set(Array.isArray(parsed) ? parsed.filter((r): r is string => typeof r === "string") : []);
   } catch {
     return new Set();
@@ -55,9 +57,7 @@ export function markSessionAutoLoad(): void {
   if (typeof window === "undefined") return;
   const routes = readSessionRoutes();
   routes.add(currentRouteKey());
-  try {
-    sessionStorage.setItem(SESSION_ROUTES_KEY, JSON.stringify([...routes]));
-  } catch {}
+  writeSession(SESSION_ROUTES_KEY, JSON.stringify([...routes]));
 }
 
 export function OptInBlock({ icon, title, description, busy = false, failed = false, onAction }: OptInBlockProps) {

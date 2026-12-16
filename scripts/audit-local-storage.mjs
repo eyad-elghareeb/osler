@@ -22,10 +22,6 @@ const ALLOWED = new Set(["src/lib/osler/local.ts"]);
 /** Files still calling storage directly, with how many calls each has. */
 const BASELINE = {
   "src/app/layout.tsx": 3,
-  "src/components/osler/admin/opt-in-data.tsx": 2,
-  "src/components/osler/login-screen.tsx": 2,
-  "src/components/osler/qbank-studio.tsx": 6,
-  "src/components/osler/qbank/shared.tsx": 3,
   "src/components/osler/theme-provider.tsx": 1,
   "src/lib/osler/i18n/index.ts": 1,
   "src/lib/osler/storage.ts": 14

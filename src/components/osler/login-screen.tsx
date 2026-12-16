@@ -1,5 +1,6 @@
 "use client";
 
+import { readSession, removeSession } from "@/lib/osler/local";
 import * as React from "react";
 import { m as Motion } from "framer-motion";
 import {
@@ -298,13 +299,9 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     // If a stored cloud session died (revoked / expired beyond the refresh
     // grace), tell the user why they're back on the login screen instead of
     // silently dropping them to a local-only account.
-    try {
-      if (sessionStorage.getItem(SESSION_EXPIRED_FLAG)) {
-        sessionStorage.removeItem(SESSION_EXPIRED_FLAG);
-        setCloudError(t("login.sessionExpired"));
-      }
-    } catch {
-      // ignore
+    if (readSession(SESSION_EXPIRED_FLAG)) {
+      removeSession(SESSION_EXPIRED_FLAG);
+      setCloudError(t("login.sessionExpired"));
     }
     return () => { cancelled = true; };
   }, [t, cloudAuthError]);

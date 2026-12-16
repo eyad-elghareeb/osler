@@ -1,5 +1,6 @@
 "use client";
 
+import { readSession, writeSession, removeSession } from "@/lib/osler/local";
 import { sessionIsExamMode } from "@/lib/osler/exam-settings";
 import * as React from "react";
 import { AnimatePresence } from "framer-motion";
@@ -190,13 +191,11 @@ export function QBankStudio({
   }, [mode]);
   const [testMode, setTestMode] = React.useState<TestMode>("tutor");
   const [homeTab, setHomeTab] = React.useState<HomeTab>(() => {
-    try {
-      const stored = sessionStorage.getItem("osler_qbank_initial_tab");
-      if (stored === "create" || stored === "tracker" || stored === "exams" || stored === "content") {
-        sessionStorage.removeItem("osler_qbank_initial_tab");
-        return stored as HomeTab;
-      }
-    } catch {}
+    const stored = readSession("osler_qbank_initial_tab");
+    if (stored === "create" || stored === "tracker" || stored === "exams" || stored === "content") {
+      removeSession("osler_qbank_initial_tab");
+      return stored as HomeTab;
+    }
     return "content";
   });
   // A deep-linked folder (?folder=<uid>) always opens on the Content tab —
@@ -671,14 +670,10 @@ export function QBankStudio({
   // `activeItem`/`activeContent` effect.
   const [pendingCreateTestSourceUid, setPendingCreateTestSourceUid] =
     React.useState<string | null>(() => {
-      try {
-        const stored = sessionStorage.getItem("osler_qbank_initial_source");
-        if (stored) {
-          sessionStorage.removeItem("osler_qbank_initial_source");
-          return stored;
-        }
-      } catch {}
-      return null;
+      const stored = readSession("osler_qbank_initial_source");
+      if (!stored) return null;
+      removeSession("osler_qbank_initial_source");
+      return stored;
     });
 
   const handlePickForCreateTest = React.useCallback(
@@ -1177,8 +1172,8 @@ export function QBankStudio({
     setStartDialogOpen(false);
     setStartPromptUid(activeItem.uid);
     try {
-      sessionStorage.setItem("osler_qbank_initial_tab", "create");
-      sessionStorage.setItem("osler_qbank_initial_source", activeItem.uid);
+      writeSession("osler_qbank_initial_tab", "create");
+      writeSession("osler_qbank_initial_source", activeItem.uid);
     } catch {}
     setPendingCreateTestSourceUid(activeItem.uid);
     setHomeTab("create");
