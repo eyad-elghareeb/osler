@@ -415,8 +415,14 @@ impl Instances {
                             lang,
                             "instances.stateBehind",
                             &[
-                                ("changed", &plan.changed_count.to_string()),
-                                ("added", &plan.added_count.to_string()),
+                                (
+                                    "changed",
+                                    &i18n::count(lang, plan.changed_count as u64, "common.noun.file"),
+                                ),
+                                (
+                                    "added",
+                                    &i18n::count(lang, plan.added_count as u64, "common.noun.file"),
+                                ),
                             ],
                         ),
                     };
@@ -428,7 +434,11 @@ impl Instances {
                     ui.add_space(10.0);
                     row_ui(ui, lang, 28.0, |ui| {
                         let apply_label =
-                            i18n::t_args(lang, "instances.updateThese", &[("count", "1")]);
+                            i18n::t_args(
+                                lang,
+                                "instances.updateThese",
+                                &[("count", &i18n::count(lang, 1, "common.noun.instance"))],
+                            );
                         if plan.can_update
                             && action_button(ui, theme, &apply_label, Btn::Primary)
                         {

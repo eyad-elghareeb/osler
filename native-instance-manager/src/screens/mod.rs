@@ -9,6 +9,7 @@
 pub mod admin;
 pub mod content;
 pub mod instances;
+pub mod prereq;
 pub mod updater;
 
 use crate::i18n::{self, Lang};

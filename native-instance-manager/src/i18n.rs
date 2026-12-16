@@ -55,7 +55,17 @@ pub fn t<'a>(lang: Lang, key: &'a str) -> &'a str {
 pub fn t_args(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
     let mut out = t(lang, key).to_string();
     for (name, value) in args {
-        out = out.replace(&format!("{{{name}}}"), value);
+        // A value dropped into an Arabic sentence is a path, a URL, a repo
+        // slug, a version or a name, and the bidi algorithm will happily move
+        // its punctuation to the other end of the line. A first-strong isolate
+        // keeps the value in one piece: Latin inside it stays left to right,
+        // Arabic inside it stays right to left.
+        let value = if lang.rtl() {
+            format!("\u{2068}{value}\u{2069}")
+        } else {
+            value.to_string()
+        };
+        out = out.replace(&format!("{{{name}}}"), &value);
     }
     out
 }
@@ -100,4 +110,79 @@ mod tests {
         assert!(Lang::Ar.rtl());
         assert!(!Lang::En.rtl());
     }
+
+    #[test]
+    fn arabic_counts_take_the_form_the_number_asks_for() {
+        let cases = [
+            (0, "0 أسئلة"),
+            (1, "سؤال واحد"),
+            (2, "سؤالان"),
+            (3, "3 أسئلة"),
+            (8, "8 أسئلة"),
+            (10, "10 أسئلة"),
+            (11, "11 سؤالًا"),
+            (12, "12 سؤالًا"),
+            (63, "63 عنصرًا"),
+            (154, "154 عنصرًا"),
+        ];
+        for (n, want) in cases {
+            let stem = if want.contains("عنصر") {
+                "content.noun.item"
+            } else {
+                "content.noun.question"
+            };
+            assert_eq!(count(Lang::Ar, n, stem), want, "count {n}");
+        }
+        assert_eq!(count(Lang::Ar, 7, "content.noun.pack"), "7 حزم");
+        assert_eq!(count(Lang::Ar, 5, "content.noun.type"), "5 أنواع");
+        assert_eq!(count(Lang::Ar, 1, "common.noun.file"), "ملف واحد");
+        assert_eq!(count(Lang::Ar, 2, "common.noun.file"), "ملفان");
+        assert_eq!(count(Lang::Ar, 3, "common.noun.file"), "3 ملفات");
+        assert_eq!(count(Lang::Ar, 11, "common.noun.file"), "11 ملفًا");
+    }
+
+    #[test]
+    fn english_counts_only_need_one_and_the_rest() {
+        assert_eq!(count(Lang::En, 1, "common.noun.file"), "1 file");
+        assert_eq!(count(Lang::En, 0, "common.noun.file"), "0 files");
+        assert_eq!(count(Lang::En, 3, "common.noun.file"), "3 files");
+    }
+
+    #[test]
+    fn a_latin_value_in_an_arabic_sentence_is_isolated() {
+        let ar = t_args(Lang::Ar, "instances.defaultRoot", &[("path", "/home/x/Osler Instances")]);
+        assert!(ar.contains('\u{2068}'), "the value is opened with a first-strong isolate");
+        assert!(ar.contains('\u{2069}'), "and closed again");
+        let en = t_args(Lang::En, "instances.defaultRoot", &[("path", "/home/x/Osler Instances")]);
+        assert!(!en.contains('\u{2068}'), "English needs no isolate");
+    }
+}
+
+/// A count with its noun in the form Arabic asks for: `1` takes واحد after the
+/// noun, `2` is the dual with no numeral, `3`–`10` take a plural, `11` and up go
+/// back to a singular accusative. English only needs one and the rest.
+///
+/// The four forms live in the dictionary under `<stem>.one`, `.two`, `.few` and
+/// `.many`, so the words stay where every other word is.
+pub fn count(lang: Lang, n: u64, stem: &str) -> String {
+    let form = |suffix: &str| -> String {
+        let key = format!("{stem}.{suffix}");
+        t(lang, &key).to_string()
+    };
+    match lang {
+        Lang::En => {
+            if n == 1 {
+                format!("{} {}", n, form("one"))
+            } else {
+                format!("{} {}", n, form("many"))
+            }
+        }
+        Lang::Ar => match n {
+            1 => form("one"),
+            2 => form("two"),
+            0 | 3..=10 => format!("{} {}", n, form("few")),
+            _ => format!("{} {}", n, form("many")),
+        },
+    }
+
 }

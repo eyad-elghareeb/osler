@@ -49,6 +49,7 @@ pub struct App {
     admin: crate::screens::admin::Admin,
     content: crate::screens::content::Content,
     updater: crate::screens::updater::Updater,
+    prereq: crate::screens::prereq::Prereq,
     booted: bool,
     /// The project picker's text while it is open. The window asks for a folder
     /// with `rfd`, the same native dialog the Tauri app gets, and this panel is
@@ -104,6 +105,7 @@ impl App {
             admin: crate::screens::admin::Admin::default(),
             content: crate::screens::content::Content::default(),
             updater: crate::screens::updater::Updater::default(),
+            prereq: crate::screens::prereq::Prereq::default(),
             booted: false,
             picker: None,
         }
@@ -1133,6 +1135,7 @@ impl eframe::App for App {
         let admin = &mut self.admin;
         let content = &mut self.content;
         let updater = &mut self.updater;
+        let prereq = &mut self.prereq;
         ui.scope_builder(
             UiBuilder::new().max_rect(content_rect.shrink2(Vec2::new(28.0, 24.0))),
             |ui| match route {
@@ -1140,13 +1143,15 @@ impl eframe::App for App {
                 Route::Admin => admin.ui(ui, lang, theme, ctx),
                 Route::Content => content.ui(ui, lang, theme, ctx),
                 Route::InstanceUpdater => updater.ui(ui, lang, theme, ctx),
+                Route::Prereq => prereq.ui(ui, lang, theme, ctx),
                 other => screens::stub(ui, lang, other, theme),
             },
         );
 
         // The admin screen opens the console in the browser and hands back the
         // sentence that goes with it; the toast layer is the window's.
-        if let Some((text, is_error)) = self.admin.toast.take() {
+        let screen_toast = self.admin.toast.take().or_else(|| self.prereq.toast.take());
+        if let Some((text, is_error)) = screen_toast {
             self.toast(
                 now,
                 text,

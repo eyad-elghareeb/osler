@@ -151,12 +151,12 @@ impl Updater {
                             i18n::t_args(
                                 lang,
                                 "updater.modified",
-                                &[("count", &report.updated.to_string())],
+                                &[("count", &i18n::count(lang, report.updated as u64, "common.noun.file"))],
                             ),
                             i18n::t_args(
                                 lang,
                                 "updater.added",
-                                &[("count", &report.added.to_string())],
+                                &[("count", &i18n::count(lang, report.added as u64, "common.noun.file"))],
                             ),
                         ))
                         .font(TextRole::Subheadline)
@@ -276,7 +276,10 @@ impl Updater {
                         i18n::t_args(
                             lang,
                             "updater.updatesAvailable",
-                            &[("count", &plan.changed.len().to_string())],
+                            &[(
+                                "count",
+                                &i18n::count(lang, plan.changed.len() as u64, "common.noun.file"),
+                            )],
                         )
                     } else {
                         i18n::t(lang, "updater.upToDate").to_string()
@@ -288,12 +291,12 @@ impl Updater {
                             i18n::t_args(
                                 lang,
                                 "updater.modified",
-                                &[("count", &plan.changed_count.to_string())],
+                                &[("count", &i18n::count(lang, plan.changed_count as u64, "common.noun.file"))],
                             ),
                             i18n::t_args(
                                 lang,
                                 "updater.added",
-                                &[("count", &plan.added_count.to_string())],
+                                &[("count", &i18n::count(lang, plan.added_count as u64, "common.noun.file"))],
                             ),
                         ))
                         .font(TextRole::Subheadline)

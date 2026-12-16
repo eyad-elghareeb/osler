@@ -120,9 +120,9 @@ impl Content {
                     lang,
                     "content.summary",
                     &[
-                        ("packs", &packs.to_string()),
-                        ("items", &items.to_string()),
-                        ("types", &types.to_string()),
+                        ("packs", &i18n::count(lang, packs as u64, "content.noun.pack")),
+                        ("items", &i18n::count(lang, items as u64, "content.noun.item")),
+                        ("types", &i18n::count(lang, types as u64, "content.noun.type")),
                     ],
                 ))
                 .font(TextRole::Subheadline)
@@ -224,7 +224,10 @@ impl Content {
                         i18n::t_args(
                             lang,
                             "content.problemCount",
-                            &[("count", &problems.len().to_string())],
+                            &[(
+                                "count",
+                                &i18n::count(lang, problems.len() as u64, "content.noun.matter"),
+                            )],
                         )
                     };
                     ui.add(Label::new(head).font(TextRole::Headline));
@@ -351,8 +354,15 @@ impl Content {
                         lang,
                         "content.typeTotals",
                         &[
-                            ("packs", &packs.len().to_string()),
-                            ("items", &kind.get("items").and_then(Value::as_u64).unwrap_or(0).to_string()),
+                            ("packs", &i18n::count(lang, packs.len() as u64, "content.noun.pack")),
+                            (
+                                "items",
+                                &i18n::count(
+                                    lang,
+                                    kind.get("items").and_then(Value::as_u64).unwrap_or(0),
+                                    "content.noun.item",
+                                ),
+                            ),
                         ],
                     ))
                     .font(TextRole::Subheadline)
@@ -576,15 +586,14 @@ fn type_label(kind: &str) -> String {
 }
 
 fn count_line(lang: Lang, kind: &str, count: u64) -> String {
-    let n = count.to_string();
-    let key = match kind {
-        "qbank" => "content.countQuestions",
-        "flashcard" => "content.countCards",
-        "osce" => "content.countStations",
-        "videos" => "content.countVideos",
-        _ => "content.countItems",
+    let noun = match kind {
+        "qbank" => "content.noun.question",
+        "flashcard" => "content.noun.card",
+        "osce" => "content.noun.station",
+        "videos" => "content.noun.video",
+        _ => "content.noun.item",
     };
-    i18n::t_args(lang, key, &[("count", &n)])
+    i18n::count(lang, count, noun)
 }
 
 /// `.btn.btn-sm`: 5/10 padding, 12px, --surface-2 with a strong border.
@@ -608,6 +617,37 @@ pub(crate) fn primary_button_for(ui: &mut egui::Ui, theme: Theme, label: &str) -
     ui.painter().rect(
         rect,
         metrics::RADIUS,
+        fill,
+        egui::Stroke::new(1.0, fill),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().galley(
+        rect.center() - galley.size() / 2.0,
+        galley,
+        palette.primary_foreground,
+    );
+    response.clicked()
+}
+
+/// `.btn.btn-sm.btn-primary`: the same fill as the primary button at the row's
+/// own size, 12px text with 5/10 padding.
+pub(crate) fn primary_button_small_for(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
+    let palette = theme.palette();
+    let galley = ui.painter().layout_no_wrap(
+        label.to_string(),
+        egui::FontId::proportional(12.0),
+        palette.primary_foreground,
+    );
+    let size = Vec2::new(galley.size().x + 20.0, galley.size().y + 10.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let fill = if response.hovered() {
+        lighten(palette.primary, 0.15)
+    } else {
+        palette.primary
+    };
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS_SM,
         fill,
         egui::Stroke::new(1.0, fill),
         egui::StrokeKind::Inside,
