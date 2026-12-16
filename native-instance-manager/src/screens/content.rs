@@ -373,6 +373,7 @@ impl Content {
                 let h = card_height(first).max(second.map(card_height).unwrap_or(0.0));
                 let (row_rect, _) =
                     ui.allocate_exact_size(Vec2::new(column_w, h), Sense::hover());
+                let row_top = row_rect.min.y;
                 // The card is drawn one gap shorter than the row it occupies, so
                 // the gap is always visible even when the row's advance and the
                 // card's height disagree by a pixel or two.
@@ -406,6 +407,15 @@ impl Content {
                         ),
                     );
                 }
+                // This column advances by the content it laid out rather than
+                // by the row it was given, so a row that carries tags ended up
+                // shorter than its card and the next row painted over the tag
+                // line. Top the cursor up to the row's own height.
+                let after = ui.cursor().min.y;
+                let want = row_top + h;
+                if after < want {
+                    ui.add_space(want - after);
+                }
                 index += 2;
             }
             ui.add_space(rhythm::TYPE_GAP);
@@ -427,16 +437,19 @@ impl Content {
 }
 
 fn card_height(pack: &Value) -> f32 {
-    // padding 24 + title 20 + path 18 + count 20 = 82, plus a line for each
-    // extra thing the card may carry.
-    let mut height = 116.0;
+    // Measured from the rendered screen: title, path and count come to 78 from
+    // the card's top edge, and 12 of bottom padding makes a card without tags
+    // 90 tall. The tag line is 21 tall plus the 2 the other lines get between
+    // them, so a card that carries tags is 113. Anything else the card may
+    // carry adds the same 23.
+    let mut height = 90.0;
     if pack
         .get("tags")
         .and_then(Value::as_array)
         .map(|tags| !tags.is_empty())
         .unwrap_or(false)
     {
-        height += 24.0;
+        height += 23.0;
     }
     if pack
         .get("missing")
@@ -444,10 +457,10 @@ fn card_height(pack: &Value) -> f32 {
         .map(|missing| !missing.is_empty())
         .unwrap_or(false)
     {
-        height += 24.0;
+        height += 23.0;
     }
     if pack.get("modified").and_then(Value::as_u64).unwrap_or(0) > 0 {
-        height += 24.0;
+        height += 23.0;
     }
     height
 }
