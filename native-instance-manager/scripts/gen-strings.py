@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """Regenerate src/strings.rs from the Tauri app's own dictionary.
 
+IT NO LONGER REPRODUCES src/strings.rs. Do not run it as it stands: it only
+carries the old prefixes, so it has no config.* or settings.* keys, none of the
+native-only keys (the counted-noun forms, the updater and prerequisite lines),
+and none of the 184 Arabic rewrites from the MSA pass. Running it rewrites the
+file from i18n.js alone and wipes that work. Folding the rewrites and the extra
+keys into this script is queued after the config editor's raw JSON tab.
+
 The native window must say exactly what the Tauri window says, in both
 languages, so the words are not written here: they are lifted from
 tauri-admin/frontend/i18n.js, which is the shipped dictionary.
