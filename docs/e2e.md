@@ -47,7 +47,10 @@ npm run test:routes -- --limit 6                # first six
 A route that cannot compile inside `--route-timeout` (default 60s) is reported
 `UNVERIFIED`, not as a pass: on a 2GB box `/qbank`, `/settings` and `/library`
 each take longer than that to compile in dev. That is a statement about the
-machine, and the sweep says so rather than hiding it. `--strict` makes an
+machine, and the sweep says so rather than hiding it. The same goes for a dev
+server that dies mid-run, which a 2GB box with Chrome open will do: the rest of
+the routes are reported `UNVERIFIED (dev server stopped answering)` instead of
+thirty-five failures that name the app. `--strict` makes an
 `UNVERIFIED` route fail the run, which is the shape CI should use.
 
 What the sweep cannot replace: the export itself, the asset graph, and bundle

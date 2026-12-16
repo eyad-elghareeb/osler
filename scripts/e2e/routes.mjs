@@ -115,7 +115,22 @@ try {
     executablePath: CHROME,
     args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-zygote"],
   });
+  let serverGone = false;
   for (const route of targets) {
+    // A dev server that dies mid-run (a 2GB box with Chrome open will) makes
+    // every later route look broken. Say the server went away instead of
+    // reporting the app as thirty-five failures.
+    if (serverGone) {
+      unverified += 1;
+      rows.push(`  UNVERIFIED  ${route}  (dev server stopped answering)`);
+      continue;
+    }
+    if ((await fetch(`${BASE}/login/`).then((r) => r.ok).catch(() => false)) === false) {
+      serverGone = true;
+      unverified += 1;
+      rows.push(`  UNVERIFIED  ${route}  (dev server stopped answering)`);
+      continue;
+    }
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await context.addInitScript((s) => {
       sessionStorage.setItem("osler-cloud-session-v1", JSON.stringify(s));
@@ -149,7 +164,12 @@ try {
       }
     } catch (e) {
       const msg = String(e.message || e);
-      verdict = /Timeout/i.test(msg) ? "UNVERIFIED (compile timeout)" : `error: ${msg.split("\n")[0].slice(0, 90)}`;
+      if (/ERR_CONNECTION_REFUSED|ERR_CONNECTION_RESET|ERR_EMPTY_RESPONSE/.test(msg)) serverGone = true;
+      verdict = /Timeout/i.test(msg)
+        ? "UNVERIFIED (compile timeout)"
+        : serverGone
+          ? "UNVERIFIED (dev server stopped answering)"
+          : `error: ${msg.split("\n")[0].slice(0, 90)}`;
     }
     const hard = errors.filter((e) => !/favicon|ResizeObserver|Download the React DevTools/i.test(e));
     if (verdict === "ok") {
