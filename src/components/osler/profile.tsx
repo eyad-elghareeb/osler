@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   Activity,
@@ -794,10 +795,10 @@ const PerformanceInsights = React.memo(function PerformanceInsights({ metrics }:
 const PROFILE_SECTIONS_KEY = "osler-profile-sections";
 
 function loadProfileSectionOpen(id: string): boolean {
-  if (typeof window === "undefined") return true;
+  const raw = readLocal(PROFILE_SECTIONS_KEY);
+  if (!raw) return true;
   try {
-    const raw = window.localStorage.getItem(PROFILE_SECTIONS_KEY);
-    const map = raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    const map = JSON.parse(raw) as Record<string, boolean>;
     return map[id] ?? true;
   } catch {
     return true;
@@ -805,15 +806,18 @@ function loadProfileSectionOpen(id: string): boolean {
 }
 
 function saveProfileSectionOpen(id: string, open: boolean): void {
-  if (typeof window === "undefined") return;
-  try {
-    const raw = window.localStorage.getItem(PROFILE_SECTIONS_KEY);
-    const map = raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
-    map[id] = open;
-    window.localStorage.setItem(PROFILE_SECTIONS_KEY, JSON.stringify(map));
-  } catch {
-    // ignore storage failures (private mode)
+  const raw = readLocal(PROFILE_SECTIONS_KEY);
+  let map: Record<string, boolean> = {};
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Record<string, boolean>;
+      if (parsed && typeof parsed === "object") map = parsed;
+    } catch {
+      // a corrupted map is replaced, not trusted
+    }
   }
+  map[id] = open;
+  writeLocal(PROFILE_SECTIONS_KEY, JSON.stringify(map));
 }
 
 function CollapsibleSection({

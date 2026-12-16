@@ -12,6 +12,7 @@ import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useI18n } from "./i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_SPRING } from "@/lib/osler/motion";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { cn } from "@/lib/utils";
 import type { StringKey } from "@/lib/osler/i18n";
 import {
@@ -63,19 +64,14 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
   }, [overrideCats, tab]);
   // Unit system: "conv" shows units[0], "si" shows units[1] where available.
   // Per-lab overrides win over the global switch; both persist locally.
-  const [unitSystem, setUnitSystem] = React.useState<"conv" | "si">(() => {
-    if (typeof window === "undefined") return "conv";
-    try {
-      return localStorage.getItem("osler-lab-unit-system") === "si" ? "si" : "conv";
-    } catch {
-      return "conv";
-    }
-  });
+  const [unitSystem, setUnitSystem] = React.useState<"conv" | "si">(() =>
+    readLocal("osler-lab-unit-system") === "si" ? "si" : "conv",
+  );
   const [unitSel, setUnitSel] = React.useState<Record<string, number>>(() => {
-    if (typeof window === "undefined") return {};
+    const raw = readLocal("osler-lab-unit-sel");
+    if (!raw) return {};
     try {
-      const raw = localStorage.getItem("osler-lab-unit-sel");
-      const parsed = raw ? JSON.parse(raw) : {};
+      const parsed = JSON.parse(raw);
       return typeof parsed === "object" && parsed !== null ? parsed : {};
     } catch {
       return {};
@@ -90,16 +86,13 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
   }, [unitSel, unitSystem]);
   const setSystem = React.useCallback((s: "conv" | "si") => {
     setUnitSystem(s);
-    try {
-      localStorage.setItem("osler-lab-unit-system", s);
-    } catch {}
+    // The choice applies for this session even when the browser refuses it.
+    writeLocal("osler-lab-unit-system", s);
   }, []);
   const setLabUnit = React.useCallback((labName: string, idx: number) => {
     setUnitSel((prev) => {
       const next = { ...prev, [labName]: idx };
-      try {
-        localStorage.setItem("osler-lab-unit-sel", JSON.stringify(next));
-      } catch {}
+      writeLocal("osler-lab-unit-sel", JSON.stringify(next));
       return next;
     });
   }, []);
