@@ -65,6 +65,11 @@ boundaries. Only a real build in CI proves those.
   stale build, which is how a suite goes green against code nobody changed.
   Both harnesses now refuse to start when something is already answering on
   the port, and tell you to stop it or pass `--no-server` to use it on purpose.
+- On a machine where the harness's own `next dev` boot times out, start the
+  server yourself and use it on purpose:
+  `npm run dev -- -p 3100` in one shell, then `npm run test:e2e -- --no-server`.
+  Both flows pass that way; the harness's boot needs more headroom than a small
+  box gives it.
 - The login fields exist in the server-rendered HTML before React attaches its
   handler, so a flow that fills immediately submits nothing. Wait for the
   instance check (~1500ms after `#username` appears).
