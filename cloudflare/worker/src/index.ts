@@ -38,6 +38,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, type SyncKind } from "./sync-docs";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
+import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
 import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
 import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
@@ -347,6 +348,11 @@ interface Env {
    *  mode). */
   DB_TELEMETRY?: D1Database;
   CONTENT?: R2Bucket;
+  /** Static export served by this same Worker (worker-only hosting, see
+   *  wrangler.toml `[assets]` and src/static-assets.ts). Absent on instances
+   *  that still host the frontend on Pages: the RSC dot-path rewrite and the
+   *  HTML 404 page then do nothing and API 404s stay JSON. */
+  ASSETS?: Fetcher;
   /** Optional second bucket the content backup copies into. Absent means
    *  content has no second copy, which the admin surface says plainly rather
    *  than reporting a backup that never happened. */
@@ -10096,6 +10102,13 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const origin = requestOrigin(request, env);
     if (!origin) return json({ error: "Origin is not allowed" }, 403, "", { requestId: "blocked" });
+    // Worker-only hosting. The asset layer answers every real file before this
+    // handler runs, so reaching it means no asset matched — which is the RSC
+    // dot-path case Next's client prefetches (dot) but the export writes
+    // (slash). Served before the config checks: a page payload needs no
+    // database, and a half-configured instance should still render its pages.
+    const rscAsset = await handleRscAssetRequest(request, env);
+    if (rscAsset) return rscAsset;
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
     if (!env.DB || !env.JWT_SECRET) return json({ error: "Worker is not configured" }, 503, origin, { requestId: "unconfigured" });
     // Development defaults must not survive into a public deployment. The 503
@@ -11741,7 +11754,17 @@ export default {
 
       // ── From here on: authenticated routes ──
       const session = await requireUser(request, env, ctx);
-      if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+      if (!session) {
+        // Worker-only hosting: a page navigation that reached this gate matched
+        // no asset and no route above, so the path does not exist — and a
+        // visitor who mistyped a URL is not signed in. Answer with the export's
+        // 404 page rather than 401, which is what the Pages deployment did and
+        // what "the page is not here" should look like. API paths and XHR
+        // misses keep the JSON 401/404 they already parse.
+        const pageMiss = await serveNotFoundPage(request, env);
+        if (pageMiss) return pageMiss;
+        return json({ error: "Authentication required" }, 401, origin, log);
+      }
 
       // Mint a short-lived ticket for the /v1/realtime WebSocket upgrade. The
       // ticket inherits the session's identity (sub + sid) so the upgrade can
@@ -12165,6 +12188,10 @@ export default {
         return json({ ...pushed.response, quota: pushed.quota }, 200, origin, log);
       }
 
+      // A navigation to a path that does not exist gets the export's own 404
+      // page; API and XHR misses keep the JSON body the client parses.
+      const notFoundPage = await serveNotFoundPage(request, env);
+      if (notFoundPage) return notFoundPage;
       return json({ error: "Not found" }, 404, origin, log);
     } catch (error: any) {
       console.error("Unhandled error:", error);

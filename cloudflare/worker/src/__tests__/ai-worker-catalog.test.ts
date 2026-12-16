@@ -9,15 +9,36 @@ import {
 
 const flash = findModel("deepseek/deepseek-flash")!;
 
+// DeepSeek doubles its rates in two weekday windows (01:00-04:00 and
+// 06:00-10:00 UTC), and estimateCostUsd reads the clock when no instant is
+// given. Pinning one here keeps these tests about the arithmetic instead of
+// about what time the suite happened to run: unpinned, they failed every
+// weekday morning and passed every evening.
+const OFF_PEAK = new Date("2026-12-16T12:00:00Z"); // Wednesday, noon UTC
+const PEAK = new Date("2026-12-16T07:00:00Z"); // Wednesday, inside 06:00-10:00
+
 describe("AI worker: cost estimation", () => {
   it("prices a 900-in, 400-out explanation at the off-peak rate", () => {
     // 900 * 0.15/M + 400 * 0.60/M = 0.000135 + 0.00024
-    expect(estimateCostUsd(flash, { input: 900, output: 400, cachedInput: 0 })).toBeCloseTo(0.000375, 9);
+    expect(estimateCostUsd(flash, { input: 900, output: 400, cachedInput: 0 }, OFF_PEAK)).toBeCloseTo(0.000375, 9);
+  });
+
+  it("doubles that price inside DeepSeek's peak window", () => {
+    const usage = { input: 900, output: 400, cachedInput: 0 };
+    const offPeak = estimateCostUsd(flash, usage, OFF_PEAK);
+    expect(estimateCostUsd(flash, usage, PEAK)).toBeCloseTo(offPeak * 2, 9);
+  });
+
+  it("leaves the weekend at the off-peak rate", () => {
+    // Saturday 07:00 UTC sits inside a peak window but not on a peak day.
+    const saturday = new Date("2026-12-19T07:00:00Z");
+    const usage = { input: 900, output: 400, cachedInput: 0 };
+    expect(estimateCostUsd(flash, usage, saturday)).toBeCloseTo(estimateCostUsd(flash, usage, OFF_PEAK), 9);
   });
 
   it("bills cached input at its own rate", () => {
-    const uncached = estimateCostUsd(flash, { input: 1000, output: 0, cachedInput: 0 });
-    const cached = estimateCostUsd(flash, { input: 1000, output: 0, cachedInput: 1000 });
+    const uncached = estimateCostUsd(flash, { input: 1000, output: 0, cachedInput: 0 }, OFF_PEAK);
+    const cached = estimateCostUsd(flash, { input: 1000, output: 0, cachedInput: 1000 }, OFF_PEAK);
     expect(cached).toBeLessThan(uncached);
     // 1000 cached tokens at $0.003 per 1M
 expect(cached).toBeCloseTo(0.000003, 12);

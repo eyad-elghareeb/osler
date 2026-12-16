@@ -7,13 +7,23 @@
 // that was deployed, and this is what the code was built from. When they
 // disagree, the instance is running code nobody recorded, which is worth
 // seeing rather than hiding.
-import { readFileSync } from "node:fs";
+//
+// Worker-only hosting: when a static export is on disk (`out/`, written by
+// `npm run build`), this deploy uploads it with the Worker so one deployment
+// and one origin serve both the app and the API. The `[assets]` block is
+// generated for this run rather than committed, because a missing assets
+// directory fails `wrangler deploy` outright — and every instance that hosts
+// the app on Pages, including CI's worker-only deploy, has no `out/`. With no
+// export on disk nothing changes: the Worker serves the API only.
+import { readFileSync, writeFileSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { assetsBlock, decideAssets } from "../../../scripts/lib/worker-assets.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, "..", "..", "..");
+const workerDir = join(here, "..");
+const root = join(workerDir, "..", "..");
 
 let version = "unknown";
 try {
@@ -23,8 +33,38 @@ try {
   // to say the version is unknown, which the admin screen shows as exactly that.
 }
 
-const result = spawnSync("npx", ["wrangler", "deploy", "--var", `BUILD_VERSION:${version}`], {
-  stdio: "inherit",
-  shell: process.platform === "win32",
-});
+const assets = decideAssets({ outDir: join(root, "out") });
+if (assets.mode === "broken") {
+  console.error(assets.reason);
+  process.exit(1);
+}
+
+const args = ["wrangler", "deploy", "--var", `BUILD_VERSION:${version}`];
+let generatedConfig = null;
+if (assets.mode === "assets") {
+  generatedConfig = join(workerDir, ".wrangler.deploy.toml");
+  // `directory` is written relative to the generated file, which sits beside
+  // wrangler.toml, so the config stays portable across checkouts.
+  writeFileSync(generatedConfig, readFileSync(join(workerDir, "wrangler.toml"), "utf8") + assetsBlock({ dir: "../../out" }));
+  args.push("--config", generatedConfig);
+  console.log(
+    `Assets: ${assets.files} files, ${(assets.bytes / (1024 * 1024)).toFixed(1)} MB from out/ — this deploy serves the app and the API (worker-only hosting).`,
+  );
+  for (const warning of assets.warnings) console.warn(`Warning: ${warning}`);
+} else {
+  console.log(`Assets: none — ${assets.reason}. The Worker serves the API only.`);
+}
+
+const result = spawnSync("npx", args, { stdio: "inherit", shell: process.platform === "win32", cwd: workerDir });
+if (generatedConfig) {
+  try {
+    rmSync(generatedConfig, { force: true });
+  } catch {
+    // A leftover generated config is ignored by git and rewritten next deploy.
+  }
+}
+if (result.error) {
+  console.error(result.error.message);
+  process.exit(1);
+}
 process.exit(result.status ?? 1);

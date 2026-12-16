@@ -38,6 +38,7 @@
  */
 
 import type { EngineType } from "./types";
+import { resolveSameOriginApiUrl } from "./same-origin";
 import type { UiLang, ContentLangFilter } from "./i18n/languages";
 
 /* ─────────────────────────── Types ────────────────────────────────── */
@@ -220,7 +221,13 @@ export interface SyncDefaultsConfig {
 export interface CloudConfig {
   /** Cloud mode remains fully opt-in; local IndexedDB works when disabled. */
   enabled: boolean;
-  /** Absolute Worker URL, for example https://study-api.example.com. */
+  /** Absolute Worker URL, for example https://study-api.example.com.
+   *
+   *  Worker-only hosting (one Worker serving the app and the API) writes
+   *  "same-origin" here instead: getConfig() resolves it to the page's own
+   *  origin once, so every reader of this field still sees an absolute URL.
+   *  An empty string keeps meaning "cloud is configured but has no address",
+   *  which the app treats as cloud off. */
   apiUrl: string;
   /** Optional public Turnstile site key used to protect authentication forms. */
   turnstileSiteKey?: string;
@@ -1409,6 +1416,15 @@ async function fetchCloudConfigOverlay(staticRaw: unknown): Promise<void> {
  * can't await; prefer `loadConfig()` in effects.
  */
 export function getConfig(): OslerConfig {
+  return resolveSameOriginApiUrl(getConfigUnresolved());
+}
+
+/**
+ * The stored config, with `cloud.apiUrl` still as written. Split out so the
+ * same-origin token is resolved at exactly one place (getConfig) instead of
+ * every reader of `cloud.apiUrl` having to know about it.
+ */
+function getConfigUnresolved(): OslerConfig {
   if (cached) return cached;
   // Try localStorage cache (synchronous) so first paint matches last boot.
   // Deliberately NOT assigned to `cached`: assigning here would make the
