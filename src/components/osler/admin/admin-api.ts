@@ -910,7 +910,7 @@ export const adminApi = {
 
   /** Read-only preflight for the rclone-first workflow: confirms what an
    *  out-of-band upload landed before backfill. Admin only. */
-  verifyPrefix: (prefix: string) => req<{ ok: boolean; scope: string; category: string; keys: number; dataFiles: number; imageFiles: number; adopted: number; truncated: boolean; sample: string[] }>("/v1/admin/content/verify-prefix", "POST", { prefix }),
+  verifyPrefix: (prefix: string) => req<{ ok: boolean; scope: string; category: string; keys: number; dataFiles: number; imageFiles: number; adopted: number | null; truncated: boolean; sample: string[] }>("/v1/admin/content/verify-prefix", "POST", { prefix }),
 
   /** One-shot rclone-first import: verify-list + adopt + folder manifest in a
    *  single bounded run. Re-call until `complete`. Admin only. */

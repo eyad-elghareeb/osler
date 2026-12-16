@@ -9085,11 +9085,14 @@ function parseAuditDetail(raw: unknown): unknown {
         return /\.(json|md|html|htm|pdf|epub)$/i.test(rel);
       });
       const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
-      let adopted = 0;
+      // `null` when the count could not be read: a preflight that reports
+      // "0 adopted" over a failed query tells an operator the upload never
+      // landed and invites a duplicate backfill.
+      let adopted: number | null = null;
       try {
         const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(`${escapeLike(scope.scope)}%`).first<any>();
         adopted = Number(rows?.n ?? 0);
-      } catch { adopted = 0; }
+      } catch { adopted = null; }
       return json({ ok: true, scope: scope.scope, category: scope.cat, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, truncated, sample: dataFiles.slice(0, 20) }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/regenerate-manifest") {
