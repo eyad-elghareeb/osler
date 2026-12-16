@@ -24,9 +24,10 @@ progress can be measured and nothing quietly gets dropped.
   the modules, no duplicates); 116 of them invoked from the frontend, from 209 `invoke` call
   sites, plus three plugin commands (dialog open, dialog save, window is_maximized); 173 buttons, 48 inputs/selects/textareas, 22 `confirm()`
   gates, 251 `toast()` call sites; 1,281 i18n keys defined (English and Arabic, same key set)
-  and 1,053 distinct keys used by the views.
+  and 1,011 distinct keys referenced by the views.
 - Code read for this: about 15,700 lines of Rust and 10,500 lines of frontend JS, plus a
-  2,776 line dictionary.
+  2,776 line dictionary. The views reference 1,011 distinct keys, 7 of them dynamic prefixes;
+  274 keys belong to the admin app's other screens.
 
 Counted inventory by screen:
 
