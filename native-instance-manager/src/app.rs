@@ -1050,6 +1050,13 @@ impl eframe::App for App {
                     _ => Route::Instances,
                 };
             }
+            if std::env::var("OSLER_UPDATER_CHECK").is_ok() {
+                self.route = Route::InstanceUpdater;
+                if let Some(root) = self.ctx.root() {
+                    self.updater.set_target(root.to_string_lossy().to_string());
+                }
+                self.updater.check_now(&self.ctx, self.lang);
+            }
             if std::env::var("OSLER_PLAN").is_ok() {
                 self.instances.start_plan(&self.ctx, self.lang);
             }

@@ -32,6 +32,10 @@ pub struct Updater {
     plan_rx: Option<Receiver<CoreUpdatePlan>>,
     apply_rx: Option<Receiver<Result<ApplyReport, String>>>,
     notice: Option<(String, bool)>,
+    /// The last applied update, kept so the screen can show where the safety
+    /// copy went. That path is the whole reason an update is safe to run, so it
+    /// stays on screen after the run rather than in a log line.
+    last: Option<ApplyReport>,
     /// Apply asks once, like Remove on the list does.
     confirm: bool,
     booted: bool,
@@ -46,6 +50,7 @@ impl Default for Updater {
             plan_rx: None,
             apply_rx: None,
             notice: None,
+            last: None,
             confirm: false,
             booted: false,
             lang: Lang::En,
@@ -54,6 +59,12 @@ impl Default for Updater {
 }
 
 impl Updater {
+    /// Run the read-only plan without a click, so a screenshot can show what the
+    /// screen says about an instance. Same shape as OSLER_PLAN on the list.
+    pub fn check_now(&mut self, ctx: &osler_core::Ctx, lang: Lang) {
+        self.start_plan(ctx, lang);
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<osler_core::Ctx>) {
         self.lang = lang;
         self.poll(&ctx);
@@ -111,8 +122,85 @@ impl Updater {
                 ui.add_space(rhythm::CARD_GAP);
             }
 
+            if let Some(report) = self.last.clone() {
+                self.done_card(ui, lang, theme, &report);
+                ui.add_space(rhythm::CARD_GAP);
+            }
             self.plan_card(ui, lang, theme, &ctx);
         });
+    }
+
+    /// What an applied update left behind: the count, the commit, and the folder
+    /// holding a copy of every file it touched.
+    fn done_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, report: &ApplyReport) {
+        egui::Frame::NONE
+            .fill(theme.surface())
+            .stroke(egui::Stroke::new(1.0, theme.border()))
+            .corner_radius(metrics::RADIUS_LG)
+            .inner_margin(egui::Margin::symmetric(
+                metrics::CARD_PAD_X as i8,
+                metrics::CARD_PAD_Y as i8,
+            ))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width() - 2.0);
+                ui.with_layout(crate::screens::column(lang), |ui| {
+                    ui.add(Label::new(i18n::t(lang, "updater.doneTitle")).font(TextRole::Headline));
+                    ui.add(
+                        Label::new(format!(
+                            "{} · {}",
+                            i18n::t_args(
+                                lang,
+                                "updater.modified",
+                                &[("count", &report.updated.to_string())],
+                            ),
+                            i18n::t_args(
+                                lang,
+                                "updater.added",
+                                &[("count", &report.added.to_string())],
+                            ),
+                        ))
+                        .font(TextRole::Subheadline)
+                        .color(theme.muted()),
+                    );
+                    ui.add_space(8.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "updater.doneInstance"))
+                            .font(TextRole::Subheadline)
+                            .color(theme.muted()),
+                    );
+                    ui.add(
+                        Label::new(self.target.trim().to_string())
+                            .font(TextRole::Subheadline)
+                            .color(theme.text()),
+                    );
+                    ui.add_space(4.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "updater.doneBackup"))
+                            .font(TextRole::Subheadline)
+                            .color(theme.muted()),
+                    );
+                    ui.add(
+                        Label::new(report.backup_dir.clone())
+                            .font(TextRole::Subheadline)
+                            .color(theme.text()),
+                    );
+                    ui.add_space(4.0);
+                    ui.add(
+                        Label::new(i18n::t_args(
+                            lang,
+                            "updater.doneCommit",
+                            &[("commit", &report.commit.chars().take(8).collect::<String>())],
+                        ))
+                        .font(TextRole::Subheadline)
+                        .color(theme.muted()),
+                    );
+                    ui.add(
+                        Label::new(i18n::t(lang, "updater.doneUndo"))
+                            .font(TextRole::Subheadline)
+                            .color(theme.muted()),
+                    );
+                });
+            });
     }
 
     fn target_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &osler_core::Ctx) {
@@ -247,7 +335,23 @@ impl Updater {
                             } else {
                                 i18n::t(lang, "updater.applyUpdates")
                             };
-                            if crate::screens::content::button_for(ui, theme, label) {
+                            let hit = ui
+                                .scope(|ui| crate::screens::content::button_for(ui, theme, label));
+                            // A proof run has to click the real button, and the
+                            // button's place depends on the language's text
+                            // width, so the run reads its rect from here rather
+                            // than guessing pixels.
+                            if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+                                let ppp = ui.ctx().pixels_per_point();
+                                let center = hit.response.rect.center();
+                                eprintln!(
+                                    "OSLER_RECT apply px={:.0},{:.0} ppp={}",
+                                    center.x * ppp,
+                                    center.y * ppp,
+                                    ppp
+                                );
+                            }
+                            if hit.inner {
                                 if self.confirm {
                                     self.confirm = false;
                                     apply = true;
@@ -277,6 +381,12 @@ impl Updater {
             self.plan = None;
             self.confirm = false;
         }
+    }
+
+    /// Set the folder the screen points at, for a render that has to open on a
+    /// given instance the way OSLER_ROOT opens the window on one.
+    pub fn set_target(&mut self, path: String) {
+        self.target = path;
     }
 
     fn start_plan(&mut self, ctx: &osler_core::Ctx, lang: Lang) {
@@ -346,19 +456,17 @@ impl Updater {
                 Ok(Ok(report)) => {
                     self.apply_rx = None;
                     self.plan = None;
-                    self.notice = Some((
-                        if report.success {
-                            format!(
-                                "{} ({} updated, {} added)",
-                                i18n::t(self.lang, "instances.updateDone"),
-                                report.updated,
-                                report.added
-                            )
-                        } else {
-                            report.failures.join("; ")
-                        },
-                        !report.success,
-                    ));
+                    self.last = if report.success { Some(report.clone()) } else { None };
+                    // A successful run is reported by the card, which carries
+                    // the counts and the backup folder. A line saying the same
+                    // thing above it would be the same result twice.
+                    self.notice = if report.success {
+                        None
+                    } else if report.failures.is_empty() {
+                        Some((i18n::t(self.lang, "updater.failed").to_string(), true))
+                    } else {
+                        Some((report.failures.join("; "), true))
+                    };
                     let _ = ctx;
                 }
                 Ok(Err(error)) => {
