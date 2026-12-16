@@ -248,20 +248,33 @@ export function AiAssistant({
     }
   }, [open, questionContext?.stem]);
 
+  /** A blocked or full store must not leave the panel showing a key it never
+   *  kept: the writes are best-effort, the "configured" state is not. */
+  const persistPref = (write: () => void): boolean => {
+    try {
+      write();
+      setError(null);
+      return true;
+    } catch {
+      setError(t("ai.error.storageRefused"));
+      return false;
+    }
+  };
+
   const saveApiKey = (key: string) => {
-    setApiKey(key);
-    localStorage.setItem(STORAGE_KEYS.apiKey, key);
-    // A locally-entered key isn't a cloud-synced copy — clear the
-    // reconciliation flag so a future cloud removal doesn't wipe it.
-    localStorage.removeItem(GEMINI_CLOUD_SYNCED_FLAG);
+    const wrote = persistPref(() => {
+      localStorage.setItem(STORAGE_KEYS.apiKey, key);
+      // A locally-entered key isn't a cloud-synced copy — clear the
+      // reconciliation flag so a future cloud removal doesn't wipe it.
+      localStorage.removeItem(GEMINI_CLOUD_SYNCED_FLAG);
+    });
+    if (wrote) setApiKey(key);
   };
   const saveModel = (m: string) => {
-    setModel(m);
-    localStorage.setItem(STORAGE_KEYS.model, m);
+    if (persistPref(() => localStorage.setItem(STORAGE_KEYS.model, m))) setModel(m);
   };
   const saveMaxWait = (w: string) => {
-    setMaxWait(w);
-    localStorage.setItem(STORAGE_KEYS.maxWait, w);
+    if (persistPref(() => localStorage.setItem(STORAGE_KEYS.maxWait, w))) setMaxWait(w);
   };
 
   const send = async (text: string) => {

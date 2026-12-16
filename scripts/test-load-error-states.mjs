@@ -295,6 +295,16 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- the assistant panel: a refused key write must not look configured ----
+const aiAssistant = read("src/components/osler/ai-assistant.tsx");
+check(/const persistPref = /.test(aiAssistant), "the assistant must guard its preference writes");
+check(/if \(wrote\) setApiKey\(key\)/.test(aiAssistant), "the key state must follow a write that landed");
+check(/ai\.error\.storageRefused/.test(aiAssistant), "the assistant must say when the store refused the write");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"ai.error.storageRefused"'), `${dict} is missing ai.error.storageRefused`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

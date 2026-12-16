@@ -2404,6 +2404,7 @@ export const en = {
     "ai.emptyDesc":
       "Ask about pathophysiology, pharmacology, diagnostic workup, or any board topic. Get detailed, structured explanations.",
     "ai.error.noKey": "Configure your Gemini API key in settings first.",
+    "ai.error.storageRefused": "This browser refused to store the setting, so it will not survive a reload. Free some space or allow site data, then try again.",
     "ai.error.noResponse": "No response from AI.",
     "ai.error.timeout":
       "Request timed out. Try a shorter question or increase the max wait time.",
