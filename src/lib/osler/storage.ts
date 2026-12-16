@@ -1605,14 +1605,13 @@ export const storage = {
       return !local || sessionVersion(incoming) > sessionVersion(local);
     });
     if (freshSessions.length > 0) {
-      for (const session of freshSessions) {
-        const key = sessionKey(session.id);
-        setCached("sessions", key, session);
-      }
       await idbPutBatch(
         "sessions",
         freshSessions.map((s) => ({ key: sessionKey(s.id), value: s })),
       );
+      for (const session of freshSessions) {
+        setCached("sessions", sessionKey(session.id), session);
+      }
       dispatchChange("osler-sessions-changed");
     }
 

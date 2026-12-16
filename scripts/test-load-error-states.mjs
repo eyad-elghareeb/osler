@@ -412,12 +412,16 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 const storageLines = storageLib.split("\n");
 const cacheBeforeWrite = storageLines
   .map((line, i) => {
-    const next = storageLines[i + 1] ?? "";
-    const leads =
-      /^\s*(?:setCached\(|cached\w+\s*=)/.test(line) &&
-      /await idb(?:Put|PutBatch)\(/.test(next) &&
-      !/\.catch\(/.test(next);
-    return leads ? `${i + 1}: ${line.trim()} then ${next.trim()}` : null;
+    if (!/^\s*(?:setCached\(|cached\w+\s*=)/.test(line)) return null;
+    // The write may be a few lines below (a loop, or a batched call whose
+    // argument list spans lines), so look ahead rather than at one line.
+    for (let j = i + 1; j < Math.min(i + 4, storageLines.length); j += 1) {
+      const ahead = storageLines[j];
+      if (!/await idb(?:Put|PutBatch|Delete)\(/.test(ahead)) continue;
+      if (/\.catch\(/.test(ahead)) return null;
+      return `${i + 1}: ${line.trim()} then ${ahead.trim()}`;
+    }
+    return null;
   })
   .filter(Boolean);
 check(cacheBeforeWrite.length === 0, `the cache must be moved after the write, not before: ${cacheBeforeWrite.join(" | ")}`);
