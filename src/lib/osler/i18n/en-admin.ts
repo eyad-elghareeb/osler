@@ -2049,6 +2049,7 @@ export const enAdmin = {
     "admin.exams.needPack": "Pick an exam pack first",
     "admin.exams.needDuration": "Enter a duration between 1 and 600 minutes",
     "admin.exams.noPacks": "No exam packs yet: create one in Content with the exam type.",
+    "admin.exams.packsFailed": "Could not load the exam packs. Try again before picking one.",
     "admin.exams.noPacksCta": "Create an exam pack in Content",
     "admin.exams.packHint": "Exam packs are hidden from students; they only ever see the exam attempts and their results, never the pack itself. Author new questions here to test them exam-only.",
     "admin.exams.packsLoading": "Loading packs…",

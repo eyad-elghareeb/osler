@@ -141,6 +141,7 @@ export function ExamFormFields({
   showContentPicker,
   examPacks,
   loadingPacks,
+  packsFailed,
   folders,
 }: {
   form: ExamFormState;
@@ -148,6 +149,8 @@ export function ExamFormFields({
   showContentPicker: boolean;
   examPacks: ContentObject[];
   loadingPacks: boolean;
+  /** True when the pack list could not be read: not the same as "none yet". */
+  packsFailed?: boolean;
   /** Folder tree for the placement select (folders may be empty pre-0002). */
   folders: AdminExamFolder[];
 }) {
@@ -168,7 +171,10 @@ export function ExamFormFields({
                   {p.title ?? p.id}
                 </SelectItem>
               ))}
-              {!loadingPacks && examPacks.length === 0 && (
+              {!loadingPacks && packsFailed && (
+                <div className="px-2 py-1.5 text-xs text-destructive">{t("admin.exams.packsFailed")}</div>
+              )}
+              {!loadingPacks && !packsFailed && examPacks.length === 0 && (
                 // The empty state is where the authoring journey starts: a
                 // dead-end "no packs" line strands the admin in the dialog.
                 <div className="flex flex-col items-start gap-1.5 px-2 py-1.5 text-xs text-muted-foreground">
@@ -382,6 +388,9 @@ export function CreateExamDialog({
   const [packs, setPacks] = React.useState<ContentObject[]>([]);
   const [loadingPacks, setLoadingPacks] = React.useState(false);
   const [folders, setFolders] = React.useState<AdminExamFolder[]>([]);
+  // A failed pack read used to render the "no packs yet, create one" call to
+  // action, which tells an admin to author content they already have.
+  const [packsFailed, setPacksFailed] = React.useState(false);
   const [form, setForm] = React.useState<ExamFormState>({
     contentId: "",
     title: "",
@@ -404,14 +413,21 @@ export function CreateExamDialog({
     if (!open) return;
     setForm((d) => ({ ...d, folderId: defaultFolderId ?? null }));
     setLoadingPacks(true);
+    setPacksFailed(false);
     adminApi.examFolders
       .list()
       .then((res) => setFolders(res.folders ?? []))
       .catch(() => setFolders([]));
     adminApi
       .listAllContent("all")
-      .then((all) => setPacks(all.filter((c) => c.content_type === "exam")))
-      .catch(() => setPacks([]))
+      .then((all) => {
+        setPacks(all.filter((c) => c.content_type === "exam"));
+        setPacksFailed(false);
+      })
+      .catch(() => {
+        setPacks([]);
+        setPacksFailed(true);
+      })
       .finally(() => setLoadingPacks(false));
   }, [open, defaultFolderId]);
 
@@ -449,7 +465,7 @@ export function CreateExamDialog({
           <DialogTitle>{t("admin.exams.newTitle")}</DialogTitle>
           <DialogDescription>{t("admin.exams.newBody")}</DialogDescription>
         </DialogHeader>
-        <ExamFormFields form={form} setForm={patch} showContentPicker examPacks={packs} loadingPacks={loadingPacks} folders={folders} />
+        <ExamFormFields form={form} setForm={patch} showContentPicker examPacks={packs} loadingPacks={loadingPacks} packsFailed={packsFailed} folders={folders} />
         {selected && (
           <p className="text-2xs text-muted-foreground">
             {t("admin.exams.packIsDraft", { status: t(`admin.exams.packStatus.${selected.status ?? "draft"}` as StringKey) })}

@@ -482,6 +482,20 @@ for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-adm
 }
 
 
+// --- the exam form: a failed pack read must not offer "create a pack" ------
+const examForm = read("src/components/osler/admin/exams-admin/exam-form.tsx");
+check(
+  !/\.catch\(\(\) => setPacks\(\[\]\)\)/.test(examForm),
+  "the exam form must not fold a failed pack read into an empty list",
+);
+check(/setPacksFailed\(true\)/.test(examForm), "the exam form must record the failure");
+check(/admin\.exams\.packsFailed/.test(examForm), "the exam form must say the packs could not be loaded");
+check(/!packsFailed && examPacks\.length === 0/.test(examForm), "the create-a-pack call to action must not render over a failed read");
+for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-admin.ts"]) {
+  check(read(dict).includes('"admin.exams.packsFailed"'), `${dict} is missing admin.exams.packsFailed`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The
