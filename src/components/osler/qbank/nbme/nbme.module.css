@@ -645,3 +645,10 @@
   top: auto;
   bottom: 10px;
 }
+
+/* The search matched nothing: one line instead of an empty table. */
+.labEmpty {
+  grid-column: 1 / -1;
+  color: #444;
+  font-style: italic;
+}

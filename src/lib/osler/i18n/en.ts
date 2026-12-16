@@ -460,6 +460,7 @@ export const en = {
     "nbme.tabBlood": "Blood",
     "nbme.tabUrine": "Urine and BMI",
     "nbme.labSearch": "Search tests",
+    "nbme.labNoMatch": "No test matches \"{q}\".",
     "nbme.siIntervals": "SI Reference Intervals",
     "nbme.labTest": "Test",
     "nbme.labRange": "Reference range",

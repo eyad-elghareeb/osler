@@ -667,12 +667,20 @@ export function NbmeScreen({
               <span>{t("nbme.labTest")}</span>
               <span>{t("nbme.labRange")}</span>
             </div>
-            {rows.map((row, i) => (
-              <div key={row.test} className={i % 2 ? `${styles.labRow} ${styles.labRowAlt}` : styles.labRow}>
-                <span>{row.test}</span>
-                <span dir="ltr">{row.range}</span>
+            {rows.length === 0 ? (
+              // An empty table with only its headers reads as a broken panel;
+              // say that nothing matched the search.
+              <div className={styles.labRow}>
+                <span className={styles.labEmpty}>{t("nbme.labNoMatch", { q: labQuery })}</span>
               </div>
-            ))}
+            ) : (
+              rows.map((row, i) => (
+                <div key={row.test} className={i % 2 ? `${styles.labRow} ${styles.labRowAlt}` : styles.labRow}>
+                  <span>{row.test}</span>
+                  <span dir="ltr">{row.range}</span>
+                </div>
+              ))
+            )}
           </div>
         </aside>
       ) : null}

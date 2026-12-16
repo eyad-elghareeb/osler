@@ -460,6 +460,7 @@ export const ar = {
     "nbme.tabBlood": "الدم",
     "nbme.tabUrine": "البول ومؤشر الكتلة",
     "nbme.labSearch": "ابحث في التحاليل",
+    "nbme.labNoMatch": "لا يوجد تحليل يطابق \"{q}\".",
     "nbme.siIntervals": "المجالات المرجعية الدولية",
     "nbme.labTest": "التحليل",
     "nbme.labRange": "المجال المرجعي",
