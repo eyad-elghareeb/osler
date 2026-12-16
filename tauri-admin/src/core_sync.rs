@@ -437,6 +437,17 @@ pub fn build_plan(root: &Path, repo: &str, branch: &str) -> CoreUpdatePlan {
     plan
 }
 
+/// Whether this apply may record the commit it was aiming at.
+///
+/// The marker is what stops the next plan from listing any work, so it may only
+/// be written when every file in the plan landed. A part-applied run leaves it
+/// where it was: the next plan diffs the files again and retries exactly the
+/// ones that are still different, instead of stamping the branch tip onto a
+/// half-updated instance and calling it current for good.
+pub fn should_record_marker(written: usize, complete: bool) -> bool {
+    written > 0 && complete
+}
+
 /// Apply a planned update: back up every file that will change, download only
 /// those files, write them, and record the commit the instance now runs.
 ///
@@ -503,7 +514,7 @@ pub fn apply_plan(
         }
     }
 
-    if !written.is_empty() {
+    if should_record_marker(written.len(), failures.is_empty()) {
         write_core_marker(root, &plan.latest_commit, &plan.latest_date, written.len())?;
     }
 
@@ -655,6 +666,16 @@ fn resolve_instance_root(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_applied_commit_is_only_recorded_when_every_file_landed() {
+        assert!(!should_record_marker(0, true), "nothing written, nothing to record");
+        assert!(
+            !should_record_marker(52, false),
+            "a part-applied run must leave the marker where it was"
+        );
+        assert!(should_record_marker(52, true));
+    }
 
     #[test]
     fn repo_parsing_accepts_the_shapes_users_actually_paste() {
