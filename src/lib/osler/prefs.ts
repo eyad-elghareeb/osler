@@ -17,6 +17,8 @@
  * survive a reload. A storage event from another tab drops the in-memory value,
  * so a change made elsewhere still wins.
  */
+import { readLocal, removeLocal, writeLocal } from "@/lib/osler/local";
+
 export interface BooleanPref {
   /** The in-memory choice if one was made, otherwise what storage holds. */
   get(): boolean;
@@ -47,12 +49,8 @@ export function createBooleanPref(options: BooleanPrefOptions): BooleanPref {
 
   const readStored = (): boolean => {
     if (typeof window === "undefined") return fallback;
-    try {
-      const raw = window.localStorage.getItem(key);
-      return raw === null ? fallback : raw === "true";
-    } catch {
-      return fallback;
-    }
+    const raw = readLocal(key);
+    return raw === null ? fallback : raw === "true";
   };
 
   return {
@@ -61,13 +59,8 @@ export function createBooleanPref(options: BooleanPrefOptions): BooleanPref {
       session = value;
       sessionOnly = false;
       if (typeof window !== "undefined") {
-        try {
-          const raw = encode(value);
-          if (raw === null) window.localStorage.removeItem(key);
-          else window.localStorage.setItem(key, raw);
-        } catch {
-          sessionOnly = true;
-        }
+        const raw = encode(value);
+        sessionOnly = raw === null ? !removeLocal(key) : !writeLocal(key, raw);
       }
       return !sessionOnly;
     },

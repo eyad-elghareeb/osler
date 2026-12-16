@@ -25,7 +25,7 @@ import { useProximitySidebar } from "@/hooks/use-proximity-sidebar";
 import { haptic } from "@/lib/osler/native";
 import { useTopSurfaceColor } from "@/lib/osler/native/top-surface";
 import { MOTION_DURATION, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator } from "@/lib/osler/motion";
-import { gradeWithAI, createManualEvaluation } from "@/lib/osler/grading";
+import { gradeWithAI, createManualEvaluation, getApiKey } from "@/lib/osler/grading";
 import { hasGeminiAccess } from "@/lib/osler/gemini-transport";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useTitlebarTheme } from "@/hooks/use-native";
@@ -557,7 +557,7 @@ export function QuizView({
   const handleWrittenAIGrade = React.useCallback(
     async (q: SessionQuestion, draft: WrittenDraft) => {
       if (isExamMode || preview) return;
-      const apiKey = localStorage.getItem("osler_gemini_api_key");
+      const apiKey = getApiKey();
       // Cloud users have no local key: theirs is used server-side by the proxy.
       if (!hasGeminiAccess(apiKey ?? "")) {
         toast({ title: t("qbank.written.noApiKey"), variant: "destructive" });
@@ -598,7 +598,7 @@ export function QuizView({
   const handleWrittenChildAIGrade = React.useCallback(
     async (q: SessionQuestion, draft: WrittenDraft, childIdx: number) => {
       if (isExamMode || preview) return;
-      const apiKey = localStorage.getItem("osler_gemini_api_key");
+      const apiKey = getApiKey();
       if (!hasGeminiAccess(apiKey ?? "")) return;
       const child = q.children?.[childIdx];
       if (!child) return;

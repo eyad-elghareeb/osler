@@ -6,6 +6,7 @@
 import type { WrittenEvaluation } from "./storage";
 import { rubricText } from "./qbank-pool";
 import { geminiRequest, hasGeminiAccess } from "./gemini-transport";
+import { readLocal, writeLocal, removeLocal } from "./local";
 
 // Resolve at CALL time: config may load after this module is evaluated.
 export const WRITTEN_PASSING_PERCENT = 50;
@@ -64,24 +65,25 @@ const STORAGE_KEYS = {
 
 export function getApiKey(): string {
   if (typeof window === "undefined") return "";
-  return localStorage.getItem(STORAGE_KEYS.apiKey) || "";
+  return readLocal(STORAGE_KEYS.apiKey) ?? "";
 }
 
-export function setApiKey(key: string) {
-  localStorage.setItem(STORAGE_KEYS.apiKey, key);
+/** Returns false when the browser refused the write. */
+export function setApiKey(key: string): boolean {
+  return writeLocal(STORAGE_KEYS.apiKey, key);
 }
 
-export function clearApiKey() {
-  localStorage.removeItem(STORAGE_KEYS.apiKey);
+export function clearApiKey(): boolean {
+  return removeLocal(STORAGE_KEYS.apiKey);
 }
 
 export function getSelectedModel(): string {
   if (typeof window === "undefined") return DEFAULT_GEMINI_MODEL;
-  return localStorage.getItem(STORAGE_KEYS.model) || DEFAULT_GEMINI_MODEL;
+  return readLocal(STORAGE_KEYS.model) ?? DEFAULT_GEMINI_MODEL;
 }
 
-export function setSelectedModel(modelId: string) {
-  localStorage.setItem(STORAGE_KEYS.model, modelId);
+export function setSelectedModel(modelId: string): boolean {
+  return writeLocal(STORAGE_KEYS.model, modelId);
 }
 
 function buildUserPrompt(
