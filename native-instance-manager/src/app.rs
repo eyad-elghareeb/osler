@@ -134,15 +134,21 @@ impl App {
 
         ui.scope_builder(UiBuilder::new().max_rect(leading), |ui| {
             screens::row_ui(ui, lang, leading.height(), |ui| {
-                // The brand, with what the window is for beside it, in one
-                // label: a label hugs its text, so whatever follows it in the
-                // row sits next to the brand instead of at the far end of the
-                // bar. A block of two stacked labels would have to be measured
-                // to hug, and measuring a label means drawing it.
+                // The brand, then what the window is for, in two labels: the
+                // first one takes the start of the line, which is the right edge
+                // in Arabic. In one label the two would be ordered by the text's
+                // own direction instead, and the Arabic tagline would come out
+                // on the right of the brand.
                 ui.add(
                     Label::new("Osler Instance Manager")
                         .font(TextRole::Headline)
-                        .secondary(i18n::t(lang, "app.mode.instanceManagerSub")),
+                        .align(Align::Min),
+                );
+                ui.add_space(10.0);
+                ui.add(
+                    Label::new(i18n::t(lang, "app.mode.instanceManagerSub"))
+                        .color(theme.muted())
+                        .align(Align::Min),
                 );
                 ui.add_space(18.0);
                 // The project pill. Picking a folder arrives with the generator
