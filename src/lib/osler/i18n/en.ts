@@ -545,6 +545,7 @@ export const en = {
     "settings.account.syncSynced": "Synced with Cloud",
     "settings.account.syncSyncing": "Syncing progress…",
     "settings.account.syncOffline": "Offline mode",
+    "settings.account.syncError": "Sync failed",
     "settings.account.syncStorageFullTitle": "Sync paused: storage is full",
     "settings.account.syncStorageFullBody": "Your study progress is safe on this device. Free some cloud storage (Settings → Account) and sync again to upload it.",
     "settings.account.syncPushRefusedTitle": "Sync retrying: some data was refused",

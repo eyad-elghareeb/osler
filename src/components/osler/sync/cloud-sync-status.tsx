@@ -181,7 +181,9 @@ export function CloudSyncStatusCard() {
                     ? "bg-success animate-pulse"
                     : syncState === "syncing"
                       ? "bg-warning animate-spin"
-                      : "bg-muted",
+                      : syncState === "error"
+                        ? "bg-destructive"
+                        : "bg-muted",
                 )}
               />
               <div>
@@ -190,9 +192,11 @@ export function CloudSyncStatusCard() {
                     ? t("settings.account.syncSynced")
                     : syncState === "syncing"
                       ? t("settings.account.syncSyncing")
-                      : syncState === "offline"
-                        ? t("settings.account.syncOffline")
-                        : t("settings.account.syncOff")}
+                      : syncState === "error"
+                        ? t("settings.account.syncError")
+                        : syncState === "offline"
+                          ? t("settings.account.syncOffline")
+                          : t("settings.account.syncOff")}
                 </div>
                 <div className="text-2xs text-muted-foreground">
                   {lastSyncedAt

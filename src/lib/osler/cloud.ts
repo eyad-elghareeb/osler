@@ -1340,7 +1340,7 @@ export function getSyncQuota(): { usedBytes: number; limitBytes: number } | null
   return syncQuota;
 }
 
-export type CloudSyncStatus = "off" | "synced" | "syncing" | "offline";
+export type CloudSyncStatus = "off" | "synced" | "syncing" | "offline" | "error";
 
 let lastSyncStatus: CloudSyncStatus = "off";
 
@@ -1584,11 +1584,13 @@ export function startCloudSync(session: CloudSession): () => void {
               body: JSON.stringify(payload),
             }, currentSession.token);
 
+            let quarantined = false;
             for (const kind of pushableKinds) {
               // Per-kind structural refusal rides the 200 envelope: keep the
               // kind dirty and quarantine it instead of marking it synced.
               if (pushedResult.errors?.[kind]) {
                 quarantineUntil[kind] = Date.now() + QUARANTINE_RETRY_DELAY_MS;
+                quarantined = true;
                 continue;
               }
               if (pushedResult[kind]?.updatedAt) {
@@ -1599,7 +1601,10 @@ export function startCloudSync(session: CloudSession): () => void {
             if (trackerTake) tracker.clearDirty(trackerTake);
             ingestQuota(pushedResult.quota);
             lastSyncAt = Date.now();
-            notifySyncStatus("synced", lastSyncAt);
+            // A refused kind means this cycle did not land everything: the
+            // card must not say "synced" while that kind sits only on this
+            // device, so it reports a failure and keeps the last good time.
+            notifySyncStatus(quarantined ? "error" : "synced", quarantined ? undefined : lastSyncAt);
           }
         } else {
           // Every requested kind is gated off on this instance — nothing
