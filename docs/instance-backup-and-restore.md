@@ -187,7 +187,8 @@ restores, and compares every object byte for byte
 
 1. Run the scratch rehearsal once on the machine that will do the work:
    `node cloudflare/worker/scripts/restore-rehearsal.mjs`. It needs Node and
-   `wrangler`; it needs no account, no network and no data.
+   `wrangler` installed (`npx` fetches it the first time); it needs no Cloudflare
+   account, no credentials and no instance data.
 2. Bind a backup bucket, then take one content backup and verify it.
 3. Rehearse the hosted path once in a disposable account with synthetic rows, as
    above. It is the only way to see the remote procedure work before a bad day.
