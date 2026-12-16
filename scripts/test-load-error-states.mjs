@@ -39,6 +39,34 @@ check(
   "the error branch must be checked before the empty state",
 );
 
+// --- admin access --------------------------------------------------------
+// The load's catch was empty, so the panel's own error branch could never be
+// reached and a failed fetch read as "No invites yet / No one is waiting".
+const access = read("src/components/osler/admin/access-panel.tsx");
+check(!/\}\s*catch\s*\(\s*\w*\s*\)\s*\{\s*\}\s*finally/.test(access), "admin access must not swallow a failed load");
+check(/setError\(errText\(e\)\)/.test(access), "admin access must record the failure");
+check(
+  access.indexOf("if (error)") < access.indexOf('t("admin.access.invites.empty")'),
+  "admin access must check the error before the empty states",
+);
+
+// --- admin pipeline ------------------------------------------------------
+// A failed batch load rendered "No batches yet", which claims the instance has
+// never published anything.
+const pipeline = read("src/components/osler/admin/pipeline-panel.tsx");
+check(/setBatchesFailed\(true\)/.test(pipeline), "pipeline must record a failed batch load");
+check(/admin\.pipeline\.batches\.loadFailed/.test(pipeline), "pipeline must render a load-failure state");
+check(
+  pipeline.indexOf("batchesFailed ?") < pipeline.indexOf('t("admin.pipeline.batches.empty")'),
+  "pipeline must check the failure before the empty state",
+);
+
+// --- settings account ----------------------------------------------------
+// A session that the Worker could not confirm must not read as "signed out".
+const account = read("src/components/osler/settings/account-section.tsx");
+check(/setAccountUnconfirmed\(true\)/.test(account), "account must record an unconfirmed session");
+check(/settings\.account\.unconfirmed/.test(account), "account must say it could not confirm the account");
+
 // --- dictionaries --------------------------------------------------------
 for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   const text = read(dict);
@@ -49,6 +77,16 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   ]) {
     check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
   }
+}
+
+for (const [dict, keys] of [
+  ["src/lib/osler/i18n/en-admin.ts", ["admin.pipeline.batches.loadFailed", "admin.pipeline.batches.loadFailedHint"]],
+  ["src/lib/osler/i18n/ar-admin.ts", ["admin.pipeline.batches.loadFailed", "admin.pipeline.batches.loadFailedHint"]],
+  ["src/lib/osler/i18n/en.ts", ["settings.account.unconfirmed"]],
+  ["src/lib/osler/i18n/ar.ts", ["settings.account.unconfirmed"]],
+]) {
+  const text = read(dict);
+  for (const key of keys) check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
 }
 
 if (failures.length) {
