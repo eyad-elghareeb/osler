@@ -1,0 +1,56 @@
+// main.rs — the native Osler Instance Manager.
+//
+// The same window the Tauri app opens: a custom title bar, a sidebar of the ten
+// screens, and no webview anywhere. What it does is not a reimplementation:
+// the work lives in `osler-core`, which the Tauri app also uses, so the two
+// cannot drift on the instance registry or the update rules.
+//
+// Two things must be true before any Arabic text is worth trusting:
+//   1. egui is patched to the apps' fork (see Cargo.toml), and
+//   2. FASTFRAME_EGUI_BIDI = "1" is set (see .cargo/config.toml).
+// With both, fastframe-ui's labels are reordered into visual order. Without
+// them, an Arabic sentence renders with its first word on the left.
+
+mod app;
+mod i18n;
+mod platform;
+mod screens;
+mod strings;
+mod theme;
+
+use std::sync::Arc;
+
+fn main() -> eframe::Result {
+    let platform = Arc::new(platform::NativePlatform::new());
+    let ctx = Arc::new(osler_core::Ctx::new(
+        platform,
+        osler_core::events::noop_sink(),
+    ));
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Osler Instance Manager")
+            .with_inner_size([1440.0, 900.0])
+            .with_min_inner_size([960.0, 640.0])
+            // The title bar is drawn by this app, as the Tauri window draws its
+            // own: same look, and the drag region is ours.
+            .with_decorations(false),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "Osler Instance Manager",
+        options,
+        Box::new(move |cc| {
+            // Inter, plus the installed fonts for the scripts it lacks: the
+            // Arabic in this window comes from the system's own Arabic face.
+            let mut fonts = fastframe_fonts::FontSetup::default().definitions();
+            let rendering = fastframe_text::detect();
+            rendering.apply_to(&mut fonts);
+            cc.egui_ctx.set_fonts(fonts);
+            cc.egui_ctx
+                .all_styles_mut(|style| rendering.apply_to_visuals(&mut style.visuals));
+            Ok(Box::new(app::App::new(cc, ctx)))
+        }),
+    )
+}

@@ -1,0 +1,187 @@
+// screens/instances.rs — every Osler instance this computer has.
+//
+// Read-only for now, and deliberately so: the list is the first screen because
+// it is the one that proves the shared crate works. The rows come from
+// `osler_core::instances::list`, which reads the same `instances.json` the Tauri
+// app reads, in the same app config folder.
+//
+// What the Tauri screen has and this one does not yet: adding and forgetting a
+// folder, linking a repository, the upstream badge, the local update plan, and
+// the GitHub update dispatch. Each of those needs a job runner or a network
+// call, and each is a row in PARITY.md waiting its turn. Nothing here pretends:
+// the toolbar says what is missing.
+
+use std::sync::Arc;
+
+use fastframe_ui::{Button, Label, TextRole};
+
+use crate::i18n::{self, Lang};
+use crate::theme::Theme;
+use osler_core::instances::{self, InstanceRow};
+
+pub struct Instances {
+    pub rows: Vec<InstanceRow>,
+    pub default_root: Option<String>,
+    pub error: Option<String>,
+    pub loaded: bool,
+}
+
+impl Default for Instances {
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            default_root: None,
+            error: None,
+            loaded: false,
+        }
+    }
+}
+
+impl Instances {
+    /// Read the list. Called on boot and from the Refresh button; the Tauri
+    /// screen does the same, and its "busy" flag exists for the same reason.
+    pub fn load(&mut self, ctx: &osler_core::Ctx) {
+        self.rows = instances::list(ctx);
+        self.default_root = directories::BaseDirs::new()
+            .map(|dirs| {
+                instances::default_root(dirs.home_dir())
+                    .to_string_lossy()
+                    .to_string()
+            });
+        self.error = None;
+        self.loaded = true;
+    }
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<osler_core::Ctx>) {
+        ui.add_space(20.0);
+        ui.horizontal(|ui| {
+            ui.add(Label::new(i18n::t(lang, "instances.title")).font(TextRole::Title));
+            ui.add_space(8.0);
+            ui.add(Label::new(i18n::t(lang, "instances.subtitle")).color(theme.muted()));
+        });
+        ui.add_space(12.0);
+
+        let mut refresh = false;
+        ui.horizontal(|ui| {
+            if ui.add(Button::ghost(i18n::t(lang, "common.refresh")).small()).clicked() {
+                refresh = true;
+            }
+            ui.add_space(8.0);
+            ui.add(
+                Label::new(not_built_note(lang))
+                    .color(theme.muted()),
+            );
+        });
+        ui.add_space(12.0);
+
+        if let Some(default_root) = self.default_root.clone() {
+            ui.add(
+                Label::new(i18n::t_args(lang, "instances.defaultRoot", &[("path", &default_root)]))
+                    .color(theme.muted()),
+            );
+            ui.add_space(8.0);
+        }
+
+        if let Some(error) = &self.error {
+            ui.add(Label::new(error).color(theme.danger()));
+            ui.add_space(8.0);
+        }
+
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            if self.rows.is_empty() {
+                self.first_run_panel(ui, lang, theme);
+            } else {
+                for row in &self.rows {
+                    row_card(ui, lang, theme, row);
+                    ui.add_space(10.0);
+                }
+            }
+        });
+
+        if refresh {
+            self.load(&ctx);
+        }
+    }
+
+    /// The Tauri window's first-run panel: three numbered moves, so an empty
+    /// list explains itself instead of looking broken. The actions arrive with
+    /// the screens that can carry them out.
+    fn first_run_panel(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        egui::Frame::NONE
+            .fill(theme.surface())
+            .stroke(egui::Stroke::new(1.0, theme.border()))
+            .corner_radius(10.0)
+            .inner_margin(18.0)
+            .show(ui, |ui| {
+                // The card is as wide as the column, like the app's cards.
+                ui.set_width(ui.available_width());
+                ui.add(Label::new(i18n::t(lang, "firstRun.title")).font(TextRole::Headline));
+                ui.add_space(4.0);
+                ui.add(Label::new(i18n::t(lang, "firstRun.intro")).color(theme.muted()));
+                ui.add_space(12.0);
+                for (index, step) in ["new", "add", "git"].iter().enumerate() {
+                    let title = format!("firstRun.{step}Title");
+                    let body = format!("firstRun.{step}Body");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            Label::new(format!("{}.", index + 1))
+                                .color(theme.accent())
+                                .font(TextRole::Headline),
+                        );
+                        ui.add_space(6.0);
+                        ui.vertical(|ui| {
+                            ui.add(Label::new(i18n::t(lang, &title)));
+                            ui.add(Label::new(i18n::t(lang, &body)).color(theme.muted()));
+                        });
+                    });
+                    ui.add_space(8.0);
+                }
+                ui.add(Label::new(i18n::t(lang, "firstRun.later")).color(theme.muted()));
+            });
+    }
+}
+
+fn row_card(ui: &mut egui::Ui, lang: Lang, theme: Theme, row: &InstanceRow) {
+    egui::Frame::NONE
+        .fill(theme.surface())
+        .stroke(egui::Stroke::new(1.0, theme.border()))
+        .corner_radius(10.0)
+        .inner_margin(16.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.add(Label::new(&row.name).font(TextRole::Headline));
+                ui.add_space(8.0);
+                let ready = row.exists && row.is_instance;
+                let (text, color) = if ready {
+                    ("instances.ready", theme.success())
+                } else {
+                    ("instances.broken", theme.danger())
+                };
+                ui.add(Label::new(i18n::t(lang, text)).color(color));
+            });
+            ui.add_space(2.0);
+            ui.add(Label::new(&row.path).color(theme.muted()));
+
+            if row.repo.is_empty() {
+                ui.add(Label::new(i18n::t(lang, "instances.repoNone")).color(theme.muted()));
+            } else {
+                ui.add(
+                    Label::new(i18n::t_args(
+                        lang,
+                        "instances.repoLinked",
+                        &[("repo", &row.repo), ("branch", &row.branch)],
+                    ))
+                    .color(theme.muted()),
+                );
+            }
+        });
+}
+
+/// What this screen cannot do yet, said plainly. Ours, not the app's.
+fn not_built_note(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => "Read-only for now: adding, forgetting, linking a repository and updating come next.",
+        Lang::Ar => "للعرض فقط الآن: الإضافة والحذف وربط المستودع والتحديث تأتي بعد ذلك.",
+    }
+}

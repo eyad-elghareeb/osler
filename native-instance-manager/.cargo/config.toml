@@ -1,0 +1,5 @@
+# The apps' egui fork carries the bidi work, and fastframe-ui only reorders
+# right-to-left runs when this is set. Setting it with stock egui fails to
+# build, which is the intended tripwire: it means the patch above is gone.
+[env]
+FASTFRAME_EGUI_BIDI = "1"

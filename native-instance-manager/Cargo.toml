@@ -1,0 +1,45 @@
+[package]
+name = "osler-instance-manager"
+version = "0.1.0"
+# fastframe's floor: edition 2024 crates in its tree, and egui 0.38.
+rust-version = "1.98"
+edition = "2021"
+description = "The native Osler Instance Manager: the Tauri app's job, in Rust, without a webview."
+license = "MIT"
+authors = ["Osler Team"]
+repository = "https://github.com/eyad-elghareeb/osler"
+publish = false
+
+# Its own workspace root: this app and tauri-admin never share a lockfile.
+[workspace]
+
+[dependencies]
+egui = "0.38.0"
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "x11", "wayland"] }
+# fastframe is not on crates.io: it is pinned by tag. The version is fastframe's
+# own workspace version, so an upgrade is a tag change and nothing else.
+fastframe-ui = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+osler-core = { path = "../crates/osler-core" }
+serde_json = "1"
+directories = "6"
+
+# The apps' egui fork, which is what makes Arabic possible at all: it splits
+# runs at bidi level changes, shapes each run in its own direction, gives every
+# glyph its byte offset, and makes hit-testing follow the text. Stock egui 0.38
+# has none of that, and fastframe-ui's reordering does not compile without it.
+# Pinned to the revision fastframe's own apps use, and egui and winit move
+# together: the egui revision is built against that winit.
+#
+# With these patches in place the app must also set FASTFRAME_EGUI_BIDI = "1"
+# in .cargo/config.toml, or every label silently renders in logical order.
+[patch.crates-io]
+egui = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+eframe = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui-winit = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+egui_glow = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+emath = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+epaint = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
+winit = { git = "https://github.com/crmne/winit", rev = "87de1de06e4561e7a77a1f05ab337fbaac4adbb9" }

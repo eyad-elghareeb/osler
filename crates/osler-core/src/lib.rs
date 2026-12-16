@@ -30,6 +30,7 @@ pub mod content;
 pub mod ctx;
 pub mod error;
 pub mod events;
+pub mod instances;
 pub mod platform;
 pub mod upstream;
 
