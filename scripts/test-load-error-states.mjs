@@ -427,6 +427,22 @@ const cacheBeforeWrite = storageLines
 check(cacheBeforeWrite.length === 0, `the cache must be moved after the write, not before: ${cacheBeforeWrite.join(" | ")}`);
 
 
+// --- the annotation dock: a failed read must not read as "nothing marked" --
+// The dock and the PDF marks list both folded a failed read into an empty
+// list, which is the one message a student must never see about their own
+// highlights unless it is true.
+const annotationsDock = read("src/components/osler/annotations-dock.tsx");
+check(
+  !/\.catch\(\(\) => setItems\(\[\]\)\)/.test(annotationsDock),
+  "the annotation dock must not fold a failed read into an empty list",
+);
+check((annotationsDock.match(/setLoadFailed\(true\)/g) ?? []).length >= 2, "both annotation lists must record the failure");
+check(/annotations\.loadFailed/.test(annotationsDock), "both annotation lists must say the marks could not be loaded");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"annotations.loadFailed"'), `${dict} is missing annotations.loadFailed`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

@@ -1164,6 +1164,7 @@ export const ar = {
     "annotations.dock.button": "الملاحظات ({count})",
     "annotations.dock.title": "ملاحظاتك على المقال",
     "annotations.dock.empty": "لسه مفيش حاجة متعلّمة. علّم على أي جملة في المقال، والتعليمات هتظهر هنا.",
+    "annotations.loadFailed": "تعذّر تحميل علاماتك. ما زالت محفوظة على هذا الجهاز.",
     "annotations.close": "اقفل",
     "annotations.cancel": "إلغاء",
     "annotations.delete": "امسح",
