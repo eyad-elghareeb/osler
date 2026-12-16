@@ -60,19 +60,41 @@ mod rhythm {
     pub const ROW_PAD_X: f32 = 20.0;
     /// Inside a row the group is tighter than the blocks outside it.
     pub const NAME_TO_PATH: f32 = 2.0;
+    pub const PATH_TO_REPO: f32 = 10.0;
+    pub const REPO_TO_ACTIONS: f32 = 10.0;
 }
 
 pub struct Instances {
     pub rows: Vec<InstanceRow>,
+    /// What the two fields in each row's card hold while it is being edited,
+    /// keyed by the instance's path. Seeded from the registry on every load, so
+    /// a reload after a save shows what was saved.
+    pub edits: std::collections::HashMap<String, Edit>,
     pub default_root: Option<String>,
     pub error: Option<String>,
     pub loaded: bool,
+}
+
+/// The two fields of a row's card.
+#[derive(Clone, Default)]
+pub struct Edit {
+    pub repo: String,
+    pub branch: String,
+}
+
+/// What a row's card asked for, carried out once the row has been drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowAction {
+    Save,
+    Open,
+    Remove,
 }
 
 impl Default for Instances {
     fn default() -> Self {
         Self {
             rows: Vec::new(),
+            edits: std::collections::HashMap::new(),
             default_root: None,
             error: None,
             loaded: false,
@@ -92,6 +114,24 @@ impl Instances {
         });
         self.error = None;
         self.loaded = true;
+        self.edits = self
+            .rows
+            .iter()
+            .map(|row| {
+                let branch = if row.branch.is_empty() {
+                    "main".to_string()
+                } else {
+                    row.branch.clone()
+                };
+                (
+                    row.path.clone(),
+                    Edit {
+                        repo: row.repo.clone(),
+                        branch,
+                    },
+                )
+            })
+            .collect();
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<osler_core::Ctx>) {
@@ -189,9 +229,33 @@ impl Instances {
                 if self.rows.is_empty() {
                     self.first_run_panel(ui, lang, theme);
                 } else {
-                    for instance in &self.rows {
-                        row_card(ui, lang, theme, instance);
+                    let mut asked: Option<(String, RowAction)> = None;
+                    for index in 0..self.rows.len() {
+                        if let Some(action) = self.row_card(ui, lang, theme, index) {
+                            asked = Some((self.rows[index].path.clone(), action));
+                        }
                         ui.add_space(rhythm::CARD_GAP);
+                    }
+                    if let Some((path, action)) = asked {
+                        match action {
+                            RowAction::Save => {
+                                let edit = self.edits.get(&path).cloned().unwrap_or_default();
+                                match instances::set_repo(&ctx, &path, &edit.repo, &edit.branch) {
+                                    Ok(_) => self.load(&ctx),
+                                    Err(error) => self.error = Some(error.to_string()),
+                                }
+                            }
+                            RowAction::Remove => {
+                                if let Err(error) = instances::remove(&ctx, &path) {
+                                    self.error = Some(error.to_string());
+                                } else {
+                                    self.load(&ctx);
+                                }
+                            }
+                            // The dashboard this opens is a screen that does not
+                            // exist yet; the button is drawn and does nothing.
+                            RowAction::Open => {}
+                        }
                     }
                 }
             });
@@ -248,60 +312,177 @@ impl Instances {
     }
 }
 
-fn row_card(ui: &mut egui::Ui, lang: Lang, theme: Theme, instance: &InstanceRow) {
-    let frame = egui::Frame::NONE
-        .fill(theme.surface())
-        .stroke(egui::Stroke::new(1.0, theme.border()))
-        .corner_radius(metrics::RADIUS_LG)
-        .inner_margin(egui::Margin::symmetric(
-            rhythm::ROW_PAD_X as i8,
-            rhythm::ROW_PAD_Y as i8,
-        ));
-    let response = frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        row_ui(ui, lang, 26.0, |ui| {
-            ui.add(Label::new(&instance.name).font(TextRole::Headline));
-            ui.add_space(8.0);
-            let ready = instance.exists && instance.is_instance;
-            let (text, color) = if ready {
-                ("instances.ready", theme.success())
-            } else {
-                ("instances.broken", theme.danger())
-            };
-            ui.add(
-                Label::new(i18n::t(lang, text))
-                    .font(TextRole::Subheadline)
-                    .color(color),
-            );
-        });
-        ui.add_space(rhythm::NAME_TO_PATH);
-        ui.add(
-            data_label(instance.path.clone(), lang)
-                .font(TextRole::Subheadline)
-                .color(theme.muted()),
-        );
-        if instance.repo.is_empty() {
-            ui.add(
-                Label::new(i18n::t(lang, "instances.repoNone"))
-                    .text_size(13.0)
-                    .color(theme.muted()),
-            );
-        } else {
-            ui.add(
-                Label::new(i18n::t_args(
-                    lang,
-                    "instances.repoLinked",
-                    &[("repo", &instance.repo), ("branch", &instance.branch)],
-                ))
-                .font(TextRole::Subheadline)
-                .color(theme.muted()),
-            );
-        }
-    });
-    let _ = &response;
+impl Instances {
+    /// One `.card` row: the name and its state chip, the path under it, the
+    /// repository and branch fields with Save, the line that says what the
+    /// repository means, then Open and Remove. The order, the chip's metrics and
+    /// the `.input`/`.btn-sm` metrics are the reference's; the steps between them
+    /// are the screen's rhythm.
+    fn row_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        lang: Lang,
+        theme: Theme,
+        index: usize,
+    ) -> Option<RowAction> {
+        let (name, path, ready, repo_linked, repo_saved, branch_saved) = {
+            let row = &self.rows[index];
+            (
+                row.name.clone(),
+                row.path.clone(),
+                row.exists && row.is_instance,
+                !row.repo.is_empty(),
+                row.repo.clone(),
+                row.branch.clone(),
+            )
+        };
+        let edit = self.edits.entry(path.clone()).or_default();
+        let mut action = None;
+
+        egui::Frame::NONE
+            .fill(theme.surface())
+            .stroke(egui::Stroke::new(1.0, theme.border()))
+            .corner_radius(metrics::RADIUS_LG)
+            .inner_margin(egui::Margin::symmetric(
+                rhythm::ROW_PAD_X as i8,
+                rhythm::ROW_PAD_Y as i8,
+            ))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+
+                row_ui(ui, lang, 24.0, |ui| {
+                    ui.add(
+                        Label::new(name.clone())
+                            .text_size(15.0)
+                            .color(theme.text()),
+                    );
+                    ui.add_space(8.0);
+                    let state = if ready {
+                        i18n::t(lang, "instances.ready")
+                    } else {
+                        i18n::t(lang, "instances.broken")
+                    };
+                    chip(ui, theme, state, ready);
+                });
+                ui.add_space(rhythm::NAME_TO_PATH);
+                ui.add(
+                    data_label(path.clone(), lang)
+                        .font(TextRole::Subheadline)
+                        .color(theme.muted()),
+                );
+
+                ui.add_space(rhythm::PATH_TO_REPO);
+                let available = ui.available_width();
+                let branch_width = 74.0;
+                let save_width = 52.0;
+                row_ui(ui, lang, 34.0, |ui| {
+                    ui.add(
+                        Label::new(i18n::t(lang, "instances.repoLabel"))
+                            .font(TextRole::Subheadline)
+                            .color(theme.muted()),
+                    );
+                    ui.add_space(10.0);
+                    let repo_width = (available - 300.0 - branch_width - save_width).max(160.0);
+                    field(
+                        ui,
+                        theme,
+                        &mut edit.repo,
+                        repo_width,
+                        i18n::t(lang, "instances.repoPlaceholder"),
+                    );
+                    ui.add_space(10.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "instances.repoBranch"))
+                            .font(TextRole::Subheadline)
+                            .color(theme.muted()),
+                    );
+                    ui.add_space(10.0);
+                    field(ui, theme, &mut edit.branch, branch_width, "main");
+                    ui.add_space(10.0);
+                    if action_button(
+                        ui,
+                        theme,
+                        i18n::t(lang, "instances.repoSave"),
+                        Btn::Secondary,
+                    ) {
+                        action = Some(RowAction::Save);
+                    }
+                });
+
+                ui.add_space(rhythm::REPO_TO_ACTIONS);
+                let line = if repo_linked {
+                    i18n::t_args(
+                        lang,
+                        "instances.repoLinked",
+                        &[("repo", &repo_saved), ("branch", &branch_saved)],
+                    )
+                } else {
+                    i18n::t(lang, "instances.repoNone").to_string()
+                };
+                ui.add(
+                    Label::new(line)
+                        .font(TextRole::Subheadline)
+                        .color(theme.muted()),
+                );
+
+                ui.add_space(rhythm::REPO_TO_ACTIONS);
+                row_ui(ui, lang, 30.0, |ui| {
+                    if action_button(ui, theme, i18n::t(lang, "instances.open"), Btn::Secondary) {
+                        action = Some(RowAction::Open);
+                    }
+                    ui.add_space(8.0);
+                    if action_button(ui, theme, i18n::t(lang, "instances.remove"), Btn::Ghost) {
+                        action = Some(RowAction::Remove);
+                    }
+                });
+            });
+        action
+    }
 }
 
-/// What this screen cannot do yet, said plainly. Ours, not the app's.
+/// The state chip: 11px/600, 2px by 8px, a full radius, and the reference's own
+/// 12% washes of the success and danger colours.
+fn chip(ui: &mut egui::Ui, theme: Theme, text: &str, ok: bool) {
+    let (color, wash) = if ok {
+        (
+            theme.success(),
+            egui::Color32::from_rgba_unmultiplied(34, 197, 94, 31),
+        )
+    } else {
+        (
+            theme.danger(),
+            egui::Color32::from_rgba_unmultiplied(239, 68, 68, 31),
+        )
+    };
+    egui::Frame::NONE
+        .fill(wash)
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            ui.add(Label::new(text).text_size(11.0).color(color));
+        });
+}
+
+/// `.input`: 8px by 12px inside, the stylesheet's radius, a `--border-strong`
+/// border on `--surface-2`, and a 13px label.
+fn field(ui: &mut egui::Ui, theme: Theme, text: &mut String, width: f32, hint: &str) {
+    let palette = theme.palette();
+    egui::Frame::NONE
+        .fill(palette.surface_2)
+        .stroke(egui::Stroke::new(1.0, palette.border_strong))
+        .corner_radius(metrics::RADIUS)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.add_sized(
+                [width, 18.0],
+                egui::TextEdit::singleline(text)
+                    .frame(egui::Frame::NONE)
+                    .hint_text(hint)
+                    .text_color(theme.text())
+                    .font(egui::FontId::proportional(13.0)),
+            );
+        });
+}
 
 /// `.btn`, `.btn-primary`, `.btn-ghost`, all at `.btn-sm`'s metrics: 5px/10px
 /// padding, a 12px label, the stylesheet's radius and a 1px border.
