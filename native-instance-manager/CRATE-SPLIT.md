@@ -14,18 +14,32 @@ These four files and one placeholder contain no Tauri reference at all (checked 
 | File | Lines | Commands | Tests | Note |
 | --- | --- | --- | --- | --- |
 | `cli.rs` | 352 | 0 | 10 | argument parsing, usage text |
-| `cli_run.rs` | 558 | 0 | 10 | the whole console program: status, deploy, update, migrate |
+| `cli_run.rs` | 558 | 0 | 10 | the whole console program; it also needs `instances`, `github` and `core_sync`, so it travels with them (commit 3), not with this group |
 | `content.rs` | 241 | 0 | 4 | the content report walker |
 | `upstream.rs` | 190 | 0 | 7 | is upstream main ahead of this instance |
 | `runner.rs` | 3 | 0 | 0 | placeholder, keep it or drop it |
 
-Total: 1,344 lines, 31 tests, zero edits beyond their `use` paths. One exception to "zero":
+Total: 1,344 lines, 31 tests, zero edits beyond their `use` paths. Two exceptions. The first:
 `cli_run.rs` has a test that asserts `APP_IDENTIFIER` equals `tauri.conf.json`'s identifier by
 `include_str!("../tauri.conf.json")`. That path breaks when the file moves. Move that one test
 into the Tauri adapter (it is a fact about the app, not about the library) and leave the constant
 in the library.
 
-This group is the first commit, because it proves the wiring at almost no risk.
+The second exception: `cli_run.rs` is not self-contained, which I only found by tracing its
+call sites. It uses `instances::{valid_repo, is_instance_dir, parse_registry, find_instance,
+InstanceEntry}`, `github::{require_token, workflow_run_status, dispatch_workflow,
+migration_inputs, update_inputs, DEPLOY_WORKFLOW_FILE, MIGRATE_WORKFLOW_FILE,
+UPDATE_WORKFLOW_FILE}` and `core_sync::DEFAULT_BRANCH`. So the first commit moves `cli`,
+`content` and `upstream` only, and `cli_run` follows in commit 3 once those three modules are in
+the library.
+
+That split still works because of how Cargo re-exports resolve: `pub use osler_core::cli;` in
+`tauri-admin/src/lib.rs` makes `crate::cli` resolve inside the app's own `cli_run.rs`, so the app
+keeps compiling at every step. Verified with a two-crate probe here, not assumed.
+
+Rehearsed: a standalone `crates/osler-core` holding `cli.rs`, `content.rs`, `upstream.rs` plus the
+new `platform`, `ctx`, `error` and `events` modules builds and passes 21 tests with only
+`serde_json`, `serde`, `which` and `ureq` as dependencies. Nothing else was needed.
 
 ## 2. Which modules move with a mechanical edit
 
@@ -231,39 +245,52 @@ That is a separate decision for a separate day, and it is not needed to share co
 
 ## 7. The commit ladder
 
-Each commit is independently green, and each one leaves the shipped app behaving exactly as it
-did. "Green" means: `cargo test -p osler-core` passes, `cargo check` in `tauri-admin` passes,
-`cargo clippy -- -D warnings` on both, and the CLI binary still answers `osler status`.
+The re-export shim is what makes this safe: after every commit the app still compiles, because
+whatever moved is re-exported from the crate root and every existing `crate::module::item` path
+keeps resolving. Each commit is independently green and independently revertable.
 
-**Commit 1, the extraction (the first one to write):**
+The gate for every commit is the existing `ci.yml` job `Admin app: tests, build, i18n parity`,
+which installs WebKitGTK, runs `cargo test --manifest-path tauri-admin/Cargo.toml --all-targets`,
+then `cargo build --locked`, then runs the built `osler` binary and checks its `--help` lists
+commands. That is the app-side verification; it cannot be done on a box without WebKitGTK (mine
+has none), so CI is the only honest gate for the app half. The library half is verified locally.
+
+One mechanical step rides in commit 1: `tauri-admin/Cargo.lock` is committed and CI builds with
+`--locked`, so adding the path dependency requires regenerating the lock and committing it in the
+same commit, or CI fails immediately with a lock mismatch.
+
+**Commit 1, the scaffolding and the three independent files.**
 - new: `crates/osler-core/{Cargo.toml,src/lib.rs,src/platform.rs,src/ctx.rs,src/error.rs,src/events.rs}`
-- moved with `git mv`: `src/cli.rs`, `src/cli_run.rs`, `src/content.rs`, `src/upstream.rs`,
-  `src/runner.rs` into `crates/osler-core/src/`
-- `tauri-admin/Cargo.toml`: add the path dependency
-- `tauri-admin/src/lib.rs`: replace the five `pub mod` lines with
-  `pub use osler_core::{cli, cli_run, content, runner, upstream};`
-- the one test that reads `../tauri.conf.json` moves into `tauri-admin/src/lib.rs`
-- delete `tauri-admin/src/{cli.rs,cli_run.rs,content.rs,upstream.rs,runner.rs}`
-- acceptance: 31 tests run in `osler-core`; `tauri-admin` compiles; `osler status` output is
-  byte-identical to before (capture it before the change and diff after)
+- moved with `git mv`: `src/cli.rs`, `src/content.rs`, `src/upstream.rs` (and `src/runner.rs`,
+  the placeholder, or delete it)
+- `tauri-admin/Cargo.toml`: add the path dependency; regenerate and commit `Cargo.lock`
+- `tauri-admin/src/lib.rs`: `pub use osler_core::{cli, content, runner, upstream};` in place of
+  those `pub mod` lines
+- the one test that reads `../tauri.conf.json` stays in the app
+- acceptance: 21 tests in `osler-core`, `tauri-admin` compiles, CI's CLI step still sees
+  `Commands:` in `osler --help`, and the CLI's output is byte-identical to before
 
-**Commit 2, the registry:** `instances.rs` plus `Platform::config_dir`, and `Ctx` replacing
-`ProjectRoot` as the managed state (`set_project_root` becomes `ctx.set_root`). 9 commands get
-adapters. This is where the two apps start sharing something a user notices: the same
-`instances.json`.
+**Commit 2, the registry:** `instances.rs` with `Platform::config_dir`, and `Ctx` replacing
+`ProjectRoot` as the managed state (`set_project_root` becomes `ctx.set_root`). 9 command
+adapters. First user-visible sharing: one `instances.json` for both apps. `cli_run` still lives in
+the app and now resolves `crate::instances` through the re-export.
 
-**Commit 3, config and prerequisites:** `config.rs` (with `resource_dir`), `prereq.rs`,
-`credential_health.rs`, `health.rs`, `diagnostics.rs`, `worker_logs.rs`.
+**Commit 3, the network layer and the CLI:** `github.rs` and `core_sync.rs`, then `cli_run.rs`
+moves too, because its closure is now complete. 26 more command adapters. This is the commit that
+makes the console binary a library consumer, so the CI CLI step is the real proof here.
 
-**Commit 4, processes:** the runner half of `commands.rs` (file CRUD, git, build/start) with the
-runner type and the event sink, plus `deploy.rs`. This is the largest behavioural risk, so it
-lands alone, and its acceptance includes running a build and a git status from the app.
+**Commit 4, config and diagnostics:** `config.rs` (with `resource_dir`), `prereq.rs`,
+`health.rs`, `credential_health.rs`, `diagnostics.rs`, `worker_logs.rs`.
 
-**Commit 5, the network:** `github.rs`, `d1.rs`, `setup.rs`, `cf_limits.rs`, `r2_backup.rs`,
-`app_update.rs`, `core_sync.rs`, `instance_updater.rs`.
+**Commit 5, processes:** the process half of `commands.rs` (file CRUD, git, build/start) with the
+runner type and the event sink, plus `deploy.rs`. Largest behavioural risk, so it lands alone and
+its acceptance includes running a build and a `git status` from the app.
 
-**Commit 6, the cleanup:** `tauri-admin/src` is `main.rs`, `lib.rs`, `adapters.rs`, `platform.rs`.
-The command count is checked against `main.rs`'s handler list: 134, still.
+**Commit 6, the rest of the network and setup:** `d1.rs`, `setup.rs`, `cf_limits.rs`,
+`r2_backup.rs`, `app_update.rs`, `instance_updater.rs`.
+
+**Commit 7, cleanup:** `tauri-admin/src` is `main.rs`, `lib.rs`, `adapters.rs`, `platform.rs`; the
+re-export shim is gone; the handler list is checked against 134.
 
 ## 8. Traps, measured, that will bite if nobody writes them down
 
@@ -278,7 +305,13 @@ The command count is checked against `main.rs`'s handler list: 134, still.
    Keep that in the library: both apps want exactly one.
 4. **`spawn_blocking`.** 44 call sites. They must stay in the adapter, or the Tauri runtime
    blocks. The library must stay synchronous so the native app can run it on its own threads.
-5. **Error text.** The frontend maps four sentences by prefix (`Could not reach GitHub`, `Not
+5. **`Cargo.lock` and `--locked`.** CI builds the app with `--locked`. A path dependency that
+   is not reflected in `tauri-admin/Cargo.lock` fails the build before any test runs.
+6. **The app cannot be compiled without WebKitGTK**, even for `cargo test`, because the binary
+   target compiles `main.rs` and `generate_context!`. Plan every app-side verification around
+   CI, not around a local `cargo check`.
+7. **`cli_run` is not standalone.** It needs `instances`, `github` and `core_sync`; see section 1.
+8. **Error text.** The frontend maps four sentences by prefix (`Could not reach GitHub`, `Not
    signed in to GitHub`, `GitHub refused to start the workflow`, `The signed-in GitHub account is
    not allowed to change`). If those sentences change, Arabic falls back to English silently.
 
@@ -291,5 +324,6 @@ The command count is checked against `main.rs`'s handler list: 134, still.
 - the native app starts with the whole backend already working, so its first screen is a UI
   problem, not a plumbing problem.
 
-The cost, stated plainly: six commits touching the shipped app, each of which must be verified by
-running the app, not only by tests, because the tests never covered the Tauri layer.
+The cost, stated plainly: seven commits touching the shipped app, each gated by CI (tests, a
+`--locked` build, and the CLI proof) and, for the two commits that change runtime behaviour, by
+running the app.
