@@ -91,12 +91,17 @@ pub struct Configure {
     update_result: Option<UpdateOutcome>,
 }
 
-/// The config editor: the file, the tab, and the seven fields of its first tab.
+/// The config editor: the file, the tab, and the fields of every tab built so
+/// far. Each section keeps what the file held when it was read, so a save with
+/// no edit writes nothing and the file comes back byte for byte.
 pub struct ConfigEditor {
     inner: InnerTab,
     loaded: bool,
     file: serde_json::Value,
     site: [String; 7],
+    engines: Vec<EngineRow>,
+    cloud: CloudState,
+    email: EmailState,
 }
 
 impl Default for ConfigEditor {
@@ -106,6 +111,95 @@ impl Default for ConfigEditor {
             loaded: false,
             file: serde_json::Value::Null,
             site: Default::default(),
+            engines: EngineRow::all(),
+            cloud: CloudState::default(),
+            email: EmailState::default(),
+        }
+    }
+}
+
+/// One row of the Features tab: the eight engines the student app ships, in the
+/// order the reference lists them, with its enabled switch and the four
+/// optional overrides.
+struct EngineRow {
+    id: &'static str,
+    default_label: &'static str,
+    enabled: bool,
+    was_enabled: bool,
+    overrides: [String; 4],
+    were: [String; 4],
+}
+
+impl EngineRow {
+    fn all() -> Vec<Self> {
+        // id, the name the reference prints for it.
+        const ENGINES: [(&str, &str); 8] = [
+            ("quiz", "Quiz"),
+            ("bank", "Bank"),
+            ("written", "Written"),
+            ("flashcard", "Flashcards"),
+            ("osce", "OSCE"),
+            ("library", "Library"),
+            ("video", "Videos"),
+            ("exam", "Exams"),
+        ];
+        ENGINES
+            .iter()
+            .map(|(id, label)| Self {
+                id,
+                default_label: label,
+                enabled: true,
+                was_enabled: true,
+                overrides: Default::default(),
+                were: Default::default(),
+            })
+            .collect()
+    }
+}
+
+/// The Cloud tab. The three sync switches default to on when the file does not
+/// say otherwise, which is how the reference reads them.
+struct CloudState {
+    enabled: bool,
+    was_enabled: bool,
+    api_url: String,
+    was_api_url: String,
+    turnstile: String,
+    was_turnstile: String,
+    sync: [bool; 3],
+    was_sync: [bool; 3],
+}
+
+impl Default for CloudState {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            was_enabled: false,
+            api_url: String::new(),
+            was_api_url: String::new(),
+            turnstile: String::new(),
+            was_turnstile: String::new(),
+            sync: [true; 3],
+            was_sync: [true; 3],
+        }
+    }
+}
+
+/// The Email tab: one switch.
+struct EmailState {
+    enabled: bool,
+    was_enabled: bool,
+    /// A file that predates the section reads as enabled, and the reference
+    /// writes the switch on save, so this one does too.
+    absent: bool,
+}
+
+impl Default for EmailState {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            was_enabled: true,
+            absent: true,
         }
     }
 }
@@ -792,6 +886,21 @@ fn tabbar(ui: &mut egui::Ui, lang: Lang, theme: Theme, active: Tab, picked: &mut
 }
 
 impl Configure {
+    /// Write the editor's tabs back to osler.config.json and say so.
+    fn commit(&mut self, root: &PathBuf, lang: Lang) {
+        match self.config.save(root, lang) {
+            Ok(()) => {
+                self.toast = Some((i18n::t(lang, "config.saved").to_string(), false));
+            }
+            Err(message) => {
+                self.toast = Some((
+                    i18n::t_args(lang, "toast.error", &[("msg", &message)]),
+                    true,
+                ));
+            }
+        }
+    }
+
     /// The config editor: its own bar of eight tabs, and the first tab built.
     fn config_tab(
         &mut self,
@@ -860,20 +969,163 @@ impl Configure {
                     );
                 });
                 if save {
-                    match self.config.save(&root, lang) {
-                        Ok(()) => {
-                            self.toast = Some((i18n::t(lang, "config.saved").to_string(), false));
+                    self.commit(&root, lang);
+                }
+            }
+            InnerTab::Engines => {
+                let mut save = false;
+                {
+                    let engines = &mut self.config.engines;
+                    card(ui, lang, theme, |ui| {
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.tab.engines"))
+                                .font(TextRole::Headline),
+                        );
+                        ui.add_space(8.0);
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.engines.desc"))
+                                .text_size(13.0)
+                                .color(theme.muted()),
+                        );
+                        ui.add_space(16.0);
+                        for (index, row) in engines.iter_mut().enumerate() {
+                            if index > 0 {
+                                ui.add_space(12.0);
+                            }
+                            engine_card(ui, lang, theme, row);
                         }
-                        Err(message) => {
-                            self.toast = Some((
-                                i18n::t_args(lang, "toast.error", &[("msg", &message)]),
-                                true,
-                            ));
-                        }
-                    }
+                        ui.add_space(16.0);
+                        save = crate::screens::content::primary_button_for(
+                            ui,
+                            theme,
+                            i18n::t(lang, "config.save"),
+                        );
+                    });
+                }
+                if save {
+                    self.commit(&root, lang);
+                }
+            }
+            InnerTab::Cloud => {
+                let mut save = false;
+                {
+                    let cloud = &mut self.config.cloud;
+                    card(ui, lang, theme, |ui| {
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.tab.cloud"))
+                                .font(TextRole::Headline),
+                        );
+                        ui.add_space(8.0);
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.cloud.desc"))
+                                .text_size(13.0)
+                                .color(theme.muted()),
+                        );
+                        ui.add_space(16.0);
+                        switch_row(ui, lang, theme, "config.cloud.enabled", &mut cloud.enabled);
+                        ui.add_space(16.0);
+                        field(
+                            ui,
+                            lang,
+                            theme,
+                            "config.cloud.apiUrl",
+                            "config.cloud.apiUrlHint",
+                            &mut cloud.api_url,
+                        );
+                        ui.add_space(12.0);
+                        field(
+                            ui,
+                            lang,
+                            theme,
+                            "config.cloud.turnstile",
+                            "config.cloud.turnstileHint",
+                            &mut cloud.turnstile,
+                        );
+                        ui.add_space(16.0);
+                        section_label(ui, lang, theme, "config.cloud.sync");
+                        let gap = 12.0;
+                        let cell = ((ui.available_width() - gap * 2.0) / 3.0).max(80.0);
+                        row_ui(ui, lang, 54.0, |ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            for (index, key) in [
+                                "config.cloud.syncQbank",
+                                "config.cloud.syncFlashcards",
+                                "config.cloud.syncContent",
+                            ]
+                            .iter()
+                            .enumerate()
+                            {
+                                // The reference labels the cell and puts the
+                                // switch under the label, as every other
+                                // labelled cell in the editor does.
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(cell, 54.0),
+                                    column(lang),
+                                    |ui| {
+                                        // Three equal columns, as the
+                                        // reference's grid-3: the cell keeps
+                                        // its width whatever the label says.
+                                        ui.set_min_width(cell);
+                                        ui.add(
+                                            Label::new(i18n::t(lang, key))
+                                                .text_size(12.0)
+                                                .color(theme.muted()),
+                                        );
+                                        ui.add_space(6.0);
+                                        switch(ui, theme, &mut cloud.sync[index]);
+                                    },
+                                );
+                            }
+                        });
+                        ui.add_space(16.0);
+                        save = crate::screens::content::primary_button_for(
+                            ui,
+                            theme,
+                            i18n::t(lang, "config.save"),
+                        );
+                    });
+                }
+                if save {
+                    self.commit(&root, lang);
+                }
+            }
+            InnerTab::Email => {
+                let mut save = false;
+                {
+                    let email = &mut self.config.email;
+                    card(ui, lang, theme, |ui| {
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.tab.email"))
+                                .font(TextRole::Headline),
+                        );
+                        ui.add_space(8.0);
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.email.desc"))
+                                .text_size(13.0)
+                                .color(theme.muted()),
+                        );
+                        ui.add_space(16.0);
+                        switch_row(ui, lang, theme, "config.email.enabled", &mut email.enabled);
+                        ui.add_space(16.0);
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.email.relayHint"))
+                                .text_size(12.0)
+                                .color(theme.muted()),
+                        );
+                        ui.add_space(16.0);
+                        save = crate::screens::content::primary_button_for(
+                            ui,
+                            theme,
+                            i18n::t(lang, "config.save"),
+                        );
+                    });
+                }
+                if save {
+                    self.commit(&root, lang);
                 }
             }
             other => {
+                let _ = other;
                 card(ui, lang, theme, |ui| {
                     ui.add(
                         Label::new(i18n::t(lang, "configure.configPending"))
@@ -887,6 +1139,125 @@ impl Configure {
 }
 
 impl ConfigEditor {
+    /// Write the eight engine entries. A key the user did not touch is left
+    /// exactly as the file had it, including its absence, so an untouched save
+    /// rewrites nothing. A cleared override is removed, which is what the
+    /// reference does when it sets the field to undefined.
+    fn save_engines(&mut self, lang: Lang) -> Result<(), String> {
+        if !self.file.is_object() {
+            return Err(i18n::t(lang, "config.title").to_string());
+        }
+        if !self.file.get("engines").map(|e| e.is_object()).unwrap_or(false) {
+            self.file["engines"] = serde_json::json!({});
+        }
+        let Some(engines) = self.file["engines"].as_object_mut() else {
+            return Ok(());
+        };
+        for row in self.engines.iter() {
+            let entry = engines
+                .entry(row.id.to_string())
+                .or_insert_with(|| serde_json::json!({}));
+            if !entry.is_object() {
+                // A bare boolean is the old shape; the reference turns it into
+                // an object that keeps the same switch position.
+                let on = entry.as_bool().unwrap_or(true);
+                *entry = serde_json::json!({ "enabled": on });
+            }
+            let Some(map) = entry.as_object_mut() else {
+                continue;
+            };
+            if row.enabled != row.was_enabled {
+                map.insert(
+                    "enabled".to_string(),
+                    serde_json::Value::Bool(row.enabled),
+                );
+            }
+            for (index, field) in ["label", "singular", "color", "icon"].iter().enumerate() {
+                let now = row.overrides[index].trim();
+                if now == row.were[index] {
+                    continue;
+                }
+                if now.is_empty() {
+                    map.remove(*field);
+                } else {
+                    map.insert(
+                        (*field).to_string(),
+                        serde_json::Value::String(now.to_string()),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn save_cloud(&mut self, lang: Lang) -> Result<(), String> {
+        if !self.file.is_object() {
+            return Err(i18n::t(lang, "config.title").to_string());
+        }
+        if !self.file.get("cloud").map(|c| c.is_object()).unwrap_or(false) {
+            // The reference fills the section from the schema when a file
+            // predates it, and then saves it, so this window does the same.
+            self.file["cloud"] = serde_json::json!({});
+        }
+        let Some(map) = self.file["cloud"].as_object_mut() else {
+            return Ok(());
+        };
+        if self.cloud.enabled != self.cloud.was_enabled {
+            map.insert(
+                "enabled".to_string(),
+                serde_json::Value::Bool(self.cloud.enabled),
+            );
+        }
+        for (field, now, was) in [
+            ("apiUrl", &self.cloud.api_url, &self.cloud.was_api_url),
+            (
+                "turnstileSiteKey",
+                &self.cloud.turnstile,
+                &self.cloud.was_turnstile,
+            ),
+        ] {
+            let now = now.trim();
+            if now == was {
+                continue;
+            }
+            map.insert(
+                field.to_string(),
+                serde_json::Value::String(now.to_string()),
+            );
+        }
+        for (index, field) in ["syncQbank", "syncFlashcards", "syncContent"].iter().enumerate() {
+            if self.cloud.sync[index] != self.cloud.was_sync[index] {
+                map.insert(
+                    (*field).to_string(),
+                    serde_json::Value::Bool(self.cloud.sync[index]),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn save_email(&mut self, lang: Lang) -> Result<(), String> {
+        if !self.file.is_object() {
+            return Err(i18n::t(lang, "config.title").to_string());
+        }
+        if self.email.absent {
+            self.file["email"] = serde_json::json!({ "enabled": self.email.enabled });
+            self.email.absent = false;
+            self.email.was_enabled = self.email.enabled;
+            return Ok(());
+        }
+        if let Some(map) = self.file["email"].as_object_mut() {
+            if self.email.enabled != self.email.was_enabled {
+                map.insert(
+                    "enabled".to_string(),
+                    serde_json::Value::Bool(self.email.enabled),
+                );
+                self.email.was_enabled = self.email.enabled;
+            }
+        }
+        Ok(())
+    }
+
     fn path(root: &std::path::Path) -> PathBuf {
         root.join("public").join("osler.config.json")
     }
@@ -912,6 +1283,84 @@ impl ConfigEditor {
             take("supportEmail"),
             take("url"),
         ];
+        self.load_engines();
+        self.load_cloud();
+        self.load_email();
+    }
+
+    /// The eight engine entries. A missing entry, or one the file stores as a
+    /// bare boolean, reads the way the reference reads it: on unless it says
+    /// otherwise.
+    fn load_engines(&mut self) {
+        let engines = self.file.get("engines");
+        for row in self.engines.iter_mut() {
+            let entry = engines.and_then(|engines| engines.get(row.id));
+            row.enabled = match entry {
+                Some(serde_json::Value::Bool(on)) => *on,
+                Some(serde_json::Value::Object(map)) => {
+                    map.get("enabled").and_then(|on| on.as_bool()).unwrap_or(true)
+                }
+                _ => true,
+            };
+            row.was_enabled = row.enabled;
+            for (index, field) in ["label", "singular", "color", "icon"].iter().enumerate() {
+                let value = entry
+                    .and_then(|entry| entry.get(*field))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                row.overrides[index] = value.clone();
+                row.were[index] = value;
+            }
+        }
+    }
+
+    fn load_cloud(&mut self) {
+        let cloud = self.file.get("cloud");
+        let get = |field: &str| {
+            cloud
+                .and_then(|cloud| cloud.get(field))
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let on = |field: &str, fallback: bool| {
+            cloud
+                .and_then(|cloud| cloud.get(field))
+                .and_then(|value| value.as_bool())
+                .unwrap_or(fallback)
+        };
+        self.cloud = CloudState {
+            enabled: on("enabled", false),
+            was_enabled: on("enabled", false),
+            api_url: get("apiUrl"),
+            was_api_url: get("apiUrl"),
+            turnstile: get("turnstileSiteKey"),
+            was_turnstile: get("turnstileSiteKey"),
+            sync: [
+                on("syncQbank", true),
+                on("syncFlashcards", true),
+                on("syncContent", true),
+            ],
+            was_sync: [
+                on("syncQbank", true),
+                on("syncFlashcards", true),
+                on("syncContent", true),
+            ],
+        };
+    }
+
+    fn load_email(&mut self) {
+        let email = self.file.get("email");
+        let enabled = email
+            .and_then(|email| email.get("enabled"))
+            .and_then(|value| value.as_bool())
+            .unwrap_or(true);
+        self.email = EmailState {
+            enabled,
+            was_enabled: enabled,
+            absent: email.is_none(),
+        };
     }
 
     /// Write the file back, keeping every key this window does not show.
@@ -939,8 +1388,21 @@ impl ConfigEditor {
                 map.insert((*field).to_string(), serde_json::Value::String(value));
             }
         }
+        self.save_engines(lang)?;
+        self.save_cloud(lang)?;
+        self.save_email(lang)?;
         let pretty = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
         std::fs::write(Self::path(root), format!("{pretty}\n")).map_err(|e| e.to_string())?;
+        // Read back what was just written, so every section's "what the file
+        // held" matches the file. Without this a second save would compare
+        // against the state from load time and skip the write.
+        let text = std::fs::read_to_string(Self::path(root)).unwrap_or_default();
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+            self.file = value;
+        }
+        self.load_engines();
+        self.load_cloud();
+        self.load_email();
         Ok(())
     }
 }
@@ -998,6 +1460,15 @@ fn inner_bar(
             );
             ui.painter().rect_filled(rule, 0.0, palette.primary);
         }
+        if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+            let ppp = ui.ctx().pixels_per_point();
+            eprintln!(
+                "OSLER_RECT inner label={:?} px={:.0},{:.0} ppp={ppp}",
+                text,
+                rect.center().x * ppp,
+                rect.center().y * ppp,
+            );
+        }
         if response.clicked() {
             *picked = Some(*tab);
         }
@@ -1013,14 +1484,25 @@ fn inner_bar(
 /// One labelled field: the label, the input, and the line that says what it
 /// feeds and what happens when it is left empty.
 fn field(ui: &mut egui::Ui, lang: Lang, theme: Theme, label: &str, help: &str, value: &mut String) {
-    let palette = theme.palette();
     ui.add(
         Label::new(i18n::t(lang, label))
             .text_size(13.0)
             .color(theme.muted()),
     );
     ui.add_space(6.0);
-    let width = ui.available_width();
+    input_box(ui, theme, value, ui.available_width());
+    ui.add_space(4.0);
+    ui.add(
+        Label::new(i18n::t(lang, help))
+            .text_size(11.0)
+            .color(theme.dim()),
+    );
+}
+
+/// The input itself: `--surface-2`, a strong border, 6/12 padding, 13px text.
+/// Its width is the box, not the text: the box fills what it is given.
+fn input_box(ui: &mut egui::Ui, theme: Theme, value: &mut String, width: f32) {
+    let palette = theme.palette();
     egui::Frame::NONE
         .fill(palette.surface_2)
         .stroke(Stroke::new(1.0, palette.border_strong))
@@ -1028,19 +1510,199 @@ fn field(ui: &mut egui::Ui, lang: Lang, theme: Theme, label: &str, help: &str, v
         .inner_margin(egui::Margin::symmetric(12, 6))
         .show(ui, |ui| {
             ui.add_sized(
-                [width - 26.0, 20.0],
+                [(width - 26.0).max(24.0), 20.0],
                 egui::TextEdit::singleline(value)
                     .frame(egui::Frame::NONE)
                     .text_color(theme.text())
                     .font(egui::FontId::proportional(13.0)),
             );
         });
-    ui.add_space(4.0);
-    ui.add(
-        Label::new(i18n::t(lang, help))
-            .text_size(11.0)
-            .color(theme.dim()),
+}
+
+/// The reference's switch: a 40x22 pill, --primary when on and --border when
+/// off, with an 18px white dot inset 2px that sits at the end when on.
+fn switch(ui: &mut egui::Ui, theme: Theme, on: &mut bool) -> bool {
+    let palette = theme.palette();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(40.0, 22.0), Sense::click());
+    let fill = if *on { palette.primary } else { theme.border() };
+    ui.painter().rect_filled(rect, 11.0, fill);
+    let dot_x = if *on {
+        rect.left() + 2.0 + 18.0
+    } else {
+        rect.left() + 2.0
+    };
+    ui.painter().circle_filled(
+        pos2(dot_x + 9.0, rect.center().y),
+        9.0,
+        egui::Color32::WHITE,
     );
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        eprintln!(
+            "OSLER_RECT switch id={:?} px={:.0},{:.0} ppp={ppp}",
+            ui.next_auto_id(),
+            rect.center().x * ppp,
+            rect.center().y * ppp,
+        );
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if response.clicked() {
+        *on = !*on;
+        return true;
+    }
+    false
+}
+
+/// A switch and its sentence, side by side: the switch at the start of the
+/// line, the words after it.
+fn switch_row(ui: &mut egui::Ui, lang: Lang, theme: Theme, key: &str, on: &mut bool) {
+    row_ui(ui, lang, 22.0, |ui| {
+        switch(ui, theme, on);
+        ui.add_space(8.0);
+        ui.add(
+            Label::new(i18n::t(lang, key))
+                .text_size(14.0)
+                .color(theme.text()),
+        );
+    });
+}
+
+/// One engine in the Features tab: its name and switch on one line, then the
+/// four optional overrides in a grid of four, on `--surface-2`.
+fn engine_card(ui: &mut egui::Ui, lang: Lang, theme: Theme, row: &mut EngineRow) {
+    let palette = theme.palette();
+    egui::Frame::NONE
+        .fill(palette.surface_2)
+        .stroke(Stroke::new(1.0, theme.border()))
+        .corner_radius(metrics::RADIUS_LG)
+        .inner_margin(egui::Margin::symmetric(16, 16))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width() - 2.0);
+            ui.with_layout(column(lang), |ui| {
+                // Name at the start of the line, then the state and the switch
+                // at the end, drawn into one measured row.
+                let width = ui.available_width();
+                let (bar, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
+                let rtl = lang.rtl();
+                let name = crate::text::galley(
+                    ui,
+                    row.default_label.to_string(),
+                    egui::FontId::proportional(14.0),
+                    theme.text(),
+                );
+                let name_x = if rtl {
+                    bar.right() - name.size().x
+                } else {
+                    bar.left()
+                };
+                ui.painter().galley(
+                    pos2(name_x, bar.center().y - name.size().y / 2.0),
+                    name,
+                    theme.text(),
+                );
+                let switch_rect = Rect::from_min_size(
+                    pos2(
+                        if rtl { bar.left() } else { bar.right() - 40.0 },
+                        bar.center().y - 11.0,
+                    ),
+                    Vec2::new(40.0, 22.0),
+                );
+                let state_color = if row.enabled {
+                    palette.primary
+                } else {
+                    theme.muted()
+                };
+                let state_key = if row.enabled {
+                    "config.engines.enabled"
+                } else {
+                    "config.engines.disabled"
+                };
+                let state = crate::text::galley(
+                    ui,
+                    i18n::t(lang, state_key).to_string(),
+                    egui::FontId::proportional(12.0),
+                    state_color,
+                );
+                let state_x = if rtl {
+                    switch_rect.right() + 8.0
+                } else {
+                    switch_rect.left() - 8.0 - state.size().x
+                };
+                ui.painter().galley(
+                    pos2(state_x, bar.center().y - state.size().y / 2.0),
+                    state,
+                    state_color,
+                );
+                let response = ui.interact(
+                    switch_rect,
+                    ui.scope_id().with(("config-engine-switch", row.id)),
+                    Sense::click(),
+                );
+                let fill = if row.enabled {
+                    palette.primary
+                } else {
+                    theme.border()
+                };
+                ui.painter().rect_filled(switch_rect, 11.0, fill);
+                let dot_x = if row.enabled {
+                    switch_rect.left() + 2.0 + 18.0
+                } else {
+                    switch_rect.left() + 2.0
+                };
+                ui.painter().circle_filled(
+                    pos2(dot_x + 9.0, switch_rect.center().y),
+                    9.0,
+                    egui::Color32::WHITE,
+                );
+                if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+                    let ppp = ui.ctx().pixels_per_point();
+                    eprintln!(
+                        "OSLER_RECT engine-switch id={:?} px={:.0},{:.0} ppp={ppp}",
+                        row.id,
+                        switch_rect.center().x * ppp,
+                        switch_rect.center().y * ppp,
+                    );
+                }
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if response.clicked() {
+                    row.enabled = !row.enabled;
+                }
+
+                ui.add_space(12.0);
+                let gap = 12.0;
+                let cell = ((ui.available_width() - gap * 3.0) / 4.0).max(60.0);
+                row_ui(ui, lang, 52.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for (index, key) in [
+                        "config.engines.overrideLabel",
+                        "config.engines.overrideSingular",
+                        "config.engines.overrideColor",
+                        "config.engines.overrideIcon",
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(cell, 52.0),
+                            column(lang),
+                            |ui| {
+                                ui.add(
+                                    Label::new(i18n::t(lang, key))
+                                        .text_size(12.0)
+                                        .color(theme.muted()),
+                                );
+                                ui.add_space(4.0);
+                                input_box(ui, theme, &mut row.overrides[index], cell);
+                            },
+                        );
+                    }
+                });
+            });
+        });
 }
 
 /// The language card's two options: `grid grid-2` capped at 480px, each a card
