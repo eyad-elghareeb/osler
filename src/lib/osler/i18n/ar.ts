@@ -508,6 +508,7 @@ export const ar = {
     "settings.account.title": "الحساب والأمان",
     "settings.account.subtitle": "إدارة ملفك الشخصي، بيانات الدخول، المزودين المتصلين، والمزامنة السحابية",
     "settings.account.localGuest": "حساب ضيف محلي",
+    "settings.account.unconfirmed": "تعذّر تأكيد حسابك مع الخادم. حتى يستجيب، تعتبرك هذه الصفحة مسجّل الخروج محليًا؛ وتقدّمك المحلي لم يتأثر.",
     "settings.account.localGuestDesc": "تقدّمك محفوظ محليًا في هذا المتصفح. سجّل الدخول أو أنشئ حسابًا سحابيًا لتمكين المزامنة التلقائية عبر الأجهزة.",
     "settings.account.cloudAccount": "حساب سحابي",
     "settings.account.role": "الدور",

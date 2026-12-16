@@ -508,6 +508,7 @@ export const en = {
     "settings.account.title": "Account & Security",
     "settings.account.subtitle": "Manage your profile, login credentials, connected providers, and cloud sync",
     "settings.account.localGuest": "Local Guest Account",
+    "settings.account.unconfirmed": "We could not confirm your account with the server. Until it answers, this page treats you as signed out here; your local progress is unaffected.",
     "settings.account.localGuestDesc": "Your progress is saved locally in this browser. Sign in or create a Cloud account to enable automatic sync across devices.",
     "settings.account.cloudAccount": "Cloud Account",
     "settings.account.role": "Role",
