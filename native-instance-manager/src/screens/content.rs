@@ -506,8 +506,17 @@ fn card(ui: &mut egui::Ui, lang: Lang, theme: Theme, kind: &str, pack: &Value, r
                 // One Label, added straight into the card's column: the row
                 // layouts and hand-placed galleys both painted the Arabic tags
                 // as nothing, while a Label in this column paints them.
+                // The first tag decides the paragraph's direction, and most of
+                // these are Latin terms, so in Arabic the line is opened with a
+                // right-to-left mark to start at the card's own edge.
+                let joined = tags.join(" \u{00B7} ");
+                let text = if lang.rtl() {
+                    format!("\u{200F}{joined}")
+                } else {
+                    joined
+                };
                 ui.add(
-                    Label::new(tags.join(" \u{00B7} "))
+                    Label::new(text)
                         .font(TextRole::Body)
                         .color(theme.muted())
                         .max_lines(1),
