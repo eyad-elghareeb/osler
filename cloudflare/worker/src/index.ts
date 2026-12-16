@@ -1735,14 +1735,30 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
  * devices" and password change: other devices lose their silent re-auth
  * path and fall back to the login screen, while this device keeps working.
  */
-async function revokeOtherRefreshTokens(env: Env, userId: string, keepRawToken?: string): Promise<void> {
-  if (typeof keepRawToken === "string" && keepRawToken.length >= 32) {
-    await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND token_hash != ?")
-      .bind(now(), userId, await sha256(keepRawToken)).run();
-  } else {
-    await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
-      .bind(now(), userId).run();
-  }
+/**
+ * Revoke every refresh token of `userId` except the caller's own.
+ *
+ * The caller's row is kept two ways: by hash when the device sent its raw
+ * token, and by the session it is using. The session binding is what makes
+ * this safe when the client cannot read its raw token (blocked storage, a
+ * device that signed in before the token existed): the old code fell through
+ * to a blanket revoke in that case, so "sign out all other devices" also
+ * killed this device's silent re-auth and signed the user out of the device
+ * they were holding at the next session expiry.
+ */
+export async function revokeOtherRefreshTokens(
+  env: Env,
+  userId: string,
+  keepRawToken?: string,
+  keepSessionId?: string,
+): Promise<void> {
+  // Empty strings match no row, so an absent hash or session id keeps nothing
+  // extra - the password-change path still revokes everything.
+  const keepHash = typeof keepRawToken === "string" && keepRawToken.length >= 32 ? await sha256(keepRawToken) : "";
+  const keepSid = typeof keepSessionId === "string" ? keepSessionId : "";
+  await env.DB.prepare(
+    "UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND token_hash != ? AND (session_id IS NULL OR session_id != ?)",
+  ).bind(now(), userId, keepHash, keepSid).run();
 }
 
 // ─── Sync merging ────────────────────────────────────────────────────────────
@@ -12350,7 +12366,7 @@ export default {
           .bind(now(), session.user.id, session.sessionId).run();
         // Other devices lose their silent re-auth path too — otherwise
         // "sign out all other devices" wouldn't sign them out at all.
-        await revokeOtherRefreshTokens(env, session.user.id, revokeBody.refreshToken);
+        await revokeOtherRefreshTokens(env, session.user.id, revokeBody.refreshToken, session.sessionId);
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "DELETE" && url.pathname.startsWith("/v1/account/sessions/")) {
