@@ -13,7 +13,19 @@
  * Source-level: the repo has no DOM harness, and the invariant is control flow
  * a reviewer can read.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+
+
+/** Every .tsx under the admin components, sorted. */
+function listAdminTsx(dir = "src/components/osler/admin") {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) out.push(...listAdminTsx(path));
+    else if (entry.name.endsWith(".tsx")) out.push(path);
+  }
+  return out.sort();
+}
 
 const failures = [];
 const read = (p) => readFileSync(p, "utf8");
@@ -141,6 +153,30 @@ check(
 );
 for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   check(read(dict).includes('"qbank.notes.editor.saveFailed"'), `${dict} is missing qbank.notes.editor.saveFailed`);
+}
+
+
+// --- the class, generically ----------------------------------------------
+// Every admin file that renders an empty state must have decided about failure
+// before it: either a failure branch of its own, or a parent that gates it. The
+// four exceptions below are the shared primitives themselves and two purely
+// presentational screens.
+const EMPTY_STATE_ALLOWED = new Set([
+  "src/components/osler/admin/load-failed-state.tsx",
+  "src/components/osler/admin/admin-table.tsx",
+  "src/components/osler/admin/analytics/analytics-cloudflare-limits.tsx",
+  "src/components/osler/admin/exams-admin/folders.tsx",
+]);
+const FAILURE_BRANCH = /(if\s*\([^)]*(?:[Ff]ailed|[Ee]rror)[^)]*\)|(?:[Ff]ailed|[Ee]rror)\s*(?:\?|\|\||&&))/;
+for (const file of listAdminTsx()) {
+  const text = read(file);
+  const first = text.indexOf("<EmptyState");
+  if (first === -1) continue;
+  if (EMPTY_STATE_ALLOWED.has(file)) continue;
+  check(
+    FAILURE_BRANCH.test(text.slice(0, first)),
+    `${file} renders an empty state without deciding about failure first`,
+  );
 }
 
 if (failures.length) {
