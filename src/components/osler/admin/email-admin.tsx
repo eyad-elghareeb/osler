@@ -10,16 +10,17 @@ import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { emailApi, type EmailOverview } from "@/components/osler/admin/admin-api";
 import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
+import { dateLocale, type UiLang } from "@/lib/osler/i18n";
 
-function fmtTime(ts: number | null | undefined): string {
+function fmtTime(ts: number | null | undefined, lang: UiLang): string {
   if (!ts) return "—";
-  return new Date(ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return new Date(ts).toLocaleString(dateLocale(lang), { dateStyle: "medium", timeStyle: "short" });
 }
 
 /** Admin → Email: provider status, relay health, delivery stats, and the
  *  recent delivery log (outgoing mail + provider response outcomes). */
 export function EmailAdmin() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [data, setData] = useState<EmailOverview | null>(null);
   const [loading, setLoading] = useState(false);
   // Deferred: the overview (relay health probe included) waits for a click.
@@ -206,7 +207,7 @@ export function EmailAdmin() {
         <StatTile label={t("admin.email.stat.total")} value={data.stats.total} icon={Mail} color="primary" />
         <StatTile label={t("admin.email.stat.today")} value={data.stats.today} icon={Send} color="info" />
         <StatTile label={t("admin.email.stat.failed")} value={data.stats.failed} icon={AlertTriangle} color={data.stats.failed > 0 ? "warning" : "success"} />
-        <StatTile label={t("admin.email.stat.lastSent")} value={<span className="text-sm font-semibold text-foreground">{fmtTime(data.stats.lastSentAt)}</span>} icon={Clock} color="primary" />
+        <StatTile label={t("admin.email.stat.lastSent")} value={<span className="text-sm font-semibold text-foreground">{fmtTime(data.stats.lastSentAt, lang)}</span>} icon={Clock} color="primary" />
       </div>
 
       {/* Delivery log */}
@@ -239,7 +240,7 @@ export function EmailAdmin() {
                 <tbody>
                   {logPage.map((entry, i) => (
                     <tr key={`${entry.createdAt}-${i}`} className="hover:bg-muted/30">
-                      <td className="text-muted-foreground whitespace-nowrap">{fmtTime(entry.createdAt)}</td>
+                      <td className="text-muted-foreground whitespace-nowrap">{fmtTime(entry.createdAt, lang)}</td>
                       <td className="max-w-[220px] truncate font-mono text-2xs" title={entry.to}>{entry.to}</td>
                       <td className="max-w-[240px] truncate" title={entry.subject}>{entry.subject}</td>
                       <td className="font-mono text-2xs text-muted-foreground">{entry.provider}</td>

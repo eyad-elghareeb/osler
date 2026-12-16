@@ -135,6 +135,7 @@ const ConvertDialog = dynamic(
 );
 import { convertOptionsFrom } from "@/components/osler/admin/content-studio/converters";
 import { studioFolderForKey } from "@/components/osler/admin/content-studio/types";
+import { dateLocale } from "@/lib/osler/i18n";
 import {
   PublishDivergedDialog,
   LIVE_DIVERGED_MARKER,
@@ -193,7 +194,7 @@ interface ContentEditorProps {
 type EditorMode = "form" | "code";
 
 export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilities }: ContentEditorProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { settings, update: updateSettings } = useAdminSettings();
   const identity = useAdminIdentity();
   const { toast } = useToast();
@@ -1776,7 +1777,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           {!dirty && lastSavedAt && (
             <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground/70 sm:inline-flex">
               <CheckCircle2 className="size-3" />
-              {t("admin.content.editor.lastSaved", { time: new Date(lastSavedAt).toLocaleTimeString() })}
+              {t("admin.content.editor.lastSaved", { time: new Date(lastSavedAt).toLocaleTimeString(dateLocale(lang)) })}
             </span>
           )}
         </div>
@@ -2215,7 +2216,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 </div>
                 <div className="min-w-0">
                   <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.updated")}</dt>
-                  <dd className="mt-0.5 truncate">{new Date(obj.updated_at).toLocaleString()}</dd>
+                  <dd className="mt-0.5 truncate">{new Date(obj.updated_at).toLocaleString(dateLocale(lang))}</dd>
                 </div>
                 {settings.showAdvancedFields && (
                   <>
@@ -2232,18 +2233,18 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                     </div>
                     <div className="min-w-0">
                       <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.created")}</dt>
-                      <dd className="mt-0.5">{new Date(obj.created_at).toLocaleString()}</dd>
+                      <dd className="mt-0.5">{new Date(obj.created_at).toLocaleString(dateLocale(lang))}</dd>
                     </div>
                     {obj.submitted_at && (
                       <div className="min-w-0">
                         <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.submitted")}</dt>
-                        <dd className="mt-0.5">{new Date(obj.submitted_at).toLocaleString()}</dd>
+                        <dd className="mt-0.5">{new Date(obj.submitted_at).toLocaleString(dateLocale(lang))}</dd>
                       </div>
                     )}
                     {obj.reviewed_at && (
                       <div className="min-w-0">
                         <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.reviewed")}</dt>
-                        <dd className="mt-0.5">{new Date(obj.reviewed_at).toLocaleString()}</dd>
+                        <dd className="mt-0.5">{new Date(obj.reviewed_at).toLocaleString(dateLocale(lang))}</dd>
                       </div>
                     )}
                   </>

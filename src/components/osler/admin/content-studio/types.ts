@@ -17,6 +17,7 @@ import type { ContentType } from "@/components/osler/admin/admin-api";
 // Re-exported so every studio module can import the node shape from one place.
 export type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
+import { dateLocale, type UiLang } from "@/lib/osler/i18n";
 
 // ── R2 item shape (a single key in content-files/ or content-staging/) ──────
 
@@ -360,11 +361,18 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function formatRelativeTime(ts: number): string {
+/** "5 min ago" in the admin's own language: the labels were hardcoded English
+ *  ("just now", "5m ago") inside a UI that switches to Arabic, and the older
+ *  timestamps handed the date format to the device. */
+export function formatRelativeTime(
+  ts: number,
+  t: (key: any, params?: Record<string, string | number>) => string,
+  lang: UiLang,
+): string {
   const diff = Date.now() - ts;
-  if (diff < 60_000) return "just now";
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d ago`;
-  return new Date(ts).toLocaleDateString();
+  if (diff < 60_000) return t("dash.timeAgo.justNow");
+  if (diff < 3_600_000) return t("dash.timeAgo.minutes", { n: Math.floor(diff / 60_000) });
+  if (diff < 86_400_000) return t("dash.timeAgo.hours", { n: Math.floor(diff / 3_600_000) });
+  if (diff < 7 * 86_400_000) return t("dash.timeAgo.days", { n: Math.floor(diff / 86_400_000) });
+  return new Date(ts).toLocaleDateString(dateLocale(lang));
 }

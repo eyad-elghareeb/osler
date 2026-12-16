@@ -567,7 +567,7 @@ function ListRow({
   onDoubleClick: () => void;
   onDropOnFolder?: (e: React.DragEvent, node: ContentTreeNode) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const status = node.cloudObject?.status;
   const isFolder = node.kind === "folder";
   const [dropActive, setDropActive] = React.useState(false);
@@ -666,7 +666,7 @@ function ListRow({
 
       {/* Updated */}
       <div className="text-xs text-muted-foreground">
-        {node.cloudObject?.updated_at ? formatRelativeTime(node.cloudObject.updated_at) : "—"}
+        {node.cloudObject?.updated_at ? formatRelativeTime(node.cloudObject.updated_at, t, lang) : "—"}
       </div>
     </Button>
   );

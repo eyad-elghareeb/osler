@@ -16,6 +16,7 @@ import { useAdminSettings } from "@/components/osler/admin/admin-settings-contex
 import { useToast } from "@/hooks/use-toast";
 import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 import { downloadBlob } from "@/lib/osler/download";
+import { dateLocale } from "@/lib/osler/i18n";
 
 const ACTION_COLORS: Record<string, string> = {
   change_role:      "bg-primary-soft text-primary border-primary/30",
@@ -68,7 +69,7 @@ function actionLabel(t: (k: never) => string, action: string): string {
 }
 
 export function AuditLogTable() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast } = useToast();
   const { settings } = useAdminSettings();
   const [entries, setEntries] = useState<AdminAuditEntry[]>([]);
@@ -303,7 +304,7 @@ export function AuditLogTable() {
             label: t("admin.audit.col.when"),
             render: (entry) => (
               <span className="text-muted-foreground whitespace-nowrap text-xs">
-                {new Date(entry.createdAt).toLocaleString()}
+                {new Date(entry.createdAt).toLocaleString(dateLocale(lang))}
               </span>
             ),
           },

@@ -40,7 +40,7 @@ import { resolveImageForPreview } from "@/components/osler/admin/editors/image-u
 import type { CardAssetBase } from "@/lib/osler/flashcard-render";
 import { renderRichText } from "@/lib/osler/richtext";
 import type { Flashcard } from "@/lib/osler/types";
-import { choiceLetter, type StringKey } from "@/lib/osler/i18n";
+import { choiceLetter, dateLocale, type StringKey, type UiLang } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
@@ -68,8 +68,8 @@ const ROLE_I18N: Record<string, StringKey> = {
   admin: "admin.users.roles.admin",
 };
 
-function formatDate(ts: number): string {
-  return new Date(ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+function formatDate(ts: number, lang: UiLang): string {
+  return new Date(ts).toLocaleString(dateLocale(lang), { dateStyle: "medium", timeStyle: "short" });
 }
 
 /** Scroll container with a bottom fade hint while content overflows it — so
@@ -259,7 +259,7 @@ function TicketRow({ ticket, threadCount, onOpen }: {
   threadCount: number;
   onOpen: (ticket: AdminSupportTicket) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const SourceIcon = SOURCE_ICON[ticket.source] ?? Settings2;
   return (
     <button
@@ -281,7 +281,7 @@ function TicketRow({ ticket, threadCount, onOpen }: {
           )}
         </span>
         <span className="block text-xs text-muted-foreground truncate">
-          {ticket.username || t("support.contextGuest")} · {formatDate(ticket.createdAt)} · {ticket.source} · {t(TICKET_CATEGORY_I18N[ticket.category])}
+          {ticket.username || t("support.contextGuest")} · {formatDate(ticket.createdAt, lang)} · {ticket.source} · {t(TICKET_CATEGORY_I18N[ticket.category])}
         </span>
       </span>
       <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-2xs font-medium", STATUS_BADGE_CLASS[ticket.status])}>
@@ -411,7 +411,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
   onUpdated: (t: AdminSupportTicket) => void;
   onDeleted: (id: string) => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast } = useToast();
   const router = useRouter();
   const [status, setStatus] = useState(ticket.status);
@@ -558,7 +558,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
           <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>{ticket.username || t("support.contextGuest")}</span>
             <span>·</span>
-            <span>{formatDate(ticket.createdAt)}</span>
+            <span>{formatDate(ticket.createdAt, lang)}</span>
             <span>·</span>
             <Badge variant="outline" className="px-1.5 py-0 text-2xs">{ticket.source}</Badge>
             <Badge variant="outline" className="px-1.5 py-0 text-2xs">{t(TICKET_CATEGORY_I18N[ticket.category])}</Badge>
@@ -582,7 +582,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
                   {[
                     ticket.userInfo.email,
                     ticket.userInfo.role ? t(ROLE_I18N[ticket.userInfo.role] ?? "admin.users.roles.student") : null,
-                    ticket.userInfo.createdAt ? `${t("admin.users.col.joined")} ${new Date(ticket.userInfo.createdAt).toLocaleDateString(undefined, { dateStyle: "medium" })}` : null,
+                    ticket.userInfo.createdAt ? `${t("admin.users.col.joined")} ${new Date(ticket.userInfo.createdAt).toLocaleDateString(dateLocale(lang), { dateStyle: "medium" })}` : null,
                   ].filter(Boolean).join(" · ")}
                 </span>
               </div>
@@ -602,7 +602,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
                 .map((m) => (
                   <div key={m.id} className="grid gap-1 border-t border-border pt-2 first:border-t-0 first:pt-0">
                     <div className="text-xs text-muted-foreground tabular-nums">
-                      {m.username || t("support.contextGuest")} · {formatDate(m.createdAt)}
+                      {m.username || t("support.contextGuest")} · {formatDate(m.createdAt, lang)}
                     </div>
                     <p className="text-sm whitespace-pre-wrap break-words">{m.message}</p>
                     {m.reply && (

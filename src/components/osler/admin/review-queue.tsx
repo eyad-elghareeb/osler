@@ -16,7 +16,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useI18n } from "@/components/osler/i18n-provider";
-import type { StringKey } from "@/lib/osler/i18n";
+import { dateLocale, type StringKey } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import { isTextInput } from "@/lib/osler/shortcuts";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -66,7 +66,7 @@ const PROGRESS_LABEL: Record<BatchKind, StringKey> = {
 };
 
 export function ReviewQueue() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast } = useToast();
   const router = useRouter();
 
@@ -740,7 +740,7 @@ export function ReviewQueue() {
                         <span>{t("admin.review.submittedBy", { name: `@${item.creator_username}` })}</span>
                       )}
                       {item.submitted_at && (
-                        <span>{t("admin.review.submittedAt", { date: new Date(item.submitted_at).toLocaleDateString() })}</span>
+                        <span>{t("admin.review.submittedAt", { date: new Date(item.submitted_at).toLocaleDateString(dateLocale(lang)) })}</span>
                       )}
                       {waitDays >= 1 && (
                         <span className={cn(

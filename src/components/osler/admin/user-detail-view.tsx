@@ -66,6 +66,7 @@ import {
 } from "@/components/osler/admin/admin-api";
 import { SectionHeading, LoadingState, EmptyState, StatTile, AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { useToast } from "@/hooks/use-toast";
+import { dateLocale } from "@/lib/osler/i18n";
 
 interface UserDetailViewProps {
   userId: string;
@@ -91,7 +92,7 @@ const KIND_META: Array<{
 ];
 
 export function UserDetailView({ userId }: UserDetailViewProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const router = useRouter();
   const { toast } = useToast();
 
@@ -335,12 +336,12 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
           <div className="space-y-4">
             <Field icon={User} label={t("admin.userDetail.field.username")} value={`@${user.username}`} />
             <Field icon={Mail} label={t("admin.userDetail.field.email")} value={user.email ?? "—"} />
-            <Field icon={Calendar} label={t("admin.userDetail.field.joined")} value={new Date(user.createdAt).toLocaleDateString()} />
+            <Field icon={Calendar} label={t("admin.userDetail.field.joined")} value={new Date(user.createdAt).toLocaleDateString(dateLocale(lang))} />
           </div>
           <div className="space-y-4">
             <Field icon={AtSign} label={t("admin.userDetail.field.displayName")} value={user.displayName} />
             <Field icon={Shield} label={t("admin.userDetail.field.role")} value={t(`admin.users.roles.${user.role}` as any)} />
-            <Field icon={Calendar} label={t("admin.userDetail.field.updated")} value={new Date(user.updatedAt).toLocaleDateString()} />
+            <Field icon={Calendar} label={t("admin.userDetail.field.updated")} value={new Date(user.updatedAt).toLocaleDateString(dateLocale(lang))} />
           </div>
         </div>
 
@@ -484,7 +485,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
               <div className="flex items-center gap-1.5">
                 <dt className="text-muted-foreground">{t("admin.userDetail.activity.lastActive")}</dt>
                 <dd className="font-semibold">
-                  {activity.lastActiveAt > 0 ? new Date(activity.lastActiveAt).toLocaleDateString() : t("admin.userDetail.progress.never")}
+                  {activity.lastActiveAt > 0 ? new Date(activity.lastActiveAt).toLocaleDateString(dateLocale(lang)) : t("admin.userDetail.progress.never")}
                 </dd>
               </div>
               <div className="flex items-center gap-1.5">
@@ -492,7 +493,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
                 <dd className="font-semibold">
                   {t("admin.userDetail.activity.days", { n: String(activity.accountAgeDays) })}
                   <span className="font-normal text-muted-foreground">
-                    {" "}· {t("admin.userDetail.activity.joinedOn", { date: new Date(user.createdAt).toLocaleDateString() })}
+                    {" "}· {t("admin.userDetail.activity.joinedOn", { date: new Date(user.createdAt).toLocaleDateString(dateLocale(lang)) })}
                   </span>
                 </dd>
               </div>
@@ -509,7 +510,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
                   footer={
                     <span className="text-xs text-muted-foreground">
                       {k.updatedAt > 0
-                        ? `${t("admin.userDetail.progress.lastSync")} ${new Date(k.updatedAt).toLocaleDateString()}`
+                        ? `${t("admin.userDetail.progress.lastSync")} ${new Date(k.updatedAt).toLocaleDateString(dateLocale(lang))}`
                         : t("admin.userDetail.progress.never")}
                     </span>
                   }
@@ -570,10 +571,10 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
                       {s.id?.slice(0, 16) ?? "—"}…
                     </td>
                     <td className="px-3 py-2.5 text-muted-foreground hidden sm:table-cell">
-                      {new Date(s.created_at).toLocaleDateString()}
+                      {new Date(s.created_at).toLocaleDateString(dateLocale(lang))}
                     </td>
                     <td className="px-3 py-2.5 text-muted-foreground hidden sm:table-cell">
-                      {new Date(s.expires_at).toLocaleDateString()}
+                      {new Date(s.expires_at).toLocaleDateString(dateLocale(lang))}
                     </td>
                   </tr>
                 ))}
@@ -622,7 +623,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
                       <StatusBadge status={item.status} />
                     </td>
                     <td className="px-3 py-2.5 text-muted-foreground hidden sm:table-cell">
-                      {new Date(item.updatedAt).toLocaleDateString()}
+                      {new Date(item.updatedAt).toLocaleDateString(dateLocale(lang))}
                     </td>
                   </tr>
                 ))}
@@ -683,7 +684,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
                         : `${Math.round(a.scorePercent * 10) / 10}%`}
                     </td>
                     <td className="px-3 py-2.5 text-muted-foreground hidden sm:table-cell">
-                      {a.submittedAt == null ? "—" : new Date(a.submittedAt).toLocaleDateString()}
+                      {a.submittedAt == null ? "—" : new Date(a.submittedAt).toLocaleDateString(dateLocale(lang))}
                     </td>
                   </tr>
                 ))}

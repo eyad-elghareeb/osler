@@ -18,21 +18,10 @@
  */
 import { readFileSync, readdirSync } from "node:fs";
 
-/** Files that still hand a date to the device locale, and why they are left. */
-const PENDING = new Map([
-  // Admin surfaces not yet converted (next pass): each needs `lang` threaded to
-  // the component that renders the timestamp.
-  ["src/components/osler/admin/user-detail-view.tsx", "admin: 9 call sites, not yet converted"],
-  ["src/components/osler/admin/content-editor.tsx", "admin: 5 call sites, not yet converted"],
-  ["src/components/osler/admin/users-table.tsx", "admin: 2 call sites, not yet converted"],
-  ["src/components/osler/admin/support-tickets-table.tsx", "admin: 2 call sites, not yet converted"],
-  ["src/components/osler/admin/analytics/analytics-ai.tsx", "admin: 2 call sites, not yet converted"],
-  ["src/components/osler/admin/review-queue.tsx", "admin: 1 call site, not yet converted"],
-  ["src/components/osler/admin/notifications-admin.tsx", "admin: 1 call site, not yet converted"],
-  ["src/components/osler/admin/email-admin.tsx", "admin: 1 call site, not yet converted"],
-  ["src/components/osler/admin/audit-log-table.tsx", "admin: 1 call site, not yet converted"],
-  ["src/components/osler/admin/content-studio/types.ts", "admin: shared helper, needs a lang param"],
-]);
+/** Files that still hand a date to the device locale. Empty: the backlog was
+ *  burned down in one pass. Keep it that way - a new entry is a decision, not a
+ *  shortcut. */
+const PENDING = new Map([]);
 
 /** Not user-visible text: a data attribute, and the helper's own source. */
 const EXEMPT = new Set([
@@ -41,6 +30,7 @@ const EXEMPT = new Set([
 ]);
 
 const PATTERN = /toLocale(?:Date|Time)?String\(\s*(?:undefined)?\s*[,)]/;
+const NUMBER_ONLY = /maximumFractionDigits|minimumFractionDigits|style:\s*"(?:percent|currency)"/;
 
 function walk(dir) {
   const out = [];
@@ -57,7 +47,7 @@ const stale = [];
 for (const file of walk("src")) {
   if (EXEMPT.has(file)) continue;
   const text = readFileSync(file, "utf8");
-  const hits = text.split("\n").filter((line) => PATTERN.test(line)).length;
+  const hits = text.split("\n").filter((line) => PATTERN.test(line) && !NUMBER_ONLY.test(line)).length;
   const pending = PENDING.get(file);
   if (hits > 0 && !pending) failures.push(`${file}: ${hits} date call(s) bypass dateLocale(lang)`);
   if (hits === 0 && pending) stale.push(`${file}: listed as pending but has no locale-less date call - drop it`);
@@ -74,4 +64,4 @@ if (failures.length) {
   console.error("Format user-facing dates with dateLocale(lang) from @/lib/osler/i18n.");
   process.exit(1);
 }
-console.log(`OK  - no unlocalized dates outside the ${PENDING.size} files still on the backlog`);
+console.log("OK  - every user-facing date goes through dateLocale(lang)");
