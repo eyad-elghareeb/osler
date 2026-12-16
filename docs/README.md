@@ -14,6 +14,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | Hand an agent the task of setting up an instance | [`agent-setup.md`](./agent-setup.md) |
 | Understand free-tier limits, DAU capacity and D1 cost traps | [`hosting-costs.md`](./hosting-costs.md) |
 | Get the full capability / tech-stack overview | [`overview.md`](./overview.md) |
+| Back up an instance, or prove a restore works before you need it | [`instance-backup-and-restore.md`](./instance-backup-and-restore.md) |
 | Compare hosting targets before deciding | [`hosting.md`](./hosting.md) |
 | Fork & customise Osler for your school | [`forking.md`](./forking.md) |
 | Understand the security model | [`security.md`](./security.md) |
@@ -45,6 +46,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | [`api-reference.md`](./api-reference.md) | Developers | Full HTTP API reference for the Worker — public, user, sync, and all 41 admin endpoints (content studio, tickets, email, analytics, instance) with curl examples, schemas, and error handling. |
 | [`cloudflare-backend.md`](./cloudflare-backend.md) | Operators / Developers | Worker backend overview, deployment steps, Google Sign-In config, environment variables, sync behavior. |
 | [`environment.md`](./environment.md) | Operators / Developers | Complete reference for all env vars, `osler.config.json` schema, `wrangler.toml` config, hardcoded constants, validation rules, precedence. |
+| [`instance-backup-and-restore.md`](./instance-backup-and-restore.md) | Operators | What an instance holds, how the D1 half and the R2 half are each backed up and restored, the scratch rehearsal that proves the procedure, and the rules that keep production out of a rehearsal. |
 | [`troubleshooting.md`](./troubleshooting.md) | Everyone | Symptom → cause → fix for ~80 common issues across build, deploy, auth, admin, sync, PWA, content, performance. |
 | [`tauri-admin.md`](./tauri-admin.md) | Operators | Tauri desktop admin app: build, first-run, setup wizard, config editor, instance generator, content editor, build runner, git ops, deployment providers, troubleshooting. |
 | [`contributing.md`](./contributing.md) | Contributors | Dev setup, coding conventions, i18n rule, git workflow, adding content packs / engine plugins / admin endpoints, releasing. |
