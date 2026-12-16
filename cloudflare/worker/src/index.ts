@@ -122,6 +122,7 @@ import {
   INVITE_REFUSED_MESSAGE,
   type InviteRow,
 } from "./access";
+import { batchBackupKey, planUndo, type BatchItemFacts } from "./content-batch-undo";
 import {
   DRY_RUN_ITEM_LIMIT,
   dryRunContent,
@@ -8388,6 +8389,151 @@ function parseAuditDetail(raw: unknown): unknown {
         verdict: dryRunVerdict(report),
         ...report,
       }, 200, origin, log);
+    }
+    // ── Publish batches: publish a set of staged files, and undo it ──
+    //
+    // The dry run says what would change; this is what makes acting on it
+    // reversible. Every file records the published object that was there before
+    // (and, when there was one, a copy of its bytes under
+    // content-batch-backup/<batch>/), so an undo can put the previous state
+    // back. The copy happens BEFORE the overwrite: an etag cannot be turned
+    // back into an object.
+    if (request.method === "POST" && path === "/v1/admin/content/publish-batch") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      const requested = Array.isArray(body.keys) ? body.keys.filter(isStagedKey) : [];
+      const keys = dedupeStagedKeys(requested);
+      if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
+      const batchLedger: OpLedger = ledgerFrom(env);
+      // Per key: a head, a backup copy (2 ops, only when a published object
+      // exists), the publish copy itself, and a head to record what landed.
+      const maxKeys = Math.min(MAX_PUBLISH_PER_RUN, Math.max(1, Math.floor((batchLedger.cap - opReserve(batchLedger.cap) - 10) / 6)));
+      const head = keys.slice(0, maxKeys);
+      const batchId = id();
+      await env.DB.prepare("INSERT INTO content_publish_batches (id, actor_id, created_at, files, published, failed, status) VALUES (?, ?, ?, ?, 0, 0, 'open')")
+        .bind(batchId, session.user.id, now(), head.length)
+        .run();
+      for (const key of head) {
+        const rel = stagedRelative(key);
+        if (!rel) continue;
+        const dstKey = `content-files/${rel}`;
+        const before = await env.CONTENT.head(dstKey);
+        let backupKey: string | null = null;
+        if (before) {
+          // Park the bytes this batch is about to overwrite.
+          backupKey = batchBackupKey(batchId, rel);
+          const prior = await env.CONTENT.get(dstKey);
+          if (prior?.body) await env.CONTENT.put(backupKey, prior.body, { httpMetadata: { contentType: guessImageContentType(rel) } });
+        }
+        const itemId = id();
+        await env.DB.prepare("INSERT INTO content_publish_batch_items (id, batch_id, staged_key, dst_key, prior_etag, prior_size, backup_key, new_etag, new_size, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'pending', ?)")
+          .bind(itemId, batchId, key, dstKey, before?.etag ?? null, before?.size ?? null, backupKey, now())
+          .run();
+      }
+      const outcome = await publishStagedBatch(env.CONTENT, head, {
+        maxPerRun: maxKeys,
+        isCategory: (cat) => cat in CATEGORY_TYPE_MAP,
+        contentTypeFor: (rel) => guessImageContentType(rel),
+        onError: (key, e) => console.error("publish-batch copy failed:", key, e),
+      });
+      // Record what the batch actually put there, so an undo can prove the file
+      // is still this batch's before it touches it.
+      for (const dstKey of outcome.published) {
+        const after = await env.CONTENT.head(dstKey);
+        await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'published', new_etag = ?, new_size = ? WHERE batch_id = ? AND dst_key = ?")
+          .bind(after?.etag ?? null, after?.size ?? null, batchId, dstKey)
+          .run();
+      }
+      for (const key of outcome.failedKeys) {
+        await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'failed' WHERE batch_id = ? AND staged_key = ?").bind(batchId, key).run();
+      }
+      for (const key of outcome.skippedKeys) {
+        await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'skipped' WHERE batch_id = ? AND staged_key = ?").bind(batchId, key).run();
+      }
+      for (const cat of outcome.categories) {
+        try { await regenerateManifestForCategory(env, cat, batchLedger); } catch (e) { console.error("manifest regen failed:", e); }
+      }
+      await env.DB.prepare("UPDATE content_publish_batches SET published = ?, failed = ? WHERE id = ?")
+        .bind(outcome.published.length, outcome.failed, batchId)
+        .run();
+      await auditLog(env, session.user.id, "publish_batch", batchId, { keys: head.length, published: outcome.published.length, failed: outcome.failed }, log);
+      return json({
+        ok: true,
+        batchId,
+        published: outcome.published,
+        failed: outcome.failed,
+        failedKeys: outcome.failedKeys,
+        skippedKeys: outcome.skippedKeys,
+        remaining: Math.max(0, keys.length - head.length) + outcome.remaining,
+        complete: outcome.complete && keys.length <= head.length,
+        categories: outcome.categories,
+      }, 200, origin, log);
+    }
+
+    {
+      const undoMatch = /^\/v1\/admin\/content\/batches\/([A-Za-z0-9_-]{1,64})\/undo$/.exec(path);
+      if (undoMatch && request.method === "POST") {
+        if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        const batchId = undoMatch[1];
+        const batch = await env.DB.prepare("SELECT * FROM content_publish_batches WHERE id = ?").bind(batchId).first<any>();
+        if (!batch) return json({ error: "No such batch" }, 404, origin, log);
+        if (batch.status === "undone") return json({ error: "That batch is already undone" }, 409, origin, log);
+        const rows = await env.DB.prepare("SELECT * FROM content_publish_batch_items WHERE batch_id = ?").bind(batchId).all<any>();
+        const items = rows.results ?? [];
+        const undoLedger: OpLedger = ledgerFrom(env);
+        const undoMax = Math.max(1, Math.min(items.length, Math.floor((undoLedger.cap - opReserve(undoLedger.cap) - 6) / 3)));
+        const facts: Array<{ item: BatchItemFacts; current: { exists: boolean; etag: string | null } }> = [];
+        for (const row of items.slice(0, undoMax)) {
+          const headNow = await env.CONTENT.head(row.dst_key);
+          facts.push({
+            item: {
+              dstKey: row.dst_key,
+              newEtag: row.new_etag ?? null,
+              backupKey: row.backup_key ?? null,
+              alreadyUndone: row.status === "undone",
+            },
+            current: { exists: Boolean(headNow), etag: headNow?.etag ?? null },
+          });
+        }
+        const plan = planUndo(facts);
+        for (const entry of plan.restore) {
+          const backup = await env.CONTENT.get(entry.backupKey!);
+          if (!backup?.body) continue;
+          await env.CONTENT.put(entry.dstKey, backup.body, { httpMetadata: { contentType: guessImageContentType(entry.dstKey) } });
+          await env.CONTENT.delete(entry.backupKey!);
+        }
+        for (const entry of plan.delete) await env.CONTENT.delete(entry.dstKey);
+        for (const entry of [...plan.restore, ...plan.delete]) {
+          await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'undone' WHERE batch_id = ? AND dst_key = ?").bind(batchId, entry.dstKey).run();
+        }
+        const remaining = Math.max(0, items.length - undoMax);
+        if (remaining === 0 && plan.nothingToDo !== true) {
+          await env.DB.prepare("UPDATE content_publish_batches SET status = 'undone', undone_at = ? WHERE id = ?").bind(now(), batchId).run();
+        }
+        await auditLog(env, session.user.id, "undo_publish_batch", batchId, { restored: plan.restore.length, deleted: plan.delete.length, conflicts: plan.conflicts.length }, log);
+        return json({
+          ok: true,
+          batchId,
+          verdict: plan.verdict,
+          restored: plan.restore.map((i) => i.dstKey),
+          deleted: plan.delete.map((i) => i.dstKey),
+          // A conflict is another admin's publish. Reported, never reverted.
+          conflicts: plan.conflicts.map((i) => ({ dstKey: i.dstKey, reason: i.reason })),
+          skipped: plan.skipped.map((i) => ({ dstKey: i.dstKey, reason: i.reason })),
+          remaining,
+          complete: remaining === 0,
+        }, 200, origin, log);
+      }
+    }
+
+    if (request.method === "GET" && path === "/v1/admin/content/batches") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      const rows = await env.DB.prepare("SELECT id, actor_id, created_at, files, published, failed, status, undone_at FROM content_publish_batches ORDER BY created_at DESC LIMIT 20").all<any>();
+      return json({ batches: rows.results ?? [] }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/publish-staged") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
