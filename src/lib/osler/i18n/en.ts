@@ -666,6 +666,7 @@ export const en = {
     "dash.goal.presetMastery": "Mastery (150)",
     "dash.goal.save": "Save Goal",
     "dash.goal.saved": "Goal updated",
+    "dash.goal.saveFailed": "Could not save the new goal. Check your device storage and try again.",
 
     "profile.streak.title": "Consistency & Study Streak",
     "profile.streak.days30": "30 Days",

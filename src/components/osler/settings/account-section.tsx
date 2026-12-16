@@ -26,6 +26,9 @@ export function AccountSettingsSection() {
   // Daily Goal state
   const [goalTarget, setGoalTarget] = React.useState(() => dailyGoal.getSync().target);
   const [goalSavedMsg, setGoalSavedMsg] = React.useState(false);
+  // Set when the write was refused. The preset and the custom field both show
+  // the target the user picked, so a silent failure would read as "set".
+  const [goalSaveFailed, setGoalSaveFailed] = React.useState(false);
   const goalDirtyRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -367,6 +370,11 @@ export function AccountSettingsSection() {
               {t("dash.goal.saved")}
             </span>
           )}
+          {goalSaveFailed && (
+            <span className="text-2xs font-medium text-amber-600 dark:text-amber-400">
+              {t("dash.goal.saveFailed")}
+            </span>
+          )}
         </div>
 
         <p className="text-xs text-muted-foreground mb-4">
@@ -381,8 +389,16 @@ export function AccountSettingsSection() {
                 key={presetVal}
                 type="button"
                 onClick={async () => {
+                  const previous = goalTarget;
                   setGoalTarget(presetVal);
-                  await dailyGoal.save({ target: presetVal });
+                  try {
+                    await dailyGoal.save({ target: presetVal });
+                  } catch {
+                    setGoalTarget(previous);
+                    setGoalSaveFailed(true);
+                    return;
+                  }
+                  setGoalSaveFailed(false);
                   setGoalSavedMsg(true);
                   haptic("selection");
                   setTimeout(() => setGoalSavedMsg(false), 2000);
@@ -420,8 +436,16 @@ export function AccountSettingsSection() {
               const val = parseInt(e.target.value, 10);
               if (!isNaN(val) && val >= 5 && val <= 500) {
                 goalDirtyRef.current = true;
+                const previous = goalTarget;
                 setGoalTarget(val);
-                await dailyGoal.save({ target: val });
+                try {
+                  await dailyGoal.save({ target: val });
+                } catch {
+                  setGoalTarget(previous);
+                  setGoalSaveFailed(true);
+                  return;
+                }
+                setGoalSaveFailed(false);
                 setGoalSavedMsg(true);
                 setTimeout(() => setGoalSavedMsg(false), 2000);
               }

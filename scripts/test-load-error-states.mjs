@@ -379,6 +379,26 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- the daily goal: a refused write must not show the new target ---------
+// `dailyGoal.save()` set the in-memory cache and the React state before it
+// awaited the write, so a rejected write left every screen showing a goal that
+// storage did not hold until the next reload put it back.
+const storageLib = read("src/lib/osler/storage.ts");
+check(
+  /await idbPut\("settings", DAILY_GOAL_SETTINGS_KEY, next\);\s*\n\s*cachedDailyGoal = next;/.test(storageLib),
+  "dailyGoal.save must persist before it moves the cache",
+);
+const accountSection = read("src/components/osler/settings/account-section.tsx");
+check(/catch \{\s*\n\s*setGoalTarget\(previous\);/.test(accountSection), "the goal presets must put the old target back when the write fails");
+check(/dash\.goal\.saveFailed/.test(accountSection), "the goal settings must say when the write was refused");
+const goalDialog = read("src/components/osler/daily-goal-dialog.tsx");
+check(/setSaveFailed\(true\);\s*\n\s*return;/.test(goalDialog), "the goal dialog must not close as if the goal was set");
+check(/dash\.goal\.saveFailed/.test(goalDialog), "the goal dialog must say when the write was refused");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"dash.goal.saveFailed"'), `${dict} is missing dash.goal.saveFailed`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

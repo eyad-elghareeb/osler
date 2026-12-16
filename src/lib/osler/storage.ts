@@ -3214,12 +3214,13 @@ export const dailyGoal = {
     const current = cachedDailyGoal ?? DEFAULT_DAILY_GOAL;
     const target = patch.target != null && patch.target > 0 ? Math.round(patch.target) : current.target;
     const next: DailyGoalSettings = { target };
+    // Persist first. If the write is refused the goal has not changed, so the
+    // cache must not move either: a cached goal that storage does not hold
+    // shows the new target on every screen until the next reload reverts it.
+    await idbPut("settings", DAILY_GOAL_SETTINGS_KEY, next);
     cachedDailyGoal = next;
     setCached("settings", DAILY_GOAL_SETTINGS_KEY, next);
-    try {
-      writeLocal(DAILY_GOAL_SETTINGS_KEY, JSON.stringify(next));
-    } catch {}
-    await idbPut("settings", DAILY_GOAL_SETTINGS_KEY, next);
+    writeLocal(DAILY_GOAL_SETTINGS_KEY, JSON.stringify(next));
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(DAILY_GOAL_EVENT));
       window.dispatchEvent(new CustomEvent("osler-settings-changed"));
