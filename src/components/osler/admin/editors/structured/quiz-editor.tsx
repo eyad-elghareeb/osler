@@ -373,7 +373,7 @@ export const ChoicesEditor = React.memo(function ChoicesEditor({
         {!readOnly && (
           <Button size="sm" variant="ghost" onClick={addChoice} className="text-xs">
             <Plus className="size-3 me-1" />
-            Add choice
+            {t("admin.studio.addChoice")}
           </Button>
         )}
       </div>

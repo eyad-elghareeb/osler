@@ -3,6 +3,7 @@
 import { ListChecks, CheckCircle2, Circle, Activity, User, AlertTriangle, Stethoscope } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SessionQuestion } from "./shared";
+import { useI18n } from "@/components/osler/i18n-provider";
 import { rubricLabel } from "@/lib/osler/qbank-pool";
 
 
@@ -86,6 +87,7 @@ export function OsceEngineView({
   submitted: boolean;
   onRubricToggle: (idx: number) => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="mt-6 space-y-4" dir={contentDir}>
       {/* Patient scenario */}
@@ -97,7 +99,7 @@ export function OsceEngineView({
           <div className="flex items-center gap-2 mb-2">
             <Activity className="size-4 text-primary" />
             <h3 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-              Patient Scenario
+              {t("osce.station.patientScenario")}
             </h3>
           </div>
         </div>
@@ -108,7 +110,7 @@ export function OsceEngineView({
         <div className="bg-destructive/10 border border-destructive/25 rounded-xl p-4">
           <h4 className="flex items-center gap-2 text-sm font-semibold mb-2 text-destructive">
             <AlertTriangle className="size-4" />
-            Red Flags
+            {t("osce.station.redFlags")}
           </h4>
           <ul className="space-y-1">
             {question.redFlags.map((flag, i) => (
@@ -126,7 +128,7 @@ export function OsceEngineView({
         <div className="osler-card--default">
           <h4 className="flex items-center gap-2 text-sm font-semibold mb-2">
             <Stethoscope className="size-4 text-primary" />
-            Differential Diagnosis
+            {t("osce.station.differential")}
           </h4>
           <div className="flex flex-wrap gap-1.5">
             {question.differential.map((d, i) => (
@@ -147,10 +149,10 @@ export function OsceEngineView({
           <div className="flex items-center justify-between mb-1">
             <h4 className="flex items-center gap-2 text-sm font-semibold">
               <ListChecks className="size-4 text-primary" />
-              Performance Rubric
+              {t("osce.station.rubric")}
             </h4>
             <span className="text-xs text-muted-foreground">
-              Score:{" "}
+              {t("osce.station.score")}{" "}
               <span className="font-semibold text-foreground">
                 {rubricState.filter(Boolean).length}
               </span>{" "}

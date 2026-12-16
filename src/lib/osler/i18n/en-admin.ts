@@ -1067,6 +1067,7 @@ export const enAdmin = {
     "admin.content.browser.uploadFailed": "Upload failed: {name}",
     "admin.content.browser.videos": "Videos",
     "admin.studio.title": "Content Studio",
+    "admin.studio.addChoice": "Add choice",
     "admin.studio.subtitle": "Browse, convert, and publish every content category in one place.",
     "admin.studio.allCategories": "All categories",
     "admin.studio.items": "{n} items",

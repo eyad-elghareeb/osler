@@ -1615,7 +1615,7 @@ function OsceStudioInner({
               className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground mb-4 transition-colors"
             >
               <ChevronLeft className="size-3.5" />
-              All scenarios
+              {t("osce.allScenarios")}
             </button>
 
             {/* Header */}

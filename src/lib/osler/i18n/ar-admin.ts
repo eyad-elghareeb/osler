@@ -1067,6 +1067,7 @@ export const arAdmin = {
     "admin.content.browser.uploadFailed": "فشل الرفع: {name}",
     "admin.content.browser.videos": "الفيديوهات",
     "admin.studio.title": "استوديو المحتوى",
+    "admin.studio.addChoice": "إضافة خيار",
     "admin.studio.subtitle": "تصفّح وحوّل وانشر كل فئات المحتوى من مكان واحد.",
     "admin.studio.allCategories": "كل الفئات",
     "admin.studio.items": "{n} عنصر",
