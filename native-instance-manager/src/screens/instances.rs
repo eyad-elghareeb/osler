@@ -61,9 +61,10 @@ mod rhythm {
     pub const ROW_PAD_Y: f32 = 16.0;
     pub const ROW_PAD_X: f32 = 20.0;
     /// Inside a row the group is tighter than the blocks outside it.
-    pub const NAME_TO_PATH: f32 = 2.0;
-    pub const PATH_TO_REPO: f32 = 10.0;
-    pub const REPO_TO_ACTIONS: f32 = 10.0;
+    pub const NAME_TO_PATH: f32 = 0.0;
+    pub const PATH_TO_REPO: f32 = 3.0;
+    pub const REPO_TO_ACTIONS: f32 = 2.0;
+    pub const SENTENCE_TO_ACTIONS: f32 = 8.0;
 }
 
 pub struct Instances {
@@ -458,7 +459,7 @@ impl Instances {
                 // little wider than a proportional measurement of the same
                 // string; the field absorbs that difference plus the row's
                 // spacing so Save ends flush with the card's inner edge.
-                let slack = 24.0;
+                let slack = 56.0;
                 let fixed = slack
                     + label_width
                     + 10.0
@@ -516,7 +517,7 @@ impl Instances {
                         &[("repo", &repo_saved), ("branch", &branch_saved)],
                     );
                     let (rect, _) = ui.allocate_exact_size(
-                        Vec2::new(width - rhythm::ROW_PAD_X * 2.0, 18.0),
+                        Vec2::new(width - rhythm::ROW_PAD_X * 2.0, 16.0),
                         Sense::hover(),
                     );
                     ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
@@ -528,7 +529,7 @@ impl Instances {
                     });
                 }
 
-                ui.add_space(rhythm::REPO_TO_ACTIONS);
+                ui.add_space(rhythm::SENTENCE_TO_ACTIONS);
                 row_ui(ui, lang, 30.0, |ui| {
                     if action_button(ui, theme, i18n::t(lang, "instances.open"), Btn::Secondary) {
                         action = Some(RowAction::Open);
