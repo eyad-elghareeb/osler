@@ -456,6 +456,19 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- the dashboard: a failed content read must not read as "no packs" -----
+const dashboardView = read("src/components/osler/dashboard.tsx");
+check(
+  !/\.catch\(\(\) => setLeaves\(\[\]\)\)/.test(dashboardView),
+  "the dashboard must not fold a failed content read into an empty pack list",
+);
+check(/setLeavesFailed\(true\)/.test(dashboardView), "the dashboard must record a total content failure");
+check(/dash\.contentLoadFailed/.test(dashboardView), "the dashboard must say the content could not be loaded");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"dash.contentLoadFailed"'), `${dict} is missing dash.contentLoadFailed`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

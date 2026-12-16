@@ -571,6 +571,7 @@ export const en = {
     "dash.greetingEvening": "Good evening",
     "dash.welcomeBack": "Welcome back, {name}",
     "dash.intro": "Pick up a session or start a new test.",
+    "dash.contentLoadFailed": "Your content could not be loaded. It is still on this device.",
     "dash.continueLearning": "Continue learning",
     "dash.attempted": "{n} attempted",
     "dash.correct": "{n} correct",

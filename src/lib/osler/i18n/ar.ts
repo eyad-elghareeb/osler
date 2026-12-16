@@ -571,6 +571,7 @@ export const ar = {
     "dash.greetingEvening": "مساء الخير",
     "dash.welcomeBack": "أهلًا بعودتك، {name}",
     "dash.intro": "تابع جلسة أو ابدأ اختبارًا جديدًا.",
+    "dash.contentLoadFailed": "تعذّر تحميل المحتوى. ما زال محفوظًا على هذا الجهاز.",
     "dash.continueLearning": "متابعة المذاكرة",
     "dash.attempted": "{n} محاولة",
     "dash.correct": "{n} صحيحة",
