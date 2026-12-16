@@ -1,5 +1,6 @@
 "use client";
 
+import { readLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { formatNumber } from "@/lib/number-format";
 import {
@@ -1726,7 +1727,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       return;
     }
     try {
-      const last = localStorage.getItem("osler-studio-last-folder") ?? "";
+      const last = readLocal("osler-studio-last-folder") ?? "";
       if (/^(qbank|flashcard|osce|library|videos)(\/[^?]*)?$/.test(last)) {
         router.push(`/admin/content?folder=${encodeURIComponent(last)}`);
         return;

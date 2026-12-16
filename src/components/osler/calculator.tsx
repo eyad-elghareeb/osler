@@ -1,5 +1,6 @@
 "use client";
 
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { m as Motion } from "framer-motion";
 import { Calculator, X, History, Trash2 } from "lucide-react";
@@ -22,7 +23,7 @@ const ROUND_FACTOR = 1e10;
 function loadHistory(): HistoryEntry[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = localStorage.getItem(HISTORY_KEY);
+    const raw = readLocal(HISTORY_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed.slice(0, HISTORY_MAX) : [];
   } catch {
@@ -103,7 +104,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
     setHistory((prev) => {
       const next = [{ expr, result, at: Date.now() }, ...prev].slice(0, HISTORY_MAX);
       try {
-        localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+        writeLocal(HISTORY_KEY, JSON.stringify(next));
       } catch {}
       return next;
     });
@@ -113,7 +114,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
     haptic("light");
     setHistory([]);
     try {
-      localStorage.removeItem(HISTORY_KEY);
+      removeLocal(HISTORY_KEY);
     } catch {}
   }, []);
 

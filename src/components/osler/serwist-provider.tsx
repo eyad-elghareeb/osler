@@ -1,5 +1,6 @@
 "use client";
 
+import { readLocal } from "@/lib/osler/local";
 import * as React from "react";
 
 import { startBackgroundPrecaching, initBackgroundSyncListeners } from "@/lib/osler/precache";
@@ -68,7 +69,7 @@ export function SerwistProvider({ children }: { children: React.ReactNode }) {
       let enableInDev = process.env.NEXT_PUBLIC_ENABLE_SW === "true" || window.location.search.includes("sw=1");
       if (!enableInDev) {
         try {
-          enableInDev = localStorage.getItem("osler-dev-sw") === "true";
+          enableInDev = readLocal("osler-dev-sw") === "true";
         } catch {
           // storage blocked — treat as disabled
         }

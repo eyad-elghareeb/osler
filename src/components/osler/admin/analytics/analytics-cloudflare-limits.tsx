@@ -1,5 +1,6 @@
 "use client";
 
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { formatNumber } from "@/lib/number-format";
 import {
@@ -94,7 +95,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
   const { t } = useI18n();
   const [connectBannerDismissed, setConnectBannerDismissed] = React.useState(() => {
     try {
-      return window.localStorage.getItem(CONNECT_BANNER_DISMISSED_KEY) === "1";
+      return readLocal(CONNECT_BANNER_DISMISSED_KEY) === "1";
     } catch {
       return false;
     }
@@ -103,7 +104,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
   function dismissConnectBanner() {
     haptic("light");
     try {
-      window.localStorage.setItem(CONNECT_BANNER_DISMISSED_KEY, "1");
+      writeLocal(CONNECT_BANNER_DISMISSED_KEY, "1");
     } catch {}
     setConnectBannerDismissed(true);
   }
