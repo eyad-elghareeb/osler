@@ -3014,6 +3014,7 @@ export const ar = {
     
     "admin.tokens.createdNotice": "انسخ هذا الرمز الآن: لن يُعرض مرة أخرى.",
     "admin.tokens.copy": "نسخ",
+    "admin.tokens.copyFailed": "رفض المتصفح النسخ. حدّد الرمز أعلاه وانسخه يدويًا، فلن يُعرض مرة أخرى.",
     "admin.tokens.list": "رموزك",
     "admin.tokens.empty": "لا توجد رموز بعد",
     "admin.tokens.emptyDesc": "أنشئ رمزاً بالأعلى لربط وكيل ذكاء اصطناعي.",

@@ -3019,6 +3019,7 @@ export const en = {
     
     "admin.tokens.createdNotice": "Copy this token now: it will not be shown again.",
     "admin.tokens.copy": "Copy",
+    "admin.tokens.copyFailed": "The browser refused to copy. Select the token above and copy it by hand - it is not shown again.",
     "admin.tokens.list": "Your tokens",
     "admin.tokens.empty": "No tokens yet",
     "admin.tokens.emptyDesc": "Create a token above to connect an AI agent.",

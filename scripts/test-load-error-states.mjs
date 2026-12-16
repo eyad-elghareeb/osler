@@ -513,6 +513,22 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- copying a one-time token: the tick must follow the clipboard ---------
+// The token is shown once. A copy that the browser refused but that still
+// painted a tick sends the admin off to paste nothing, with no way to get the
+// token back except revoking it and minting another.
+const apiTokens = read("src/components/osler/settings/api-tokens-section.tsx");
+check(
+  !/navigator\.clipboard\.writeText\(value\)\.catch\(\(\) => \{\}\)/.test(apiTokens),
+  "the token copy must not swallow a refused clipboard write",
+);
+check(/setCopyFailed\(tag\)/.test(apiTokens), "the token copy must record a refused clipboard write");
+check(/admin\.tokens\.copyFailed/.test(apiTokens), "the token copy must say the copy was refused");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"admin.tokens.copyFailed"'), `${dict} is missing admin.tokens.copyFailed`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

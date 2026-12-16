@@ -63,6 +63,11 @@ export function ApiTokensSection() {
   const [creating, setCreating] = React.useState(false);
   const [createdToken, setCreatedToken] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState<string | null>(null);
+  // A clipboard write can be refused (no permission, an insecure origin, a
+  // browser that requires a gesture). Showing the tick anyway tells an admin
+  // the one-time token is on their clipboard when it is not - and it is shown
+  // once.
+  const [copyFailed, setCopyFailed] = React.useState<string | null>(null);
 
   const { cloudSession } = useOslerSession();
   const isAdminUser = cloudSession?.user?.role === "admin";
@@ -86,7 +91,15 @@ export function ApiTokensSection() {
 
   const copy = async (value: string, tag: string) => {
     haptic("light");
-    await navigator.clipboard.writeText(value).catch(() => {});
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      setCopied(null);
+      setCopyFailed(tag);
+      setTimeout(() => setCopyFailed((c) => (c === tag ? null : c)), 5000);
+      return;
+    }
+    setCopyFailed(null);
     setCopied(tag);
     setTimeout(() => setCopied((c) => (c === tag ? null : c)), 1500);
   };
@@ -243,6 +256,9 @@ export function ApiTokensSection() {
                 {copied === "token" ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
               </Button>
             </div>
+            {copyFailed === "token" && (
+              <p className="mt-2 text-2xs font-medium text-destructive">{t("admin.tokens.copyFailed")}</p>
+            )}
           </div>
         )}
       </OslerCard>
