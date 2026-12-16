@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { choiceLetter } from "@/lib/osler/i18n";
 import { usePlatform } from "@/hooks/use-platform";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -156,14 +157,14 @@ export function AiAssistant({
   });
 
   React.useEffect(() => {
-    setApiKey(localStorage.getItem(STORAGE_KEYS.apiKey) || "");
-    setModel(localStorage.getItem(STORAGE_KEYS.model) || DEFAULT_GEMINI_MODEL);
-    setMaxWait(localStorage.getItem(STORAGE_KEYS.maxWait) || "30");
+    setApiKey(readLocal(STORAGE_KEYS.apiKey) ?? "");
+    setModel(readLocal(STORAGE_KEYS.model) ?? DEFAULT_GEMINI_MODEL);
+    setMaxWait(readLocal(STORAGE_KEYS.maxWait) ?? "30");
     // The conversation is kept on this device and nowhere else, so it is read
     // back here. Before this it was written and never restored, which is a
     // history that exists only until the panel closes.
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const saved = readLocal(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
@@ -182,7 +183,7 @@ export function AiAssistant({
     } catch {
       // A corrupted entry is dropped rather than shown: a bad history is worse
       // than none.
-      try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+      removeLocal(STORAGE_KEY);
     }
   }, []);
 
@@ -197,11 +198,9 @@ export function AiAssistant({
     const write = () => {
       persistTimer.current = null;
       lastPersistAt.current = Date.now();
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
-      } catch {
-        // ignore quota errors
-      }
+      // A refused write costs the history, not the panel: the next open starts
+      // from an empty conversation rather than from a stale one.
+      writeLocal(STORAGE_KEY, JSON.stringify(snapshot));
     };
     if (persistTimer.current) clearTimeout(persistTimer.current);
     if (Date.now() - lastPersistAt.current > 2000) write();
@@ -250,31 +249,28 @@ export function AiAssistant({
 
   /** A blocked or full store must not leave the panel showing a key it never
    *  kept: the writes are best-effort, the "configured" state is not. */
-  const persistPref = (write: () => void): boolean => {
-    try {
-      write();
+  const persistPref = (write: () => boolean): boolean => {
+    if (write()) {
       setError(null);
       return true;
-    } catch {
-      setError(t("ai.error.storageRefused"));
-      return false;
     }
+    setError(t("ai.error.storageRefused"));
+    return false;
   };
 
   const saveApiKey = (key: string) => {
     const wrote = persistPref(() => {
-      localStorage.setItem(STORAGE_KEYS.apiKey, key);
       // A locally-entered key isn't a cloud-synced copy — clear the
       // reconciliation flag so a future cloud removal doesn't wipe it.
-      localStorage.removeItem(GEMINI_CLOUD_SYNCED_FLAG);
+      return writeLocal(STORAGE_KEYS.apiKey, key) && removeLocal(GEMINI_CLOUD_SYNCED_FLAG);
     });
     if (wrote) setApiKey(key);
   };
   const saveModel = (m: string) => {
-    if (persistPref(() => localStorage.setItem(STORAGE_KEYS.model, m))) setModel(m);
+    if (persistPref(() => writeLocal(STORAGE_KEYS.model, m))) setModel(m);
   };
   const saveMaxWait = (w: string) => {
-    if (persistPref(() => localStorage.setItem(STORAGE_KEYS.maxWait, w))) setMaxWait(w);
+    if (persistPref(() => writeLocal(STORAGE_KEYS.maxWait, w))) setMaxWait(w);
   };
 
   const send = async (text: string) => {
@@ -466,7 +462,7 @@ export function AiAssistant({
   const clear = () => {
     // Clearing means gone from this device, not hidden: the stored copy goes
     // with it.
-    try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+    removeLocal(STORAGE_KEY);
     setMessages([
       {
         id: randomId(),
@@ -847,9 +843,10 @@ const ChatBubble = React.memo(function ChatBubble({ msg, isStreaming }: { msg: M
 
 function loadChat(): Message[] {
   if (typeof window === "undefined") return [];
+  const raw = readLocal(STORAGE_KEY);
+  if (!raw) return [];
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as Message[]) : [];
+    return JSON.parse(raw) as Message[];
   } catch {
     return [];
   }

@@ -1,4 +1,5 @@
 import { resolveContentAsset } from "@/lib/osler/richtext";
+import { readLocal } from "@/lib/osler/local";
 import type { OsceStation, OsceDataImage, OsceExaminer } from "@/lib/osler/types";
 import {
   DEFAULT_GEMINI_MODEL,
@@ -378,7 +379,7 @@ export function scoreDataInterp(raw: string): ExamResult | null {
 
 export function getApiKey(): string {
   if (typeof window === "undefined") return "";
-  return localStorage.getItem(API_KEY) || "";
+  return readLocal(API_KEY) ?? "";
 }
 
 export function hasApiKey(): boolean {
@@ -389,11 +390,12 @@ export function hasApiKey(): boolean {
 
 export function getModel(): string {
   if (typeof window === "undefined") return DEFAULT_GEMINI_MODEL;
-  return localStorage.getItem(API_MODEL) || DEFAULT_GEMINI_MODEL;
+  return readLocal(API_MODEL) ?? DEFAULT_GEMINI_MODEL;
 }
 
 export function getLiveModel(): string {
-  return localStorage.getItem(LIVE_MODEL_KEY) || DEFAULT_GEMINI_LIVE_MODEL;
+  if (typeof window === "undefined") return DEFAULT_GEMINI_LIVE_MODEL;
+  return readLocal(LIVE_MODEL_KEY) ?? DEFAULT_GEMINI_LIVE_MODEL;
 }
 
 export type GeminiInlineData = { mimeType: string; data: string };
