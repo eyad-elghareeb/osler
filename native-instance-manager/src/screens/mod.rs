@@ -55,6 +55,23 @@ impl Route {
         }
     }
 
+    /// The icon the sidebar draws beside the label: the file names under
+    /// `icons/`, which are the paths `NAV_ITEMS` in `main.js` declares.
+    pub fn icon_name(self) -> &'static str {
+        match self {
+            Route::Admin => "admin",
+            Route::Instances => "instances",
+            Route::Instance => "instance",
+            Route::InstanceUpdater => "instance-updater",
+            Route::Configure => "configure",
+            Route::CloudServices => "cloud-services",
+            Route::RunPublish => "run-publish",
+            Route::Content => "content",
+            Route::Migrations => "migrations",
+            Route::Prereq => "prereq",
+        }
+    }
+
     pub fn title_key(self) -> &'static str {
         match self {
             Route::Admin => "admin.title",

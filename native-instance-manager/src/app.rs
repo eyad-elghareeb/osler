@@ -446,12 +446,22 @@ impl App {
     /// `.nav-item`, with the active state the stylesheet draws: primary text on
     /// the primary's own 15% wash, a 30% primary border, and a 3px bar just
     /// outside the start edge.
-    fn nav_item(&self, ui: &mut egui::Ui, label: &str, active: bool, width: f32) -> bool {
+    fn nav_item(
+        &self,
+        ui: &mut egui::Ui,
+        rect: Rect,
+        icon: &'static str,
+        label: &str,
+        active: bool,
+    ) -> bool {
         let theme = self.theme;
         let rtl = self.lang.rtl();
-        let height = 13.0 * 1.5 + metrics::NAV_PAD_Y * 2.0 + 2.0;
-        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
-        let hovered = response.hovered();
+        /// `.nav-item svg { width: 16px; height: 16px }`
+        const ICON: f32 = 16.0;
+        let response = ui.interact(rect, ui.scope_id().with(("nav", label)), Sense::click());
+        // The press is felt on pointer-down, not on release: the row takes the
+        // hover fill the moment the button goes down.
+        let hovered = response.hovered() || response.is_pointer_button_down_on();
 
         let (fill, stroke, color) = if active {
             (
@@ -507,23 +517,60 @@ impl App {
             ui.painter().rect_filled(bar, radius, theme.primary());
         }
 
+        // The icon leads the row: `.nav-item { display: flex; gap: 0.625rem }`.
+        let icon_center = egui::pos2(
+            if rtl {
+                rect.max.x - metrics::NAV_PAD_X - ICON / 2.0
+            } else {
+                rect.min.x + metrics::NAV_PAD_X + ICON / 2.0
+            },
+            rect.center().y,
+        );
+        crate::icons::paint(ui, icon, icon_center, ICON, color);
+
         // The label sits at the start of the row whether or not the item is
-        // active: a state that moved the text would make the list jitter.
+        // active: a state that moved the text would make the list jitter. It
+        // starts after the icon and the row's gap.
+        let lead = metrics::NAV_PAD_X + ICON + metrics::NAV_GAP;
+        let label_rect = if rtl {
+            Rect::from_min_max(
+                egui::pos2(rect.min.x + metrics::NAV_PAD_X, rect.min.y + metrics::NAV_PAD_Y),
+                egui::pos2(rect.max.x - lead, rect.max.y - metrics::NAV_PAD_Y),
+            )
+        } else {
+            Rect::from_min_max(
+                egui::pos2(rect.min.x + lead, rect.min.y + metrics::NAV_PAD_Y),
+                egui::pos2(rect.max.x - metrics::NAV_PAD_X, rect.max.y - metrics::NAV_PAD_Y),
+            )
+        };
         self.text_start(
             ui,
-            Rect::from_min_max(
-                egui::pos2(
-                    rect.min.x + metrics::NAV_PAD_X,
-                    rect.min.y + metrics::NAV_PAD_Y,
-                ),
-                egui::pos2(
-                    rect.max.x - metrics::NAV_PAD_X,
-                    rect.max.y - metrics::NAV_PAD_Y,
-                ),
-            ),
+            label_rect,
             Label::new(label).font(TextRole::Callout).color(color),
         );
         response.clicked()
+    }
+
+    /// `.osler-grid-bg`, copied rather than interpreted: 32px cells, 1px lines,
+    /// `background-position: -1px -1px` so the first line lands at 31 and then
+    /// every 32 (the reference's lines sit at x=223, 255, 287). Painted under the
+    /// topbar and the sidebar, which have opaque backgrounds of their own, so it
+    /// shows exactly where the page shows it.
+    fn grid(&self, ui: &egui::Ui, rect: Rect) {
+        const CELL: f32 = 32.0;
+        const OFFSET: f32 = 31.0;
+        let stroke = Stroke::new(1.0, self.theme.grid_line());
+        let painter = ui.painter().with_clip_rect(rect);
+        let mut x = rect.min.x + OFFSET;
+        while x < rect.max.x {
+            painter.vline(x, rect.y_range(), stroke);
+            x += CELL;
+        }
+        let mut y = rect.min.y + OFFSET;
+        while y < rect.max.y {
+            painter.hline(rect.x_range(), y, stroke);
+            y += CELL;
+        }
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui, rect: Rect) -> Option<Route> {
@@ -546,21 +593,30 @@ impl App {
         let footer_rect =
             Rect::from_min_max(egui::pos2(inner.min.x, inner.max.y - footer_h), inner.max);
 
-        ui.scope_builder(UiBuilder::new().max_rect(nav_rect), |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.with_layout(screens::column(lang), |ui| {
-                for item in Route::NAV {
-                    if self.nav_item(
-                        ui,
-                        i18n::t(lang, item.label_key()),
-                        route == item,
-                        nav_rect.width(),
-                    ) {
-                        chosen = Some(item);
-                    }
-                }
-            });
-        });
+        // Rows are placed from explicit rectangles, like every other region in
+        // this window: a `.nav-item` is 38px tall with the `.nav` gap of 2px
+        // between them, which is the pitch the reference render measures (row
+        // tops 82, 122, 161, 199 ...). Letting a vertical layout place them gave
+        // 32px, six short of the row it had just allocated.
+        const ROW: f32 = 38.0;
+        const GAP: f32 = 2.0;
+        let mut y = nav_rect.min.y;
+        for item in Route::NAV {
+            let row = Rect::from_min_size(
+                egui::pos2(nav_rect.min.x, y),
+                Vec2::new(nav_rect.width(), ROW),
+            );
+            if self.nav_item(
+                ui,
+                row,
+                item.icon_name(),
+                i18n::t(lang, item.label_key()),
+                route == item,
+            ) {
+                chosen = Some(item);
+            }
+            y += ROW + GAP;
+        }
 
         // `.sidebar-footer`: a hairline, then the version in the mono face.
         ui.painter().hline(
@@ -641,6 +697,7 @@ impl eframe::App for App {
 
         let full = ui.max_rect();
         ui.painter().rect_filled(full, 0.0, theme.background());
+        self.grid(ui, full);
 
         let bar_rect =
             Rect::from_min_size(full.min, Vec2::new(full.width(), metrics::TITLE_BAR_HEIGHT));

@@ -1922,6 +1922,7 @@ dependencies = [
  "fastframe-fonts",
  "fastframe-text",
  "fastframe-ui",
+ "image",
  "osler-core",
  "serde_json",
 ]

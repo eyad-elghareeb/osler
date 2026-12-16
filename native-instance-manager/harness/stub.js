@@ -44,15 +44,22 @@
   // boot("instance-manager"), a route that does not exist, so it lands on an
   // empty view; the sidebar appears only after an async probe. Ask for the
   // Instances view until it takes.
+  // Navigate once, then leave it alone: the nav rows carry `transition: all
+  // 0.15s`, so navigating repeatedly right up to the screenshot catches a row
+  // mid-fade and paints a second item as if it were selected.
   var tries = 0;
+  var done = false;
   function showInstances() {
+    if (done) return;
     var admin = window.OslerAdmin;
     if (admin && admin.navigate && document.querySelector('[data-route="instances"]')) {
       admin.navigate("instances");
+      done = true;
+      return;
     }
     if (tries++ < 40) setTimeout(showInstances, 100);
   }
-  setTimeout(showInstances, 100);
+  setTimeout(showInstances, 150);
 
   var log = [];
   window.addEventListener("error", function (e) { log.push("error: " + e.message); });

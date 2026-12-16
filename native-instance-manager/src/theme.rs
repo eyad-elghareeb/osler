@@ -40,6 +40,18 @@ impl Theme {
         }
     }
 
+    /// `.osler-grid-bg`: the content's 32px grid, white at 2.5% in the dark
+    /// theme and black at 4% in the light one. The colour is the stylesheet's,
+    /// not an approximation: composited over the page background it lands on
+    /// the values the reference render measures (11,15,23 over 5,9,17).
+    pub fn grid_line(self) -> Color32 {
+        if self.is_dark() {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 6)
+        } else {
+            Color32::from_rgba_unmultiplied(0, 0, 0, 10)
+        }
+    }
+
     pub fn background(self) -> Color32 {
         self.palette().bg
     }

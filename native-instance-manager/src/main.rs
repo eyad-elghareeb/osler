@@ -14,6 +14,7 @@
 mod app;
 mod fonts;
 mod i18n;
+mod icons;
 mod look;
 mod platform;
 mod screens;
