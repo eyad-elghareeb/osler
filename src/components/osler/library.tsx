@@ -1164,7 +1164,7 @@ function MobileArticleRow({
           {a.readTimeMin && (
             <span className="flex items-center gap-1">
               <Clock className="size-3" />
-              {a.readTimeMin} min
+              {t("library.readTimeShort", { n: a.readTimeMin })}
             </span>
           )}
           {a.system && (
@@ -1382,7 +1382,7 @@ function MobileReader({
                   <span className="opacity-40">&middot;</span>
                   <span className="flex items-center gap-0.5">
                     <Clock className="size-2.5" />
-                    {article.readTimeMin} min
+                    {t("library.readTimeShort", { n: article.readTimeMin })}
                   </span>
                 </>
               )}
@@ -2037,7 +2037,7 @@ function ArticleHeader({
         {article.readTimeMin && (
           <div className="flex items-center gap-1 text-xs text-muted-foreground me-2">
             <Clock className="size-3.5" />
-            <span>{article.readTimeMin} min</span>
+            <span>{t("library.readTimeShort", { n: article.readTimeMin })}</span>
           </div>
         )}
 
@@ -2192,7 +2192,7 @@ function EmptyState({
                 >
                   <div className="truncate font-medium" title={a.title}>{a.title}</div>
                   <div className="text-muted-foreground text-2xs mt-0.5">
-                    {a.specialty} &middot; {a.readTimeMin} min
+                    {a.specialty}{a.readTimeMin ? <> &middot; {t("library.readTimeShort", { n: a.readTimeMin })}</> : null}
                   </div>
                 </button>
               ))}

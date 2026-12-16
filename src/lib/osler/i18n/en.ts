@@ -1743,6 +1743,7 @@ export const en = {
     "library.noBookmarksYet": "No bookmarks yet",
     "library.bookmarkHint": "Bookmark articles by clicking the bookmark icon",
     "library.readTime": "{n} min read",
+    "library.readTimeShort": "{n} min",
     "library.specialty": "Specialty",
     "library.topic": "Topic",
     "library.relatedArticles": "Related articles",
