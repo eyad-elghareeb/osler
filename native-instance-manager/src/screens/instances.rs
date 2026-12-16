@@ -419,10 +419,12 @@ impl Instances {
 
 
                 row_ui(ui, lang, 24.0, |ui| {
-                    ui.add(
-                        Label::new(name.clone())
-                            .text_size(15.0)
-                            .color(theme.text()),
+                    label_exact(
+                        ui,
+                        &name,
+                        15.0,
+                        theme.text(),
+                        egui::FontFamily::Name("inter-semibold".into()),
                     );
                     ui.add_space(8.0);
                     let state = if ready {
@@ -446,15 +448,17 @@ impl Instances {
                 // labels, the branch field and Save leave. The widths are
                 // measured, not guessed: a guess left Save 32px short.
                 const BRANCH_WIDTH: f32 = 74.0;
-                let label_width = text_width(ui, i18n::t(lang, "instances.repoLabel"), 14.0);
+                // The labels are drawn at 13px by `label_exact`, so the budget
+                // measures them at 13 too.
+                let label_width = text_width(ui, i18n::t(lang, "instances.repoLabel"), 13.0);
                 let branch_label_width =
-                    text_width(ui, i18n::t(lang, "instances.repoBranch"), 14.0);
+                    text_width(ui, i18n::t(lang, "instances.repoBranch"), 13.0);
                 let save_width = text_width(ui, i18n::t(lang, "instances.repoSave"), 12.0) + 24.0;
                 // The labels are drawn by a Label at its own face, which is a
                 // little wider than a proportional measurement of the same
                 // string; the field absorbs that difference plus the row's
                 // spacing so Save ends flush with the card's inner edge.
-                let slack = 96.0;
+                let slack = 8.0;
                 let fixed = slack
                     + label_width
                     + 10.0
@@ -465,10 +469,12 @@ impl Instances {
                     + 10.0
                     + save_width;
                 row_ui(ui, lang, 34.0, |ui| {
-                    let _ = ui.add(
-                        Label::new(i18n::t(lang, "instances.repoLabel"))
-                            .font(TextRole::Subheadline)
-                            .color(theme.muted()),
+                    label_exact(
+                        ui,
+                        i18n::t(lang, "instances.repoLabel"),
+                        13.0,
+                        theme.muted(),
+                        egui::FontFamily::Proportional,
                     );
                     ui.add_space(10.0);
                     let repo_width = (available - fixed).max(120.0);
@@ -480,10 +486,12 @@ impl Instances {
                         i18n::t(lang, "instances.repoPlaceholder"),
                     );
                     ui.add_space(10.0);
-                    ui.add(
-                        Label::new(i18n::t(lang, "instances.repoBranch"))
-                            .font(TextRole::Subheadline)
-                            .color(theme.muted()),
+                    label_exact(
+                        ui,
+                        i18n::t(lang, "instances.repoBranch"),
+                        13.0,
+                        theme.muted(),
+                        egui::FontFamily::Proportional,
                     );
                     ui.add_space(10.0);
                     field(ui, theme, &mut edit.branch, BRANCH_WIDTH, "main");
@@ -529,6 +537,28 @@ impl Instances {
         });
         (drawn, height)
     }
+}
+
+/// A label that occupies exactly the width of its own text.
+///
+/// fastframe's label spans the whole width it is given, which is right for a
+/// heading and wrong inside a right-to-left row: one label then claimed the row,
+/// pushed the fields off it and made the card's frame 2147px wide instead of
+/// 1164. Every label inside a row on this screen goes through here.
+fn label_exact(
+    ui: &mut egui::Ui,
+    text: &str,
+    size: f32,
+    color: egui::Color32,
+    weight: egui::FontFamily,
+) -> f32 {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), egui::FontId::new(size, weight), color);
+    let (rect, _) =
+        ui.allocate_exact_size(Vec2::new(galley.size().x, galley.size().y), Sense::hover());
+    ui.painter().galley(rect.min, galley.clone(), color);
+    rect.width()
 }
 
 /// The state chip: 11px/600, 2px by 8px, a full radius, and the reference's own
