@@ -36,6 +36,8 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget }: DailyGoal
       const isPreset = GOAL_PRESETS.some((p) => p.value === currentTarget);
       setIsCustom(!isPreset);
       setCustomValue(String(currentTarget));
+      // The warning belongs to the last attempt, not to this opening.
+      setSaveFailed(false);
     }
   }, [open, currentTarget]);
 
