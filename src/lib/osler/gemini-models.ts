@@ -72,6 +72,15 @@ const DESCRIPTOR_KEYS: Record<string, string> = {
   "legacy": "ai.model.legacy",
 };
 
+/** Just the translated parenthetical, for a surface that shows the name and the
+ *  description on separate lines (the assistant's model picker). */
+export function modelDescriptor(label: string, t: (key: never) => string): string | null {
+  const match = label.match(/^(.*) \((.*)\)$/);
+  if (!match) return null;
+  const key = DESCRIPTOR_KEYS[match[2]];
+  return key ? t(key as never) : match[2];
+}
+
 /** The label with its parenthetical translated, for any surface that has `t`. */
 export function modelOptionLabel(label: string, t: (key: never) => string): string {
   const match = label.match(/^(.*) \((.*)\)$/);

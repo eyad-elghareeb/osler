@@ -31,7 +31,7 @@ import { ThinkingStatus } from "@/components/osler/thinking-status";
 import { StreamingMarkdown } from "@/components/osler/streaming-markdown";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 
-import { GEMINI_MODELS as MODELS, DEFAULT_GEMINI_MODEL } from "@/lib/osler/gemini-models";
+import { GEMINI_MODELS as MODELS, DEFAULT_GEMINI_MODEL, modelDescriptor } from "@/lib/osler/gemini-models";
 import { geminiRequest, hasGeminiAccess } from "@/lib/osler/gemini-transport";
 import { InstanceChatRefusal, instanceAiReady, streamInstanceChat } from "@/lib/osler/ai-instance";
 
@@ -549,10 +549,13 @@ export function AiAssistant({
                   options={MODELS.map(([id, label]) => {
                     // Labels are authored as "Name (description)" — split
                     // once so the Combobox can show the description as a
-                    // muted secondary line instead of one long string.
+                    // muted secondary line instead of one long string. The
+                    // name stays Latin; the description is translated, or an
+                    // Arabic picker shows English under every model.
                     const match = label.match(/^(.*?)\s*\((.*)\)$/);
+                    const description = modelDescriptor(label, t);
                     return match
-                      ? { value: id, label: match[1], description: match[2] }
+                      ? { value: id, label: match[1], description: description ?? match[2] }
                       : { value: id, label };
                   })}
                   placeholder={t("ai.model")}

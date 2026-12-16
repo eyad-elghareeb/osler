@@ -1,18 +1,12 @@
 import { resolveContentAsset } from "@/lib/osler/richtext";
 import type { OsceStation, OsceDataImage, OsceExaminer } from "@/lib/osler/types";
 import {
-  GEMINI_MODELS,
-  GEMINI_LIVE_MODELS,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GEMINI_LIVE_MODEL,
 } from "@/lib/osler/gemini-models";
 import { geminiRequest, hasGeminiAccess, hasGeminiProxy } from "@/lib/osler/gemini-transport";
 
-export const MODELS: [string, string][] = GEMINI_MODELS.map(([id, label]) => [id, label]);
-
 // Live API is now the default voice path, with server-side transcription opt-in.
-export const LIVE_MODELS: [string, string][] = GEMINI_LIVE_MODELS.map(([id, label]) => [id, label]);
-
 export const MAX_TURNS = 30;
 export const WARN_TURNS = 25;
 export const EXAM_TIME = 480;
