@@ -85,6 +85,16 @@ boundaries. Only a real build in CI proves those.
 - On a small machine the dev server and Chrome compete for memory: launch
   Chrome with `--disable-dev-shm-usage --disable-gpu --no-zygote`, or it fails
   to open a tab mid-sweep.
+- On a 2GB box the OOM killer can take `next-server` while Chrome loads an
+  admin page: the flow then reports `ERR_CONNECTION_REFUSED` for that route,
+  which reads like a dead server and is really the machine. Confirm with
+  `dmesg | grep oom-kill` (it names `next-server`, ~1.5GB RSS) before
+  suspecting the app. Warming the routes first does not save it — the compile
+  is only half the footprint; Chrome's is the other half.
+- Warming a route means requesting it WITH the trailing slash: a bare
+  `/admin/pipeline` answers `308` and compiles nothing, so a "warm" pass that
+  curls the bare path leaves the flow to pay the compile inside its own 30s
+  goto timeout.
 
 ## The exam flow: written, not verified
 
