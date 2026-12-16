@@ -1,0 +1,25 @@
+# Colours the browser makes of the stylesheet's tokens.
+#
+# Produced by loading a page that sets each oklch() value as a canvas fillStyle
+# and reading the pixel back, in google-chrome --headless=new. This is Chrome's
+# own conversion, not our arithmetic: the token module's tests pin these numbers,
+# and the three mixes are resolved over the dark palette the same way.
+
+bg dark=5,9,17,255 light=249,252,255,255
+surface dark=14,20,30,255 light=255,255,255,255
+surface2 dark=26,32,41,255 light=233,240,245,255
+surface3 dark=9,13,21,255 light=242,246,248,255
+border dark=255,255,255,20 light=216,223,228,255
+borderStrong dark=255,255,255,41 light=178,184,189,255
+text dark=239,242,245,255 light=11,18,26,255
+textMuted dark=150,160,167,255 light=92,101,107,255
+textDim dark=107,115,120,255 light=66,73,78,255
+primary dark=19,128,199,255 light=29,67,113,255
+primaryFg dark=252,252,252,255 light=252,252,252,255
+accent dark=236,170,11,255 light=154,101,0,255
+success dark=69,186,80,255 light=69,186,80,255
+danger dark=255,81,90,255 light=255,81,90,255
+info dark=35,137,226,255 light=35,137,226,255
+sidebarDark=8,12,20,255
+navBorderDark=20,129,199,77
+scrollThumbDark=20,128,200,102
