@@ -6,6 +6,7 @@ import {
   claimInviteUse,
   findInviteByCode,
   generateInviteCode,
+  googleSignInGate,
   inviteCodeHash,
   inviteVerdict,
   looksLikeInviteCode,
@@ -198,6 +199,34 @@ describe("mint and request input", () => {
     expect(parseAccessRequest({ name: "", email: "a@b.co" }).ok).toBe(false);
     expect(parseAccessRequest({ name: "A", email: "not-an-email" }).ok).toBe(false);
     expect(parseAccessRequest({ name: "A", email: "a@b" }).ok).toBe(false);
+  });
+});
+
+describe("the Google path", () => {
+  const now = 10_000;
+  const inviteMode = { mode: "invite" as const, guestsAllowed: false, requestsOpen: true };
+
+  it("lets an existing account sign in without a code", () => {
+    // The gate is on creation. Someone already inside keeps signing in.
+    expect(googleSignInGate({ settings: inviteMode, accountExists: true, parkedInvite: null, nowMs: now })).toEqual({ action: "proceed", invite: null });
+  });
+
+  it("lets anyone in when the instance is open", () => {
+    expect(googleSignInGate({ settings: ACCESS_OPEN, accountExists: false, parkedInvite: null, nowMs: now })).toEqual({ action: "proceed", invite: null });
+  });
+
+  it("refuses to create an account with no parked invite", () => {
+    expect(googleSignInGate({ settings: inviteMode, accountExists: false, parkedInvite: null, nowMs: now })).toEqual({ action: "refuse", reason: "invite_required" });
+  });
+
+  it("separates a link with no code from a code that stopped working", () => {
+    const parked = row({ uses: 1 });
+    expect(googleSignInGate({ settings: inviteMode, accountExists: false, parkedInvite: parked, nowMs: now })).toEqual({ action: "refuse", reason: "invite_unusable" });
+  });
+
+  it("hands back the invite to spend when it is still good", () => {
+    const parked = row({ cohort_id: "year-2" });
+    expect(googleSignInGate({ settings: inviteMode, accountExists: false, parkedInvite: parked, nowMs: now })).toEqual({ action: "proceed", invite: parked });
   });
 });
 

@@ -117,6 +117,7 @@ import {
   normalizeInviteCode,
   parseAccessRequest,
   parseMintInvite,
+  googleSignInGate,
   releaseInviteUse,
   INVITE_REFUSED_MESSAGE,
   type InviteRow,
@@ -2295,7 +2296,17 @@ async function availableGoogleUsername(env: Env, email: string): Promise<string>
   return `google-${id().slice(0, 8)}`;
 }
 
-async function googleUser(env: Env, claims: any): Promise<UserRow | null> {
+/** Whether a Google sign-in for these claims lands on an existing account.
+ *  The invite gate only applies to the creation case: someone already inside
+ *  the instance signs in as they always did. */
+async function googleAccountExists(env: Env, claims: any): Promise<boolean> {
+  const identity = await env.DB.prepare("SELECT 1 AS one FROM auth_identities WHERE provider = 'google' AND provider_subject = ?").bind(claims.sub).first<{ one: number }>();
+  if (identity) return true;
+  const byEmail = await env.DB.prepare("SELECT 1 AS one FROM users WHERE email = ? COLLATE NOCASE").bind(String(claims.email || "").toLowerCase()).first<{ one: number }>();
+  return Boolean(byEmail);
+}
+
+async function googleUser(env: Env, claims: any, cohortId: string = "default"): Promise<UserRow | null> {
   const existingIdentity = await env.DB.prepare("SELECT u.* FROM auth_identities i JOIN users u ON u.id = i.user_id WHERE i.provider = 'google' AND i.provider_subject = ?").bind(claims.sub).first<UserRow>();
   if (existingIdentity) return existingIdentity;
   let user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(claims.email.toLowerCase()).first<UserRow>();
@@ -2316,8 +2327,8 @@ async function googleUser(env: Env, claims: any): Promise<UserRow | null> {
     try {
       // Google proved ownership of this address — stamp it verified so a
       // later password login isn't gated by the anti-spam check.
-      await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, email_verified_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'default')")
-        .bind(userId, await availableGoogleUsername(env, claims.email), claims.email.toLowerCase(), String(claims.name || claims.email.split("@")[0]).slice(0, 80), generatedPassword.hash, generatedPassword.salt, syncShardForUserId(userId), now(), now(), now()).run();
+      await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, email_verified_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)")
+        .bind(userId, await availableGoogleUsername(env, claims.email), claims.email.toLowerCase(), String(claims.name || claims.email.split("@")[0]).slice(0, 80), generatedPassword.hash, generatedPassword.salt, syncShardForUserId(userId), now(), now(), now(), cohortId || "default").run();
     } catch {
       // Lost the race: a concurrent Google callback just created the
       // account for this email (email is UNIQUE). Re-read the winner and
@@ -10798,9 +10809,27 @@ export default {
         if (!rateLimit(ip, "auth:google:start")) return startFail(429, "Too many attempts");
         if (!validatedReturnTo) return json({ error: "Invalid return URL" }, 400, origin, log);
         if (validatedReturnTo.origin !== env.ALLOWED_ORIGIN) return json({ error: "Invalid return URL" }, 400, origin, log);
+        // Invite-only mode: the code rides the OAuth state. Validated here so a
+        // bad code never costs a round trip to Google, and parked as the invite
+        // id so the callback that creates the account can spend the use. The
+        // gate is on creation only — an existing account signs in as before.
+        let inviteId: string | null = null;
+        if (accessSettings().mode === "invite") {
+          const submitted = url.searchParams.get("invite") || "";
+          const verdict = inviteVerdict(await findInviteByCode(env.DB, submitted), now());
+          if (!verdict.usable) return startFail(403, "This instance is invite-only");
+          inviteId = verdict.invite.id;
+        }
         const state = `${id()}${id()}`;
         const nonce = `${id()}${id()}`;
         await env.DB.prepare("INSERT INTO oauth_states (state, nonce, return_to, expires_at, created_at) VALUES (?, ?, ?, ?, ?)").bind(state, nonce, returnTo, now() + OAUTH_TTL_MS, now()).run();
+        if (inviteId) {
+          // Separate statement, and best-effort: an instance whose migrations
+          // have not added the column still signs people in, and the callback
+          // then refuses to create an account (see its invite check) instead of
+          // creating one without a key.
+          await env.DB.prepare("UPDATE oauth_states SET invite_id = ? WHERE state = ?").bind(inviteId, state).run().catch(() => {});
+        }
         const authorize = new URL("https://accounts.google.com/o/oauth2/v2/auth");
         authorize.search = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID || "", redirect_uri: workerCallback(env), response_type: "code", scope: "openid email profile", state, nonce, prompt: "select_account" }).toString();
         return Response.redirect(authorize.toString(), 302);
@@ -10815,7 +10844,7 @@ export default {
         // which would strand the user mid-sign-in with no way back. Prefer the
         // stored return_to (already origin-pinned at /start time); fall back
         // to /login when the state itself is missing or expired.
-        const googleFail = (code: "google" | "email_claimed"): Response => {
+        const googleFail = (code: "google" | "email_claimed" | "invite"): Response => {
           const rt = typeof authState?.return_to === "string" ? authState.return_to : "";
           if (rt) {
             const rtHasQuery = rt.includes("?");
@@ -10845,7 +10874,41 @@ export default {
           }
           const tokenResponse: any = await response.json();
           const claims = await verifyGoogleIdToken(tokenResponse.id_token, env, authState.nonce);
-          const user = await googleUser(env, claims);
+          // Invite-only mode, the creation case. An account that already exists
+          // signs in unchanged; a sign-in that would CREATE one needs the use
+          // the start route parked on the state row, claimed before the insert
+          // and given back if the insert does not happen.
+          let claimedInvite: InviteRow | null = null;
+          if (accessSettings().mode === "invite") {
+            const parked = typeof authState.invite_id === "string" && authState.invite_id ? authState.invite_id : "";
+            const parkedInvite = parked ? await env.DB.prepare("SELECT * FROM invites WHERE id = ?").bind(parked).first<InviteRow>() : null;
+            const gate = googleSignInGate({
+              settings: accessSettings(),
+              accountExists: await googleAccountExists(env, claims),
+              parkedInvite,
+              nowMs: now(),
+            });
+            if (gate.action === "refuse") {
+              log.info("google sign-in refused: invite required", { reason: gate.reason });
+              return googleFail("invite");
+            }
+            if (gate.invite) {
+              if (!await claimInviteUse(env.DB, gate.invite.id, now())) return googleFail("invite");
+              claimedInvite = gate.invite;
+            }
+          }
+          const user = await googleUser(env, claims, claimedInvite?.cohort_id);
+          if (!user && claimedInvite) {
+            // The account was not created (or the linking guard refused), so
+            // the use goes back: a spent use on a single-use invite is a person
+            // who cannot join.
+            await releaseInviteUse(env.DB, claimedInvite.id).catch(() => {});
+            return googleFail("email_claimed");
+          }
+          if (user && claimedInvite) {
+            await env.DB.prepare("INSERT INTO invite_uses (id, invite_id, user_id, used_at) VALUES (?, ?, ?, ?)").bind(id(), claimedInvite.id, user.id, now()).run().catch(() => {});
+            await auditLog(env, user.id, "redeem_invite", claimedInvite.id, { cohortId: claimedInvite.cohort_id, via: "google" }, log);
+          }
           if (!user) return googleFail("email_claimed");
           const ticket = await createAuthHandoff(env, user.id);
           // Ticket travels in the URL fragment, not the query — fragments are

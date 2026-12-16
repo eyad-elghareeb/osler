@@ -166,6 +166,33 @@ export async function releaseInviteUse(db: D1Database, inviteId: string): Promis
   await db.prepare("UPDATE invites SET uses = CASE WHEN uses > 0 THEN uses - 1 ELSE 0 END WHERE id = ?").bind(inviteId).run();
 }
 
+/* ──────────────────────────── the Google path ──────────────────────────── */
+
+export type GoogleGateDecision =
+  | { action: "proceed"; invite: InviteRow | null }
+  | { action: "refuse"; reason: "invite_required" | "invite_unusable" };
+
+/**
+ * Whether a Google sign-in may create an account.
+ *
+ * Two cases never touch the gate: invite mode is off, and the sign-in lands on
+ * an account that already exists. Everything else needs the use the start route
+ * parked on the OAuth state row, which is why the refusal has two reasons — no
+ * code at all is a person who followed a link without one, an unusable code is
+ * a link that expired or was revoked while they were at Google.
+ */
+export function googleSignInGate(input: {
+  settings: AccessSettings;
+  accountExists: boolean;
+  parkedInvite: InviteRow | null;
+  nowMs: number;
+}): GoogleGateDecision {
+  if (input.settings.mode !== "invite" || input.accountExists) return { action: "proceed", invite: null };
+  const verdict = inviteVerdict(input.parkedInvite, input.nowMs);
+  if (!verdict.usable) return { action: "refuse", reason: input.parkedInvite ? "invite_unusable" : "invite_required" };
+  return { action: "proceed", invite: verdict.invite };
+}
+
 /* ───────────────────────────── input shapes ─────────────────────────────── */
 
 export interface MintInviteInput {
