@@ -3,8 +3,8 @@
  * Powered by IndexedDB for robust, large-capacity local persistence.
  */
 
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { resetPatch } from "./exam-settings";
-import { readLocal } from "@/lib/osler/local";
 import type { EngineType, ProgressResolution } from "./types";
 import type { AchievementRecord } from "./achievements";
 import { randomId } from "./random";
@@ -83,7 +83,7 @@ export async function claimGuestScopedSettings(keys: string[]): Promise<void> {
   if (!activeAccountScope.startsWith("user:")) return;
   const currentUserId = activeAccountScope.slice(5);
   try {
-    const lastUserId = localStorage.getItem("osler-last-cloud-user-id");
+    const lastUserId = readLocal("osler-last-cloud-user-id");
     if (lastUserId && lastUserId !== currentUserId) return;
     for (const key of keys) {
       const guestKey = `${key}::account:guest`;
@@ -96,7 +96,7 @@ export async function claimGuestScopedSettings(keys: string[]): Promise<void> {
         await settings.delete(guestKey);
       }
     }
-    if (!lastUserId) localStorage.setItem("osler-last-cloud-user-id", currentUserId);
+    if (!lastUserId) writeLocal("osler-last-cloud-user-id", currentUserId);
   } catch {}
 }
 
@@ -1010,7 +1010,7 @@ export const storage = {
           removeKeys.push(k);
         }
       }
-      for (const k of removeKeys) localStorage.removeItem(k);
+      for (const k of removeKeys) removeLocal(k);
     } catch {}
     // 2. Wipe the IndexedDB. This clears progress, sessions, flashcards,
     //    notes, sticky notes, article highlights, achievements, settings —
@@ -1061,7 +1061,7 @@ export const storage = {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
         if (k && k.startsWith(LOCALSTORAGE_OSLER_PREFIX) && !LOCALSTORAGE_PRESERVE.has(k)) {
-          const v = localStorage.getItem(k);
+          const v = readLocal(k);
           if (v !== null) ls[k] = v;
         }
       }
@@ -1085,7 +1085,7 @@ export const storage = {
       });
     }
     try {
-      for (const [k, v] of Object.entries(backup.ls)) localStorage.setItem(k, v);
+      for (const [k, v] of Object.entries(backup.ls)) writeLocal(k, v);
     } catch {}
     await storage.ensureCacheHydrated();
     notifyAllStoresChanged();
@@ -2270,7 +2270,7 @@ async function migrateFromLocalStorage() {
 
   try {
     // Progress
-    const progressRaw = localStorage.getItem("osler-progress-v1");
+    const progressRaw = readLocal("osler-progress-v1");
     if (progressRaw) {
       const db = JSON.parse(progressRaw) as { records: Record<string, QuestionRecord> };
       const entries = Object.entries(db.records).map(([key, value]) => ({
@@ -2285,7 +2285,7 @@ async function migrateFromLocalStorage() {
     }
 
     // Sessions
-    const sessionsRaw = localStorage.getItem("osler-qbank-sessions-v1");
+    const sessionsRaw = readLocal("osler-qbank-sessions-v1");
     if (sessionsRaw) {
       const list = JSON.parse(sessionsRaw) as SavedSession[];
       const entries = list.map((s) => ({ key: sessionKey(s.id), value: s }));
@@ -2298,7 +2298,7 @@ async function migrateFromLocalStorage() {
     }
 
     // Flashcard reviews
-    const flashRaw = localStorage.getItem("osler-flashcard-review-v1");
+    const flashRaw = readLocal("osler-flashcard-review-v1");
     if (flashRaw) {
       const reviews = JSON.parse(flashRaw) as Record<string, FlashcardReviewRecord>;
       const entries = Object.entries(reviews).map(([key, value]) => ({
@@ -2313,7 +2313,7 @@ async function migrateFromLocalStorage() {
     }
 
     // Article highlights
-    const artHlRaw = localStorage.getItem("osler-article-highlights-v1");
+    const artHlRaw = readLocal("osler-article-highlights-v1");
     if (artHlRaw) {
       const data = JSON.parse(artHlRaw) as Record<string, HighlightItem[]>;
       const entries = Object.entries(data).map(([articleId, items]) => ({
@@ -2327,7 +2327,7 @@ async function migrateFromLocalStorage() {
       }
     }
 
-    localStorage.setItem(migrated, "true");
+    writeLocal(migrated, "true");
   } catch (e) {
     console.warn("Failed to migrate from localStorage:", e);
   }
@@ -2350,7 +2350,7 @@ export async function getAccountScopedSetting(key: string): Promise<string | nul
       await settings.delete(key);
       return legacy;
     }
-    const lastUserId = localStorage.getItem("osler-last-cloud-user-id");
+    const lastUserId = readLocal("osler-last-cloud-user-id");
     if (lastUserId !== activeAccountScope.slice(5)) return null;
     await settings.set(scopedKey, legacy);
     await settings.delete(key);
@@ -2871,7 +2871,7 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
 function getDefaultQuestionAlign(): QuestionAlign {
   if (typeof window !== "undefined") {
     try {
-      const uiLang = localStorage.getItem("osler-ui-lang");
+      const uiLang = readLocal("osler-ui-lang");
       if (uiLang === "ar") return "right";
     } catch {}
   }
@@ -3163,7 +3163,7 @@ let dailyGoalHydrated = false;
 // Fast initial synchronous read from localStorage if present
 if (typeof window !== "undefined") {
   try {
-    const raw = localStorage.getItem(DAILY_GOAL_SETTINGS_KEY);
+    const raw = readLocal(DAILY_GOAL_SETTINGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (typeof parsed?.target === "number" && parsed.target > 0) {
@@ -3217,7 +3217,7 @@ export const dailyGoal = {
     cachedDailyGoal = next;
     setCached("settings", DAILY_GOAL_SETTINGS_KEY, next);
     try {
-      localStorage.setItem(DAILY_GOAL_SETTINGS_KEY, JSON.stringify(next));
+      writeLocal(DAILY_GOAL_SETTINGS_KEY, JSON.stringify(next));
     } catch {}
     await idbPut("settings", DAILY_GOAL_SETTINGS_KEY, next);
     if (typeof window !== "undefined") {

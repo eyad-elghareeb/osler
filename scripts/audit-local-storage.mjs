@@ -19,12 +19,17 @@ import { join } from "node:path";
 
 const ALLOWED = new Set(["src/lib/osler/local.ts"]);
 
-/** Files still calling storage directly, with how many calls each has. */
+/**
+ * The only files allowed to call storage directly. Each one emits a blocking
+ * `<script>` string that has to run before any module loads (the language and
+ * theme have to be right on the first paint, and the boot gate has to exist
+ * before React does), so they cannot import the helper. The number is pinned
+ * so a new call in one of them still fails.
+ */
 const BASELINE = {
   "src/app/layout.tsx": 3,
   "src/components/osler/theme-provider.tsx": 1,
   "src/lib/osler/i18n/index.ts": 1,
-  "src/lib/osler/storage.ts": 14
 };
 
 const CALL = /(?:local|session)Storage\.(?:get|set|remove)Item/g;
