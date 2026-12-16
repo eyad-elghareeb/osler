@@ -1028,6 +1028,11 @@ impl eframe::App for App {
             if std::env::var("OSLER_ADVANCED").is_ok() {
                 self.instances.advanced_open = true;
             }
+            // And the same for the update plan, which needs a GitHub round trip
+            // before it can be drawn.
+            if std::env::var("OSLER_PLAN").is_ok() {
+                self.instances.start_plan(&self.ctx, self.lang);
+            }
             if let Some(error) = self.instances.error.clone() {
                 let now = ui.input(|i| i.time);
                 let text = i18n::t_args(self.lang, "toast.error", &[("msg", &error)]);
@@ -1091,7 +1096,6 @@ impl eframe::App for App {
             match action {
                 screens::instances::ListAction::AddFolder => self.ask_for_folder(PickerMode::Add),
                 screens::instances::ListAction::NewInstance => self.route = Route::Instance,
-                screens::instances::ListAction::UpdateGithub => {}
                 // The Tauri app redirects a legacy `navigate("git")` to Run &
                 // Publish, and that is where the GitHub connection lives.
                 screens::instances::ListAction::OpenGithub => self.route = Route::RunPublish,

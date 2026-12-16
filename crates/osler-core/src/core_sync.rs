@@ -223,6 +223,456 @@ pub fn rate_limit_report(not_landed: usize, total: usize) -> String {
     )
 }
 
+// ── the network half ────────────────────────────────────────────────────────
+//
+// One blocking client with a timeout, through `github::agent`. Every call here
+// is a plain function of its arguments; the app runs them off its UI thread.
+
+/// Parse `owner/repo` (or a full github URL) into `owner/repo`.
+pub fn parse_repo(input: &str) -> Result<String, String> {
+    let raw = input.trim().trim_end_matches('/');
+    if raw.is_empty() {
+        return Err("No repository was configured for updates.".into());
+    }
+    let cleaned = raw
+        .strip_prefix("https://github.com/")
+        .or_else(|| raw.strip_prefix("http://github.com/"))
+        .or_else(|| raw.strip_prefix("git@github.com:"))
+        .unwrap_or(raw);
+    let cleaned = cleaned.strip_suffix(".git").unwrap_or(cleaned);
+    let parts: Vec<&str> = cleaned.split('/').filter(|p| !p.is_empty()).collect();
+    match parts.as_slice() {
+        [owner, repo] if !owner.is_empty() && !repo.is_empty() => Ok(format!("{}/{}", owner, repo)),
+        _ => Err(format!(
+            "\"{}\" is not a repository like owner/name.",
+            input.trim()
+        )),
+    }
+}
+
+/// GET a GitHub API path with an optional bearer token.
+pub fn gh_get(url: &str, token: Option<&str>) -> Result<(u16, String), String> {
+    let mut request = crate::github::agent().get(url);
+    request = request.set("Accept", "application/vnd.github+json");
+    request = request.set("X-GitHub-Api-Version", "2022-11-28");
+    if let Some(token) = token.filter(|t| !t.is_empty()) {
+        request = request.set("Authorization", &format!("Bearer {}", token));
+    }
+    match request.call() {
+        Ok(response) => Ok((response.status(), response.into_string().unwrap_or_default())),
+        Err(ureq::Error::Status(code, response)) => {
+            Ok((code, response.into_string().unwrap_or_default()))
+        }
+        Err(error) => Err(format!("Could not reach GitHub: {}", error)),
+    }
+}
+
+/// Latest commit on `branch` for `repo`: (sha, iso date, subject).
+pub fn fetch_latest_commit(
+    repo: &str,
+    branch: &str,
+    token: Option<&str>,
+) -> Result<(String, String, String), String> {
+    let url = format!("https://api.github.com/repos/{}/commits/{}", repo, branch);
+    let (status, body) = gh_get(&url, token)?;
+    if status == 404 {
+        return Err(
+            "That repository or branch was not found. Check the name, or save a GitHub token if the repository is private."
+                .into(),
+        );
+    }
+    if status == 401 || status == 403 {
+        return Err(
+            "GitHub refused the request. For a private repository, save a token with read access to it."
+                .into(),
+        );
+    }
+    if !(200..300).contains(&status) {
+        return Err(format!("GitHub returned an unexpected status ({}).", status));
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(&body).map_err(|_| "GitHub sent an unreadable reply.".to_string())?;
+    let sha = value
+        .get("sha")
+        .and_then(|s| s.as_str())
+        .ok_or("GitHub did not include a commit id.")?
+        .to_string();
+    let date = value
+        .pointer("/commit/committer/date")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .to_string();
+    let message = value
+        .pointer("/commit/message")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .lines()
+        .next()
+        .unwrap_or("")
+        .to_string();
+    Ok((sha, date, message))
+}
+
+/// Remote tree at `ref` as path -> git blob sha. One request.
+pub fn fetch_remote_tree(
+    repo: &str,
+    git_ref: &str,
+    token: Option<&str>,
+) -> Result<BTreeMap<String, String>, String> {
+    let url = format!(
+        "https://api.github.com/repos/{}/git/trees/{}?recursive=1",
+        repo, git_ref
+    );
+    let (status, body) = gh_get(&url, token)?;
+    if !(200..300).contains(&status) {
+        return Err(format!(
+            "Could not read the repository file list ({}).",
+            status
+        ));
+    }
+    parse_tree(&body)
+}
+
+/// Pure parser for a git tree payload: the core paths and their shas.
+pub fn parse_tree(body: &str) -> Result<BTreeMap<String, String>, String> {
+    let value: serde_json::Value = serde_json::from_str(body)
+        .map_err(|_| "GitHub sent an unreadable file list.".to_string())?;
+    if value.get("truncated").and_then(|t| t.as_bool()) == Some(true) {
+        return Err(
+            "This repository is too large for GitHub's file list, so a precise update cannot be planned."
+                .into(),
+        );
+    }
+    let mut map = BTreeMap::new();
+    for entry in value
+        .get("tree")
+        .and_then(|t| t.as_array())
+        .ok_or("no file list")?
+    {
+        if entry.get("type").and_then(|k| k.as_str()) != Some("blob") {
+            continue;
+        }
+        let (Some(path), Some(sha)) = (
+            entry.get("path").and_then(|p| p.as_str()),
+            entry.get("sha").and_then(|s| s.as_str()),
+        ) else {
+            continue;
+        };
+        if is_core_path(path) {
+            map.insert(path.to_string(), sha.to_string());
+        }
+    }
+    Ok(map)
+}
+
+/// Local git blob shas for the given core paths, computed by ONE
+/// `git hash-object --stdin-paths` run inside the instance.
+pub fn local_blob_shas(
+    root: &Path,
+    paths: &[String],
+) -> Result<BTreeMap<String, String>, String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let existing: Vec<&String> = paths.iter().filter(|p| root.join(p).is_file()).collect();
+    if existing.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut child = Command::new("git")
+        .args(["hash-object", "--stdin-paths"])
+        .current_dir(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not run git to compare files: {}", e))?;
+    {
+        let stdin = child.stdin.as_mut().ok_or("Could not talk to git.")?;
+        for path in &existing {
+            writeln!(stdin, "{}", path).map_err(|e| e.to_string())?;
+        }
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(format!(
+            "Could not compare local files: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut map = BTreeMap::new();
+    // git prints one sha per input line, in order.
+    for (path, sha) in existing.iter().zip(stdout.lines()) {
+        map.insert((*path).clone(), sha.trim().to_string());
+    }
+    Ok(map)
+}
+
+/// Build the full update plan for an instance. Never throws for the ordinary
+/// "no credential" or "network down" cases: those come back as a plan with a
+/// blocker, so the screen can explain itself instead of showing a raw error.
+pub fn build_plan(root: &Path, repo: &str, branch: &str) -> CoreUpdatePlan {
+    let preserved = vec![
+        "Your content (question packs, flashcards, articles, images)".into(),
+        "Your site settings and branding".into(),
+        "Your database and storage names, and their credentials".into(),
+        "Your secret keys (sign-in, Google, email, bot protection)".into(),
+        "Your git history".into(),
+    ];
+    let instance_commit = read_core_marker(root);
+    let token = crate::github::read_token_for_sync();
+    let mut plan = CoreUpdatePlan {
+        repo: repo.to_string(),
+        branch: branch.to_string(),
+        latest_commit: String::new(),
+        latest_date: String::new(),
+        latest_message: String::new(),
+        instance_commit: instance_commit.clone(),
+        up_to_date: false,
+        can_update: false,
+        blocker: None,
+        changed: Vec::new(),
+        changed_count: 0,
+        added_count: 0,
+        protected_paths: preserved,
+    };
+
+    let (sha, date, message) = match fetch_latest_commit(repo, branch, token.as_deref()) {
+        Ok(value) => value,
+        Err(error) => {
+            plan.blocker = Some(error);
+            return plan;
+        }
+    };
+    plan.latest_commit = sha.clone();
+    plan.latest_date = date;
+    plan.latest_message = message;
+
+    // A recorded commit matching the branch tip means nothing to do, and costs
+    // no file listing at all.
+    if instance_commit.as_deref() == Some(sha.as_str()) {
+        plan.up_to_date = true;
+        plan.can_update = false;
+        return plan;
+    }
+
+    let remote = match fetch_remote_tree(repo, branch, token.as_deref()) {
+        Ok(tree) => tree,
+        Err(error) => {
+            plan.blocker = Some(error);
+            return plan;
+        }
+    };
+    let paths: Vec<String> = remote.keys().cloned().collect();
+    let local = match local_blob_shas(root, &paths) {
+        Ok(map) => map,
+        Err(error) => {
+            plan.blocker = Some(error);
+            return plan;
+        }
+    };
+    let (changed, modified, added) = plan_update(&remote, &local);
+    plan.changed = changed;
+    plan.changed_count = modified;
+    plan.added_count = added;
+    plan.can_update = modified + added > 0;
+    if let Some(why) = unauthenticated_budget_blocker(plan.changed.len(), token.is_some()) {
+        plan.blocker = Some(why);
+        plan.can_update = false;
+    }
+    plan
+}
+
+/// What a finished run reports back to the screen.
+#[derive(serde::Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyReport {
+    pub success: bool,
+    /// Modified files that landed.
+    pub updated: usize,
+    /// Files the instance did not have, which landed.
+    pub added: usize,
+    pub failed: usize,
+    pub failures: Vec<String>,
+    pub backup_dir: String,
+    pub commit: String,
+    /// Whether the applied-commit marker was written. Rule 2 decides it.
+    pub marker_written: bool,
+}
+
+/// Apply a planned update: back up every file that will change, download only
+/// those files, write them, and record the commit the instance now runs.
+///
+/// The backup is taken BEFORE the first write and is the only thing standing
+/// between a self-hoster and a broken instance, so a failure part-way through
+/// is reported with what did and did not land rather than being swallowed.
+pub fn apply_plan(
+    root: &Path,
+    plan: &CoreUpdatePlan,
+    on_progress: &mut dyn FnMut(usize, usize, &str),
+) -> Result<ApplyReport, String> {
+    if !root.is_dir() {
+        return Err("That instance folder no longer exists.".into());
+    }
+    let mut report = ApplyReport {
+        success: true,
+        commit: plan.latest_commit.clone(),
+        ..Default::default()
+    };
+    if plan.changed.is_empty() {
+        return Ok(report);
+    }
+    let token = crate::github::read_token_for_sync();
+    let backup_dir = root
+        .join(".osler-backup")
+        .join(format!("core-{}", now_secs()));
+    std::fs::create_dir_all(&backup_dir)
+        .map_err(|e| format!("Could not create the safety copy: {}", e))?;
+    report.backup_dir = backup_dir.to_string_lossy().to_string();
+
+    let mut written = 0usize;
+    let total = plan.changed.len();
+
+    for (index, change) in plan.changed.iter().enumerate() {
+        on_progress(index, total, &change.path);
+        // Re-check the policy at the point of writing, not only when planning:
+        // this is the last gate before an owner file is overwritten.
+        if is_protected_path(&change.path) || !is_core_path(&change.path) {
+            report
+                .failures
+                .push(format!("{} (skipped: not a framework file)", change.path));
+            continue;
+        }
+        let bytes = match fetch_file(&plan.repo, &change.path, &plan.branch, token.as_deref()) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                let stop = is_rate_limited(&error);
+                report.failures.push(error);
+                if stop {
+                    // Asking the rest cannot succeed and would spend whatever is
+                    // left of the hour's allowance, so the remainder is reported
+                    // as not attempted rather than silently missing.
+                    for rest in &plan.changed[index + 1..] {
+                        report.failures.push(format!(
+                            "{} (not attempted: GitHub's hourly limit was reached)",
+                            rest.path
+                        ));
+                    }
+                    break;
+                }
+                continue;
+            }
+        };
+        let target = root.join(&change.path);
+        if target.is_file() {
+            let backup_file = backup_dir.join(&change.path);
+            if let Some(parent) = backup_file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Err(e) = std::fs::copy(&target, &backup_file) {
+                report
+                    .failures
+                    .push(format!("{} (could not back up: {})", change.path, e));
+                continue;
+            }
+        } else {
+            report.added += 1;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        match std::fs::write(&target, &bytes) {
+            Ok(()) => written += 1,
+            Err(e) => report.failures.push(format!("{} ({})", change.path, e)),
+        }
+    }
+
+    report.updated = written.saturating_sub(report.added);
+    report.failed = report.failures.len();
+    report.success = report.failures.is_empty();
+    // Rule 2: the marker only when something landed and every file in the plan
+    // landed. A part-applied run leaves it where it was.
+    if should_record_marker(written, report.success) {
+        write_core_marker(root, &plan.latest_commit, &plan.latest_date, written)?;
+        report.marker_written = true;
+    }
+    Ok(report)
+}
+
+/// Fetch one file's bytes from the repository at `ref`.
+pub fn fetch_file(
+    repo: &str,
+    path: &str,
+    git_ref: &str,
+    token: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let encoded: Vec<String> = path
+        .split('/')
+        .map(|segment| {
+            segment
+                .bytes()
+                .map(|b| match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                        (b as char).to_string()
+                    }
+                    other => format!("%{:02X}", other),
+                })
+                .collect::<String>()
+        })
+        .collect();
+    let url = format!(
+        "https://api.github.com/repos/{}/contents/{}?ref={}",
+        repo,
+        encoded.join("/"),
+        git_ref
+    );
+    let (status, body) = gh_get(&url, token)?;
+    if status == 403 || status == 429 {
+        return Err(format!(
+            "{}could not download {} (GitHub answered {}). Sign in to GitHub (Run & Publish, then GitHub) to raise the hourly limit.",
+            RATE_LIMIT_PREFIX, path, status
+        ));
+    }
+    if !(200..300).contains(&status) {
+        return Err(format!("Could not download {} ({}).", path, status));
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(&body).map_err(|_| "Unreadable file reply.".to_string())?;
+    if value.get("encoding").and_then(|e| e.as_str()) != Some("base64") {
+        return Err(format!("{} was not returned as a file.", path));
+    }
+    let content = value.get("content").and_then(|c| c.as_str()).unwrap_or("");
+    base64_decode(content).ok_or_else(|| format!("{} came back corrupted.", path))
+}
+
+/// Base64 decode that tolerates the newlines GitHub inserts into `content`.
+pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut lookup = [255u8; 256];
+    for (i, c) in TABLE.iter().enumerate() {
+        lookup[*c as usize] = i as u8;
+    }
+    let mut out = Vec::new();
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for b in input.bytes() {
+        if b == b'=' || b.is_ascii_whitespace() {
+            continue;
+        }
+        let value = lookup[b as usize];
+        if value == 255 {
+            return None;
+        }
+        acc = (acc << 6) | value as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
 /// The commit an instance last received, from `.osler-core.json` at its root.
 pub fn read_core_marker(root: &Path) -> Option<String> {
     let text = std::fs::read_to_string(core_marker_path(root)).ok()?;
@@ -367,6 +817,14 @@ mod tests {
         }
         assert!(!is_core_path("README.md"));
         assert!(!is_core_path("public/images/logo.png"));
+    }
+
+    #[test]
+    fn githubs_wrapped_base64_decodes_to_the_file() {
+        // GitHub wraps `content` at 60 characters with newlines.
+        let wrapped = "aGVsbG8sIHdvcmxkCg==\n";
+        assert_eq!(base64_decode(wrapped).unwrap(), b"hello, world\n");
+        assert!(base64_decode("!!!!").is_none());
     }
 
     #[test]

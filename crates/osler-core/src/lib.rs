@@ -31,6 +31,7 @@ pub mod core_sync;
 pub mod ctx;
 pub mod error;
 pub mod events;
+pub mod github;
 pub mod instances;
 pub mod platform;
 pub mod upstream;
