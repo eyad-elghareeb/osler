@@ -130,6 +130,11 @@ export function AccessPanel() {
       setInvites(i.invites ?? []);
       setRequests(r.requests ?? []);
     } catch (e) {
+      // Swallowing this left the panel claiming "No invites yet" and "No one
+      // is waiting" whenever the load failed - the opposite of what an admin
+      // needs to know on an access screen. The error state below renders this
+      // with a Retry button.
+      setError(errText(e));
     } finally {
       setLoading(false);
     }
