@@ -102,6 +102,9 @@ pub struct ConfigEditor {
     engines: Vec<EngineRow>,
     cloud: CloudState,
     email: EmailState,
+    defaults: DefaultsState,
+    /// Which dropdown is open, by the key of the field it belongs to.
+    open_select: Option<&'static str>,
 }
 
 impl Default for ConfigEditor {
@@ -114,6 +117,8 @@ impl Default for ConfigEditor {
             engines: EngineRow::all(),
             cloud: CloudState::default(),
             email: EmailState::default(),
+            defaults: DefaultsState::default(),
+            open_select: None,
         }
     }
 }
@@ -181,6 +186,68 @@ impl Default for CloudState {
             was_turnstile: String::new(),
             sync: [true; 3],
             was_sync: [true; 3],
+        }
+    }
+}
+
+/// The Starting-points tab. Every field keeps what the file had (or none, when
+/// the file had no such key), so a save writes only what changed.
+struct DefaultsState {
+    view: String,
+    was_view: Option<String>,
+    ui: String,
+    was_ui: Option<String>,
+    content: String,
+    was_content: Option<String>,
+    quiz_count: String,
+    was_quiz_count: Option<f64>,
+    quiz_secs: String,
+    was_quiz_secs: Option<f64>,
+    quiz_tutor: bool,
+    was_quiz_tutor: Option<bool>,
+    quiz_shuffle: bool,
+    was_quiz_shuffle: Option<bool>,
+    ai_model: String,
+    was_ai_model: Option<String>,
+    ai_enabled: bool,
+    was_ai_enabled: Option<bool>,
+    ai_temp: String,
+    was_ai_temp: Option<f64>,
+    sync_method: String,
+    was_sync_method: Option<String>,
+    sync_room: String,
+    was_sync_room: Option<String>,
+}
+
+impl Default for DefaultsState {
+    fn default() -> Self {
+        // The fallbacks are the reference's own schema defaults, which is what
+        // it shows for a key the file does not carry yet.
+        Self {
+            view: "dashboard".into(),
+            was_view: None,
+            ui: "en".into(),
+            was_ui: None,
+            content: "all".into(),
+            was_content: None,
+            quiz_count: "10".into(),
+            was_quiz_count: None,
+            quiz_secs: "60".into(),
+            was_quiz_secs: None,
+            quiz_tutor: false,
+            was_quiz_tutor: None,
+            quiz_shuffle: true,
+            was_quiz_shuffle: None,
+            ai_model: "gemini-3.5-flash-lite".into(),
+            was_ai_model: None,
+            ai_enabled: true,
+            was_ai_enabled: None,
+            ai_temp: "0.4".into(),
+            was_ai_temp: None,
+            sync_method: "network".into(),
+            was_sync_method: None,
+            sync_room: "osler-default".into(),
+            was_sync_room: None,
         }
     }
 }
@@ -1124,6 +1191,197 @@ impl Configure {
                     self.commit(&root, lang);
                 }
             }
+            InnerTab::Defaults => {
+                let mut save = false;
+                let mut open = self.config.open_select;
+                {
+                    let d = &mut self.config.defaults;
+                    card(ui, lang, theme, |ui| {
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.tab.defaults"))
+                                .font(TextRole::Headline),
+                        );
+                        ui.add_space(12.0);
+
+                        cell_label(ui, lang, theme, "config.defaults.view");
+                        let views: Vec<(&'static str, &'static str)> = [
+                            "dashboard", "learn", "library", "qbank", "flashcards", "osce",
+                            "videos", "profile", "settings",
+                        ]
+                        .iter()
+                        .map(|v| (*v, *v))
+                        .collect();
+                        select(ui, lang, theme, "view", &mut open, &mut d.view, &views);
+                        ui.add_space(16.0);
+
+                        let gap = 16.0;
+                        let cell = ((ui.available_width() - gap) / 2.0).max(80.0);
+                        row_ui(ui, lang, 58.0, |ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(cell, 58.0),
+                                column(lang),
+                                |ui| {
+                                    ui.set_min_width(cell);
+                                    cell_label(ui, lang, theme, "config.defaults.uiLang");
+                                    select(
+                                        ui,
+                                        lang,
+                                        theme,
+                                        "ui",
+                                        &mut open,
+                                        &mut d.ui,
+                                        &[("en", "English"), ("ar", "العربية")],
+                                    );
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(cell, 58.0),
+                                column(lang),
+                                |ui| {
+                                    ui.set_min_width(cell);
+                                    cell_label(ui, lang, theme, "config.defaults.contentFilter");
+                                    select(
+                                        ui,
+                                        lang,
+                                        theme,
+                                        "content",
+                                        &mut open,
+                                        &mut d.content,
+                                        &[("all", "all"), ("en", "en"), ("ar", "ar")],
+                                    );
+                                },
+                            );
+                        });
+
+                        ui.add_space(16.0);
+                        section_label(ui, lang, theme, "config.defaults.quiz");
+                        row_ui(ui, lang, 58.0, |ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(cell, 58.0),
+                                column(lang),
+                                |ui| {
+                                    ui.set_min_width(cell);
+                                    cell_label(ui, lang, theme, "config.defaults.quizCount");
+                                    input_box(ui, theme, &mut d.quiz_count, cell);
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(cell, 58.0),
+                                column(lang),
+                                |ui| {
+                                    ui.set_min_width(cell);
+                                    cell_label(ui, lang, theme, "config.defaults.quizSecPerQ");
+                                    input_box(ui, theme, &mut d.quiz_secs, cell);
+                                },
+                            );
+                        });
+                        ui.add_space(12.0);
+                        row_ui(ui, lang, 54.0, |ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(cell, 54.0),
+                                column(lang),
+                                |ui| {
+                                    ui.set_min_width(cell);
+                                    cell_label(ui, lang, theme, "config.defaults.quizTutor");
+                                    switch(ui, theme, &mut d.quiz_tutor);
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(cell, 54.0),
+                                column(lang),
+                                |ui| {
+                                    ui.set_min_width(cell);
+                                    cell_label(ui, lang, theme, "config.defaults.quizShuffle");
+                                    switch(ui, theme, &mut d.quiz_shuffle);
+                                },
+                            );
+                        });
+
+                        ui.add_space(16.0);
+                        section_label(ui, lang, theme, "config.defaults.ai");
+                        row_ui(ui, lang, 58.0, |ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(cell, 58.0),
+                                column(lang),
+                                |ui| {
+                                    ui.set_min_width(cell);
+                                    cell_label(ui, lang, theme, "config.defaults.aiModel");
+                                    input_box(ui, theme, &mut d.ai_model, cell);
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(cell, 58.0),
+                                column(lang),
+                                |ui| {
+                                    ui.set_min_width(cell);
+                                    cell_label(ui, lang, theme, "config.defaults.aiTemp");
+                                    input_box(ui, theme, &mut d.ai_temp, cell);
+                                },
+                            );
+                        });
+                        ui.add_space(12.0);
+                        row_ui(ui, lang, 54.0, |ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(cell, 54.0),
+                                column(lang),
+                                |ui| {
+                                    ui.set_min_width(cell);
+                                    cell_label(ui, lang, theme, "config.defaults.aiEnabled");
+                                    switch(ui, theme, &mut d.ai_enabled);
+                                },
+                            );
+                        });
+
+                        ui.add_space(16.0);
+                        section_label(ui, lang, theme, "config.defaults.sync");
+                        row_ui(ui, lang, 58.0, |ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(cell, 58.0),
+                                column(lang),
+                                |ui| {
+                                    ui.set_min_width(cell);
+                                    cell_label(ui, lang, theme, "config.defaults.syncMethod");
+                                    select(
+                                        ui,
+                                        lang,
+                                        theme,
+                                        "method",
+                                        &mut open,
+                                        &mut d.sync_method,
+                                        &[("network", "network"), ("qr", "qr"), ("file", "file")],
+                                    );
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(cell, 58.0),
+                                column(lang),
+                                |ui| {
+                                    ui.set_min_width(cell);
+                                    cell_label(ui, lang, theme, "config.defaults.syncRoom");
+                                    input_box(ui, theme, &mut d.sync_room, cell);
+                                },
+                            );
+                        });
+
+                        ui.add_space(16.0);
+                        save = crate::screens::content::primary_button_for(
+                            ui,
+                            theme,
+                            i18n::t(lang, "config.save"),
+                        );
+                    });
+                }
+                self.config.open_select = open;
+                if save {
+                    self.commit(&root, lang);
+                }
+            }
             other => {
                 let _ = other;
                 card(ui, lang, theme, |ui| {
@@ -1236,6 +1494,64 @@ impl ConfigEditor {
         Ok(())
     }
 
+    /// Write the starting points. A section the file does not carry is created
+    /// first, the way the reference fills it from the schema; inside it, only
+    /// the fields that changed are written.
+    fn save_defaults(&mut self, lang: Lang) -> Result<(), String> {
+        if !self.file.is_object() {
+            return Err(i18n::t(lang, "config.title").to_string());
+        }
+        if !self.file.get("defaults").map(|d| d.is_object()).unwrap_or(false) {
+            self.file["defaults"] = serde_json::json!({});
+        }
+        let now = &self.defaults;
+        let view = now.view.clone();
+        let was_view = now.was_view.clone();
+        let ui = now.ui.clone();
+        let was_ui = now.was_ui.clone();
+        let content = now.content.clone();
+        let was_content = now.was_content.clone();
+        let model = now.ai_model.clone();
+        let was_model = now.was_ai_model.clone();
+        let method = now.sync_method.clone();
+        let was_method = now.was_sync_method.clone();
+        let room = now.sync_room.clone();
+        let was_room = now.was_sync_room.clone();
+        for section in ["language", "quiz", "ai", "sync"] {
+            if !self.file["defaults"]
+                .get(section)
+                .map(|s| s.is_object())
+                .unwrap_or(false)
+            {
+                self.file["defaults"][section] = serde_json::json!({});
+            }
+        }
+        let defaults = self.file["defaults"].as_object_mut().unwrap();
+        put_str(defaults, "view", &view, &was_view);
+        if let Some(map) = defaults.get_mut("language").and_then(|s| s.as_object_mut()) {
+            put_str(map, "ui", &ui, &was_ui);
+            put_str(map, "content", &content, &was_content);
+        }
+        if let Some(map) = defaults.get_mut("ai").and_then(|s| s.as_object_mut()) {
+            put_str(map, "model", &model, &was_model);
+        }
+        if let Some(map) = defaults.get_mut("sync").and_then(|s| s.as_object_mut()) {
+            put_str(map, "method", &method, &was_method);
+            put_str(map, "defaultRoom", &room, &was_room);
+        }
+        if let Some(map) = defaults.get_mut("quiz").and_then(|s| s.as_object_mut()) {
+            put_num(map, "questionCount", &now.quiz_count, now.was_quiz_count);
+            put_num(map, "secondsPerQuestion", &now.quiz_secs, now.was_quiz_secs);
+            put_flag(map, "tutorMode", now.quiz_tutor, now.was_quiz_tutor);
+            put_flag(map, "shuffle", now.quiz_shuffle, now.was_quiz_shuffle);
+        }
+        if let Some(map) = defaults.get_mut("ai").and_then(|s| s.as_object_mut()) {
+            put_num(map, "temperature", &now.ai_temp, now.was_ai_temp);
+            put_flag(map, "enabled", now.ai_enabled, now.was_ai_enabled);
+        }
+        Ok(())
+    }
+
     fn save_email(&mut self, lang: Lang) -> Result<(), String> {
         if !self.file.is_object() {
             return Err(i18n::t(lang, "config.title").to_string());
@@ -1286,6 +1602,77 @@ impl ConfigEditor {
         self.load_engines();
         self.load_cloud();
         self.load_email();
+        self.load_defaults();
+    }
+
+    fn load_defaults(&mut self) {
+        let d = self.file.get("defaults");
+        let text = |section: &str, field: &str| -> Option<String> {
+            d.and_then(|d| d.get(section))
+                .and_then(|s| s.get(field))
+                .and_then(|v| v.as_str())
+                .map(|v| v.to_string())
+        };
+        let number = |section: &str, field: &str| -> Option<f64> {
+            d.and_then(|d| d.get(section))
+                .and_then(|s| s.get(field))
+                .and_then(|v| v.as_f64())
+        };
+        let flag = |section: &str, field: &str| -> Option<bool> {
+            d.and_then(|d| d.get(section))
+                .and_then(|s| s.get(field))
+                .and_then(|v| v.as_bool())
+        };
+        let mut state = DefaultsState::default();
+        if let Some(view) = d.and_then(|d| d.get("view")).and_then(|v| v.as_str()) {
+            state.view = view.to_string();
+            state.was_view = Some(view.to_string());
+        }
+        if let Some(v) = text("language", "ui") {
+            state.ui = v.clone();
+            state.was_ui = Some(v);
+        }
+        if let Some(v) = text("language", "content") {
+            state.content = v.clone();
+            state.was_content = Some(v);
+        }
+        if let Some(n) = number("quiz", "questionCount") {
+            state.quiz_count = plain_number(n);
+            state.was_quiz_count = Some(n);
+        }
+        if let Some(n) = number("quiz", "secondsPerQuestion") {
+            state.quiz_secs = plain_number(n);
+            state.was_quiz_secs = Some(n);
+        }
+        if let Some(b) = flag("quiz", "tutorMode") {
+            state.quiz_tutor = b;
+            state.was_quiz_tutor = Some(b);
+        }
+        if let Some(b) = flag("quiz", "shuffle") {
+            state.quiz_shuffle = b;
+            state.was_quiz_shuffle = Some(b);
+        }
+        if let Some(v) = text("ai", "model") {
+            state.ai_model = v.clone();
+            state.was_ai_model = Some(v);
+        }
+        if let Some(b) = flag("ai", "enabled") {
+            state.ai_enabled = b;
+            state.was_ai_enabled = Some(b);
+        }
+        if let Some(n) = number("ai", "temperature") {
+            state.ai_temp = plain_number(n);
+            state.was_ai_temp = Some(n);
+        }
+        if let Some(v) = text("sync", "method") {
+            state.sync_method = v.clone();
+            state.was_sync_method = Some(v);
+        }
+        if let Some(v) = text("sync", "defaultRoom") {
+            state.sync_room = v.clone();
+            state.was_sync_room = Some(v);
+        }
+        self.defaults = state;
     }
 
     /// The eight engine entries. A missing entry, or one the file stores as a
@@ -1391,6 +1778,7 @@ impl ConfigEditor {
         self.save_engines(lang)?;
         self.save_cloud(lang)?;
         self.save_email(lang)?;
+        self.save_defaults(lang)?;
         let pretty = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
         std::fs::write(Self::path(root), format!("{pretty}\n")).map_err(|e| e.to_string())?;
         // Read back what was just written, so every section's "what the file
@@ -1403,6 +1791,7 @@ impl ConfigEditor {
         self.load_engines();
         self.load_cloud();
         self.load_email();
+        self.load_defaults();
         Ok(())
     }
 }
@@ -1481,6 +1870,58 @@ fn inner_bar(
     ui.painter().rect_filled(line, 0.0, theme.border());
 }
 
+/// A number as the reference prints it: 60, not 60.0.
+fn plain_number(value: f64) -> String {
+    if value.fract() == 0.0 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+fn put_str(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    now: &str,
+    was: &Option<String>,
+) {
+    if was.as_deref() == Some(now) {
+        return;
+    }
+    map.insert(key.to_string(), serde_json::Value::String(now.to_string()));
+}
+
+/// A number field the reader may leave unreadable: the file keeps its value
+/// rather than taking a zero.
+fn put_num(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    text: &str,
+    was: Option<f64>,
+) {
+    let Ok(now) = text.trim().parse::<f64>() else {
+        return;
+    };
+    if was == Some(now) {
+        return;
+    }
+    if let Some(number) = serde_json::Number::from_f64(now) {
+        map.insert(key.to_string(), serde_json::Value::Number(number));
+    }
+}
+
+fn put_flag(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    now: bool,
+    was: Option<bool>,
+) {
+    if was == Some(now) {
+        return;
+    }
+    map.insert(key.to_string(), serde_json::Value::Bool(now));
+}
+
 /// One labelled field: the label, the input, and the line that says what it
 /// feeds and what happens when it is left empty.
 fn field(ui: &mut egui::Ui, lang: Lang, theme: Theme, label: &str, help: &str, value: &mut String) {
@@ -1553,6 +1994,171 @@ fn switch(ui: &mut egui::Ui, theme: Theme, on: &mut bool) -> bool {
         return true;
     }
     false
+}
+
+/// The small label over a control inside a grid cell.
+fn cell_label(ui: &mut egui::Ui, lang: Lang, theme: Theme, key: &str) {
+    ui.add(
+        Label::new(i18n::t(lang, key))
+            .text_size(13.0)
+            .color(theme.muted()),
+    );
+    ui.add_space(6.0);
+}
+
+/// A dropdown, the reference's `select.input`: closed it is the input box with
+/// the current value at the start and a chevron at the end; open, it lists the
+/// options under the box. `open` holds the key of the dropdown that is open, so
+/// only one is ever open.
+fn select(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    key: &'static str,
+    open: &mut Option<&'static str>,
+    value: &mut String,
+    options: &[(&'static str, &'static str)],
+) -> bool {
+    let palette = theme.palette();
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS_SM,
+        palette.surface_2,
+        Stroke::new(1.0, palette.border_strong),
+        StrokeKind::Inside,
+    );
+    let rtl = lang.rtl();
+    let shown = options
+        .iter()
+        .find(|(option, _)| option == value)
+        .map(|(_, label)| *label)
+        .unwrap_or(value.as_str());
+    let galley = crate::text::galley(
+        ui,
+        shown.to_string(),
+        egui::FontId::proportional(13.0),
+        theme.text(),
+    );
+    let text_x = if rtl {
+        rect.right() - 12.0 - galley.size().x
+    } else {
+        rect.left() + 12.0
+    };
+    ui.painter().galley(
+        pos2(text_x, rect.center().y - galley.size().y / 2.0),
+        galley,
+        theme.text(),
+    );
+    let chevron_x = if rtl {
+        rect.left() + 14.0
+    } else {
+        rect.right() - 14.0
+    };
+    let stroke = Stroke::new(1.5, theme.muted());
+    ui.painter().line_segment(
+        [
+            pos2(chevron_x - 4.0, rect.center().y - 2.0),
+            pos2(chevron_x, rect.center().y + 2.0),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            pos2(chevron_x, rect.center().y + 2.0),
+            pos2(chevron_x + 4.0, rect.center().y - 2.0),
+        ],
+        stroke,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        eprintln!(
+            "OSLER_RECT select key={key} px={:.0},{:.0} ppp={ppp}",
+            rect.center().x * ppp,
+            rect.center().y * ppp,
+        );
+    }
+    if response.clicked() {
+        *open = if *open == Some(key) { None } else { Some(key) };
+    }
+    let mut changed = false;
+    if *open == Some(key) {
+        let height = options.len() as f32 * 26.0 + 12.0;
+        egui::Area::new(ui.scope_id().with(("config-select", key)))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(rect.left(), rect.bottom() + 4.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::NONE
+                    .fill(theme.surface())
+                    .stroke(Stroke::new(1.0, palette.border_strong))
+                    .corner_radius(metrics::RADIUS_SM)
+                    .inner_margin(egui::Margin::symmetric(6, 6))
+                    .show(ui, |ui| {
+                        ui.set_min_size(Vec2::new(rect.width() - 12.0, height));
+                        for (option, label) in options {
+                            let selected = option == value;
+                            let (row, response) = ui.allocate_exact_size(
+                                Vec2::new(rect.width() - 14.0, 26.0),
+                                Sense::click(),
+                            );
+                            if selected {
+                                ui.painter().rect_filled(
+                                    row,
+                                    metrics::RADIUS_SM,
+                                    palette.primary_dim,
+                                );
+                            }
+                            let color = if selected {
+                                palette.primary
+                            } else {
+                                theme.text()
+                            };
+                            let galley = crate::text::galley(
+                                ui,
+                                label.to_string(),
+                                egui::FontId::proportional(13.0),
+                                color,
+                            );
+                            let x = if rtl {
+                                row.right() - 6.0 - galley.size().x
+                            } else {
+                                row.left() + 6.0
+                            };
+                            ui.painter().galley(
+                                pos2(x, row.center().y - galley.size().y / 2.0),
+                                galley,
+                                color,
+                            );
+                            if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+                                let ppp = ui.ctx().pixels_per_point();
+                                eprintln!(
+                                    "OSLER_RECT select-option value={option} px={:.0},{:.0} ppp={ppp}",
+                                    row.center().x * ppp,
+                                    row.center().y * ppp,
+                                );
+                            }
+                            if response.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            if response.clicked() {
+                                *value = (*option).to_string();
+                                changed = true;
+                            }
+                        }
+                    });
+            });
+        if changed {
+            *open = None;
+        } else if ui.ctx().input(|i| i.pointer.any_click()) && !response.clicked() {
+            // A click anywhere else closes the list.
+            *open = None;
+        }
+    }
+    changed
 }
 
 /// A switch and its sentence, side by side: the switch at the start of the
