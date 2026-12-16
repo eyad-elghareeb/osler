@@ -37,6 +37,7 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, type SyncKind } from "./sync-docs";
+import { instanceHealth } from "./instance-health";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
@@ -7299,6 +7300,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
   }
   if (adminBucket === "admin:bulk" && !rateLimit(clientIp(request), "ip:bulk")) {
     return json({ error: "Too many requests" }, 429, origin, log);
+  }
+
+  /* ── Instance health (admin only): /v1/admin/health ── */
+  if (request.method === "GET" && path === "/v1/admin/health") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    // No cache: the point of asking is to see the instance as it is now.
+    return json(await instanceHealth(env), 200, origin, { ...log, cacheControl: "no-store" });
   }
 
   /* ── Exam mode (admin only): /v1/admin/exams* ── */
