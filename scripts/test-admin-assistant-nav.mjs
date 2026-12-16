@@ -135,7 +135,11 @@ try {
   });
 
   await page.goto(`${BASE}/admin/dashboard`, { waitUntil: "domcontentloaded", timeout: 90_000 });
-  await page.waitForTimeout(3000);
+  // Waiting a fixed three seconds measured the dev server's compile time, not
+  // the page: on a slow box the window was still "Compiling ..." and the test
+  // read a blank screen as a missing button. Wait for the window itself.
+  await page.getByRole("button", { name: /ask the assistant/i }).first().waitFor({ timeout: 90_000 }).catch(() => {});
+  await page.waitForTimeout(500);
 
   console.log("url:", page.url());
   console.log("text head:", (await page.evaluate(() => document.body.innerText)).slice(0, 300).replace(/\n/g, " | "));
