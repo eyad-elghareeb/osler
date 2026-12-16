@@ -39,7 +39,7 @@ a `window` touched during render, `useSearchParams` outside Suspense, or a route
 segment config static export refuses all fail there and nowhere else.
 
 ```
-npm run test:routes                             # all 38 routes, boots its own server
+npm run test:routes                             # every route, boots its own server
 npm run test:routes -- --only /login,/nbme      # named routes
 npm run test:routes -- --limit 6                # first six
 ```
