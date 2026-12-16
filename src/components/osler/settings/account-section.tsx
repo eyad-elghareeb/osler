@@ -77,6 +77,11 @@ export function AccountSettingsSection() {
       getCloudAccount(session)
         .then((acc) => {
           if (cancelled) return;
+          // A Worker answer with no user (an older instance, a proxy error page
+          // served as JSON, a half-migrated deployment) used to throw on
+          // acc.user.email and take the whole settings page down with it. Leave
+          // the account unset so the card shows its sign-in fallback instead.
+          if (!acc?.user) return;
           setAccount(acc);
           setDisplayName(acc.user.displayName);
           setEmail(acc.user.email || "");
