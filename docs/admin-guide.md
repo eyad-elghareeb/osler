@@ -1405,7 +1405,7 @@ If you need to undo a deletion, you can't — but you can:
 
 Content deletion removes both the D1 row and all R2 objects under `<r2_key_base>/`. There is no undo. Recovery options:
 
-- **D1 backup restore**: if you take periodic `wrangler d1 export` backups, you can restore the `content_objects` row from a backup. The R2 objects are also gone, so you'd need an R2 backup too.
+- **D1 backup restore**: if you take periodic table-by-table backups (the Instance Generator's), you can restore the `content_objects` row from one. The R2 objects are also gone, so you'd need an R2 backup too.
 - **Recreate from source**: if the author still has the JSON (in their notes, a git repo, etc.), create new content and paste the body in.
 
 This is why the deletion confirmation dialog has the wording it does — *"All versions (draft, pending, published) will be removed."* Take it seriously.
@@ -1501,7 +1501,7 @@ The admin panel uses the same Osler session as the main app, but the Worker enfo
 
 ### Operational hygiene
 
-- **Take a D1 export weekly.** `npx wrangler d1 export osler-cloud --remote --output=backup-$(date +%F).sql`. Keep at least 4 weeks of backups.
+- **Take a D1 backup weekly.** Use the Instance Generator's backup: it exports table by table into `.osler-admin/d1-backups/` and records each file's sha256. Keep at least 4 weeks. Do not use `wrangler d1 export <db> --output=backup.sql`: this schema contains an FTS5 virtual table (`content_fts`), and a whole-database export refuses to run at all. The procedure and its rehearsal are in `docs/instance-backup-and-restore.md`.
 - **Take an R2 inventory monthly.** List all objects; verify the count matches `SELECT COUNT(*) FROM content_objects * 3` (draft + pending + published slots).
 - **Review the audit log weekly.** Filter by `delete_user`, `delete_content`, `reset_password` — the high-impact actions. Investigate anything unexpected.
 - **Rotate `JWT_SECRET` annually** (or immediately on any suspected compromise). This invalidates every session everywhere.

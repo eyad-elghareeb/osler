@@ -367,11 +367,11 @@ Users can self-delete via `DELETE /v1/account` (requires `confirm: "DELETE"` and
 
 ### Backup & disaster recovery
 
-- **D1**: `npx wrangler d1 export osler-cloud --remote --output=backup.sql`
+- **D1**: the Instance Generator's table-by-table backup (`--no-schema` per table, leaving out `content_fts`, which the schema's triggers rebuild). A whole-database `wrangler d1 export` refuses this schema: it contains an FTS5 virtual table. See `docs/instance-backup-and-restore.md`.
 - **R2**: Use `r2 object get` per object or write a script that walks the prefix tree
 - **Self-hosted frontend**: retain source/configuration and a previous static build for rollback. Study progress is stored in each browser; back up D1/R2 when using the Cloudflare backend. Any separately built backend needs its own database backup plan.
 
-Restore by importing the SQL dump into a fresh D1 database and re-pointing `wrangler.toml`.
+Restore into the instance itself, after its migrations are applied; the procedure and its scratch rehearsal are in `docs/instance-backup-and-restore.md`. Do not rehearse a restore by exporting a production table into a second database: that copies real user rows, password hashes included, outside the instance.
 
 ---
 
@@ -447,7 +447,7 @@ For production deployments, run through this checklist:
 
 ### Data protection
 
-- [ ] D1 backups scheduled (at least weekly) — `npx wrangler d1 export`
+- [ ] D1 backups scheduled (at least weekly) — the Instance Generator's table-by-table backup, not `wrangler d1 export`, which refuses this schema
 - [ ] R2 backups scheduled if using admin content management
 - [ ] Data retention policy documented (audit log: 1 year; sessions: 7 days; etc.)
 - [ ] GDPR / FERPA / local data protection compliance reviewed by legal

@@ -397,7 +397,10 @@ npx wrangler d1 execute osler-cloud --remote --command "DROP TABLE IF EXISTS con
 npm run db:migrate
 ```
 
-> Always back up first: `npx wrangler d1 export osler-cloud --remote --output=backup.sql`.
+> Always back up first, with the Instance Generator's table-by-table backup. A
+> whole-database `wrangler d1 export --output=backup.sql` refuses this schema (it has an
+> FTS5 virtual table), so the command that looks like a backup produces nothing. See
+> `docs/instance-backup-and-restore.md`.
 
 ### 3.3 Migration applied locally but not on production
 
