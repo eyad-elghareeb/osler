@@ -318,6 +318,8 @@ export const arAdmin = {
     "admin.instance.backup.verify": "تحقّق من آخر نسخة",
     "admin.instance.backup.noBinding": "لا حاوية نسخ احتياطي مربوطة، فلا نسخة ثانية للمحتوى.",
     "admin.instance.backup.noRuns": "لم تُؤخذ أي نسخة بعد.",
+    "admin.instance.version.loadFailed": "تعذّر قراءة الإصدار المسجّل. قد تكون القيم أدناه غير محدّثة.",
+    "admin.instance.backup.loadFailed": "تعذّر قراءة قائمة النسخ الاحتياطية. قد تكون هذه القائمة غير محدّثة.",
     "admin.instance.backup.runLine": "{objects} عنصرًا، {bytes}",
     "admin.instance.backup.noRun": "لم تبدأ النسخة الاحتياطية.",
     "admin.instance.backup.finished": "نُسخ {objects} عنصرًا، {bytes}.",

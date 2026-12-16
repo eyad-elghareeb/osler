@@ -224,6 +224,27 @@ for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-adm
 }
 
 
+// --- instance panel: a failed read is not "no version" / "no copy" --------
+const instance = read("src/components/osler/settings/instance-section.tsx");
+check(!/instanceApi\.version\(\)\.catch\(\(\) => null\)/.test(instance), "the instance panel must not fold a failed version read into null");
+check(!/instanceApi\.contentBackup\(\)\.catch\(\(\) => null\)/.test(instance), "the instance panel must not fold a failed backup read into null");
+check(/setVersionFailed\(/.test(instance) && /setBackupFailed\(/.test(instance), "the instance panel must record both failures");
+check(
+  instance.indexOf("versionFailed ?") !== -1 && instance.indexOf("versionFailed ?") < instance.indexOf('t("admin.instance.version.none")'),
+  "the version failure must be checked before the no-version state",
+);
+check(
+  instance.indexOf("backupFailed ?") !== -1 && instance.indexOf("backupFailed ?") < instance.indexOf('t("admin.instance.backup.noRuns")'),
+  "the backup failure must be checked before the no-copy state",
+);
+for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-admin.ts"]) {
+  const text = read(dict);
+  for (const key of ["admin.instance.version.loadFailed", "admin.instance.backup.loadFailed"]) {
+    check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
+  }
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

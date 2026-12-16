@@ -18,7 +18,7 @@
  */
 
 import * as React from "react";
-import { Loader2, ShieldCheck, Download, AlertTriangle, Check, Copy } from "lucide-react";
+import { Loader2, ShieldCheck, Download, AlertTriangle, Check, Copy, RefreshCw } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -106,14 +106,20 @@ export function InstanceSettingsSection() {
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [note, setNote] = React.useState<string | null>(null);
+  /** A failed read is not "no version recorded" and not "no copy taken yet". */
+  const [versionFailed, setVersionFailed] = React.useState(false);
+  const [backupFailed, setBackupFailed] = React.useState(false);
+  const [reloadKey, setReloadKey] = React.useState(0);
 
   const refresh = React.useCallback(async () => {
     const [v, b] = await Promise.all([
-      instanceApi.version().catch(() => null),
-      instanceApi.contentBackup().catch(() => null),
+      instanceApi.version().then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
+      instanceApi.contentBackup().then((value) => ({ ok: true as const, value })).catch(() => ({ ok: false as const })),
     ]);
-    if (v) setVersion(v);
-    if (b) setBackup(b);
+    setVersionFailed(!v.ok);
+    setBackupFailed(!b.ok);
+    if (v.ok) setVersion(v.value);
+    if (b.ok) setBackup(b.value);
   }, []);
 
   React.useEffect(() => {
@@ -128,7 +134,7 @@ export function InstanceSettingsSection() {
     return () => {
       cancelled = true;
     };
-  }, [refresh]);
+  }, [refresh, reloadKey]);
 
   /** One backup run: start, then keep chunking until the manifest is complete.
    *  A run is many requests because one request cannot walk a bucket. */
@@ -204,6 +210,15 @@ export function InstanceSettingsSection() {
       <Card className="p-6 space-y-3">
         <h3 className="text-sm font-semibold">{t("admin.instance.version.title")}</h3>
         <p className="text-xs text-muted-foreground">{t("admin.instance.version.desc")}</p>
+        {versionFailed ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+            <span>{t("admin.instance.version.loadFailed")}</span>
+            <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)} className="gap-1.5 text-xs">
+              <RefreshCw className="size-3.5" />
+              {t("common.retry")}
+            </Button>
+          </div>
+        ) : null}
         <div className="grid gap-3 sm:grid-cols-3">
           <div>
             <div className="text-xs text-muted-foreground">{t("admin.instance.version.recorded")}</div>
@@ -317,7 +332,17 @@ export function InstanceSettingsSection() {
                 ))}
               </div>
             ) : (
+              backupFailed ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+                  <span>{t("admin.instance.backup.loadFailed")}</span>
+                  <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)} className="gap-1.5 text-xs">
+                    <RefreshCw className="size-3.5" />
+                    {t("common.retry")}
+                  </Button>
+                </div>
+              ) : (
               <p className="text-xs text-muted-foreground">{t("admin.instance.backup.noRuns")}</p>
+              )
             )}
           </>
         )}

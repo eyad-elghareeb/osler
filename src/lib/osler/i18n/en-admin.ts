@@ -318,6 +318,8 @@ export const enAdmin = {
     "admin.instance.backup.verify": "Verify the last copy",
     "admin.instance.backup.noBinding": "No backup bucket is bound, so content has no second copy.",
     "admin.instance.backup.noRuns": "No copy has been taken yet.",
+    "admin.instance.version.loadFailed": "Could not read the recorded version. The values below may be out of date.",
+    "admin.instance.backup.loadFailed": "Could not read the backup list. This list may be out of date.",
     "admin.instance.backup.runLine": "{objects} objects, {bytes}",
     "admin.instance.backup.noRun": "The backup did not start.",
     "admin.instance.backup.finished": "Copied {objects} objects, {bytes}.",
