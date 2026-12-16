@@ -344,7 +344,7 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("updater.doneCommit", "Applied commit {commit}", "الكوميت المطبّق {commit}"),
     ("updater.failed", "The update stopped before it finished.", "التحديث وقف قبل ما يخلص."),
     ("updater.doneUndo", "To undo, copy that folder back over the instance.", "للتراجع، انسخ الفولدر ده على النسخة تاني."),
-    ("updater.title", "Instance Code & Patch Updater", "محدّث كود النسخة والباتشات"),
+    ("updater.title", "Instance Code & Patch Updater", "تحديث ورقع كود النسخ"),
     ("updater.subtitle", "Sync core src/ code, scripts, and Worker migrations to an instance while preserving all user content and secrets.", "مزامنة كود src/ والسكريبتات وترحيلات Worker إلى النسخة مع الحفاظ على كل المحتوى والأسرار."),
     ("admin.title", "Admin Console", "لوحة الإدارة"),
     ("admin.subtitle", "Content, users, tickets, analytics and audit for this instance, in their own window.", "المحتوى والمستخدمون والتذاكر والإحصاءات وسجل التدقيق لهذا المثيل، في نافذة مستقلة."),
