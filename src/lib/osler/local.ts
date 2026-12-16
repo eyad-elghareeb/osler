@@ -10,7 +10,8 @@
  *
  * Reads fall back. Writes report whether they landed, so a surface can say the
  * change will not survive a reload instead of showing a saved state that is not
- * there. `scripts/audit-local-storage.mjs` keeps new direct calls out.
+ * there. `scripts/audit-local-storage.mjs` keeps new direct calls out; it
+ * watches `sessionStorage` the same way.
  */
 
 /** The store, or null when there is none or reading it is refused. */
@@ -50,6 +51,51 @@ export function removeLocal(key: string): boolean {
     const ls = store();
     if (!ls) return false;
     ls.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* ── Per-tab storage ───────────────────────────────────────────────────
+ * `sessionStorage` has the same failure modes as `localStorage` (Safari's
+ * "Block All Cookies" refuses both), and the cloud session lives there, so it
+ * needs the same door.
+ */
+
+function sessionStore(): Storage | null {
+  try {
+    const win = (globalThis as { window?: { sessionStorage?: Storage } }).window;
+    return win?.sessionStorage ?? globalThis.sessionStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function readSession(key: string): string | null {
+  try {
+    return sessionStore()?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSession(key: string, value: string): boolean {
+  try {
+    const store = sessionStore();
+    if (!store) return false;
+    store.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function removeSession(key: string): boolean {
+  try {
+    const store = sessionStore();
+    if (!store) return false;
+    store.removeItem(key);
     return true;
   } catch {
     return false;

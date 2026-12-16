@@ -7,7 +7,8 @@
  * throw, and a partitioned embed can lose it entirely. A bare read in a
  * `useState` initializer takes the page down instead of rendering defaults; a
  * bare write in a handler throws with nothing on screen to say why the setting
- * did not stick. `src/lib/osler/local.ts` is the one place that may touch it.
+ * did not stick. `src/lib/osler/local.ts` is the one place that may touch
+ * either store.
  *
  * The baseline below is the debt, not an approval: it records what still calls
  * storage directly so this cannot grow while the files are migrated one at a
@@ -21,14 +22,16 @@ const ALLOWED = new Set(["src/lib/osler/local.ts"]);
 /** Files still calling storage directly, with how many calls each has. */
 const BASELINE = {
   "src/app/layout.tsx": 3,
+  "src/components/osler/admin/opt-in-data.tsx": 2,
+  "src/components/osler/login-screen.tsx": 2,
+  "src/components/osler/qbank-studio.tsx": 6,
+  "src/components/osler/qbank/shared.tsx": 3,
   "src/components/osler/theme-provider.tsx": 1,
-  "src/lib/osler/cloud/session-store.ts": 10,
   "src/lib/osler/i18n/index.ts": 1,
-  "src/lib/osler/session-context.tsx": 8,
   "src/lib/osler/storage.ts": 14
 };
 
-const CALL = /localStorage\.(?:get|set|remove)Item/g;
+const CALL = /(?:local|session)Storage\.(?:get|set|remove)Item/g;
 
 function walk(dir) {
   const out = [];
