@@ -132,7 +132,13 @@ export function DangerZoneSection() {
                 className="shrink-0"
                 onClick={() => {
                   haptic("selection");
-                  clearWalkthroughCompleted(g.tour);
+                  // Only walk the user into the view if the tour will actually
+                  // open there; a refused write would navigate to nothing.
+                  if (!clearWalkthroughCompleted(g.tour)) {
+                    haptic("error");
+                    toast({ title: t("settings.guides.replayFailed"), variant: "destructive" });
+                    return;
+                  }
                   navigate(g.view);
                 }}
               >

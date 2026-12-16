@@ -42,13 +42,17 @@ export function markWalkthroughCompleted(tour: TourId): void {
   }
 }
 
-export function clearWalkthroughCompleted(tour: TourId): void {
-  if (typeof window === "undefined") return;
-  try {
-    removeLocal(`${STORAGE_PREFIX}${tour}`);
-  } catch {
-    // Ignore
-  }
+/**
+ * Forget that a tour was completed, so it auto-opens again.
+ *
+ * Returns false when the flag could not be removed (Safari "Block All
+ * Cookies" refuses localStorage). The caller's Replay button navigates to the
+ * view expecting the tour to start there; without this it would walk the user
+ * into a view that silently does nothing.
+ */
+export function clearWalkthroughCompleted(tour: TourId): boolean {
+  if (typeof window === "undefined") return false;
+  return removeLocal(`${STORAGE_PREFIX}${tour}`);
 }
 
 interface SpotlightRect {

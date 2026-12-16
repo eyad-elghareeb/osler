@@ -2355,6 +2355,7 @@ export const en = {
     "settings.guides.title": "Interactive Guides",
     "settings.guides.subtitle":
       "Replay any guided tour. The tour opens automatically after you jump in.",
+    "settings.guides.replayFailed": "Could not reset the guide. Your browser is blocking site storage, so it would not open.",
     "settings.guides.replay": "Replay",
     "settings.guides.qbank": "QBank Menu Guide",
     "settings.guides.qbankSub": "Packs, custom tests, and quiz setup.",

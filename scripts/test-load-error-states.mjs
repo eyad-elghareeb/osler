@@ -557,6 +557,30 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- guide replay: do not navigate unless the flag was actually cleared ----
+// "Replay" removes the completed flag and sends the user to the view, which
+// auto-opens the tour on mount. A refused localStorage write used to be
+// swallowed, so the button navigated to a view that silently did nothing.
+{
+  const wt = read("src/components/osler/walkthrough/spotlight-walkthrough.tsx");
+  check(
+    /export function clearWalkthroughCompleted\(tour: TourId\): boolean/.test(wt),
+    "clearWalkthroughCompleted must report whether the flag was removed",
+  );
+  const danger = read("src/components/osler/settings/danger-section.tsx");
+  const replay = danger.indexOf("clearWalkthroughCompleted(g.tour)");
+  check(replay !== -1, "the guides section must still clear the completed flag");
+  check(
+    /if \(!clearWalkthroughCompleted\(g\.tour\)\)/.test(danger),
+    "guide replay must check the result before navigating",
+  );
+  check(
+    danger.indexOf("settings.guides.replayFailed") !== -1,
+    "guide replay must tell the user when the flag could not be cleared",
+  );
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

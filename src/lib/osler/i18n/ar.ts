@@ -2350,6 +2350,7 @@ export const ar = {
     "settings.guides.title": "الجولات التعريفية",
     "settings.guides.subtitle":
       "أعد تشغيل أي جولة تعريفية. ستفتح الجولة تلقائيًا بعد الانتقال.",
+    "settings.guides.replayFailed": "تعذّرت إعادة ضبط الدليل. المتصفح يمنع تخزين الموقع، فلن يُفتح الدليل.",
     "settings.guides.replay": "إعادة التشغيل",
     "settings.guides.qbank": "دليل قائمة الأسئلة",
     "settings.guides.qbankSub": "الحزم والاختبارات المخصصة وإعداد الاختبار.",
