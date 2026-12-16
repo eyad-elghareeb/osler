@@ -67,6 +67,7 @@
     "test:qbank-pool": "node scripts/test-qbank-pool.mjs",
     "test:labs-overlay": "node scripts/test-labs-overlay.mjs",
     "test:nbme-mode": "node scripts/test-nbme-mode.mjs",
+    "test:e2e": "node scripts/e2e/run.mjs",
     "test:metrics": "node scripts/test-metrics.mjs",
     "test:search": "node scripts/test-search.mjs",
     "test:sync-protocol": "node scripts/test-sync-protocol.mjs",

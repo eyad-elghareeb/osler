@@ -99,6 +99,10 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const [showPasswordConfirm, setShowPasswordConfirm] = React.useState(false);
   const [cloudMode, setCloudMode] = React.useState<"login" | "register" | "reset" | "verify">("login");
   const [cloudActive, setCloudActive] = React.useState(false);
+  // Whether the instance check has come back yet. A submit that lands before
+  // it resolves must wait for it: the alternative is a credential form that
+  // quietly creates a local profile because the answer had not arrived.
+  const [cloudResolved, setCloudResolved] = React.useState(false);
   const [cloudGoogleActive, setCloudGoogleActive] = React.useState(false);
   const [email, setEmail] = React.useState("");
   const [displayName, setDisplayName] = React.useState("");
@@ -227,6 +231,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     void cloudEnabled().then((enabled) => {
       if (cancelled) return;
       setCloudActive(enabled);
+      setCloudResolved(true);
       if (enabled) {
         // An explicit `false` from /v1/health means "not configured" and is
         // trusted immediately; a network throw is transient and retried twice
@@ -418,7 +423,13 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (coolingLink) return;
-    if (cloudActive) {
+    // An instance that has accounts is the only thing this form may sign into.
+    // If the check has not come back yet, wait for it rather than falling
+    // through to the name-only path below: that path makes a local profile,
+    // and a student who typed their instance password would land on a
+    // dashboard that says "welcome back" without ever reaching the instance.
+    const instanceActive = cloudResolved ? cloudActive : await cloudEnabled().catch(() => false);
+    if (instanceActive) {
       const { errors, firstId } = validateFields();
       if (firstId) {
         setFieldErrors(errors);
