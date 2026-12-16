@@ -329,10 +329,11 @@
 .labSearchRow { display: flex; align-items: center; gap: 8px; }
 .labSearchRow .labSearch { flex: 1; }
 /* Four tabs on one row, as the capture has them. */
-.labTabs { display: flex; gap: 1px; }
+.labTabs { display: flex; gap: 1px; min-width: 0; }
+.labTabs > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .labTab {
   font-family: inherit;
-  font-size: 10px;
+  font-size: 9px;
   border: 1px solid var(--nbme-border);
   background: #c3ccdf;
   color: #000;
