@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use fastframe_ui::{Label, TextRole};
 
-use egui::{Sense, Vec2};
+use egui::{Sense, UiBuilder, Vec2};
 
 use crate::i18n::{self, Lang};
 use crate::screens::{data_label, row_ui};
@@ -36,7 +36,7 @@ use osler_core::instances::{self, InstanceRow};
 mod rhythm {
     /// `.view { padding-block: 1.5rem }` — applied by the window, so the screen
     /// itself adds nothing on top.
-    pub const VIEW_TOP: f32 = 0.0;
+    pub const VIEW_TOP: f32 = 3.0;
     /// `h1 { margin-block: 0 0.25rem }` is 4px, but a browser's h1 line box is
     /// taller than this renderer's Title line box, so the same 4 leaves the two
     /// lines 7px closer than the reference shows them. The step is set from the
@@ -47,14 +47,14 @@ mod rhythm {
     /// measured 28px of ink against the reference's 50. 32 puts the block step
     /// where the reference has it and keeps the toolbar a separate block from
     /// the title group rather than part of it.
-    pub const HEADER_TO_TOOLBAR: f32 = 32.0;
+    pub const HEADER_TO_TOOLBAR: f32 = 30.0;
     /// The caption under the toolbar, then the list: two steps, because the
     /// caption belongs to the list below it, not to the toolbar above it.
     pub const TOOLBAR_TO_CAPTION: f32 = 12.0;
     /// The list opens with its own step inside the scroll area, so the caption
     /// to first card gap is that step plus this one; measured, 8 here lands the
     /// gap on the reference's 55px.
-    pub const CAPTION_TO_LIST: f32 = 8.0;
+    pub const CAPTION_TO_LIST: f32 = 12.0;
     /// `.card { margin-bottom: 0.75rem }`
     pub const CARD_GAP: f32 = 12.0;
     /// The Instances rows override `.card`'s 16/18 with `padding: 1rem 1.25rem`.
@@ -263,19 +263,34 @@ impl Instances {
             ui.add_space(8.0);
         }
 
+        let card_width = ui.available_width();
+
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // The screen's own ui reads right to left in Arabic, and the
+                // scroll area inherits that, which stacked the cards sideways
+                // off the window. A list is a column in both languages.
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 if self.rows.is_empty() {
                     self.first_run_panel(ui, lang, theme);
                 } else {
                     let mut asked: Option<(String, RowAction)> = None;
+                    let start_x = ui.max_rect().min.x;
+                    let first_y = ui.cursor().min.y;
+                    let mut y = first_y;
                     for index in 0..self.rows.len() {
-                        if let Some(action) = self.row_card(ui, lang, theme, index) {
+                        let (action, height) =
+                            self.row_card(ui, lang, theme, index, start_x, y, card_width);
+                        if let Some(action) = action {
                             asked = Some((self.rows[index].path.clone(), action));
                         }
-                        ui.add_space(rhythm::CARD_GAP);
+                        y += height + rhythm::CARD_GAP;
                     }
+                    ui.advance_cursor_after_rect(egui::Rect::from_min_size(
+                        egui::pos2(start_x, first_y),
+                        Vec2::new(card_width, y - first_y),
+                    ));
                     if let Some((path, action)) = asked {
                         match action {
                             RowAction::Save => {
@@ -298,6 +313,7 @@ impl Instances {
                         }
                     }
                 }
+                });
             });
 
         if refresh {
@@ -364,7 +380,10 @@ impl Instances {
         lang: Lang,
         theme: Theme,
         index: usize,
-    ) -> Option<RowAction> {
+        x: f32,
+        y: f32,
+        width: f32,
+    ) -> (Option<RowAction>, f32) {
         let (name, path, ready, repo_linked, repo_saved, branch_saved) = {
             let row = &self.rows[index];
             (
@@ -379,7 +398,15 @@ impl Instances {
         let edit = self.edits.entry(path.clone()).or_default();
         let mut action = None;
 
-        egui::Frame::NONE
+        let mut height = 0.0;
+        let mut drawn = None;
+        ui.scope_builder(
+            UiBuilder::new().max_rect(egui::Rect::from_min_size(
+                egui::pos2(x, y),
+                Vec2::new(width, 2000.0),
+            )),
+            |ui| {
+        let frame = egui::Frame::NONE
             .fill(theme.surface())
             .stroke(egui::Stroke::new(1.0, theme.border()))
             .corner_radius(metrics::RADIUS_LG)
@@ -388,7 +415,8 @@ impl Instances {
                 rhythm::ROW_PAD_Y as i8,
             ))
             .show(ui, |ui| {
-                ui.set_width(ui.available_width());
+                ui.set_width(width);
+
 
                 row_ui(ui, lang, 24.0, |ui| {
                     ui.add(
@@ -412,7 +440,7 @@ impl Instances {
                 );
 
                 ui.add_space(rhythm::PATH_TO_REPO);
-                let available = ui.available_width();
+                let available = width - rhythm::ROW_PAD_X * 2.0;
                 // The row ends flush with the card's inner edge, as it does in
                 // the reference, so the repository field takes exactly what the
                 // labels, the branch field and Save leave. The widths are
@@ -437,7 +465,7 @@ impl Instances {
                     + 10.0
                     + save_width;
                 row_ui(ui, lang, 34.0, |ui| {
-                    ui.add(
+                    let _ = ui.add(
                         Label::new(i18n::t(lang, "instances.repoLabel"))
                             .font(TextRole::Subheadline)
                             .color(theme.muted()),
@@ -496,7 +524,10 @@ impl Instances {
                     }
                 });
             });
-        action
+        height = frame.response.rect.height();
+        drawn = action;
+        });
+        (drawn, height)
     }
 }
 
@@ -514,13 +545,24 @@ fn chip(ui: &mut egui::Ui, theme: Theme, text: &str, ok: bool) {
             egui::Color32::from_rgba_unmultiplied(239, 68, 68, 31),
         )
     };
-    egui::Frame::NONE
-        .fill(wash)
-        .corner_radius(10.0)
-        .inner_margin(egui::Margin::symmetric(8, 2))
-        .show(ui, |ui| {
-            ui.add(Label::new(text).text_size(11.0).color(color));
-        });
+    // Painted at its own measured size. A frame inside a right-to-left row takes
+    // the row's whole width, which drew the chip as a band across the card.
+    let galley = ui.painter().layout_no_wrap(
+        text.to_string(),
+        egui::FontId::new(11.0, egui::FontFamily::Proportional),
+        color,
+    );
+    let size = Vec2::new(galley.size().x + 16.0, galley.size().y + 4.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, 10.0, wash);
+    ui.painter().galley(
+        egui::pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        color,
+    );
 }
 
 /// `.input`: 8px by 12px inside, the stylesheet's radius, a `--border-strong`

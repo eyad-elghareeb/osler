@@ -305,7 +305,7 @@ impl App {
         };
         // `.icon-btn` holds an SVG, and the language button holds its SVG and a
         // label: `.icon-btn { display: inline-flex; gap: 0.375rem }`.
-        const ICON: f32 = 16.0;
+        let inner = ICON_BUTTON - 16.0;
         let label_width = match label {
             Some(text) => ui
                 .painter()
@@ -319,11 +319,12 @@ impl App {
             None => 0.0,
         };
         let gap = if label.is_some() { 6.0 } else { 0.0 };
-        let total = ICON + gap + label_width;
-        let mut x = rect.center().x - total / 2.0 + ICON / 2.0;
-        crate::icons::paint(ui, icon, egui::pos2(x, rect.center().y), ICON, color);
+        let icon_size = (inner - gap - label_width).clamp(4.0, 16.0);
+        let total = icon_size + gap + label_width;
+        let mut x = rect.center().x - total / 2.0 + icon_size / 2.0;
+        crate::icons::paint(ui, icon, egui::pos2(x, rect.center().y), icon_size, color);
         if let Some(text) = label {
-            x += ICON / 2.0 + gap;
+            x += icon_size / 2.0 + gap;
             let galley = ui.painter().layout_no_wrap(
                 text.to_string(),
                 egui::FontId::new(12.0, egui::FontFamily::Proportional),
@@ -562,6 +563,11 @@ impl App {
         let rtl = self.lang.rtl();
         /// `.nav-item svg { width: 16px; height: 16px }`
         const ICON: f32 = 16.0;
+        // `.icon-btn { width: 36px; padding-inline: 0.5rem; gap: 0.375rem }`: 36
+        // minus the two 8px paddings leaves 20px for the icon, the gap and the
+        // label, and the page's SVG shrinks to fit rather than overflowing. That
+        // is why the reference's globe reads as a dot beside the "ع": the squeeze
+        // is the page's, and it is copied rather than corrected.
         let response = ui.interact(rect, ui.scope_id().with(("nav", label)), Sense::click());
         // The press is felt on pointer-down, not on release: the row takes the
         // hover fill the moment the button goes down.
