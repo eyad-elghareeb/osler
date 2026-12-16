@@ -14,10 +14,11 @@ page outside the `(app)` group, so it can be rendered on its own).
 | Lab Values panel: docked right column, search, SI checkbox, four tabs, table, close | captured, reproduced |
 | End Block warning dialog | captured, reproduced |
 | Result Summary: stripped chrome, serif face, the caller's numbers | captured, reproduced |
-| Settings menu: Resize Text (100-200%), Color Theme (Default, White on Black), Help | captured, reproduced; both submenus are live controls |
+| Settings menu: Resize Text (100-200%), Color Theme (Default, White on Black), Help | captured, reproduced; both submenus are live controls, and at 150% and above the menu sits at the bottom edge as the capture does |
 | Dark theme, 150% zoom, narrow (954px) layout, Arabic (RTL) | captured, reproduced |
 | **Block review** | **reconstructed, not captured** |
-| Calculator, Help panel | not built; the tools are inert and say so |
+| Help panel | an addition: names the keyboard the skin answers to, because the capture has no help text of its own |
+| Calculator | not built; the tool says so |
 
 ## The reconstructed review
 
@@ -35,7 +36,10 @@ The capture cannot show what keys do, and an exam cannot be sat without them, so
 the item screen answers to the keyboard: A-E or 1-5 pick an option, the left and
 right arrow keys move between items, and F marks the current item. A keystroke
 inside a field, or with the End Block warning or the Settings menu open, is left
-alone. This is an addition, not something read out of the reference.
+alone. Escape closes the Settings menu, the help panel and the warning dialog,
+dialogs first. The warning and the help panel trap focus with the app's shared
+`useModalFocus`, so the keyboard cannot wander behind them. This is an addition,
+not something read out of the reference.
 
 ## Deliberate deviations from the reference
 
