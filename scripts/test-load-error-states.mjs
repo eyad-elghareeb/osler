@@ -349,6 +349,38 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- the AI settings form: no crash and no green "Saved" without a write ---
+// The form's initial state is built from three unguarded `localStorage.getItem`
+// calls and its save wrote four keys unguarded, so a storage-denied browser
+// took the whole Settings page down and a refused save would still flip the
+// button to "Saved". Reads and writes go through guarded helpers now, and the
+// save reports its outcome.
+const aiSection = read("src/components/osler/settings/ai-section.tsx");
+check(/function readStored\(key: string\): string \| null/.test(aiSection), "the AI form must read storage through a guarded helper");
+check(/function saveAiForm\(state: AiFormState\): boolean/.test(aiSection), "saveAiForm must report whether the write landed");
+check(/const wrote = saveAiForm\(draft\)/.test(aiSection), "saving the AI form must look at the write outcome");
+check(/const wrote = saveAiForm\(next\)/.test(aiSection), "clearing the key must look at the write outcome");
+check(/setJustSaved\(wrote\)/.test(aiSection), "the green Saved state must follow the write, not the click");
+check(/settings\.ai\.saveRefused/.test(aiSection), "the form must say when the browser refused the write");
+// Every storage call must live inside the two guarded helpers: a bare one in a
+// state initializer or a click handler is what took Settings down.
+const aiHelpers = aiSection.slice(aiSection.indexOf("function readStored"), aiSection.indexOf("function syncAiFormFromCloud"));
+const aiOutsideHelpers = aiSection
+  .replace(aiHelpers, "")
+  .split("\n")
+  .filter((line) => !/^\s*(?:\*|\/\*|\/\/)/.test(line));
+check(
+  !aiOutsideHelpers.some((line) => /localStorage\.(?:get|set|remove)Item/.test(line)),
+  "the AI section must not touch localStorage outside readStored/writeStored",
+);
+check(/setSaveRefused\(wrote \? null : "save"\)/.test(aiSection), "a refused save must say so");
+check(/setSaveRefused\(wrote \? null : "clear"\)/.test(aiSection), "a refused clear must say the key is still stored");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"settings.ai.saveRefused"'), `${dict} is missing settings.ai.saveRefused`);
+  check(read(dict).includes('"settings.ai.clearRefused"'), `${dict} is missing settings.ai.clearRefused`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The
