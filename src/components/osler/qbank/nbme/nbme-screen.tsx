@@ -123,6 +123,42 @@ export function NbmeScreen({
   const rows = (labValues ?? []).filter((row) => !labQuery || row.test.toLowerCase().includes(labQuery.toLowerCase()));
   const tabs = [t("nbme.tabSerum"), t("nbme.tabCsf"), t("nbme.tabBlood"), t("nbme.tabUrine")];
 
+  // Keyboard, which the capture cannot show and an exam cannot do without:
+  // A-E or 1-5 picks an option, the arrow keys move between items, and F marks
+  // the item. Typing inside a field, or with a dialog or the menu open, is left
+  // alone so this never eats a keystroke that belongs somewhere else.
+  React.useEffect(() => {
+    if (phase !== "item" || warnOpen || labsOpen || menuOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const key = event.key.toLowerCase();
+      const letter = /^[a-e]$/.test(key) ? key.toUpperCase() : /^[1-5]$/.test(key) ? "ABCDE"[Number(key) - 1] : null;
+      if (letter && item && item.options.some((option) => option.letter === letter)) {
+        setSelected((prev) => ({ ...prev, [item.id]: letter }));
+        event.preventDefault();
+        return;
+      }
+      if (key === "arrowright") {
+        setIndex((i) => Math.min(i + 1, items.length - 1));
+        event.preventDefault();
+        return;
+      }
+      if (key === "arrowleft") {
+        setIndex((i) => Math.max(i - 1, 0));
+        event.preventDefault();
+        return;
+      }
+      if (key === "f" && item) {
+        setMarked((prev) => ({ ...prev, [item.id]: !prev[item.id] }));
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [phase, warnOpen, labsOpen, menuOpen, item, items.length]);
+
   const [mounted, setMounted] = React.useState(false);
   React.useEffect(() => setMounted(true), []);
 
@@ -352,7 +388,10 @@ export function NbmeScreen({
       <div className={styles.top}>
         <div className={styles.itemBox}>
           <div>
-            <strong>{t("nbme.itemOf", { n: block.item, total: block.total })}</strong>
+            {/* The bar counts the item on screen, not the first item of the block: the
+              keyboard and the navigator both move `index`, and a header that
+              stayed on the block's first number would name the wrong item. */}
+            <strong>{t("nbme.itemOf", { n: block.item + index, total: block.total })}</strong>
           </div>
           <div>
             <strong>{t("nbme.blockOf", { n: block.block, total: block.blocks })}</strong>

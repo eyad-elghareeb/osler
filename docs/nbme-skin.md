@@ -29,6 +29,14 @@ one row per item, a row returns to its item, and a button returns to the
 summary. Grading comes from the caller as `review?: Array<{ id, correct }>`; a
 `null` entry prints "Not graded". The skin never computes or invents a score.
 
+## Keyboard
+
+The capture cannot show what keys do, and an exam cannot be sat without them, so
+the item screen answers to the keyboard: A-E or 1-5 pick an option, the left and
+right arrow keys move between items, and F marks the current item. A keystroke
+inside a field, or with the End Block warning or the Settings menu open, is left
+alone. This is an addition, not something read out of the reference.
+
 ## Deliberate deviations from the reference
 
 1. **One page, not eight iframes.** The original embeds each panel as its own
