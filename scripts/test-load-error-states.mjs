@@ -255,6 +255,21 @@ check(/loadCategoryTreeByFolder\("pdf"\)\.catch\(\(\) => null\)/.test(learn), "a
 check(/pdfs: pdfTree \?/.test(learn), "the PDF count must only be summed from a tree that loaded");
 
 
+// --- the exam hub: a failed pull is not "No exams yet" --------------------
+const examsView = read("src/components/osler/exams/exams-view.tsx");
+check(/setLoadFailed\(!gotData\)/.test(examsView), "the exam hub must record a pull that returned nothing");
+check(
+  examsView.indexOf("loadFailed ?") !== -1 && examsView.indexOf("loadFailed ?") < examsView.indexOf('t("exam.hub.emptyTitle")'),
+  "the exam failure must be checked before the empty state",
+);
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  const text = read(dict);
+  for (const key of ["exam.hub.loadFailedTitle", "exam.hub.loadFailedBody"]) {
+    check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
+  }
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The
