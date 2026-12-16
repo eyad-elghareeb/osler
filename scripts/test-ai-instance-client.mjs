@@ -15,12 +15,12 @@
  *     lift on their own say when
  *   - the request body is the shape the route validates
  */
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Node 22 strips the types on import, so this loads the module the browser
 // runs rather than a copy of it.
 const protocol = await import(
-  pathToFileURL(new URL("../src/lib/osler/ai-instance-protocol.ts", import.meta.url).pathname).href
+  pathToFileURL(fileURLToPath(new URL("../src/lib/osler/ai-instance-protocol.ts", import.meta.url))).href
 );
 const { deltaFromLine, errorFromLine, splitLines, formatResetTime, instanceErrorFromResponse, chatRequestBody } =
   protocol;

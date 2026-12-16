@@ -4,6 +4,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight, Calculator, FlaskConical, Lock, Pencil, RotateCcw, Settings, X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { useModalFocus } from "@/lib/osler/use-modal-focus";
 import styles from "./nbme.module.css";
 
 /**
@@ -90,6 +91,9 @@ export function NbmeScreen({
   const [zoomNow, setZoomNow] = React.useState(zoom);
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [submenu, setSubmenu] = React.useState<null | "text" | "theme">(null);
+  // The End Block warning is a real modal: it takes the keyboard while it is
+  // open and gives it back to End Block when it closes.
+  const warnRef = useModalFocus<HTMLDivElement>(warnOpen);
   const [labTab, setLabTab] = React.useState(0);
   const [labQuery, setLabQuery] = React.useState("");
 
@@ -503,7 +507,7 @@ export function NbmeScreen({
 
       {/* ── End Block warning ── */}
       {warnOpen ? (
-        <div className={styles.dialogWrap} role="dialog" aria-modal="true" aria-labelledby="nbme-warning-title">
+        <div className={styles.dialogWrap} role="dialog" aria-modal="true" aria-labelledby="nbme-warning-title" ref={warnRef}>
           <div className={styles.dialog}>
             <div className={styles.dialogTitle}>
               <span id="nbme-warning-title" className={styles.dialogTitleText}>
