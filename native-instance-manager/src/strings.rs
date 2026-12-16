@@ -549,6 +549,11 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
         "لا توجد دورات بعد. أضف واحدة لنشر خطة محاضراتك للطلاب.",
     ),
     ("config.curriculum.addCourse", "Add course", "إضافة دورة"),
+    (
+        "config.raw.desc",
+        "Edit the JSON itself. The border turns red while the text does not parse, and Save refuses it: nothing is written until the document is valid.",
+        "حرّر JSON نفسه. يصبح الحد أحمر ما دام النص لا يُحلَّل، ويرفضه الحفظ: لا يُكتب شيء حتى يكون المستند صالحًا.",
+    ),
     ("config.curriculum.courseId", "Course ID", "معرّف الدورة"),
     ("config.curriculum.courseName", "Course name", "اسم الدورة"),
     ("config.curriculum.lectures", "Lectures", "المحاضرات"),

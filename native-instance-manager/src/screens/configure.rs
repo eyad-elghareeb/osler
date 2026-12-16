@@ -105,6 +105,9 @@ pub struct ConfigEditor {
     defaults: DefaultsState,
     themes: ThemesState,
     curriculum: CurriculumState,
+    /// The raw JSON tab's text, and whether it has been filled from the file.
+    raw: String,
+    raw_loaded: bool,
     /// Which dropdown is open, by the key of the field it belongs to.
     open_select: Option<String>,
 }
@@ -122,6 +125,8 @@ impl Default for ConfigEditor {
             defaults: DefaultsState::default(),
             themes: ThemesState::default(),
             curriculum: CurriculumState::default(),
+            raw: String::new(),
+            raw_loaded: false,
             open_select: None,
         }
     }
@@ -1261,6 +1266,39 @@ fn tabbar(ui: &mut egui::Ui, lang: Lang, theme: Theme, active: Tab, picked: &mut
 }
 
 impl Configure {
+    /// Write the raw tab's text. The text is the file: it is parsed, and only
+    /// a document that parses is written. Anything that does not is refused
+    /// with the reason, and the file on disk is left alone.
+    fn commit_raw(&mut self, root: &PathBuf, lang: Lang) {
+        match serde_json::from_str::<serde_json::Value>(&self.config.raw) {
+            Ok(value) => {
+                self.config.file = value;
+                match self.config.save(root, lang) {
+                    Ok(()) => {
+                        self.toast = Some((i18n::t(lang, "config.saved").to_string(), false));
+                        // The other tabs are now stale, so the whole editor is
+                        // read again from the file that was just written.
+                        self.config.loaded = false;
+                        self.config.raw_loaded = false;
+                    }
+                    Err(message) => {
+                        self.toast = Some((
+                            i18n::t_args(lang, "toast.error", &[("msg", &message)]),
+                            true,
+                        ));
+                    }
+                }
+            }
+            Err(error) => {
+                let message = format!("{}", error);
+                self.toast = Some((
+                    i18n::t_args(lang, "toast.error", &[("msg", &message)]),
+                    true,
+                ));
+            }
+        }
+    }
+
     /// Write the editor's tabs back to osler.config.json and say so.
     fn commit(&mut self, root: &PathBuf, lang: Lang) {
         match self.config.save(root, lang) {
@@ -1312,6 +1350,11 @@ impl Configure {
         inner_bar(ui, lang, theme, self.config.inner, &mut picked);
         if let Some(tab) = picked {
             self.config.inner = tab;
+        }
+        if self.config.inner == InnerTab::Raw && !self.config.raw_loaded {
+            self.config.raw = serde_json::to_string_pretty(&self.config.file)
+                .unwrap_or_else(|_| "{}".to_string());
+            self.config.raw_loaded = true;
         }
         ui.add_space(rhythm::TABS_TO_CARD);
 
@@ -1497,6 +1540,74 @@ impl Configure {
                 }
                 if save {
                     self.commit(&root, lang);
+                }
+            }
+            InnerTab::Raw => {
+                let mut save = false;
+                {
+                    let palette = theme.palette();
+                    card(ui, lang, theme, |ui| {
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.tab.raw"))
+                                .font(TextRole::Headline),
+                        );
+                        ui.add_space(8.0);
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.raw.desc"))
+                                .text_size(13.0)
+                                .color(theme.muted()),
+                        );
+                        ui.add_space(12.0);
+                        let invalid = serde_json::from_str::<serde_json::Value>(&self.config.raw)
+                            .is_err();
+                        let border = if invalid {
+                            palette.danger
+                        } else {
+                            palette.border_strong
+                        };
+                        egui::Frame::NONE
+                            .fill(palette.surface_2)
+                            .stroke(Stroke::new(1.0, border))
+                            .corner_radius(metrics::RADIUS_SM)
+                            .inner_margin(egui::Margin::symmetric(12, 10))
+                            .show(ui, |ui| {
+                                if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+                                    let ppp = ui.ctx().pixels_per_point();
+                                    let rect = ui.available_rect_before_wrap();
+                                    eprintln!(
+                                        "OSLER_RECT raw px={:.0},{:.0} ppp={ppp}",
+                                        (rect.left() + rect.width() / 2.0) * ppp,
+                                        (rect.top() + 40.0) * ppp
+                                    );
+                                }
+                                // The reference's textarea is 480px tall and
+                                // scrolls inside itself; a multiline editor
+                                // left to size itself would grow to the whole
+                                // document and push Save off the window.
+                                egui::ScrollArea::vertical()
+                                    .max_height(480.0)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.add(
+                                            egui::TextEdit::multiline(&mut self.config.raw)
+                                                .frame(egui::Frame::NONE)
+                                                .text_color(theme.text())
+                                                .desired_rows(24)
+                                                .desired_width(ui.available_width())
+                                                .font(egui::FontId::monospace(12.0)),
+                                        );
+                                    });
+                            });
+                        ui.add_space(16.0);
+                        save = crate::screens::content::primary_button_for(
+                            ui,
+                            theme,
+                            i18n::t(lang, "config.save"),
+                        );
+                    });
+                }
+                if save {
+                    self.commit_raw(&root, lang);
                 }
             }
             InnerTab::Curriculum => {
