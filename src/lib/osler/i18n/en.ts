@@ -410,6 +410,7 @@ export const en = {
     "login.usernameTaken": "This username is already taken.",
     "login.google": "Continue with Google",
     "nav.cram": "Cram",
+    "nbme.close": "Close",
     "nbme.navItem": "Question {n}",
     "nbme.questionStatus": "Question Status",
     "nbme.key": "Key",

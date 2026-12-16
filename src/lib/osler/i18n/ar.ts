@@ -410,6 +410,7 @@ export const ar = {
     "login.usernameTaken": "اسم المستخدم هذا مستخدم بالفعل.",
     "login.google": "المتابعة باستخدام Google",
     "nav.cram": "مراجعة سريعة",
+    "nbme.close": "إغلاق",
     "nbme.navItem": "السؤال {n}",
     "nbme.questionStatus": "حالة الأسئلة",
     "nbme.key": "المفتاح",

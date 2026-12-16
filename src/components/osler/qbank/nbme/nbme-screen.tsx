@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, ArrowRight, Calculator, FlaskConical, Lock, Pencil, RotateCcw, Settings, Strikethrough } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ArrowLeft, ArrowRight, Calculator, FlaskConical, Lock, Pencil, RotateCcw, Settings, Strikethrough, X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import styles from "./nbme.module.css";
 
@@ -70,9 +71,12 @@ export function NbmeScreen({ items, block, blockSeconds, daySeconds, startIndex 
   const rows = (labValues ?? []).filter((row) => !labQuery || row.test.toLowerCase().includes(labQuery.toLowerCase()));
   const tabs = [t("nbme.tabSerum"), t("nbme.tabCsf"), t("nbme.tabBlood"), t("nbme.tabUrine")];
 
+  const [mounted, setMounted] = React.useState(false);
+  React.useEffect(() => setMounted(true), []);
+
   if (!item) return null;
 
-  return (
+  const shell = (
     <div className={styles.skin} dir="auto">
       {/* ── Left: question status ── */}
       <div className={styles.nav}>
@@ -172,7 +176,9 @@ export function NbmeScreen({ items, block, blockSeconds, daySeconds, startIndex 
 
       {/* ── Item ── */}
       <div className={styles.main}>
-        <div className={styles.column}>
+        {/* The chrome mirrors; the item does not. Stems, options and lab
+            tables are English content, so they stay LTR inside an RTL shell. */}
+        <div className={styles.column} dir="ltr" style={{ unicodeBidi: "isolate" }}>
           <label className={styles.mark}>
             <input
               type="checkbox"
@@ -227,7 +233,7 @@ export function NbmeScreen({ items, block, blockSeconds, daySeconds, startIndex 
                     aria-pressed={isStruck}
                     aria-label={t("nbme.strike", { letter: option.letter })}
                   >
-                    <Strikethrough size={14} />
+                    <Strikethrough size={16} />
                   </button>
                 </div>
               );
@@ -265,6 +271,20 @@ export function NbmeScreen({ items, block, blockSeconds, daySeconds, startIndex 
       {/* ── Lab values, docked right like the original ── */}
       {labsOpen ? (
         <aside className={styles.labPanel} aria-label={t("nbme.labValues")}>
+          <button type="button" className={styles.labClose} onClick={() => setLabsOpen(false)} aria-label={t("nbme.close")}>
+            <X size={14} />
+          </button>
+          <div className={styles.labSearchRow}>
+            <input
+              className={styles.labSearch}
+              placeholder={t("nbme.labSearch")}
+              value={labQuery}
+              onChange={(e) => setLabQuery(e.target.value)}
+            />
+            <label className={styles.labSi}>
+              <input type="checkbox" /> {t("nbme.siIntervals")}
+            </label>
+          </div>
           <div className={styles.labTabs}>
             {tabs.map((tab, i) => (
               <button
@@ -277,15 +297,6 @@ export function NbmeScreen({ items, block, blockSeconds, daySeconds, startIndex 
               </button>
             ))}
           </div>
-          <input
-            className={styles.labSearch}
-            placeholder={t("nbme.labSearch")}
-            value={labQuery}
-            onChange={(e) => setLabQuery(e.target.value)}
-          />
-          <label className={styles.labSi}>
-            <input type="checkbox" /> {t("nbme.siIntervals")}
-          </label>
           <div className={styles.labTable}>
             <div className={styles.labHead}>
               <span>{t("nbme.labTest")}</span>
@@ -302,4 +313,9 @@ export function NbmeScreen({ items, block, blockSeconds, daySeconds, startIndex 
       ) : null}
     </div>
   );
+
+  // Rendered at the document root: the app's providers put transforms on their
+  // wrappers, and a fixed-position child of a transformed ancestor anchors to
+  // that ancestor instead of the viewport.
+  return mounted ? createPortal(shell, document.body) : null;
 }

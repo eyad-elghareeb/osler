@@ -111,8 +111,10 @@
   background: var(--nbme-bar);
   color: #fff;
   font-size: 12px;
-  line-height: 1.2;
-  padding: 5px 6px;
+  line-height: 1.25;
+  padding: 5px 6px 6px;
+  /* The capture's header is a full band above the rows; nothing may clip it. */
+  flex: 0 0 auto;
 }
 .navList { overflow-y: auto; flex: 1; }
 .navRow {
@@ -200,12 +202,13 @@
 }
 .optionText { cursor: pointer; }
 .optionStruck .optionText { text-decoration: line-through; }
+/* The capture's strike control is the glyph itself: no chip, no border. */
 .strikeButton {
-  width: 32px;
+  width: 24px;
   height: 19px;
-  border-radius: 6px;
-  border: 1px solid rgb(50 91 119 / 0.35);
-  background: #fff;
+  border: 0;
+  border-radius: 4px;
+  background: none;
   color: var(--nbme-muted);
   display: inline-flex;
   align-items: center;
@@ -213,6 +216,7 @@
   cursor: pointer;
   padding: 0;
 }
+.strikeButton:hover { background: rgb(50 91 119 / 0.12); color: #000; }
 
 .proceed {
   margin-top: 20px;
@@ -292,33 +296,53 @@
 }
 
 /* ── Lab values: a docked right column, #d6dcec, scrolling table ────────── */
+.labClose {
+  position: absolute;
+  top: 4px;
+  inset-inline-end: 4px;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  border: 1px solid var(--nbme-border);
+  border-radius: 2px;
+  cursor: pointer;
+  color: #000;
+  z-index: 1;
+}
 .labPanel {
   position: absolute;
   inset-block: 64px 44px;
   inset-inline-end: 0;
-  width: 320px;
+  width: 380px;
   background: var(--nbme-panel);
   border-inline-start: 1px solid var(--nbme-border);
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 6px;
+  padding: 28px 6px 6px;
   font-size: 12px;
   z-index: 2;
 }
-.labTabs { display: flex; flex-wrap: wrap; gap: 2px; }
+.labSearchRow { display: flex; align-items: center; gap: 8px; }
+.labSearchRow .labSearch { flex: 1; }
+/* Four tabs on one row, as the capture has them. */
+.labTabs { display: flex; gap: 1px; }
 .labTab {
   font-family: inherit;
-  font-size: 11px;
+  font-size: 10px;
   border: 1px solid var(--nbme-border);
   background: #c3ccdf;
   color: #000;
-  padding: 3px 6px;
+  padding: 2px 4px;
   cursor: pointer;
+  white-space: nowrap;
 }
 .labTabActive { background: #fff; }
 .labSearch { font-family: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var(--nbme-border); }
-.labSi { display: flex; align-items: center; gap: 4px; font-size: 11px; }
+.labSi { display: flex; align-items: center; gap: 4px; font-size: 10px; white-space: nowrap; }
 .labTable { overflow-y: auto; background: #fff; border: 1px solid var(--nbme-border); flex: 1; }
 .labHead {
   display: grid;
