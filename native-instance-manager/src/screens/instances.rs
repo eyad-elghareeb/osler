@@ -458,7 +458,7 @@ impl Instances {
                 // little wider than a proportional measurement of the same
                 // string; the field absorbs that difference plus the row's
                 // spacing so Save ends flush with the card's inner edge.
-                let slack = 8.0;
+                let slack = 24.0;
                 let fixed = slack
                     + label_width
                     + 10.0
@@ -510,15 +510,22 @@ impl Instances {
                 // say; with no repository the row goes straight to its buttons.
                 if repo_linked {
                     ui.add_space(rhythm::REPO_TO_ACTIONS);
-                    ui.add(
-                        Label::new(i18n::t_args(
-                            lang,
-                            "instances.repoLinked",
-                            &[("repo", &repo_saved), ("branch", &branch_saved)],
-                        ))
-                        .font(TextRole::Subheadline)
-                        .color(theme.muted()),
+                    let line = i18n::t_args(
+                        lang,
+                        "instances.repoLinked",
+                        &[("repo", &repo_saved), ("branch", &branch_saved)],
                     );
+                    let (rect, _) = ui.allocate_exact_size(
+                        Vec2::new(width - rhythm::ROW_PAD_X * 2.0, 18.0),
+                        Sense::hover(),
+                    );
+                    ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+                        ui.add(
+                            Label::new(line)
+                                .text_size(13.0)
+                                .color(theme.muted()),
+                        );
+                    });
                 }
 
                 ui.add_space(rhythm::REPO_TO_ACTIONS);
@@ -552,12 +559,18 @@ fn label_exact(
     color: egui::Color32,
     weight: egui::FontFamily,
 ) -> f32 {
-    let galley = ui
+    let width = ui
         .painter()
-        .layout_no_wrap(text.to_string(), egui::FontId::new(size, weight), color);
-    let (rect, _) =
-        ui.allocate_exact_size(Vec2::new(galley.size().x, galley.size().y), Sense::hover());
-    ui.painter().galley(rect.min, galley.clone(), color);
+        .layout_no_wrap(text.to_string(), egui::FontId::new(size, weight), color)
+        .size()
+        .x;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width + 1.0, size * 1.4), Sense::hover());
+    // Drawn by the label, not by a raw galley: a mixed Arabic and Latin string
+    // needs the fork's bidi reordering, and a galley of the whole string drops
+    // the Arabic run. The box is the text's own width, so it cannot claim the row.
+    ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+        ui.add(Label::new(text).text_size(size).color(color));
+    });
     rect.width()
 }
 
