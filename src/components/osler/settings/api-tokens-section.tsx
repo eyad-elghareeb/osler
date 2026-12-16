@@ -7,6 +7,7 @@ import { haptic } from "@/lib/osler/native";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { OslerCard, EmptyState, AnimatedDisclosure } from "@/components/osler/ui-primitives";
+import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -50,6 +51,9 @@ const CLIENTS = [
 export function ApiTokensSection() {
   const { t, rtl } = useI18n();
   const [tokens, setTokens] = React.useState<AdminApiToken[]>([]);
+  // A failed list used to fall through to the empty state, which says the
+  // account has no tokens - a claim the request never established.
+  const [failed, setFailed] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [endpoint, setEndpoint] = React.useState("");
   const [name, setName] = React.useState("");
@@ -65,7 +69,9 @@ export function ApiTokensSection() {
   const refresh = React.useCallback(async () => {
     try {
       setTokens((await apiTokens.list()).items);
+      setFailed(false);
     } catch (e: any) {
+      setFailed(true);
       toast({ title: t("admin.tokens.loadError"), description: e?.message, variant: "destructive" });
     } finally {
       setLoading(false);
@@ -248,6 +254,8 @@ export function ApiTokensSection() {
         </div>
         {loading ? (
           <div className="py-8 text-center text-sm text-muted-foreground">{t("common.loading")}</div>
+        ) : failed ? (
+          <LoadFailedState onRetry={() => void refresh()} backHref="/settings" />
         ) : tokens.length === 0 ? (
           <EmptyState icon={Bot} title={t("admin.tokens.empty")} description={t("admin.tokens.emptyDesc")} />
         ) : (

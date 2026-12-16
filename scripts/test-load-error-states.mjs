@@ -168,7 +168,7 @@ const EMPTY_STATE_ALLOWED = new Set([
   "src/components/osler/admin/exams-admin/folders.tsx",
 ]);
 const FAILURE_BRANCH = /(if\s*\([^)]*(?:[Ff]ailed|[Ee]rror)[^)]*\)|(?:[Ff]ailed|[Ee]rror)\s*(?:\?|\|\||&&))/;
-for (const file of listAdminTsx()) {
+for (const file of [...listAdminTsx(), ...listAdminTsx("src/components/osler/settings")]) {
   const text = read(file);
   const first = text.indexOf("<EmptyState");
   if (first === -1) continue;
