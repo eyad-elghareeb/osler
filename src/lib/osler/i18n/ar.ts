@@ -1475,6 +1475,7 @@ export const ar = {
     "flash.session.decrementSize": "تقليل حجم الجلسة",
     "flash.session.incrementSize": "زيادة حجم الجلسة",
     "flash.session.startWith": "ادرس {count} بطاقة",
+    "flash.deck.resetFailed": "تعذّرت إعادة ضبط المجموعة. المتصفح رفض حفظ التغيير، وسجل المراجعة ما زال موجودًا.",
     "flash.deck.reset": "أُعيد ضبط تقدّم الحزمة",
     "flash.deck.resetTitle": "إعادة ضبط هذه الحزمة؟",
     "flash.deck.resetDesc": "تعود كل بطاقة إلى حالة غير مرئية ويُحذف سجل مراجعتك لهذه الحزمة. لا يمكن التراجع عن ذلك.",

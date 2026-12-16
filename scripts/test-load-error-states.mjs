@@ -543,7 +543,23 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
     !/idbPut\([^)]*\)\s*\.catch\(/.test(body),
     "storage.clearAll must not swallow a refused tombstone write",
   );
-  check(/await Promise\.all\(writes\)/.test(body), "storage.clearAll must await every tombstone write");
+  check(
+    /await (?:Promise\.all\(writes\)|persistTombstones\(writes\))/.test(body),
+    "storage.clearAll must await every tombstone write",
+  );
+
+  // The class, not the one method: any awaited clear* that writes tombstones
+  // must surface a refusal instead of swallowing it. A previous `clearPack`
+  // was async but still fired .catch(console.warn), so a caller that awaited
+  // it would believe a clear had landed.
+  for (const match of storage.matchAll(/\n  (async clear\w+)\(/g)) {
+    const at = match.index ?? 0;
+    const clearBody = storage.slice(at, storage.indexOf("\n  }", at));
+    check(
+      !/\.catch\(console\.warn\)/.test(clearBody),
+      `${match[1]} is async but swallows a refused tombstone write`,
+    );
+  }
 
   const danger = read("src/components/osler/settings/danger-section.tsx");
   const awaitAt = danger.indexOf("await storage.clearAll();");
@@ -577,6 +593,26 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   check(
     danger.indexOf("settings.guides.replayFailed") !== -1,
     "guide replay must tell the user when the flag could not be cleared",
+  );
+}
+
+
+// --- deck reset: "reset" is only true once the tombstones landed ----------
+{
+  const studio = read("src/components/osler/flashcard-studio.tsx");
+  check(
+    /async function resetDeckProgress\(\)/.test(studio),
+    "resetDeckProgress must be async so it can await the deck tombstones",
+  );
+  const resetAt = studio.indexOf("async function resetDeckProgress()");
+  const resetBody = resetAt === -1 ? "" : studio.slice(resetAt, studio.indexOf('toast({ title: t("flash.deck.reset") })', resetAt));
+  check(
+    /await Promise\.all\(writes\)/.test(resetBody),
+    "resetDeckProgress must await the deck tombstones before it reports the reset",
+  );
+  check(
+    /flash\.deck\.resetFailed/.test(resetBody),
+    "resetDeckProgress must say so when the reset could not be saved",
   );
 }
 

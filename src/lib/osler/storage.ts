@@ -865,6 +865,23 @@ function mergeQuestionRecord(
   };
 }
 
+/**
+ * Await a batch of tombstone writes and surface a refusal.
+ *
+ * Destructive actions report "cleared" to the user, so a swallowed write would
+ * empty the screen now and put the data back on the next reload. The cache
+ * already holds the tombstones when this rejects, so it rehydrates from
+ * IndexedDB before throwing: the screen then shows what is actually stored.
+ */
+async function persistTombstones(writes: Promise<unknown>[]): Promise<void> {
+  try {
+    await Promise.all(writes);
+  } catch (error) {
+    await storage.ensureCacheHydrated().catch(() => {});
+    throw error;
+  }
+}
+
 export const storage = {
   recordAnswer(
     uid: string,
@@ -969,28 +986,6 @@ export const storage = {
     return record?.deletedAt ? null : record;
   },
 
-  async clearPack(uid: string) {
-    // Tombstone every record of the pack instead of deleting: the cloud merge
-    // is a per-key union ranked by timestamp, so a plain delete would be
-    // resurrected by the next pull from a device that still holds the records.
-    const now = Date.now();
-    // Snapshot the keys first so the tombstone writes below can't perturb
-    // the iteration order (setCached mutates the same Map).
-    const targetKeys: string[] = [];
-    for (const [k, v] of memoryCache) {
-      if (k.startsWith(`progress:${uid}:`) && !(v as QuestionRecord).deletedAt) {
-        targetKeys.push(k);
-      }
-    }
-    for (const k of targetKeys) {
-      const v = memoryCache.get(k) as QuestionRecord;
-      const record = { ...v, timestamp: now, deletedAt: now };
-      setCached("progress", k.replace("progress:", ""), record);
-      idbPut("progress", k.replace("progress:", ""), record).catch(console.warn);
-    }
-    dispatchChange("osler-progress-changed");
-  },
-
   /**
    * Tombstone every answered question, so the clear propagates to other
    * devices.
@@ -1015,15 +1010,7 @@ export const storage = {
       setCached("progress", k.replace("progress:", ""), record);
       writes.push(idbPut("progress", k.replace("progress:", ""), record));
     }
-    try {
-      await Promise.all(writes);
-    } catch (error) {
-      // The cache already holds the tombstones; rehydrate so the screen stops
-      // claiming a clear that did not happen.
-      await storage.ensureCacheHydrated().catch(() => {});
-      dispatchChange("osler-progress-changed");
-      throw error;
-    }
+    await persistTombstones(writes);
     dispatchChange("osler-progress-changed");
   },
 
@@ -1032,8 +1019,8 @@ export const storage = {
    * `osler-*` localStorage key except the live session mirror (so the user
    * stays signed in), clear the in-memory caches, and re-open a fresh DB.
    *
-   * Unlike `clearAll`/`clearPack` (which tombstone progress so the deletion
-   * propagates to other devices), this is a *local* wipe — the next sync
+   * Unlike `clearAll` (which tombstones progress so the deletion propagates
+   * to other devices), this is a *local* wipe — the next sync
    * pull will resurrect any data the cloud still holds, but the user
    * explicitly opted into a clean slate.
    *
@@ -2251,10 +2238,12 @@ export const flashcardReview = {
     return out;
   },
 
-  clearDeck(deckUid: string, cardIds: string[]) {
+  async clearDeck(deckUid: string, cardIds: string[]): Promise<void> {
     // Tombstone every card's record (even ones never reviewed here) so the
-    // reset out-ranks the records other devices still hold.
+    // reset out-ranks the records other devices still hold. Awaited: the
+    // caller's "Deck progress reset" is only true once these writes land.
     const now = Date.now();
+    const writes: Promise<unknown>[] = [];
     for (const id of cardIds) {
       const key = flashcardKey(deckUid, id);
       const existing = getCached<FlashcardReviewRecord>("flashcardReviews", key);
@@ -2264,8 +2253,9 @@ export const flashcardReview = {
         reps: 0, lapses: 0, relearnStep: 0, deletedAt: now,
       };
       setCached("flashcardReviews", key, tombstone);
-      idbPut("flashcardReviews", key, tombstone).catch(console.warn);
+      writes.push(idbPut("flashcardReviews", key, tombstone));
     }
+    await persistTombstones(writes);
     dispatchChange("osler-flashcard-changed");
   },
 
@@ -2273,6 +2263,7 @@ export const flashcardReview = {
     // Tombstone every record (same semantics as clearDeck) so a full reset
     // propagates to every synced device instead of being resurrected by pulls.
     const now = Date.now();
+    const writes: Promise<unknown>[] = [];
     for (const [k, v] of memoryCache) {
       if (k.startsWith("flashcardReviews:") && !(v as FlashcardReviewRecord).deletedAt) {
         const tombstone: FlashcardReviewRecord = {
@@ -2280,9 +2271,10 @@ export const flashcardReview = {
           reps: 0, lapses: 0, relearnStep: 0, deletedAt: now,
         };
         setCached("flashcardReviews", k.replace("flashcardReviews:", ""), tombstone);
-        idbPut("flashcardReviews", k.replace("flashcardReviews:", ""), tombstone).catch(console.warn);
+        writes.push(idbPut("flashcardReviews", k.replace("flashcardReviews:", ""), tombstone));
       }
     }
+    await persistTombstones(writes);
     dispatchChange("osler-flashcard-changed");
   },
 

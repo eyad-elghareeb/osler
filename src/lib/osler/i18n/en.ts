@@ -1475,6 +1475,7 @@ export const en = {
     "flash.session.decrementSize": "Decrease session size",
     "flash.session.incrementSize": "Increase session size",
     "flash.session.startWith": "Study {count} cards",
+    "flash.deck.resetFailed": "Could not reset the deck. Your browser refused to save the change, so the review history is still there.",
     "flash.deck.reset": "Deck progress reset",
     "flash.deck.resetTitle": "Reset this deck?",
     "flash.deck.resetDesc": "Every card goes back to unseen and your review history for this deck is deleted. This cannot be undone.",

@@ -1111,7 +1111,7 @@ function FlashcardStudioInner({
   }
 
   /** Forget this deck's review history — explicit, and asked for first. */
-  function resetDeckProgress() {
+  async function resetDeckProgress() {
     if (!studyNode || sessionReviewIds.length === 0) return;
     haptic("warning");
     // Clear each card under its OWN leaf: a folder's records live per leaf, and
@@ -1123,12 +1123,22 @@ function FlashcardStudioInner({
       if (list) list.push(reviewId);
       else byLeaf.set(leafUid, [reviewId]);
     }
-    for (const [leafUid, ids] of byLeaf) flashcardReview.clearDeck(leafUid, ids);
-    // A branch session may have written legacy records under the folder uid
-    // before cards carried their leaf; tombstone those too so the reset is
-    // complete for anyone upgrading mid-history.
-    if (studyNode.items.length > 0) {
-      flashcardReview.clearDeck(studyNode.uid, sessionReviewIds);
+    // Awaited, and reported only when the tombstones landed: the toast claims
+    // the history is gone, and a refused write would bring it back on reload.
+    try {
+      const writes: Promise<void>[] = [];
+      for (const [leafUid, ids] of byLeaf) writes.push(flashcardReview.clearDeck(leafUid, ids));
+      // A branch session may have written legacy records under the folder uid
+      // before cards carried their leaf; tombstone those too so the reset is
+      // complete for anyone upgrading mid-history.
+      if (studyNode.items.length > 0) {
+        writes.push(flashcardReview.clearDeck(studyNode.uid, sessionReviewIds));
+      }
+      await Promise.all(writes);
+    } catch {
+      haptic("error");
+      toast({ title: t("flash.deck.resetFailed"), variant: "destructive" });
+      return;
     }
     setResetConfirmOpen(false);
     setSessionDialogOpen(true);
