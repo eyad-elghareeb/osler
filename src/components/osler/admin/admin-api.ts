@@ -2065,6 +2065,7 @@ export interface AdminAccessDecision {
 export interface AdminAccessPreview {
   settings: { mode: "open" | "invite"; guestsAllowed: boolean; requestsOpen: boolean };
   mode: "open" | "invite";
-  warnings: string[];
-  summary: string;
+  /** Warning codes, not sentences: the panel writes them in the UI language. */
+  warnings: Array<"no_usable_invites" | "guests_closed">;
+  counts: { activeInvites: number; pendingRequests: number; registeredUsers: number };
 }

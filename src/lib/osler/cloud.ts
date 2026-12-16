@@ -236,6 +236,8 @@ export async function registerCloudAccount(input: {
   displayName: string;
   password: string;
   turnstileToken?: string;
+  /** Required on an invite-only instance; ignored where registration is open. */
+  inviteCode?: string;
 }): Promise<CloudSession | { ok: boolean; verifySent: boolean }> {
   const res = await request<AuthResponse & { ok?: boolean; verifySent?: boolean }>("/v1/auth/register", { method: "POST", body: JSON.stringify(input) });
   // Email signups get no session until they verify — only persist when the
@@ -246,6 +248,18 @@ export async function registerCloudAccount(input: {
   // New account has no server settings yet — the first device's local
   // settings will be pushed on the first sync; no pull needed here.
   return session;
+}
+
+/** Ask a private instance for an invite. Public and unauthenticated: it writes
+ *  a row an admin works through, and it never reveals whether the address is
+ *  already known. A 404 means the instance is not taking requests. */
+export async function requestInstanceAccess(input: {
+  name: string;
+  email: string;
+  note?: string;
+  turnstileToken?: string;
+}): Promise<void> {
+  await request<{ ok: boolean }>("/v1/access/request", { method: "POST", body: JSON.stringify(input) });
 }
 
 export async function cloudUsernameAvailable(username: string): Promise<boolean> {
@@ -284,7 +298,7 @@ export async function loginCloudAccount(input: {
   return session;
 }
 
-export function startGoogleLogin(returnTo?: string): void {
+export function startGoogleLogin(returnTo?: string, inviteCode?: string): void {
   if (typeof window === "undefined") return;
   const config = getConfig();
   // Same-origin absolute URLs only — the Worker also pins returnTo to
@@ -305,8 +319,11 @@ export function startGoogleLogin(returnTo?: string): void {
   // Guarded: with no configured API URL a location.assign would navigate to a
   // same-origin /v1/... path that doesn't exist (a dead 404 mid-sign-in).
   if (!apiUrl) return;
+  // An invite-only instance needs the code to travel with the OAuth state: the
+  // start route validates it before any round trip to Google.
+  const invite = inviteCode?.trim() ? `&invite=${encodeURIComponent(inviteCode.trim())}` : "";
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-  window.location.assign(`${apiUrl}/v1/auth/google/start?returnTo=${encodeURIComponent(returnUrl)}`);
+  window.location.assign(`${apiUrl}/v1/auth/google/start?returnTo=${encodeURIComponent(returnUrl)}${invite}`);
 }
 
 export async function consumeGoogleLogin(ticket: string): Promise<CloudSession> {

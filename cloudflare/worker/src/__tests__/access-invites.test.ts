@@ -231,17 +231,23 @@ describe("the Google path", () => {
 });
 
 describe("the dry run", () => {
-  it("warns that nobody can join when no invite is usable", () => {
+  // Codes, not sentences: the admin panel is translated, and English prose from
+  // the worker showed up verbatim inside the Arabic screen.
+  it("names the warnings that matter and carries the counts", () => {
     const preview = accessPreview({ settings: { mode: "invite", guestsAllowed: false, requestsOpen: true }, activeInvites: 0, pendingRequests: 2, registeredUsers: 41 });
-    expect(preview.warnings).toHaveLength(2);
-    expect(preview.warnings[0]).toMatch(/nobody new can register/);
-    expect(preview.summary).toContain("41 existing accounts are unaffected");
+    expect(preview.mode).toBe("invite");
+    expect(preview.warnings).toEqual(["no_usable_invites", "guests_closed"]);
+    expect(preview.counts).toEqual({ activeInvites: 0, pendingRequests: 2, registeredUsers: 41 });
   });
 
-  it("says plainly that an open instance takes anyone", () => {
+  it("has nothing to warn about on an open instance", () => {
     const preview = accessPreview({ settings: ACCESS_OPEN, activeInvites: 0, pendingRequests: 0, registeredUsers: 1 });
     expect(preview.warnings).toEqual([]);
-    expect(preview.summary).toContain("Anyone who finds this instance");
-    expect(preview.summary).toContain("1 existing account is unaffected");
+    expect(preview.counts.registeredUsers).toBe(1);
+  });
+
+  it("drops the guest warning when guests are allowed", () => {
+    const preview = accessPreview({ settings: { mode: "invite", guestsAllowed: true, requestsOpen: true }, activeInvites: 3, pendingRequests: 0, registeredUsers: 5 });
+    expect(preview.warnings).toEqual([]);
   });
 });

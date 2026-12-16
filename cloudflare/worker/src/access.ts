@@ -262,27 +262,39 @@ export function parseAccessRequest(body: unknown): { ok: true; value: AccessRequ
 
 /**
  * The dry run an operator runs before turning the mode on: what invite-only
- * would mean for this instance right now. It never changes anything.
+ * would mean for this instance right now. It changes nothing.
+ *
+ * It returns CODES, not sentences. The admin UI is translated, and English
+ * prose baked in the worker showed up verbatim inside the Arabic panel; the
+ * counts travel with the codes so the screen can write the sentence in the
+ * reader's language.
  */
+export type AccessWarning = "no_usable_invites" | "guests_closed";
+
+export interface AccessPreview {
+  mode: AccessSettings["mode"];
+  counts: { activeInvites: number; pendingRequests: number; registeredUsers: number };
+  warnings: AccessWarning[];
+}
+
 export function accessPreview(input: {
   settings: AccessSettings;
   activeInvites: number;
   pendingRequests: number;
   registeredUsers: number;
-}): { mode: AccessSettings["mode"]; warnings: string[]; summary: string } {
-  const warnings: string[] = [];
+}): AccessPreview {
+  const warnings: AccessWarning[] = [];
   if (input.settings.mode === "invite") {
-    if (input.activeInvites === 0) {
-      warnings.push("No invite is usable right now: nobody new can register until one is minted.");
-    }
-    if (!input.settings.guestsAllowed) {
-      warnings.push("Guest credentials are refused in this mode, so a device that has not signed in cannot read content.");
-    }
+    if (input.activeInvites === 0) warnings.push("no_usable_invites");
+    if (!input.settings.guestsAllowed) warnings.push("guests_closed");
   }
-  const existing = `${input.registeredUsers} existing ${input.registeredUsers === 1 ? "account is" : "accounts are"} unaffected: the gate applies to new registrations only.`;
-  const summary =
-    input.settings.mode === "invite"
-      ? `Invite-only. ${input.activeInvites} usable ${input.activeInvites === 1 ? "invite" : "invites"}, ${input.pendingRequests} pending ${input.pendingRequests === 1 ? "request" : "requests"}. ${existing}`
-      : `Open registration. Anyone who finds this instance can create an account. ${existing}`;
-  return { mode: input.settings.mode, warnings, summary };
+  return {
+    mode: input.settings.mode,
+    counts: {
+      activeInvites: input.activeInvites,
+      pendingRequests: input.pendingRequests,
+      registeredUsers: input.registeredUsers,
+    },
+    warnings,
+  };
 }

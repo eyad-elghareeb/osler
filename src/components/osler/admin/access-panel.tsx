@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { dateLocale } from "@/lib/osler/i18n";
 import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -33,9 +34,11 @@ import {
  * plain-http origin, which is exactly where a self-hosted instance starts).
  */
 
-function formatDate(ts: number | null): string {
+/** Dates follow the UI language, not the device: an Arabic UI on an English
+ *  phone was printing English dates (see docs/numerals.md and dateLocale). */
+function formatDate(ts: number | null, lang: Parameters<typeof dateLocale>[0]): string {
   if (!ts) return "—";
-  return new Date(ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return new Date(ts).toLocaleString(dateLocale(lang), { dateStyle: "medium", timeStyle: "short" });
 }
 
 function inviteStatus(invite: AdminInvite, nowMs: number): "active" | "revoked" | "expired" | "used" {
@@ -107,7 +110,7 @@ function CodeCard({ code, onDismiss }: { code: string; onDismiss: () => void }) 
 }
 
 export function AccessPanel() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast } = useToast();
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -216,13 +219,23 @@ export function AccessPanel() {
           </Badge>
           <span className="text-sm text-muted-foreground">{t("admin.access.modeHint")}</span>
         </div>
-        {preview ? <p className="mt-2 text-sm">{preview.summary}</p> : null}
+        {preview ? (
+          <p className="mt-2 text-sm">
+            {preview.mode === "invite"
+              ? t("admin.access.summary.invite", {
+                  invites: preview.counts.activeInvites,
+                  requests: preview.counts.pendingRequests,
+                  users: preview.counts.registeredUsers,
+                })
+              : t("admin.access.summary.open", { users: preview.counts.registeredUsers })}
+          </p>
+        ) : null}
         {preview?.warnings?.length ? (
           <ul className="mt-2 space-y-1">
-            {preview.warnings.map((w) => (
-              <li key={w} className="flex items-start gap-2 text-sm text-warning">
+            {preview.warnings.map((code) => (
+              <li key={code} className="flex items-start gap-2 text-sm text-warning">
                 <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                <span>{w}</span>
+                <span>{t(`admin.access.warn.${code}` as "admin.access.warn.no_usable_invites")}</span>
               </li>
             ))}
           </ul>
@@ -286,7 +299,7 @@ export function AccessPanel() {
                       </td>
                       <td className="p-2" dir="ltr" style={{ unicodeBidi: "isolate" }}>{invite.cohort_id}</td>
                       <td className="p-2 tabular-nums">{invite.uses}/{invite.max_uses}</td>
-                      <td className="p-2 text-muted-foreground">{invite.expires_at ? formatDate(invite.expires_at) : t("admin.access.never")}</td>
+                      <td className="p-2 text-muted-foreground">{invite.expires_at ? formatDate(invite.expires_at, lang) : t("admin.access.never")}</td>
                       <td className="p-2">
                         <Badge variant="outline" className={STATUS_TONE[status]}>{t(`admin.access.status.${status}` as "admin.access.status.active")}</Badge>
                       </td>
@@ -325,7 +338,7 @@ export function AccessPanel() {
                     <p className="text-sm font-medium">{req.name}</p>
                     <p className="text-xs text-muted-foreground" dir="ltr" style={{ unicodeBidi: "isolate" }}>{req.email}</p>
                     {req.note ? <p className="mt-1 text-sm text-muted-foreground">{req.note}</p> : null}
-                    <p className="mt-1 text-xs text-muted-foreground">{formatDate(req.created_at)}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{formatDate(req.created_at, lang)}</p>
                   </div>
                   {req.status === "pending" ? (
                     <div className="flex gap-2">
