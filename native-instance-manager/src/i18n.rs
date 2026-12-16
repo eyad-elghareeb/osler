@@ -180,9 +180,35 @@ pub fn count(lang: Lang, n: u64, stem: &str) -> String {
         Lang::Ar => match n {
             1 => form("one"),
             2 => form("two"),
-            0 | 3..=10 => format!("{} {}", n, form("few")),
+            // Zero takes the singular: "0 ملف", not "0 ملفات".
+            0 => format!("{} {}", n, form("zero")),
+            3..=10 => format!("{} {}", n, form("few")),
             _ => format!("{} {}", n, form("many")),
         },
     }
 
+}
+
+#[cfg(test)]
+mod counted_nouns {
+    use super::*;
+
+    /// Zero takes the bare singular, so every counted noun needs that form;
+    /// a missing one would print its own key on screen.
+    #[test]
+    fn every_counted_noun_has_a_zero_form() {
+        let stems: Vec<String> = STRINGS
+            .iter()
+            .filter_map(|(k, _, _)| k.strip_suffix(".few").map(str::to_string))
+            .collect();
+        assert!(!stems.is_empty());
+        for stem in stems {
+            let zero = format!("{stem}.zero");
+            assert!(
+                STRINGS.iter().any(|(k, _, _)| *k == zero),
+                "{zero} is missing: a count of zero would print the key"
+            );
+            assert_eq!(count(Lang::Ar, 0, &stem), format!("0 {}", t(Lang::Ar, &zero)));
+        }
+    }
 }

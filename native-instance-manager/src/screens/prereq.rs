@@ -497,14 +497,15 @@ fn item_row(
                     // The row's text block, and then, at the far end, the
                     // version and the button.
                     let tail = if !item.satisfied && item.fixable {
-                        20.0 + 8.0 + measure_button(ui, i18n::t(lang, "prereq.fix"))
+                        20.0 + 8.0 + measure_button(ui, action_label(lang, item))
                     } else {
                         0.0
                     };
+                    let pill_text = version_text(lang, item);
                     let version_width = ui
                         .painter()
                         .layout_no_wrap(
-                            item.version.clone(),
+                            pill_text.clone(),
                             egui::FontId::monospace(12.0),
                             theme.muted(),
                         )
@@ -557,7 +558,7 @@ fn item_row(
                         Sense::hover(),
                     );
                     let galley = crate::text::galley(ui, 
-                        item.version.clone(),
+                        pill_text.clone(),
                         egui::FontId::monospace(12.0),
                         version_color,
                     );
@@ -575,7 +576,7 @@ fn item_row(
                         let label = if installing == Some(item.name.as_str()) {
                             i18n::t(lang, "common.loading")
                         } else {
-                            i18n::t(lang, "prereq.fix")
+                            action_label(lang, item)
                         };
                         if crate::screens::content::primary_button_small_for(ui, theme, label) {
                             pressed = true;
@@ -600,6 +601,27 @@ fn measure_button(ui: &egui::Ui, label: &str) -> f32 {
 
 /// `helpers.prereqDetail` in the Tauri view: the sentence under each tool's name
 /// says what the probe actually found, not just that it failed.
+/// The pill's text. The core hands the login row the English word
+/// "Unauthenticated", and that row is Arabic like the rest of the screen; a
+/// tool's version is the version, whatever the language.
+fn version_text(lang: Lang, item: &PrereqStatus) -> String {
+    if lang.rtl() && !item.satisfied && item.version == "Unauthenticated" {
+        i18n::t(lang, "prereq.notSignedIn").to_string()
+    } else {
+        item.version.clone()
+    }
+}
+
+/// The row's own action. A missing tool is installed; the login row has
+/// nothing to install, so its button says what it does: sign in.
+fn action_label(lang: Lang, item: &PrereqStatus) -> &'static str {
+    if lang.rtl() && item.name == "cloudflare_auth" {
+        i18n::t(lang, "prereq.signIn")
+    } else {
+        i18n::t(lang, "prereq.fix")
+    }
+}
+
 fn detail_for(lang: Lang, item: &PrereqStatus) -> String {
     let version = item.version.clone();
     match item.name.as_str() {
