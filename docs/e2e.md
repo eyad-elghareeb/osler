@@ -47,7 +47,8 @@ npm run test:routes -- --limit 6                # first six
 A route that cannot compile inside `--route-timeout` (default 60s) is reported
 `UNVERIFIED`, not as a pass: on a 2GB box `/qbank`, `/settings` and `/library`
 each take longer than that to compile in dev. That is a statement about the
-machine, and the sweep says so rather than hiding it.
+machine, and the sweep says so rather than hiding it. `--strict` makes an
+`UNVERIFIED` route fail the run, which is the shape CI should use.
 
 What the sweep cannot replace: the export itself, the asset graph, and bundle
 boundaries. Only a real build in CI proves those.
@@ -58,7 +59,9 @@ boundaries. Only a real build in CI proves those.
   it the app reads the repo's `osler.config.json`, which has cloud off, and the
   flow quietly exercises a different app.
 - A stray `next dev -p 3100` from an earlier run makes the harness talk to a
-  stale build. Kill it before a run.
+  stale build, which is how a suite goes green against code nobody changed.
+  Both harnesses now refuse to start when something is already answering on
+  the port, and tell you to stop it or pass `--no-server` to use it on purpose.
 - The login fields exist in the server-rendered HTML before React attaches its
   handler, so a flow that fills immediately submits nothing. Wait for the
   instance check (~1500ms after `#username` appears).

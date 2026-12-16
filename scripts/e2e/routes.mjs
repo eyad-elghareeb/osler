@@ -17,6 +17,7 @@
  *   npm run test:routes                    # boots a dev server on :3100
  *   npm run test:routes -- --limit 6       # first six routes, for a smoke run
  *   npm run test:routes -- --only /login,/nbme   # named routes only
+ *   npm run test:routes -- --strict        # CI: an UNVERIFIED route fails
  *   E2E_BASE_URL=http://localhost:3100 npm run test:routes -- --no-server
  *
  * A route that cannot be compiled inside --route-timeout is reported as
@@ -34,6 +35,7 @@ const args = process.argv.slice(2);
 const noServer = args.includes("--no-server") || Boolean(process.env.E2E_BASE_URL);
 const onlyArg = args.indexOf("--only");
 const only = onlyArg >= 0 ? args[onlyArg + 1].split(",").map((r) => r.trim()).filter(Boolean) : null;
+const strict = args.includes("--strict");
 const limitArg = args.indexOf("--limit");
 const limit = limitArg >= 0 ? Number(args[limitArg + 1]) : null;
 const timeoutArg = args.indexOf("--route-timeout");
@@ -97,6 +99,13 @@ let failed = 0;
 let unverified = 0;
 try {
   if (!noServer) {
+    // A server that is already listening means an earlier run left one behind.
+    // Driving that one makes a stale build look green, so stop and say so
+    // rather than measuring the wrong app.
+    const occupied = await fetch(`${BASE}/login/`).then(() => true).catch(() => false);
+    if (occupied) {
+      throw new Error(`something is already answering on ${BASE}. Stop it, or pass --no-server to use it deliberately.`);
+    }
     server = spawn("npx", ["next", "dev", "-p", String(PORT)], { stdio: "ignore", detached: false });
     if (!(await waitForServer())) throw new Error(`server did not answer on ${BASE}`);
   }
@@ -170,4 +179,7 @@ console.log(
     (dynamic ? `; ${dynamic} dynamic route(s) need params and were skipped` : ""),
 );
 console.log("not covered by a sweep: the export itself, the asset graph, bundle boundaries. CI runs the real build.");
-process.exit(failed ? 1 : 0);
+// --strict is the CI shape: a route the machine could not compile is not a
+// pass, so it fails the run there. Locally the default keeps a slow box from
+// turning into a red build.
+process.exit(failed || (strict && unverified) ? 1 : 0);

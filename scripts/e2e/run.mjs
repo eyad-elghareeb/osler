@@ -242,12 +242,24 @@ async function waitForServer() {
 let failed = 0;
 try {
   if (!noServer) {
+    // A server that is already listening means an earlier run left one behind.
+    // Driving that one makes a stale build look green, so stop and say so
+    // rather than measuring the wrong app.
+    const occupied = await fetch(`${BASE}/login/`).then(() => true).catch(() => false);
+    if (occupied) {
+      throw new Error(`something is already answering on ${BASE}. Stop it, or pass --no-server to use it deliberately.`);
+    }
     server = spawn("npx", ["next", "dev", "-p", String(PORT)], { stdio: "ignore", detached: false });
     const up = await waitForServer();
     if (!up) throw new Error(`server did not answer on ${BASE}`);
   }
 
-  const browser = await chromium.launch({ executablePath: CHROME, args: ["--no-sandbox"] });
+  // The dev server and Chrome share this machine's memory; without these Chrome
+  // runs out of shared memory mid-flow and the run dies with a closed target.
+  const browser = await chromium.launch({
+    executablePath: CHROME,
+    args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-zygote"],
+  });
   for (const flow of FLOWS) {
     if (only && flow.name !== only) continue;
     // The exam flow is written but unverified: compiling /qbank in dev takes
