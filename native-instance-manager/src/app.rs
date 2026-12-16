@@ -50,6 +50,7 @@ pub struct App {
     content: crate::screens::content::Content,
     updater: crate::screens::updater::Updater,
     prereq: crate::screens::prereq::Prereq,
+    configure: crate::screens::configure::Configure,
     booted: bool,
     /// The project picker's text while it is open. The window asks for a folder
     /// with `rfd`, the same native dialog the Tauri app gets, and this panel is
@@ -85,9 +86,14 @@ impl App {
         // A render has to be able to ask for either theme without a click;
         // `OSLER_THEME` does for the theme what `OSLER_LANG` does for the
         // language. Anything else keeps the app's own default.
+        // A remembered choice comes first, then the environment hook, then the
+        // app's own default: a click on Configure survives a restart, and a
+        // render can still ask for either theme or language without one.
+        let remembered = crate::settings::load(&ctx);
         let theme = match std::env::var("OSLER_THEME").as_deref() {
             Ok("light") => Theme::Light,
-            _ => Theme::Dark,
+            Ok("dark") => Theme::Dark,
+            _ => remembered.theme.unwrap_or(Theme::Dark),
         };
         theme.apply(&cc.egui_ctx);
         Self {
@@ -97,7 +103,8 @@ impl App {
             folder_rx: None,
             lang: match std::env::var("OSLER_LANG").as_deref() {
                 Ok("ar") => Lang::Ar,
-                _ => Lang::En,
+                Ok("en") => Lang::En,
+                _ => remembered.lang.unwrap_or(Lang::En),
             },
             theme,
             toasts: Vec::new(),
@@ -106,6 +113,7 @@ impl App {
             content: crate::screens::content::Content::default(),
             updater: crate::screens::updater::Updater::default(),
             prereq: crate::screens::prereq::Prereq::default(),
+            configure: crate::screens::configure::Configure::default(),
             booted: false,
             picker: None,
         }
@@ -1136,6 +1144,7 @@ impl eframe::App for App {
         let content = &mut self.content;
         let updater = &mut self.updater;
         let prereq = &mut self.prereq;
+        let configure = &mut self.configure;
         ui.scope_builder(
             UiBuilder::new().max_rect(content_rect.shrink2(Vec2::new(28.0, 24.0))),
             |ui| match route {
@@ -1144,9 +1153,29 @@ impl eframe::App for App {
                 Route::Content => content.ui(ui, lang, theme, ctx),
                 Route::InstanceUpdater => updater.ui(ui, lang, theme, ctx),
                 Route::Prereq => prereq.ui(ui, lang, theme, ctx),
+                Route::Configure => configure.ui(ui, lang, theme, ctx),
                 other => screens::stub(ui, lang, other, theme),
             },
         );
+
+        // Configure owns no window state: a click there hands back the choice
+        // it would make, and the window makes it and remembers it.
+        if let Some(change) = self.configure.change.take() {
+            match change {
+                crate::screens::configure::Change::Lang(lang) => {
+                    self.lang = lang;
+                    crate::settings::save_lang(&self.ctx, lang);
+                }
+                crate::screens::configure::Change::Theme(theme) => {
+                    self.theme = theme;
+                    theme.apply(ui.ctx());
+                    crate::settings::save_theme(&self.ctx, theme);
+                }
+                crate::screens::configure::Change::PickRoot => {
+                    self.ask_for_folder(PickerMode::Root);
+                }
+            }
+        }
 
         // The admin screen opens the console in the browser and hands back the
         // sentence that goes with it; the toast layer is the window's.

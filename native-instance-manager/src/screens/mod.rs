@@ -7,6 +7,7 @@
 // broken.
 
 pub mod admin;
+pub mod configure;
 pub mod content;
 pub mod instances;
 pub mod prereq;

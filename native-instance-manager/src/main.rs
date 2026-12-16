@@ -18,6 +18,7 @@ mod icons;
 mod look;
 mod platform;
 mod screens;
+mod settings;
 mod strings;
 mod text;
 mod theme;
