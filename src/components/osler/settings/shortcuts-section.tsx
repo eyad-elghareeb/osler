@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { SHORTCUT_ACTIONS, loadBindings, saveBindings, defaultBindings, findConflicts, describeBinding, captureChord, type ShortcutScope } from "@/lib/osler/shortcuts";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
+import { toast } from "@/hooks/use-toast";
 export function ShortcutsSettingsSection() {
   const { t, tList } = useI18n();
   const [saved, setSaved] = React.useState<Record<string, string>>(() => loadBindings());
@@ -25,8 +26,15 @@ export function ShortcutsSettingsSection() {
   };
 
   const handleSave = () => {
+    const wrote = saveBindings(draft);
+    if (!wrote) {
+      // The store refused the write: the bindings work for this session and
+      // vanish on reload, so do not paint the green "Saved" state.
+      haptic("error");
+      toast({ title: t("settings.shortcuts.saveFailed"), variant: "destructive" });
+      return;
+    }
     haptic("success");
-    saveBindings(draft);
     setSaved(draft);
     setJustSaved(true);
     setTimeout(() => setJustSaved(false), 2000);

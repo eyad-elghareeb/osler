@@ -137,12 +137,17 @@ export function loadBindings(): Record<string, string> {
   }
 }
 
-export function saveBindings(bindings: Record<string, string>): void {
-  if (typeof window === "undefined") return;
+/** Returns false when the store refused the write, so the caller does not
+ *  show a "Saved" affordance the browser never confirmed. */
+export function saveBindings(bindings: Record<string, string>): boolean {
+  if (typeof window === "undefined") return false;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(bindings));
     window.dispatchEvent(new CustomEvent("osler:shortcuts-changed"));
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function resetBindings(): Record<string, string> {

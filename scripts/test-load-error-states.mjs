@@ -285,6 +285,16 @@ for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-adm
 }
 
 
+// --- keyboard shortcuts: the green "Saved" needs a write that landed ------
+check(/export function saveBindings\(bindings: Record<string, string>\): boolean/.test(read("src/lib/osler/shortcuts.ts")), "saveBindings must report whether the write landed");
+const shortcutsSection = read("src/components/osler/settings/shortcuts-section.tsx");
+check(/const wrote = saveBindings\(draft\)/.test(shortcutsSection), "the shortcuts section must look at the save outcome");
+check(/settings\.shortcuts\.saveFailed/.test(shortcutsSection), "the shortcuts section must say when the write was refused");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"settings.shortcuts.saveFailed"'), `${dict} is missing settings.shortcuts.saveFailed`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

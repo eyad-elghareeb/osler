@@ -2123,6 +2123,7 @@ export const en = {
       "Conflicts are detected automatically; two actions can't share the same binding.",
     ],
     "settings.shortcuts.resetAll": "Reset all to defaults",
+    "settings.shortcuts.saveFailed": "Could not save your shortcuts: this browser refused the write. They work until you reload.",
     "shortcuts.sheet.title": "Keyboard shortcuts",
     "shortcuts.sheet.desc": "Your current bindings. Press ? anywhere outside a text field to open or close this.",
     "shortcuts.sheet.none": "No shortcuts are bound right now.",
