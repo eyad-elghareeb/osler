@@ -34,6 +34,7 @@ pub mod events;
 pub mod github;
 pub mod instances;
 pub mod platform;
+pub mod prereq;
 pub mod upstream;
 
 pub use ctx::Ctx;
