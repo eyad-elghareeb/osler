@@ -525,3 +525,101 @@
 .zoom150 .column { max-width: 80vw; }
 .zoom175 .column { max-width: 88vw; }
 .zoom200 .column { max-width: 98vw; }
+
+/* Settings menu: the capture's small dropdown under the gear */
+.menu {
+  position: absolute;
+  top: 62px;
+  inset-inline-end: 10px;
+  min-width: 170px;
+  background: #fff;
+  color: #000;
+  border: 1px solid #333;
+  font-family: "Times New Roman", Times, serif;
+  font-size: 15px;
+  z-index: 8;
+}
+.menuRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 3px 8px;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.menuRow:hover { background: #e8e7e7; }
+.menuRowOn { font-weight: 700; }
+.submenu { border-top: 1px solid #d2d2d2; border-bottom: 1px solid #d2d2d2; background: #fff; }
+
+/* Block review: reconstructed, see nbme-screen.tsx and docs/nbme-skin.md */
+.reviewSkin {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.reviewHead {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid #c9c9c9;
+  font-size: 17px;
+}
+.reviewSub { font-size: 13px; color: #555; }
+.reviewList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+}
+.reviewRow {
+  display: grid;
+  grid-template-columns: 18px 34px 20px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid #e2e2e2;
+  padding: 9px 18px;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.reviewRow:hover { background: #eef6fb; }
+.reviewNum { font-weight: 700; }
+.reviewFlag { color: #c00; }
+.reviewText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Item content is English inside an Arabic shell, so the cell is LTR: the
+     ellipsis then cuts the end of the stem, not its beginning. */
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: isolate;
+}
+.reviewGrade { font-size: 13px; color: #666; }
+.reviewGradeRight { color: #0a6b2c; font-weight: 700; }
+.reviewGradeWrong { color: #b00; font-weight: 700; }
+.reviewBottom {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 18px;
+  border-top: 1px solid #c9c9c9;
+}
+.reviewBack, .reviewOpen {
+  background: #004976;
+  color: #fff;
+  border: 0;
+  padding: 7px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+.reviewOpen { margin: 0 auto; }

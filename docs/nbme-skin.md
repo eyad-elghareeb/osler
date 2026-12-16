@@ -1,0 +1,56 @@
+# NBME skin
+
+The NBME exam mode is a reproduction of the reference interface captured in
+`SPEC-04c13261.md` and the frame captures it was written from. It lives in
+`src/components/osler/qbank/nbme/` and is reachable at `/nbme` (a standalone
+page outside the `(app)` group, so it can be rendered on its own).
+
+## What is built
+
+| Surface | State |
+| --- | --- |
+| Frame: 64px top bar, 104px question-status panel, 56vw stem column, 44px bottom bar, bordered option group with 39.39px rows | captured, reproduced |
+| Item screen: stem blocks (paragraphs, in-stem lab tables), option rows with radio, strike-out, highlight, "Mark Question", navigator with answered / unanswered / flagged glyphs, timers | captured, reproduced |
+| Lab Values panel: docked right column, search, SI checkbox, four tabs, table, close | captured, reproduced |
+| End Block warning dialog | captured, reproduced |
+| Result Summary: stripped chrome, serif face, the caller's numbers | captured, reproduced |
+| Settings menu: Resize Text (100-200%), Color Theme (Default, White on Black), Help | captured, reproduced; both submenus are live controls |
+| Dark theme, 150% zoom, narrow (954px) layout, Arabic (RTL) | captured, reproduced |
+| **Block review** | **reconstructed, not captured** |
+| Calculator, Help panel | not built; the tools are inert and say so |
+
+## The reconstructed review
+
+The reference ships review class names but no capture of the review screen, so
+`phase === "review"` in `nbme-screen.tsx` is a reconstruction and is labelled
+as one in the code. It follows the item screen: the same chrome, the same
+status vocabulary as the navigator (filled dot = unanswered, flag = marked),
+one row per item, a row returns to its item, and a button returns to the
+summary. Grading comes from the caller as `review?: Array<{ id, correct }>`; a
+`null` entry prints "Not graded". The skin never computes or invents a score.
+
+## Deliberate deviations from the reference
+
+1. **One page, not eight iframes.** The original embeds each panel as its own
+   iframe; this renders one document with the same geometry.
+2. **A usable narrow layout.** At 954px the navigator collapses above the stem
+   instead of being dropped, so the block stays workable on a phone.
+3. **Font substitution.** The reference asks for `Arial_for_NBME`, which is not
+   installed here and is not redistributable. The stack is
+   `"Arial Unicode MS", Arial, "Liberation Sans", Helvetica, "Lucida Sans
+   Unicode", "Trebuchet MS", sans-serif`, which renders as Liberation Sans on
+   the render box. Option rows are pinned to `min-height: 39.39px` because the
+   reference's row height comes from its own face's metrics.
+4. **Portal at `document.body`.** A fixed-position child of a transformed
+   provider wrapper anchors to that wrapper, not the viewport.
+
+## Renders
+
+`node render-nbme.mjs` (and `render-nbme-extra.mjs` for the menu and review)
+capture every state against `next dev` on port 3100. Item content is
+LTR-isolated inside the RTL shell.
+
+## What an existing instance has to do
+
+Nothing. The skin is opt-in at `/nbme`, adds no storage keys, no worker routes
+and no migration. `?theme=` and `?zoom=` exist for renders only.

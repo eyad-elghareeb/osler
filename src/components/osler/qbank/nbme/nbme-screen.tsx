@@ -14,9 +14,11 @@ import styles from "./nbme.module.css";
  * bordered option group with 39.39px rows. The stylesheet is a CSS module, so
  * none of it can reach the rest of the app.
  *
- * This is the frame and the item screen. The end-of-block review, the
- * calculator and the Color Theme / Resize Text states are captured but not
- * built yet; the tools that open them are inert here on purpose.
+ * This is the frame, the item screen, the Result Summary, the Settings menu
+ * (Resize Text, Color Theme) and the block review. The review is
+ * RECONSTRUCTED, not captured: the reference ships review class names but no
+ * capture of that screen (see docs/nbme-skin.md). The calculator and Help are
+ * still inert; their tools say so.
  */
 
 export type NbmeStemBlock =
@@ -44,6 +46,11 @@ export interface NbmeScreenProps {
   /** Grading stays with the exam engine; the skin only prints what it is given.
    *  With no result, ending the block returns to the item instead of a score. */
   result?: { correct: number; total: number };
+  /** Block review. RECONSTRUCTED: the reference ships class names for a review
+   *  surface but no capture of it, so this is built from those names and the
+   *  item screen's own vocabulary (see docs/nbme-skin.md). Grading is the
+   *  engine's: a null entry means the item was not scored. */
+  review?: Array<{ id: string; correct: boolean | null }>;
   onClose?: () => void;
   /** The original puts these on <html>; collapsed to one page they belong to the
    *  skin root, which is the same thing scoped to this mode only. */
@@ -65,6 +72,7 @@ export function NbmeScreen({
   onEndBlock,
   labValues,
   result,
+  review,
   onClose,
   theme = "default",
   zoom = 100,
@@ -75,8 +83,13 @@ export function NbmeScreen({
   const [struck, setStruck] = React.useState<Record<string, string[]>>({});
   const [marked, setMarked] = React.useState<Record<string, boolean>>({});
   const [labsOpen, setLabsOpen] = React.useState(false);
-  const [phase, setPhase] = React.useState<"item" | "summary">("item");
+  const [phase, setPhase] = React.useState<"item" | "summary" | "review">("item");
   const [warnOpen, setWarnOpen] = React.useState(false);
+  // The Settings menu owns these; the props seed them.
+  const [themeNow, setThemeNow] = React.useState(theme);
+  const [zoomNow, setZoomNow] = React.useState(zoom);
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  const [submenu, setSubmenu] = React.useState<null | "text" | "theme">(null);
   const [labTab, setLabTab] = React.useState(0);
   const [labQuery, setLabQuery] = React.useState("");
 
@@ -111,6 +124,135 @@ export function NbmeScreen({
 
   if (!item) return null;
 
+  // One menu, three rows, two submenus - the capture shows it open under the
+  // gear on the Result Summary. Resize Text drives the zoom class and Color
+  // Theme the dark class, so both are real controls here, not pictures of one.
+  const settingsMenu = menuOpen ? (
+    <div className={styles.menu} role="menu">
+      <button type="button" role="menuitem" className={styles.menuRow} onClick={() => setSubmenu(submenu === "text" ? null : "text")}>
+        <span>{t("nbme.resizeText")}</span>
+        <span aria-hidden>&#9654;</span>
+      </button>
+      {submenu === "text" ? (
+        <div className={styles.submenu} role="menu">
+          {([100, 125, 150, 175, 200] as const).map((level) => (
+            <button
+              key={level}
+              type="button"
+              role="menuitem"
+              className={zoomNow === level ? `${styles.menuRow} ${styles.menuRowOn}` : styles.menuRow}
+              onClick={() => { setZoomNow(level); setSubmenu(null); }}
+            >
+              {level}%
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <button type="button" role="menuitem" className={styles.menuRow} onClick={() => setSubmenu(submenu === "theme" ? null : "theme")}>
+        <span>{t("nbme.colorTheme")}</span>
+        <span aria-hidden>&#9654;</span>
+      </button>
+      {submenu === "theme" ? (
+        <div className={styles.submenu} role="menu">
+          <button
+            type="button"
+            role="menuitem"
+            className={themeNow === "default" ? `${styles.menuRow} ${styles.menuRowOn}` : styles.menuRow}
+            onClick={() => { setThemeNow("default"); setSubmenu(null); }}
+          >
+            {t("nbme.themeDefault")}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={themeNow === "dark" ? `${styles.menuRow} ${styles.menuRowOn}` : styles.menuRow}
+            onClick={() => { setThemeNow("dark"); setSubmenu(null); }}
+          >
+            {t("nbme.themeDark")}
+          </button>
+        </div>
+      ) : null}
+      <button type="button" role="menuitem" className={styles.menuRow} onClick={() => setMenuOpen(false)}>
+        {t("nbme.help")}
+      </button>
+    </div>
+  ) : null;
+
+  if (phase === "review") {
+    // ── Block review: RECONSTRUCTED, not captured ────────────────────────
+    // The captured stylesheets carry review class names but no capture of the
+    // screen exists. Rows reuse the navigator's vocabulary (filled dot =
+    // unanswered, flag = marked) so a student reads one set of symbols in both
+    // places, and a row returns to its item. The skin prints a grade only when
+    // the engine hands one in; it never computes or invents a score.
+    const grades = new Map((review ?? []).map((row) => [row.id, row.correct]));
+    return (
+      <div
+        className={`${styles.skin} ${themeNow === "dark" ? styles.themeDark : ""} ${styles[`zoom${zoomNow}`]} ${styles.reviewSkin}`}
+        dir="auto"
+      >
+        <div className={styles.summaryTop}>
+          <button
+            type="button"
+            className={styles.summaryGear}
+            aria-label={t("nbme.settings")}
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
+          >
+            <Settings size={20} />
+            <span aria-hidden>&#9662;</span>
+          </button>
+        </div>
+        {settingsMenu}
+        <div className={styles.reviewHead}>
+          <strong>{t("nbme.reviewTitle")}</strong>
+          <span className={styles.reviewSub}>{t("nbme.reviewSub")}</span>
+        </div>
+        <ol className={styles.reviewList}>
+          {items.map((row, i) => {
+            const grade = grades.get(row.id);
+            const isAnswered = Boolean(selected[row.id]);
+            const isMarked = Boolean(marked[row.id]);
+            return (
+              <li key={row.id}>
+                <button type="button" className={styles.reviewRow} onClick={() => { setIndex(i); setPhase("item"); }}>
+                  <span className={styles.navGlyph} aria-hidden>
+                    {isAnswered ? null : <span className={styles.navDot} />}
+                  </span>
+                  <span className={styles.reviewNum}>{i + 1}</span>
+                  <span className={styles.reviewFlag} aria-hidden>{isMarked ? "\u2691" : ""}</span>
+                  <span className={styles.reviewText}>
+                    {row.stem.find((b) => b.kind === "paragraph")?.text ?? ""}
+                  </span>
+                  <span
+                    className={
+                      grade === true
+                        ? `${styles.reviewGrade} ${styles.reviewGradeRight}`
+                        : grade === false
+                          ? `${styles.reviewGrade} ${styles.reviewGradeWrong}`
+                          : styles.reviewGrade
+                    }
+                  >
+                    {grade === true
+                      ? t("nbme.reviewCorrect")
+                      : grade === false
+                        ? t("nbme.reviewIncorrect")
+                        : t("nbme.reviewUngraded")}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+        <div className={styles.reviewBottom}>
+          <button type="button" className={styles.reviewBack} onClick={() => setPhase("summary")}>
+            {t("nbme.reviewBack")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (phase === "summary") {
     // The capture's Result Summary is stripped chrome: a top bar with only the
     // gear, no navigator, no clock, and a serif face (that frame ships without
@@ -119,11 +261,20 @@ export function NbmeScreen({
     return (
       <div className={`${styles.skin} ${styles.summarySkin}`} dir="auto">
         <div className={styles.summaryTop}>
-          <button type="button" className={styles.summaryGear} aria-label={t("nbme.settings")}>
+          <button
+            type="button"
+            className={styles.summaryGear}
+            aria-label={t("nbme.settings")}
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((v) => !v)}
+          >
             <Settings size={20} />
             <span aria-hidden>&#9662;</span>
           </button>
         </div>
+        {settingsMenu}
+
+
         <div className={styles.summaryBody}>
           <p className={styles.summaryLine}>{t("nbme.completed")}</p>
           <p className={styles.summaryLink}>{t("nbme.resultSummary")}</p>
@@ -139,13 +290,17 @@ export function NbmeScreen({
             {t("nbme.close")}
           </button>
         </div>
-        <div className={styles.summaryBottom} />
+        <div className={styles.summaryBottom}>
+          <button type="button" className={styles.reviewOpen} onClick={() => setPhase("review")}>
+            {t("nbme.reviewOpen")}
+          </button>
+        </div>
       </div>
     );
   }
 
   const shell = (
-    <div className={`${styles.skin} ${theme === "dark" ? styles.themeDark : ""} ${styles[`zoom${zoom}`]}`} dir="auto">
+    <div className={`${styles.skin} ${themeNow === "dark" ? styles.themeDark : ""} ${styles[`zoom${zoomNow}`]}`} dir="auto">
       {/* ── Left: question status ── */}
       <div className={styles.nav}>
         <div className={styles.navHeader}>{t("nbme.questionStatus")}</div>
@@ -165,7 +320,7 @@ export function NbmeScreen({
                 className={styles.navRow}
                 style={
                   isCurrent
-                    ? theme === "dark"
+                    ? themeNow === "dark"
                       // The capture's dark theme marks the current row in cyan
                       // with black text, not in the bar blue.
                       ? { background: "#94eaff", color: "#000", outline: "1px solid #94eaff", outlineOffset: "-3px" }
@@ -239,7 +394,7 @@ export function NbmeScreen({
             <Calculator size={22} />
             <span>{t("nbme.calculator")}</span>
           </button>
-          <button type="button" className={styles.tool} disabled title={t("nbme.notBuilt")}>
+          <button type="button" className={styles.tool} aria-expanded={menuOpen} onClick={() => setMenuOpen((v) => !v)}>
             <Settings size={22} />
             <span>{t("nbme.settings")}</span>
           </button>
@@ -343,6 +498,8 @@ export function NbmeScreen({
           <span>{t("nbme.endBlock")}</span>
         </button>
       </div>
+
+      {settingsMenu}
 
       {/* ── End Block warning ── */}
       {warnOpen ? (

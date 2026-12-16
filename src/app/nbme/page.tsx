@@ -94,6 +94,9 @@ export default function NbmePage() {
         daySeconds={29 * 60 + 15}
         labValues={LAB_VALUES}
         result={{ correct: 1, total: ITEMS.length }}
+        // Demo grading for the reconstructed review screen: the skin prints
+        // these, it never derives them. A real caller passes the engine's.
+        review={ITEMS.map((it, i) => ({ id: it.id, correct: i === 0 ? true : i === 1 ? false : null }))}
         theme={theme}
         zoom={zoom}
       />
