@@ -46,6 +46,10 @@ pub struct App {
     toasts: Vec<Toast>,
     instances: Instances,
     booted: bool,
+    /// The project picker's text while it is open. There is no native folder
+    /// dialog in this crate (no rfd, and nothing in the offline registry), so the
+    /// picker is a small window of our own that takes a path.
+    picker: Option<String>,
 }
 
 /// The topbar's own padding: `padding-inline: 0.875rem 0`.
@@ -76,6 +80,7 @@ impl App {
             toasts: Vec::new(),
             instances: Instances::default(),
             booted: false,
+            picker: None,
         }
     }
 
@@ -197,7 +202,7 @@ impl App {
     }
 
     /// `.project-pill`: a pill with the open project's folder name.
-    fn project_pill(&self, ui: &mut egui::Ui, rect: Rect) {
+    fn project_pill(&self, ui: &mut egui::Ui, rect: Rect) -> bool {
         let theme = self.theme;
         let lang = self.lang;
         let text = match self.ctx.root() {
@@ -288,6 +293,8 @@ impl App {
             text_rect.min.x
         };
         ui.painter().galley(egui::pos2(x, y), galley.clone(), ink);
+        ui.interact(pill, ui.scope_id().with("project-pill"), Sense::click())
+            .clicked()
     }
 
     /// `.icon-btn`: 36px square, transparent until hovered.
@@ -364,6 +371,134 @@ impl App {
                 .align(Align::Center),
         );
         response.clicked()
+    }
+
+    /// The project picker: a panel over the window that takes a path and sets it
+    /// as the project root, which is what the Tauri pill's folder dialog does.
+    /// It is ours because this crate has no native file dialog available offline,
+    /// and it is drawn last so it sits over everything.
+    fn picker_window(&mut self, ui: &mut egui::Ui, full: Rect) {
+        let Some(mut text) = self.picker.clone() else {
+            return;
+        };
+        let theme = self.theme;
+        let lang = self.lang;
+        let rtl = lang.rtl();
+        ui.painter().rect_filled(
+            full,
+            0.0,
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 120),
+        );
+        let width = 520.0_f32.min(full.width() - 64.0);
+        let panel = Rect::from_center_size(full.center(), Vec2::new(width, 132.0));
+        ui.painter().rect(
+            panel,
+            metrics::RADIUS_LG,
+            theme.surface(),
+            Stroke::new(1.0, theme.border()),
+            egui::StrokeKind::Inside,
+        );
+        let inner = panel.shrink2(Vec2::new(20.0, 16.0));
+        let title = Rect::from_min_size(inner.min, Vec2::new(inner.width(), 20.0));
+        ui.scope_builder(UiBuilder::new().max_rect(title), |ui| {
+            ui.add(
+                Label::new(i18n::t(lang, "project.pick"))
+                    .text_size(15.0)
+                    .color(theme.text()),
+            );
+        });
+        let field = Rect::from_min_size(
+            egui::pos2(inner.min.x, title.max.y + 10.0),
+            Vec2::new(inner.width(), 30.0),
+        );
+        ui.scope_builder(UiBuilder::new().max_rect(field), |ui| {
+            egui::Frame::NONE
+                .fill(theme.palette().surface_2)
+                .stroke(Stroke::new(1.0, theme.palette().border_strong))
+                .corner_radius(metrics::RADIUS)
+                .inner_margin(egui::Margin::symmetric(12, 6))
+                .show(ui, |ui| {
+                    ui.add_sized(
+                        [inner.width() - 26.0, 18.0],
+                        egui::TextEdit::singleline(&mut text)
+                            .frame(egui::Frame::NONE)
+                            .text_color(theme.text())
+                            .font(egui::FontId::proportional(13.0)),
+                    );
+                });
+        });
+        // Explicit rects, mirrored for RTL: a layout put the second button
+        // outside the panel once the language flipped.
+        let bh = 28.0;
+        let open_w = 84.0;
+        let cancel_w = 76.0;
+        let y = field.max.y + 12.0;
+        let (open_rect, cancel_rect) = if rtl {
+            (
+                Rect::from_min_size(egui::pos2(inner.min.x, y), Vec2::new(open_w, bh)),
+                Rect::from_min_size(
+                    egui::pos2(inner.min.x + open_w + 8.0, y),
+                    Vec2::new(cancel_w, bh),
+                ),
+            )
+        } else {
+            (
+                Rect::from_min_size(
+                    egui::pos2(inner.max.x - open_w, y),
+                    Vec2::new(open_w, bh),
+                ),
+                Rect::from_min_size(
+                    egui::pos2(inner.max.x - open_w - 8.0 - cancel_w, y),
+                    Vec2::new(cancel_w, bh),
+                ),
+            )
+        };
+        let mut open = false;
+        let mut cancel = false;
+        ui.painter().rect(
+            open_rect,
+            metrics::RADIUS,
+            theme.palette().surface_2,
+            Stroke::new(1.0, theme.palette().border_strong),
+            egui::StrokeKind::Inside,
+        );
+        ui.scope_builder(
+            UiBuilder::new().max_rect(open_rect).layout(egui::Layout::centered_and_justified(
+                egui::Direction::LeftToRight,
+            )),
+            |ui| {
+                if ui
+                    .add(Label::new(i18n::t(lang, "common.open")).text_size(12.0))
+                    .interact(Sense::click())
+                    .clicked()
+                {
+                    open = true;
+                }
+            },
+        );
+        ui.scope_builder(
+            UiBuilder::new().max_rect(cancel_rect).layout(egui::Layout::centered_and_justified(
+                egui::Direction::LeftToRight,
+            )),
+            |ui| {
+                if ui
+                    .add(Label::new(i18n::t(lang, "common.cancel")).text_size(12.0))
+                    .interact(Sense::click())
+                    .clicked()
+                {
+                    cancel = true;
+                }
+            },
+        );
+        if open {
+            self.ctx.set_root(Some(std::path::PathBuf::from(text.clone())));
+            self.instances.load(&self.ctx);
+            self.picker = None;
+        } else if cancel {
+            self.picker = None;
+        } else {
+            self.picker = Some(text);
+        }
     }
 
     fn title_bar(&mut self, ui: &mut egui::Ui, rect: Rect) {
@@ -463,7 +598,12 @@ impl App {
                 egui::pos2(rect.center().x + 16.0, pill_area.center().y),
                 Vec2::new(pill_width, metrics::PILL_PAD_Y * 2.0 + 19.0),
             );
-            self.project_pill(ui, pill_rect);
+            if self.project_pill(ui, pill_rect) {
+                self.picker = Some(match self.ctx.root() {
+                    Some(path) => path.to_string_lossy().to_string(),
+                    None => String::new(),
+                });
+            }
         }
 
         // Toggles: the language and the theme, as icon buttons.
@@ -800,6 +940,11 @@ impl eframe::App for App {
                 self.ctx.set_root(Some(std::path::PathBuf::from(root)));
             }
             self.instances.load(&self.ctx);
+            // Same shape as OSLER_ROOT: a render hook so a screenshot can show
+            // the picker without a click.
+            if let Ok(path) = std::env::var("OSLER_PICKER") {
+                self.picker = Some(path);
+            }
             if let Some(error) = self.instances.error.clone() {
                 let now = ui.input(|i| i.time);
                 let text = i18n::t_args(self.lang, "toast.error", &[("msg", &error)]);
@@ -855,6 +1000,7 @@ impl eframe::App for App {
             },
         );
 
+        self.picker_window(ui, full);
         self.toasts(ui, now);
     }
 }

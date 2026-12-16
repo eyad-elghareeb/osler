@@ -73,6 +73,10 @@ pub struct Instances {
     /// keyed by the instance's path. Seeded from the registry on every load, so
     /// a reload after a save shows what was saved.
     pub edits: std::collections::HashMap<String, Edit>,
+    /// A Remove that has been asked about once: the row's button turns into a
+    /// confirmation and the second click does it, the way the Tauri window asks
+    /// with the name and the path before it forgets an instance.
+    pub confirm_remove: Option<String>,
     pub default_root: Option<String>,
     pub error: Option<String>,
     pub loaded: bool,
@@ -98,6 +102,7 @@ impl Default for Instances {
         Self {
             rows: Vec::new(),
             edits: std::collections::HashMap::new(),
+            confirm_remove: None,
             default_root: None,
             error: None,
             loaded: false,
@@ -302,15 +307,26 @@ impl Instances {
                                 }
                             }
                             RowAction::Remove => {
-                                if let Err(error) = instances::remove(&ctx, &path) {
-                                    self.error = Some(error.to_string());
+                                if self.confirm_remove.as_deref() == Some(path.as_str()) {
+                                    if let Err(error) = instances::remove(&ctx, &path) {
+                                        self.error = Some(error.to_string());
+                                    } else {
+                                        self.confirm_remove = None;
+                                        self.load(&ctx);
+                                    }
                                 } else {
-                                    self.load(&ctx);
+                                    self.confirm_remove = Some(path.clone());
                                 }
                             }
-                            // The dashboard this opens is a screen that does not
-                            // exist yet; the button is drawn and does nothing.
-                            RowAction::Open => {}
+                            RowAction::Open => {
+                                // The Tauri window sets the project root, refreshes
+                                // the project state and goes to the dashboard. The
+                                // dashboard is not built here yet, so this does the
+                                // part that exists: the root is set and the list
+                                // reloads, which is what the pill then shows.
+                                ctx.set_root(Some(std::path::PathBuf::from(&path)));
+                                self.load(&ctx);
+                            }
                         }
                     }
                 }
@@ -549,7 +565,13 @@ impl Instances {
                         action = Some(RowAction::Open);
                     }
                     ui.add_space(8.0);
-                    if action_button(ui, theme, i18n::t(lang, "instances.remove"), Btn::Ghost) {
+                    let asking = self.confirm_remove.as_deref() == Some(path.as_str());
+                    let label = if asking {
+                        i18n::t(lang, "instances.removeConfirmShort")
+                    } else {
+                        i18n::t(lang, "instances.remove")
+                    };
+                    if action_button(ui, theme, label, Btn::Ghost) {
                         action = Some(RowAction::Remove);
                     }
                 });
