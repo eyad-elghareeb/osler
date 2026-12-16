@@ -409,6 +409,7 @@ export const en = {
     "login.usernameAvailable": "Username is available.",
     "login.usernameTaken": "This username is already taken.",
     "login.google": "Continue with Google",
+    "nav.cram": "Cram",
     "cram.loading": "Loading questions…",
     "cram.empty": "No questions to cram yet",
     "cram.emptyHint": "Cram mode reads the question packs this device already has. Open a pack once and it appears here.",

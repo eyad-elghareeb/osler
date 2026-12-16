@@ -219,7 +219,11 @@ export function CramView() {
                     )}
                   >
                     <p className="text-sm" dir="auto">{item.stem}</p>
-                    <p className="mt-1 flex flex-wrap items-baseline gap-2 text-sm">
+                    {/* dir="auto" on the row too: the stem above follows its own
+                        content, so an answer row pinned to the UI direction would
+                        sit on the opposite side of an Arabic page from the
+                        question it answers. */}
+                    <p className="mt-1 flex flex-wrap items-baseline gap-2 text-sm" dir="auto">
                       {/* The answer letter is Latin in every language. */}
                       <span
                         className="inline-flex h-5 min-w-5 items-center justify-center rounded bg-success-soft px-1 text-xs font-semibold text-success"
