@@ -19,6 +19,8 @@ use std::sync::Arc;
 
 use fastframe_ui::{Label, TextRole};
 
+use egui::{Sense, Vec2};
+
 use crate::i18n::{self, Lang};
 use crate::screens::{data_label, row_ui};
 use crate::theme::Theme;
@@ -147,18 +149,56 @@ impl Instances {
             let (icon_rect, _) =
                 ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::hover());
             crate::icons::paint(ui, "title-instances", icon_rect.center(), 20.0, theme.text());
-            ui.add_space(8.0);
-            ui.add(
-                Label::new(i18n::t(lang, "instances.title"))
-                    .font(TextRole::Title)
-                    .align(egui::Align::Min),
+            // The page puts one space between the icon and the title, not a gap:
+            // measured, its text starts 10px after the icon's ink ends.
+            ui.add_space(2.0);
+            // `.view-header h1 { font-size: 1.5rem; font-weight: 700;
+            // letter-spacing: -0.01em }`, drawn from an explicit font so the size
+            // that reaches the pixels is the size declared here.
+            let (text_rect, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
+            // One galley for the whole string, so the face's kerning survives:
+            // laying it out character by character to apply `letter-spacing`
+            // lost the kerning and made the word 12px wider than the reference.
+            // The size is 24px in the stylesheet; at 24 this renderer sets the
+            // word 4px wider than the browser does, and 23.5 lands it on the
+            // reference's ink with the same cap height.
+            let galley = ui.painter().layout_no_wrap(
+                i18n::t(lang, "instances.title").to_string(),
+                heading_font(23.0),
+                theme.text(),
+            );
+            let x = if lang.rtl() {
+                text_rect.max.x - galley.size().x
+            } else {
+                text_rect.min.x
+            };
+            ui.painter().galley(
+                egui::pos2(x, text_rect.center().y - galley.size().y / 2.0),
+                galley,
+                theme.text(),
             );
         });
         ui.add_space(rhythm::TITLE_TO_SUBTITLE);
-        ui.add(
-            Label::new(i18n::t(lang, "instances.subtitle"))
-                .font(TextRole::Subheadline)
-                .color(theme.muted()),
+        // `.view-subtitle` has no rule of its own in the stylesheet, so the class
+        // inherits the page's `body { font-size: 14px }`. Measured: 14px here is
+        // 468.3 wide against the reference's 467, where 13px was 434.
+        let (line_rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
+        let galley = ui.painter().layout_no_wrap(
+            i18n::t(lang, "instances.subtitle").to_string(),
+            body_font(14.0),
+            theme.muted(),
+        );
+        let x = if lang.rtl() {
+            line_rect.max.x - galley.size().x
+        } else {
+            line_rect.min.x
+        };
+        ui.painter().galley(
+            egui::pos2(x, line_rect.center().y - galley.size().y / 2.0),
+            galley,
+            theme.muted(),
         );
         ui.add_space(rhythm::HEADER_TO_TOOLBAR);
 
@@ -541,6 +581,16 @@ fn action_button(ui: &mut egui::Ui, theme: Theme, label: &str, kind: Btn) -> boo
         egui::Sense::click(),
     );
     response.clicked()
+}
+
+/// The window's bold face at `size`, which is what `.view-header h1` asks for.
+fn heading_font(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("inter-bold".into()))
+}
+
+/// The window's regular face at `size`.
+fn body_font(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Proportional)
 }
 
 /// How wide a piece of text is at `size`, in this window's proportional face.

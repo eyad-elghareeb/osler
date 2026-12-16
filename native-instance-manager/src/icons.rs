@@ -30,6 +30,10 @@ fn png(name: &str) -> &'static [u8] {
         "title-instances" => include_bytes!("../icons/title-instances.png"),
         // The project pill's folder, 13px in the page.
         "folder" => include_bytes!("../icons/folder.png"),
+        // The topbar toggles: the page draws these as SVG, not as text glyphs.
+        "globe" => include_bytes!("../icons/globe.png"),
+        "sun" => include_bytes!("../icons/sun.png"),
+        "moon" => include_bytes!("../icons/moon.png"),
         other => panic!("no icon named {other}"),
     }
 }

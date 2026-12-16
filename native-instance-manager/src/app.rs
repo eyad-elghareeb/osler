@@ -211,7 +211,7 @@ impl App {
         // folder before the name: as wide as its content, centred in the bar,
         // not stretched across it.
         const ICON: f32 = 13.0;
-        const GAP: f32 = 6.0;
+        const GAP: f32 = 8.0;
         // One line, never wrapped: the pill is capped at 320px and a name longer
         // than that is cut with an ellipsis, which is what the page's `max-width`
         // amounts to.
@@ -231,6 +231,23 @@ impl App {
                 theme.text(),
             );
         }
+        // `.project-pill` is muted grey until a project is open, and
+        // `.project-pill.connected` then takes the success wash, the success
+        // border at 40% and the full text colour.
+        let connected = self.ctx.root().is_some();
+        let (fill, border, ink) = if connected {
+            (
+                theme.palette().success_dim,
+                egui::Color32::from_rgba_unmultiplied(34, 197, 94, 102),
+                theme.text(),
+            )
+        } else {
+            (
+                theme.palette().surface_2,
+                theme.palette().border_strong,
+                theme.muted(),
+            )
+        };
         let width = (metrics::PILL_PAD_X * 2.0 + ICON + GAP + galley.size().x).min(320.0);
         let height = 28.0_f32.min(rect.height());
         let pill =
@@ -238,8 +255,8 @@ impl App {
         ui.painter().rect(
             pill,
             999.0,
-            theme.palette().surface_2,
-            Stroke::new(1.0, theme.palette().border_strong),
+            fill,
+            Stroke::new(1.0, border),
             egui::StrokeKind::Inside,
         );
         let icon_center = egui::pos2(
@@ -250,7 +267,7 @@ impl App {
             },
             pill.center().y,
         );
-        crate::icons::paint(ui, "folder", icon_center, ICON, theme.muted());
+        crate::icons::paint(ui, "folder", icon_center, ICON, ink);
         let text_rect = if lang.rtl() {
             Rect::from_min_max(
                 egui::pos2(pill.min.x + metrics::PILL_PAD_X, pill.min.y),
@@ -270,12 +287,11 @@ impl App {
         } else {
             text_rect.min.x
         };
-        ui.painter()
-            .galley(egui::pos2(x, y), galley.clone(), theme.text());
+        ui.painter().galley(egui::pos2(x, y), galley.clone(), ink);
     }
 
     /// `.icon-btn`: 36px square, transparent until hovered.
-    fn icon_button(&self, ui: &mut egui::Ui, glyph: &str) -> bool {
+    fn icon_button(&self, ui: &mut egui::Ui, icon: &'static str, label: Option<&str>) -> bool {
         let theme = self.theme;
         let (rect, response) = ui.allocate_exact_size(Vec2::splat(ICON_BUTTON), Sense::click());
         if response.hovered() {
@@ -287,13 +303,35 @@ impl App {
         } else {
             theme.muted()
         };
-        ui.put(
-            rect,
-            Label::new(glyph)
-                .text_size(12.0)
-                .color(color)
-                .align(Align::Center),
-        );
+        // `.icon-btn` holds an SVG, and the language button holds its SVG and a
+        // label: `.icon-btn { display: inline-flex; gap: 0.375rem }`.
+        const ICON: f32 = 16.0;
+        let label_width = match label {
+            Some(text) => ui
+                .painter()
+                .layout_no_wrap(
+                    text.to_string(),
+                    egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                    color,
+                )
+                .size()
+                .x,
+            None => 0.0,
+        };
+        let gap = if label.is_some() { 6.0 } else { 0.0 };
+        let total = ICON + gap + label_width;
+        let mut x = rect.center().x - total / 2.0 + ICON / 2.0;
+        crate::icons::paint(ui, icon, egui::pos2(x, rect.center().y), ICON, color);
+        if let Some(text) = label {
+            x += ICON / 2.0 + gap;
+            let galley = ui.painter().layout_no_wrap(
+                text.to_string(),
+                egui::FontId::new(12.0, egui::FontFamily::Proportional),
+                color,
+            );
+            let y = rect.center().y - galley.size().y / 2.0;
+            ui.painter().galley(egui::pos2(x, y), galley, color);
+        }
         response.clicked()
     }
 
@@ -436,10 +474,10 @@ impl App {
                     Layout::left_to_right(Align::Center)
                 },
                 |ui| {
-                    if self.icon_button(ui, lang.toggle_label()) {
+                    if self.icon_button(ui, "globe", Some(lang.toggle_label())) {
                         toggle_lang = true;
                     }
-                    if self.icon_button(ui, if theme.is_dark() { "☀" } else { "☾" }) {
+                    if self.icon_button(ui, if theme.is_dark() { "sun" } else { "moon" }, None) {
                         toggle_theme = true;
                     }
                 },
