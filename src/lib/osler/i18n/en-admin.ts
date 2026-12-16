@@ -1868,6 +1868,8 @@ export const enAdmin = {
     "admin.pipeline.col.category": "Category",
     "admin.pipeline.col.change": "Change",
     "admin.pipeline.batches.title": "Recent batches",
+    "admin.pipeline.batches.loadFailed": "Could not load the batch history",
+    "admin.pipeline.batches.loadFailedHint": "The request did not reach the server. Reload to try again.",
     "admin.pipeline.batches.empty": "No batches yet",
     "admin.pipeline.batches.emptyHint": "Every publish records what it changed, so it can be undone.",
     "admin.pipeline.batches.line": "{files} files, {published} published, {failed} failed",

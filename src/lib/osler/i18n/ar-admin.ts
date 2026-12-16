@@ -1868,6 +1868,8 @@ export const arAdmin = {
     "admin.pipeline.col.category": "التصنيف",
     "admin.pipeline.col.change": "التغيير",
     "admin.pipeline.batches.title": "الدفعات الأخيرة",
+    "admin.pipeline.batches.loadFailed": "تعذّر تحميل سجل الدفعات",
+    "admin.pipeline.batches.loadFailedHint": "لم يصل الطلب إلى الخادم. أعد تحميل الصفحة للمحاولة مجددًا.",
     "admin.pipeline.batches.empty": "لا توجد دفعات بعد",
     "admin.pipeline.batches.emptyHint": "كل عملية نشر تسجّل ما غيّرته، حتى يمكن التراجع عنها.",
     "admin.pipeline.batches.line": "{files} ملفًا، {published} منشور، {failed} فاشل",

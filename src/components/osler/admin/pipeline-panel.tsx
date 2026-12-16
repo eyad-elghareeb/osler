@@ -57,6 +57,10 @@ export function PipelinePanel() {
   const [report, setReport] = React.useState<AdminDryRun | null>(null);
   const [batches, setBatches] = React.useState<AdminPublishBatch[]>([]);
   const [loading, setLoading] = React.useState(true);
+  // A failed load is not an empty history. Without this the panel told an admin
+  // "No batches yet" when the request had actually failed, which reads as "you
+  // have never published anything" — a different and wrong claim.
+  const [batchesFailed, setBatchesFailed] = React.useState(false);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [undoResult, setUndoResult] = React.useState<AdminUndoResult | null>(null);
@@ -66,7 +70,9 @@ export function PipelinePanel() {
     try {
       const result = await adminApi.listBatches();
       setBatches(result.batches ?? []);
+      setBatchesFailed(false);
     } catch (e) {
+      setBatchesFailed(true);
       setError(errText(e));
     } finally {
       setLoading(false);
@@ -264,7 +270,11 @@ export function PipelinePanel() {
       <section className="space-y-3">
         <h3 className="text-sm font-semibold">{t("admin.pipeline.batches.title")}</h3>
         {batches.length === 0 ? (
-          <EmptyState icon={RotateCcw} title={t("admin.pipeline.batches.empty")} description={t("admin.pipeline.batches.emptyHint")} />
+          batchesFailed ? (
+            <EmptyState icon={RotateCcw} title={t("admin.pipeline.batches.loadFailed")} description={t("admin.pipeline.batches.loadFailedHint")} />
+          ) : (
+            <EmptyState icon={RotateCcw} title={t("admin.pipeline.batches.empty")} description={t("admin.pipeline.batches.emptyHint")} />
+          )
         ) : (
           <ul className="space-y-2">
             {batches.map((batch) => (
