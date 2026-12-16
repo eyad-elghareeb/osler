@@ -26,6 +26,7 @@
  * to the sub-components.
  */
 
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, RefreshCw, Loader2, FolderInput, Copy, UploadCloud, Trash2, X, Archive, FolderTree } from "lucide-react";
@@ -268,18 +269,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   // several files in one folder is back-and-forth, not drill-down each time.
   const [activeFolder, setActiveFolder] = React.useState<string>(() => {
     if (initialFolder && isValidStudioFolder(initialFolder)) return initialFolder;
-    if (typeof window === "undefined") return "";
-    try {
-      const last = localStorage.getItem(STUDIO_LAST_FOLDER_KEY) ?? "";
-      return isValidStudioFolder(last) ? last : "";
-    } catch {
-      return "";
-    }
+    const last = readLocal(STUDIO_LAST_FOLDER_KEY) ?? "";
+    return isValidStudioFolder(last) ? last : "";
   });
   React.useEffect(() => {
-    try {
-      localStorage.setItem(STUDIO_LAST_FOLDER_KEY, activeFolder);
-    } catch {}
+    writeLocal(STUDIO_LAST_FOLDER_KEY, activeFolder);
   }, [activeFolder]);
   const [verifyOpen, setVerifyOpen] = React.useState(false);
   const [copyOpen, setCopyOpen] = React.useState(false);
@@ -288,19 +282,12 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
 
   // ── UI state ──────────────────────────────────────────────────────────
   const [viewMode, setViewModeState] = React.useState<ViewMode>(() => {
-    if (typeof window === "undefined") return "grid";
-    try {
-      return (localStorage.getItem("osler-studio-view-mode") as ViewMode) || "grid";
-    } catch {
-      return "grid";
-    }
+    return (readLocal("osler-studio-view-mode") as ViewMode) || "grid";
   });
 
   const setViewMode = React.useCallback((m: ViewMode) => {
     setViewModeState(m);
-    try {
-      localStorage.setItem("osler-studio-view-mode", m);
-    } catch {}
+    writeLocal("osler-studio-view-mode", m);
   }, []);
 
   const [search, setSearch] = React.useState("");
@@ -309,21 +296,15 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   const [validationStates, setValidationStates] = React.useState<Map<string, ValidationState>>(new Map());
   // Collapsible side panels — persisted to localStorage so the choice
   // survives reloads. Both default to open.
-  const [railOpen, setRailOpen] = React.useState(() => {
-    if (typeof window === "undefined") return true;
-    try { return localStorage.getItem("osler-studio-rail-open") !== "0"; } catch { return true; }
-  });
-  const [detailOpen, setDetailOpen] = React.useState(() => {
-    if (typeof window === "undefined") return true;
-    try { return localStorage.getItem("osler-studio-detail-open") !== "0"; } catch { return true; }
-  });
+  const [railOpen, setRailOpen] = React.useState(() => readLocal("osler-studio-rail-open") !== "0");
+  const [detailOpen, setDetailOpen] = React.useState(() => readLocal("osler-studio-detail-open") !== "0");
   const [mobileRailOpen, setMobileRailOpen] = React.useState(false);
   const [mobileDetailOpen, setMobileDetailOpen] = React.useState(false);
   React.useEffect(() => {
-    try { localStorage.setItem("osler-studio-rail-open", railOpen ? "1" : "0"); } catch {}
+    writeLocal("osler-studio-rail-open", railOpen ? "1" : "0");
   }, [railOpen]);
   React.useEffect(() => {
-    try { localStorage.setItem("osler-studio-detail-open", detailOpen ? "1" : "0"); } catch {}
+    writeLocal("osler-studio-detail-open", detailOpen ? "1" : "0");
   }, [detailOpen]);
 
   // ── Dialog state (create / upload) ────────────────────────────────────

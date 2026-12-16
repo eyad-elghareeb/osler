@@ -21,7 +21,6 @@ const ALLOWED = new Set(["src/lib/osler/local.ts"]);
 /** Files still calling storage directly, with how many calls each has. */
 const BASELINE = {
   "src/app/layout.tsx": 3,
-  "src/components/osler/admin/content-studio/content-studio.tsx": 8,
   "src/components/osler/theme-provider.tsx": 1,
   "src/lib/osler/cloud/session-store.ts": 10,
   "src/lib/osler/i18n/index.ts": 1,
