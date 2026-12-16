@@ -221,6 +221,7 @@
   padding: 0;
 }
 .strikeButton:hover { background: rgb(50 91 119 / 0.12); color: #000; }
+.strikeGlyph { font-size: 14px; line-height: 1; text-decoration: line-through; text-decoration-thickness: 1px; }
 
 .proceed {
   margin-top: 20px;
@@ -362,3 +363,165 @@
 }
 .labRow { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 3px 6px; }
 .labRowAlt { background: var(--nbme-table); }
+
+/* End Block warning: the capture's dialog, no scrim behind it */
+.dialogWrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 200px;
+  pointer-events: none;
+  z-index: 5;
+}
+.dialog {
+  pointer-events: auto;
+  width: 680px;
+  max-width: calc(100vw - 40px);
+  border: 1px solid #333;
+  background: #fff;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
+}
+.dialogTitle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  background: linear-gradient(#f06a5a, #c0392b);
+  border-bottom: 2px solid #fff;
+  color: #fff;
+  font-weight: 700;
+  font-size: 17px;
+}
+.dialogTitleText { text-align: center; }
+.dialogClose {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  color: #000;
+  border: 1px dashed #333;
+  cursor: pointer;
+  padding: 0;
+}
+.dialogBody {
+  padding: 18px 20px 16px;
+  text-align: center;
+  font-size: 15px;
+  line-height: 1.35;
+}
+.dialogBody p { margin: 0 0 4px; }
+.dialogButtons { display: flex; justify-content: center; gap: 100px; margin-top: 22px; }
+.dialogPrimary,
+.dialogSecondary {
+  width: 140px;
+  height: 36px;
+  border-radius: 6px;
+  border: 1px solid rgb(0 0 0 / 0.25);
+  color: #fff;
+  font-family: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+.dialogPrimary { background: linear-gradient(#2e9fd6, #0a8cbd); }
+.dialogSecondary { background: linear-gradient(#d4a017, #b8860b); }
+
+/* Result Summary: stripped chrome, the frame's own serif face */
+.summarySkin {
+  grid-template-columns: 1fr;
+  grid-template-rows: 64px 1fr 44px;
+  grid-template-areas: "top" "main" "bottom";
+  font-family: "Times New Roman", Times, serif;
+}
+.summaryTop {
+  grid-area: top;
+  background: var(--nbme-bar);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-inline: 10px;
+}
+.summaryGear {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #fff;
+  color: #000;
+  border: 0;
+  border-radius: 4px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.summaryBody {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  padding-top: 28px;
+  background: #fff;
+  font-size: 16px;
+  text-align: center;
+}
+.summaryLine { margin: 0; }
+.summaryStrong { margin: 0; font-weight: 700; }
+.summaryScore { display: flex; flex-direction: column; gap: 4px; }
+.summaryLink { margin: 0; text-decoration: underline; color: #1a1a1a; }
+.summaryClose {
+  background: none;
+  border: 0;
+  color: #144aad;
+  text-decoration: underline;
+  font-family: inherit;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0;
+}
+.summaryBottom { grid-area: bottom; background: var(--nbme-bar); }
+
+/* ── Dark theme (the capture's html.white-on-black) ─────────────────────── */
+.themeDark {
+  --nbme-panel: #000;
+  --nbme-row: #444;
+  --nbme-table: #1a1a1a;
+  --nbme-border: #94eaff;
+  --nbme-muted: #d6d6d6;
+  background: #000;
+  color: #fff;
+  /* Native radios and checkboxes follow the page, not the OS. */
+  color-scheme: dark;
+}
+.themeDark .main,
+.themeDark .options { background: #000; color: #fff; }
+.themeDark .nav { background: #000; border-inline-end: 1px solid #94eaff; }
+.themeDark .navRow { background: #000; color: #fff; }
+.themeDark .navRow:nth-child(even) { background: #444; }
+.themeDark .navDot { background: #d6d6d6; }
+.themeDark .navFlag { color: #fff; }
+.themeDark .navKey { color: #fff; }
+.themeDark .options { border-color: #94eaff; }
+.themeDark .option + .option { border-top-color: rgb(148 234 255 / 0.4); }
+.themeDark .strikeButton { color: #d6d6d6; }
+.themeDark .labTable,
+.themeDark .labHead { background: #000; color: #fff; }
+.themeDark .labRowAlt { background: #444; }
+.themeDark .labTab { background: #333; color: #fff; border-color: #94eaff; }
+.themeDark .labTabActive { background: #000; }
+.themeDark .labSearch { background: #000; color: #fff; border-color: #94eaff; }
+.themeDark .labClose { background: #000; color: #fff; border-color: #94eaff; }
+.themeDark .dialog { background: #111; color: #fff; }
+
+/* ── Resize Text: the measured class names, and the stem column re-capping ─ */
+.zoom100 .column { max-width: 56vw; }
+.zoom125 .column { max-width: 66vw; }
+.zoom150 .column { max-width: 80vw; }
+.zoom175 .column { max-width: 88vw; }
+.zoom200 .column { max-width: 98vw; }

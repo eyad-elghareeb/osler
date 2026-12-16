@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowRight, Calculator, FlaskConical, Lock, Pencil, RotateCcw, Settings, Strikethrough, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Calculator, FlaskConical, Lock, Pencil, RotateCcw, Settings, X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import styles from "./nbme.module.css";
 
@@ -41,6 +41,14 @@ export interface NbmeScreenProps {
   onEndBlock?: () => void;
   /** Lab values table; the panel is a docked right column in the original. */
   labValues?: Array<{ test: string; range: string }>;
+  /** Grading stays with the exam engine; the skin only prints what it is given.
+   *  With no result, ending the block returns to the item instead of a score. */
+  result?: { correct: number; total: number };
+  onClose?: () => void;
+  /** The original puts these on <html>; collapsed to one page they belong to the
+   *  skin root, which is the same thing scoped to this mode only. */
+  theme?: "default" | "dark";
+  zoom?: 100 | 125 | 150 | 175 | 200;
 }
 
 function mmss(total: number): string {
@@ -48,18 +56,45 @@ function mmss(total: number): string {
   return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
 }
 
-export function NbmeScreen({ items, block, blockSeconds, daySeconds, startIndex = 0, onEndBlock, labValues }: NbmeScreenProps) {
+export function NbmeScreen({
+  items,
+  block,
+  blockSeconds,
+  daySeconds,
+  startIndex = 0,
+  onEndBlock,
+  labValues,
+  result,
+  onClose,
+  theme = "default",
+  zoom = 100,
+}: NbmeScreenProps) {
   const { t } = useI18n();
   const [index, setIndex] = React.useState(Math.min(Math.max(startIndex, 0), Math.max(items.length - 1, 0)));
   const [selected, setSelected] = React.useState<Record<string, string>>({});
   const [struck, setStruck] = React.useState<Record<string, string[]>>({});
   const [marked, setMarked] = React.useState<Record<string, boolean>>({});
   const [labsOpen, setLabsOpen] = React.useState(false);
+  const [phase, setPhase] = React.useState<"item" | "summary">("item");
+  const [warnOpen, setWarnOpen] = React.useState(false);
   const [labTab, setLabTab] = React.useState(0);
   const [labQuery, setLabQuery] = React.useState("");
 
   const item = items[index];
   const struckHere = item ? struck[item.id] ?? [] : [];
+  const unanswered = items.filter((row) => !selected[row.id]).length;
+  // The capture only ever shows the warning path: End Block with items left
+  // asks first. With nothing left it goes straight to the summary, which is the
+  // one behaviour here the reference does not settle.
+  const requestEndBlock = () => {
+    if (unanswered > 0) setWarnOpen(true);
+    else setPhase("summary");
+  };
+  const confirmEndBlock = () => {
+    setWarnOpen(false);
+    setPhase("summary");
+    onEndBlock?.();
+  };
 
   const toggleStrike = (id: string, letter: string) => {
     setStruck((prev) => {
@@ -76,8 +111,41 @@ export function NbmeScreen({ items, block, blockSeconds, daySeconds, startIndex 
 
   if (!item) return null;
 
+  if (phase === "summary") {
+    // The capture's Result Summary is stripped chrome: a top bar with only the
+    // gear, no navigator, no clock, and a serif face (that frame ships without
+    // the item stylesheet). Reproduced as it renders, not as it might be tidied.
+    const pct = result ? Math.round((result.correct / Math.max(result.total, 1)) * 100) : null;
+    return (
+      <div className={`${styles.skin} ${styles.summarySkin}`} dir="auto">
+        <div className={styles.summaryTop}>
+          <button type="button" className={styles.summaryGear} aria-label={t("nbme.settings")}>
+            <Settings size={20} />
+            <span aria-hidden>&#9662;</span>
+          </button>
+        </div>
+        <div className={styles.summaryBody}>
+          <p className={styles.summaryLine}>{t("nbme.completed")}</p>
+          <p className={styles.summaryLink}>{t("nbme.resultSummary")}</p>
+          {result ? (
+            <div className={styles.summaryScore}>
+              <p className={styles.summaryStrong}>{t("nbme.correctlyAnswered")}</p>
+              <p className={styles.summaryLine}>
+                {t("nbme.scoreLine", { correct: result.correct, total: result.total, percent: pct ?? 0 })}
+              </p>
+            </div>
+          ) : null}
+          <button type="button" className={styles.summaryClose} onClick={() => { setPhase("item"); onClose?.(); }}>
+            {t("nbme.close")}
+          </button>
+        </div>
+        <div className={styles.summaryBottom} />
+      </div>
+    );
+  }
+
   const shell = (
-    <div className={styles.skin} dir="auto">
+    <div className={`${styles.skin} ${theme === "dark" ? styles.themeDark : ""} ${styles[`zoom${zoom}`]}`} dir="auto">
       {/* ── Left: question status ── */}
       <div className={styles.nav}>
         <div className={styles.navHeader}>{t("nbme.questionStatus")}</div>
@@ -97,7 +165,11 @@ export function NbmeScreen({ items, block, blockSeconds, daySeconds, startIndex 
                 className={styles.navRow}
                 style={
                   isCurrent
-                    ? { background: "#004976", color: "#fff", outline: "1px solid #fff", outlineOffset: "-3px" }
+                    ? theme === "dark"
+                      // The capture's dark theme marks the current row in cyan
+                      // with black text, not in the bar blue.
+                      ? { background: "#94eaff", color: "#000", outline: "1px solid #94eaff", outlineOffset: "-3px" }
+                      : { background: "#004976", color: "#fff", outline: "1px solid #fff", outlineOffset: "-3px" }
                     : undefined
                 }
                 aria-current={isCurrent ? "true" : undefined}
@@ -233,7 +305,11 @@ export function NbmeScreen({ items, block, blockSeconds, daySeconds, startIndex 
                     aria-pressed={isStruck}
                     aria-label={t("nbme.strike", { letter: option.letter })}
                   >
-                    <Strikethrough size={16} />
+                    {/* The capture's control is an S with a line through it;
+                        an icon at this size reads as a digit. */}
+                    <span className={styles.strikeGlyph} aria-hidden>
+                      S
+                    </span>
                   </button>
                 </div>
               );
@@ -260,13 +336,41 @@ export function NbmeScreen({ items, block, blockSeconds, daySeconds, startIndex 
           <Lock size={14} />
           <span>{t("nbme.lock")}</span>
         </div>
-        <button type="button" className={styles.endBlock} onClick={onEndBlock}>
+        <button type="button" className={styles.endBlock} onClick={requestEndBlock}>
           <span className={styles.endBlockIcon}>
             <RotateCcw size={11} />
           </span>
           <span>{t("nbme.endBlock")}</span>
         </button>
       </div>
+
+      {/* ── End Block warning ── */}
+      {warnOpen ? (
+        <div className={styles.dialogWrap} role="dialog" aria-modal="true" aria-labelledby="nbme-warning-title">
+          <div className={styles.dialog}>
+            <div className={styles.dialogTitle}>
+              <span id="nbme-warning-title" className={styles.dialogTitleText}>
+                {t("nbme.warningTitle")}
+              </span>
+              <button type="button" className={styles.dialogClose} onClick={() => setWarnOpen(false)} aria-label={t("nbme.close")}>
+                <X size={12} />
+              </button>
+            </div>
+            <div className={styles.dialogBody}>
+              <p>{t("nbme.unansweredLine", { n: unanswered })}</p>
+              <p>{t("nbme.cannotReturn")}</p>
+              <div className={styles.dialogButtons}>
+                <button type="button" className={styles.dialogPrimary} onClick={confirmEndBlock}>
+                  {t("nbme.endBlockConfirm")}
+                </button>
+                <button type="button" className={styles.dialogSecondary} onClick={() => setWarnOpen(false)}>
+                  {t("nbme.remainInBlock")}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {/* ── Lab values, docked right like the original ── */}
       {labsOpen ? (

@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import { RouteReady } from "@/components/osler/route-ready";
 import { NbmeScreen, type NbmeItem } from "@/components/osler/qbank/nbme/nbme-screen";
 
@@ -71,6 +72,18 @@ const LAB_VALUES = [
 ];
 
 export default function NbmePage() {
+  // The mode's theme and text size are chosen in the exam's own Settings menu;
+  // until that menu exists these come from the query string so each state can
+  // be rendered and compared against the capture.
+  const [theme, setTheme] = React.useState<"default" | "dark">("default");
+  const [zoom, setZoom] = React.useState<100 | 125 | 150 | 175 | 200>(100);
+  React.useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("theme") === "dark") setTheme("dark");
+    const z = Number(params.get("zoom"));
+    if ([125, 150, 175, 200].includes(z)) setZoom(z as 125 | 150 | 175 | 200);
+  }, []);
+
   return (
     <>
       <RouteReady />
@@ -80,6 +93,9 @@ export default function NbmePage() {
         blockSeconds={29 * 60 + 15}
         daySeconds={29 * 60 + 15}
         labValues={LAB_VALUES}
+        result={{ correct: 1, total: ITEMS.length }}
+        theme={theme}
+        zoom={zoom}
       />
     </>
   );
