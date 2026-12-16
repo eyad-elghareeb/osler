@@ -556,6 +556,16 @@ export const adminApi = {
   userSessions:    (id: string)                  => req<{ sessions: AdminSession[] }>(`/v1/admin/users/${id}/sessions`),
   revokeUserSessions: (id: string)               => req<{ ok: boolean }>(`/v1/admin/users/${id}/sessions`, "DELETE"),
 
+  // Access: invite-only mode (admin only). The mode itself is a config value
+  // (`worker.access.mode`); these calls are everything around it — minting the
+  // keys, revoking them, and working the queue of people asking for one.
+  accessPreview:   ()                            => req<AdminAccessPreview>("/v1/admin/access/preview"),
+  listInvites:     ()                            => req<{ invites: AdminInvite[] }>("/v1/admin/invites"),
+  createInvite:    (input: { cohortId?: string; note?: string | null; maxUses?: number; expiresInDays?: number }) => req<AdminInviteMinted>("/v1/admin/invites", "POST", input),
+  revokeInvite:    (id: string)                  => req<{ ok: boolean }>("/v1/admin/invites/revoke", "POST", { id }),
+  listAccessRequests: (all?: boolean)            => req<{ requests: AdminAccessRequest[] }>(`/v1/admin/access/requests${all ? "?status=all" : ""}`),
+  decideAccessRequest: (id: string, decision: "approve" | "deny") => req<AdminAccessDecision>("/v1/admin/access/requests/decide", "POST", { id, decision }),
+
   // Site config (admin only) — full-envelope reads and writes of
   // `_osler.config.json` in R2. The Worker validates top-level keys and
   // nesting depth. The curriculum has its own doc (`_osler.curriculum.json`)
@@ -2013,3 +2023,48 @@ export const mcpOAuth = {
     }),
 };
 
+
+/** Invite-only mode, as the admin screens read it. */
+export interface AdminInvite {
+  id: string;
+  /** Last four characters of the code: enough to match a row to the message an
+   *  admin sent, never enough to rebuild the code. */
+  code_hint: string;
+  cohort_id: string;
+  note: string | null;
+  max_uses: number;
+  uses: number;
+  expires_at: number | null;
+  revoked_at: number | null;
+  created_by: string | null;
+  created_at: number;
+}
+
+export interface AdminInviteMinted extends AdminInvite {
+  code: string;
+}
+
+export interface AdminAccessRequest {
+  id: string;
+  name: string;
+  email: string;
+  note: string | null;
+  status: "pending" | "approved" | "denied";
+  created_at: number;
+  decided_at: number | null;
+  invite_id: string | null;
+}
+
+export interface AdminAccessDecision {
+  ok: boolean;
+  decision: "approve" | "deny";
+  inviteId?: string;
+  code?: string;
+}
+
+export interface AdminAccessPreview {
+  settings: { mode: "open" | "invite"; guestsAllowed: boolean; requestsOpen: boolean };
+  mode: "open" | "invite";
+  warnings: string[];
+  summary: string;
+}
