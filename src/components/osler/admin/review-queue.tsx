@@ -21,6 +21,7 @@ import { haptic } from "@/lib/osler/native";
 import { isTextInput } from "@/lib/osler/shortcuts";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
+import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
 import { EmptyState, LoadingState, SectionHeading } from "@/components/osler/ui-primitives";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -571,6 +572,13 @@ export function ReviewQueue() {
   // fetch — the gate only bites while both lists are still empty.
   if ((loading || stagedLoading) && items.length === 0 && stagedGroups.length === 0) {
     return <LoadingState label={t("common.loading")} />;
+  }
+
+  // A failed load is not an all-clear. `failed` was set by the pending-queue
+  // loader and never read, so an unreachable Worker rendered "Nothing to
+  // review: all clear." on the queue that decides whether content ships.
+  if (failed && items.length === 0 && stagedGroups.length === 0) {
+    return <LoadFailedState onRetry={load} />;
   }
 
   const empty = items.length === 0 && !stagedLoading && stagedGroups.length === 0;

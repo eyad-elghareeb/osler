@@ -89,6 +89,35 @@ for (const [dict, keys] of [
   for (const key of keys) check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
 }
 
+
+// --- the admin screens that set a failure flag and never read it ----------
+// Found as one class, not one accident: each of these told an admin "nothing
+// here" (or kept a spinner up) when the request had actually failed.
+for (const [file, emptyKey, retry] of [
+  ["src/components/osler/admin/review-queue.tsx", 't("admin.review.empty")', "onRetry={load}"],
+  ["src/components/osler/admin/exams-admin/exams-admin.tsx", 't("admin.exams.emptyTitle")', "onRetry={load}"],
+  ["src/components/osler/admin/exams-admin/grading.tsx", 't("admin.exams.gradingEmptyTitle")', "onRetry={load}"],
+  ["src/components/osler/admin/exams-admin/scores-panel.tsx", 't("admin.exams.noAttemptsTitle")', "onRetry={load}"],
+]) {
+  const text = read(file);
+  const failAt = text.indexOf("<LoadFailedState");
+  const emptyAt = text.indexOf(emptyKey);
+  check(failAt !== -1, `${file} must render LoadFailedState when the load failed`);
+  check(emptyAt !== -1, `${file} keeps its empty state`);
+  check(failAt < emptyAt, `${file}: the failure branch must come before the empty state`);
+  check(text.includes(retry), `${file}: the retry must re-run the loader`);
+}
+
+// The analytics dashboard tracks failures per section and used to hand every
+// panel `data: null, loading: false`, which each panel rendered as "no data".
+const dashboard = read("src/components/osler/admin/analytics/analytics-dashboard.tsx");
+check(/failed\.has\(id\)/.test(dashboard), "analytics must gate a failed section");
+check(/loadSections\(\[id\], range\)/.test(dashboard), "the analytics retry must reload that section");
+check(
+  (dashboard.match(/\{gate\("/g) ?? []).length >= 10,
+  "every analytics panel must go through the gate",
+);
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} load-state problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);

@@ -58,6 +58,7 @@ import { AnalyticsApiPerformancePanel } from "./analytics-api-performance";
 import { AnalyticsContentPanel } from "./analytics-content";
 import { AnalyticsQuestionStatsPanel } from "./analytics-question-stats";
 import { AnalyticsCloudflareLimitsPanel } from "./analytics-cloudflare-limits";
+import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { AnalyticsAiPanel } from "./analytics-ai";
 
 interface AnalyticsState {
@@ -266,6 +267,16 @@ export function AnalyticsDashboard() {
   }, [loadSections, tab]);
 
   const loading = (id: SectionId, hasData: boolean) => pending.has(id) || (!hasData && !failed.has(id));
+
+  /** A section whose request failed renders its failure, not its empty state:
+   *  the panels below treat `data == null && !loading` as "there is no data",
+   *  which is a different claim from "we could not find out". */
+  const gate = (id: SectionId, node: React.ReactNode) =>
+    failed.has(id) && !pending.has(id) ? (
+      <LoadFailedState onRetry={() => void loadSections([id], range)} />
+    ) : (
+      node
+    );
   const cfStatus = data.cfLimits?.status ?? "healthy";
   const cfBadge = data.cfLimits ? (
     <Badge variant="outline" className={cn(
@@ -350,15 +361,15 @@ export function AnalyticsDashboard() {
                 <SectionHeading icon={BarChart3}>{t("admin.analytics.section.volume")}</SectionHeading>
                 <div className="space-y-4">
                   <AnalyticsOverviewTiles data={overview} />
-                  <AnalyticsTimeseriesPanel data={data.timeseries} loading={loading("volume", data.timeseries != null)} />
-                  <AnalyticsVisitorsPanel timeseries={data.timeseries} loading={loading("volume", data.timeseries != null)} />
+                  {gate("volume", <AnalyticsTimeseriesPanel data={data.timeseries} loading={loading("volume", data.timeseries != null)} />)}
+                  {gate("volume", <AnalyticsVisitorsPanel timeseries={data.timeseries} loading={loading("volume", data.timeseries != null)} />)}
                 </div>
               </section>
               <section className="space-y-3">
                 <SectionHeading icon={Globe}>{t("admin.analytics.section.trafficErrors")}</SectionHeading>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <AnalyticsTopPagesPanel data={data.topPages} loading={loading("trafficErrors", data.topPages != null)} />
-                  <AnalyticsErrorsPanel data={data.errors} loading={loading("trafficErrors", data.errors != null)} />
+                  {gate("trafficErrors", <AnalyticsTopPagesPanel data={data.topPages} loading={loading("trafficErrors", data.topPages != null)} />)}
+                  {gate("trafficErrors", <AnalyticsErrorsPanel data={data.errors} loading={loading("trafficErrors", data.errors != null)} />)}
                 </div>
               </section>
             </>
@@ -369,13 +380,13 @@ export function AnalyticsDashboard() {
               <section className="space-y-3">
                 <SectionHeading icon={Gauge}>{t("admin.analytics.section.performance")}</SectionHeading>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <AnalyticsWebVitalsPanel data={data.webVitals} loading={loading("performance", data.webVitals != null)} />
-                  <AnalyticsApiPerformancePanel data={data.apiPerformance} loading={loading("performance", data.apiPerformance != null)} />
+                  {gate("performance", <AnalyticsWebVitalsPanel data={data.webVitals} loading={loading("performance", data.webVitals != null)} />)}
+                  {gate("performance", <AnalyticsApiPerformancePanel data={data.apiPerformance} loading={loading("performance", data.apiPerformance != null)} />)}
                 </div>
               </section>
               <section className="space-y-3">
                 <SectionHeading icon={Cloud} actions={cfBadge}>{t("admin.analytics.section.cloudflare")}</SectionHeading>
-                <AnalyticsCloudflareLimitsPanel data={data.cfLimits} loading={loading("cloudflare", data.cfLimits != null)} />
+                {gate("cloudflare", <AnalyticsCloudflareLimitsPanel data={data.cfLimits} loading={loading("cloudflare", data.cfLimits != null)} />)}
               </section>
             </>
           )}
@@ -384,17 +395,17 @@ export function AnalyticsDashboard() {
             <>
               <section className="space-y-3">
                 <SectionHeading icon={BookOpen}>{t("admin.analytics.section.content")}</SectionHeading>
-                <AnalyticsContentPanel data={content} loading={loading("content", content != null)} />
+                {gate("content", <AnalyticsContentPanel data={content} loading={loading("content", content != null)} />)}
               </section>
               <section className="space-y-3">
                 <SectionHeading icon={HelpCircle}>{t("admin.analytics.section.qstats")}</SectionHeading>
-                <AnalyticsQuestionStatsPanel packs={data.qstatsPacks} loading={loading("qstats", data.qstatsPacks != null)} />
+                {gate("qstats", <AnalyticsQuestionStatsPanel packs={data.qstatsPacks} loading={loading("qstats", data.qstatsPacks != null)} />)}
               </section>
               <section className="space-y-3">
                 <SectionHeading icon={Sparkles} description={t("admin.analytics.ai.rangeNote", { range: t(`admin.analytics.range.${range}` as const) })}>
                   {t("admin.analytics.section.ai")}
                 </SectionHeading>
-                <AnalyticsAiPanel data={data.ai} loading={loading("ai", data.ai != null)} />
+                {gate("ai", <AnalyticsAiPanel data={data.ai} loading={loading("ai", data.ai != null)} />)}
               </section>
             </>
           )}

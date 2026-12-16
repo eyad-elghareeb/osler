@@ -98,6 +98,7 @@ import { AR_DATE_LOCALE } from "@/lib/osler/i18n";
 import { fmtDate, downloadCsv } from "./utils";
 
 import { WrittenItemGrader } from "./written-item-grader";
+import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 
 export function GradingQueuePanel({ onBack }: { onBack: () => void }) {
   const { t, lang } = useI18n();
@@ -105,13 +106,18 @@ export function GradingQueuePanel({ onBack }: { onBack: () => void }) {
   const [queue, setQueue] = React.useState<AdminExamGradingEntry[] | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [exporting, setExporting] = React.useState(false);
+  // A failed load left `queue` null, which rendered "nothing to grade" - a
+  // clean bill of health for a grading queue nobody had managed to read.
+  const [failed, setFailed] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
       const res = await adminApi.examGradingQueue();
       setQueue(res.queue ?? []);
+      setFailed(false);
     } catch (err) {
+      setFailed(true);
       toast({ title: t("admin.exams.gradingLoadFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setLoading(false);
@@ -181,6 +187,8 @@ export function GradingQueuePanel({ onBack }: { onBack: () => void }) {
       <div className="flex flex-col gap-4 p-4 lg:p-6">
         {loading ? (
           <LoadingState className="min-h-[40dvh]" label={t("admin.exams.loading")} />
+        ) : failed ? (
+          <LoadFailedState onRetry={load} />
         ) : !queue || queue.length === 0 ? (
           <EmptyState
             icon={CheckCircle2}
