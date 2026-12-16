@@ -4,6 +4,7 @@
  */
 
 import { resetPatch } from "./exam-settings";
+import { readLocal } from "@/lib/osler/local";
 import type { EngineType, ProgressResolution } from "./types";
 import type { AchievementRecord } from "./achievements";
 import { randomId } from "./random";
@@ -2263,7 +2264,9 @@ async function migrateFromLocalStorage() {
   if (typeof window === "undefined") return;
 
   const migrated = "osler-idb-migrated-v1";
-  if (localStorage.getItem(migrated)) return;
+  // This read sits ahead of the try below, so a browser that refuses storage
+  // would reject the whole migration instead of skipping it.
+  if (readLocal(migrated)) return;
 
   try {
     // Progress

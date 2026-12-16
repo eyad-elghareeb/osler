@@ -23,6 +23,7 @@
  */
 
 import * as React from "react";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { useOslerTheme } from "@/components/osler/theme-provider";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { setAnimationsEnabled } from "@/lib/osler/motion";
@@ -89,9 +90,9 @@ const LANDING_MIGRATION_KEY = "osler-admin-landing-migrated-v2";
 
 function loadSettings(): AdminSettings {
   if (typeof window === "undefined") return DEFAULT_SETTINGS;
+  const raw = readLocal(STORAGE_KEY);
+  if (!raw) return DEFAULT_SETTINGS;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw);
     // Migrate: remove deprecated language/theme keys from old persisted data
     const { language: _, theme: __, ...rest } = parsed;
@@ -99,10 +100,10 @@ function loadSettings(): AdminSettings {
     void __;
     if (
       rest.defaultLanding === "content" &&
-      localStorage.getItem(LANDING_MIGRATION_KEY) !== "1"
+      readLocal(LANDING_MIGRATION_KEY) !== "1"
     ) {
       delete rest.defaultLanding;
-      localStorage.setItem(LANDING_MIGRATION_KEY, "1");
+      writeLocal(LANDING_MIGRATION_KEY, "1");
     }
     return { ...DEFAULT_SETTINGS, ...rest };
   } catch {
@@ -111,10 +112,7 @@ function loadSettings(): AdminSettings {
 }
 
 function saveSettings(s: AdminSettings) {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
-  } catch {}
+  writeLocal(STORAGE_KEY, JSON.stringify(s));
 }
 
 interface AdminSettingsContextValue {

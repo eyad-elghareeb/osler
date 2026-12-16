@@ -21,8 +21,6 @@ const ALLOWED = new Set(["src/lib/osler/local.ts"]);
 /** Files still calling storage directly, with how many calls each has. */
 const BASELINE = {
   "src/app/layout.tsx": 3,
-  "src/components/osler/admin/admin-api.ts": 4,
-  "src/components/osler/admin/admin-settings-context.tsx": 4,
   "src/components/osler/admin/analytics/analytics-cloudflare-limits.tsx": 2,
   "src/components/osler/admin/content-editor.tsx": 1,
   "src/components/osler/admin/content-studio/content-studio.tsx": 8,
@@ -51,7 +49,7 @@ const BASELINE = {
   "src/lib/osler/reader-display.ts": 2,
   "src/lib/osler/session-context.tsx": 8,
   "src/lib/osler/shortcuts.ts": 4,
-  "src/lib/osler/storage.ts": 15,
+  "src/lib/osler/storage.ts": 14,
   "src/lib/osler/sync/p2p-pairing.ts": 3,
   "src/lib/osler/sync/sync-helpers.ts": 1,
   "src/lib/osler/tracker/logic.ts": 1

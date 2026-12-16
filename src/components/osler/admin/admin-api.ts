@@ -1,6 +1,7 @@
 "use client";
 
 import { readCloudSession, cloudEnabled } from "@/lib/osler/cloud";
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { getConfig } from "@/lib/osler/config";
 import type { TicketContext, TicketSource } from "@/lib/osler/support";
 
@@ -697,12 +698,12 @@ export const adminApi = {
         const k = localStorage.key(i);
         if (k && k.startsWith("osler-mpu-resume:") && k !== resumeKey && (k === `osler-mpu-resume:${key}:${file.size}` || k.startsWith(oldPrefix))) dead.push(k);
       }
-      for (const k of dead) localStorage.removeItem(k);
+      for (const k of dead) removeLocal(k);
     } catch {}
     const resumeStore = {
       load: (): { uploadId: string; partSize: number; etags: Record<string, string> } | null => {
         try {
-          const raw = localStorage.getItem(resumeKey);
+          const raw = readLocal(resumeKey);
           if (!raw) return null;
           const parsed = JSON.parse(raw);
           if (!parsed || typeof parsed.uploadId !== "string" || typeof parsed.partSize !== "number") return null;
@@ -712,14 +713,10 @@ export const adminApi = {
         }
       },
       save: (s: { uploadId: string; partSize: number; etags: Record<string, string> }) => {
-        try {
-          localStorage.setItem(resumeKey, JSON.stringify(s));
-        } catch {}
+        writeLocal(resumeKey, JSON.stringify(s));
       },
       clear: () => {
-        try {
-          localStorage.removeItem(resumeKey);
-        } catch {}
+        removeLocal(resumeKey);
       },
     };
     let uploadId: string;
