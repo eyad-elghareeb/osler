@@ -107,13 +107,17 @@
   flex-direction: column;
   min-height: 0;
 }
+/* One row tall, like the capture, with the label centred inside the band so it
+   never reads as if it were clipped by the top edge. */
 .navHeader {
   background: var(--nbme-bar);
   color: #fff;
   font-size: 12px;
-  line-height: 1.25;
-  padding: 5px 6px 6px;
-  /* The capture's header is a full band above the rows; nothing may clip it. */
+  line-height: 1;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
   flex: 0 0 auto;
 }
 .navList { overflow-y: auto; flex: 1; }
