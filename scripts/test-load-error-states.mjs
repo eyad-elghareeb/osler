@@ -245,6 +245,16 @@ for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-adm
 }
 
 
+// --- the learn hub: a failed PDF shelf is not "no PDFs" -------------------
+// `.catch(() => [] as ContentTreeNode[])` made a failed shelf sum to 0, so the
+// card claimed the instance had no PDFs. The hub already renders null as "—",
+// so the failure keeps null.
+const learn = read("src/components/osler/learn.tsx");
+check(!/loadCategoryTreeByFolder\("pdf"\)\.catch\(\(\) => \[\]/.test(learn), "a failed PDF shelf must not be folded into an empty tree");
+check(/loadCategoryTreeByFolder\("pdf"\)\.catch\(\(\) => null\)/.test(learn), "a failed PDF shelf must stay unknown");
+check(/pdfs: pdfTree \?/.test(learn), "the PDF count must only be summed from a tree that loaded");
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The
