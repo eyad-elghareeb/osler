@@ -470,35 +470,17 @@ Health and diagnostics: `health_check` (read only), `credential_health` (read on
 
 ### Arabic in egui
 
-Stock egui cannot do it. `epaint` maps a `char` to one glyph through the font's cmap
-(`epaint-0.38.0/src/text/font_face.rs`, `glyph_id_resolution`), so Arabic letters come out as
-isolated forms in left-to-right order, with no joining, no bidi reordering, and a caret that
-does not follow the text.
+Measured on this machine, not read from docs: a probe crate that lays out Arabic with epaint
+0.38 and rasterises the result. Details and the image are in `REUSE-AND-ARABIC.md`, Part 2.
 
-The work exists but is not released: `emilk/egui#8577` ("Bidirectional text: shape RTL runs,
-place rows in visual order, keep one glyph per char") is open and still a draft, last updated
-14 Oct 2026. A tester on that branch reported 492 to 93 failing checks with real Arabic, and
-two known defects (harakat drawn away from their base letter, end caret of an RTL line that
-ends in LTR text); fixes for those two are in the branch.
-
-fastframe's own docs say the same thing and give the route: the apps build against a fork of
-egui (`crmne/egui`, branch `apps-0.38`, which exists) that carries `8eb085aa`, `f06fffe1`,
-`8ef56509`, and an app on that fork sets `FASTFRAME_EGUI_BIDI = "1"` in
-`.cargo/config.toml`. fastframe-ui's own `bidi` module (unicode-bidi levels, ellipsis at the
-reading end) only compiles under that env var, and the docs say setting it with stock egui
-fails to build.
-
-So the choices are:
-1. Patch egui to the fork revision fastframe documents, and pin both egui and winit forks.
-   Arabic works, and we inherit the rest of the fork's fixes. Cost: a git dependency on a
-   third party's fork, to be moved when the patches land upstream.
-2. Ship the native app English only for now. Then the window is not 1:1 with the Tauri one,
-   which has full Arabic today (1,281 keys, RTL layout, Cairo font).
-3. Build the Arabic path ourselves (pre-shape with rustybuzz, reorder with unicode-bidi,
-   custom text widget). Not recommended: that is re-implementing the open PR badly.
-
-Recommendation: option 1, decided before the first screen is built, because every label and
-layout decision depends on it. This needs your call, and his.
+Short version: stock egui 0.38 shapes Arabic correctly (harfrust, joining and ligatures, one
+run per font face) but lays the runs out left to right in logical order, so an Arabic sentence
+reads backwards: the first word lands on the left. The fix needs two things together, which is
+what fastframe documents: patch egui to `crmne/egui` branch `apps-0.38` (it gives one glyph per
+char, each glyph's byte offset, per-run shaping direction, and rtl-aware hit-testing), and set
+`FASTFRAME_EGUI_BIDI = "1"` so fastframe-ui's `bidi::reorder` actually moves the runs into
+visual order. Every fastframe-ui label already goes through it, and `bidi::layout_field` is the
+layouter for text fields.
 
 ### Long operations and progress
 

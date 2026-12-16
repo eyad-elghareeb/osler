@@ -164,6 +164,46 @@ window today. This is a real gap in the shipped app, not just in the plan.
 - Content type names stay English on purpose: the code comment in `content.js` says Quiz, Bank,
   Flashcards, OSCE are the words he uses for them.
 
+## What I measured, because the docs alone were not enough
+
+Two probe crates, built here with Rust 1.100.1 and the Noto Sans Arabic font that ships on this
+machine, laying out four strings and rasterising the result from epaint's own glyph atlas.
+Image: `arabic-stock-vs-reordered.png` (top: stock epaint 0.38, bottom: the fork with run
+reordering). My first two statements to you on this were wrong, in opposite directions, so here
+is what the pixels actually say.
+
+**Stock epaint 0.38, with a Latin font in the fallback chain:**
+- Arabic is shaped properly. Joining, ligatures, correct glyph forms: `مرحبا` paints five
+  correctly joined glyphs.
+- Runs are split per font face, so digits and Latin inside Arabic are shaped in their own
+  direction and are internally correct.
+- Runs are placed left to right in logical order, so the sentence reads backwards. `صفحة 12 من
+  340` renders with صفحة at the far left, where the last word should be. That is fatal for
+  every Arabic label longer than one word.
+- No rtl-aware caret, selection or hit-testing.
+
+**The fork (`crmne/egui` `apps-0.38`, `b6bb69b`):**
+- Same placement order as stock (the fork does not reorder rows), but it emits exactly one
+  glyph per character and each glyph carries its byte offset (`Glyph::cluster`), a settable
+  `Glyph::rtl` flag, and `rtl_runs` per row. Stock 0.38 emits extra zero-advance duplicate
+  glyphs and has none of those fields.
+- That data is what makes reordering possible at all. It is also what makes a caret able to
+  follow rtl text.
+
+**Fork plus run reordering (my own 60-line version of what fastframe-ui ships as
+`bidi::reorder`, using `unicode-bidi` levels):**
+- The sentence order becomes correct: `340 من 12 صفحة` reads as صفحة first at the right, then
+  12, then من, then 340 at the left. Words and numbers stay internally correct.
+- My quick version still loses the space between a reordered Arabic run and a Latin run, and
+  misplaces a mirrored bracket. That is not an argument against the approach: it is why this
+  belongs in the library rather than in the app. fastframe-ui's `bidi::reorder` is the careful
+  version, and it is what every one of its components already calls.
+
+So the stack for correct Arabic is: patch egui to the fork, set `FASTFRAME_EGUI_BIDI = "1"`,
+build the UI out of fastframe-ui components (they route labels through `reorder`), and lay out
+any text of your own with `bidi::layout_job` / `bidi::layout_field` rather than raw egui. Do not
+lay out text by hand anywhere: a hand-made galley bypasses the reorder and reads backwards.
+
 ## What "Arabic works" therefore has to mean
 
 Beyond shaping, four things, and only the first one is what the egui fork solves:
