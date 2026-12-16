@@ -86,6 +86,59 @@ impl Route {
     }
 }
 
+/// The layout of a row of widgets: the first one at the start of the line,
+/// which is the right in Arabic.
+///
+/// egui lays a `horizontal` out left to right whatever the text inside it does,
+/// so a row that should read right to left has to say so. This is the one place
+/// that knows which way "start" is.
+pub fn row(lang: Lang) -> egui::Layout {
+    if lang.rtl() {
+        egui::Layout::right_to_left(egui::Align::Center)
+    } else {
+        egui::Layout::left_to_right(egui::Align::Center)
+    }
+}
+
+/// One row of widgets, `height` tall, laid out in the direction of the
+/// language, and only as tall as it says: a right-to-left layout that is left to
+/// size itself takes the whole remaining height and centers its widgets in it,
+/// which inside a page pushes everything after the row out of the window.
+pub fn row_ui<R>(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    height: f32,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(egui::Vec2::new(width, height), row(lang), add)
+        .inner
+}
+
+/// A label of something whose own direction may not be the window's: a file
+/// path reads left to right even in Arabic, and should still sit at the start of
+/// the line, which is the right edge there.
+pub fn data_label<'a>(
+    text: impl Into<std::borrow::Cow<'a, str>>,
+    lang: Lang,
+) -> fastframe_ui::Label<'a> {
+    fastframe_ui::Label::new(text).align(if lang.rtl() {
+        egui::Align::Max
+    } else {
+        egui::Align::Min
+    })
+}
+
+/// The layout of a column: widgets stacked top to bottom, aligned to the start
+/// of the line, so text begins at the right edge in Arabic.
+pub fn column(lang: Lang) -> egui::Layout {
+    if lang.rtl() {
+        egui::Layout::top_down(egui::Align::Max)
+    } else {
+        egui::Layout::top_down(egui::Align::Min)
+    }
+}
+
 /// What a screen that is not built yet says. Ours, not the app's: the Tauri
 /// window has no such sentence because it has no unbuilt screens.
 pub fn stub_note(lang: Lang) -> &'static str {
@@ -96,6 +149,10 @@ pub fn stub_note(lang: Lang) -> &'static str {
 }
 
 pub fn stub(ui: &mut egui::Ui, lang: Lang, route: Route, theme: Theme) {
+    ui.with_layout(column(lang), |ui| stub_body(ui, lang, route, theme));
+}
+
+fn stub_body(ui: &mut egui::Ui, lang: Lang, route: Route, theme: Theme) {
     ui.add_space(24.0);
     ui.add(
         fastframe_ui::Label::new(i18n::t(lang, route.title_key()))

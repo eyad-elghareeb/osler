@@ -10,12 +10,17 @@
 // the GitHub update dispatch. Each of those needs a job runner or a network
 // call, and each is a row in PARITY.md waiting its turn. Nothing here pretends:
 // the toolbar says what is missing.
+//
+// Every row is laid out with the direction of the language, not the direction
+// of the window's default: in Arabic the first widget of a row sits on the
+// right, and text inside a column starts at the right edge.
 
 use std::sync::Arc;
 
 use fastframe_ui::{Button, Label, TextRole};
 
 use crate::i18n::{self, Lang};
+use crate::screens::{data_label, row_ui};
 use crate::theme::Theme;
 use osler_core::instances::{self, InstanceRow};
 
@@ -42,42 +47,57 @@ impl Instances {
     /// screen does the same, and its "busy" flag exists for the same reason.
     pub fn load(&mut self, ctx: &osler_core::Ctx) {
         self.rows = instances::list(ctx);
-        self.default_root = directories::BaseDirs::new()
-            .map(|dirs| {
-                instances::default_root(dirs.home_dir())
-                    .to_string_lossy()
-                    .to_string()
-            });
+        self.default_root = directories::BaseDirs::new().map(|dirs| {
+            instances::default_root(dirs.home_dir())
+                .to_string_lossy()
+                .to_string()
+        });
         self.error = None;
         self.loaded = true;
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<osler_core::Ctx>) {
-        ui.add_space(20.0);
-        ui.horizontal(|ui| {
-            ui.add(Label::new(i18n::t(lang, "instances.title")).font(TextRole::Title));
+        self.body(ui, lang, theme, ctx);
+    }
+
+    fn body(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<osler_core::Ctx>) {
+        ui.add_space(18.0);
+        row_ui(ui, lang, 34.0, |ui| {
+            // The title hugs its text; the subtitle takes what is left. A label
+            // whose text reads right to left spans the width it is given, so a
+            // second one after it would be left with nothing: the wrapping
+            // label goes last in every row.
+            ui.add(
+                Label::new(i18n::t(lang, "instances.title"))
+                    .font(TextRole::Title)
+                    .align(egui::Align::Min),
+            );
             ui.add_space(8.0);
             ui.add(Label::new(i18n::t(lang, "instances.subtitle")).color(theme.muted()));
         });
         ui.add_space(12.0);
 
         let mut refresh = false;
-        ui.horizontal(|ui| {
-            if ui.add(Button::ghost(i18n::t(lang, "common.refresh")).small()).clicked() {
+        row_ui(ui, lang, 26.0, |ui| {
+            if ui
+                .add(Button::ghost(i18n::t(lang, "common.refresh")).small())
+                .clicked()
+            {
                 refresh = true;
             }
             ui.add_space(8.0);
-            ui.add(
-                Label::new(not_built_note(lang))
-                    .color(theme.muted()),
-            );
+            ui.add(Label::new(not_built_note(lang)).color(theme.muted()));
         });
         ui.add_space(12.0);
 
         if let Some(default_root) = self.default_root.clone() {
             ui.add(
-                Label::new(i18n::t_args(lang, "instances.defaultRoot", &[("path", &default_root)]))
-                    .color(theme.muted()),
+                Label::new(i18n::t_args(
+                    lang,
+                    "instances.defaultRoot",
+                    &[("path", &default_root)],
+                ))
+                .color(theme.muted()),
             );
             ui.add_space(8.0);
         }
@@ -87,16 +107,18 @@ impl Instances {
             ui.add_space(8.0);
         }
 
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            if self.rows.is_empty() {
-                self.first_run_panel(ui, lang, theme);
-            } else {
-                for row in &self.rows {
-                    row_card(ui, lang, theme, row);
-                    ui.add_space(10.0);
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if self.rows.is_empty() {
+                    self.first_run_panel(ui, lang, theme);
+                } else {
+                    for instance in &self.rows {
+                        row_card(ui, lang, theme, instance);
+                        ui.add_space(10.0);
+                    }
                 }
-            }
-        });
+            });
 
         if refresh {
             self.load(&ctx);
@@ -115,33 +137,35 @@ impl Instances {
             .show(ui, |ui| {
                 // The card is as wide as the column, like the app's cards.
                 ui.set_width(ui.available_width());
-                ui.add(Label::new(i18n::t(lang, "firstRun.title")).font(TextRole::Headline));
-                ui.add_space(4.0);
-                ui.add(Label::new(i18n::t(lang, "firstRun.intro")).color(theme.muted()));
-                ui.add_space(12.0);
-                for (index, step) in ["new", "add", "git"].iter().enumerate() {
-                    let title = format!("firstRun.{step}Title");
-                    let body = format!("firstRun.{step}Body");
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            Label::new(format!("{}.", index + 1))
-                                .color(theme.accent())
-                                .font(TextRole::Headline),
-                        );
-                        ui.add_space(6.0);
-                        ui.vertical(|ui| {
-                            ui.add(Label::new(i18n::t(lang, &title)));
-                            ui.add(Label::new(i18n::t(lang, &body)).color(theme.muted()));
+                {
+                    ui.add(Label::new(i18n::t(lang, "firstRun.title")).font(TextRole::Headline));
+                    ui.add_space(4.0);
+                    ui.add(Label::new(i18n::t(lang, "firstRun.intro")).color(theme.muted()));
+                    ui.add_space(12.0);
+                    for (index, step) in ["new", "add", "git"].iter().enumerate() {
+                        let title = format!("firstRun.{step}Title");
+                        let body = format!("firstRun.{step}Body");
+                        row_ui(ui, lang, 34.0, |ui| {
+                            ui.add(
+                                Label::new(format!("{}.", index + 1))
+                                    .color(theme.accent())
+                                    .font(TextRole::Headline),
+                            );
+                            ui.add_space(6.0);
+                            ui.vertical(|ui| {
+                                ui.add(Label::new(i18n::t(lang, &title)));
+                                ui.add(Label::new(i18n::t(lang, &body)).color(theme.muted()));
+                            });
                         });
-                    });
-                    ui.add_space(8.0);
+                        ui.add_space(8.0);
+                    }
+                    ui.add(Label::new(i18n::t(lang, "firstRun.later")).color(theme.muted()));
                 }
-                ui.add(Label::new(i18n::t(lang, "firstRun.later")).color(theme.muted()));
             });
     }
 }
 
-fn row_card(ui: &mut egui::Ui, lang: Lang, theme: Theme, row: &InstanceRow) {
+fn row_card(ui: &mut egui::Ui, lang: Lang, theme: Theme, instance: &InstanceRow) {
     egui::Frame::NONE
         .fill(theme.surface())
         .stroke(egui::Stroke::new(1.0, theme.border()))
@@ -149,31 +173,33 @@ fn row_card(ui: &mut egui::Ui, lang: Lang, theme: Theme, row: &InstanceRow) {
         .inner_margin(16.0)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.add(Label::new(&row.name).font(TextRole::Headline));
-                ui.add_space(8.0);
-                let ready = row.exists && row.is_instance;
-                let (text, color) = if ready {
-                    ("instances.ready", theme.success())
-                } else {
-                    ("instances.broken", theme.danger())
-                };
-                ui.add(Label::new(i18n::t(lang, text)).color(color));
-            });
-            ui.add_space(2.0);
-            ui.add(Label::new(&row.path).color(theme.muted()));
+            {
+                row_ui(ui, lang, 26.0, |ui| {
+                    ui.add(Label::new(&instance.name).font(TextRole::Headline));
+                    ui.add_space(8.0);
+                    let ready = instance.exists && instance.is_instance;
+                    let (text, color) = if ready {
+                        ("instances.ready", theme.success())
+                    } else {
+                        ("instances.broken", theme.danger())
+                    };
+                    ui.add(Label::new(i18n::t(lang, text)).color(color));
+                });
+                ui.add_space(2.0);
+                ui.add(data_label(instance.path.clone(), lang).color(theme.muted()));
 
-            if row.repo.is_empty() {
-                ui.add(Label::new(i18n::t(lang, "instances.repoNone")).color(theme.muted()));
-            } else {
-                ui.add(
-                    Label::new(i18n::t_args(
-                        lang,
-                        "instances.repoLinked",
-                        &[("repo", &row.repo), ("branch", &row.branch)],
-                    ))
-                    .color(theme.muted()),
-                );
+                if instance.repo.is_empty() {
+                    ui.add(Label::new(i18n::t(lang, "instances.repoNone")).color(theme.muted()));
+                } else {
+                    ui.add(
+                        Label::new(i18n::t_args(
+                            lang,
+                            "instances.repoLinked",
+                            &[("repo", &instance.repo), ("branch", &instance.branch)],
+                        ))
+                        .color(theme.muted()),
+                    );
+                }
             }
         });
 }
@@ -181,7 +207,9 @@ fn row_card(ui: &mut egui::Ui, lang: Lang, theme: Theme, row: &InstanceRow) {
 /// What this screen cannot do yet, said plainly. Ours, not the app's.
 fn not_built_note(lang: Lang) -> &'static str {
     match lang {
-        Lang::En => "Read-only for now: adding, forgetting, linking a repository and updating come next.",
+        Lang::En => {
+            "Read-only for now: adding, forgetting, linking a repository and updating come next."
+        }
         Lang::Ar => "للعرض فقط الآن: الإضافة والحذف وربط المستودع والتحديث تأتي بعد ذلك.",
     }
 }

@@ -3547,8 +3547,3 @@ dependencies = [
  "syn 3.0.10",
  "winnow",
 ]
-
-[[patch.unused]]
-name = "epaint_default_fonts"
-version = "0.38.0"
-source = "git+https://github.com/crmne/egui?rev=f10a3930533697a5eabac28981bf559acd6e1f4a#f10a3930533697a5eabac28981bf559acd6e1f4a"
