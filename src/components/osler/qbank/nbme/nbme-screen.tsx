@@ -330,6 +330,10 @@ export function NbmeScreen({
     // gear, no navigator, no clock, and a serif face (that frame ships without
     // the item stylesheet). Reproduced as it renders, not as it might be tidied.
     const pct = result ? Math.round((result.correct / Math.max(result.total, 1)) * 100) : null;
+    // The summary keeps the light chrome the capture shows. The dark class is
+    // built for the item grid, where every surface has its own colour; applied
+    // here it turned the text white on a white page, so the summary has no dark
+    // variant rather than a broken one.
     return (
       <div className={`${styles.skin} ${styles.summarySkin}`} dir="auto">
         <div className={styles.summaryTop}>

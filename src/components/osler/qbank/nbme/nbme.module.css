@@ -485,7 +485,13 @@
   cursor: pointer;
   padding: 0;
 }
-.summaryBottom { grid-area: bottom; background: var(--nbme-bar); }
+.summaryBottom {
+  grid-area: bottom;
+  background: var(--nbme-bar);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 
 /* ── Dark theme (the capture's html.white-on-black) ─────────────────────── */
 .themeDark {
@@ -622,7 +628,14 @@
   font: inherit;
   cursor: pointer;
 }
-.reviewOpen { margin: 0 auto; }
+/* It sits inside the 44px bottom bar, so it has to fit that height rather
+   than hang below it: the first version was clipped by the bar. */
+.reviewOpen {
+  margin: 0 auto;
+  padding: 4px 12px;
+  font-size: 13px;
+  line-height: 1.2;
+}
 
 /* The capture moves this menu to the bottom edge once the text is scaled up:
    at 150% and above the top bar and the stem leave no room under the gear. */

@@ -43,13 +43,17 @@ alone. This is an addition, not something read out of the reference.
    iframe; this renders one document with the same geometry.
 2. **A usable narrow layout.** At 954px the navigator collapses above the stem
    instead of being dropped, so the block stays workable on a phone.
-3. **Font substitution.** The reference asks for `Arial_for_NBME`, which is not
+3. **The Result Summary has no dark variant.** The capture shows it light, and
+   the dark class is built for the item grid, where every surface carries its
+   own colour. Applied to the summary it put white text on a white page, so the
+   summary stays light and says so here rather than inventing a look.
+4. **Font substitution.** The reference asks for `Arial_for_NBME`, which is not
    installed here and is not redistributable. The stack is
    `"Arial Unicode MS", Arial, "Liberation Sans", Helvetica, "Lucida Sans
    Unicode", "Trebuchet MS", sans-serif`, which renders as Liberation Sans on
    the render box. Option rows are pinned to `min-height: 39.39px` because the
    reference's row height comes from its own face's metrics.
-4. **Portal at `document.body`.** A fixed-position child of a transformed
+5. **Portal at `document.body`.** A fixed-position child of a transformed
    provider wrapper anchors to that wrapper, not the viewport.
 
 ## Renders
