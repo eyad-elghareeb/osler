@@ -12,6 +12,7 @@
 // them, an Arabic sentence renders with its first word on the left.
 
 mod app;
+mod fonts;
 mod i18n;
 mod look;
 mod platform;
@@ -44,9 +45,9 @@ fn main() -> eframe::Result {
         "Osler Instance Manager",
         options,
         Box::new(move |cc| {
-            // Inter, plus the installed fonts for the scripts it lacks: the
-            // Arabic in this window comes from the system's own Arabic face.
-            let mut fonts = fastframe_fonts::FontSetup::default().definitions();
+            // The stylesheet's own faces, Geist and Cairo, then the installed
+            // fonts for anything they lack.
+            let mut fonts = fonts::definitions();
             let rendering = fastframe_text::detect();
             rendering.apply_to(&mut fonts);
             cc.egui_ctx.set_fonts(fonts);

@@ -501,7 +501,10 @@ impl App {
             ui.painter().rect_filled(bar, radius, theme.primary());
         }
 
-        ui.put(
+        // The label sits at the start of the row whether or not the item is
+        // active: a state that moved the text would make the list jitter.
+        self.text_start(
+            ui,
             Rect::from_min_max(
                 egui::pos2(
                     rect.min.x + metrics::NAV_PAD_X,
@@ -512,10 +515,7 @@ impl App {
                     rect.max.y - metrics::NAV_PAD_Y,
                 ),
             ),
-            Label::new(label)
-                .font(TextRole::Callout)
-                .color(color)
-                .align(if rtl { Align::Max } else { Align::Min }),
+            Label::new(label).font(TextRole::Callout).color(color),
         );
         response.clicked()
     }
