@@ -103,8 +103,9 @@ pub struct ConfigEditor {
     cloud: CloudState,
     email: EmailState,
     defaults: DefaultsState,
+    themes: ThemesState,
     /// Which dropdown is open, by the key of the field it belongs to.
-    open_select: Option<&'static str>,
+    open_select: Option<String>,
 }
 
 impl Default for ConfigEditor {
@@ -118,6 +119,7 @@ impl Default for ConfigEditor {
             cloud: CloudState::default(),
             email: EmailState::default(),
             defaults: DefaultsState::default(),
+            themes: ThemesState::default(),
             open_select: None,
         }
     }
@@ -248,6 +250,100 @@ impl Default for DefaultsState {
             was_sync_method: None,
             sync_room: "osler-default".into(),
             was_sync_room: None,
+        }
+    }
+}
+
+/// One custom theme. The file's object is kept whole, because it carries more
+/// keys than this tab shows (card, popover, primaryForeground…) and the
+/// reference never drops them: it mutates the object it read.
+struct ThemeRow {
+    original: Option<serde_json::Map<String, serde_json::Value>>,
+    id: String,
+    was_id: String,
+    name: String,
+    was_name: String,
+    variant: String,
+    was_variant: String,
+    colors: [String; 6],
+    was_colors: [String; 6],
+    deleted: bool,
+}
+
+impl ThemeRow {
+    fn from_value(value: &serde_json::Value) -> Self {
+        fn text_of(map: &serde_json::Map<String, serde_json::Value>, key: &str) -> String {
+            map.get(key)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        }
+        let map = value.as_object().cloned().unwrap_or_default();
+        let id = text_of(&map, "id");
+        let name = text_of(&map, "name");
+        let variant = text_of(&map, "variant");
+        let colors = [
+            text_of(&map, "primary"),
+            text_of(&map, "background"),
+            text_of(&map, "foreground"),
+            text_of(&map, "accent"),
+            text_of(&map, "border"),
+            text_of(&map, "destructive"),
+        ];
+        Self {
+            original: Some(map),
+            was_id: id.clone(),
+            id,
+            was_name: name.clone(),
+            name,
+            was_variant: variant.clone(),
+            variant,
+            was_colors: colors.clone(),
+            colors,
+            deleted: false,
+        }
+    }
+
+    /// What the reference's Add button appends.
+    fn added(number: usize) -> Self {
+        Self {
+            original: None,
+            id: format!("custom-{number}"),
+            was_id: String::new(),
+            name: format!("Custom {number}"),
+            was_name: String::new(),
+            variant: "dark".to_string(),
+            was_variant: String::new(),
+            colors: [
+                "oklch(0.58 0.14 245)".to_string(),
+                "oklch(0.14 0.018 260)".to_string(),
+                "oklch(0.96 0.005 240)".to_string(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ],
+            was_colors: Default::default(),
+            deleted: false,
+        }
+    }
+}
+
+/// The Look tab: the default theme, and the custom palettes beside the two
+/// built-in ones.
+struct ThemesState {
+    default: String,
+    was_default: Option<String>,
+    rows: Vec<ThemeRow>,
+    added: usize,
+}
+
+impl Default for ThemesState {
+    fn default() -> Self {
+        Self {
+            default: "dark".to_string(),
+            was_default: None,
+            rows: Vec::new(),
+            added: 0,
         }
     }
 }
@@ -1191,9 +1287,98 @@ impl Configure {
                     self.commit(&root, lang);
                 }
             }
+            InnerTab::Themes => {
+                let mut save = false;
+                let mut open = self.config.open_select.clone();
+                let mut add = false;
+                let mut remove: Option<usize> = None;
+                {
+                    let t = &mut self.config.themes;
+                    card(ui, lang, theme, |ui| {
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.tab.themes"))
+                                .font(TextRole::Headline),
+                        );
+                        ui.add_space(12.0);
+
+                        cell_label(ui, lang, theme, "config.themes.default");
+                        let mut options: Vec<(String, String)> = vec![
+                            (
+                                "dark".to_string(),
+                                i18n::t(lang, "config.themeDark").to_string(),
+                            ),
+                            (
+                                "light".to_string(),
+                                i18n::t(lang, "config.themeLight").to_string(),
+                            ),
+                        ];
+                        for row in t.rows.iter().filter(|row| !row.deleted) {
+                            options.push((row.id.clone(), row.name.clone()));
+                        }
+                        let borrowed: Vec<(&str, &str)> = options
+                            .iter()
+                            .map(|(value, label)| (value.as_str(), label.as_str()))
+                            .collect();
+                        select(ui, lang, theme, "default", &mut open, &mut t.default, &borrowed);
+
+                        ui.add_space(16.0);
+                        section_label(ui, lang, theme, "config.themes.custom");
+                        ui.add(
+                            Label::new(i18n::t(lang, "config.themes.customDesc"))
+                                .text_size(13.0)
+                                .color(theme.muted()),
+                        );
+                        ui.add_space(12.0);
+
+                        let visible: Vec<usize> = (0..t.rows.len())
+                            .filter(|index| !t.rows[*index].deleted)
+                            .collect();
+                        if visible.is_empty() {
+                            note(ui, lang, theme, i18n::t(lang, "config.themes.noCustom"));
+                        }
+                        for (position, index) in visible.iter().enumerate() {
+                            if position > 0 {
+                                ui.add_space(12.0);
+                            }
+                            if theme_tile(
+                                ui,
+                                lang,
+                                theme,
+                                &mut t.rows[*index],
+                                *index,
+                                &mut open,
+                            ) {
+                                remove = Some(*index);
+                            }
+                        }
+                        ui.add_space(12.0);
+                        let label = format!("+ {}", i18n::t(lang, "config.themes.add"));
+                        if secondary_button_for(ui, theme, &label) {
+                            add = true;
+                        }
+                        ui.add_space(16.0);
+                        save = crate::screens::content::primary_button_for(
+                            ui,
+                            theme,
+                            i18n::t(lang, "config.save"),
+                        );
+                    });
+                }
+                self.config.open_select = open;
+                if add {
+                    let number = self.config.themes.rows.len() + 1;
+                    self.config.themes.rows.push(ThemeRow::added(number));
+                }
+                if let Some(index) = remove {
+                    self.config.themes.rows[index].deleted = true;
+                }
+                if save {
+                    self.commit(&root, lang);
+                }
+            }
             InnerTab::Defaults => {
                 let mut save = false;
-                let mut open = self.config.open_select;
+                let mut open = self.config.open_select.clone();
                 {
                     let d = &mut self.config.defaults;
                     card(ui, lang, theme, |ui| {
@@ -1552,6 +1737,72 @@ impl ConfigEditor {
         Ok(())
     }
 
+    /// Write the look: the default theme, and the custom palettes. A palette
+    /// keeps every key the file gave it; only the fields this tab shows are
+    /// touched, and only when they changed.
+    fn save_themes(&mut self, lang: Lang) -> Result<(), String> {
+        if !self.file.is_object() {
+            return Err(i18n::t(lang, "config.title").to_string());
+        }
+        if !self.file.get("themes").map(|t| t.is_object()).unwrap_or(false) {
+            self.file["themes"] = serde_json::json!({});
+        }
+        let now = &self.themes;
+        let default = now.default.clone();
+        let was_default = now.was_default.clone();
+        let mut custom: Vec<serde_json::Value> = Vec::new();
+        for row in now.rows.iter() {
+            if row.deleted {
+                continue;
+            }
+            let mut map = row.original.clone().unwrap_or_default();
+            for (key, now, was) in [
+                ("id", &row.id, &row.was_id),
+                ("name", &row.name, &row.was_name),
+                ("variant", &row.variant, &row.was_variant),
+            ] {
+                if now != was {
+                    map.insert(key.to_string(), serde_json::Value::String(now.clone()));
+                }
+            }
+            for (index, key) in [
+                "primary",
+                "background",
+                "foreground",
+                "accent",
+                "border",
+                "destructive",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let value = row.colors[index].trim();
+                if value == row.was_colors[index] {
+                    continue;
+                }
+                if value.is_empty() {
+                    map.remove(*key);
+                } else {
+                    map.insert(
+                        (*key).to_string(),
+                        serde_json::Value::String(value.to_string()),
+                    );
+                }
+            }
+            custom.push(serde_json::Value::Object(map));
+        }
+        if let Some(themes) = self.file["themes"].as_object_mut() {
+            if was_default.as_deref() != Some(default.as_str()) {
+                themes.insert(
+                    "default".to_string(),
+                    serde_json::Value::String(default),
+                );
+            }
+            themes.insert("custom".to_string(), serde_json::Value::Array(custom));
+        }
+        Ok(())
+    }
+
     fn save_email(&mut self, lang: Lang) -> Result<(), String> {
         if !self.file.is_object() {
             return Err(i18n::t(lang, "config.title").to_string());
@@ -1603,6 +1854,20 @@ impl ConfigEditor {
         self.load_cloud();
         self.load_email();
         self.load_defaults();
+        self.load_themes();
+    }
+
+    fn load_themes(&mut self) {
+        let themes = self.file.get("themes");
+        let mut state = ThemesState::default();
+        if let Some(default) = themes.and_then(|t| t.get("default")).and_then(|v| v.as_str()) {
+            state.default = default.to_string();
+            state.was_default = Some(default.to_string());
+        }
+        if let Some(custom) = themes.and_then(|t| t.get("custom")).and_then(|v| v.as_array()) {
+            state.rows = custom.iter().map(ThemeRow::from_value).collect();
+        }
+        self.themes = state;
     }
 
     fn load_defaults(&mut self) {
@@ -1779,6 +2044,7 @@ impl ConfigEditor {
         self.save_cloud(lang)?;
         self.save_email(lang)?;
         self.save_defaults(lang)?;
+        self.save_themes(lang)?;
         let pretty = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
         std::fs::write(Self::path(root), format!("{pretty}\n")).map_err(|e| e.to_string())?;
         // Read back what was just written, so every section's "what the file
@@ -1792,6 +2058,7 @@ impl ConfigEditor {
         self.load_cloud();
         self.load_email();
         self.load_defaults();
+        self.load_themes();
         Ok(())
     }
 }
@@ -2014,10 +2281,10 @@ fn select(
     ui: &mut egui::Ui,
     lang: Lang,
     theme: Theme,
-    key: &'static str,
-    open: &mut Option<&'static str>,
+    key: &str,
+    open: &mut Option<String>,
     value: &mut String,
-    options: &[(&'static str, &'static str)],
+    options: &[(&str, &str)],
 ) -> bool {
     let palette = theme.palette();
     let width = ui.available_width();
@@ -2083,10 +2350,14 @@ fn select(
         );
     }
     if response.clicked() {
-        *open = if *open == Some(key) { None } else { Some(key) };
+        *open = if open.as_deref() == Some(key) {
+            None
+        } else {
+            Some(key.to_string())
+        };
     }
     let mut changed = false;
-    if *open == Some(key) {
+    if open.as_deref() == Some(key) {
         let height = options.len() as f32 * 26.0 + 12.0;
         egui::Area::new(ui.scope_id().with(("config-select", key)))
             .order(egui::Order::Foreground)
@@ -2159,6 +2430,213 @@ fn select(
         }
     }
     changed
+}
+
+/// One custom theme: its swatch, name and variant on a line with Delete at the
+/// end, then the nine fields in three columns of three. Returns true when
+/// Delete was clicked.
+fn theme_tile(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    row: &mut ThemeRow,
+    index: usize,
+    open: &mut Option<String>,
+) -> bool {
+    let palette = theme.palette();
+    let mut deleted = false;
+    egui::Frame::NONE
+        .fill(palette.surface_2)
+        .stroke(Stroke::new(1.0, theme.border()))
+        .corner_radius(metrics::RADIUS_LG)
+        .inner_margin(egui::Margin::symmetric(14, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width() - 2.0);
+            ui.with_layout(column(lang), |ui| {
+                let rtl = lang.rtl();
+                let width = ui.available_width();
+                let (bar, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
+                let swatch = Rect::from_min_size(
+                    pos2(
+                        if rtl {
+                            bar.right() - 16.0
+                        } else {
+                            bar.left()
+                        },
+                        bar.center().y - 8.0,
+                    ),
+                    Vec2::splat(16.0),
+                );
+                let swatch_fill = parse_oklch(&row.colors[0]).unwrap_or(palette.primary);
+                ui.painter().rect(
+                    swatch,
+                    4.0,
+                    swatch_fill,
+                    Stroke::new(1.0, theme.border()),
+                    StrokeKind::Inside,
+                );
+                let name_x = if rtl {
+                    swatch.left() - 8.0
+                } else {
+                    swatch.right() + 8.0
+                };
+                let name = crate::text::galley(
+                    ui,
+                    row.name.clone(),
+                    egui::FontId::proportional(13.0),
+                    theme.text(),
+                );
+                let name_pos = if rtl {
+                    pos2(name_x - name.size().x, bar.center().y - name.size().y / 2.0)
+                } else {
+                    pos2(name_x, bar.center().y - name.size().y / 2.0)
+                };
+                ui.painter().galley(name_pos, name.clone(), theme.text());
+
+                // The delete button sits at the end of the line.
+                let delete_text = crate::text::galley(
+                    ui,
+                    i18n::t(lang, "common.delete").to_string(),
+                    egui::FontId::proportional(13.0),
+                    palette.danger,
+                );
+                let delete_width = delete_text.size().x + 16.0;
+                let delete_rect = Rect::from_min_size(
+                    pos2(
+                        if rtl {
+                            bar.left()
+                        } else {
+                            bar.right() - delete_width
+                        },
+                        bar.top(),
+                    ),
+                    Vec2::new(delete_width, 22.0),
+                );
+                ui.painter().galley(
+                    pos2(
+                        delete_rect.center().x - delete_text.size().x / 2.0,
+                        delete_rect.center().y - delete_text.size().y / 2.0,
+                    ),
+                    delete_text,
+                    palette.danger,
+                );
+                let response = ui.interact(
+                    delete_rect,
+                    ui.scope_id().with(("theme-delete", index)),
+                    Sense::click(),
+                );
+                if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+                    let ppp = ui.ctx().pixels_per_point();
+                    eprintln!(
+                        "OSLER_RECT theme-delete index={index} px={:.0},{:.0} ppp={ppp}",
+                        delete_rect.center().x * ppp,
+                        delete_rect.center().y * ppp,
+                    );
+                }
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if response.clicked() {
+                    deleted = true;
+                }
+
+                // variant · id, small and muted, just before the delete button.
+                // The reference prints this line in caps, with letter spacing
+                // the font cannot take here; the caps it can.
+                let meta_text = format!("{} · {}", row.variant, row.id).to_uppercase();
+                let meta = crate::text::galley(
+                    ui,
+                    meta_text,
+                    egui::FontId::proportional(11.0),
+                    theme.muted(),
+                );
+                let meta_x = if rtl {
+                    delete_rect.right() + 12.0
+                } else {
+                    delete_rect.left() - 12.0 - meta.size().x
+                };
+                ui.painter().galley(
+                    pos2(meta_x, bar.center().y - meta.size().y / 2.0),
+                    meta,
+                    theme.muted(),
+                );
+
+                ui.add_space(12.0);
+                let gap = 12.0;
+                let cell = ((ui.available_width() - gap * 2.0) / 3.0).max(70.0);
+                let labels = [
+                    "config.themes.field.primary",
+                    "config.themes.field.background",
+                    "config.themes.field.foreground",
+                    "config.themes.field.accent",
+                    "config.themes.field.border",
+                    "config.themes.field.destructive",
+                ];
+                // Row one: id, name, variant.
+                row_ui(ui, lang, 52.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    ui.allocate_ui_with_layout(Vec2::new(cell, 52.0), column(lang), |ui| {
+                        ui.set_min_width(cell);
+                        cell_label(ui, lang, theme, "ID");
+                        input_box(ui, theme, &mut row.id, cell);
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(cell, 52.0), column(lang), |ui| {
+                        ui.set_min_width(cell);
+                        cell_label(ui, lang, theme, "config.themes.field.name");
+                        input_box(ui, theme, &mut row.name, cell);
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(cell, 52.0), column(lang), |ui| {
+                        ui.set_min_width(cell);
+                        cell_label(ui, lang, theme, "config.themes.field.variant");
+                        let key = format!("variant-{index}");
+                        select(
+                            ui,
+                            lang,
+                            theme,
+                            &key,
+                            open,
+                            &mut row.variant,
+                            &[("dark", "dark"), ("light", "light")],
+                        );
+                    });
+                });
+                ui.add_space(10.0);
+                for (line, keys) in labels.chunks(3).enumerate() {
+                    if line > 0 {
+                        ui.add_space(10.0);
+                    }
+                    let base = line * 3;
+                    row_ui(ui, lang, 52.0, |ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for (offset, key) in keys.iter().enumerate() {
+                            let index_in_colors = base + offset;
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(cell, 52.0),
+                                column(lang),
+                                |ui| {
+                                    ui.set_min_width(cell);
+                                    cell_label(ui, lang, theme, key);
+                                    input_box(ui, theme, &mut row.colors[index_in_colors], cell);
+                                },
+                            );
+                        }
+                    });
+                }
+            });
+        });
+    deleted
+}
+
+/// The swatch's colour: an oklch() string turned into a pixel colour, so the
+/// theme's own primary shows beside its name. Anything unreadable falls back to
+/// the window's primary.
+fn parse_oklch(text: &str) -> Option<egui::Color32> {
+    let inner = text.trim().strip_prefix("oklch(")?.strip_suffix(')')?;
+    let mut parts = inner.split_whitespace();
+    let lightness: f32 = parts.next()?.parse().ok()?;
+    let chroma: f32 = parts.next()?.parse().ok()?;
+    let hue: f32 = parts.next()?.parse().ok()?;
+    Some(crate::tokens::Oklch::new(lightness, chroma, hue).to_color32())
 }
 
 /// A switch and its sentence, side by side: the switch at the start of the
