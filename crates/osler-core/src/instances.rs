@@ -7,10 +7,10 @@
 // an empty list, not an error) and the refusal sentences are kept exactly as
 // the app has them, because both apps read the same `instances.json`.
 //
-// `core_version` is always `None` here: the commit an instance last received is
-// recorded by the updater, which has not been moved into this crate yet. The
-// row keeps the field so the screens that show it do not have to change when
-// it starts arriving.
+// `core_version` is the commit recorded in the instance's `.osler-core.json`,
+// which is the marker the updater writes when it lands a set of files. Absent
+// marker, absent version: an instance that never received an update has none,
+// and `None` is the honest answer rather than an empty string.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -209,6 +209,16 @@ fn now_secs() -> u64 {
 
 /// Every instance in the list, with what is true about it right now. Read-only:
 /// it stats each folder and writes nothing.
+/// The commit an instance last received, from `.osler-core.json` at its root.
+pub fn read_core_marker(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join(".osler-core.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value
+        .get("commit")
+        .and_then(|commit| commit.as_str())
+        .map(|commit| commit.to_string())
+}
+
 pub fn list(ctx: &Ctx) -> Vec<InstanceRow> {
     registry(ctx)
         .instances
@@ -222,7 +232,7 @@ pub fn list(ctx: &Ctx) -> Vec<InstanceRow> {
                 added_at: e.added_at,
                 exists,
                 is_instance: exists && is_instance_dir(&dir),
-                core_version: None,
+                core_version: read_core_marker(&dir),
                 repo: e.repo,
                 branch: e.branch,
             }

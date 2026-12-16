@@ -1,15 +1,13 @@
 // screens/instances.rs — every Osler instance this computer has.
 //
-// Read-only for now, and deliberately so: the list is the first screen because
-// it is the one that proves the shared crate works. The rows come from
-// `osler_core::instances::list`, which reads the same `instances.json` the Tauri
-// app reads, in the same app config folder.
+// The rows come from `osler_core::instances::list`, which reads the same
+// `instances.json` the Tauri app reads, in the same app config folder. Open,
+// Add folder, New instance, Remove and the project pill all act.
 //
-// What the Tauri screen has and this one does not yet: adding and forgetting a
-// folder, linking a repository, the upstream badge, the local update plan, and
-// the GitHub update dispatch. Each of those needs a job runner or a network
-// call, and each is a row in PARITY.md waiting its turn. Nothing here pretends:
-// the toolbar says what is missing.
+// What this screen does not have yet, and does not claim to: the upstream
+// badge, the local update plan, and the GitHub update dispatch. Each needs a
+// job runner or a network call, and each is a row in PARITY.md waiting its
+// turn. The two buttons that need them are drawn but inert.
 //
 // Every row is laid out with the direction of the language, not the direction
 // of the window's default: in Arabic the first widget of a row sits on the
@@ -74,6 +72,8 @@ pub enum ListAction {
     AddFolder,
     NewInstance,
     UpdateGithub,
+    /// `navigate("git")`, which the Tauri app redirects to Run & Publish.
+    OpenGithub,
 }
 
 pub struct Instances {
@@ -227,9 +227,10 @@ impl Instances {
         ui.add_space(rhythm::HEADER_TO_TOOLBAR);
 
         // The toolbar row the Tauri screen has: `.btn.btn-sm` buttons, `gap:
-        // 0.5rem`, `margin-bottom: 1rem`. Only Refresh is wired; the other three
-        // are drawn so the row is the same shape, and do nothing until the
-        // screens behind them exist.
+        // 0.5rem`, `margin-bottom: 1rem`. With nothing in the list, Update on
+        // GitHub and the disclosure have nothing to act on and are not offered,
+        // which is what the Tauri render does too.
+        let has_rows = !self.rows.is_empty();
         let mut refresh = false;
         let mut action: Option<ListAction> = None;
         row_ui(ui, lang, 30.0, |ui| {
@@ -254,34 +255,37 @@ impl Instances {
             if action_button(ui, theme, i18n::t(lang, "common.refresh"), Btn::Ghost) {
                 refresh = true;
             }
-            ui.add_space(8.0);
-            if action_button(
-                ui,
-                theme,
-                i18n::t(lang, "instances.updateOnGithub"),
-                Btn::Primary,
-            ) {
-                action = Some(ListAction::UpdateGithub);
-            }
-            // `<details><summary>` sits on this same row in the reference, not
-            // under it: its `margin-top: 0.5rem` inside a wrapping flex row only
-            // shifts it a little and does not change the row's height.
-            ui.add_space(8.0);
-            let arrow = if self.advanced_open {
-                "\u{25BE}"
-            } else {
-                "\u{25B8}"
-            };
-            let summary = ui.add(
-                Label::new(format!(
-                    "{arrow} {}",
-                    i18n::t(lang, "instances.advanced")
-                ))
-                .font(TextRole::Subheadline)
-                .color(theme.muted()),
-            );
-            if summary.interact(Sense::click()).clicked() {
-                self.advanced_open = !self.advanced_open;
+            if has_rows {
+                ui.add_space(8.0);
+                if action_button(
+                    ui,
+                    theme,
+                    i18n::t(lang, "instances.updateOnGithub"),
+                    Btn::Primary,
+                ) {
+                    action = Some(ListAction::UpdateGithub);
+                }
+                // `<details><summary>` sits on this same row in the reference,
+                // not under it: its `margin-top: 0.5rem` inside a wrapping flex
+                // row only shifts it a little and does not change the row's
+                // height.
+                ui.add_space(8.0);
+                let arrow = if self.advanced_open {
+                    "\u{25BE}"
+                } else {
+                    "\u{25B8}"
+                };
+                let summary = ui.add(
+                    Label::new(format!(
+                        "{arrow} {}",
+                        i18n::t(lang, "instances.advanced")
+                    ))
+                    .font(TextRole::Subheadline)
+                    .color(theme.muted()),
+                );
+                if summary.interact(Sense::click()).clicked() {
+                    self.advanced_open = !self.advanced_open;
+                }
             }
         });
 
@@ -334,7 +338,9 @@ impl Instances {
                 // off the window. A list is a column in both languages.
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                 if self.rows.is_empty() {
-                    self.first_run_panel(ui, lang, theme);
+                    if let Some(asked) = self.first_run_panel(ui, lang, theme) {
+                        action = Some(asked);
+                    }
                 } else {
                     let mut asked: Option<(String, RowAction)> = None;
                     let start_x = ui.max_rect().min.x;
@@ -397,7 +403,8 @@ impl Instances {
     /// The Tauri window's first-run panel: three numbered moves, so an empty
     /// list explains itself instead of looking broken. The actions arrive with
     /// the screens that can carry them out.
-    fn first_run_panel(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+    fn first_run_panel(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) -> Option<ListAction> {
+        let mut asked = None;
         egui::Frame::NONE
             .fill(theme.surface())
             .stroke(egui::Stroke::new(1.0, theme.border()))
@@ -418,27 +425,55 @@ impl Instances {
                             .color(theme.muted()),
                     );
                     ui.add_space(12.0);
-                    for (index, step) in ["new", "add", "git"].iter().enumerate() {
+                    for (index, (step, go)) in [
+                        ("new", ListAction::NewInstance),
+                        ("add", ListAction::AddFolder),
+                        ("git", ListAction::OpenGithub),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
                         let title = format!("firstRun.{step}Title");
                         let body = format!("firstRun.{step}Body");
+                        let action = format!("firstRun.{step}Action");
                         row_ui(ui, lang, 34.0, |ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.spacing_mut().item_spacing.x = 0.0;
                             ui.add(
                                 Label::new(format!("{}.", index + 1))
                                     .color(theme.accent())
                                     .font(TextRole::Headline),
                             );
                             ui.add_space(6.0);
-                            ui.vertical(|ui| {
-                                ui.add(Label::new(i18n::t(lang, &title)));
-                                ui.add(Label::new(i18n::t(lang, &body)).color(theme.muted()));
-                            });
+                            // `flex: 1 1 auto` on the text and the button at the
+                            // end of the row. The text column takes the width
+                            // the button does not, because a label in an RTL row
+                            // claims whatever it is given and would push the
+                            // button past the edge of the card.
+                            let text_w = (ui.available_width() - 132.0).max(120.0);
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(text_w, 34.0),
+                                egui::Layout::top_down(if lang.rtl() {
+                                    egui::Align::Max
+                                } else {
+                                    egui::Align::Min
+                                }),
+                                |ui| {
+                                    ui.add(Label::new(i18n::t(lang, &title)));
+                                    ui.add(
+                                        Label::new(i18n::t(lang, &body)).color(theme.muted()),
+                                    );
+                                },
+                            );
+                            if action_button(ui, theme, i18n::t(lang, &action), Btn::Secondary) {
+                                asked = Some(go);
+                            }
                         });
                         ui.add_space(8.0);
                     }
                     ui.add(Label::new(i18n::t(lang, "firstRun.later")).color(theme.muted()));
                 }
             });
+        asked
     }
 }
 

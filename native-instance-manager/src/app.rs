@@ -1092,6 +1092,9 @@ impl eframe::App for App {
                 screens::instances::ListAction::AddFolder => self.ask_for_folder(PickerMode::Add),
                 screens::instances::ListAction::NewInstance => self.route = Route::Instance,
                 screens::instances::ListAction::UpdateGithub => {}
+                // The Tauri app redirects a legacy `navigate("git")` to Run &
+                // Publish, and that is where the GitHub connection lives.
+                screens::instances::ListAction::OpenGithub => self.route = Route::RunPublish,
             }
         }
 
