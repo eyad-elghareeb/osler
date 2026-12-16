@@ -84,9 +84,70 @@ pub struct Configure {
     /// dialog blocks, and the frame loop must not.
     diagnostics: Option<Receiver<Result<String, String>>>,
     diagnostics_result: Option<Result<String, String>>,
+    /// The config editor's own bar, and the file it edits.
+    config: ConfigEditor,
     /// The GitHub release lookup, on its own thread for the same reason.
     update: Option<Receiver<UpdateOutcome>>,
     update_result: Option<UpdateOutcome>,
+}
+
+/// The config editor: the file, the tab, and the seven fields of its first tab.
+pub struct ConfigEditor {
+    inner: InnerTab,
+    loaded: bool,
+    file: serde_json::Value,
+    site: [String; 7],
+}
+
+impl Default for ConfigEditor {
+    fn default() -> Self {
+        Self {
+            inner: InnerTab::Site,
+            loaded: false,
+            file: serde_json::Value::Null,
+            site: Default::default(),
+        }
+    }
+}
+
+/// The editor's inner bar: the reference has eight tabs, underlined, not the
+/// pills the outer bar uses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InnerTab {
+    Site,
+    Engines,
+    Themes,
+    Defaults,
+    Cloud,
+    Email,
+    Curriculum,
+    Raw,
+}
+
+impl InnerTab {
+    const ORDER: [InnerTab; 8] = [
+        InnerTab::Site,
+        InnerTab::Engines,
+        InnerTab::Themes,
+        InnerTab::Defaults,
+        InnerTab::Cloud,
+        InnerTab::Email,
+        InnerTab::Curriculum,
+        InnerTab::Raw,
+    ];
+
+    fn label_key(self) -> &'static str {
+        match self {
+            InnerTab::Site => "config.tab.site",
+            InnerTab::Engines => "config.tab.engines",
+            InnerTab::Themes => "config.tab.themes",
+            InnerTab::Defaults => "config.tab.defaults",
+            InnerTab::Cloud => "config.tab.cloud",
+            InnerTab::Email => "config.tab.email",
+            InnerTab::Curriculum => "config.tab.curriculum",
+            InnerTab::Raw => "config.tab.raw",
+        }
+    }
 }
 
 /// What the update check found.
@@ -109,6 +170,7 @@ impl Default for Configure {
             tab: Tab::Config,
             change: None,
             toast: None,
+            config: ConfigEditor::default(),
             diagnostics: None,
             diagnostics_result: None,
             update: None,
@@ -138,7 +200,7 @@ impl Configure {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.with_layout(column(lang), |ui| match self.tab {
-                        Tab::Config => config_pending(ui, lang, theme),
+                        Tab::Config => self.config_tab(ui, lang, theme, &ctx),
                         Tab::Settings => self.settings_tab(ui, lang, theme, &ctx),
                     });
                 });
@@ -729,15 +791,256 @@ fn tabbar(ui: &mut egui::Ui, lang: Lang, theme: Theme, active: Tab, picked: &mut
     }
 }
 
-/// The config editor's tab, before it exists. One line, no invented controls.
-fn config_pending(ui: &mut egui::Ui, lang: Lang, theme: Theme) {
-    card(ui, lang, theme, |ui| {
-        ui.add(
-            Label::new(i18n::t(lang, "configure.configPending"))
-                .font(TextRole::Subheadline)
-                .color(theme.muted()),
+impl Configure {
+    /// The config editor: its own bar of eight tabs, and the first tab built.
+    fn config_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        lang: Lang,
+        theme: Theme,
+        ctx: &Arc<osler_core::Ctx>,
+    ) {
+        if !self.config.loaded {
+            self.config.load(ctx);
+        }
+        let Some(root) = ctx.root() else {
+            card(ui, lang, theme, |ui| {
+                ui.add(
+                    Label::new(i18n::t(lang, "project.notPicked"))
+                        .font(TextRole::Subheadline)
+                        .color(theme.muted()),
+                );
+            });
+            return;
+        };
+        if !self.config.file.is_object() {
+            card(ui, lang, theme, |ui| {
+                ui.add(
+                    Label::new(i18n::t(lang, "config.title"))
+                        .font(TextRole::Headline)
+                        .color(theme.muted()),
+                );
+            });
+            return;
+        }
+
+        let mut picked = None;
+        inner_bar(ui, lang, theme, self.config.inner, &mut picked);
+        if let Some(tab) = picked {
+            self.config.inner = tab;
+        }
+        ui.add_space(rhythm::TABS_TO_CARD);
+
+        match self.config.inner {
+            InnerTab::Site => {
+                let mut save = false;
+                card(ui, lang, theme, |ui| {
+                    ui.add(Label::new(i18n::t(lang, "config.tab.site")).font(TextRole::Headline));
+                    ui.add_space(10.0);
+                    let keys = [
+                        ("config.site.name", "config.site.nameHelp"),
+                        ("config.site.shortName", "config.site.shortNameHelp"),
+                        ("config.site.tagline", "config.site.taglineHelp"),
+                        ("config.site.githubRepo", "config.site.githubRepoHelp"),
+                        ("config.site.organisation", "config.site.organisationHelp"),
+                        ("config.site.supportEmail", "config.site.supportEmailHelp"),
+                        ("config.site.url", "config.site.urlHelp"),
+                    ];
+                    for (index, (label, help)) in keys.iter().enumerate() {
+                        field(ui, lang, theme, label, help, &mut self.config.site[index]);
+                        if index + 1 < keys.len() {
+                            ui.add_space(12.0);
+                        }
+                    }
+                    ui.add_space(16.0);
+                    save = crate::screens::content::primary_button_for(
+                        ui,
+                        theme,
+                        i18n::t(lang, "config.save"),
+                    );
+                });
+                if save {
+                    match self.config.save(&root, lang) {
+                        Ok(()) => {
+                            self.toast = Some((i18n::t(lang, "config.saved").to_string(), false));
+                        }
+                        Err(message) => {
+                            self.toast = Some((
+                                i18n::t_args(lang, "toast.error", &[("msg", &message)]),
+                                true,
+                            ));
+                        }
+                    }
+                }
+            }
+            other => {
+                card(ui, lang, theme, |ui| {
+                    ui.add(
+                        Label::new(i18n::t(lang, "configure.configPending"))
+                            .font(TextRole::Subheadline)
+                            .color(theme.muted()),
+                    );
+                });
+            }
+        }
+    }
+}
+
+impl ConfigEditor {
+    fn path(root: &std::path::Path) -> PathBuf {
+        root.join("public").join("osler.config.json")
+    }
+
+    fn load(&mut self, ctx: &osler_core::Ctx) {
+        self.loaded = true;
+        let Some(root) = ctx.root() else { return };
+        let text = std::fs::read_to_string(Self::path(&root)).unwrap_or_default();
+        self.file = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+        let site = self.file.get("site");
+        let take = |field: &str| {
+            site.and_then(|site| site.get(field))
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        self.site = [
+            take("name"),
+            take("shortName"),
+            take("tagline"),
+            take("githubRepo"),
+            take("organisation"),
+            take("supportEmail"),
+            take("url"),
+        ];
+    }
+
+    /// Write the file back, keeping every key this window does not show.
+    fn save(&mut self, root: &std::path::Path, lang: Lang) -> Result<(), String> {
+        let fields = [
+            "name",
+            "shortName",
+            "tagline",
+            "githubRepo",
+            "organisation",
+            "supportEmail",
+            "url",
+        ];
+        if !self.file.is_object() {
+            return Err(i18n::t(lang, "config.title").to_string());
+        }
+        if !self.file.get("site").map(|site| site.is_object()).unwrap_or(false) {
+            self.file["site"] = serde_json::json!({});
+        }
+        if let Some(map) = self.file["site"].as_object_mut() {
+            for (index, field) in fields.iter().enumerate() {
+                // An empty field is written as an empty string, not deleted:
+                // the file keeps every key it had, in the order it had them.
+                let value = self.site[index].trim().to_string();
+                map.insert((*field).to_string(), serde_json::Value::String(value));
+            }
+        }
+        let pretty = serde_json::to_string_pretty(&self.file).map_err(|e| e.to_string())?;
+        std::fs::write(Self::path(root), format!("{pretty}\n")).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+/// The editor's inner bar: eight underlined labels, the active one in the
+/// primary colour with a 2px rule under it.
+fn inner_bar(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    active: InnerTab,
+    picked: &mut Option<InnerTab>,
+) {
+    let palette = theme.palette();
+    let font = egui::FontId::proportional(13.0);
+    let height = 34.0;
+    let width = ui.available_width();
+    let (bar, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let rtl = lang.rtl();
+    let mut x = if rtl { bar.right() } else { bar.left() };
+    for (index, tab) in InnerTab::ORDER.iter().enumerate() {
+        let text = i18n::t(lang, tab.label_key());
+        let measured = crate::text::galley(ui, text.to_string(), font.clone(), theme.muted());
+        let item_width = measured.size().x + 24.0;
+        let rect = Rect::from_min_size(
+            pos2(if rtl { x - item_width } else { x }, bar.top()),
+            Vec2::new(item_width, height),
         );
-    });
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with(("config-inner-tab", index)),
+            Sense::click(),
+        );
+        let is_active = *tab == active;
+        let color = if is_active {
+            palette.primary
+        } else if response.hovered() {
+            theme.text()
+        } else {
+            theme.muted()
+        };
+        let galley = crate::text::galley(ui, text.to_string(), font.clone(), color);
+        ui.painter().galley(
+            pos2(
+                rect.center().x - galley.size().x / 2.0,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            color,
+        );
+        if is_active {
+            let rule = Rect::from_min_size(
+                pos2(rect.left(), rect.bottom() - 2.0),
+                Vec2::new(rect.width(), 2.0),
+            );
+            ui.painter().rect_filled(rule, 0.0, palette.primary);
+        }
+        if response.clicked() {
+            *picked = Some(*tab);
+        }
+        x = if rtl { x - item_width } else { x + item_width };
+    }
+    let line = Rect::from_min_size(
+        pos2(bar.left(), bar.bottom() - 1.0),
+        Vec2::new(bar.width(), 1.0),
+    );
+    ui.painter().rect_filled(line, 0.0, theme.border());
+}
+
+/// One labelled field: the label, the input, and the line that says what it
+/// feeds and what happens when it is left empty.
+fn field(ui: &mut egui::Ui, lang: Lang, theme: Theme, label: &str, help: &str, value: &mut String) {
+    let palette = theme.palette();
+    ui.add(
+        Label::new(i18n::t(lang, label))
+            .text_size(13.0)
+            .color(theme.muted()),
+    );
+    ui.add_space(6.0);
+    let width = ui.available_width();
+    egui::Frame::NONE
+        .fill(palette.surface_2)
+        .stroke(Stroke::new(1.0, palette.border_strong))
+        .corner_radius(metrics::RADIUS_SM)
+        .inner_margin(egui::Margin::symmetric(12, 6))
+        .show(ui, |ui| {
+            ui.add_sized(
+                [width - 26.0, 20.0],
+                egui::TextEdit::singleline(value)
+                    .frame(egui::Frame::NONE)
+                    .text_color(theme.text())
+                    .font(egui::FontId::proportional(13.0)),
+            );
+        });
+    ui.add_space(4.0);
+    ui.add(
+        Label::new(i18n::t(lang, help))
+            .text_size(11.0)
+            .color(theme.dim()),
+    );
 }
 
 /// The language card's two options: `grid grid-2` capped at 480px, each a card
