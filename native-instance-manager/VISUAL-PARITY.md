@@ -82,6 +82,11 @@ The stylesheet asks for `"Geist", "Cairo", system-ui, …` and there is no
 web window resolves Geist and Cairo from whatever is installed, and falls back to
 `system-ui` when they are not.
 
+The Tauri window on a machine without those two fonts installed shows whatever
+`system-ui` resolves to (Segoe UI on Windows), so its own appearance there is a
+fallback and not the design; the harness injects `@font-face` for the bundled
+files so the reference and our render use the same faces.
+
 For 1:1 we ship the real files rather than hoping for the same fallback: Geist
 for Latin, Cairo for Arabic, bundled in the crate and registered with egui before
 the first frame. Both are open fonts (Geist is Vercel's, Cairo is Google's), so

@@ -22,6 +22,7 @@ use fastframe_ui::{Button, Label, TextRole};
 use crate::i18n::{self, Lang};
 use crate::screens::{data_label, row_ui};
 use crate::theme::Theme;
+use crate::tokens::metrics;
 use osler_core::instances::{self, InstanceRow};
 
 pub struct Instances {
@@ -62,31 +63,42 @@ impl Instances {
 
     fn body(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<osler_core::Ctx>) {
         ui.add_space(18.0);
-        row_ui(ui, lang, 34.0, |ui| {
-            // The title hugs its text; the subtitle takes what is left. A label
-            // whose text reads right to left spans the width it is given, so a
-            // second one after it would be left with nothing: the wrapping
-            // label goes last in every row.
+        row_ui(ui, lang, 36.0, |ui| {
+            // `.view-header h1 { font-size: 1.5rem; font-weight: 700 }` with the
+            // subtitle `.subtitle { font-size: 0.8125rem }` beside it, 16px apart
+            // (`gap: 1rem`). The title hugs its text; the subtitle takes what is
+            // left. A label whose text reads right to left spans the width it is
+            // given, so a second one after it would be left with nothing: the
+            // wrapping label goes last in every row.
             ui.add(
                 Label::new(i18n::t(lang, "instances.title"))
-                    .font(TextRole::Title)
+                    .text_size(24.0)
                     .align(egui::Align::Min),
             );
-            ui.add_space(8.0);
-            ui.add(Label::new(i18n::t(lang, "instances.subtitle")).color(theme.muted()));
+            ui.add_space(16.0);
+            ui.add(
+                Label::new(i18n::t(lang, "instances.subtitle"))
+                    .text_size(13.0)
+                    .color(theme.muted()),
+            );
         });
-        ui.add_space(12.0);
+        // `.view-header { margin-bottom: 1.25rem }`
+        ui.add_space(20.0);
 
         let mut refresh = false;
-        row_ui(ui, lang, 26.0, |ui| {
+        row_ui(ui, lang, 30.0, |ui| {
             if ui
                 .add(Button::ghost(i18n::t(lang, "common.refresh")).small())
                 .clicked()
             {
                 refresh = true;
             }
-            ui.add_space(8.0);
-            ui.add(Label::new(not_built_note(lang)).color(theme.muted()));
+            ui.add_space(10.0);
+            ui.add(
+                Label::new(not_built_note(lang))
+                    .text_size(13.0)
+                    .color(theme.muted()),
+            );
         });
         ui.add_space(12.0);
 
@@ -97,6 +109,7 @@ impl Instances {
                     "instances.defaultRoot",
                     &[("path", &default_root)],
                 ))
+                .text_size(13.0)
                 .color(theme.muted()),
             );
             ui.add_space(8.0);
@@ -132,15 +145,22 @@ impl Instances {
         egui::Frame::NONE
             .fill(theme.surface())
             .stroke(egui::Stroke::new(1.0, theme.border()))
-            .corner_radius(10.0)
-            .inner_margin(18.0)
+            .corner_radius(metrics::RADIUS_LG)
+            .inner_margin(egui::Margin::symmetric(
+                metrics::CARD_PAD_X as i8,
+                metrics::CARD_PAD_Y as i8,
+            ))
             .show(ui, |ui| {
                 // The card is as wide as the column, like the app's cards.
                 ui.set_width(ui.available_width());
                 {
-                    ui.add(Label::new(i18n::t(lang, "firstRun.title")).font(TextRole::Headline));
+                    ui.add(Label::new(i18n::t(lang, "firstRun.title")).text_size(14.0));
                     ui.add_space(4.0);
-                    ui.add(Label::new(i18n::t(lang, "firstRun.intro")).color(theme.muted()));
+                    ui.add(
+                        Label::new(i18n::t(lang, "firstRun.intro"))
+                            .text_size(13.0)
+                            .color(theme.muted()),
+                    );
                     ui.add_space(12.0);
                     for (index, step) in ["new", "add", "git"].iter().enumerate() {
                         let title = format!("firstRun.{step}Title");
@@ -169,13 +189,16 @@ fn row_card(ui: &mut egui::Ui, lang: Lang, theme: Theme, instance: &InstanceRow)
     egui::Frame::NONE
         .fill(theme.surface())
         .stroke(egui::Stroke::new(1.0, theme.border()))
-        .corner_radius(10.0)
-        .inner_margin(16.0)
+        .corner_radius(metrics::RADIUS_LG)
+        .inner_margin(egui::Margin::symmetric(
+            metrics::CARD_PAD_X as i8,
+            metrics::CARD_PAD_Y as i8,
+        ))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             {
                 row_ui(ui, lang, 26.0, |ui| {
-                    ui.add(Label::new(&instance.name).font(TextRole::Headline));
+                    ui.add(Label::new(&instance.name).text_size(14.0));
                     ui.add_space(8.0);
                     let ready = instance.exists && instance.is_instance;
                     let (text, color) = if ready {
@@ -183,13 +206,21 @@ fn row_card(ui: &mut egui::Ui, lang: Lang, theme: Theme, instance: &InstanceRow)
                     } else {
                         ("instances.broken", theme.danger())
                     };
-                    ui.add(Label::new(i18n::t(lang, text)).color(color));
+                    ui.add(Label::new(i18n::t(lang, text)).text_size(13.0).color(color));
                 });
                 ui.add_space(2.0);
-                ui.add(data_label(instance.path.clone(), lang).color(theme.muted()));
+                ui.add(
+                    data_label(instance.path.clone(), lang)
+                        .text_size(13.0)
+                        .color(theme.muted()),
+                );
 
                 if instance.repo.is_empty() {
-                    ui.add(Label::new(i18n::t(lang, "instances.repoNone")).color(theme.muted()));
+                    ui.add(
+                        Label::new(i18n::t(lang, "instances.repoNone"))
+                            .text_size(13.0)
+                            .color(theme.muted()),
+                    );
                 } else {
                     ui.add(
                         Label::new(i18n::t_args(
@@ -197,6 +228,7 @@ fn row_card(ui: &mut egui::Ui, lang: Lang, theme: Theme, instance: &InstanceRow)
                             "instances.repoLinked",
                             &[("repo", &instance.repo), ("branch", &instance.branch)],
                         ))
+                        .text_size(13.0)
                         .color(theme.muted()),
                     );
                 }

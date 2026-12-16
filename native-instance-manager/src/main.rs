@@ -17,6 +17,7 @@ mod platform;
 mod screens;
 mod strings;
 mod theme;
+mod tokens;
 
 use std::sync::Arc;
 
