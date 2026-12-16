@@ -26,6 +26,8 @@ fn png(name: &str) -> &'static [u8] {
         "content" => include_bytes!("../icons/content.png"),
         "migrations" => include_bytes!("../icons/migrations.png"),
         "prereq" => include_bytes!("../icons/prereq.png"),
+        // The Instances view's own title icon: svgIcon("M3 7h18M3 12h18M3 17h10", 20).
+        "title-instances" => include_bytes!("../icons/title-instances.png"),
         other => panic!("no icon named {other}"),
     }
 }

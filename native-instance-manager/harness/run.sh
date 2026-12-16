@@ -7,12 +7,13 @@ size="${2:-1440,900}"
 ref=$(mktemp -d)
 cp -r "$repo/tauri-admin/frontend/." "$ref/"
 cp "$here/fonts.css" "$ref/harness-fonts.css"
+cp "$here/still.css" "$ref/harness-still.css"
 cp "$here/stub.js" "$ref/harness-stub.js"
 python3 - "$ref/index.html" <<'PY'
 import sys
 path = sys.argv[1]
 html = open(path).read()
-html = html.replace("<head>", '<head>\n  <script src="harness-stub.js"></script>\n  <link rel="stylesheet" href="harness-fonts.css" />', 1)
+html = html.replace("<head>", '<head>\n  <script src="harness-stub.js"></script>\n  <link rel="stylesheet" href="harness-fonts.css" />\n  <link rel="stylesheet" href="harness-still.css" />', 1)
 open(path, "w").write(html)
 PY
 mkdir -p "$out"

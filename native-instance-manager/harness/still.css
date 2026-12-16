@@ -1,0 +1,14 @@
+/* A screenshot must not catch a transition.
+ *
+ * `.view.osler-fade-in` animates opacity from 0, and the nav rows carry
+ * `transition: all 0.15s`. Both are correct in the running app and both make a
+ * capture lie: the Arabic capture came out with every card at a fraction of its
+ * contrast because the fade was still running when the frame was taken. Frozen
+ * here, the reference shows the settled state.
+ */
+*,
+*::before,
+*::after {
+  animation: none !important;
+  transition: none !important;
+}
