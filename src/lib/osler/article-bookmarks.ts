@@ -9,7 +9,7 @@
  * when `a > (d ?? 0)`, so a re-add after a removal wins, and a remote merge is
  * a per-field max, which converges no matter which device syncs first.
  */
-import { readLocal, writeLocal } from "./local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 
 export const ARTICLE_BOOKMARKS_KEY = "osler-article-bookmarks";
 

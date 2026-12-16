@@ -7,7 +7,7 @@
  * wrong-typed or out-of-range value falls back to the default instead of
  * reaching the page as `NaNpx` / `0px` text with an undefined line height.
  */
-import { readLocal, writeLocal } from "./local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 
 export type FontFamilyPref = "serif" | "sans";
 export type LineSpacingPref = "compact" | "cozy" | "relaxed";

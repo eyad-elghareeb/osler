@@ -17,7 +17,7 @@
  *    the user wants less motion, we suppress haptics too (they're a form
  *    of motion feedback).
  */
-import { readLocal, writeLocal } from "../local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 
 export type HapticPatternName =
   | "light"

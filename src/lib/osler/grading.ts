@@ -6,7 +6,7 @@
 import type { WrittenEvaluation } from "./storage";
 import { rubricText } from "./qbank-pool";
 import { geminiRequest, hasGeminiAccess } from "./gemini-transport";
-import { readLocal, writeLocal, removeLocal } from "./local";
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 
 // Resolve at CALL time: config may load after this module is evaluated.
 export const WRITTEN_PASSING_PERCENT = 50;

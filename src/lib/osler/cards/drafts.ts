@@ -1,4 +1,4 @@
-import { readLocal, writeLocal } from "../local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import type { CardDraft } from "./types";
 
 /**

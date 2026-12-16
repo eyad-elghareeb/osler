@@ -24,7 +24,7 @@
  *      anything its background flush already reported.
  */
 
-import { readLocal, writeLocal } from "./local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import {
   fetchQuestionStats,
   reportQuestionStats,

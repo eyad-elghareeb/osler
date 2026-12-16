@@ -11,7 +11,7 @@
  * configuration an admin publishes, and an experiment is not something one
  * student's browser should be able to change for everyone.
  */
-import { readLocal, writeLocal } from "./local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 
 export type ExperimentalFeature = "annotations";
 

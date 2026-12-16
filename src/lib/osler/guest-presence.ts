@@ -10,7 +10,7 @@
  * silently dropped. Never throws into the session flow.
  */
 
-import { readLocal, writeLocal } from "./local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { cloudEnabled, readCloudSession, reportGuestPresence } from "@/lib/osler/cloud";
 import { getContributorId } from "@/lib/osler/question-stats";
 

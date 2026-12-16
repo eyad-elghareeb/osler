@@ -1,5 +1,5 @@
 /** Persistence for the P2P pairing secret. Unpair removes it. */
-import { readLocal, writeLocal, removeLocal } from "../local";
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 const KEY = "osler_p2p_pairing";
 
 export function loadPairingSecret(): string | null {

@@ -1,4 +1,4 @@
-import { readLocal, writeLocal, removeLocal } from "./local";
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import type { StringKey } from "@/lib/osler/i18n";
 
 export type ShortcutScope = "global" | "qbank" | "flashcard" | "reader" | "videos" | "admin";

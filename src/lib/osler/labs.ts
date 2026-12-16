@@ -1,4 +1,4 @@
-import { readLocal, writeLocal, removeLocal } from "./local";
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 
 export type LabCategory = "chem" | "hem" | "abg" | "coag" | "other";
 

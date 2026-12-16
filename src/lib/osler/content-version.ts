@@ -27,7 +27,7 @@
  * (focus / visibility) always checks immediately regardless of cadence.
  */
 
-import { readLocal, writeLocal } from "./local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { getConfig } from "./config";
 import { ensureGuestCredential } from "./guest-credential";
 

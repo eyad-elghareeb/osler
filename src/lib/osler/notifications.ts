@@ -19,7 +19,7 @@
  *   fetch it through the existing public `/v1/content/` endpoint.
  */
 
-import { readLocal, writeLocal } from "./local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { getConfig, enabledEngines } from "@/lib/osler/config";
 import { readCloudSession } from "@/lib/osler/cloud";
 import { ensureGuestCredential, contentRequestHeaders } from "@/lib/osler/guest-credential";

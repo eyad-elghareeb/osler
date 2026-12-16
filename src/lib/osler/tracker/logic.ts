@@ -4,7 +4,7 @@
  * No I/O, no React — unit-testable on its own.
  */
 
-import { readLocal } from "../local";
+import { readLocal } from "@/lib/osler/local";
 import {
   TRACKER_COLORS,
   type TrackerBoard,

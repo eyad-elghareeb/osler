@@ -14,7 +14,7 @@
 
 6. **Engine metadata comes from `ENGINE_META` in `@/lib/osler/content.ts`.** Never hardcode engine labels, colors, or icons.
 
-7. **Progress and user data uses `@/lib/osler/storage`.** This is an IndexedDB-backed reactive store with in-memory cache. Import the `storage` singleton — never access `localStorage` or IndexedDB directly.
+7. **Progress and user data uses `@/lib/osler/storage`.** This is an IndexedDB-backed reactive store with in-memory cache. Import the `storage` singleton — never access `localStorage` or IndexedDB directly. The one exception is a device-level boolean or string that has to be read synchronously before the store hydrates (a theme, a language, a flag the login screen checks on first paint): those go through `readLocal` / `writeLocal` / `removeLocal` / `readSession` / `writeSession` / `removeSession` in `@/lib/osler/local`, which swallow a refused store and report whether a write landed. `npm run audit:local-storage` fails the build on any other direct access, and on a file that grows its count; the only exemptions are the inline pre-paint `<script>` strings in `src/app/layout.tsx`, `theme-provider.tsx` and `i18n/index.ts`, which cannot import a module.
 
 8. **Use `framer-motion` for animations.** Import `motion` from `framer-motion`. Use `AnimatePresence` for mount/unmount transitions. Keep durations under 0.3s for UI elements.
 

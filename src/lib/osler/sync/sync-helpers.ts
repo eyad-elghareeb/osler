@@ -1,4 +1,4 @@
-import { readLocal } from "../local";
+import { readLocal } from "@/lib/osler/local";
 import { storage, videoProgress, videoWatch } from "@/lib/osler/storage";
 import type { SyncPayload } from "./sync-protocol";
 import { assertSaneTimestamps } from "./p2p-guard";

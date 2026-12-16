@@ -50,7 +50,7 @@
  *      (Override with `localStorage.osler_analytics_force = "1"`.)
  */
 
-import { readLocal, writeLocal } from "./local";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { getConfig } from "@/lib/osler/config";
 import { readCloudSession } from "@/lib/osler/cloud";
 import { ensureGuestCredential, guestCredentialHeaders } from "@/lib/osler/guest-credential";
