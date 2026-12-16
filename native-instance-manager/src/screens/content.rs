@@ -509,11 +509,17 @@ fn card(ui: &mut egui::Ui, lang: Lang, theme: Theme, kind: &str, pack: &Value, r
                 // The first tag decides the paragraph's direction, and most of
                 // these are Latin terms, so in Arabic the line is opened with a
                 // right-to-left mark to start at the card's own edge.
-                let joined = tags.join(" \u{00B7} ");
+                // The separator is wrapped in right-to-left marks in Arabic.
+                // Without them a Latin tag, the separator and the next Latin tag
+                // read as one left-to-right run, so the pair stayed in manifest
+                // order inside the line and the first tag did not land on the
+                // right edge. The marks end the run at every separator, so each
+                // tag is placed right to left while its own letters stay left to
+                // right, which is what the manifest order means in Arabic.
                 let text = if lang.rtl() {
-                    format!("\u{200F}{joined}")
+                    format!("\u{200F}{}", tags.join("\u{200F} \u{00B7} \u{200F}"))
                 } else {
-                    joined
+                    tags.join(" \u{00B7} ")
                 };
                 ui.add(
                     Label::new(text)
