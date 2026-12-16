@@ -991,7 +991,16 @@ export const storage = {
     dispatchChange("osler-progress-changed");
   },
 
-  async clearAll() {
+  /**
+   * Tombstone every answered question, so the clear propagates to other
+   * devices.
+   *
+   * The writes are awaited and a refusal is thrown, because the caller is a
+   * destructive button that reports "cleared": swallowing the failure would
+   * show an empty screen now and put the progress back on the next reload,
+   * with the user already told it was gone.
+   */
+  async clearAll(): Promise<void> {
     const now = Date.now();
     const targetKeys: string[] = [];
     for (const [k, v] of memoryCache) {
@@ -999,11 +1008,21 @@ export const storage = {
         targetKeys.push(k);
       }
     }
+    const writes: Promise<unknown>[] = [];
     for (const k of targetKeys) {
       const v = memoryCache.get(k) as QuestionRecord;
       const record = { ...v, timestamp: now, deletedAt: now };
       setCached("progress", k.replace("progress:", ""), record);
-      idbPut("progress", k.replace("progress:", ""), record).catch(console.warn);
+      writes.push(idbPut("progress", k.replace("progress:", ""), record));
+    }
+    try {
+      await Promise.all(writes);
+    } catch (error) {
+      // The cache already holds the tombstones; rehydrate so the screen stops
+      // claiming a clear that did not happen.
+      await storage.ensureCacheHydrated().catch(() => {});
+      dispatchChange("osler-progress-changed");
+      throw error;
     }
     dispatchChange("osler-progress-changed");
   },

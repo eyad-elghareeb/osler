@@ -529,6 +529,34 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- danger zone: "cleared" may only be said after the writes landed -------
+// clearAll tombstones every answered question; those writes are the clear. It
+// used to fire them with .catch(console.warn) from a sync method, so the
+// button toasted "cleared" while the writes were still in flight (and stayed
+// silent when they were refused, putting the progress back on reload).
+{
+  const storage = read("src/lib/osler/storage.ts");
+  const start = storage.indexOf("async clearAll(");
+  check(start !== -1, "storage.clearAll must be async so its caller can await the tombstones");
+  const body = start === -1 ? "" : storage.slice(start, storage.indexOf("dispatchChange(", start) + 400);
+  check(
+    !/idbPut\([^)]*\)\s*\.catch\(/.test(body),
+    "storage.clearAll must not swallow a refused tombstone write",
+  );
+  check(/await Promise\.all\(writes\)/.test(body), "storage.clearAll must await every tombstone write");
+
+  const danger = read("src/components/osler/settings/danger-section.tsx");
+  const awaitAt = danger.indexOf("await storage.clearAll();");
+  check(awaitAt !== -1, "the danger zone must await storage.clearAll()");
+  const toastAt = danger.indexOf('t("settings.danger.clearedAll")');
+  check(toastAt !== -1, "the danger zone must still report the clear");
+  check(
+    awaitAt !== -1 && toastAt !== -1 && toastAt > awaitAt,
+    "the danger zone must not report cleared before the clear resolved",
+  );
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The

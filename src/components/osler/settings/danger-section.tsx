@@ -62,13 +62,15 @@ export function DangerZoneSection() {
     };
   }, []);
 
-  const handleClearProgress = () => {
+  const handleClearProgress = async () => {
     if (typeof window === "undefined") return;
     setClearing(true);
     setClearError("");
     haptic("warning");
     try {
-      storage.clearAll();
+      // Awaited: the tombstones are the clear, so "cleared" may only be said
+      // once the writes landed.
+      await storage.clearAll();
       setProgressCount(0);
       setConfirmClear(false);
       haptic("success");
