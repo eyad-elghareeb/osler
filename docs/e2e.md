@@ -73,6 +73,10 @@ boundaries. Only a real build in CI proves those.
 - A stub that returns `{}` for `/v1/admin/me` makes the admin shell throw on
   `user.role`, which reads like a page defect and is not. Both harnesses answer
   that path with the session user.
+- A resource that fails with `net::ERR_CONNECTION_*` means the dev server went
+  away, not that the app is broken: those are filtered out of the console-error
+  check and the flow's own assertions decide. Chrome dying between flows is
+  handled by one relaunch, with a note in the output.
 - On a small machine the dev server and Chrome compete for memory: launch
   Chrome with `--disable-dev-shm-usage --disable-gpu --no-zygote`, or it fails
   to open a tab mid-sweep.

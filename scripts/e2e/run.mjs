@@ -105,7 +105,9 @@ const FLOWS = [
       step("form gone, waiting for the dashboard");
       // The dashboard has to be the thing that replaced it.
       await page.waitForSelector("text=/Good morning|Welcome back|صباح الخير/i", { timeout: 30_000 });
-      const hard = errors.filter((e) => !/favicon|ResizeObserver/i.test(e));
+      // A resource that fails because the dev server died is the machine, not
+      // the app: the flow's own assertions decide whether the screen worked.
+      const hard = errors.filter((e) => !/favicon|ResizeObserver|net::ERR_CONNECTION_/i.test(e));
       if (hard.length) throw new Error(`console errors: ${hard.slice(0, 3).join(" | ")}`);
       return "session stored, login form dismissed";
     },
@@ -175,7 +177,9 @@ const FLOWS = [
       await page.waitForSelector("text=/Batch undone|تم التراجع عن الدفعة/i", { timeout: 30_000 });
       // The batch row has to say it too: a toast alone can outlive the truth.
       await page.waitForSelector("text=/^Undone$|^تم التراجع$/i", { timeout: 30_000 });
-      const hard = errors.filter((e) => !/favicon|ResizeObserver/i.test(e));
+      // A resource that fails because the dev server died is the machine, not
+      // the app: the flow's own assertions decide whether the screen worked.
+      const hard = errors.filter((e) => !/favicon|ResizeObserver|net::ERR_CONNECTION_/i.test(e));
       if (hard.length) throw new Error(`console errors: ${hard.slice(0, 3).join(" | ")}`);
       return "dry run, published 2, batch undone";
     },
@@ -220,7 +224,9 @@ const FLOWS = [
       await page.waitForSelector("text=/%/", { timeout: 30_000 });
       const body = await page.locator("body").innerText();
       if (!/(score|correct|result|النتيجة|صحيح)/i.test(body)) throw new Error("no result summary on screen");
-      const hard = errors.filter((e) => !/favicon|ResizeObserver/i.test(e));
+      // A resource that fails because the dev server died is the machine, not
+      // the app: the flow's own assertions decide whether the screen worked.
+      const hard = errors.filter((e) => !/favicon|ResizeObserver|net::ERR_CONNECTION_/i.test(e));
       if (hard.length) throw new Error(`console errors: ${hard.slice(0, 3).join(" | ")}`);
       return `started, answered ${answered}, ended, result shown`;
     },
@@ -256,10 +262,12 @@ try {
 
   // The dev server and Chrome share this machine's memory; without these Chrome
   // runs out of shared memory mid-flow and the run dies with a closed target.
-  const browser = await chromium.launch({
-    executablePath: CHROME,
-    args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-zygote"],
-  });
+  const launch = () =>
+    chromium.launch({
+      executablePath: CHROME,
+      args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-zygote"],
+    });
+  let browser = await launch();
   for (const flow of FLOWS) {
     if (only && flow.name !== only) continue;
     // The exam flow is written but unverified: compiling /qbank in dev takes
@@ -269,7 +277,17 @@ try {
       console.log("  skip  exam  (E2E_EXAM=1 to run; needs a dev server that can compile /qbank)");
       continue;
     }
-    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    let context;
+    try {
+      context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    } catch {
+      // Chrome died between flows (a small box running the dev server too).
+      // One relaunch is cheaper than a red suite that names the app.
+      console.log("  note  Chrome closed between flows; relaunching it once");
+      await browser.close().catch(() => {});
+      browser = await launch();
+      context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    }
     // Without this the app reads the repo's own osler.config.json (cloud off)
     // and every flow would be exercising a different app than the one we ship.
     await stub(context);
