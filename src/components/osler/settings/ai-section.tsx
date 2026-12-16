@@ -13,6 +13,7 @@ import { FormField } from "@/components/osler/ui-primitives";
 import {
   GEMINI_MODELS as MODELS,
   GEMINI_LIVE_MODELS as OSCE_VOICE_MODELS,
+  modelOptionLabel,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GEMINI_LIVE_MODEL,
 } from "@/lib/osler/gemini-models";
@@ -314,7 +315,7 @@ export function AiSettingsSection() {
               className="w-full h-9 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
             >
               {MODELS.map(([id, label]) => (
-                <option key={id} value={id}>{label}</option>
+                <option key={id} value={id}>{modelOptionLabel(label, t)}</option>
               ))}
             </select>
           </FormField>
@@ -368,7 +369,7 @@ export function AiSettingsSection() {
                   className="w-full h-9 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
                 >
                   {OSCE_VOICE_MODELS.map(([id, label]) => (
-                    <option key={id} value={id}>{label}</option>
+                    <option key={id} value={id}>{modelOptionLabel(label, t)}</option>
                   ))}
                 </select>
               </FormField>
