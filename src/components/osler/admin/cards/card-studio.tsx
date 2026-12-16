@@ -317,11 +317,15 @@ export function CardStudio({ initialSpec, compact = false }: CardStudioProps = {
   // ── Drafts ─────────────────────────────────────────────────────────────
   const handleSaveDraft = () => {
     const id = freshId("card");
-    saveCardDraft({ id, name: draftName.trim() || t("admin.cards.drafts.namePlaceholder"), spec, updatedAt: Date.now() });
+    const saved = saveCardDraft({ id, name: draftName.trim() || t("admin.cards.drafts.namePlaceholder"), spec, updatedAt: Date.now() });
     setDrafts(listCardDrafts());
     setDraftName("");
-    haptic("success");
-    toast({ title: t("admin.cards.drafts.saved") });
+    haptic(saved ? "success" : "error");
+    toast(
+      saved
+        ? { title: t("admin.cards.drafts.saved") }
+        : { title: t("admin.cards.drafts.saveFailed"), variant: "destructive" },
+    );
   };
 
   const handleOpenDraft = (draft: CardDraft) => {

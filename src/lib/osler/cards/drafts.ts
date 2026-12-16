@@ -23,11 +23,15 @@ function readAll(): CardDraft[] {
   }
 }
 
-function writeAll(drafts: CardDraft[]) {
+/** True when the write landed. A full or unavailable store must not break the
+ *  studio, but the caller still has to know: a "Draft saved" toast over a
+ *  rejected write is a claim the store never made. */
+function writeAll(drafts: CardDraft[]): boolean {
   try {
     window.localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts));
+    return true;
   } catch {
-    // A full or unavailable store must not break the studio.
+    return false;
   }
 }
 
@@ -41,10 +45,11 @@ export function getCardDraft(id: string): CardDraft | null {
   return readAll().find((draft) => draft.id === id) ?? null;
 }
 
-/** Insert or update a draft, keeping the list short. */
-export function saveCardDraft(draft: CardDraft): void {
+/** Insert or update a draft, keeping the list short. Returns false when the
+ *  store refused the write. */
+export function saveCardDraft(draft: CardDraft): boolean {
   const others = readAll().filter((existing) => existing.id !== draft.id);
-  writeAll([draft, ...others].slice(0, MAX_DRAFTS));
+  return writeAll([draft, ...others].slice(0, MAX_DRAFTS));
 }
 
 /** Forget a draft. */

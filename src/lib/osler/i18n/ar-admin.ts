@@ -2482,6 +2482,7 @@ export const arAdmin = {
     "admin.cards.drafts.namePlaceholder": "بطاقة بلا اسم",
     "admin.cards.drafts.save": "احفظ المسودّة",
     "admin.cards.drafts.saved": "حُفظت المسودّة في هذا المتصفّح.",
+    "admin.cards.drafts.saveFailed": "تعذّر حفظ المسودّة: رفض هذا المتصفّح الكتابة. انسخ عملك قبل المغادرة.",
     "admin.cards.drafts.empty": "لا توجد مسودّات محفوظة بعد.",
     "admin.cards.drafts.open": "افتح",
     "admin.cards.drafts.delete": "احذف",

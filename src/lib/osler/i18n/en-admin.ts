@@ -2482,6 +2482,7 @@ export const enAdmin = {
     "admin.cards.drafts.namePlaceholder": "Untitled card",
     "admin.cards.drafts.save": "Save draft",
     "admin.cards.drafts.saved": "Draft saved in this browser.",
+    "admin.cards.drafts.saveFailed": "Could not save the draft: this browser refused the write. Copy your work before leaving.",
     "admin.cards.drafts.empty": "No saved drafts yet.",
     "admin.cards.drafts.open": "Open",
     "admin.cards.drafts.delete": "Delete",

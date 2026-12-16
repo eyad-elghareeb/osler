@@ -270,6 +270,21 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 }
 
 
+// --- card drafts: a green "Draft saved" over a refused write --------------
+// Same ruling as the notes autosave: the store's write is best-effort, but the
+// toast must not claim a save the store refused.
+const cardDrafts = read("src/lib/osler/cards/drafts.ts");
+check(/export function saveCardDraft\(draft: CardDraft\): boolean/.test(cardDrafts), "saveCardDraft must report whether the write landed");
+check(/return writeAll\(\[draft, \.\.\.others\]/.test(cardDrafts), "saveCardDraft must return the write outcome, not discard it");
+check(/function writeAll\(drafts: CardDraft\[\]\): boolean/.test(cardDrafts), "writeAll must report whether the write landed");
+const cardStudio = read("src/components/osler/admin/cards/card-studio.tsx");
+check(/const saved = saveCardDraft\(/.test(cardStudio), "the studio must look at the save outcome");
+check(/admin\.cards\.drafts\.saveFailed/.test(cardStudio), "the studio must say when a draft could not be saved");
+for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-admin.ts"]) {
+  check(read(dict).includes('"admin.cards.drafts.saveFailed"'), `${dict} is missing admin.cards.drafts.saveFailed`);
+}
+
+
 // --- the class, generically ----------------------------------------------
 // Every admin file that renders an empty state must have decided about failure
 // before it: either a failure branch of its own, or a parent that gates it. The
