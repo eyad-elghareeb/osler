@@ -258,6 +258,10 @@ export function folderIndex(folders: NoteFolderRecord[], notes: NoteRecord[]) {
 export function useNoteDraft() {
   const [activeNote, setActiveNote] = React.useState<NoteRecord | null>(null);
   const [saving, setSaving] = React.useState(false);
+  // A rejected write used to leave the editor on its green "Saved" check (the
+  // spinner cleared only on the success path), so a note that never reached
+  // IndexedDB looked saved. The editor reads this instead of guessing.
+  const [saveFailed, setSaveFailed] = React.useState(false);
   const saveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeNoteRef = React.useRef<NoteRecord | null>(null);
   activeNoteRef.current = activeNote;
@@ -271,8 +275,14 @@ export function useNoteDraft() {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       setSaving(true);
       saveTimerRef.current = setTimeout(async () => {
-        await notesStore.save(next);
-        setSaving(false);
+        try {
+          await notesStore.save(next);
+          setSaveFailed(false);
+        } catch {
+          setSaveFailed(true);
+        } finally {
+          setSaving(false);
+        }
       }, 400);
     },
     [activeNote]
@@ -285,10 +295,30 @@ export function useNoteDraft() {
     const note = activeNoteRef.current;
     if (!note) return;
     setSaving(true);
-    void notesStore.save(note).then(() => setSaving(false));
+    void notesStore
+      .save(note)
+      .then(() => setSaveFailed(false))
+      .catch(() => setSaveFailed(true))
+      .finally(() => setSaving(false));
   }, []);
 
-  return { activeNote, setActiveNote, saving, updateActive, flushSave };
+  /** Re-run the write that failed, not the load: the note in the editor is the
+   *  newest state, and it is the thing that did not reach storage. */
+  const retrySave = React.useCallback(async () => {
+    const note = activeNoteRef.current;
+    if (!note) return;
+    setSaving(true);
+    try {
+      await notesStore.save(note);
+      setSaveFailed(false);
+    } catch {
+      setSaveFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }, []);
+
+  return { activeNote, setActiveNote, saving, saveFailed, updateActive, flushSave, retrySave };
 }
 
 /* ── Selection bar / move picker ────────────────────────────────────── */

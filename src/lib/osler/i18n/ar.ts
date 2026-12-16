@@ -1064,6 +1064,7 @@ export const ar = {
     "qbank.notes.editor.tagPlaceholder": "أضف وسمًا…",
     "qbank.notes.editor.delete": "حذف الملاحظة",
     "qbank.notes.editor.saving": "جارٍ الحفظ…",
+    "qbank.notes.editor.saveFailed": "لم يُحفظ",
     "qbank.notes.editor.saved": "محفوظ",
     "qbank.notes.editor.placeholder": "اكتب ملاحظتك بصيغة ماركداون…",
     "qbank.notes.count": "{n} ملاحظة",

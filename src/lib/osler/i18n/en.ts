@@ -1064,6 +1064,7 @@ export const en = {
     "qbank.notes.editor.tagPlaceholder": "Add tag…",
     "qbank.notes.editor.delete": "Delete note",
     "qbank.notes.editor.saving": "Saving…",
+    "qbank.notes.editor.saveFailed": "Not saved",
     "qbank.notes.editor.saved": "Saved",
     "qbank.notes.editor.placeholder": "Write your note in markdown…",
     "qbank.notes.count": "{n} notes",

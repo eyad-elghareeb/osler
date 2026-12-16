@@ -118,6 +118,31 @@ check(
   "every analytics panel must go through the gate",
 );
 
+
+// --- notes autosave: a green "Saved" over a rejected write ----------------
+// The same lie as an empty list over a failed load, and worse in one way: the
+// person stops worrying about their work. The success affordance must be
+// unreachable while the write is rejected, and the retry must re-run the write.
+const noteDraft = read("src/components/osler/notes/shared.tsx");
+check(/setSaveFailed\(true\)/.test(noteDraft), "note autosave must record a rejected write");
+check(
+  /catch \{\s*setSaveFailed\(true\);\s*\} finally \{\s*setSaving\(false\);/.test(noteDraft),
+  "note autosave must clear the spinner on the failure path too",
+);
+check(/\.catch\(\(\) => setSaveFailed\(true\)\)/.test(noteDraft), "flushSave must not drop a rejected write");
+check(
+  /retrySave[\s\S]{0,400}notesStore\.save\(note\)/.test(noteDraft),
+  "the retry must re-run the write, not the load",
+);
+const notePanel = read("src/components/osler/notes-panel.tsx");
+check(
+  notePanel.indexOf("saveFailed ?") !== -1 && notePanel.indexOf("saveFailed ?") < notePanel.indexOf('t("qbank.notes.editor.saved")'),
+  "the not-saved state must come before the saved state",
+);
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"qbank.notes.editor.saveFailed"'), `${dict} is missing qbank.notes.editor.saveFailed`);
+}
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} load-state problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);

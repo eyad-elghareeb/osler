@@ -279,7 +279,7 @@ export function NotesPanel({
 
   // Debounced save for the active note (draft state lives in the shared hook;
   // flushSave persists a pending edit when leaving the editor).
-  const { activeNote, setActiveNote, saving, updateActive, flushSave } = useNoteDraft();
+  const { activeNote, setActiveNote, saving, saveFailed, updateActive, flushSave, retrySave } = useNoteDraft();
 
   const backToList = React.useCallback(() => {
     flushSave();
@@ -488,6 +488,13 @@ export function NotesPanel({
           <>
             {saving ? (
               <span className="text-2xs text-muted-foreground shrink-0">{t("qbank.notes.editor.saving")}</span>
+            ) : saveFailed ? (
+              <span className="flex items-center gap-1.5 shrink-0">
+                <span className="text-2xs text-destructive" role="status">{t("qbank.notes.editor.saveFailed")}</span>
+                <Button size="sm" variant="ghost" className="h-6 px-2 text-2xs" onClick={() => void retrySave()}>
+                  {t("common.retry")}
+                </Button>
+              </span>
             ) : (
               <span className="text-2xs text-success flex items-center gap-1 shrink-0">
                 <Check className="size-3" />
