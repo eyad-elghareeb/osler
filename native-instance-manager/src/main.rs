@@ -13,6 +13,7 @@
 
 mod app;
 mod i18n;
+mod look;
 mod platform;
 mod screens;
 mod strings;
@@ -49,6 +50,8 @@ fn main() -> eframe::Result {
             let rendering = fastframe_text::detect();
             rendering.apply_to(&mut fonts);
             cc.egui_ctx.set_fonts(fonts);
+            // The stylesheet's type scale and radii, before anything draws.
+            look::install(&cc.egui_ctx);
             cc.egui_ctx
                 .all_styles_mut(|style| rendering.apply_to_visuals(&mut style.visuals));
             Ok(Box::new(app::App::new(cc, ctx)))

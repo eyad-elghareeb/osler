@@ -159,7 +159,11 @@ fn stub_body(ui: &mut egui::Ui, lang: Lang, route: Route, theme: Theme) {
             .font(fastframe_ui::TextRole::Title),
     );
     ui.add_space(6.0);
-    ui.add(fastframe_ui::Label::new(i18n::t(lang, route.subtitle_key())).color(theme.muted()));
+    ui.add(
+        fastframe_ui::Label::new(i18n::t(lang, route.subtitle_key()))
+            .font(fastframe_ui::TextRole::Subheadline)
+            .color(theme.muted()),
+    );
     ui.add_space(20.0);
     egui::Frame::NONE
         .fill(theme.surface())
@@ -167,6 +171,10 @@ fn stub_body(ui: &mut egui::Ui, lang: Lang, route: Route, theme: Theme) {
         .corner_radius(10.0)
         .inner_margin(16.0)
         .show(ui, |ui| {
-            ui.add(fastframe_ui::Label::new(stub_note(lang)).color(theme.muted()));
+            ui.add(
+                fastframe_ui::Label::new(stub_note(lang))
+                    .font(fastframe_ui::TextRole::Subheadline)
+                    .color(theme.muted()),
+            );
         });
 }

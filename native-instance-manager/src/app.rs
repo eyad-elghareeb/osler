@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use egui::{Align, Layout, Rect, Sense, Stroke, UiBuilder, Vec2};
-use fastframe_ui::Label;
+use fastframe_ui::{Label, TextRole};
 
 use crate::i18n::{self, Lang};
 use crate::screens::{self, instances::Instances, Route};
@@ -81,6 +81,23 @@ impl App {
         });
     }
 
+    /// Text at the start of `rect`, on one line, vertically centred. `ui.put`
+    /// centres a widget in its rectangle, which is what made the sidebar's
+    /// labels sit in the middle of their rows; a row laid out in the language's
+    /// direction puts the label where the line starts instead.
+    fn text_start(&self, ui: &mut egui::Ui, rect: Rect, label: Label<'_>) {
+        // The label does the aligning: in Arabic it spans the rectangle and
+        // puts its text against the right edge, in English it hugs its text at
+        // the left. Laying the row out right to left instead put the label's
+        // left edge at the row's start and let the text run out of the window.
+        let rtl = self.lang.rtl();
+        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(label.align(if rtl { Align::Max } else { Align::Min }));
+            });
+        });
+    }
+
     /// `.brand`: a 32px mark, then the name over the tagline.
     fn brand(&self, ui: &mut egui::Ui) {
         let theme = self.theme;
@@ -89,8 +106,20 @@ impl App {
         let name = "Osler Instance Manager";
         let tagline = i18n::t(lang, "app.mode.instanceManagerSub");
 
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(240.0, height), Sense::hover());
-        let mark = Rect::from_min_size(rect.min, Vec2::splat(metrics::BRAND_MARK));
+        // The block's own width, so the tagline has the whole of it to sit on
+        // one line: a narrower box wraps it, and the stylesheet does not wrap it.
+        let width = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+        // The mark leads the block, so in Arabic it takes the right edge and the
+        // text sits to its left.
+        let mark = if lang.rtl() {
+            Rect::from_min_size(
+                egui::pos2(rect.max.x - metrics::BRAND_MARK, rect.min.y),
+                Vec2::splat(metrics::BRAND_MARK),
+            )
+        } else {
+            Rect::from_min_size(rect.min, Vec2::splat(metrics::BRAND_MARK))
+        };
         ui.painter().rect(
             mark,
             metrics::RADIUS,
@@ -98,37 +127,58 @@ impl App {
             Stroke::new(1.0, theme.palette().nav_active_border),
             egui::StrokeKind::Inside,
         );
-        ui.put(
-            mark,
-            Label::new("O")
-                .text_size(16.0)
-                .color(theme.primary())
-                .align(Align::Center),
-        );
+        // `.brand-mark svg`: an 18px waveform, `M2 12h4.4l2.5-6 2.5 12 2.5-9
+        // 2.5 3H22`, stroked at 2.5 of its 24 units with round ends.
+        let scale = 18.0 / 24.0;
+        let origin = mark.min + Vec2::splat((metrics::BRAND_MARK - 18.0) / 2.0);
+        let at = |x: f32, y: f32| origin + Vec2::new(x * scale, y * scale);
+        let points = vec![
+            at(2.0, 12.0),
+            at(6.4, 12.0),
+            at(8.9, 6.0),
+            at(11.4, 18.0),
+            at(13.9, 9.0),
+            at(16.4, 12.0),
+            at(22.0, 12.0),
+        ];
+        let stroke = Stroke::new(2.5 * scale, theme.primary());
+        for end in [points[0], points[points.len() - 1]] {
+            ui.painter()
+                .circle_filled(end, stroke.width / 2.0, stroke.color);
+        }
+        ui.painter().add(egui::Shape::line(points, stroke));
 
         // `line-height: 1.15`, name over tagline, both from the start edge.
-        let text = Rect::from_min_max(
-            egui::pos2(mark.max.x + metrics::NAV_GAP, rect.min.y),
-            egui::pos2(rect.max.x, rect.max.y),
-        );
+        let text = if lang.rtl() {
+            Rect::from_min_max(
+                egui::pos2(rect.min.x, rect.min.y),
+                egui::pos2(mark.min.x - metrics::NAV_GAP, rect.max.y),
+            )
+        } else {
+            Rect::from_min_max(
+                egui::pos2(mark.max.x + metrics::NAV_GAP, rect.min.y),
+                egui::pos2(rect.max.x, rect.max.y),
+            )
+        };
         let name_h = metrics::BRAND_NAME_SIZE * 1.15;
-        ui.put(
+        self.text_start(
+            ui,
             Rect::from_min_size(text.min, Vec2::new(text.width(), name_h)),
             Label::new(name)
-                .text_size(metrics::BRAND_NAME_SIZE)
-                .color(theme.text())
-                .align(if lang.rtl() { Align::Max } else { Align::Min }),
+                .font(TextRole::Headline)
+                .color(theme.text()),
         );
-        ui.put(
+        self.text_start(
+            ui,
             Rect::from_min_size(
                 egui::pos2(text.min.x, text.min.y + name_h),
-                Vec2::new(text.width(), metrics::BRAND_TAGLINE_SIZE * 1.15),
+                Vec2::new(text.width(), metrics::BRAND_TAGLINE_SIZE * 1.6),
             ),
             Label::new(tagline)
-                .text_size(metrics::BRAND_TAGLINE_SIZE)
-                .color(theme.muted())
-                .align(if lang.rtl() { Align::Max } else { Align::Min }),
+                .font(TextRole::Caption)
+                .color(theme.muted()),
         );
+        let _ = lang;
     }
 
     /// `.project-pill`: a pill with the open project's folder name.
@@ -149,12 +199,12 @@ impl App {
             Stroke::new(1.0, theme.palette().border_strong),
             egui::StrokeKind::Inside,
         );
-        ui.put(
+        self.text_start(
+            ui,
             rect.shrink2(Vec2::new(metrics::PILL_PAD_X, 0.0)),
             Label::new(text)
-                .text_size(13.0)
-                .color(theme.muted())
-                .align(if lang.rtl() { Align::Max } else { Align::Min }),
+                .font(TextRole::Callout)
+                .color(theme.muted()),
         );
     }
 
@@ -271,7 +321,7 @@ impl App {
         // Start group: the brand at the start edge, and the project pill
         // centred in what is left of the bar, which is where `.topbar-center`
         // puts it.
-        let brand_width = 290.0_f32.min(start_rect.width());
+        let brand_width = 340.0_f32.min(start_rect.width());
         let (brand_rect, pill_area) = if rtl {
             (
                 Rect::from_min_max(
@@ -463,7 +513,7 @@ impl App {
                 ),
             ),
             Label::new(label)
-                .text_size(13.0)
+                .font(TextRole::Callout)
                 .color(color)
                 .align(if rtl { Align::Max } else { Align::Min }),
         );
@@ -512,15 +562,15 @@ impl App {
             footer_rect.min.y + 8.0,
             Stroke::new(1.0, theme.border()),
         );
-        ui.put(
+        self.text_start(
+            ui,
             Rect::from_min_max(
                 egui::pos2(footer_rect.min.x + 4.0, footer_rect.min.y + 14.0),
                 footer_rect.max,
             ),
             Label::new("v0.1.0")
-                .text_size(11.0)
-                .color(theme.dim())
-                .align(if rtl { Align::Max } else { Align::Min }),
+                .font(TextRole::Caption)
+                .color(theme.dim()),
         );
 
         chosen
@@ -554,7 +604,11 @@ impl App {
                         .corner_radius(metrics::RADIUS)
                         .inner_margin(egui::Margin::symmetric(12, 8))
                         .show(ui, |ui| {
-                            ui.add(Label::new(&toast.text).text_size(13.0).color(color));
+                            ui.add(
+                                Label::new(&toast.text)
+                                    .font(TextRole::Subheadline)
+                                    .color(color),
+                            );
                         });
                     ui.add_space(6.0);
                 }

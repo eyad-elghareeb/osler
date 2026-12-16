@@ -72,13 +72,13 @@ impl Instances {
             // wrapping label goes last in every row.
             ui.add(
                 Label::new(i18n::t(lang, "instances.title"))
-                    .text_size(24.0)
+                    .font(TextRole::Title)
                     .align(egui::Align::Min),
             );
             ui.add_space(16.0);
             ui.add(
                 Label::new(i18n::t(lang, "instances.subtitle"))
-                    .text_size(13.0)
+                    .font(TextRole::Subheadline)
                     .color(theme.muted()),
             );
         });
@@ -96,7 +96,7 @@ impl Instances {
             ui.add_space(10.0);
             ui.add(
                 Label::new(not_built_note(lang))
-                    .text_size(13.0)
+                    .font(TextRole::Subheadline)
                     .color(theme.muted()),
             );
         });
@@ -109,7 +109,7 @@ impl Instances {
                     "instances.defaultRoot",
                     &[("path", &default_root)],
                 ))
-                .text_size(13.0)
+                .font(TextRole::Subheadline)
                 .color(theme.muted()),
             );
             ui.add_space(8.0);
@@ -154,11 +154,11 @@ impl Instances {
                 // The card is as wide as the column, like the app's cards.
                 ui.set_width(ui.available_width());
                 {
-                    ui.add(Label::new(i18n::t(lang, "firstRun.title")).text_size(14.0));
+                    ui.add(Label::new(i18n::t(lang, "firstRun.title")).font(TextRole::Headline));
                     ui.add_space(4.0);
                     ui.add(
                         Label::new(i18n::t(lang, "firstRun.intro"))
-                            .text_size(13.0)
+                            .font(TextRole::Subheadline)
                             .color(theme.muted()),
                     );
                     ui.add_space(12.0);
@@ -186,54 +186,56 @@ impl Instances {
 }
 
 fn row_card(ui: &mut egui::Ui, lang: Lang, theme: Theme, instance: &InstanceRow) {
-    egui::Frame::NONE
+    let frame = egui::Frame::NONE
         .fill(theme.surface())
         .stroke(egui::Stroke::new(1.0, theme.border()))
         .corner_radius(metrics::RADIUS_LG)
         .inner_margin(egui::Margin::symmetric(
             metrics::CARD_PAD_X as i8,
             metrics::CARD_PAD_Y as i8,
-        ))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            {
-                row_ui(ui, lang, 26.0, |ui| {
-                    ui.add(Label::new(&instance.name).text_size(14.0));
-                    ui.add_space(8.0);
-                    let ready = instance.exists && instance.is_instance;
-                    let (text, color) = if ready {
-                        ("instances.ready", theme.success())
-                    } else {
-                        ("instances.broken", theme.danger())
-                    };
-                    ui.add(Label::new(i18n::t(lang, text)).text_size(13.0).color(color));
-                });
-                ui.add_space(2.0);
-                ui.add(
-                    data_label(instance.path.clone(), lang)
-                        .text_size(13.0)
-                        .color(theme.muted()),
-                );
-
-                if instance.repo.is_empty() {
-                    ui.add(
-                        Label::new(i18n::t(lang, "instances.repoNone"))
-                            .text_size(13.0)
-                            .color(theme.muted()),
-                    );
-                } else {
-                    ui.add(
-                        Label::new(i18n::t_args(
-                            lang,
-                            "instances.repoLinked",
-                            &[("repo", &instance.repo), ("branch", &instance.branch)],
-                        ))
-                        .text_size(13.0)
-                        .color(theme.muted()),
-                    );
-                }
-            }
+        ));
+    let response = frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        row_ui(ui, lang, 26.0, |ui| {
+            ui.add(Label::new(&instance.name).font(TextRole::Headline));
+            ui.add_space(8.0);
+            let ready = instance.exists && instance.is_instance;
+            let (text, color) = if ready {
+                ("instances.ready", theme.success())
+            } else {
+                ("instances.broken", theme.danger())
+            };
+            ui.add(
+                Label::new(i18n::t(lang, text))
+                    .font(TextRole::Subheadline)
+                    .color(color),
+            );
         });
+        ui.add_space(2.0);
+        ui.add(
+            data_label(instance.path.clone(), lang)
+                .font(TextRole::Subheadline)
+                .color(theme.muted()),
+        );
+        if instance.repo.is_empty() {
+            ui.add(
+                Label::new(i18n::t(lang, "instances.repoNone"))
+                    .text_size(13.0)
+                    .color(theme.muted()),
+            );
+        } else {
+            ui.add(
+                Label::new(i18n::t_args(
+                    lang,
+                    "instances.repoLinked",
+                    &[("repo", &instance.repo), ("branch", &instance.branch)],
+                ))
+                .font(TextRole::Subheadline)
+                .color(theme.muted()),
+            );
+        }
+    });
+    let _ = &response;
 }
 
 /// What this screen cannot do yet, said plainly. Ours, not the app's.
