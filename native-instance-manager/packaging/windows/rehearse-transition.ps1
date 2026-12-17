@@ -121,9 +121,32 @@ function Show-OslerWindowState([string]$Label) {
     if (!$any) { Write-Output '  no osler-admin process is running' }
     foreach ($line in Get-TopLevelWindowDump) { Write-Output ('  window ' + $line) }
 }
+# The old app asks the network who it is signed in as when it starts, through
+# `cmd /C npx wrangler whoami`. On a machine with a Cloudflare login that answers
+# in a second; on a clean fixture it never answers and keeps a child process
+# alive, which the transition rightly reads as a job still running. This puts a
+# stub npx first on the fixture app's path so the check finishes the way it does
+# on the owner's machine. It changes nothing about the app or the transition.
+function New-FixturePath {
+    $bin = Join-Path $work 'fixture-bin'
+    [IO.Directory]::CreateDirectory($bin) | Out-Null
+    $npx = Join-Path $bin 'npx.cmd'
+    Set-Content -LiteralPath $npx -Encoding ascii -Value @(
+        '@echo off',
+        'echo 4.157.0',
+        'exit /b 0'
+    )
+    $wrangler = Join-Path $bin 'wrangler.cmd'
+    Set-Content -LiteralPath $wrangler -Encoding ascii -Value @(
+        '@echo off',
+        'echo 4.157.0',
+        'exit /b 0'
+    )
+    $bin
+}
 function Seed-LegacyWindow([switch]$ProbePicker, [string]$ProbeFolder) {
     Stop-FixtureGui
-    $oldApp = Start-Process -FilePath $exe -WorkingDirectory $install -PassThru
+    $oldApp = Start-Process -FilePath $exe -WorkingDirectory $install -PassThru -Environment @{ PATH = "$(New-FixturePath);$env:PATH" }
     [void](Wait-For {
         if ($oldApp.HasExited) { throw "Pinned old app exited with $($oldApp.ExitCode) before opening its window." }
         Running-Gui
@@ -172,7 +195,7 @@ if ($LegacyProbe) {
     # failed run: does the pinned old app exit when its window is closed at all,
     # does it still exit after the fixture has driven its real controls, and
     # what does its project-root folder picker actually do on this desktop.
-    $plain = Start-Process -FilePath $exe -WorkingDirectory $install -PassThru
+    $plain = Start-Process -FilePath $exe -WorkingDirectory $install -PassThru -Environment @{ PATH = "$(New-FixturePath);$env:PATH" }
     [void](Wait-For { Running-Gui } 'The exact old GUI did not show its window.')
     Measure-OldAppClose 'plain launch, no automation'
     if (!$plain.HasExited) { Stop-Process -Id $plain.Id -Force }
