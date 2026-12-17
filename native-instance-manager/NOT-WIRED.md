@@ -68,11 +68,12 @@ not install anything, so there is no blocked control, only a step that does not 
 
 The screen is built, all nine cards, both languages. Real: «فحص الصحة», which asks the deployed
 Worker `/v1/health` through `osler_core::health` and shows the instance's own answer under the
-button. The rest are drawn and each answers with the command it needs:
+button, and «اعرض آخر عشر ثوانٍ», which runs the bounded `wrangler tail` capture in
+`osler_core::worker_logs` on its own thread and paints what arrived, each line as one
+left-to-right run. The rest are drawn and each answers with the command it needs:
 
 | Control | Needs |
 | --- | --- |
-| «اعرض آخر عشر ثوانٍ» | `worker_logs_capture` |
 | «حفظ رابط الـ Worker» | `write_config` (the Worker URL is the one field this page writes today, and it does not write it yet) |
 | «حفظ الأصل وإعادة نشر الـ Worker» | `update_worker_origin`, then `deploy_worker_cli` |
 | «تطبيق ترحيلات D1» | `setup_apply_d1_migrations` |

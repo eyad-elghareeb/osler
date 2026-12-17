@@ -648,6 +648,17 @@ pub fn worker_deploy(
     )))
 }
 
+/// The Cloudflare token and account id this instance already deploys with.
+///
+/// `wrangler tail` reads with the same credentials, so a log capture needs no
+/// second setup. None means the instance has not been set up for Cloudflare yet.
+pub fn cloudflare_credentials(root: &std::path::Path) -> Option<(String, String)> {
+    let cfg = read_config(root);
+    let token = config_field(&cfg, "cloudflare_pages", "api_token")?;
+    let account_id = config_field(&cfg, "cloudflare_pages", "account_id")?;
+    Some((token, account_id))
+}
+
 /// The npm script a project deploys with, by the provider name the deploy slot
 /// reports for it.
 ///

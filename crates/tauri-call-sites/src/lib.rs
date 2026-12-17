@@ -127,6 +127,15 @@ pub fn run_deploy(provider: &str, root: &Path, cfg: &serde_json::Value) -> Resul
     osler_core::deploy::run(provider, root, cfg)
 }
 
+/// `worker_logs.rs` — the bounded `wrangler tail` capture and its parsing.
+pub fn worker_logs(root: &Path) -> Result<serde_json::Value, String> {
+    let _args: [&'static str; 4] = osler_core::worker_logs::tail_args();
+    let _entries: Vec<osler_core::worker_logs::Entry> =
+        osler_core::worker_logs::parse_capture(&["{\"type\":\"welcome\"}".to_string()]);
+    let _refusal: String = osler_core::worker_logs::capture_refusal();
+    osler_core::worker_logs::capture(root, 10)
+}
+
 /// `setup.rs` — `setup_check_health`: the address, the request, the answer.
 pub fn worker_health(worker_url: &str) -> Result<serde_json::Value, String> {
     let url: String = osler_core::health::health_url(worker_url).map_err(|e| e.english())?;

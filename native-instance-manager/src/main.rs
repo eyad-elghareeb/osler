@@ -33,6 +33,21 @@ mod tokens;
 
 use std::sync::Arc;
 
+/// `WIDTHxHEIGHT` from `OSLER_WINDOW_SIZE`, or the window's own 1440x900.
+fn window_size() -> [f32; 2] {
+    let default = [1440.0, 900.0];
+    let Ok(value) = std::env::var("OSLER_WINDOW_SIZE") else {
+        return default;
+    };
+    let Some((w, h)) = value.split_once('x') else {
+        return default;
+    };
+    match (w.trim().parse::<f32>(), h.trim().parse::<f32>()) {
+        (Ok(w), Ok(h)) if w >= 320.0 && h >= 240.0 => [w, h],
+        _ => default,
+    }
+}
+
 fn main() -> eframe::Result {
     let platform = Arc::new(platform::NativePlatform::new());
     let ctx = Arc::new(osler_core::Ctx::new(
@@ -43,7 +58,11 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Osler Instance Manager")
-            .with_inner_size([1440.0, 900.0])
+            // The window's size, and a way to render a whole page at once: a
+            // screen taller than the window scrolls, so a screenshot of it shows
+            // only the first cards. `OSLER_WINDOW_SIZE=1400x3200` draws the page
+            // in one frame for a render check; the app never sets it.
+            .with_inner_size(window_size())
             .with_min_inner_size([960.0, 640.0])
             // The title bar is drawn by this app, as the Tauri window draws its
             // own: same look, and the drag region is ours.

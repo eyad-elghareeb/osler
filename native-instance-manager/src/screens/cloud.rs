@@ -51,6 +51,9 @@ pub struct Cloud {
     /// What the health check answered, in this window's language. Its own slot
     /// so it sits under the card that asked, not in the "not wired" line.
     health_msg: String,
+    /// The log capture: it listens for ten seconds, so it runs on its own thread
+    /// and the window keeps drawing while it waits.
+    logs: LogsCapture,
     /// What the worker-url and site-url fields hold, per card.
     worker_url: String,
     site_url: String,
@@ -73,6 +76,16 @@ impl Cloud {
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok());
             self.seed();
         }
+        // A capture that finished since the last frame lands here, so the card
+        // below draws its answer without the owner pressing anything again. The
+        // repaint is asked for here rather than in the card: a card that is
+        // scrolled out of view is not drawn, and then nothing would wake the
+        // window to collect the answer.
+        if self.logs.running {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        self.logs.poll(lang);
         ui.with_layout(column(lang), |ui| {
             ui.add(Label::new(i18n::t(lang, "services.title")).font(TextRole::Title));
             ui.add_space(6.0);
@@ -305,8 +318,34 @@ impl Cloud {
                     });
                 }
                 "logs" => {
-                    if primary_button(ui, theme, i18n::t(lang, "services.logs.show")) {
+                    if self.logs.running {
+                        ui.add(
+                            Label::new(i18n::t(lang, "services.logs.reading"))
+                                .text_size(12.0)
+                                .color(theme.muted()),
+                        );
+                    } else if primary_button(ui, theme, i18n::t(lang, "services.logs.show")) {
                         pressed = Some("worker_logs_capture");
+                    }
+                    if !self.logs.message.is_empty() {
+                        ui.add_space(8.0);
+                        ui.add(
+                            Label::new(self.logs.message.clone())
+                                .text_size(12.5)
+                                .color(theme.text()),
+                        );
+                    }
+                    // The lines themselves, each as one left-to-right run: a
+                    // log line is a token stream, not a sentence, and an Arabic
+                    // line would reorder it.
+                    for (level, text) in self.logs.entries.iter().take(40) {
+                        ui.add_space(3.0);
+                        crate::text::label_ltr(
+                            ui,
+                            format!("[{level}] {text}"),
+                            11.5,
+                            theme.muted(),
+                        );
                     }
                 }
                 "email" => {
@@ -337,10 +376,28 @@ impl Cloud {
         if let Some(command) = pressed {
             if command == "setup_check_health" {
                 self.check_health(lang);
+            } else if command == "worker_logs_capture" {
+                self.start_logs(lang);
+                // The capture ends on another thread. Without this the window
+                // has no reason to draw again after the click frame, and the
+                // answer would sit in the slot until the next mouse move.
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(200));
             } else {
                 self.note = Some((not_wired(lang, command), (*name).to_string()));
             }
         }
+    }
+
+    /// Listen to the Worker for ten seconds. A read, but a slow one: it runs on
+    /// its own thread and the card shows the answer when it lands.
+    fn start_logs(&mut self, lang: Lang) {
+        self.note = None;
+        let Some(root) = self.root.clone() else {
+            self.logs.message = i18n::t(lang, "services.logs.noProject").to_string();
+            return;
+        };
+        self.logs.start(root, lang);
     }
 
     /// Ask the deployed Worker whether it is alive. A read: it changes nothing,
@@ -436,6 +493,127 @@ fn not_wired(lang: Lang, command: &str) -> String {
         Lang::Ar => format!(
             "غير موصول هنا بعد: هذا يحتاج الأمر `{command}` الموجود في خلفية Tauri ولا مقابل له في osler-core. لم يُرسل شيء، ولم يتغيّر شيء."
         ),
+    }
+}
+
+/// How many lines arrived, in a sentence the window's language agrees with.
+///
+/// Arabic counts by form, not by number: one line is «سطر واحد», two are
+/// «سطران», three to ten are «سطور», and eleven and up take the singular again
+/// with the accusative ending. Dropping a number into one sentence gets it
+/// wrong for all but one of those.
+fn lines_sentence(lang: Lang, count: usize, seconds: u64) -> String {
+    let n = count.to_string();
+    let s = seconds.to_string();
+    match lang {
+        Lang::En => i18n::t(Lang::En, "services.logs.lines").replace("{n}", &n).replace("{s}", &s),
+        Lang::Ar => {
+            let key = match count {
+                1 => "services.logs.lines.one",
+                2 => "services.logs.lines.two",
+                3..=10 => "services.logs.lines.few",
+                _ => "services.logs.lines.many",
+            };
+            i18n::t(Lang::Ar, key).replace("{n}", &n).replace("{s}", &s)
+        }
+    }
+}
+
+/// One bounded capture of the Worker's log, on its own thread.
+///
+/// Ten seconds of listening is longer than a frame, so the window must not wait
+/// for it: the thread fills the slot and the card reads it on the next frame.
+#[derive(Default)]
+struct LogsCapture {
+    running: bool,
+    message: String,
+    entries: Vec<(String, String)>,
+    slot: Option<Arc<std::sync::Mutex<Option<Result<Value, String>>>>>,
+}
+
+impl LogsCapture {
+    fn start(&mut self, root: PathBuf, lang: Lang) {
+        if self.running {
+            return;
+        }
+        self.running = true;
+        self.entries.clear();
+        self.message.clear();
+        let slot: Arc<std::sync::Mutex<Option<Result<Value, String>>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        self.slot = Some(slot.clone());
+        std::thread::spawn(move || {
+            let answer = osler_core::worker_logs::capture(&root, 10);
+            if let Ok(mut held) = slot.lock() {
+                *held = Some(answer);
+            }
+        });
+    }
+
+    /// Take the answer if it has landed.
+    fn poll(&mut self, lang: Lang) {
+        if !self.running {
+            return;
+        }
+        let Some(slot) = self.slot.clone() else {
+            return;
+        };
+        let answer = match slot.lock() {
+            Ok(mut held) => held.take(),
+            Err(_) => None,
+        };
+        let Some(answer) = answer else { return };
+        self.running = false;
+        match answer {
+            Ok(value) => {
+                let seconds = value.get("seconds").and_then(Value::as_u64).unwrap_or(0);
+                self.entries = value
+                    .get("entries")
+                    .and_then(Value::as_array)
+                    .map(|list| {
+                        list.iter()
+                            .map(|entry| {
+                                (
+                                    entry
+                                        .get("level")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("log")
+                                        .to_string(),
+                                    entry
+                                        .get("text")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string(),
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                // The core's own note is English, because the Tauri window's
+                // log is. Here the sentence is ours: a count in the window's
+                // language, and the quiet-site line written out rather than
+                // passed through.
+                let note = value.get("note").and_then(Value::as_str).unwrap_or("");
+                self.message = if self.entries.is_empty() {
+                    if note.starts_with("Nothing arrived") {
+                        i18n::t(lang, "services.logs.quiet")
+                            .replace("{n}", &seconds.to_string())
+                    } else {
+                        i18n::t(lang, "services.logs.failed").replace("{why}", note)
+                    }
+                } else {
+                    lines_sentence(lang, self.entries.len(), seconds)
+                };
+            }
+            Err(why) => {
+                self.entries.clear();
+                self.message = if why.contains("cloudflare/worker") {
+                    i18n::t(lang, "services.logs.noWorker").to_string()
+                } else {
+                    i18n::t(lang, "services.logs.failed").replace("{why}", &why)
+                };
+            }
+        }
     }
 }
 
