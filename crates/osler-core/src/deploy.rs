@@ -198,6 +198,8 @@ pub enum DeployError {
     Status(u16),
     Unreachable,
     NotJson,
+    /// Cloudflare answered, and refused: its own body is the useful part.
+    Refused(String),
 }
 
 impl DeployError {
@@ -238,6 +240,7 @@ impl DeployError {
             DeployError::NotJson => {
                 "Cloudflare answered with something that is not JSON.".to_string()
             }
+            DeployError::Refused(what) => what.clone(),
         }
     }
 }
@@ -316,6 +319,125 @@ pub fn test_pages_connection(
         })?;
     let value: Value = resp.into_json().map_err(|_| DeployError::NotJson)?;
     Ok(parse_pages_project(&value))
+}
+
+/// The address a Pages deployment is created at.
+pub fn deployments_url(account_id: &str, project: &str) -> String {
+    format!(
+        "{}/accounts/{}/pages/projects/{}/deployments",
+        api_base(),
+        account_id.trim(),
+        project.trim()
+    )
+}
+
+/// The body the Pages "create deployment" endpoint takes: multipart/form-data
+/// with one field. A JSON body is undocumented there and can silently deploy
+/// the default branch, which is why it is built here where it can be tested.
+pub fn pages_deployment_body(branch: &str, boundary: &str) -> Vec<u8> {
+    let mut body: Vec<u8> = Vec::new();
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(b"Content-Disposition: form-data; name=\"branch\"\r\n\r\n");
+    body.extend_from_slice(branch.as_bytes());
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+/// A deployment Cloudflare created.
+#[derive(serde::Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct Deployment {
+    pub id: String,
+    /// The deployment's own URL, or the dashboard page for the project when
+    /// Cloudflare did not send one.
+    pub url: String,
+}
+
+/// Read Cloudflare's answer to a create. The dashboard link is the fallback so
+/// the owner always has somewhere to look.
+pub fn parse_deployment(value: &Value, account_id: &str, project: &str) -> Deployment {
+    let id = value
+        .pointer("/result/id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let url = value
+        .pointer("/result/url")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| {
+            format!(
+                "https://dash.cloudflare.com/{}/pages/view/{}",
+                account_id.trim(),
+                project.trim()
+            )
+        });
+    Deployment { id, url }
+}
+
+/// What a refused deployment reports.
+///
+/// Cloudflare's body is JSON that names the field it disliked, so the message
+/// inside it is used rather than the whole document: the raw body in a sentence
+/// is a wall of punctuation. A body that is not JSON is passed through as it
+/// came, because then it is the only explanation there is.
+pub fn deployment_refusal(status: u16, body: &str) -> String {
+    let detail = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/errors/0/message")
+                .and_then(|m| m.as_str())
+                .map(|m| m.to_string())
+                .or_else(|| {
+                    v.get("message")
+                        .and_then(|m| m.as_str())
+                        .map(|m| m.to_string())
+                })
+        })
+        .unwrap_or_else(|| body.trim().to_string());
+    format!("Cloudflare API {status}: {detail}")
+}
+
+/// Create a Pages deployment for a branch. This is the mutating call: it asks
+/// Cloudflare to publish, and the project it publishes is whatever the branch
+/// holds at the remote.
+pub fn trigger_pages_deployment(
+    token: &str,
+    account_id: &str,
+    project: &str,
+    branch: &str,
+) -> Result<Deployment, DeployError> {
+    require_pages_fields(token, account_id, project)?;
+    let url = deployments_url(account_id, project);
+    let boundary = format!("------------------------{}", now_millis());
+    let body = pages_deployment_body(branch, &boundary);
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(300))
+        .user_agent("osler-instance-manager")
+        .build();
+    let resp = agent
+        .post(&url)
+        .set("Authorization", &format!("Bearer {}", token.trim()))
+        .set(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={boundary}"),
+        )
+        .send_bytes(&body);
+    let resp = match resp {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, response)) => {
+            let text = response.into_string().unwrap_or_default();
+            return Err(match code {
+                401 => DeployError::Unauthorized,
+                403 => DeployError::Forbidden,
+                404 => DeployError::NotFound,
+                _ => DeployError::Refused(deployment_refusal(code, &text)),
+            });
+        }
+        Err(_) => return Err(DeployError::Unreachable),
+    };
+    let value: Value = resp.into_json().map_err(|_| DeployError::NotJson)?;
+    Ok(parse_deployment(&value, account_id, project))
 }
 
 /// The details a successful test reports, in the shape the Tauri command sends.
@@ -478,5 +600,84 @@ mod job_tests {
         clear_logs();
         assert!(lock().logs.is_empty());
         assert!(stop_requested());
+    }
+}
+
+#[cfg(test)]
+mod deployment_tests {
+    use super::*;
+
+    #[test]
+    fn the_deployment_body_carries_the_branch_as_one_form_field() {
+        let body = pages_deployment_body("dev", "BOUNDARY");
+        let text = String::from_utf8(body).unwrap();
+        assert!(text.starts_with("--BOUNDARY\r\n"), "{text}");
+        assert!(
+            text.contains("Content-Disposition: form-data; name=\"branch\"\r\n\r\ndev\r\n"),
+            "{text}"
+        );
+        assert!(text.ends_with("\r\n--BOUNDARY--\r\n"), "{text}");
+    }
+
+    #[test]
+    fn the_deployment_address_is_the_one_cloudflare_documents() {
+        let url = deployments_url(" acct ", "site");
+        assert!(url.ends_with("/accounts/acct/pages/projects/site/deployments"), "{url}");
+        assert!(url.starts_with("https://api.cloudflare.com/client/v4"), "{url}");
+    }
+
+    #[test]
+    fn a_created_deployment_keeps_its_id_and_url() {
+        let d = parse_deployment(
+            &json!({ "result": { "id": "dep-1", "url": "https://abc.site.pages.dev" } }),
+            "acct",
+            "site",
+        );
+        assert_eq!(d.id, "dep-1");
+        assert_eq!(d.url, "https://abc.site.pages.dev");
+    }
+
+    #[test]
+    fn a_deployment_without_a_url_falls_back_to_the_dashboard_page() {
+        let d = parse_deployment(&json!({ "result": { "id": "dep-2" } }), "acct", "site");
+        assert_eq!(d.id, "dep-2");
+        assert_eq!(d.url, "https://dash.cloudflare.com/acct/pages/view/site");
+    }
+
+    #[test]
+    fn a_refusal_quotes_cloudflares_own_body() {
+        let msg = deployment_refusal(400, "{\"errors\":[{\"message\":\"bad branch\"}]}");
+        assert_eq!(msg, "Cloudflare API 400: bad branch", "the message, not the document");
+
+        // A body that is not JSON is the only explanation there is.
+        let plain = deployment_refusal(502, "  Bad Gateway  ");
+        assert_eq!(plain, "Cloudflare API 502: Bad Gateway");
+
+        // Cloudflare sometimes answers with `message` at the top level.
+        let top = deployment_refusal(403, "{\"message\":\"forbidden\"}");
+        assert_eq!(top, "Cloudflare API 403: forbidden");
+    }
+}
+
+#[cfg(test)]
+mod trigger_tests {
+    use super::*;
+
+    #[test]
+    fn a_trigger_refuses_the_same_empty_fields_the_test_does() {
+        let err = trigger_pages_deployment("", "acct", "site", "main").unwrap_err();
+        assert_eq!(err, DeployError::MissingField("API token"));
+        let err = trigger_pages_deployment("t", "acct", "", "main").unwrap_err();
+        assert_eq!(err, DeployError::MissingField("Project name"));
+    }
+
+    #[test]
+    fn a_refused_deployment_keeps_cloudflares_body_in_its_sentence() {
+        // The sentence the window shows for a 400: Cloudflare's own words, so
+        // the owner sees which field it disliked.
+        let refused = DeployError::Refused(deployment_refusal(400, "{\"errors\":[{\"message\":\"no\"}]}"));
+        assert!(refused.english().starts_with("Cloudflare API 400: "));
+        assert!(refused.english().contains("no"));
+        assert_eq!(refused.status(), None);
     }
 }

@@ -621,18 +621,11 @@ fn deploy_cloudflare_pages(root: &Path, cfg: &Value) -> Result<String, String> {
     log_info(format!("Triggering Cloudflare Pages deploy for '{}' (branch {})…", project, branch));
 
     let client = build_cloudflare_client();
-    let url = format!(
-        "https://api.cloudflare.com/client/v4/accounts/{}/pages/projects/{}/deployments",
-        account_id, project
-    );
-    // The Pages "Create Deployment" endpoint takes multipart/form-data — a
-    // JSON body is undocumented and can silently deploy the default branch.
+    // The address, the multipart body and the answer's shape are osler-core's:
+    // the native window triggers the same deployment.
+    let url = osler_core::deploy::deployments_url(&account_id, &project);
     let boundary = format!("------------------------{}", now_millis());
-    let mut body: Vec<u8> = Vec::new();
-    body.extend_from_slice(format!("--{}\r\n", boundary).as_bytes());
-    body.extend_from_slice(b"Content-Disposition: form-data; name=\"branch\"\r\n\r\n");
-    body.extend_from_slice(branch.as_bytes());
-    body.extend_from_slice(format!("\r\n--{}--\r\n", boundary).as_bytes());
+    let body = osler_core::deploy::pages_deployment_body(&branch, &boundary);
     log_info("Cloudflare deploy: POST deployment (300s timeout)…");
     let resp = bearer_post!(client, &url, token)
         .set("Content-Type", &format!("multipart/form-data; boundary={}", boundary))
@@ -643,17 +636,12 @@ fn deploy_cloudflare_pages(root: &Path, cfg: &Value) -> Result<String, String> {
     let status = resp.status();
     let text = resp.into_string().map_err(|e| e.to_string())?;
     if status < 200 || status >= 300 {
-        return Err(format!("Cloudflare API {}: {}", status, text));
+        return Err(osler_core::deploy::deployment_refusal(status, &text));
     }
     let json: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let id = json.pointer("/result/id").and_then(|s| s.as_str()).unwrap_or("");
-    let url_out = json
-        .pointer("/result/url")
-        .and_then(|s| s.as_str())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("https://dash.cloudflare.com/{}/pages/view/{}", account_id, project));
-    log_ok(format!("Cloudflare deployment created (id: {})", id));
-    Ok(url_out)
+    let deployment = osler_core::deploy::parse_deployment(&json, &account_id, &project);
+    log_ok(format!("Cloudflare deployment created (id: {})", deployment.id));
+    Ok(deployment.url)
 }
 
 fn deploy_cloudflare_everything(root: &Path, cfg: &Value) -> Result<String, String> {

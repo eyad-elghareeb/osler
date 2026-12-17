@@ -111,6 +111,10 @@ pub struct RunPublish {
     pr_form_error: String,
     /// What the Cloudflare connection test said, in the window's language.
     deploy_test: String,
+    /// A URL the last action produced, painted as its own left-to-right run: a
+    /// link is a token, not a word in a sentence, and an Arabic sentence would
+    /// reorder it.
+    deploy_link: String,
     /// The shared deploy slot, read when the status button is pressed or a
     /// deploy is running: the same slot the Tauri app fills.
     deploy_snapshot: Option<(String, bool, bool, String, String, Vec<String>)>,
@@ -154,6 +158,7 @@ impl Default for RunPublish {
             pr_base: String::new(),
             pr_form_error: String::new(),
             deploy_test: String::new(),
+            deploy_link: String::new(),
             deploy_snapshot: None,
             deploy_asked: false,
         }
@@ -1078,6 +1083,19 @@ impl RunPublish {
                     .text_size(11.0)
                     .color(theme.muted()),
             );
+            // What the connection test or the deployment said, in this card.
+            if !self.deploy_test.is_empty() {
+                ui.add_space(8.0);
+                ui.add(
+                    Label::new(self.deploy_test.clone())
+                        .text_size(12.0)
+                        .color(theme.text()),
+                );
+            }
+            if !self.deploy_link.is_empty() {
+                ui.add_space(2.0);
+                crate::text::label_ltr(ui, self.deploy_link.clone(), 12.0, theme.text());
+            }
             // The answer to this card's buttons, under this card.
             self.paint_note_for(
                 ui,
@@ -1178,21 +1196,11 @@ impl RunPublish {
                 .request_repaint_after(std::time::Duration::from_millis(800));
             self.read_deploy_status();
         }
-        if !self.deploy_test.is_empty() {
-            ui.add_space(rhythm::CARD_GAP);
-            card(ui, lang, theme, |ui| {
-                ui.add(
-                    Label::new(self.deploy_test.clone())
-                        .text_size(12.0)
-                        .color(theme.text()),
-                );
-            });
-        }
-
         if let Some(command) = pressed {
             match command {
                 "test_deploy_connection" => self.test_cloudflare(lang),
                 "deploy_status" => self.read_deploy_status(),
+                "deploy_pages_cli" => self.deploy_pages(lang),
                 "stop_runner" => {
                     osler_core::deploy::cancel();
                     self.read_deploy_status();
@@ -1201,6 +1209,60 @@ impl RunPublish {
                     self.note_tab = Some(self.tab);
                     self.note = Some((command.to_string(), describe_command(command, lang)))
                 }
+            }
+        }
+    }
+
+    /// Create a Pages deployment. This is the mutating call, so it reports what
+    /// Cloudflare said rather than guessing: the deployment's URL, or its
+    /// refusal in its own words.
+    fn deploy_pages(&mut self, lang: Lang) {
+        self.note = None;
+        self.deploy_test.clear();
+        self.deploy_link.clear();
+        let Some(root) = self.root.clone() else {
+            self.deploy_test = i18n::t(lang, "build.noProject").to_string();
+            return;
+        };
+        let config = std::fs::read_to_string(root.join("public").join("osler.config.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .unwrap_or(Value::Null);
+        let cf = config
+            .get("deploy")
+            .and_then(|d| d.get("cloudflare_pages"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let token = text_of(&cf, "api_token");
+        let account = if self.account_id.trim().is_empty() {
+            text_of(&cf, "account_id")
+        } else {
+            self.account_id.trim().to_string()
+        };
+        let project = if self.project_name.trim().is_empty() {
+            text_of(&cf, "project_name")
+        } else {
+            self.project_name.trim().to_string()
+        };
+        let configured_branch = text_of(&cf, "branch");
+        let branch = if configured_branch.is_empty() {
+            self.branch.clone()
+        } else {
+            configured_branch
+        };
+        if branch.is_empty() {
+            self.deploy_test = i18n::t(lang, "deploy.pages.noBranch").to_string();
+            return;
+        }
+        match osler_core::deploy::trigger_pages_deployment(&token, &account, &project, &branch) {
+            Ok(d) => {
+                self.deploy_test = i18n::t(lang, "deploy.pages.started").to_string();
+                self.deploy_link = d.url;
+                self.read_deploy_status();
+            }
+            Err(e) => {
+                self.deploy_test = i18n::t(lang, "deploy.pages.failed")
+                    .replace("{why}", &self.deploy_error_text(lang, &e))
             }
         }
     }
@@ -1276,6 +1338,8 @@ impl RunPublish {
             }
             D::Unreachable => i18n::t(lang, "deploy.err.unreachable").to_string(),
             D::NotJson => i18n::t(lang, "deploy.err.notJson").to_string(),
+            // Cloudflare's own refusal body, which names what it disliked.
+            D::Refused(what) => what.clone(),
         }
     }
 }

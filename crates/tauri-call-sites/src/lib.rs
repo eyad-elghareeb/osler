@@ -84,6 +84,20 @@ pub fn open_pull(
     }))
 }
 
+/// `deploy.rs` — creating a Pages deployment: the address, the body, the answer.
+pub fn pages_deployment(account_id: &str, project: &str, branch: &str) -> serde_json::Value {
+    let url = osler_core::deploy::deployments_url(account_id, project);
+    let body = osler_core::deploy::pages_deployment_body(branch, "BOUNDARY");
+    let deployment = osler_core::deploy::parse_deployment(&serde_json::json!({}), account_id, project);
+    serde_json::json!({
+        "url": url,
+        "body": String::from_utf8_lossy(&body).to_string(),
+        "id": deployment.id,
+        "deploymentUrl": deployment.url,
+        "refusal": osler_core::deploy::deployment_refusal(400, "bad"),
+    })
+}
+
 /// `deploy.rs` — the deploy state slot, its log, its status and its stop.
 pub fn deploy_slot_round_trip() -> serde_json::Value {
     osler_core::deploy::lock().reset("cloudflare_pages");
