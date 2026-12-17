@@ -17,59 +17,12 @@ use tauri::{State, Window};
 pub struct ProjectRoot(pub Arc<std::sync::Mutex<Option<PathBuf>>>);
 
 /// One captured line of stdout/stderr from a running build/start process.
-#[derive(Clone, serde::Serialize)]
-pub struct LogLine {
-    pub stream: String, // "stdout" | "stderr" | "exit"
-    pub text: String,
-    pub ts: u64, // epoch millis
-}
-
-#[derive(Default, Clone)]
-struct RunnerInner {
-    /// "build" | "start" | "" (idle)
-    pub kind: String,
-    pub running: bool,
-    pub exit_code: Option<i32>,
-    pub started_at: u64,
-    pub ended_at: u64,
-    pub logs: Vec<LogLine>,
-    pub stop_requested: bool,
-    pub child_pid: Option<u32>,
-}
-
-impl RunnerInner {
-    fn reset(&mut self, kind: &str) {
-        self.kind = kind.to_string();
-        self.running = true;
-        self.exit_code = None;
-        self.started_at = now_millis();
-        self.ended_at = 0;
-        self.logs.clear();
-        self.stop_requested = false;
-        self.child_pid = None;
-    }
-}
-
-/// Poison-tolerant mutex access: a panicked holder must not wedge the
-/// runner for the rest of the session (deploy.rs template).
-fn lock_runner() -> std::sync::MutexGuard<'static, RunnerInner> {
-    match shared_runner().lock() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
-    }
-}
-
-/// A single shared runner-state slot. The latest spawn fills it; the previous
-/// spawn's threads keep writing but their writes are ignored once a new
-/// spawn resets the slot.
-fn shared_runner() -> &'static Arc<std::sync::Mutex<RunnerInner>> {
-    static SHARED: OnceLock<Arc<std::sync::Mutex<RunnerInner>>> = OnceLock::new();
-    SHARED.get_or_init(|| Arc::new(std::sync::Mutex::new(RunnerInner::default())))
-}
+/// The runner itself now lives in osler-core so the native window can share it.
+pub use osler_core::runner::LogLine;
 
 /// Tauri-managed state — empty marker so we can inject the dialog plugin's
-/// Window into commands that need it. The actual runner state lives in the
-/// shared static above.
+/// Window into commands that need it. The runner state itself lives in
+/// osler-core's runner module.
 #[derive(Default)]
 pub struct RunnerState;
 
@@ -544,170 +497,28 @@ pub async fn install_project_dependencies(
 
 #[tauri::command]
 pub fn stop_runner(_runner: State<'_, RunnerState>) -> Result<Value, String> {
-    // Capture the child PID first, then kill outside the lock so a hung
-    // kill can never wedge the runner mutex.
-    let pid = {
-        let mut g = lock_runner();
-        g.stop_requested = true;
-        g.running = false;
-        g.ended_at = now_millis();
-        g.logs.push(LogLine {
-            stream: "exit".into(),
-            text: "Stopped by user".into(),
-            ts: now_millis(),
-        });
-        g.child_pid.take()
-    };
-    if let Some(pid) = pid {
-        kill_child_tree(pid);
-    }
+    // The core takes the PID under its lock and kills outside it, so a hung
+    // kill can never wedge the runner.
+    osler_core::runner::stop();
     Ok(json!({ "stopped": true }))
-}
-
-/// Best-effort child-tree kill. `npm run build/start` spawns a grandchild
-/// (next), so killing only the direct child orphans the server — hence
-/// /T (Windows) and a process-group kill (Unix).
-fn kill_child_tree(pid: u32) {
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .output();
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        // Negative PID targets the process group started by the shell.
-        let _ = std::process::Command::new("kill")
-            .args(["-TERM", &format!("-{}", pid)])
-            .output();
-    }
 }
 
 #[tauri::command]
 pub fn runner_status(_runner: State<'_, RunnerState>) -> Value {
-    let g = lock_runner();
+    let s = osler_core::runner::status();
     json!({
-        "kind": g.kind,
-        "running": g.running,
-        "exitCode": g.exit_code,
-        "startedAt": g.started_at,
-        "endedAt": g.ended_at,
-        "stopRequested": g.stop_requested,
-        "logs": g.logs.clone(),
+        "kind": s.kind,
+        "running": s.running,
+        "exitCode": s.exit_code,
+        "startedAt": s.started_at,
+        "endedAt": s.ended_at,
+        "stopRequested": s.stop_requested,
+        "logs": s.logs,
     })
 }
 
 fn spawn_runner(kind: &str, root: &Path) -> Result<(), String> {
-    use std::process::Stdio;
-
-    // Pick the package manager: prefer `bun` if available, fall back to `npm`.
-    // Keep the resolved absolute path from `which` so Command::new can find it
-    // reliably on Windows (where PATH resolution differs between interactive
-    // and non-interactive processes, e.g. nvm-windows).
-    let (pm_path, pm_name) = which::which("bun")
-        .map(|p| (p, "bun"))
-        .or_else(|_| which::which("npm").map(|p| (p, "npm")))
-        .map_err(|_| "Neither bun nor npm found on PATH".to_string())?;
-
-    let args: Vec<&str> = match (pm_name, kind) {
-        ("bun", "build") => vec!["run", "build"],
-        ("bun", "start") => vec!["run", "start"],
-        ("npm", "build") => vec!["run", "build"],
-        ("npm", "start") => vec!["run", "start"],
-        _ => return Err(format!("Unknown runner kind: {}", kind)),
-    };
-
-    // Reset shared state
-    {
-        let mut g = lock_runner();
-        g.reset(kind);
-    }
-
-    let mut cmd = std::process::Command::new(pm_path);
-    cmd.args(&args)
-        .current_dir(root)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-    let pid = child.id();
-    {
-        let mut g = lock_runner();
-        g.child_pid = Some(pid);
-    }
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-
-    if let Some(out) = stdout {
-        let shared = shared_runner().clone();
-        std::thread::spawn(move || {
-            use std::io::BufRead;
-            let reader = std::io::BufReader::new(out);
-            for line in reader.lines().flatten() {
-                let mut g = shared.lock().unwrap_or_else(|p| p.into_inner());
-                g.logs.push(LogLine {
-                    stream: "stdout".into(),
-                    text: line,
-                    ts: now_millis(),
-                });
-            }
-        });
-    }
-    if let Some(err) = stderr {
-        let shared = shared_runner().clone();
-        std::thread::spawn(move || {
-            use std::io::BufRead;
-            let reader = std::io::BufReader::new(err);
-            for line in reader.lines().flatten() {
-                let mut g = shared.lock().unwrap_or_else(|p| p.into_inner());
-                g.logs.push(LogLine {
-                    stream: "stderr".into(),
-                    text: line,
-                    ts: now_millis(),
-                });
-            }
-        });
-    }
-
-    // Waiter thread — updates running/exitCode when the process exits.
-    let shared = shared_runner().clone();
-    std::thread::spawn(move || {
-        let status = child.wait();
-        let mut g = shared.lock().unwrap_or_else(|p| p.into_inner());
-        // Don't clobber a stop-requested state.
-        if g.stop_requested {
-            return;
-        }
-        g.running = false;
-        g.ended_at = now_millis();
-        match status {
-            Ok(s) => {
-                g.exit_code = s.code();
-                g.logs.push(LogLine {
-                    stream: "exit".into(),
-                    text: format!("Exited with code {:?}", s.code()),
-                    ts: now_millis(),
-                });
-            }
-            Err(e) => {
-                g.exit_code = Some(-1);
-                g.logs.push(LogLine {
-                    stream: "exit".into(),
-                    text: format!("Failed to wait: {}", e),
-                    ts: now_millis(),
-                });
-            }
-        }
-    });
-
-    Ok(())
+    osler_core::runner::spawn(kind, root)
 }
 
 /* ═══════════════════════════════════════════════════════════════════════

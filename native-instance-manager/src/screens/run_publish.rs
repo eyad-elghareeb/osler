@@ -7,9 +7,11 @@
 // What is real here: the git tab reads the project's own .git (remote, branch
 // and `git status --porcelain`), the GitHub tab reads whether a token is in the
 // project's config, and the build tab's preview address opens in the browser.
-// Everything that would build, commit, push, sign in or deploy answers with the
-// name of the Tauri command that owns it, because every one of those lives in
-// the Tauri backend and none is in `osler-core` yet. NOT-WIRED.md is that list.
+// The build tab really builds, starts and stops the project through the runner
+// in osler-core, which is the same one the Tauri app calls. Everything that
+// would commit, push, sign in or deploy answers with the name of the Tauri
+// command that owns it, because those still live in the Tauri backend.
+// NOT-WIRED.md is that list.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -75,6 +77,14 @@ pub struct RunPublish {
     preview_url: String,
     /// The last command a button named, and the sentence that goes with it.
     note: Option<(String, String)>,
+    /// The shared runner, read each frame: a run started here or in the Tauri
+    /// app fills the same slot, so both windows show the same build.
+    runner_kind: String,
+    runner_running: bool,
+    runner_exit: Option<i32>,
+    runner_stopped: bool,
+    runner_lines: Vec<String>,
+    runner_error: String,
 }
 
 impl Default for RunPublish {
@@ -95,6 +105,12 @@ impl Default for RunPublish {
             commit_msg: String::new(),
             preview_url: "http://localhost:3000".to_string(),
             note: None,
+            runner_kind: String::new(),
+            runner_running: false,
+            runner_exit: None,
+            runner_stopped: false,
+            runner_lines: Vec::new(),
+            runner_error: String::new(),
         }
     }
 }
@@ -211,6 +227,7 @@ impl RunPublish {
 
     fn build_tab(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &Arc<Ctx>) {
         let mut pressed: Option<&'static str> = None;
+        self.poll_runner();
         card(ui, lang, theme, |ui| {
             row_ui(ui, lang, 34.0, |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -279,7 +296,7 @@ impl RunPublish {
             );
             ui.add_space(2.0);
             ui.add(
-                Label::new(i18n::t(lang, "build.status.idle"))
+                Label::new(self.runner_status_text(lang))
                     .text_size(11.0)
                     .color(theme.muted()),
             );
@@ -290,17 +307,96 @@ impl RunPublish {
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
                     ui.set_width((ui.available_width() - 26.0).max(200.0));
-                    ui.add(
-                        Label::new(i18n::t(lang, "build.empty"))
-                            .text_size(12.0)
-                            .color(theme.muted()),
-                    );
+                    if self.runner_lines.is_empty() {
+                        ui.add(
+                            Label::new(i18n::t(lang, "build.empty"))
+                                .text_size(12.0)
+                                .color(theme.muted()),
+                        );
+                    } else {
+                        // Log lines are Latin program output: each painted as one
+                        // left-to-right run, never through the sentence bidi pass,
+                        // or an underscore in a path splits the line.
+                        for line in self.runner_lines.iter().rev().take(60).rev() {
+                            crate::text::label_ltr(ui, line.clone(), 11.5, theme.muted());
+                        }
+                    }
                 });
         });
 
         if let Some(command) = pressed {
-            self.note = Some((command.to_string(), needs_sentence(lang)));
+            match command {
+                "run_build" => self.start_run("build", lang),
+                "run_start" => self.start_run("start", lang),
+                "stop_runner" => {
+                    osler_core::runner::stop();
+                    self.note = None;
+                }
+                // The fourth button clears the log, it is not a command.
+                _ => self.runner_lines.clear(),
+            }
         }
+        // A running build writes lines from another thread; without this the
+        // window would sit on the frame it last painted.
+        if self.runner_running {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(500));
+        }
+    }
+
+    /// Read the shared runner into the fields the console paints.
+    fn poll_runner(&mut self) {
+        let s = osler_core::runner::status();
+        self.runner_kind = s.kind;
+        self.runner_running = s.running;
+        self.runner_exit = s.exit_code;
+        self.runner_stopped = s.stop_requested;
+        self.runner_lines = s
+            .logs
+            .into_iter()
+            .map(|l| {
+                if l.stream == "stderr" {
+                    format!("! {}", l.text)
+                } else {
+                    l.text
+                }
+            })
+            .collect();
+    }
+
+    fn start_run(&mut self, kind: &str, lang: Lang) {
+        self.note = None;
+        let Some(root) = self.root.clone() else {
+            self.runner_error = i18n::t(lang, "build.noProject").to_string();
+            return;
+        };
+        match osler_core::runner::spawn(kind, &root) {
+            Ok(()) => self.runner_error.clear(),
+            Err(e) => self.runner_error = e,
+        }
+        self.poll_runner();
+    }
+
+    /// What the console says above the log: one sentence, chosen by the state of
+    /// the run rather than assembled from parts.
+    fn runner_status_text(&self, lang: Lang) -> String {
+        if !self.runner_error.is_empty() {
+            return i18n::t(lang, "build.status.failed").replace("{e}", &self.runner_error);
+        }
+        if self.runner_running {
+            let kind = match self.runner_kind.as_str() {
+                "start" => i18n::t(lang, "build.kind.start"),
+                _ => i18n::t(lang, "build.kind.build"),
+            };
+            return i18n::t(lang, "build.status.running").replace("{k}", kind);
+        }
+        if self.runner_stopped {
+            return i18n::t(lang, "build.status.stopped").to_string();
+        }
+        if let Some(code) = self.runner_exit {
+            return i18n::t(lang, "build.status.exited").replace("{n}", &code.to_string());
+        }
+        i18n::t(lang, "build.status.idle").to_string()
     }
 
     fn git_tab(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
