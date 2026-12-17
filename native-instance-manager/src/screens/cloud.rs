@@ -54,8 +54,12 @@ pub struct Cloud {
     /// The log capture: it listens for ten seconds, so it runs on its own thread
     /// and the window keeps drawing while it waits.
     logs: LogsCapture,
-    /// What saving the Worker address said, under the card that asked.
+    /// What saving the Worker address said, under the button that saved it.
     worker_msg: String,
+    /// What the origin save and its redeploy said. A second slot, because the
+    /// rule this window keeps is that an answer sits under the button that was
+    /// pressed, and these are two different buttons in one card.
+    origin_msg: String,
     /// What the worker-url and site-url fields hold, per card.
     worker_url: String,
     site_url: String,
@@ -209,6 +213,14 @@ impl Cloud {
                     text_field(ui, lang, theme, "services.worker.origin", &mut self.site_url);
                     if primary_button(ui, theme, i18n::t(lang, "services.worker.redeploy")) {
                         pressed = Some("update_worker_origin + deploy_worker_cli");
+                    }
+                    if !self.origin_msg.is_empty() {
+                        ui.add_space(8.0);
+                        ui.add(
+                            Label::new(self.origin_msg.clone())
+                                .text_size(12.5)
+                                .color(theme.text()),
+                        );
                     }
                 }
                 "google" => {
@@ -388,6 +400,8 @@ impl Cloud {
                 self.check_health(lang);
             } else if command == "write_config" {
                 self.save_worker_url(lang);
+            } else if command == "update_worker_origin + deploy_worker_cli" {
+                self.save_origin_and_redeploy(lang);
             } else if command == "worker_logs_capture" {
                 self.start_logs(lang);
                 // The capture ends on another thread. Without this the window
@@ -433,6 +447,59 @@ impl Cloud {
                         .replace("{why}", &other.english()),
                 };
                 self.worker_msg = sentence;
+            }
+        }
+    }
+
+    /// Write the app's origin into the Worker's vars, then redeploy the Worker
+    /// so it takes effect. The reference chains the same two commands.
+    ///
+    /// The write is local and is done first: if it is refused, nothing is
+    /// deployed. The redeploy is the project's own `npm run deploy:worker`, on
+    /// its own thread, and the Deploy tab's status card shows it running.
+    fn save_origin_and_redeploy(&mut self, lang: Lang) {
+        self.note = None;
+        self.origin_msg.clear();
+        let Some(root) = self.root.clone() else {
+            self.origin_msg = i18n::t(lang, "services.worker.noProject").to_string();
+            return;
+        };
+        match osler_core::worker_origin::update_worker_origin(&root, &self.site_url) {
+            Ok(report) => {
+                let written = if report.changed {
+                    i18n::t(lang, "services.worker.originSaved")
+                } else {
+                    i18n::t(lang, "services.worker.originUnchanged")
+                }
+                .replace("{origin}", &report.origin);
+                match osler_core::deploy::start_script_deploy("cloudflare_worker_cli", &root) {
+                    Ok(_) => {
+                        self.origin_msg = format!(
+                            "{} {}",
+                            written,
+                            i18n::t(lang, "services.worker.redeploying")
+                        );
+                    }
+                    Err(why) => {
+                        let shown = if why.contains("No project found") {
+                            i18n::t(lang, "services.worker.noProject").to_string()
+                        } else {
+                            why
+                        };
+                        self.origin_msg =
+                            i18n::t(lang, "services.worker.redeployFailed").replace("{why}", &shown);
+                    }
+                }
+            }
+            Err(why) => {
+                use osler_core::worker_origin::OriginError as O;
+                let sentence = match &why {
+                    O::NoWorkerDir(_) => i18n::t(lang, "services.worker.noWorkerDir").to_string(),
+                    O::Suspicious(_) => i18n::t(lang, "services.worker.badOrigin").to_string(),
+                    other => i18n::t(lang, "services.worker.saveFailed")
+                        .replace("{why}", &other.english()),
+                };
+                self.origin_msg = sentence;
             }
         }
     }

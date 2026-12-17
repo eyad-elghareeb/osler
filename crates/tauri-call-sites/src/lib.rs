@@ -127,6 +127,24 @@ pub fn run_deploy(provider: &str, root: &Path, cfg: &serde_json::Value) -> Resul
     osler_core::deploy::run(provider, root, cfg)
 }
 
+/// `setup.rs` — `update_worker_origin`: the two vars and the site address.
+pub fn worker_origin(root: &Path) -> Result<serde_json::Value, String> {
+    let checked: String = osler_core::worker_origin::check_origin("https://site.example")
+        .map_err(|e| e.english())?;
+    let (body, changed): (String, bool) =
+        osler_core::worker_origin::set_toml_string("[vars]\n", "APP_ORIGIN", &checked);
+    let report = osler_core::worker_origin::update_worker_origin(root, &checked)
+        .map_err(|e| e.english())?;
+    let _site: Result<std::path::PathBuf, osler_core::config_edit::ConfigError> =
+        osler_core::config_edit::set_site_url(root, &checked);
+    Ok(serde_json::json!({
+        "updated": report.changed,
+        "origin": report.origin,
+        "toml": body,
+        "changed": changed,
+    }))
+}
+
 /// `worker_logs.rs` — the bounded `wrangler tail` capture and its parsing.
 pub fn worker_logs(root: &Path) -> Result<serde_json::Value, String> {
     let _args: [&'static str; 4] = osler_core::worker_logs::tail_args();

@@ -131,15 +131,32 @@ fn object_span(text: &str, key: &str, from: usize, to: usize) -> Option<(usize, 
 /// shapes a real config has: nested objects, arrays, a value that already
 /// exists, and a `cloud` object that has no address yet.
 pub fn set_cloud_api_url_in(text: &str, url: &str) -> Result<String, ConfigError> {
-    if url.trim().is_empty() {
+    set_string_in_section(text, "cloud", "apiUrl", url)
+}
+
+/// Set `site.url`, the address the site publishes at. Same edit, same rules.
+pub fn set_site_url_in(text: &str, url: &str) -> Result<String, ConfigError> {
+    set_string_in_section(text, "site", "url", url)
+}
+
+/// Set one string value inside one section object, leaving the file's every
+/// other byte alone.
+pub fn set_string_in_section(
+    text: &str,
+    section: &str,
+    key: &str,
+    value_text: &str,
+) -> Result<String, ConfigError> {
+    if value_text.trim().is_empty() {
         return Err(ConfigError::NoValue);
     }
     serde_json::from_str::<serde_json::Value>(text)
         .map_err(|e| ConfigError::NotJson(e.to_string()))?;
-    let (open, close) = object_span(text, "cloud", 0, text.len()).ok_or(ConfigError::NoCloudSection)?;
-    let value = format!("\"{}\"", escaped(url.trim()));
+    let (open, close) =
+        object_span(text, section, 0, text.len()).ok_or(ConfigError::NoCloudSection)?;
+    let value = format!("\"{}\"", escaped(value_text.trim()));
 
-    if let Some(start) = value_start(text, "apiUrl", open + 1, close) {
+    if let Some(start) = value_start(text, key, open + 1, close) {
         // Replace the string that is there, quotes and all.
         let end = if text[start..].starts_with('"') {
             let mut escaped_char = false;
@@ -178,12 +195,21 @@ pub fn set_cloud_api_url_in(text: &str, url: &str) -> Result<String, ConfigError
         .map(|line| line[..line.len() - line.trim_start().len()].to_string())
         .unwrap_or_else(|| "    ".to_string());
     let insert_at = open + 1;
-    let addition = format!("\n{indent}\"apiUrl\": {value},");
+    let addition = format!("\n{indent}\"{key}\": {value},");
     let mut out = String::with_capacity(text.len() + addition.len());
     out.push_str(&text[..insert_at]);
     out.push_str(&addition);
     out.push_str(&text[insert_at..]);
     Ok(out)
+}
+
+/// Save the site's own address into the project's config, touching nothing else.
+pub fn set_site_url(root: &Path, url: &str) -> Result<PathBuf, ConfigError> {
+    let path = config_path(root);
+    let text = std::fs::read_to_string(&path).map_err(|_| ConfigError::Missing)?;
+    let edited = set_site_url_in(&text, url)?;
+    std::fs::write(&path, edited).map_err(|e| ConfigError::WriteFailed(e.to_string()))?;
+    Ok(path)
 }
 
 /// Save the Worker address into the project's config, touching nothing else.
@@ -298,5 +324,28 @@ mod tests {
         assert_eq!(set_cloud_api_url(&root, "https://x"), Err(ConfigError::Missing));
         assert!(ConfigError::Missing.english().contains(CONFIG_REL));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The site's own address is the same edit against a different section.
+    #[test]
+    fn the_site_address_is_edited_the_same_way() {
+        let edited = set_site_url_in(CONFIG, "https://new.example").unwrap();
+        assert!(edited.contains("\"url\": \"https://new.example\""), "{edited}");
+        // The cloud address is not the site address: it stays as it was.
+        assert!(edited.contains("\"apiUrl\": \"https://old.example\""), "{edited}");
+        assert_eq!(
+            edited.replace("https://new.example", "https://site.example"),
+            CONFIG
+        );
+    }
+
+    /// A config with no site section is refused by name, not silently skipped.
+    #[test]
+    fn a_config_without_a_site_section_is_refused() {
+        let text = r#"{"cloud": {"apiUrl": "https://x"}}"#;
+        assert_eq!(
+            set_site_url_in(text, "https://y"),
+            Err(ConfigError::NoCloudSection)
+        );
     }
 }

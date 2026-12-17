@@ -1804,46 +1804,11 @@ fn ensure_app_origin(main_dir: &Path, origin: &str) -> Result<bool, String> {
     let path = main_dir.join("wrangler.toml");
     let content =
         std::fs::read_to_string(&path).map_err(|e| format!("cannot read wrangler.toml: {e}"))?;
-    let want = format!("APP_ORIGIN = \"{origin}\"");
-    let lines: Vec<&str> = content.lines().collect();
-    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 1);
-    let mut done = false;
-    let mut changed = false;
-    for line in &lines {
-        let t = line.trim();
-        if !done && (t.starts_with("APP_ORIGIN") || t.starts_with("# APP_ORIGIN")) {
-            out.push(want.clone());
-            done = true;
-            changed = *line != want;
-        } else {
-            out.push(line.to_string());
-        }
+    let (body, changed) = osler_core::worker_origin::set_toml_string(&content, "APP_ORIGIN", origin);
+    if changed {
+        std::fs::write(&path, body).map_err(|e| format!("cannot write wrangler.toml: {e}"))?;
     }
-    if !done {
-        let mut inserted = false;
-        let mut with_insert: Vec<String> = Vec::with_capacity(out.len() + 1);
-        for line in out {
-            with_insert.push(line.clone());
-            if !inserted && line.trim().starts_with("WORKER_URL") {
-                with_insert.push(want.clone());
-                inserted = true;
-            }
-        }
-        if !inserted {
-            with_insert.push(want.clone());
-        }
-        out = with_insert;
-        changed = true;
-    }
-    if !changed {
-        return Ok(false);
-    }
-    let mut body = out.join("\n");
-    if content.ends_with('\n') {
-        body.push('\n');
-    }
-    std::fs::write(&path, body).map_err(|e| format!("cannot write wrangler.toml: {e}"))?;
-    Ok(true)
+    Ok(changed)
 }
 
 /// Remove the private `EMAIL` service binding from the main Worker's
@@ -1891,74 +1856,24 @@ fn remove_service_binding(main_dir: &Path) -> Result<bool, String> {
 /// Worker identity command: rewrite ALLOWED_ORIGIN (+ APP_ORIGIN) in the
 /// bound instance's main wrangler.toml. The caller redeploys afterwards
 /// (`deploy_worker_cli`) so the new origin takes effect live.
+///
+/// The write itself is `osler_core::worker_origin`, so the native window writes
+/// the same two lines the same way.
 #[tauri::command]
 pub async fn update_worker_origin(
     app_origin: String,
     target_dir: Option<String>,
     state: State<'_, ProjectRoot>,
 ) -> Result<Value, String> {
-    let origin = app_origin.trim().trim_end_matches('/').to_string();
-    if origin.contains('"') || origin.contains('\n') || origin.contains(' ') || !origin.contains("://") {
-        return Err("Enter a valid origin like https://my-school.pages.dev (no path, no spaces).".to_string());
-    }
     let root = if let Some(td) = target_dir {
         PathBuf::from(td)
     } else {
         root_or_err_pub(&state)?
     };
-    let main_dir = root.join("cloudflare").join("worker");
-    if !main_dir.join("wrangler.toml").is_file() {
-        return Err(format!("Worker directory not found: {}", main_dir.display()));
-    }
     tauri::async_runtime::spawn_blocking(move || {
-        let path = main_dir.join("wrangler.toml");
-        // ALLOWED_ORIGIN gates browser calls; APP_ORIGIN builds reset/verify
-        // links. Both follow the app origin. Reuse the APP_ORIGIN writer for
-        // its half, then handle ALLOWED_ORIGIN with the same replace/insert.
-        let mut changed = ensure_app_origin(&main_dir, &origin)?;
-        let want = format!("ALLOWED_ORIGIN = \"{origin}\"");
-        // Re-read after the APP_ORIGIN write so both edits compose.
-        let content =
-            std::fs::read_to_string(&path).map_err(|e| format!("cannot read wrangler.toml: {e}"))?;
-        let mut out: Vec<String> = Vec::new();
-        let mut done = false;
-        let mut origin_changed = false;
-        for line in content.lines() {
-            let t = line.trim();
-            if !done && (t.starts_with("ALLOWED_ORIGIN") || t.starts_with("# ALLOWED_ORIGIN")) {
-                out.push(want.clone());
-                done = true;
-                origin_changed = *line != want;
-            } else {
-                out.push(line.to_string());
-            }
-        }
-        if !done {
-            out.push(want.clone());
-            origin_changed = true;
-        }
-        if origin_changed {
-            let mut body = out.join("\n");
-            if content.ends_with('\n') {
-                body.push('\n');
-            }
-            std::fs::write(&path, body).map_err(|e| format!("cannot write wrangler.toml: {e}"))?;
-            changed = true;
-        }
-        // Keep the app's canonical site URL in step: it drives social
-        // preview images and defaults the origin inputs across the app.
-        // Best-effort — a missing/unparseable config must not fail the
-        // origin update itself.
-        let cfg_path = root.join("public").join("osler.config.json");
-        if let Ok(text) = std::fs::read_to_string(&cfg_path) {
-            if let Ok(mut cfg) = serde_json::from_str::<Value>(&text) {
-                if let Some(site) = cfg.get_mut("site").and_then(|v| v.as_object_mut()) {
-                    site.insert("url".into(), json!(origin));
-                }
-                let _ = std::fs::write(&cfg_path, serde_json::to_string_pretty(&cfg).unwrap());
-            }
-        }
-        Ok(json!({ "updated": changed, "origin": origin }))
+        let report = osler_core::worker_origin::update_worker_origin(&root, &app_origin)
+            .map_err(|e| e.english())?;
+        Ok(json!({ "updated": report.changed, "origin": report.origin }))
     })
     .await
     .map_err(|e| e.to_string())?

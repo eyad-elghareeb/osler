@@ -70,13 +70,15 @@ The screen is built, all nine cards, both languages. Real: «فحص الصحة»
 Worker `/v1/health` through `osler_core::health` and shows the instance's own answer under the
 button, «اعرض آخر عشر ثوانٍ», which runs the bounded `wrangler tail` capture in
 `osler_core::worker_logs` on its own thread and paints what arrived, each line as one
-left-to-right run, and «حفظ رابط الـ Worker», which writes that one value into
+left-to-right run, «حفظ رابط الـ Worker», which writes that one value into
 `public/osler.config.json` through `osler_core::config_edit` and leaves every other byte of the
-file as it was. The rest are drawn and each answers with the command it needs:
+file as it was, and «احفظ الأصل وأعد نشر الـ Worker», which writes `APP_ORIGIN` and
+`ALLOWED_ORIGIN` into the Worker's `wrangler.toml` through `osler_core::worker_origin` (same
+in-place rule, the site's own address following in the config) and then starts the project's
+`npm run deploy:worker` so the new origin takes effect. The rest are drawn and each answers with the command it needs:
 
 | Control | Needs |
 | --- | --- |
-| «حفظ الأصل وإعادة نشر الـ Worker» | `update_worker_origin`, then `deploy_worker_cli` |
 | «تطبيق ترحيلات D1» | `setup_apply_d1_migrations` |
 | «حفظ بيانات Google» / «إيقاف تسجيل الدخول عبر Google» | `setup_write_secrets` / `setup_delete_secrets` |
 | «تشغيل الحماية» / «إيقاف الحماية» (Turnstile) | `setup_write_secrets` / `setup_delete_secrets` |

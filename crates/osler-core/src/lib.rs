@@ -44,6 +44,7 @@ pub mod runner;
 pub mod secret_store;
 pub mod upstream;
 pub mod worker_logs;
+pub mod worker_origin;
 
 pub use ctx::Ctx;
 pub use error::OslerError;
