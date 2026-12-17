@@ -4,9 +4,17 @@
 carries machine translation and Egyptian colloquial in places. An Arabic speaker reads that as
 broken, so this pass rewrites it as Modern Standard Arabic and records every change here.
 
-Two rules: a card is not finished until its Arabic has been read back as a sentence, and the pass
-covers the reference's own Arabic, not only strings written for the native window. If `strings.rs`
-is regenerated, re-apply this table.
+Rules for the pass:
+
+- A card is not finished until its Arabic has been read back as a sentence.
+- The pass covers the reference's own Arabic, not only strings written for this window.
+- A line that is grammatical but still reads like a translation is rewritten too: «الفحص للقراءة فقط»
+  and «ثم يقول أيها يحتاج الإصلاح» became «لا يغيّر شيئًا» and «ثم يخبرك بما يجب إصلاحه أولًا».
+- English words used where Arabic has a word (terminal, widget) are replaced, with the product's own
+  English in parentheses where the user will see that English on screen.
+- A second check runs over the whole dictionary for Arabic entries holding no Arabic at all; that is
+  how `instance.admin.done` was found sitting in English.
+- If `strings.rs` is regenerated, re-apply this table.
 
 | Key | Before | After |
 | --- | --- | --- |
@@ -39,3 +47,32 @@ is regenerated, re-apply this table.
 | `migrations.putBackDone` | {database} رجعت زي ما كانت في {when}. | أُعيد {database} إلى حاله في {when}. |
 | `migrations.cloudSaved` | النسخ هتتنسخ على {bucket}. | ستُنسخ النسخ الاحتياطية إلى {bucket}. |
 | `instance.cloud.r2HostingNote` | تستضيف النسخ السحابية المحتوى مباشرة داخل مستودع Cloudflare R2 مع مزامنة تلقائية ودون الحاجة لحفظ المحتوى محلياً. | تستضيف النسخ السحابية المحتوى مباشرة داخل مستودع Cloudflare R2 مع مزامنة تلقائية، دون الحاجة إلى حفظ المحتوى محليًا. |
+| `instance.admin.done` | User promoted to admin — reload the app to see the admin panel | تمت ترقية المستخدم إلى مسؤول — أعد تحميل التطبيق لرؤية لوحة الإدارة. |
+| `instance.workers.intro` | لا شيء هنا يحتاج شراء — عمّال Cloudflare ضمن الخطة المجانية. يوضح هذا ما سيُنشئه النشر والإعداد الوحيد الذي يستحق النظر بعده. | لا شيء هنا يحتاج شراء — خدمة Cloudflare Workers ضمن الخطة المجانية. يوضّح هذا ما سينشئه النشر، والإعداد الوحيد الذي يستحق النظر بعده. |
+| `instance.workers.step1` | في الشاشة التالية ينشر النشر خادمك كعامل (Worker) وينشئ عنوانه تلقائيًا. لا يلزمك إنشاء أي شيء مسبقًا. | في الشاشة التالية يُنشر خادمك بوصفه Worker ويُنشأ عنوانه تلقائيًا. لا يلزمك إنشاء أي شيء مسبقًا. |
+| `instance.workers.step2` | بعدها افتح Compute (Workers) في اللوحة: ستجد العامل هناك بالعنوان الذي سجّله التطبيق، وهو العنوان الذي تتصل به تطبيقات الطلاب ولوحة الإدارة. | بعدها افتح Compute (Workers) في اللوحة: ستجد الـ Worker هناك بالعنوان الذي سجّله التطبيق، وهو العنوان الذي تتصل به تطبيقات الطلاب ولوحة الإدارة. |
+| `instance.workers.step3` | الشيء الوحيد الذي يكلّف مالًا هو الاتصال الخاص المستخدم في مُرحِّل البريد (انظر البريد أعلاه). أبقِه معطّلًا ما لم تُفعّل البريد فعلًا، وأبقِ كل ما عداه على الخطة المجانية. | الشيء الوحيد الذي يكلّف مالًا هو الاتصال الخاص الذي يستخدمه مرحّل البريد (انظر البريد أعلاه). أبقِه معطّلًا ما لم تُفعّل البريد فعلًا. |
+| `instance.pipeline.desc` | جارٍ إنشاء الكود البرمجي وإعداد قاعدة بيانات D1 وترحيلاتها وإنشاء مستودع R2 ونشر Worker وإطلاق Pages. | جارٍ إنشاء الشيفرة وإعداد قاعدة بيانات D1 وترحيلاتها وإنشاء مستودع R2 ونشر Worker وإطلاق Pages. |
+| `health.desc` | زر واحد يفحص الموقع، والـ Worker الذي يعمل خلفه، وقاعدة البيانات التي يستخدمها، وربط المستودع، وتسجيل الدخول عبر GitHub، ثم يقول أيّها يحتاج الإصلاح أولًا. الفحص للقراءة فقط، ولا يغيّر شيئًا. | زر واحد يفحص الموقع، والـ Worker الذي يعمل خلفه، وقاعدة البيانات التي يستخدمها، وربط المستودع، وتسجيل الدخول عبر GitHub، ثم يخبرك بما يجب إصلاحه أولًا. لا يغيّر شيئًا. |
+| `cred.desc` | يسأل GitHub وCloudflare هل بيانات الدخول المحفوظة على هذا الجهاز ما زالت مقبولة. الفحص للقراءة فقط: لا تسجيل دخول، ولا استبدال، ولا نشر. | يسأل GitHub وCloudflare هل بيانات الدخول المحفوظة على هذا الجهاز ما زالت مقبولة. لا يسجّل الدخول ولا يستبدل شيئًا ولا ينشر. |
+| `instances.repoLinked` | يعمل من {repo} على {branch}: النشر والترحيل والتحديثات تحدث هناك. | يعمل من {repo} على {branch}: النشر والترحيل والتحديثات تجري هناك. |
+| `instances.stateBehind` | المتغيّر {changed}، والجديد {added} | تغيّر {changed}، وجديد {added} |
+| `instances.stateUpdated` | حُدّثت: {changed}، والجديد {added} | حُدّثت: تغيّر {changed}، وجديد {added} |
+| `instances.upstreamAheadCount` | سبقتك main بـ {count} | سبقتك main بـ {count} التزامًا |
+| `instances.updateOnGithubConfirm` | أدمج آخر التغييرات في {repo} وأفتح طلب سحب لـ {name}؟ لا يحدث الدمج إلا بعد مراجعة طلب السحب ودمجه. | أدمج أحدث التغييرات في {repo} وأفتح طلب سحب لـ {name}؟ لا يحدث الدمج إلا بعد مراجعة طلب السحب ودمجه. |
+| `firstRun.intro` | يدير هذا التطبيق نسخ أوسلر على حاسوبك، كل نسخة في مجلد. كل شيء يتم من هذه الشاشة، دون terminal. | يدير هذا التطبيق نسخ أوسلر على حاسوبك، كل نسخة في مجلد. كل شيء يجري من هذه الشاشة، دون سطر أوامر. |
+| `instances.updateDone` | كل نسخة كانت متأخرة عن main حُدّثت. | كل نسخة كانت متأخرة عن main صارت محدّثة. |
+| `instance.r2.step2` | اضغط Purchase R2 plan ووافق على الشروط. تكفي الخطة المجانية لهذا النشر، ولن يتم خصم أي مبلغ تلقائيًا بعدها. | اضغط زر شراء خطة R2 (Purchase R2 plan) ووافق على الشروط. الخطة المجانية تكفي هذا النشر، ولن يُخصم أي مبلغ تلقائيًا بعدها. |
+| `instance.ts.step2` | أضف موقعًا بعنوان التطبيق (مفتاح الموقع بالأعلى) وأنشئ الودجت. | أضف موقعًا بعنوان التطبيق (مفتاح الموقع بالأعلى) وأنشئ الواجهة (widget). |
+| `instance.engineDesc.written` | إجابات كتابية تُصحَّح بدليل | إجابات كتابية تُصحَّح بمعايير تصحيح |
+| `config.tab.themes` | الشكل (themes) | السمات (themes) |
+| `config.tab.defaults` | نقاط البداية (defaults) | الافتراضيات (defaults) |
+| `config.curriculum.addCourse` | إضافة دورة | إضافة مقرر |
+| `config.curriculum.courseId` | معرّف الدورة | معرّف المقرر |
+| `config.curriculum.courseName` | اسم الدورة | اسم المقرر |
+| `config.engines.overrideLabel` | تجاوز الاسم | تجاوز التسمية |
+| `config.engines.overrideSingular` | تجاوز الاسم المفرد | تجاوز التسمية المفردة |
+| `config.themes.field.variant` | النوع | النمط |
+| `config.defaults.syncMethod` | طريقة النقل | طريقة المزامنة |
+| `config.themeDark` | Dark (مدمج) | داكن (مدمج) |
+| `config.themeLight` | Light (مدمج) | فاتح (مدمج) |
