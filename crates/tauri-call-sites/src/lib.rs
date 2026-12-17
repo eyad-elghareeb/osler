@@ -127,6 +127,22 @@ pub fn run_deploy(provider: &str, root: &Path, cfg: &serde_json::Value) -> Resul
     osler_core::deploy::run(provider, root, cfg)
 }
 
+/// `setup.rs` — `setup_apply_d1_migrations`: the command lines and the refusal.
+pub fn d1_migrations(root: &Path, database: &str) -> Result<serde_json::Value, String> {
+    let _apply: Vec<String> = osler_core::migrations::apply_args(database);
+    let _list: Vec<String> = osler_core::migrations::list_args(database);
+    let _valid: bool = osler_core::migrations::valid_database_name(database);
+    let _last: String = osler_core::migrations::last_line("a\nb");
+    let applied = osler_core::migrations::apply(root, database).map_err(|e| e.english())?;
+    Ok(serde_json::json!({ "applied": true, "database": applied.database }))
+}
+
+/// `setup.rs` — the captured runner every wrangler question goes through.
+pub fn captured(root: &Path) -> Result<(i32, String), String> {
+    let mut cmd = osler_core::proc::platform_command("npx", &["--version"], root);
+    osler_core::proc::run_captured(&mut cmd, None, 30)
+}
+
 /// `setup.rs` — `update_worker_origin`: the two vars and the site address.
 pub fn worker_origin(root: &Path) -> Result<serde_json::Value, String> {
     let checked: String = osler_core::worker_origin::check_origin("https://site.example")

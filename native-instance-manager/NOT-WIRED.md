@@ -75,11 +75,12 @@ left-to-right run, «حفظ رابط الـ Worker», which writes that one valu
 file as it was, and «احفظ الأصل وأعد نشر الـ Worker», which writes `APP_ORIGIN` and
 `ALLOWED_ORIGIN` into the Worker's `wrangler.toml` through `osler_core::worker_origin` (same
 in-place rule, the site's own address following in the config) and then starts the project's
-`npm run deploy:worker` so the new origin takes effect. The rest are drawn and each answers with the command it needs:
+`npm run deploy:worker` so the new origin takes effect, and «تطبيق ترحيلات D1», which runs
+`wrangler d1 migrations apply <database> --remote` through `osler_core::migrations` after the
+core has checked the database name. The rest are drawn and each answers with the command it needs:
 
 | Control | Needs |
 | --- | --- |
-| «تطبيق ترحيلات D1» | `setup_apply_d1_migrations` |
 | «حفظ بيانات Google» / «إيقاف تسجيل الدخول عبر Google» | `setup_write_secrets` / `setup_delete_secrets` |
 | «تشغيل الحماية» / «إيقاف الحماية» (Turnstile) | `setup_write_secrets` / `setup_delete_secrets` |
 | «ترقية إلى مسؤول» / «تخفيض» | `setup_promote_admin` / `setup_demote_admin` |

@@ -70,50 +70,7 @@ fn run_captured(
     stdin_data: Option<&str>,
     secs: u64,
 ) -> Result<(i32, String), String> {
-    crate::prereq::apply_fresh_path(&mut cmd);
-    cmd.stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(if stdin_data.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
-    let mut child = cmd.spawn().map_err(|e| format!("Failed to spawn: {}", e))?;
-    if let (Some(mut sin), Some(data)) = (child.stdin.take(), stdin_data) {
-        let _ = sin.write_all(data.as_bytes());
-        let _ = sin.write_all(b"\n");
-    }
-    drop(child.stdin.take()); // signal EOF so wrangler doesn't wait for more input
-
-    let start = Instant::now();
-    let timeout = Duration::from_secs(secs);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut out = String::new();
-                if let Some(mut s) = child.stdout.take() {
-                    let _ = std::io::Read::read_to_string(&mut s, &mut out);
-                }
-                if let Some(mut s) = child.stderr.take() {
-                    let _ = std::io::Read::read_to_string(&mut s, &mut out);
-                }
-                return Ok((status.code().unwrap_or(-1), out));
-            }
-            Ok(None) => {
-                if start.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("Command timed out after {}s", secs));
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("Process error: {}", e));
-            }
-        }
-    }
+    osler_core::proc::run_captured(&mut cmd, stdin_data, secs)
 }
 
 /// Thin re-exports so sibling modules can write Worker vars and run Wrangler
@@ -749,41 +706,17 @@ pub async fn setup_apply_d1_migrations(
     d1_name: String,
     state: State<'_, ProjectRoot>,
 ) -> Result<Value, String> {
-    if !valid_resource_name(&d1_name) {
-        return Err("Invalid D1 database name".to_string());
-    }
+    // The name check and the Worker-directory check are the core's, so both
+    // windows refuse the same names with the same sentence.
     let root = if let Some(td) = target_dir {
         PathBuf::from(td)
     } else {
         root_or_err_pub(&state)?
     };
-    let dir = worker_dir(&root);
-    if !dir.is_dir() {
-        return Err(format!("Worker directory not found: {}", dir.display()));
-    }
     tauri::async_runtime::spawn_blocking(move || {
-        let (code, out) = run_captured(
-            npx_command(
-                &[
-                    "wrangler",
-                    "d1",
-                    "migrations",
-                    "apply",
-                    &d1_name,
-                    "--remote",
-                ],
-                &dir,
-            ),
-            None,
-            180,
-        )?;
-        if code != 0 {
-            return Err(format!(
-                "Failed to apply D1 migrations: {}",
-                last_line(&out)
-            ));
-        }
-        Ok(json!({ "applied": true, "database": d1_name }))
+        let applied = osler_core::migrations::apply(&root, &d1_name)
+            .map_err(|e| e.english())?;
+        Ok(json!({ "applied": true, "database": applied.database }))
     })
     .await
     .map_err(|e| e.to_string())?

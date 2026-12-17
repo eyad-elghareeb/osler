@@ -56,6 +56,11 @@ pub struct Cloud {
     logs: LogsCapture,
     /// What saving the Worker address said, under the button that saved it.
     worker_msg: String,
+    /// What the D1 migration apply said, under its own button.
+    database_msg: String,
+    /// The apply writes to the owner's database and can take minutes, so it runs
+    /// on its own thread like the log capture.
+    migrations: Pending,
     /// What the origin save and its redeploy said. A second slot, because the
     /// rule this window keeps is that an answer sits under the button that was
     /// pressed, and these are two different buttons in one card.
@@ -87,11 +92,12 @@ impl Cloud {
         // repaint is asked for here rather than in the card: a card that is
         // scrolled out of view is not drawn, and then nothing would wake the
         // window to collect the answer.
-        if self.logs.running {
+        if self.logs.running || self.migrations.running {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
         }
         self.logs.poll(lang);
+        self.poll_migrations(lang);
         ui.with_layout(column(lang), |ui| {
             ui.add(Label::new(i18n::t(lang, "services.title")).font(TextRole::Title));
             ui.add_space(6.0);
@@ -295,8 +301,22 @@ impl Cloud {
                         "services.database.name",
                         &mut self.d1_name,
                     );
-                    if secondary_button(ui, theme, i18n::t(lang, "services.database.migrate")) {
+                    if self.migrations.running {
+                        ui.add(
+                            Label::new(i18n::t(lang, "services.database.applying"))
+                                .text_size(12.0)
+                                .color(theme.muted()),
+                        );
+                    } else if secondary_button(ui, theme, i18n::t(lang, "services.database.migrate")) {
                         pressed = Some("setup_apply_d1_migrations");
+                    }
+                    if !self.database_msg.is_empty() {
+                        ui.add_space(8.0);
+                        ui.add(
+                            Label::new(self.database_msg.clone())
+                                .text_size(12.5)
+                                .color(theme.text()),
+                        );
                     }
                 }
                 "exams" => {
@@ -398,6 +418,10 @@ impl Cloud {
         if let Some(command) = pressed {
             if command == "setup_check_health" {
                 self.check_health(lang);
+            } else if command == "setup_apply_d1_migrations" {
+                self.apply_migrations(lang);
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(300));
             } else if command == "write_config" {
                 self.save_worker_url(lang);
             } else if command == "update_worker_origin + deploy_worker_cli" {
@@ -449,6 +473,50 @@ impl Cloud {
                 self.worker_msg = sentence;
             }
         }
+    }
+
+    /// Apply the database's pending migrations. This writes to the owner's
+    /// database, so it is the one button on this page that changes anything on
+    /// Cloudflare; the name is checked in the core before wrangler is started.
+    fn apply_migrations(&mut self, lang: Lang) {
+        self.note = None;
+        self.database_msg.clear();
+        let Some(root) = self.root.clone() else {
+            self.database_msg = i18n::t(lang, "services.worker.noProject").to_string();
+            return;
+        };
+        let database = self.d1_name.trim().to_string();
+        self.migrations.start(move || {
+            osler_core::migrations::apply(&root, &database)
+                .map(|applied| serde_json::json!({ "database": applied.database }))
+                .map_err(|e| e.english())
+        });
+    }
+
+    fn poll_migrations(&mut self, lang: Lang) {
+        let Some(answer) = self.migrations.take() else {
+            return;
+        };
+        self.database_msg = match answer {
+            Ok(value) => {
+                let database = value
+                    .get("database")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                i18n::t(lang, "services.database.applied").replace("{db}", &database)
+            }
+            Err(why) => {
+                let shown = if why.contains("Invalid D1 database name") {
+                    i18n::t(lang, "services.database.badName").to_string()
+                } else if why.contains("Worker directory not found") {
+                    i18n::t(lang, "services.worker.noWorkerDir").to_string()
+                } else {
+                    why
+                };
+                i18n::t(lang, "services.database.failed").replace("{why}", &shown)
+            }
+        };
     }
 
     /// Write the app's origin into the Worker's vars, then redeploy the Worker
@@ -631,6 +699,49 @@ fn lines_sentence(lang: Lang, count: usize, seconds: u64) -> String {
             };
             i18n::t(Lang::Ar, key).replace("{n}", &n).replace("{s}", &s)
         }
+    }
+}
+
+/// One blocking core call, started from a button and collected on a later
+/// frame. The answer is a `Value` on success and a sentence on failure, which is
+/// all any of these buttons need.
+#[derive(Default)]
+struct Pending {
+    running: bool,
+    slot: Option<Arc<std::sync::Mutex<Option<Result<Value, String>>>>>,
+}
+
+impl Pending {
+    fn start<F>(&mut self, work: F)
+    where
+        F: FnOnce() -> Result<Value, String> + Send + 'static,
+    {
+        if self.running {
+            return;
+        }
+        self.running = true;
+        let slot: Arc<std::sync::Mutex<Option<Result<Value, String>>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        self.slot = Some(slot.clone());
+        std::thread::spawn(move || {
+            let answer = work();
+            if let Ok(mut held) = slot.lock() {
+                *held = Some(answer);
+            }
+        });
+    }
+
+    fn take(&mut self) -> Option<Result<Value, String>> {
+        if !self.running {
+            return None;
+        }
+        let slot = self.slot.clone()?;
+        let answer = match slot.lock() {
+            Ok(mut held) => held.take(),
+            Err(_) => None,
+        }?;
+        self.running = false;
+        Some(answer)
     }
 }
 
