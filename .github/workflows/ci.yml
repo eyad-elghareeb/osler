@@ -290,9 +290,10 @@ jobs:
         run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
 
       # Proof on Windows for the native local update's actual filesystem operations.
-      # This does not launch the native window or publish a preview artifact.
+      # Standalone osler-core intentionally ignores its Cargo.lock; the two
+      # shipped app builds use their own committed locks. No preview is built.
       - name: Native local patch apply and rollback preserve files on Windows
-        run: cargo test --manifest-path crates/osler-core/Cargo.toml --locked local_patch
+        run: cargo test --manifest-path crates/osler-core/Cargo.toml local_patch
 
       # A green compile says the verifier exists. This downloads a real asset
       # from the newest published release, verifies it against the digest
