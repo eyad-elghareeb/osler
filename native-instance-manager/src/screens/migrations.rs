@@ -27,7 +27,6 @@ mod rhythm {
     pub const HEADER_TO_CARD: f32 = 20.0;
     pub const CARD_GAP: f32 = 14.0;
     pub const CARD_PAD: f32 = 20.0;
-    pub const FIELD_GAP: f32 = 12.0;
 }
 
 /// One database the Worker declares, and what the project says about it.
@@ -51,9 +50,7 @@ pub struct Migrations {
     checks: HashMap<String, Check>,
     proof: Option<std::io::Result<Option<osler_core::restore_proof::Proof>>>,
     undo: Option<std::io::Result<Vec<osler_core::d1_bookmarks::BookmarkRecord>>>,
-    bucket: String,
-    /// The last command a button named, and the sentence that goes with it.
-    note: Option<String>,
+    cloud_index: Option<std::io::Result<osler_core::r2_index::R2Index>>,
 }
 
 impl Default for Migrations {
@@ -64,8 +61,7 @@ impl Default for Migrations {
             checks: HashMap::new(),
             proof: None,
             undo: None,
-            bucket: String::new(),
-            note: None,
+            cloud_index: None,
         }
     }
 }
@@ -78,6 +74,7 @@ impl Migrations {
             self.checks.clear();
             self.proof = None;
             self.undo = None;
+            self.cloud_index = None;
             self.databases = root
                 .as_ref()
                 .map(|root| databases_in(root))
@@ -133,7 +130,6 @@ impl Migrations {
             }
 
             let databases = self.databases.clone();
-            let mut pressed: Option<&'static str> = None;
             let mut check_database = None;
             for db in databases.iter() {
                 card(ui, lang, theme, |ui| {
@@ -264,39 +260,35 @@ impl Migrations {
             });
             ui.add_space(rhythm::CARD_GAP);
 
-            // Copies in the cloud.
+            // The file is an index of previous operations, not a bucket listing.
             card(ui, lang, theme, |ui| {
-                ui.add(
-                    Label::new(i18n::t(lang, "migrations.cloudTitle"))
-                        .font(TextRole::Subheadline)
-                        .color(theme.text()),
-                );
+                ui.add(Label::new(i18n::t(lang, "migrations.cloudTitle")).font(TextRole::Subheadline).color(theme.text()));
                 ui.add_space(6.0);
-                ui.add(
-                    Label::new(i18n::t(lang, "migrations.cloudDesc"))
-                        .text_size(12.0)
-                        .color(theme.muted()),
-                );
+                ui.add(Label::new(i18n::t(lang, "migrations.cloudLocalOnly")).text_size(12.0).color(theme.muted()));
                 ui.add_space(10.0);
-                text_field(
-                    ui,
-                    lang,
-                    theme,
-                    "migrations.cloudBucketLabel",
-                    "migrations.cloudBucketPlaceholder",
-                    &mut self.bucket,
-                );
+                if secondary_button(ui, theme, i18n::t(lang, "migrations.cloudRead")) {
+                    self.cloud_index = root.as_ref().map(|path| osler_core::r2_index::read_index(path));
+                }
+                if let Some(result) = self.cloud_index.as_ref() {
+                    ui.add_space(8.0);
+                    let text = match result {
+                        Ok(index) if index.bucket.is_empty() => i18n::t(lang, "migrations.cloudNoLocalBucket").to_string(),
+                        Ok(index) => {
+                            crate::text::label_ltr(ui, index.bucket.clone(), 12.0, theme.text());
+                            i18n::t(lang, "migrations.cloudIndexed").replace("{count}", &index.objects.len().to_string())
+                        }
+                        Err(_) => i18n::t(lang, "migrations.cloudLocalUnreadable").to_string(),
+                    };
+                    ui.add(Label::new(text).text_size(12.0).color(theme.text()));
+                }
+                ui.add_space(8.0);
                 row_ui(ui, lang, 34.0, |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    if secondary_button(ui, theme, i18n::t(lang, "migrations.cloudSave")) {
-                        pressed = Some("r2_backup_set_bucket");
-                    }
-                    if secondary_button(ui, theme, i18n::t(lang, "migrations.cloudUpload")) {
-                        pressed = Some("r2_backup_upload");
-                    }
-                    if secondary_button(ui, theme, i18n::t(lang, "migrations.cloudPrune")) {
-                        pressed = Some("r2_backup_prune");
-                    }
+                    ui.add_enabled_ui(false, |ui| {
+                        secondary_button(ui, theme, i18n::t(lang, "migrations.cloudSave"));
+                        secondary_button(ui, theme, i18n::t(lang, "migrations.cloudUpload"));
+                        secondary_button(ui, theme, i18n::t(lang, "migrations.cloudPrune"));
+                    });
                 });
             });
             ui.add_space(rhythm::CARD_GAP);
@@ -332,26 +324,7 @@ impl Migrations {
                 }
             });
 
-            if let Some(command) = pressed {
-                self.note = Some(command.to_string());
-            }
-            if let Some(command) = self.note.clone() {
-                ui.add_space(12.0);
-                note_box(
-                    ui,
-                    lang,
-                    theme,
-                    i18n::t(lang, "runPublish.needs"),
-                    theme.palette().surface_2,
-                    theme.muted(),
-                );
-                ui.add_space(4.0);
-                ui.add(
-                    Label::new(command)
-                        .text_size(11.0)
-                        .color(theme.muted()),
-                );
-            }
+
         });
             });
     }
@@ -415,40 +388,6 @@ fn card(ui: &mut egui::Ui, lang: Lang, theme: Theme, add: impl FnOnce(&mut egui:
             ui.set_width((width - 2.0 * rhythm::CARD_PAD - 2.0).max(220.0));
             ui.with_layout(column(lang), |ui| add(ui));
         });
-}
-
-fn text_field(
-    ui: &mut egui::Ui,
-    lang: Lang,
-    theme: Theme,
-    label_key: &str,
-    placeholder_key: &str,
-    value: &mut String,
-) {
-    let width = ui.available_width();
-    ui.add(
-        Label::new(i18n::t(lang, label_key))
-            .text_size(12.0)
-            .color(theme.text()),
-    );
-    ui.add_space(4.0);
-    egui::Frame::NONE
-        .fill(theme.palette().surface_2)
-        .stroke(egui::Stroke::new(1.0, theme.palette().border_strong))
-        .corner_radius(metrics::RADIUS_SM)
-        .inner_margin(egui::Margin::symmetric(12, 7))
-        .show(ui, |ui| {
-            ui.set_width((width - 26.0).max(200.0));
-            ui.add_sized(
-                [(width - 26.0).max(200.0), 18.0],
-                egui::TextEdit::singleline(value)
-                    .hint_text(i18n::t(lang, placeholder_key))
-                    .frame(egui::Frame::NONE)
-                    .text_color(theme.text())
-                    .font(egui::FontId::proportional(13.0)),
-            );
-        });
-    ui.add_space(rhythm::FIELD_GAP);
 }
 
 fn note_box(

@@ -16,32 +16,12 @@
 // is never deleted by mistake, and a bucket listing format cannot break the
 // prune.
 
-use serde::{Deserialize, Serialize};
+use osler_core::r2_index::{index_file, read_index, R2Index, R2Object};
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tauri::State;
 
 use crate::commands::ProjectRoot;
-
-/// One copy this app uploaded.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct R2Object {
-    pub database: String,
-    pub name: String,
-    pub key: String,
-    /// When the backup was taken, in seconds since the epoch.
-    pub at: u64,
-    pub bytes: u64,
-}
-
-/// The bucket name plus everything this app put in it.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct R2Index {
-    #[serde(default)]
-    pub bucket: String,
-    #[serde(default)]
-    pub objects: Vec<R2Object>,
-}
 
 /// Where one backup lives inside the bucket.
 pub fn object_key(database: &str, name: &str) -> String {
@@ -90,17 +70,6 @@ pub fn retention_plan(index: &R2Index, database: &str, keep: usize) -> Vec<Strin
         .collect()
 }
 
-fn index_file(root: &Path) -> PathBuf {
-    root.join(".osler-admin").join("r2-backups.json")
-}
-
-fn read_index(root: &Path) -> R2Index {
-    std::fs::read_to_string(index_file(root))
-        .ok()
-        .and_then(|text| serde_json::from_str::<R2Index>(&text).ok())
-        .unwrap_or_default()
-}
-
 fn write_index(root: &Path, index: &R2Index) -> Result<(), String> {
     let path = index_file(root);
     if let Some(parent) = path.parent() {
@@ -134,7 +103,7 @@ fn wrangler(root: &Path, args: &[&str], seconds: u64) -> Result<(i32, String), S
 #[tauri::command]
 pub async fn r2_backup_status(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
-    let index = read_index(&root);
+    let index = read_index(&root).map_err(|err| format!("Could not read the saved cloud-backup index: {err}"))?;
     Ok(json!({
         "configured": !index.bucket.is_empty(),
         "bucket": index.bucket,
@@ -151,7 +120,7 @@ pub async fn r2_backup_set_bucket(
     let root = crate::commands::root_or_err_pub(&state)?;
     let name = bucket.trim().to_string();
     if name.is_empty() {
-        let mut index = read_index(&root);
+        let mut index = read_index(&root).map_err(|err| format!("Could not read the saved cloud-backup index: {err}"))?;
         index.bucket = String::new();
         write_index(&root, &index)?;
         return Ok(json!({ "configured": false, "bucket": "" }));
@@ -162,7 +131,7 @@ pub async fn r2_backup_set_bucket(
             name
         ));
     }
-    let mut index = read_index(&root);
+    let mut index = read_index(&root).map_err(|err| format!("Could not read the saved cloud-backup index: {err}"))?;
     index.bucket = name.clone();
     write_index(&root, &index)?;
     Ok(json!({ "configured": true, "bucket": name }))
@@ -176,7 +145,7 @@ pub async fn r2_backup_upload(
     state: State<'_, ProjectRoot>,
 ) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
-    let mut index = read_index(&root);
+    let mut index = read_index(&root).map_err(|err| format!("Could not read the saved cloud-backup index: {err}"))?;
     if index.bucket.is_empty() {
         return Err("No bucket is set, so nothing was uploaded. Name one first.".into());
     }
@@ -229,7 +198,7 @@ pub async fn r2_backup_prune(
     state: State<'_, ProjectRoot>,
 ) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
-    let mut index = read_index(&root);
+    let mut index = read_index(&root).map_err(|err| format!("Could not read the saved cloud-backup index: {err}"))?;
     if index.bucket.is_empty() {
         return Err("No bucket is set, so nothing was removed.".into());
     }

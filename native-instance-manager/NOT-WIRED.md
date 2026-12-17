@@ -115,7 +115,8 @@ The screen is built, both languages. Real: the databases the Worker declares, re
 «تحقق من الحالة» also reads the selected database's pending migrations through Wrangler.
 The restore card can read an existing local rehearsal record and the undo card reads up to
 five saved points, but neither can create a bookmark, run a rehearsal, or restore. Backup, Apply, and the rehearsal button stay visibly disabled until wired. The other
-Cloudflare controls still answer with their command:
+Cloudflare controls below remain disabled. The R2 card reads the saved bucket and index counts
+only; it does not confirm any object currently exists in the bucket:
 
 | Control | Needs |
 | --- | --- |

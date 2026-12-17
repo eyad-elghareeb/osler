@@ -26,6 +26,16 @@ pub use osler_core::d1::Target as D1Target;
 pub use osler_core::deploy::{DeployLine, DeployState};
 pub use osler_core::runner::LogLine;
 
+/// `r2_backup.rs`: saved index read and compatible write path.
+use osler_core::r2_index::{index_file, read_index, R2Index, R2Object};
+
+pub fn r2_status(root: &Path) -> std::io::Result<serde_json::Value> {
+    let _ = index_file(root);
+    let index: R2Index = read_index(root)?;
+    let objects: Vec<R2Object> = index.objects;
+    Ok(serde_json::json!({"configured": !index.bucket.is_empty(), "bucket": index.bucket, "objects": objects}))
+}
+
 /// `d1.rs`: shared bookmark history and UTC formatting for local undo points.
 pub use osler_core::d1_bookmarks::{format_epoch, looks_like_bookmark, BookmarkRecord};
 use osler_core::d1_bookmarks::bookmark_file;
