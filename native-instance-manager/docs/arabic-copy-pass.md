@@ -10,8 +10,8 @@ Rules for the pass:
 - The pass covers the reference's own Arabic, not only strings written for this window.
 - A line that is grammatical but still reads like a translation is rewritten too: «الفحص للقراءة فقط»
   and «ثم يقول أيها يحتاج الإصلاح» became «لا يغيّر شيئًا» and «ثم يخبرك بما يجب إصلاحه أولًا».
-- English words used where Arabic has a word (terminal, widget) are replaced, with the product's own
-  English in parentheses where the user will see that English on screen.
+- English words used where Arabic has a word (terminal, widget, Markdown) are replaced, with the
+  product's own English in parentheses where the user will see that English on screen.
 - A second check runs over the whole dictionary for Arabic entries holding no Arabic at all; that is
   how `instance.admin.done` was found sitting in English.
 - If `strings.rs` is regenerated, re-apply this table.
@@ -85,3 +85,8 @@ Rules for the pass:
 | `instance.stage.worker` | نشر Worker | نشر الـ Worker |
 | `instance.prereqs.why.cf` | حساب الاستضافة المجاني الذي ستعيش عليه مدرستك. | حساب الاستضافة المجاني الذي ستُستضاف عليه مدرستك. |
 | `instance.prereqs.warnMissing` | يمكنك المتابعة وتصميم مدرستك الآن — نشرها على الإنترنت سينتظر فقط حتى تُثبَّت العناصر الحمراء أعلاه. | يمكنك المتابعة وتصميم مدرستك الآن — لن ينتظر النشر إلا تثبيت العناصر الحمراء أعلاه. |
+| `content.summary` | {packs}، و{items}، على {types}. | {packs} حزمة، و{items} عنصرًا، على {types} أنواع. |
+| `content.problemCount` | {count} تحتاج مراجعة | {count} بحاجة إلى مراجعة |
+| `content.searchPlaceholder` | ابحث بالعنوان أو الـ uid أو الـ tag | ابحث بالعنوان أو المعرّف (uid) أو الوسم (tag) |
+| `prereq.autoFailed` | تعذّر تسطيب {name}: {msg} | تعذّر تثبيت {name}: {msg} |
+| `content.noMatch` | لا يوجد شيء باسم \"{query}\". | لا يوجد شيء بالاسم "{query}". |
