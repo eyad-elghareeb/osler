@@ -324,7 +324,7 @@ impl Prereq {
 /// The tool's name in the window's language. The probes label themselves in
 /// English ("Node.js (Runtime)"), which is the right thing for a log and the
 /// wrong thing in an Arabic row, so the screen names them.
-fn label_for(lang: Lang, name: &str, fallback: &str) -> String {
+pub(crate) fn label_for(lang: Lang, name: &str, fallback: &str) -> String {
     let key = format!("prereq.label.{name}");
     let label = i18n::t(lang, &key);
     if label == key {
@@ -622,7 +622,7 @@ fn action_label(lang: Lang, item: &PrereqStatus) -> &'static str {
     }
 }
 
-fn detail_for(lang: Lang, item: &PrereqStatus) -> String {
+pub(crate) fn detail_for(lang: Lang, item: &PrereqStatus) -> String {
     let version = item.version.clone();
     match item.name.as_str() {
         "node" => {

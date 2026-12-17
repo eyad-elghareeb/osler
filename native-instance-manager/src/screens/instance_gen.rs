@@ -12,8 +12,8 @@ use egui::{pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use fastframe_ui::{Label, TextRole};
 
 use crate::i18n::{self, Lang};
-use crate::screens::configure::{card, cell_label, input_box, select};
-use crate::screens::{column, row_ui};
+use crate::screens::configure::{card, cell_label, input_box, secondary_button_for, select};
+use crate::screens::{column, row, row_ui};
 use crate::theme::Theme;
 use crate::tokens::metrics;
 
@@ -28,6 +28,10 @@ const ENGINES: [(&str, &str); 8] = [
     ("video", "Videos"),
     ("exam", "Exams"),
 ];
+
+/// The tools the app can put on the machine itself. The Cloudflare login is
+/// deliberately not here: it needs a person to approve in a browser.
+const AUTO_INSTALLABLE: [&str; 3] = ["node", "git", "wrangler"];
 
 /// The theme presets the reference offers in step 2.
 const THEME_PRESETS: [(&str, &str); 2] = [("dark", "Dark"), ("light", "Light")];
@@ -50,16 +54,20 @@ pub struct InstanceGen {
     error: Option<&'static str>,
     /// The folder dialog's answer, when one is open.
     dir_rx: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
+    /// The prerequisite probe's answer for step 1, and the thread still running.
+    prereq: Option<osler_core::prereq::PrereqsReport>,
+    prereq_rx: Option<std::sync::mpsc::Receiver<Result<osler_core::prereq::PrereqsReport, String>>>,
+    prereq_error: Option<String>,
+    /// The "install everything" pass: one line per tool, and whether it is good news.
+    install_rx: Option<std::sync::mpsc::Receiver<(String, bool)>>,
+    install_lines: Vec<(String, bool)>,
     open_select: Option<String>,
 }
 
 impl Default for InstanceGen {
     fn default() -> Self {
         Self {
-            // The wizard opens on the identity step because the prerequisite
-            // step is not built yet; the Prerequisites screen covers those
-            // checks today.
-            step: 2,
+            step: 1,
             target_dir: String::new(),
             site_name: String::new(),
             short_name: String::new(),
@@ -74,6 +82,11 @@ impl Default for InstanceGen {
             include_sample: true,
             error: None,
             dir_rx: None,
+            prereq: None,
+            prereq_rx: None,
+            prereq_error: None,
+            install_rx: None,
+            install_lines: Vec::new(),
             open_select: None,
         }
     }
@@ -109,6 +122,299 @@ fn slugify(name: &str) -> String {
 }
 
 impl InstanceGen {
+    /// Run the four probes off the UI thread: each one spawns a process.
+    fn start_prereq_check(&mut self) {
+        if self.prereq_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(osler_core::prereq::check_prerequisites_sync_public());
+        });
+        self.prereq_rx = Some(rx);
+    }
+
+    fn poll_prereq(&mut self) {
+        if let Some(rx) = &self.prereq_rx {
+            match rx.try_recv() {
+                Ok(Ok(report)) => {
+                    self.prereq_rx = None;
+                    self.prereq_error = None;
+                    self.prereq = Some(report);
+                }
+                Ok(Err(error)) => {
+                    self.prereq_rx = None;
+                    self.prereq_error = Some(error);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.prereq_rx = None,
+            }
+        }
+        if let Some(rx) = &self.install_rx {
+            match rx.try_recv() {
+                Ok(line) => self.install_lines.push(line),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.install_rx = None;
+                    self.start_prereq_check();
+                }
+            }
+        }
+    }
+
+    /// Put every missing tool on the machine in one pass, in dependency order,
+    /// then check again. The Cloudflare login is not here: it needs a person.
+    fn install_all(&mut self, lang: Lang) {
+        if self.install_rx.is_some() {
+            return;
+        }
+        let mut wanted: Vec<(String, String)> = Vec::new();
+        if let Some(report) = &self.prereq {
+            for item in &report.items {
+                if !item.satisfied && AUTO_INSTALLABLE.contains(&item.name.as_str()) {
+                    wanted.push((item.name.clone(), item.label.clone()));
+                }
+            }
+        }
+        self.install_lines.clear();
+        if wanted.is_empty() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for (name, label) in wanted {
+                let _ = tx.send((
+                    i18n::t_args(lang, "prereq.autoInstalling", &[("name", &label)]).to_string(),
+                    true,
+                ));
+                match osler_core::prereq::install_prerequisite(&name) {
+                    Ok(value) => {
+                        let message = value
+                            .get("message")
+                            .and_then(|m| m.as_str())
+                            .unwrap_or_default()
+                            .to_string();
+                        let _ = tx.send((
+                            i18n::t_args(lang, "prereq.autoDone", &[("name", &label)]).to_string(),
+                            true,
+                        ));
+                        if !message.is_empty() {
+                            let _ = tx.send((message, true));
+                        }
+                    }
+                    Err(error) => {
+                        let _ = tx.send((
+                            i18n::t_args(lang, "toast.error", &[("msg", &error)]).to_string(),
+                            false,
+                        ));
+                    }
+                }
+            }
+        });
+        self.install_rx = Some(rx);
+    }
+
+    /// Step 1: the four tools this computer needs, each with its own badge, the
+    /// reference's one-line reason, and its version. Missing tools do not stop
+    /// the person: the banner says publishing waits, and Next still goes on.
+    fn prereq_step(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        if self.prereq.is_none() && self.prereq_rx.is_none() && self.prereq_error.is_none() {
+            self.start_prereq_check();
+        }
+        card(ui, lang, theme, |ui| {
+            ui.with_layout(column(lang), |ui| {
+                ui.add(
+                    Label::new(i18n::t(lang, "instance.prereqs.title")).font(TextRole::Headline),
+                );
+                ui.add_space(4.0);
+                for key in ["instance.prereqs.desc", "instance.prereqs.intro"] {
+                    ui.add(
+                        Label::new(i18n::t(lang, key))
+                            .text_size(13.0)
+                            .color(theme.muted()),
+                    );
+                    ui.add_space(4.0);
+                }
+                ui.add_space(12.0);
+
+                let blocking = self
+                    .prereq
+                    .as_ref()
+                    .map(|report| {
+                        report.items.iter().any(|item| {
+                            !item.satisfied
+                                && ["node", "wrangler", "cloudflare_auth"]
+                                    .contains(&item.name.as_str())
+                        })
+                    })
+                    .unwrap_or(false);
+                if blocking {
+                    egui::Frame::NONE
+                        .fill(theme.warning().gamma_multiply(0.12))
+                        .stroke(Stroke::new(1.0, theme.warning().gamma_multiply(0.35)))
+                        .corner_radius(metrics::RADIUS_SM)
+                        .inner_margin(egui::Margin::symmetric(14, 10))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width() - 2.0);
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.prereqs.warnMissing"))
+                                    .text_size(13.0)
+                                    .color(theme.text()),
+                            );
+                        });
+                    ui.add_space(12.0);
+                }
+
+                match (&self.prereq, &self.prereq_error) {
+                    (_, Some(error)) => {
+                        let message = i18n::t_args(
+                            lang,
+                            "toast.error",
+                            &[("msg", error.as_str())],
+                        )
+                        .to_string();
+                        ui.add(Label::new(message).text_size(13.0).color(theme.danger()));
+                    }
+                    (None, None) => {
+                        ui.add(
+                            Label::new(i18n::t(lang, "common.loading"))
+                                .text_size(13.0)
+                                .color(theme.muted()),
+                        );
+                    }
+                    (Some(report), None) => {
+                        let items = report.items.clone();
+                        for item in items {
+                            self.prereq_row(ui, lang, theme, &item);
+                            ui.add_space(8.0);
+                        }
+                    }
+                }
+
+                for (line, ok) in &self.install_lines {
+                    ui.add(
+                        Label::new(line.as_str())
+                            .text_size(12.0)
+                            .color(if *ok { theme.muted() } else { theme.danger() }),
+                    );
+                }
+
+                ui.add_space(14.0);
+                let mut recheck = false;
+                let mut install = false;
+                let mut next = false;
+                row_ui(ui, lang, 36.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if secondary_button_for(ui, theme, i18n::t(lang, "instance.prereqs.recheck")) {
+                        recheck = true;
+                    }
+                    if secondary_button_for(ui, theme, i18n::t(lang, "instance.prereqs.installAll")) {
+                        install = true;
+                    }
+                    if crate::screens::content::primary_button_for(
+                        ui,
+                        theme,
+                        i18n::t(lang, "common.next"),
+                    ) {
+                        next = true;
+                    }
+                });
+                if recheck {
+                    self.start_prereq_check();
+                }
+                if install {
+                    self.install_all(lang);
+                }
+                if next {
+                    self.step = 2;
+                    self.error = None;
+                }
+            });
+        });
+    }
+
+    /// One prerequisite row: the badge, the tool's name, the reference's reason
+    /// for it, the detail the probe found, and the version on the far side.
+    fn prereq_row(
+        &self,
+        ui: &mut egui::Ui,
+        lang: Lang,
+        theme: Theme,
+        item: &osler_core::prereq::PrereqStatus,
+    ) {
+        let name = item.name.as_str();
+        let label = crate::screens::prereq::label_for(lang, name, &item.label);
+        let details = crate::screens::prereq::detail_for(lang, item);
+        let satisfied = item.satisfied;
+        let version = item.version.as_str();
+        egui::Frame::NONE
+            .fill(theme.background())
+            .corner_radius(metrics::RADIUS_SM)
+            .inner_margin(egui::Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width() - 2.0);
+                let width = ui.available_width();
+                let text_width = (width - 150.0).max(120.0);
+                row_ui(ui, lang, 58.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(22.0, 58.0),
+                        column(lang),
+                        |ui| {
+                            ui.set_min_width(22.0);
+                            ui.add_space(18.0);
+                            ui.add(
+                                Label::new(if satisfied { "✓" } else { "✗" })
+                                    .text_size(13.0)
+                                    .color(if satisfied {
+                                        theme.success()
+                                    } else {
+                                        theme.danger()
+                                    }),
+                            );
+                        },
+                    );
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(text_width, 58.0),
+                        column(lang),
+                        |ui| {
+                            ui.set_min_width(text_width);
+                            ui.add_space(4.0);
+                            ui.add(Label::new(label).text_size(13.5).color(theme.text()));
+                            ui.add(Label::new(details).text_size(12.0).color(theme.muted()));
+                            let why = match name {
+                                "node" => Some("instance.prereqs.why.node"),
+                                "git" => Some("instance.prereqs.why.git"),
+                                "wrangler" => Some("instance.prereqs.why.wrangler"),
+                                "cloudflare_auth" => Some("instance.prereqs.why.cf"),
+                                _ => None,
+                            };
+                            if let Some(key) = why {
+                                ui.add(
+                                    Label::new(i18n::t(lang, key))
+                                        .text_size(11.5)
+                                        .color(theme.dim()),
+                                );
+                            }
+                        },
+                    );
+                    if !version.is_empty() {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(100.0, 58.0),
+                            column(lang),
+                            |ui| {
+                                ui.set_min_width(100.0);
+                                ui.add_space(20.0);
+                                ui.add(
+                                    Label::new(version).text_size(11.5).color(theme.muted()),
+                                );
+                            },
+                        );
+                    }
+                });
+            });
+    }
+
     /// Ask the desktop for the target folder, off the UI thread: `pick_folder`
     /// blocks until the person answers.
     fn ask_dir(&mut self, lang: Lang) {
@@ -144,8 +450,9 @@ impl InstanceGen {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, _ctx: Arc<osler_core::Ctx>) {
         self.poll_dir();
-        if self.dir_rx.is_some() {
-            ui.ctx().request_repaint();
+        self.poll_prereq();
+        if self.dir_rx.is_some() || self.prereq_rx.is_some() || self.install_rx.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
         }
         ui.with_layout(column(lang), |ui| {
             ui.add(Label::new(i18n::t(lang, "instance.title")).font(TextRole::Title));
@@ -169,6 +476,7 @@ impl InstanceGen {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.with_layout(column(lang), |ui| match self.step {
+                        1 => self.prereq_step(ui, lang, theme),
                         2 => self.identity_step(ui, lang, theme),
                         other => self.pending_step(ui, lang, theme, other),
                     });
