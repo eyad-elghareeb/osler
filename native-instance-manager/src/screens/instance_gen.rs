@@ -13,7 +13,7 @@ use fastframe_ui::{Label, TextRole};
 
 use crate::i18n::{self, Lang};
 use crate::screens::configure::{card, cell_label, input_box, select};
-use crate::screens::{column, row, row_ui};
+use crate::screens::{column, row_ui};
 use crate::theme::Theme;
 use crate::tokens::metrics;
 
@@ -48,6 +48,8 @@ pub struct InstanceGen {
     include_sample: bool,
     /// The reference's three Next-button refusals, as the key of the sentence.
     error: Option<&'static str>,
+    /// The folder dialog's answer, when one is open.
+    dir_rx: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
     open_select: Option<String>,
 }
 
@@ -71,13 +73,18 @@ impl Default for InstanceGen {
             default_lang: "en".to_string(),
             include_sample: true,
             error: None,
+            dir_rx: None,
             open_select: None,
         }
     }
 }
 
+
 /// The reference's slugifyName: lower case, runs of anything else to one dash,
 /// no leading or trailing dash, at most thirty characters, and never empty.
+/// The reference's `slugifyName`: lowercase, letters and digits only.
+/// Step 4 will name the instance folder with it.
+#[allow(dead_code)]
 fn slugify(name: &str) -> String {
     let mut slug = String::new();
     let mut last_dash = false;
@@ -102,7 +109,44 @@ fn slugify(name: &str) -> String {
 }
 
 impl InstanceGen {
+    /// Ask the desktop for the target folder, off the UI thread: `pick_folder`
+    /// blocks until the person answers.
+    fn ask_dir(&mut self, lang: Lang) {
+        // A render has no dialog to answer, so a path in the environment stands
+        // in for the one the person would pick.
+        if let Some(path) = std::env::var_os("OSLER_GEN_DIR") {
+            self.target_dir = path.to_string_lossy().to_string();
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let title = i18n::t(lang, "instance.targetDir").to_string();
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new().set_title(title).pick_folder();
+            let _ = tx.send(picked);
+        });
+        self.dir_rx = Some(rx);
+    }
+
+    /// Take the dialog's answer. No answer means the person cancelled, which
+    /// leaves the field as it was.
+    fn poll_dir(&mut self) {
+        let Some(rx) = &self.dir_rx else { return };
+        match rx.try_recv() {
+            Ok(Some(path)) => {
+                self.dir_rx = None;
+                self.target_dir = path.to_string_lossy().to_string();
+            }
+            Ok(None) => self.dir_rx = None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.dir_rx = None,
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, _ctx: Arc<osler_core::Ctx>) {
+        self.poll_dir();
+        if self.dir_rx.is_some() {
+            ui.ctx().request_repaint();
+        }
         ui.with_layout(column(lang), |ui| {
             ui.add(Label::new(i18n::t(lang, "instance.title")).font(TextRole::Title));
             ui.add_space(6.0);
@@ -305,9 +349,7 @@ impl InstanceGen {
                         ui.set_min_width(browse_width);
                         ui.add_space(1.0);
                         if crate::screens::configure::secondary_button_for(ui, theme, browse_label) {
-                            // The folder dialog is owned by the window, which
-                            // hands a picked folder back through its own state;
-                            // until that wiring lands the field is typed into.
+                            self.ask_dir(lang);
                         }
                     },
                 );
@@ -393,7 +435,7 @@ impl InstanceGen {
             );
             ui.add_space(8.0);
             for chunk in 0..3 {
-                row_ui(ui, lang, 56.0, |ui| {
+                row_ui(ui, lang, 66.0, |ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
                     let tile = ((ui.available_width() - 24.0) / 3.0).max(90.0);
                     for column_index in 0..3 {
@@ -402,13 +444,13 @@ impl InstanceGen {
                             continue;
                         }
                         ui.allocate_ui_with_layout(
-                            Vec2::new(tile, 56.0),
+                            Vec2::new(tile, 66.0),
                             column(lang),
                             |ui| {
                                 ui.set_min_width(tile);
                                 let on = self.engines[index];
                                 let (rect, response) = ui.allocate_exact_size(
-                                    Vec2::new(tile, 56.0),
+                                    Vec2::new(tile, 66.0),
                                     Sense::click(),
                                 );
                                 ui.painter().rect(
@@ -443,7 +485,7 @@ impl InstanceGen {
                                     name,
                                     theme.text(),
                                 );
-                                let desc = crate::text::galley(
+                                let desc = crate::text::galley_wrapped(
                                     ui,
                                     i18n::t(
                                         lang,
@@ -452,16 +494,15 @@ impl InstanceGen {
                                     .to_string(),
                                     egui::FontId::proportional(10.0),
                                     theme.muted(),
+                                    tile - 16.0,
                                 );
+                                let desc_x = if lang.rtl() {
+                                    rect.right() - 8.0 - desc.size().x
+                                } else {
+                                    rect.left() + 8.0
+                                };
                                 ui.painter().galley(
-                                    pos2(
-                                        if lang.rtl() {
-                                            rect.right() - 8.0 - desc.size().x
-                                        } else {
-                                            rect.left() + 8.0
-                                        },
-                                        rect.top() + 28.0,
-                                    ),
+                                    pos2(desc_x, rect.top() + 28.0),
                                     desc,
                                     theme.muted(),
                                 );

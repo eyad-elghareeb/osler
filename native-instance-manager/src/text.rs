@@ -18,3 +18,15 @@ pub fn galley(
 ) -> Arc<egui::Galley> {
     fastframe_ui::bidi::reorder(ui.painter().layout_no_wrap(text.into(), font, color))
 }
+
+/// Lay out text inside a width, so a sentence wraps instead of running off the
+/// edge, and put every row in visual order the same way `galley` does.
+pub fn galley_wrapped(
+    ui: &egui::Ui,
+    text: impl Into<String>,
+    font: egui::FontId,
+    color: egui::Color32,
+    wrap_width: f32,
+) -> Arc<egui::Galley> {
+    fastframe_ui::bidi::reorder(ui.painter().layout(text.into(), font, color, wrap_width))
+}
