@@ -102,6 +102,10 @@ pub struct RunPublish {
     pr_title: String,
     pr_head: String,
     pr_base: String,
+    /// What the form said when the create failed or succeeded. Kept apart from
+    /// `prs_error` so a complaint about the form appears under the button that
+    /// caused it, not in the list card below.
+    pr_form_error: String,
 }
 
 impl Default for RunPublish {
@@ -138,6 +142,7 @@ impl Default for RunPublish {
             pr_title: String::new(),
             pr_head: String::new(),
             pr_base: String::new(),
+            pr_form_error: String::new(),
         }
     }
 }
@@ -690,6 +695,14 @@ impl RunPublish {
                     pressed = Some("gh_create_pr");
                 }
             });
+            if !self.pr_form_error.is_empty() {
+                ui.add_space(8.0);
+                ui.add(
+                    Label::new(self.pr_form_error.clone())
+                        .text_size(12.0)
+                        .color(theme.text()),
+                );
+            }
             ui.add_space(8.0);
             ui.add(
                 Label::new(i18n::t(lang, "github.pr.note"))
@@ -889,15 +902,13 @@ impl RunPublish {
             None => String::new(),
         };
         let Some((owner, repo)) = osler_core::github::parse_owner_repo(&remote) else {
-            self.prs_error = i18n::t(lang, "github.prs.needsRemote").to_string();
-            self.prs_asked = true;
+            self.pr_form_error = i18n::t(lang, "github.prs.needsRemote").to_string();
             return;
         };
         let Some(stored) = osler_core::github::read_stored_token(self.root.as_deref())
             .filter(|s| !s.token.trim().is_empty())
         else {
-            self.prs_error = i18n::t(lang, "github.repos.notSignedIn").to_string();
-            self.prs_asked = true;
+            self.pr_form_error = i18n::t(lang, "github.repos.notSignedIn").to_string();
             return;
         };
         // The branch the project is on is the likely target, so it fills the
@@ -922,7 +933,7 @@ impl RunPublish {
                     .as_i64()
                     .map(|n| n.to_string())
                     .unwrap_or_else(|| "?".to_string());
-                self.prs_error = i18n::t(lang, "github.pr.created")
+                self.pr_form_error = i18n::t(lang, "github.pr.created")
                     .replace("{n}", &number)
                     .replace("{title}", &created.title);
                 self.pr_title.clear();
@@ -930,10 +941,7 @@ impl RunPublish {
                 self.prs_asked = true;
                 self.load_prs(lang);
             }
-            Err(e) => {
-                self.prs_error = self.repos_error_text(lang, &e);
-                self.prs_asked = true;
-            }
+            Err(e) => self.pr_form_error = self.repos_error_text(lang, &e),
         }
     }
 
