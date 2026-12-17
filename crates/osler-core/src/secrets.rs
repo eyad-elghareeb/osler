@@ -1,0 +1,232 @@
+//! The Worker's secrets: the optional integrations' switches.
+//!
+//! `wrangler secret put <NAME>` writes one, `wrangler secret delete <NAME> -y`
+//! removes one, and removing one is how an optional integration is turned off
+//! server-side. Two rules matter here and are enforced before a process starts:
+//! a secret name is a name (upper case, digits, underscores), and only the
+//! optional integrations' secrets may be deleted, because deleting the wrong one
+//! takes the instance down. A value is never logged, and never written to disk.
+
+use std::path::{Path, PathBuf};
+
+/// The secrets that belong to optional integrations. Deleting one of these
+/// turns a feature off; deleting anything else is a mistake.
+pub const OPTIONAL_SECRETS: &[&str] = &[
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "TURNSTILE_SECRET_KEY",
+    "EMAIL_WORKER_URL",
+    "EMAIL_TOKEN",
+    "EMAIL_WORKER_TOKEN",
+    "RESEND_API_KEY",
+    "EMAIL_FROM",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretsError {
+    /// A secret name that is not a name.
+    BadName(String),
+    /// A secret that is not one of the optional integrations'.
+    NotOptional(String),
+    /// A value that is empty: wrangler would prompt, and nothing would be set.
+    EmptyValue(String),
+    NoWorkerDir(PathBuf),
+    Failed { name: String, why: String },
+    NotStarted(String),
+}
+
+impl SecretsError {
+    pub fn english(&self) -> String {
+        match self {
+            SecretsError::BadName(name) => format!(
+                "Invalid secret name: {name:?}. Upper-case letters, digits and underscores only."
+            ),
+            SecretsError::NotOptional(name) => {
+                format!("Refusing to delete non-optional secret: {name}")
+            }
+            SecretsError::EmptyValue(name) => format!("{name} has no value to save."),
+            SecretsError::NoWorkerDir(dir) => {
+                format!("Worker directory not found: {}", dir.display())
+            }
+            SecretsError::Failed { name, why } => {
+                format!("Failed to set secret {name}: {why}")
+            }
+            SecretsError::NotStarted(why) => format!("wrangler could not be started: {why}"),
+        }
+    }
+}
+
+/// A secret name as wrangler writes it: upper case, digits and underscores. The
+/// name reaches a command line, and on Windows that line goes through cmd.exe.
+pub fn valid_secret_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+pub fn is_optional(name: &str) -> bool {
+    OPTIONAL_SECRETS.contains(&name)
+}
+
+pub fn put_args(name: &str) -> Vec<String> {
+    ["wrangler", "secret", "put", name]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+pub fn delete_args(name: &str) -> Vec<String> {
+    ["wrangler", "secret", "delete", name, "-y"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Wrangler's way of saying the secret was not there. Deleting a secret that is
+/// already gone is the state the caller wanted, so it is not a failure.
+pub fn already_gone(output: &str) -> bool {
+    let lower = output.to_lowercase();
+    lower.contains("not found") || lower.contains("does not exist") || lower.contains("no such")
+}
+
+fn worker_dir(root: &Path) -> PathBuf {
+    root.join("cloudflare").join("worker")
+}
+
+fn checked_dir(root: &Path) -> Result<PathBuf, SecretsError> {
+    let dir = worker_dir(root);
+    if dir.is_dir() {
+        Ok(dir)
+    } else {
+        Err(SecretsError::NoWorkerDir(dir))
+    }
+}
+
+fn last_line(out: &str) -> String {
+    crate::migrations::last_line(out)
+}
+
+/// Write one secret. The value goes to wrangler on stdin and nowhere else.
+pub fn put(root: &Path, name: &str, value: &str) -> Result<(), SecretsError> {
+    if !valid_secret_name(name) {
+        return Err(SecretsError::BadName(name.to_string()));
+    }
+    if value.trim().is_empty() {
+        return Err(SecretsError::EmptyValue(name.to_string()));
+    }
+    let dir = checked_dir(root)?;
+    let args = put_args(name);
+    let borrowed: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let mut cmd = crate::proc::platform_command("npx", &borrowed, &dir);
+    let (code, out) = crate::proc::run_captured(&mut cmd, Some(value), 120)
+        .map_err(SecretsError::NotStarted)?;
+    if code != 0 {
+        return Err(SecretsError::Failed {
+            name: name.to_string(),
+            why: last_line(&out),
+        });
+    }
+    Ok(())
+}
+
+/// Delete one secret. Only an optional integration's secret may be deleted.
+pub fn delete(root: &Path, name: &str) -> Result<(), SecretsError> {
+    if !valid_secret_name(name) {
+        return Err(SecretsError::BadName(name.to_string()));
+    }
+    if !is_optional(name) {
+        return Err(SecretsError::NotOptional(name.to_string()));
+    }
+    let dir = checked_dir(root)?;
+    let args = delete_args(name);
+    let borrowed: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let (code, out) = crate::proc::npx(&borrowed, &dir, 120).map_err(SecretsError::NotStarted)?;
+    if code != 0 && !already_gone(&out) {
+        return Err(SecretsError::Failed {
+            name: name.to_string(),
+            why: last_line(&out),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_name_is_a_name() {
+        for good in ["GOOGLE_CLIENT_ID", "TURNSTILE_SECRET_KEY", "A1"] {
+            assert!(valid_secret_name(good), "{good:?} should be accepted");
+        }
+        for bad in [
+            "",
+            "google_client_id",
+            "GOOGLE-CLIENT-ID",
+            "GOOGLE CLIENT",
+            "X&calc",
+            "X;DROP",
+            "X\nY",
+            &"A".repeat(65),
+        ] {
+            assert!(!valid_secret_name(bad), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn the_command_lines_are_fixed() {
+        assert_eq!(
+            put_args("GOOGLE_CLIENT_ID"),
+            ["wrangler", "secret", "put", "GOOGLE_CLIENT_ID"]
+        );
+        assert_eq!(
+            delete_args("GOOGLE_CLIENT_ID"),
+            ["wrangler", "secret", "delete", "GOOGLE_CLIENT_ID", "-y"]
+        );
+    }
+
+    /// Deleting is the dangerous half: only an optional integration's secret.
+    #[test]
+    fn only_optional_secrets_may_be_deleted() {
+        assert!(is_optional("TURNSTILE_SECRET_KEY"));
+        for name in ["JWT_SECRET", "ADMIN_TOKEN", "SESSION_KEY"] {
+            assert!(!is_optional(name), "{name} must not be deletable");
+        }
+    }
+
+    /// Every refusal that can be made before a process starts, is.
+    #[test]
+    fn refusals_happen_before_wrangler_is_started() {
+        let root = std::env::temp_dir().join("osler-secrets-refusals");
+        assert_eq!(
+            put(&root, "X&calc", "v"),
+            Err(SecretsError::BadName("X&calc".to_string()))
+        );
+        assert_eq!(
+            put(&root, "GOOGLE_CLIENT_ID", "   "),
+            Err(SecretsError::EmptyValue("GOOGLE_CLIENT_ID".to_string()))
+        );
+        assert_eq!(
+            delete(&root, "JWT_SECRET"),
+            Err(SecretsError::NotOptional("JWT_SECRET".to_string()))
+        );
+        // And with a good name but no Worker directory, it stops there.
+        assert!(matches!(
+            put(&root, "GOOGLE_CLIENT_ID", "value"),
+            Err(SecretsError::NoWorkerDir(_))
+        ));
+        assert!(SecretsError::EmptyValue("X".into())
+            .english()
+            .contains("no value to save"));
+    }
+
+    /// A secret that is already gone is the state the caller asked for.
+    #[test]
+    fn a_missing_secret_is_already_off() {
+        assert!(already_gone("✘ Secret GOOGLE_CLIENT_ID not found"));
+        assert!(already_gone("The secret does not exist"));
+        assert!(!already_gone("Successfully deleted"));
+    }
+}

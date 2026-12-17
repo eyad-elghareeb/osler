@@ -44,6 +44,7 @@ pub mod prereq;
 pub mod proc;
 pub mod runner;
 pub mod secret_store;
+pub mod secrets;
 pub mod upstream;
 pub mod worker_logs;
 pub mod worker_origin;

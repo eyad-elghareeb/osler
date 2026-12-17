@@ -150,29 +150,12 @@ pub async fn setup_write_secrets(
     } else {
         root_or_err_pub(&state)?
     };
-    let dir = worker_dir(&root);
-    if !dir.is_dir() {
-        return Err(format!("Worker directory not found: {}", dir.display()));
-    }
     tauri::async_runtime::spawn_blocking(move || {
         let mut results = Vec::new();
         for secret in secrets {
-            let (code, out) = run_captured(
-                npx_command(&["wrangler", "secret", "put", &secret.name], &dir),
-                Some(&secret.value),
-                120,
-            )?;
-            results.push(json!({
-                "name": secret.name,
-                "ok": code == 0,
-            }));
-            if code != 0 {
-                return Err(format!(
-                    "Failed to set secret {}: {}",
-                    secret.name,
-                    out.lines().last().unwrap_or("unknown error")
-                ));
-            }
+            osler_core::secrets::put(&root, &secret.name, &secret.value)
+                .map_err(|e| e.english())?;
+            results.push(json!({ "name": secret.name, "ok": true }));
         }
         Ok(json!({ "written": results }))
     })
@@ -485,46 +468,13 @@ pub async fn setup_delete_secrets(
     } else {
         root_or_err_pub(&state)?
     };
-    let dir = worker_dir(&root);
-    if !dir.is_dir() {
-        return Err(format!("Worker directory not found: {}", dir.display()));
-    }
-    // Allow-list: only optional-integration secrets can be deleted here.
-    // Anything else is a likely typo — refuse rather than delete blindly.
-    const DELETABLE: &[&str] = &[
-        "GOOGLE_CLIENT_ID",
-        "GOOGLE_CLIENT_SECRET",
-        "TURNSTILE_SECRET_KEY",
-        "EMAIL_WORKER_URL",
-        "EMAIL_TOKEN",
-        "EMAIL_WORKER_TOKEN",
-        "RESEND_API_KEY",
-        "EMAIL_FROM",
-    ];
-    for n in &names {
-        if !DELETABLE.contains(&n.as_str()) {
-            return Err(format!("Refusing to delete non-optional secret: {}", n));
-        }
-    }
     tauri::async_runtime::spawn_blocking(move || {
         let mut results = Vec::new();
         for name in names {
-            let (code, out) = run_captured(
-                npx_command(&["wrangler", "secret", "delete", &name, "-y"], &dir),
-                None,
-                120,
-            )?;
-            let already_gone = out.to_lowercase().contains("not found")
-                || out.to_lowercase().contains("does not exist")
-                || out.to_lowercase().contains("no such");
-            results.push(json!({ "name": name, "ok": code == 0 || already_gone }));
-            if code != 0 && !already_gone {
-                return Err(format!(
-                    "Failed to delete secret {}: {}",
-                    name,
-                    out.lines().last().unwrap_or("unknown error")
-                ));
-            }
+            // The allow-list and the name check are the core's, so both windows
+            // refuse the same names.
+            osler_core::secrets::delete(&root, &name).map_err(|e| e.english())?;
+            results.push(json!({ "name": name, "ok": true }));
         }
         Ok(json!({ "deleted": results }))
     })

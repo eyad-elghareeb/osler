@@ -75,14 +75,14 @@ left-to-right run, «حفظ رابط الـ Worker», which writes that one valu
 file as it was, and «احفظ الأصل وأعد نشر الـ Worker», which writes `APP_ORIGIN` and
 `ALLOWED_ORIGIN` into the Worker's `wrangler.toml` through `osler_core::worker_origin` (same
 in-place rule, the site's own address following in the config) and then starts the project's
-`npm run deploy:worker` so the new origin takes effect, and «تطبيق ترحيلات D1», which runs
+`npm run deploy:worker` so the new origin takes effect, «تطبيق ترحيلات D1», which runs
 `wrangler d1 migrations apply <database> --remote` through `osler_core::migrations` after the
-core has checked the database name. The rest are drawn and each answers with the command it needs:
+core has checked the database name, and the Google and Turnstile cards' save and disable
+buttons, which write and delete those Worker secrets through `osler_core::secrets` (the name is
+checked, and only an optional integration's secret can be deleted). The rest are drawn and each answers with the command it needs:
 
 | Control | Needs |
 | --- | --- |
-| «حفظ بيانات Google» / «إيقاف تسجيل الدخول عبر Google» | `setup_write_secrets` / `setup_delete_secrets` |
-| «تشغيل الحماية» / «إيقاف الحماية» (Turnstile) | `setup_write_secrets` / `setup_delete_secrets` |
 | «ترقية إلى مسؤول» / «تخفيض» | `setup_promote_admin` / `setup_demote_admin` |
 | «نشر مرحّل Gmail» | `update_worker_origin`, then `deploy_worker_cli` |
 

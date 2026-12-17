@@ -58,6 +58,11 @@ pub struct Cloud {
     worker_msg: String,
     /// What the D1 migration apply said, under its own button.
     database_msg: String,
+    /// What a secrets write or delete said, and which card it belongs under.
+    secret_msg: String,
+    secret_card: String,
+    /// The secrets write/delete runs on its own thread: wrangler is slow.
+    secrets: Pending,
     /// The apply writes to the owner's database and can take minutes, so it runs
     /// on its own thread like the log capture.
     migrations: Pending,
@@ -92,12 +97,13 @@ impl Cloud {
         // repaint is asked for here rather than in the card: a card that is
         // scrolled out of view is not drawn, and then nothing would wake the
         // window to collect the answer.
-        if self.logs.running || self.migrations.running {
+        if self.logs.running || self.migrations.running || self.secrets.running {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
         }
         self.logs.poll(lang);
         self.poll_migrations(lang);
+        self.poll_secrets(lang);
         ui.with_layout(column(lang), |ui| {
             ui.add(Label::new(i18n::t(lang, "services.title")).font(TextRole::Title));
             ui.add_space(6.0);
@@ -267,6 +273,7 @@ impl Cloud {
                             pressed = Some("setup_delete_secrets");
                         }
                     });
+                    self.secret_answer(ui, lang, theme, "google");
                 }
                 "turnstile" => {
                     text_field(
@@ -292,6 +299,7 @@ impl Cloud {
                             pressed = Some("setup_delete_secrets");
                         }
                     });
+                    self.secret_answer(ui, lang, theme, "turnstile");
                 }
                 "database" => {
                     text_field(
@@ -418,6 +426,10 @@ impl Cloud {
         if let Some(command) = pressed {
             if command == "setup_check_health" {
                 self.check_health(lang);
+            } else if command == "setup_write_secrets" || command == "setup_delete_secrets" {
+                self.secret_action(lang, name, command == "setup_write_secrets");
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(300));
             } else if command == "setup_apply_d1_migrations" {
                 self.apply_migrations(lang);
                 ui.ctx()
@@ -473,6 +485,103 @@ impl Cloud {
                 self.worker_msg = sentence;
             }
         }
+    }
+
+    /// The answer under a secrets card, if it belongs to that card.
+    fn secret_answer(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme, card: &str) {
+        if self.secret_card != card || self.secret_msg.is_empty() {
+            return;
+        }
+        ui.add_space(8.0);
+        ui.add(
+            Label::new(self.secret_msg.clone())
+                .text_size(12.5)
+                .color(theme.text()),
+        );
+    }
+
+    /// Write or delete the secrets of one card. Both reach Cloudflare, so both
+    /// run on their own thread, and both refuse an empty field before wrangler is
+    /// started.
+    fn secret_action(&mut self, lang: Lang, card: &str, write: bool) {
+        self.note = None;
+        self.secret_msg.clear();
+        self.secret_card = card.to_string();
+        let Some(root) = self.root.clone() else {
+            self.secret_msg = i18n::t(lang, "services.worker.noProject").to_string();
+            return;
+        };
+        let (pairs, names): (Vec<(String, String)>, Vec<String>) = match card {
+            "google" => (
+                vec![
+                    ("GOOGLE_CLIENT_ID".to_string(), self.google_id.trim().to_string()),
+                    (
+                        "GOOGLE_CLIENT_SECRET".to_string(),
+                        self.google_secret.trim().to_string(),
+                    ),
+                ],
+                vec![
+                    "GOOGLE_CLIENT_ID".to_string(),
+                    "GOOGLE_CLIENT_SECRET".to_string(),
+                ],
+            ),
+            "turnstile" => (
+                vec![(
+                    "TURNSTILE_SECRET_KEY".to_string(),
+                    self.turnstile_secret.trim().to_string(),
+                )],
+                vec!["TURNSTILE_SECRET_KEY".to_string()],
+            ),
+            _ => return,
+        };
+        if write {
+            // A field with nothing in it would make wrangler prompt, and the
+            // prompt would go nowhere: say so here instead.
+            if let Some((name, _)) = pairs.iter().find(|(_, value)| value.is_empty()) {
+                self.secret_msg = i18n::t(lang, "services.secrets.empty").replace("{name}", name);
+                return;
+            }
+            let pairs_for_thread = pairs.clone();
+            self.secrets.start(move || {
+                for (name, value) in &pairs_for_thread {
+                    osler_core::secrets::put(&root, name, value).map_err(|e| e.english())?;
+                }
+                Ok(serde_json::json!({ "written": pairs_for_thread.len() }))
+            });
+        } else {
+            let names_for_thread = names.clone();
+            self.secrets.start(move || {
+                for name in &names_for_thread {
+                    osler_core::secrets::delete(&root, name).map_err(|e| e.english())?;
+                }
+                Ok(serde_json::json!({ "deleted": names_for_thread.len() }))
+            });
+        }
+    }
+
+    fn poll_secrets(&mut self, lang: Lang) {
+        let Some(answer) = self.secrets.take() else {
+            return;
+        };
+        let card = self.secret_card.clone();
+        let what = match card.as_str() {
+            "google" => i18n::t(lang, "services.google.name"),
+            _ => i18n::t(lang, "services.turnstile.name"),
+        };
+        self.secret_msg = match answer {
+            Ok(value) if value.get("written").is_some() => {
+                i18n::t(lang, "services.secrets.saved").replace("{what}", what)
+            }
+            Ok(_) => i18n::t(lang, "services.secrets.disabled").replace("{what}", what),
+            Err(why) => {
+                let shown = if why.contains("Worker directory not found") {
+                    i18n::t(lang, "services.worker.noWorkerDir").to_string()
+                } else {
+                    why
+                };
+                i18n::t(lang, "services.secrets.failed").replace("{why}", &shown)
+            }
+        };
     }
 
     /// Apply the database's pending migrations. This writes to the owner's

@@ -127,6 +127,18 @@ pub fn run_deploy(provider: &str, root: &Path, cfg: &serde_json::Value) -> Resul
     osler_core::deploy::run(provider, root, cfg)
 }
 
+/// `setup.rs` — `setup_write_secrets` / `setup_delete_secrets`.
+pub fn worker_secrets(root: &Path) -> Result<serde_json::Value, String> {
+    let _put: Vec<String> = osler_core::secrets::put_args("GOOGLE_CLIENT_ID");
+    let _delete: Vec<String> = osler_core::secrets::delete_args("GOOGLE_CLIENT_ID");
+    let _optional: bool = osler_core::secrets::is_optional("TURNSTILE_SECRET_KEY");
+    let _gone: bool = osler_core::secrets::already_gone("not found");
+    let _names: &[&str] = osler_core::secrets::OPTIONAL_SECRETS;
+    osler_core::secrets::put(root, "GOOGLE_CLIENT_ID", "value").map_err(|e| e.english())?;
+    osler_core::secrets::delete(root, "GOOGLE_CLIENT_ID").map_err(|e| e.english())?;
+    Ok(serde_json::json!({ "ok": true }))
+}
+
 /// `setup.rs` — `setup_apply_d1_migrations`: the command lines and the refusal.
 pub fn d1_migrations(root: &Path, database: &str) -> Result<serde_json::Value, String> {
     let _apply: Vec<String> = osler_core::migrations::apply_args(database);
