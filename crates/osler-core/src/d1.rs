@@ -5,8 +5,7 @@
 // native window in its Migrations screen. The parsing lives here now so the two
 // cannot disagree about which databases exist.
 //
-// Reads only. Status, backup, apply and restore are commands that talk to
-// Cloudflare and are not here yet.
+// Reads only: declared targets, files, and Wrangler migration status.
 
 use std::path::{Path, PathBuf};
 
@@ -123,6 +122,220 @@ pub fn migration_files(root: &Path, target: &Target) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// The `.sql` name on a line of wrangler's migration table, if there is one.
+fn migration_name(line: &str) -> Option<String> {
+    for token in line.split(|c: char| c.is_whitespace() || c == '│' || c == '|' || c == '┃') {
+        let token = token.trim();
+        if token.ends_with(".sql") && token.chars().any(|c| c.is_ascii_digit()) {
+            return Some(token.to_string());
+        }
+    }
+    None
+}
+
+/// Split `wrangler d1 migrations list` output into (pending, applied).
+///
+/// Wrangler prints a heading per section and a table underneath, and the exact
+/// wording has changed across versions, so the heading decides the section and
+/// a line with no heading falls back to whether it says "applied".
+pub fn parse_migration_list(output: &str) -> (Vec<String>, Vec<String>) {
+    let mut pending: Vec<String> = Vec::new();
+    let mut applied: Vec<String> = Vec::new();
+    let mut section = 0u8; // 1 = pending, 2 = applied, 0 = not stated yet
+
+    for raw in output.lines() {
+        let line = raw.trim();
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("no migrations to be applied") {
+            continue;
+        }
+        if lower.contains("already been applied") {
+            section = 2;
+            continue;
+        }
+        if lower.contains("to be applied") {
+            section = 1;
+            continue;
+        }
+        let Some(name) = migration_name(line) else {
+            continue;
+        };
+        match section {
+            2 => applied.push(name),
+            1 => pending.push(name),
+            _ => {
+                if lower.contains("applied") {
+                    applied.push(name);
+                } else {
+                    pending.push(name);
+                }
+            }
+        }
+    }
+    (pending, applied)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MigrationStatus {
+    pub database: String,
+    pub binding: String,
+    pub pending: Vec<String>,
+    pub applied: Vec<String>,
+    pub raw: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatusError {
+    InvalidName,
+    Project(String),
+    NotDeclared,
+    Command(String),
+    Failed(i32),
+    Unrecognized,
+}
+
+impl StatusError {
+    pub fn english(&self) -> String {
+        match self {
+            Self::InvalidName => "That database name cannot be sent to Wrangler.".into(),
+            Self::Project(reason) => reason.clone(),
+            Self::NotDeclared => "This project no longer declares that database. Refresh the project and retry.".into(),
+            Self::Command(reason) => format!("Could not run Wrangler: {reason}"),
+            Self::Failed(code) => format!("Wrangler could not list migrations (exit {code}). Check the Cloudflare sign-in and try again."),
+            Self::Unrecognized => "Wrangler did not return a recognizable migration list. Status is unknown.".into(),
+        }
+    }
+}
+
+pub fn migration_status(root: &Path, database: &str) -> Result<MigrationStatus, StatusError> {
+    status_with(root, database, |args, dir| crate::proc::npx(args, dir, 120))
+}
+
+fn status_with(
+    root: &Path,
+    database: &str,
+    query: impl FnOnce(&[&str], &Path) -> Result<(i32, String), String>,
+) -> Result<MigrationStatus, StatusError> {
+    if !crate::migrations::valid_database_name(database) || database.starts_with('-') {
+        return Err(StatusError::InvalidName);
+    }
+    let target = targets(root)
+        .map_err(StatusError::Project)?
+        .into_iter()
+        .find(|target| target.database == database)
+        .ok_or(StatusError::NotDeclared)?;
+    let args = crate::migrations::list_args(database);
+    let borrowed: Vec<_> = args.iter().map(String::as_str).collect();
+    let (code, raw) = query(&borrowed, &worker_dir(root)).map_err(StatusError::Command)?;
+    if code != 0 {
+        return Err(StatusError::Failed(code));
+    }
+    let (pending, applied) = parse_migration_list(&raw);
+    if pending.is_empty()
+        && applied.is_empty()
+        && !raw
+            .to_ascii_lowercase()
+            .contains("no migrations to be applied")
+    {
+        return Err(StatusError::Unrecognized);
+    }
+    Ok(MigrationStatus {
+        database: target.database,
+        binding: target.binding,
+        pending,
+        applied,
+        raw,
+    })
+}
+
+#[cfg(test)]
+mod migration_status_tests {
+    use super::*;
+    #[test]
+    fn a_table_of_migrations_splits_into_pending_and_applied() {
+        let output = "\
+Migrations to be applied:
+┌────────────────────────────┬─────────┐
+│ name                       │ status  │
+├────────────────────────────┼─────────┤
+│ 0005_guest_presence.sql    │ pending │
+│ 0006_tickets.sql           │ pending │
+└────────────────────────────┴─────────┘
+
+Migrations that have already been applied:
+│ 0004_email_log.sql │ applied │
+";
+        let (pending, applied) = parse_migration_list(output);
+        assert_eq!(pending, vec!["0005_guest_presence.sql", "0006_tickets.sql"]);
+        assert_eq!(applied, vec!["0004_email_log.sql"]);
+    }
+
+    #[test]
+    fn an_up_to_date_database_yields_nothing_pending() {
+        let (pending, applied) = parse_migration_list("No migrations to be applied!\n");
+        assert!(pending.is_empty());
+        assert!(applied.is_empty());
+    }
+
+    #[test]
+    fn a_bare_list_is_treated_as_pending() {
+        let (pending, applied) =
+            parse_migration_list("0005_guest_presence.sql\n0006_tickets.sql\n");
+        assert_eq!(pending.len(), 2);
+        assert!(applied.is_empty());
+    }
+
+    #[test]
+    fn checks_the_declared_database_with_a_read_only_command() {
+        let root = std::env::temp_dir().join(format!("osler-status-{}", std::process::id()));
+        let dir = worker_dir(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("wrangler.toml"),
+            "[[d1_databases]]\nbinding = \"DB\"\ndatabase_name = \"school-db\"\n",
+        )
+        .unwrap();
+        let response = status_with(&root, "school-db", |args, cwd| {
+            assert_eq!(
+                args,
+                [
+                    "wrangler",
+                    "d1",
+                    "migrations",
+                    "list",
+                    "school-db",
+                    "--remote"
+                ]
+            );
+            assert_eq!(cwd, dir);
+            Ok((0, "Migrations to be applied:\n001_pending.sql\n".into()))
+        })
+        .unwrap();
+        assert_eq!(response.pending, ["001_pending.sql"]);
+        assert_eq!(response.binding, "DB");
+        assert_eq!(
+            status_with(&root, "other-db", |_, _| panic!("must not run")),
+            Err(StatusError::NotDeclared)
+        );
+        assert_eq!(
+            status_with(&root, "--remote", |_, _| panic!("must not run")),
+            Err(StatusError::InvalidName)
+        );
+        assert_eq!(
+            status_with(&root, "school-db", |_, _| Ok((1, "001_pending.sql".into()))),
+            Err(StatusError::Failed(1))
+        );
+        assert_eq!(
+            status_with(&root, "school-db", |_, _| Ok((
+                0,
+                "Unexpected output".into()
+            ))),
+            Err(StatusError::Unrecognized)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[cfg(test)]

@@ -112,11 +112,11 @@ this computer and skip the dry run and the preflight.
 
 The screen is built, both languages. Real: the databases the Worker declares, read from
 `cloudflare/worker/wrangler.toml`, and the migration files counted from the directories it names.
-Everything that reaches Cloudflare answers with its command:
+«تحقق من الحالة» also reads the selected database's pending migrations through Wrangler.
+The following Cloudflare controls still answer with their command:
 
 | Control | Needs |
 | --- | --- |
-| «تحقق من الحالة» | `d1_migration_status` |
 | «خُد نسخة احتياطية» | `d1_backup` |
 | «طبّق التغييرات المعلّقة» | `d1_apply_migrations` |
 | «ارجع إلى هذه النقطة» / «احفظ نقطة ترجع لها» | `d1_undo_points` / `d1_bookmark` |

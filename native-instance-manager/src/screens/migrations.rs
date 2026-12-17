@@ -5,15 +5,14 @@
 // apply button stays unavailable until a usable backup exists, because a
 // migration that goes wrong cannot be fixed by deploying again.
 //
-// What is real here is the shape of the project itself: the databases come out
-// of cloudflare/worker/wrangler.toml, and the migration files are counted from
-// the directories it names. Nothing is asked of Cloudflare, because every one of
-// those commands (d1_targets, d1_migration_status, d1_backup, d1_apply_migrations,
-// d1_restore, d1_restore_proof, r2_backup_*) lives in the Tauri backend and none
-// is in osler-core yet. NOT-WIRED.md is that list.
+// Local targets and Wrangler status are shared with Tauri through osler-core.
+// Backup, apply and restore are still not wired here; see NOT-WIRED.md.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
+
+use osler_core::d1::{MigrationStatus, StatusError};
 
 use egui::{Sense, Vec2};
 use fastframe_ui::{Label, TextRole};
@@ -41,9 +40,15 @@ pub struct Database {
     pub files: Vec<String>,
 }
 
+enum Check {
+    Waiting(mpsc::Receiver<Result<MigrationStatus, StatusError>>),
+    Finished(Result<MigrationStatus, StatusError>),
+}
+
 pub struct Migrations {
     root: Option<PathBuf>,
     databases: Vec<Database>,
+    checks: HashMap<String, Check>,
     bucket: String,
     /// The last command a button named, and the sentence that goes with it.
     note: Option<String>,
@@ -54,6 +59,7 @@ impl Default for Migrations {
         Self {
             root: None,
             databases: Vec::new(),
+            checks: HashMap::new(),
             bucket: String::new(),
             note: None,
         }
@@ -65,10 +71,23 @@ impl Migrations {
         let root = ctx.root();
         if root != self.root {
             self.root = root.clone();
+            self.checks.clear();
             self.databases = root
                 .as_ref()
                 .map(|root| databases_in(root))
                 .unwrap_or_default();
+        }
+
+        for check in self.checks.values_mut() {
+            if let Check::Waiting(rx) = check {
+                match rx.try_recv() {
+                    Ok(result) => *check = Check::Finished(result),
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        *check = Check::Finished(Err(StatusError::Command(String::new())));
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
+            }
         }
 
         // The page is taller than the window: the five cards do not fit at once.
@@ -109,6 +128,7 @@ impl Migrations {
 
             let databases = self.databases.clone();
             let mut pressed: Option<&'static str> = None;
+            let mut check_database = None;
             for db in databases.iter() {
                 card(ui, lang, theme, |ui| {
                     ui.add(
@@ -150,8 +170,11 @@ impl Migrations {
                     ui.add_space(10.0);
                     row_ui(ui, lang, 34.0, |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        if secondary_button(ui, theme, i18n::t(lang, "migrations.check")) {
-                            pressed = Some("d1_migration_status");
+                        let checking = matches!(self.checks.get(&db.name), Some(Check::Waiting(_)));
+                        if ui.add_enabled_ui(!checking, |ui| {
+                            secondary_button(ui, theme, i18n::t(lang, "migrations.check"))
+                        }).inner {
+                            check_database = Some(db.name.clone());
                         }
                         if secondary_button(ui, theme, i18n::t(lang, "migrations.backup")) {
                             pressed = Some("d1_backup");
@@ -160,6 +183,10 @@ impl Migrations {
                             pressed = Some("d1_apply_migrations");
                         }
                     });
+                    if let Some(check) = self.checks.get(&db.name) {
+                        ui.add_space(8.0);
+                        paint_check(ui, lang, theme, check);
+                    }
                     ui.add_space(8.0);
                     ui.add(
                         Label::new(i18n::t(lang, "migrations.applyHint"))
@@ -168,6 +195,18 @@ impl Migrations {
                     );
                 });
                 ui.add_space(rhythm::CARD_GAP);
+            }
+
+            if let (Some(database), Some(root)) = (check_database, root.as_ref()) {
+                let (tx, rx) = mpsc::channel();
+                self.checks.insert(database.clone(), Check::Waiting(rx));
+                let root = root.clone();
+                let redraw = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(osler_core::d1::migration_status(&root, &database));
+                    redraw.request_repaint();
+                });
+                ui.ctx().request_repaint();
             }
 
             // Going back to an earlier point.
@@ -274,6 +313,32 @@ impl Migrations {
             }
         });
             });
+    }
+}
+
+fn paint_check(ui: &mut egui::Ui, lang: Lang, theme: Theme, check: &Check) {
+    let (text, ink) = match check {
+        Check::Waiting(_) => (i18n::t(lang, "migrations.checking").to_string(), theme.muted()),
+        Check::Finished(Ok(status)) if status.pending.is_empty() =>
+            (i18n::t(lang, "migrations.noPending").to_string(), theme.text()),
+        Check::Finished(Ok(status)) => (
+            i18n::t(lang, "migrations.pendingTotal").replace("{count}", &status.pending.len().to_string()),
+            theme.warning(),
+        ),
+        Check::Finished(Err(error)) => {
+            let key = match error {
+                StatusError::InvalidName | StatusError::Project(_) | StatusError::NotDeclared => "migrations.targetUnavailable",
+                StatusError::Command(_) | StatusError::Failed(_) => "migrations.statusFailed",
+                StatusError::Unrecognized => "migrations.statusUnknown",
+            };
+            (i18n::t(lang, key).to_string(), theme.warning())
+        }
+    };
+    ui.add(Label::new(text).text_size(12.0).color(ink));
+    if let Check::Finished(Ok(status)) = check {
+        for filename in &status.pending {
+            crate::text::label_ltr(ui, filename, 11.0, theme.muted());
+        }
     }
 }
 

@@ -25,59 +25,6 @@ pub fn parse_d1_targets(toml: &str) -> Vec<D1Target> {
     osler_core::d1::parse_targets(toml)
 }
 
-/// The `.sql` name on a line of wrangler's migration table, if there is one.
-fn migration_name(line: &str) -> Option<String> {
-    for token in line.split(|c: char| c.is_whitespace() || c == '│' || c == '|' || c == '┃') {
-        let token = token.trim();
-        if token.ends_with(".sql") && token.chars().any(|c| c.is_ascii_digit()) {
-            return Some(token.to_string());
-        }
-    }
-    None
-}
-
-/// Split `wrangler d1 migrations list` output into (pending, applied).
-///
-/// Wrangler prints a heading per section and a table underneath, and the exact
-/// wording has changed across versions, so the heading decides the section and
-/// a line with no heading falls back to whether it says "applied".
-pub fn parse_migration_list(output: &str) -> (Vec<String>, Vec<String>) {
-    let mut pending: Vec<String> = Vec::new();
-    let mut applied: Vec<String> = Vec::new();
-    let mut section = 0u8; // 1 = pending, 2 = applied, 0 = not stated yet
-
-    for raw in output.lines() {
-        let line = raw.trim();
-        let lower = line.to_ascii_lowercase();
-        if lower.contains("no migrations to be applied") {
-            continue;
-        }
-        if lower.contains("already been applied") {
-            section = 2;
-            continue;
-        }
-        if lower.contains("to be applied") {
-            section = 1;
-            continue;
-        }
-        let Some(name) = migration_name(line) else {
-            continue;
-        };
-        match section {
-            2 => applied.push(name),
-            1 => pending.push(name),
-            _ => {
-                if lower.contains("applied") {
-                    applied.push(name);
-                } else {
-                    pending.push(name);
-                }
-            }
-        }
-    }
-    (pending, applied)
-}
-
 /// A backup file name that cannot escape the backup folder: everything outside
 /// `a-z0-9-` becomes a dash, so a database name from the config cannot become a
 /// path.
@@ -424,29 +371,15 @@ pub async fn d1_migration_status(
     state: State<'_, ProjectRoot>,
 ) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
-    let target = find_target(&root, &database)?;
-    let dir = worker_dir(&root);
-    let cmd = crate::setup::npx_command_pub(
-        &["wrangler", "d1", "migrations", "list", &target.database, "--remote"],
-        &dir,
-    );
-    let (code, output) = crate::setup::run_captured_pub(cmd, None, 120)?;
-    let (pending, applied) = parse_migration_list(&output);
-    if code != 0 && pending.is_empty() && applied.is_empty() {
-        return Err(format!(
-            "wrangler could not list migrations for {} (exit {}). Sign in to Cloudflare on this machine, then try again.\n{}",
-            target.database,
-            code,
-            output.trim()
-        ));
-    }
-    Ok(json!({
-        "database": target.database,
-        "binding": target.binding,
-        "pending": pending,
-        "applied": applied,
-        "raw": output,
-    }))
+    tauri::async_runtime::spawn_blocking(move || {
+        let status = osler_core::d1::migration_status(&root, &database).map_err(|e| e.english())?;
+        Ok(json!({
+            "database": status.database, "binding": status.binding,
+            "pending": status.pending, "applied": status.applied, "raw": status.raw,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The sentence to show when wrangler refuses a database because of a virtual
@@ -1260,39 +1193,6 @@ migrations_dir = "migrations-exams"
         assert_eq!(targets[1].database, "osler-exams");
         assert_eq!(targets[1].migrations_dir, "migrations-exams");
         assert!(!targets.iter().any(|t| t.database == "osler-sync-1"));
-    }
-
-    #[test]
-    fn a_table_of_migrations_splits_into_pending_and_applied() {
-        let output = "\
-Migrations to be applied:
-┌────────────────────────────┬─────────┐
-│ name                       │ status  │
-├────────────────────────────┼─────────┤
-│ 0005_guest_presence.sql    │ pending │
-│ 0006_tickets.sql           │ pending │
-└────────────────────────────┴─────────┘
-
-Migrations that have already been applied:
-│ 0004_email_log.sql │ applied │
-";
-        let (pending, applied) = parse_migration_list(output);
-        assert_eq!(pending, vec!["0005_guest_presence.sql", "0006_tickets.sql"]);
-        assert_eq!(applied, vec!["0004_email_log.sql"]);
-    }
-
-    #[test]
-    fn an_up_to_date_database_yields_nothing_pending() {
-        let (pending, applied) = parse_migration_list("No migrations to be applied!\n");
-        assert!(pending.is_empty());
-        assert!(applied.is_empty());
-    }
-
-    #[test]
-    fn a_bare_list_is_treated_as_pending() {
-        let (pending, applied) = parse_migration_list("0005_guest_presence.sql\n0006_tickets.sql\n");
-        assert_eq!(pending.len(), 2);
-        assert!(applied.is_empty());
     }
 
     #[test]

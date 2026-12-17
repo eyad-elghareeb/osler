@@ -26,6 +26,13 @@ pub use osler_core::d1::Target as D1Target;
 pub use osler_core::deploy::{DeployLine, DeployState};
 pub use osler_core::runner::LogLine;
 
+/// `d1.rs`: migration status response shape consumed by Tauri.
+pub fn migration_status(root: &Path, database: &str) -> Result<serde_json::Value, String> {
+    let status = osler_core::d1::migration_status(root, database).map_err(|e| e.english())?;
+    Ok(serde_json::json!({ "database": status.database, "binding": status.binding,
+        "pending": status.pending, "applied": status.applied, "raw": status.raw }))
+}
+
 /// `commands.rs` — `runner_status`: the JSON the frontend polls.
 pub fn runner_status_json() -> serde_json::Value {
     let s = osler_core::runner::status();
