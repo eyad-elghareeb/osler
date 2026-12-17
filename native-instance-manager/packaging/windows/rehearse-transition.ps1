@@ -89,13 +89,24 @@ function Show-TransitionError {
         Write-Output 'TRANSITION ERROR: the controller left no reason file.'
     }
 }
-function Show-ProcessTree([int]$Id, [string]$Indent) {
+function Show-ProcessTree([int]$Id, [string]$Indent, [int]$Depth = 0) {
+    # Windows reuses process ids, so a parent id can point at an unrelated
+    # process that has nothing to do with the app, and following that walks the
+    # whole machine and loops. Depth, a visited set and the helpers we stop at
+    # keep this to the app's own work.
+    if ($Depth -ge 3) { return }
     foreach ($child in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$Id" -ErrorAction SilentlyContinue)) {
-        Write-Output ("{0}child id={1} name='{2}' cmd='{3}'" -f $Indent, $child.ProcessId, $child.Name, $child.CommandLine)
-        Show-ProcessTree -Id $child.ProcessId -Indent ($Indent + '  ')
+        $childId = [int]$child.ProcessId
+        if ($script:treeSeen.ContainsKey($childId)) { continue }
+        $script:treeSeen[$childId] = $true
+        Write-Output ("{0}child id={1} name='{2}' cmd='{3}'" -f $Indent, $childId, $child.Name, $child.CommandLine)
+        if ($child.Name -notmatch '^(?i)(msedgewebview2|conhost|OpenConsole|WerFault)\.exe$') {
+            Show-ProcessTree -Id $childId -Indent ($Indent + '  ') -Depth ($Depth + 1)
+        }
     }
 }
 function Show-OslerWindowState([string]$Label) {
+    $script:treeSeen = @{}
     Write-Output "STATE ($Label): the old app's processes and every top-level window on this desktop"
     $any = $false
     foreach ($p in @(Get-Process -Name 'osler-admin' -ErrorAction SilentlyContinue)) {
