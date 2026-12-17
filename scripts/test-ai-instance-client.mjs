@@ -15,13 +15,13 @@
  *     lift on their own say when
  *   - the request body is the shape the route validates
  */
-import { pathToFileURL } from "node:url";
-
 // Node 22 strips the types on import, so this loads the module the browser
 // runs rather than a copy of it.
-const protocol = await import(
-  pathToFileURL(new URL("../src/lib/osler/ai-instance-protocol.ts", import.meta.url).pathname).href
-);
+// The URL itself is the specifier: `new URL(...).pathname` is percent-encoded and
+// carries a leading slash before the drive letter on Windows, and pathToFileURL
+// around it only hides that. scripts/test-script-path-escape.mjs refuses the
+// pattern, correctly.
+const protocol = await import(new URL("../src/lib/osler/ai-instance-protocol.ts", import.meta.url).href);
 const { deltaFromLine, errorFromLine, splitLines, formatResetTime, instanceErrorFromResponse, chatRequestBody } =
   protocol;
 
