@@ -11,6 +11,11 @@
 // With both, fastframe-ui's labels are reordered into visual order. Without
 // them, an Arabic sentence renders with its first word on the left.
 
+// A release build on Windows is a GUI app: without this the console subsystem is
+// chosen and a black window opens beside the app window, which the Tauri app never
+// had. Debug builds keep the console, because the rect debug channel prints to it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod fonts;
 mod diagnostics;
