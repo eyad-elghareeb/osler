@@ -319,6 +319,8 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("instance.stage.bucket", "Create the R2 bucket", "إنشاء مستودع R2"),
     ("instance.stage.worker", "Deploy the Worker", "نشر Worker"),
     ("instance.stage.pages", "Publish Pages", "نشر Pages"),
+    ("instance.startDeploy", "Start deployment", "ابدأ النشر"),
+    ("instance.pipeline.blocked", "This stage runs a command that lives in the Tauri app's own backend today, so this window cannot run it yet. Nothing was created or deployed.", "تُشغّل هذه المرحلة أمرًا موجودًا في خلفية تطبيق Tauri اليوم، لذا لا يمكن لهذه النافذة تشغيله بعد. لم يُنشأ أو يُنشر أي شيء."),
     ("instance.pipeline.title", "Automated Generation & Deployment Pipeline", "مسار التوليد والنشر الآلي المباشر"),
     ("instance.pipeline.desc", "Scaffolding codebase, provisioning D1 database & migrations, creating R2 bucket, deploying Worker, and publishing Pages.", "جارٍ إنشاء الكود البرمجي وإعداد قاعدة بيانات D1 وترحيلاتها وإنشاء مستودع R2 ونشر Worker وإطلاق Pages."),
     ("instance.pipeline.idle", "The pipeline has not run. Nothing has been created or deployed.", "لم يُشغَّل المسار بعد. لم يُنشأ أو يُنشر أي شيء."),

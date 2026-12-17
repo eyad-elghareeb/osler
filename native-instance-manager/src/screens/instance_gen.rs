@@ -77,6 +77,11 @@ pub struct InstanceGen {
     /// Step 4's pipeline and the terminal it writes into.
     pipeline: crate::pipeline::Pipeline,
     log: Vec<String>,
+    /// The language the last frame drew in, for the runner's own sentences.
+    lang_hint: Lang,
+    /// The stage runner: `None` while nothing runs, and the sentence the stage
+    /// stopped on once it has.
+    run_rx: Option<std::sync::mpsc::Receiver<(crate::pipeline::Stage, Result<(), String>)>>,
     /// The prerequisite probe's answer for step 1, and the thread still running.
     prereq: Option<osler_core::prereq::PrereqsReport>,
     prereq_rx: Option<std::sync::mpsc::Receiver<Result<osler_core::prereq::PrereqsReport, String>>>,
@@ -122,6 +127,8 @@ impl Default for InstanceGen {
             cloud_seeded: false,
             pipeline: crate::pipeline::Pipeline::default(),
             log: Vec::new(),
+            run_rx: None,
+            lang_hint: Lang::En,
             prereq: None,
             prereq_rx: None,
             prereq_error: None,
@@ -162,6 +169,48 @@ fn slugify(name: &str) -> String {
 }
 
 impl InstanceGen {
+    /// Start the pipeline. The stages themselves live in the Tauri app today,
+    /// so the runner walks them in order and stops at the first one it cannot
+    /// run, with the reason it could not. That is a real failure of this
+    /// machine, not a painted one: nothing here deploys or creates anything.
+    fn start_run(&mut self) {
+        if self.run_rx.is_some() {
+            return;
+        }
+        self.pipeline.start();
+        self.log.clear();
+        let stage = crate::pipeline::Stage::ALL[0];
+        self.pipeline.begin(stage);
+        let key = stage.key();
+        self.log.push(i18n::t(self.lang_hint, key).to_string());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let lang = self.lang_hint;
+        std::thread::spawn(move || {
+            // The scaffold command, like the four after it, is a Tauri command
+            // today: osler_core has no generator and no deploy.
+            let reason = i18n::t(lang, "instance.pipeline.blocked").to_string();
+            let _ = tx.send((stage, Err(reason)));
+        });
+        self.run_rx = Some(rx);
+    }
+
+    fn poll_run(&mut self) {
+        let Some(rx) = &self.run_rx else { return };
+        match rx.try_recv() {
+            Ok((stage, Ok(()))) => {
+                self.run_rx = None;
+                self.pipeline.finish(stage);
+            }
+            Ok((stage, Err(reason))) => {
+                self.run_rx = None;
+                self.pipeline.fail(stage, reason.clone());
+                self.log.push(reason);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.run_rx = None,
+        }
+    }
+
     /// Step 4, the deploy pipeline. The card, its description and the terminal
     /// it writes into are here; the pipeline itself is not, so the card carries
     /// no Finish button yet. The reference disables that button until the
@@ -244,12 +293,48 @@ impl InstanceGen {
                     });
                 ui.add_space(14.0);
                 let mut back = false;
+                let mut start = false;
+                let mut edit = false;
+                let idle = self.pipeline.state() == crate::pipeline::State::Idle;
+                let can_finish = self.pipeline.can_finish(true);
                 row_ui(ui, lang, 36.0, |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if secondary_button_for(ui, theme, i18n::t(lang, "common.prev")) {
                         back = true;
                     }
+                    if self.pipeline.can_retry()
+                        && secondary_button_for(ui, theme, i18n::t(lang, "instance.retryDeploy"))
+                    {
+                        start = true;
+                    }
+                    if self.pipeline.can_retry()
+                        && secondary_button_for(ui, theme, i18n::t(lang, "instance.editSetup"))
+                    {
+                        edit = true;
+                    }
+                    if idle && crate::screens::content::primary_button_for(
+                        ui,
+                        theme,
+                        i18n::t(lang, "instance.startDeploy"),
+                    ) {
+                        start = true;
+                    }
+                    if can_finish
+                        && crate::screens::content::primary_button_for(
+                            ui,
+                            theme,
+                            i18n::t(lang, "instance.viewActions"),
+                        )
+                    {
+                        self.step = 5;
+                    }
                 });
+                if start {
+                    self.start_run();
+                }
+                if edit {
+                    self.step = 3;
+                }
                 if back {
                     self.step = 3;
                 }
@@ -987,13 +1072,19 @@ impl InstanceGen {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<osler_core::Ctx>) {
+        self.lang_hint = lang;
         self.poll_dir();
         self.poll_prereq();
+        self.poll_run();
         self.poll_r2();
         if self.r2_rx.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
-        if self.dir_rx.is_some() || self.prereq_rx.is_some() || self.install_rx.is_some() {
+        if self.dir_rx.is_some()
+            || self.prereq_rx.is_some()
+            || self.install_rx.is_some()
+            || self.run_rx.is_some()
+        {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
         }
         ui.with_layout(column(lang), |ui| {
