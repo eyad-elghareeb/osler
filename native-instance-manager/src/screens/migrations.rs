@@ -264,84 +264,24 @@ impl Migrations {
     }
 }
 
-/// The databases the Worker declares, in the order the file lists them, each
-/// with the migration files its directory holds. A commented-out block is a
-/// database this project does not have, so it is skipped.
+/// The databases the Worker declares, with their migration files.
+///
+/// The parsing is osler-core's (crates/osler-core/src/d1.rs) because the Tauri
+/// window asks the same question, and two parsers of one wrangler.toml is how
+/// the two windows start disagreeing about which databases exist.
 pub fn databases_in(root: &Path) -> Vec<Database> {
-    let path = root
-        .join("cloudflare")
-        .join("worker")
-        .join("wrangler.toml");
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(targets) = osler_core::d1::targets(root) else {
         return Vec::new();
     };
-    let mut out: Vec<Database> = Vec::new();
-    let mut in_block = false;
-    let mut current: Option<Database> = None;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with("[[") {
-            if let Some(db) = current.take() {
-                if !db.name.is_empty() {
-                    out.push(db);
-                }
-            }
-            in_block = line.starts_with("[[d1_databases]]");
-            if in_block {
-                current = Some(Database {
-                    binding: String::new(),
-                    name: String::new(),
-                    dir: "migrations".to_string(),
-                    files: Vec::new(),
-                });
-            }
-            continue;
-        }
-        if !in_block {
-            continue;
-        }
-        let Some(db) = current.as_mut() else {
-            continue;
-        };
-        if let Some((key, value)) = line.split_once('=') {
-            let key = key.trim();
-            let value = value.trim().trim_matches('"').to_string();
-            match key {
-                "binding" => db.binding = value,
-                "database_name" => db.name = value,
-                "migrations_dir" => db.dir = value,
-                _ => {}
-            }
-        }
-    }
-    if let Some(db) = current.take() {
-        if !db.name.is_empty() {
-            out.push(db);
-        }
-    }
-
-    // The files, read from the project rather than asked of Cloudflare.
-    for db in out.iter_mut() {
-        let dir = root
-            .join("cloudflare")
-            .join("worker")
-            .join(&db.dir);
-        if let Ok(entries) = std::fs::read_dir(&dir) {
-            let mut names: Vec<String> = entries
-                .flatten()
-                .filter_map(|e| {
-                    let name = e.file_name().to_string_lossy().to_string();
-                    name.ends_with(".sql").then_some(name)
-                })
-                .collect();
-            names.sort();
-            db.files = names;
-        }
-    }
-    out
+    targets
+        .into_iter()
+        .map(|t| Database {
+            files: osler_core::d1::migration_files(root, &t),
+            binding: t.binding,
+            name: t.database,
+            dir: t.migrations_dir,
+        })
+        .collect()
 }
 
 fn card(ui: &mut egui::Ui, lang: Lang, theme: Theme, add: impl FnOnce(&mut egui::Ui)) {
@@ -453,76 +393,7 @@ fn button(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn project(text: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "osler-migrations-{}-{}",
-            std::process::id(),
-            text.len()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("cloudflare").join("worker").join("migrations")).unwrap();
-        std::fs::create_dir_all(
-            dir.join("cloudflare")
-                .join("worker")
-                .join("migrations-exams"),
-        )
-        .unwrap();
-        std::fs::write(dir.join("cloudflare").join("worker").join("wrangler.toml"), text).unwrap();
-        std::fs::write(
-            dir.join("cloudflare")
-                .join("worker")
-                .join("migrations")
-                .join("0001_first.sql"),
-            "--",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("cloudflare")
-                .join("worker")
-                .join("migrations")
-                .join("0002_second.sql"),
-            "--",
-        )
-        .unwrap();
-        dir
-    }
-
-    #[test]
-    fn reads_bindings_names_and_directories_in_order() {
-        let dir = project(
-            "name = \"osler-cloud\"\n\n[[d1_databases]]\nbinding = \"DB\"\ndatabase_name = \"osler-cloud\"\n\n[[d1_databases]]\nbinding = \"EXAMS_DB\"\ndatabase_name = \"osler-exams\"\nmigrations_dir = \"migrations-exams\"\n",
-        );
-        let dbs = databases_in(&dir);
-        assert_eq!(dbs.len(), 2);
-        assert_eq!(dbs[0].binding, "DB");
-        assert_eq!(dbs[0].name, "osler-cloud");
-        assert_eq!(dbs[0].dir, "migrations");
-        assert_eq!(dbs[0].files, vec!["0001_first.sql", "0002_second.sql"]);
-        assert_eq!(dbs[1].binding, "EXAMS_DB");
-        assert_eq!(dbs[1].dir, "migrations-exams");
-        assert!(dbs[1].files.is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_commented_block_is_not_a_database() {
-        let dir = project(
-            "[[d1_databases]]\nbinding = \"DB\"\ndatabase_name = \"osler-cloud\"\n\n# [[d1_databases]]\n# binding = \"DB_SYNC_1\"\n# database_name = \"osler-sync-1\"\n",
-        );
-        let dbs = databases_in(&dir);
-        assert_eq!(dbs.len(), 1);
-        assert_eq!(dbs[0].name, "osler-cloud");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_project_without_a_worker_has_no_databases() {
-        let dir = std::env::temp_dir().join(format!("osler-migrations-empty-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        assert!(databases_in(&dir).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+    // The wrangler.toml parsing and the migration-file listing are tested where
+    // they live now: crates/osler-core/src/d1.rs, seven tests including the
+    // commented-out shards and the two error sentences.
 }

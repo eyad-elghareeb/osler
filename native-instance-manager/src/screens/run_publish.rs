@@ -321,10 +321,13 @@ impl RunPublish {
         card(ui, lang, theme, |ui| {
             fact_row(ui, lang, theme, "git.remote", &remote);
             fact_row(ui, lang, theme, "git.branch", &branch);
-            let summary = if entries.is_empty() {
-                i18n::t(lang, "git.status.clean").to_string()
-            } else {
-                i18n::t(lang, "git.status.dirty").replace("{n}", &entries.len().to_string())
+            // Arabic counts 1, 2 and 3-10 differently, so the three forms are
+            // separate strings rather than a number dropped into one sentence.
+            let summary = match entries.len() {
+                0 => i18n::t(lang, "git.status.clean").to_string(),
+                1 => i18n::t(lang, "git.status.one").to_string(),
+                2 => i18n::t(lang, "git.status.two").to_string(),
+                n => i18n::t(lang, "git.status.dirty").replace("{n}", &n.to_string()),
             };
             ui.add_space(4.0);
             ui.add(

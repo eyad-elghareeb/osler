@@ -16,74 +16,14 @@ use crate::commands::ProjectRoot;
 
 /// One `[[d1_databases]]` block from the Worker config.
 #[derive(Debug, Clone, PartialEq)]
-pub struct D1Target {
-    pub binding: String,
-    pub database: String,
-    pub migrations_dir: String,
-}
+/// The database list is osler-core's now: the native Migrations screen needs the
+/// same answer, so the type is defined once, there.
+pub use osler_core::d1::Target as D1Target;
 
-/// Value of `key = "value"` on a line, ignoring a trailing comment.
-fn toml_value(line: &str, key: &str) -> Option<String> {
-    let rest = line.strip_prefix(key)?.trim_start();
-    let rest = rest.strip_prefix('=')?.trim();
-    let value = match rest.find(" #") {
-        Some(cut) => rest[..cut].trim(),
-        None => rest,
-    };
-    let value = value.trim_matches('"').trim_matches('\'').trim();
-    if value.is_empty() {
-        None
-    } else {
-        Some(value.to_string())
-    }
-}
-
-/// Every D1 target the Worker declares. Commented blocks are skipped: the
-/// repository ships its optional shards commented out, and offering a database
-/// that is not switched on would be a trap.
+/// Every D1 target the Worker declares. Kept as a function so this module's
+/// callers do not change; the parsing itself is osler-core's.
 pub fn parse_d1_targets(toml: &str) -> Vec<D1Target> {
-    let mut out: Vec<D1Target> = Vec::new();
-    let mut current: Option<D1Target> = None;
-
-    fn flush(into: &mut Vec<D1Target>, target: Option<D1Target>) {
-        if let Some(t) = target {
-            if !t.database.is_empty() {
-                into.push(t);
-            }
-        }
-    }
-
-    for raw in toml.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.starts_with("[[d1_databases]]") {
-            flush(&mut out, current.take());
-            current = Some(D1Target {
-                binding: String::new(),
-                database: String::new(),
-                migrations_dir: "migrations".to_string(),
-            });
-            continue;
-        }
-        if line.starts_with('[') {
-            flush(&mut out, current.take());
-            continue;
-        }
-        let Some(target) = current.as_mut() else {
-            continue;
-        };
-        if let Some(v) = toml_value(line, "binding") {
-            target.binding = v;
-        } else if let Some(v) = toml_value(line, "database_name") {
-            target.database = v;
-        } else if let Some(v) = toml_value(line, "migrations_dir") {
-            target.migrations_dir = v;
-        }
-    }
-    flush(&mut out, current);
-    out
+    osler_core::d1::parse_targets(toml)
 }
 
 /// The `.sql` name on a line of wrangler's migration table, if there is one.
@@ -445,18 +385,7 @@ fn newest_backup(root: &Path, database: &str) -> Option<PathBuf> {
 }
 
 fn targets_from_project(root: &Path) -> Result<Vec<D1Target>, String> {
-    let path = worker_dir(root).join("wrangler.toml");
-    let text = std::fs::read_to_string(&path).map_err(|_| {
-        "No cloudflare/worker/wrangler.toml in this project, so there are no databases to migrate."
-            .to_string()
-    })?;
-    let targets = parse_d1_targets(&text);
-    if targets.is_empty() {
-        return Err(
-            "wrangler.toml declares no D1 database, so there is nothing to migrate.".to_string(),
-        );
-    }
-    Ok(targets)
+    osler_core::d1::targets(root)
 }
 
 fn find_target(root: &Path, database: &str) -> Result<D1Target, String> {
