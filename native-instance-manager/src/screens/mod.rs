@@ -7,6 +7,7 @@
 // broken.
 
 pub mod admin;
+pub mod cloud;
 pub mod configure;
 pub mod content;
 pub mod dashboard;

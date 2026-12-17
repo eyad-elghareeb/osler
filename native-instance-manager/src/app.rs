@@ -54,6 +54,7 @@ pub struct App {
     generator: crate::screens::instance_gen::InstanceGen,
     dashboard: crate::screens::dashboard::Dashboard,
     wizard: crate::screens::wizard::Wizard,
+    cloud: crate::screens::cloud::Cloud,
     booted: bool,
     /// The project picker's text while it is open. The window asks for a folder
     /// with `rfd`, the same native dialog the Tauri app gets, and this panel is
@@ -120,6 +121,7 @@ impl App {
             generator: crate::screens::instance_gen::InstanceGen::default(),
             dashboard: crate::screens::dashboard::Dashboard::default(),
             wizard: crate::screens::wizard::Wizard::default(),
+            cloud: crate::screens::cloud::Cloud::default(),
             booted: false,
             picker: None,
         }
@@ -1156,6 +1158,7 @@ impl eframe::App for App {
         let generator = &mut self.generator;
         let dashboard = &mut self.dashboard;
         let wizard = &mut self.wizard;
+        let cloud = &mut self.cloud;
         ui.scope_builder(
             UiBuilder::new().max_rect(content_rect.shrink2(Vec2::new(28.0, 24.0))),
             |ui| match route {
@@ -1168,6 +1171,7 @@ impl eframe::App for App {
                 Route::Instance => generator.ui(ui, lang, theme, ctx),
                 Route::Dashboard => dashboard.ui(ui, lang, theme, ctx),
                 Route::Wizard => wizard.ui(ui, lang, theme, ctx),
+                Route::CloudServices => cloud.ui(ui, lang, theme, ctx),
                 other => screens::stub(ui, lang, other, theme),
             },
         );
