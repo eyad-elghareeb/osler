@@ -5,8 +5,8 @@
 // of files that existed before the update. The policy that keeps content, config and secrets
 // out of the write set lives in that module and is tested there, not here.
 //
-// Local-source comparison and saved copies are read-only. Local patch apply
-// and rollback remain in the Tauri window.
+// Local-source patches use a separate review and verified recovery ledger.
+// Legacy Tauri and GitHub file copies remain inventory-only.
 
 mod local_comparison;
 
@@ -148,7 +148,7 @@ impl Updater {
                 .max_height(height)
                 .show(ui, |ui| {
                     ui.with_layout(crate::screens::column(lang), |ui| {
-                        self.target_card(ui, lang, theme, &ctx);
+                        ui.add_enabled_ui(!self.local.busy(), |ui| self.target_card(ui, lang, theme, &ctx));
                         ui.add_space(rhythm::CARD_GAP);
 
                         if let Some((text, is_error)) = self.notice.clone() {
@@ -164,7 +164,7 @@ impl Updater {
                             self.done_card(ui, lang, theme, &target, &report);
                             ui.add_space(rhythm::CARD_GAP);
                         }
-                        self.plan_card(ui, lang, theme, &ctx);
+                        ui.add_enabled_ui(!self.local.busy(), |ui| self.plan_card(ui, lang, theme, &ctx));
                         ui.add_space(rhythm::CARD_GAP);
                         self.local.ui(ui, lang, theme, &self.target, self.apply_rx.is_some());
                         self.poll_backups(ui.ctx());
@@ -589,7 +589,7 @@ impl Updater {
     }
 
     fn start_apply(&mut self, ctx: &osler_core::Ctx, lang: Lang) {
-        if self.apply_rx.is_some() { return; }
+        if self.apply_rx.is_some() || self.local.busy() { return; }
         let Some(bound) = self.plan.take() else { return; };
         if !self.still_reviewed(ctx, &bound) || !bound.diff.is_bound_to(&bound.target) {
             self.invalidate_plan(lang);

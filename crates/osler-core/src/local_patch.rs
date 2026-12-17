@@ -1,4 +1,7 @@
-//! Read-only local-source patch comparison. No Git, network, backups or writes.
+//! Local-source patch review and recovery. No Git or network.
+
+mod recovery;
+pub use recovery::{apply, review_rollback, rollback, snapshot_ids, OperationReport, RollbackPlan};
 
 use crate::core_sync::{
     guarded_path, is_protected_path, linked, ReviewTarget, CORE_DIRS, CORE_FILES,
@@ -25,6 +28,7 @@ pub enum CheckError {
     MissingFramework,
     Unreadable,
     TargetChanged,
+    InvalidManifest,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -33,13 +37,116 @@ pub struct Change {
     pub added: bool,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct Plan {
     pub source: PathBuf,
     pub target: PathBuf,
     pub changes: Vec<Change>,
     pub added: usize,
     pub modified: usize,
+    pub dependency_changes: Vec<DependencyChange>,
+    identity: ReviewTarget,
+    reviewed: Vec<ReviewedFile>,
+    merged_manifest: Option<Vec<u8>>,
+}
+
+impl std::fmt::Debug for Plan {
+    fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fmt.debug_struct("Plan")
+            .field("changes", &self.changes)
+            .field("added", &self.added)
+            .field("modified", &self.modified)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct DependencyChange {
+    pub section: &'static str,
+    pub name: String,
+    pub added: bool,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ReviewedFile {
+    path: String,
+    before: Option<[u8; 32]>,
+    after: [u8; 32],
+}
+
+fn digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+fn read_manifest(root: &Path) -> Result<Vec<u8>, CheckError> {
+    if guarded_path(root, "package.json", false)
+        .map_err(|_| CheckError::InvalidManifest)?
+        .is_none()
+    {
+        return Err(CheckError::InvalidManifest);
+    }
+    fs::read(root.join("package.json")).map_err(|_| CheckError::InvalidManifest)
+}
+
+// Only expose ordinary version/range specs in the window. Custom dependency
+// URLs may include credentials; their target files are still digest-bound.
+fn visible_spec(value: &str) -> Option<String> {
+    (value.len() <= 120
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".^~*<>=| +_-".contains(c)))
+    .then(|| value.to_owned())
+}
+
+// Match Tauri's merge scope, not its unreviewed write. Other manifest keys
+// must keep their values; unchanged manifests never get reserialized.
+fn merge_manifest(
+    source: &[u8],
+    target: &[u8],
+) -> Result<(Vec<DependencyChange>, Option<Vec<u8>>), CheckError> {
+    use serde_json::Value;
+    let source: Value = serde_json::from_slice(source).map_err(|_| CheckError::InvalidManifest)?;
+    let mut target: Value =
+        serde_json::from_slice(target).map_err(|_| CheckError::InvalidManifest)?;
+    let source = source.as_object().ok_or(CheckError::InvalidManifest)?;
+    let target = target.as_object_mut().ok_or(CheckError::InvalidManifest)?;
+    let mut changes = Vec::new();
+    for section in ["dependencies", "devDependencies"] {
+        let (Some(source), Some(target)) = (
+            source.get(section).and_then(Value::as_object),
+            target.get_mut(section).and_then(Value::as_object_mut),
+        ) else {
+            continue;
+        };
+        for (name, version) in source {
+            if target.get(name) != Some(version) {
+                let next = version.as_str().ok_or(CheckError::InvalidManifest)?;
+                let previous = target
+                    .get(name)
+                    .map(|v| v.as_str().ok_or(CheckError::InvalidManifest))
+                    .transpose()?;
+                changes.push(DependencyChange {
+                    section,
+                    name: name.clone(),
+                    added: previous.is_none(),
+                    before: previous.and_then(visible_spec),
+                    after: visible_spec(next),
+                });
+                target.insert(name.clone(), version.clone());
+            }
+        }
+    }
+    let merged = if changes.is_empty() {
+        None
+    } else {
+        let mut bytes =
+            serde_json::to_vec_pretty(target).map_err(|_| CheckError::InvalidManifest)?;
+        bytes.push(b'\n');
+        Some(bytes)
+    };
+    Ok((changes, merged))
 }
 
 fn excluded(path: &str) -> bool {
@@ -48,7 +155,13 @@ fn excluded(path: &str) -> bool {
         || path.split('/').any(|part| {
             matches!(
                 part,
-                ".git" | ".env" | ".dev.vars" | "node_modules" | ".osler-backup" | ".osler-admin"
+                ".git"
+                    | ".env"
+                    | ".dev.vars"
+                    | "node_modules"
+                    | ".osler-backup"
+                    | ".osler-admin"
+                    | ".osler-local-recovery"
             ) || part.starts_with(".env.")
                 || part.starts_with(".dev.vars.")
         })
@@ -152,6 +265,7 @@ pub fn check(source: &Path, target: &Path) -> Result<Plan, CheckError> {
         return Err(CheckError::OverlappingFolders);
     }
     let mut changes = Vec::new();
+    let mut reviewed = Vec::new();
     let mut added = 0;
     let mut seen = BTreeSet::new();
     for path in paths(&source)? {
@@ -161,12 +275,31 @@ pub fn check(source: &Path, target: &Path) -> Result<Plan, CheckError> {
         let initial = fingerprint(&source, &path)?.ok_or(CheckError::Unreadable)?;
         let previous = fingerprint(target.path(), &path)?;
         if previous != Some(initial) {
+            reviewed.push(ReviewedFile {
+                path: path.clone(),
+                before: previous,
+                after: initial,
+            });
             added += usize::from(previous.is_none());
             changes.push(Change {
                 path,
                 added: previous.is_none(),
             });
         }
+    }
+    let target_manifest = read_manifest(target.path())?;
+    let (dependency_changes, merged_manifest) =
+        merge_manifest(&read_manifest(&source)?, &target_manifest)?;
+    if let Some(merged) = &merged_manifest {
+        reviewed.push(ReviewedFile {
+            path: "package.json".into(),
+            before: Some(digest(&target_manifest)),
+            after: digest(merged),
+        });
+        changes.push(Change {
+            path: "package.json".into(),
+            added: false,
+        });
     }
     if ReviewTarget::read(target.path()).ok().as_ref() != Some(&target) {
         return Err(CheckError::TargetChanged);
@@ -177,6 +310,10 @@ pub fn check(source: &Path, target: &Path) -> Result<Plan, CheckError> {
         modified: changes.len() - added,
         added,
         changes,
+        dependency_changes,
+        identity: target,
+        reviewed,
+        merged_manifest,
     })
 }
 
@@ -184,9 +321,9 @@ pub fn check(source: &Path, target: &Path) -> Result<Plan, CheckError> {
 mod tests {
     use super::*;
 
-    struct Fixture(PathBuf);
+    pub(super) struct Fixture(PathBuf);
     impl Fixture {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let dir = std::env::temp_dir().join(format!(
                 "local-plan-{}-{:?}",
                 std::process::id(),
@@ -201,12 +338,12 @@ mod tests {
             f.put("instance/src/app/index.ts", b"same");
             f
         }
-        fn put(&self, path: &str, data: &[u8]) {
+        pub(super) fn put(&self, path: &str, data: &[u8]) {
             let path = self.0.join(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, data).unwrap();
         }
-        fn check(&self) -> Result<Plan, CheckError> {
+        pub(super) fn check(&self) -> Result<Plan, CheckError> {
             check(&self.0.join("source"), &self.0.join("instance"))
         }
     }
@@ -269,6 +406,37 @@ mod tests {
         );
         fs::remove_file(f.0.join("source/src/app/index.ts")).unwrap();
         assert_eq!(f.check(), Err(CheckError::MissingFramework));
+    }
+
+    #[test]
+    fn compares_only_dependency_groups_and_refuses_unreadable_manifests() {
+        let f = Fixture::new();
+        let source = br#"{"name":"framework","scripts":{"build":"new"},"dependencies":{"one":"2","two":"3"},"devDependencies":{"skip":"1"}}"#;
+        let target = br#"{"name":"my-instance","scripts":{"build":"original"},"dependencies":{"one":"1","keep":"9"}}"#;
+        f.put("source/package.json", source);
+        f.put("instance/package.json", target);
+        let plan = f.check().unwrap();
+        assert_eq!((plan.modified, plan.added), (1, 0));
+        assert_eq!(plan.changes[0].path, "package.json");
+        assert_eq!(
+            plan.dependency_changes
+                .iter()
+                .map(|c| (c.section, c.name.as_str(), c.added))
+                .collect::<Vec<_>>(),
+            vec![
+                ("dependencies", "one", false),
+                ("dependencies", "two", true)
+            ]
+        );
+        let merged: serde_json::Value =
+            serde_json::from_slice(plan.merged_manifest.as_ref().unwrap()).unwrap();
+        assert_eq!(
+            merged,
+            serde_json::json!({"name":"my-instance","scripts":{"build":"original"},"dependencies":{"one":"2","two":"3","keep":"9"}})
+        );
+        assert_eq!(fs::read(plan.target.join("package.json")).unwrap(), target);
+        f.put("instance/package.json", b"not JSON");
+        assert_eq!(f.check(), Err(CheckError::InvalidManifest));
     }
 
     #[cfg(unix)]

@@ -78,6 +78,8 @@ impl ReviewTarget {
     }
 
     pub fn path(&self) -> &Path { &self.path }
+
+    pub(crate) fn config_digest(&self) -> [u8; 32] { self.config_digest }
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
@@ -621,12 +623,15 @@ fn recheck_local(root: &Path, change: &CoreFileChange) -> Result<Option<Vec<u8>>
     Ok(old)
 }
 
+pub(crate) static INSTANCE_UPDATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn apply_with(
     root: &Path,
     plan: &CoreUpdatePlan,
     on_progress: &mut dyn FnMut(usize, usize, &str),
     mut fetch: impl FnMut(&str, &str) -> Result<Vec<u8>, String>,
 ) -> Result<ApplyReport, String> {
+    let _operation = INSTANCE_UPDATE_LOCK.lock().map_err(|_| "Another instance update did not finish normally.")?;
     let target = verify_review_target(root, plan)?;
     let root = target.path().to_path_buf();
     let mut report = ApplyReport { success: true, commit: plan.latest_commit.clone(), ..Default::default() };

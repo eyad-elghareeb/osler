@@ -62,13 +62,18 @@ file hashes. A plan cannot be moved to another folder, even if its framework fil
 The separate Instances view also binds its review to the registered folder and repo/ref. Paths redirected by links fail closed. Saved copies contain only files that
 existed before they were replaced; this is not an automatic rollback.
 
-Native lists saved local patch snapshots and GitHub safety copies for the selected folder.
-The list reads metadata only and does not verify a restore.
+Native lists Tauri legacy snapshots and GitHub safety copies separately from native
+local-recovery ledgers. The legacy list reads metadata and cannot prove a restore.
 
-Native can compare an explicitly entered local Osler source folder against the chosen
-instance, showing added and modified framework paths without writes. Linked or unreadable
-framework entries stop the comparison rather than produce a partial result. Still missing:
-local patch apply, snapshot creation and rollback.
+The native local-source flow compares the chosen source and instance without writes.
+It reviews framework additions and replacements and the root `package.json` dependency
+merge. Apply is a separate confirmation. Before touching reviewed files it checks a
+manifest-backed recovery snapshot with exact before-bytes and absent-file records.
+Rollback loads the snapshot after relaunch, rejects unrelated changes, previews file
+restores/removals, and verifies the result. Empty directories created by the patch
+are removed only when safe. Incomplete operations retain their snapshot and say
+what was verified. Existing legacy snapshots are listed, not applied by this flow.
+Packaged Windows GUI and macOS runtime verification remain separate gates.
 
 ## Prerequisites
 

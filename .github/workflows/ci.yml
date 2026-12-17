@@ -289,6 +289,11 @@ jobs:
       - name: Build
         run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
 
+      # Proof on Windows for the native local update's actual filesystem operations.
+      # This does not launch the native window or publish a preview artifact.
+      - name: Native local patch apply and rollback preserve files on Windows
+        run: cargo test --manifest-path crates/osler-core/Cargo.toml --locked local_patch
+
       # A green compile says the verifier exists. This downloads a real asset
       # from the newest published release, verifies it against the digest
       # GitHub publishes, then tampers with that digest and requires a refusal
