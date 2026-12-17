@@ -77,6 +77,12 @@ pub struct InstanceGen {
     /// Step 4's pipeline and the terminal it writes into.
     pipeline: crate::pipeline::Pipeline,
     log: Vec<String>,
+    /// Step 5's own fields: the Turnstile secret and the first admin account.
+    turnstile_secret: String,
+    admin_username: String,
+    admin_display_name: String,
+    admin_email: String,
+    admin_password: String,
     /// The language the last frame drew in, for the runner's own sentences.
     lang_hint: Lang,
     /// The stage runner: `None` while nothing runs, and the sentence the stage
@@ -129,6 +135,11 @@ impl Default for InstanceGen {
             log: Vec::new(),
             run_rx: None,
             lang_hint: Lang::En,
+            turnstile_secret: String::new(),
+            admin_username: String::new(),
+            admin_display_name: String::new(),
+            admin_email: String::new(),
+            admin_password: String::new(),
             prereq: None,
             prereq_rx: None,
             prereq_error: None,
@@ -169,6 +180,313 @@ fn slugify(name: &str) -> String {
 }
 
 impl InstanceGen {
+    /// Step 5, the ready screen: what was built, where it is, and the finishing
+    /// actions. The controls that only make sense on a deployed instance are
+    /// drawn unavailable, with the reason under them: their commands live in
+    /// the Tauri app's backend today, so this window cannot run them yet. The
+    /// two that need nothing but the desktop, opening the site and opening the
+    /// folder, work.
+    fn ready_step(
+        &mut self,
+        ui: &mut egui::Ui,
+        lang: Lang,
+        theme: Theme,
+        ctx: &Arc<osler_core::Ctx>,
+    ) {
+        card(ui, lang, theme, |ui| {
+            ui.with_layout(column(lang), |ui| {
+                ui.add(
+                    Label::new(i18n::t(lang, "instance.ready.title"))
+                        .font(TextRole::Headline)
+                        .color(theme.success()),
+                );
+                ui.add_space(4.0);
+                ui.add(
+                    Label::new(i18n::t(lang, "instance.ready.desc"))
+                        .text_size(13.0)
+                        .color(theme.muted()),
+                );
+                ui.add_space(14.0);
+
+                // Where it went, and what it will answer on.
+                let dir = self.target_dir.clone();
+                let pages = format!("https://{}.pages.dev", self.project_name);
+                let worker = format!("https://{}.workers.dev", self.worker_name);
+                egui::Frame::NONE
+                    .fill(theme.background())
+                    .corner_radius(metrics::RADIUS_SM)
+                    .inner_margin(egui::Margin::symmetric(14, 12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width() - 2.0);
+                        ui.with_layout(column(lang), |ui| {
+                            for line in [
+                                if dir.is_empty() {
+                                    "—".to_string()
+                                } else {
+                                    dir.clone()
+                                },
+                                format!("Pages Project: {pages}"),
+                                format!("Worker: {worker}"),
+                            ] {
+                                ui.add(
+                                    Label::new(line).text_size(12.5).color(theme.text()),
+                                );
+                            }
+                        });
+                    });
+
+                // Finish setup: the four things that need a deployed instance.
+                ui.add_space(14.0);
+                egui::Frame::NONE
+                    .fill(theme.background())
+                    .stroke(Stroke::new(1.0, theme.border()))
+                    .corner_radius(metrics::RADIUS_SM)
+                    .inner_margin(egui::Margin::symmetric(14, 12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width() - 2.0);
+                        ui.with_layout(column(lang), |ui| {
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.setup.title"))
+                                    .text_size(14.0)
+                                    .color(theme.text()),
+                            );
+                            ui.add_space(8.0);
+
+                            // 1. Backend health.
+                            row_ui(ui, lang, 32.0, |ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                unavailable_button(
+                                    ui,
+                                    theme,
+                                    i18n::t(lang, "instance.setup.checkHealth"),
+                                );
+                                ui.add(
+                                    Label::new(i18n::t(lang, "instance.pipeline.blocked"))
+                                        .text_size(11.5)
+                                        .color(theme.dim()),
+                                );
+                            });
+
+                            // 2. Google secrets.
+                            ui.add_space(10.0);
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.google.title"))
+                                    .text_size(13.0)
+                                    .color(theme.text()),
+                            );
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.google.hint"))
+                                    .text_size(11.5)
+                                    .color(theme.muted()),
+                            );
+                            // The reference shows the exact callback here once
+                            // the Worker's address is known, which it is by now.
+                            let callback = format!(
+                                "https://{}.workers.dev/v1/auth/google/callback",
+                                self.worker_name
+                            );
+                            ui.add_space(6.0);
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.google.callbackPrefix"))
+                                    .text_size(11.0)
+                                    .color(theme.muted()),
+                            );
+                            egui::Frame::NONE
+                                .fill(theme.surface())
+                                .corner_radius(metrics::RADIUS_SM)
+                                .inner_margin(egui::Margin::symmetric(10, 8))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width() - 2.0);
+                                    ui.add(
+                                        Label::new(callback.as_str())
+                                            .text_size(11.5)
+                                            .color(theme.text()),
+                                    );
+                                });
+                            ui.add_space(4.0);
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.google.callbackWarning"))
+                                    .text_size(11.0)
+                                    .color(theme.warning()),
+                            );
+                            ui.add_space(6.0);
+                            let cell = (ui.available_width() - 12.0) / 2.0;
+                            let mut id = std::mem::take(&mut self.google_client_id);
+                            let mut secret = std::mem::take(&mut self.google_client_secret);
+                            cloud_field_pair(
+                                ui,
+                                lang,
+                                theme,
+                                cell,
+                                ("instance.google.clientId", &mut id),
+                                ("instance.google.clientSecret", &mut secret),
+                            );
+                            self.google_client_id = id;
+                            self.google_client_secret = secret;
+                            ui.add_space(6.0);
+                            row_ui(ui, lang, 32.0, |ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                unavailable_button(
+                                    ui,
+                                    theme,
+                                    i18n::t(lang, "instance.google.save"),
+                                );
+                                ui.add(
+                                    Label::new(i18n::t(lang, "instance.pipeline.blocked"))
+                                        .text_size(11.5)
+                                        .color(theme.dim()),
+                                );
+                            });
+
+                            // 3. Turnstile secret.
+                            ui.add_space(10.0);
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.turnstile.title"))
+                                .text_size(13.0)
+                                .color(theme.text()),
+                            );
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.turnstile.hint"))
+                                    .text_size(11.5)
+                                    .color(theme.muted()),
+                            );
+                            ui.add_space(6.0);
+                            let mut ts = std::mem::take(&mut self.turnstile_secret);
+                            cloud_field_pair(
+                                ui,
+                                lang,
+                                theme,
+                                cell,
+                                ("instance.turnstile.secret", &mut ts),
+                                ("", &mut String::new()),
+                            );
+                            self.turnstile_secret = ts;
+                            ui.add_space(6.0);
+                            row_ui(ui, lang, 32.0, |ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                unavailable_button(
+                                    ui,
+                                    theme,
+                                    i18n::t(lang, "instance.turnstile.save"),
+                                );
+                                ui.add(
+                                    Label::new(i18n::t(lang, "instance.pipeline.blocked"))
+                                        .text_size(11.5)
+                                        .color(theme.dim()),
+                                );
+                            });
+
+                            // 4. The first administrator.
+                            ui.add_space(10.0);
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.admin.title"))
+                                    .text_size(13.0)
+                                    .color(theme.text()),
+                            );
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.admin.hint"))
+                                    .text_size(11.5)
+                                    .color(theme.muted()),
+                            );
+                            ui.add_space(6.0);
+                            let mut user = std::mem::take(&mut self.admin_username);
+                            let mut name = std::mem::take(&mut self.admin_display_name);
+                            cloud_field_pair(
+                                ui,
+                                lang,
+                                theme,
+                                cell,
+                                ("instance.admin.username", &mut user),
+                                ("instance.admin.displayName", &mut name),
+                            );
+                            self.admin_username = user;
+                            self.admin_display_name = name;
+                            ui.add_space(6.0);
+                            let mut email = std::mem::take(&mut self.admin_email);
+                            let mut password = std::mem::take(&mut self.admin_password);
+                            cloud_field_pair(
+                                ui,
+                                lang,
+                                theme,
+                                cell,
+                                ("instance.admin.email", &mut email),
+                                ("instance.admin.password", &mut password),
+                            );
+                            self.admin_email = email;
+                            self.admin_password = password;
+                            ui.add_space(6.0);
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.admin.passwordRule"))
+                                    .text_size(11.0)
+                                    .color(theme.dim()),
+                            );
+                            ui.add_space(6.0);
+                            row_ui(ui, lang, 32.0, |ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                unavailable_button(
+                                    ui,
+                                    theme,
+                                    i18n::t(lang, "instance.admin.create"),
+                                );
+                                ui.add(
+                                    Label::new(i18n::t(lang, "instance.pipeline.blocked"))
+                                        .text_size(11.5)
+                                        .color(theme.dim()),
+                                );
+                            });
+                        });
+                    });
+
+                // The actions that leave the wizard.
+                ui.add_space(14.0);
+                ui.add(
+                    Label::new(i18n::t(lang, "instance.quickActions"))
+                        .text_size(12.5)
+                        .color(theme.muted()),
+                );
+                ui.add_space(8.0);
+                let mut open_site = false;
+                let mut open_dir = false;
+                row_ui(ui, lang, 34.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if crate::screens::content::primary_button_for(
+                        ui,
+                        theme,
+                        i18n::t(lang, "instance.openSite"),
+                    ) {
+                        open_site = true;
+                    }
+                    unavailable_button(ui, theme, i18n::t(lang, "instance.redeploy.pages"));
+                    unavailable_button(ui, theme, i18n::t(lang, "instance.redeploy.worker"));
+                    if secondary_button_for(
+                        ui,
+                        theme,
+                        i18n::t(lang, "instance.result.openDir"),
+                    ) {
+                        open_dir = true;
+                    }
+                });
+                ui.add_space(6.0);
+                ui.add(
+                    Label::new(i18n::t(lang, "instance.pipeline.blocked"))
+                        .text_size(11.5)
+                        .color(theme.dim()),
+                );
+                if open_site {
+                    let url = if self.allowed_origin.is_empty() {
+                        format!("https://{}.pages.dev", self.project_name)
+                    } else {
+                        self.allowed_origin.clone()
+                    };
+                    let _ = ctx.platform().open_url(&url);
+                }
+                if open_dir && !self.target_dir.is_empty() {
+                    let _ = ctx.platform().open_url(&self.target_dir);
+                }
+            });
+        });
+    }
+
     /// Start the pipeline. The stages themselves live in the Tauri app today,
     /// so the runner walks them in order and stops at the first one it cannot
     /// run, with the reason it could not. That is a real failure of this
@@ -1113,6 +1431,7 @@ impl InstanceGen {
                         2 => self.identity_step(ui, lang, theme),
                         3 => self.cloud_step(ui, lang, theme, &ctx),
                         4 => self.deploy_step(ui, lang, theme),
+                        5 => self.ready_step(ui, lang, theme, &ctx),
                         other => self.pending_step(ui, lang, theme, other),
                     });
                 });
@@ -1619,6 +1938,32 @@ fn cloud_field_pair(
             );
         }
     });
+}
+
+
+/// A button the window cannot offer yet: it looks like the others but cannot be
+/// pressed, because the command behind it is not in this window's reach.
+fn unavailable_button(ui: &mut egui::Ui, theme: Theme, label: &str) {
+    let galley = crate::text::galley(
+        ui,
+        label.to_string(),
+        egui::FontId::proportional(13.0),
+        theme.dim(),
+    );
+    let size = Vec2::new(galley.size().x + 28.0, galley.size().y + 16.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS,
+        theme.surface(),
+        Stroke::new(1.0, theme.border()),
+        StrokeKind::Inside,
+    );
+    ui.painter().galley(
+        rect.center() - galley.size() / 2.0,
+        galley,
+        theme.dim(),
+    );
 }
 
 #[cfg(test)]
