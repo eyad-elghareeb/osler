@@ -254,14 +254,19 @@ impl RunPublish {
             let cf = deploy.get("cloudflare_pages").cloned().unwrap_or(Value::Null);
             let api = cf.get("api_token").and_then(|v| v.as_str()).unwrap_or("");
             self.deploy_token_set = !api.trim().is_empty();
+            // The fields shown come from the sealed settings, falling back to
+            // the instance config; the token only ever reports that it exists.
+            let settings = osler_core::deploy::read_config(&root);
+            let fields = osler_core::deploy::display_fields(&root, &settings);
+            self.deploy_token_set = fields["token_set"].as_bool().unwrap_or(false);
             if self.account_id.is_empty() {
-                self.account_id = text_of(&cf, "account_id");
+                self.account_id = text_of(&fields, "account_id");
             }
             if self.project_name.is_empty() {
-                self.project_name = text_of(&cf, "project_name");
+                self.project_name = text_of(&fields, "project_name");
             }
             if self.worker_name.is_empty() {
-                self.worker_name = text_of(&cf, "worker_name");
+                self.worker_name = text_of(&fields, "worker_name");
             }
         }
     }
@@ -1199,6 +1204,7 @@ impl RunPublish {
         if let Some(command) = pressed {
             match command {
                 "test_deploy_connection" => self.test_cloudflare(lang),
+                "set_deploy_config" => self.save_deploy_settings(lang),
                 "deploy_status" => self.read_deploy_status(),
                 "deploy_pages_cli" => self.deploy_pages(lang),
                 "deploy_worker_cli" => self.deploy_worker(lang),
@@ -1227,15 +1233,7 @@ impl RunPublish {
             self.deploy_test = i18n::t(lang, "build.noProject").to_string();
             return;
         };
-        let config = std::fs::read_to_string(root.join("public").join("osler.config.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .unwrap_or(Value::Null);
-        let cf = config
-            .get("deploy")
-            .and_then(|d| d.get("cloudflare_pages"))
-            .cloned()
-            .unwrap_or(Value::Null);
+        let cf = self.cloudflare_fields(&root);
         let token = text_of(&cf, "api_token");
         let account = if self.account_id.trim().is_empty() {
             text_of(&cf, "account_id")
@@ -1308,24 +1306,79 @@ impl RunPublish {
                     .replace("{repo}", &format!("{owner}/{repo}"))
                     .replace("{branch}", &branch);
             }
-            Err(why) => {
-                self.deploy_test =
-                    i18n::t(lang, "deploy.dispatch.failed").replace("{why}", &why)
+            Err(e) => {
+                self.deploy_test = i18n::t(lang, "deploy.dispatch.failed")
+                    .replace("{why}", &self.dispatch_error_text(lang, &e))
             }
+        }
+    }
+
+    /// Why a workflow dispatch was refused, in the window's language. The
+    /// status stays in the brackets because it is GitHub's.
+    fn dispatch_error_text(
+        &self,
+        lang: Lang,
+        e: &osler_core::github::DispatchError,
+    ) -> String {
+        if let Some(why) = &e.invalid {
+            return why.clone();
+        }
+        match e.status {
+            Some(401) | Some(403) | Some(404) => i18n::t(lang, "deploy.dispatch.err.auth")
+                .replace("{repo}", &e.repo),
+            Some(code) => i18n::t(lang, "deploy.dispatch.err.other")
+                .replace("{repo}", &e.repo)
+                .replace("{code}", &code.to_string()),
+            None => i18n::t(lang, "deploy.dispatch.err.unreachable").to_string(),
         }
     }
 
     /// The Cloudflare fields this project holds, as the core wants them.
     fn cloudflare_fields(&self, root: &std::path::Path) -> Value {
-        let config = std::fs::read_to_string(root.join("public").join("osler.config.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .unwrap_or(Value::Null);
-        config
+        // The sealed settings, the same file the Tauri app reads: the token
+        // never lives in the project published tree.
+        osler_core::deploy::read_config(root)
             .get("deploy")
             .and_then(|d| d.get("cloudflare_pages"))
             .cloned()
             .unwrap_or(Value::Null)
+    }
+
+    /// Save the Cloudflare fields into the sealed settings file. The token is
+    /// not part of this form and is carried over untouched: it never passes
+    /// through the window, and never through a file in the published tree.
+    fn save_deploy_settings(&mut self, lang: Lang) {
+        self.note = None;
+        self.deploy_test.clear();
+        let Some(root) = self.root.clone() else {
+            self.deploy_test = i18n::t(lang, "build.noProject").to_string();
+            return;
+        };
+        let mut cfg = osler_core::deploy::read_config(&root);
+        if !cfg.is_object() {
+            cfg = serde_json::json!({});
+        }
+        let mut block = cfg
+            .get("deploy")
+            .and_then(|d| d.get("cloudflare_pages"))
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
+        if !block.is_object() {
+            block = serde_json::json!({});
+        }
+        block["account_id"] = serde_json::json!(self.account_id.trim());
+        block["project_name"] = serde_json::json!(self.project_name.trim());
+        block["worker_name"] = serde_json::json!(self.worker_name.trim());
+        cfg["deploy"] = serde_json::json!({ "cloudflare_pages": block });
+        match osler_core::deploy::write_config(&root, &cfg) {
+            Ok(()) => {
+                self.deploy_test = i18n::t(lang, "deploy.saved").to_string();
+                self.reload();
+            }
+            Err(e) => {
+                self.deploy_test = i18n::t(lang, "deploy.saveFailed").replace("{why}", &e)
+            }
+        }
     }
 
     /// Deploy the Worker alone, through the Wrangler CLI.
@@ -1409,15 +1462,7 @@ impl RunPublish {
             self.deploy_test = i18n::t(lang, "build.noProject").to_string();
             return;
         };
-        let config = std::fs::read_to_string(root.join("public").join("osler.config.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .unwrap_or(Value::Null);
-        let cf = config
-            .get("deploy")
-            .and_then(|d| d.get("cloudflare_pages"))
-            .cloned()
-            .unwrap_or(Value::Null);
+        let cf = self.cloudflare_fields(&root);
         let token = text_of(&cf, "api_token");
         let account = if self.account_id.trim().is_empty() {
             text_of(&cf, "account_id")

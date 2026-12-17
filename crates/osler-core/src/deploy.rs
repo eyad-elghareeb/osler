@@ -440,6 +440,108 @@ pub fn trigger_pages_deployment(
     Ok(parse_deployment(&value, account_id, project))
 }
 
+/// The admin directory inside a project: the sealed files live here, never under
+/// `public/`, because a token in the site's own tree is one careless commit from
+/// being published.
+pub fn admin_dir(root: &std::path::Path) -> std::path::PathBuf {
+    root.join(".osler-admin")
+}
+
+/// The deploy settings file. It is the index: the secret material inside it is
+/// sealed by `secret_store`.
+pub fn config_path(root: &std::path::Path) -> std::path::PathBuf {
+    admin_dir(root).join("deploy.json")
+}
+
+/// The deploy settings, or an empty object when nothing has been saved.
+pub fn read_config(root: &std::path::Path) -> Value {
+    let path = config_path(root);
+    if !path.is_file() {
+        return json!({});
+    }
+    match crate::secret_store::read(&path) {
+        Some(text) => serde_json::from_str(&text).unwrap_or_else(|_| json!({})),
+        None => json!({}),
+    }
+}
+
+/// Save the deploy settings. The token goes through the sealed store, so it is
+/// never written in the clear on Windows and the file keeps only the marker.
+pub fn write_config(root: &std::path::Path, cfg: &Value) -> Result<(), String> {
+    let dir = admin_dir(root);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let body = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    let path = config_path(root);
+    crate::secret_store::write(&path, &body)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(&path) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o600);
+            let _ = std::fs::set_permissions(&path, perms);
+        }
+    }
+    // The sealed folder must never be committed. Done here rather than in one
+    // window, so a project saved from either gets the same protection.
+    let gitignore = root.join(".gitignore");
+    let existing = std::fs::read_to_string(&gitignore).unwrap_or_default();
+    if !existing.lines().any(|l| l.trim() == ".osler-admin/") {
+        let addition = if existing.is_empty() {
+            ".osler-admin/\n".to_string()
+        } else if existing.ends_with('\n') {
+            ".osler-admin/\n".to_string()
+        } else {
+            "\n.osler-admin/\n".to_string()
+        };
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&gitignore)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, addition.as_bytes()));
+    }
+    Ok(())
+}
+
+/// The fields the windows show, with the instance config filling anything the
+/// sealed settings do not carry. The token is never taken from the instance
+/// config: it is a secret and only the sealed store may hold it.
+pub fn display_fields(root: &std::path::Path, cfg: &Value) -> Value {
+    let instance = std::fs::read_to_string(root.join("public").join("osler.config.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or(Value::Null);
+    let mut out = json!({});
+    for field in ["account_id", "project_name", "worker_name"] {
+        let from_settings = cfg
+            .get("deploy")
+            .and_then(|d| d.get("cloudflare_pages"))
+            .and_then(|p| p.get(field))
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| v.to_string());
+        let from_instance = instance
+            .get("deploy")
+            .and_then(|d| d.get("cloudflare_pages"))
+            .and_then(|p| p.get(field))
+            .and_then(|v| v.as_str())
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| v.to_string());
+        if let Some(value) = from_settings.or(from_instance) {
+            out[field] = json!(value);
+        }
+    }
+    let token_set = cfg
+        .get("deploy")
+        .and_then(|d| d.get("cloudflare_pages"))
+        .and_then(|p| p.get("api_token"))
+        .and_then(|v| v.as_str())
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
+    out["token_set"] = json!(token_set);
+    out
+}
+
 /// One field of one provider's block in the deploy config.
 pub fn config_field(cfg: &Value, provider: &str, field: &str) -> Option<String> {
     cfg.get("deploy")
@@ -938,5 +1040,90 @@ mod orchestration_tests {
         let root = std::env::temp_dir();
         let err = run("vercel", &root, &cfg()).unwrap_err();
         assert!(err.contains("vercel"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    fn project(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "osler-deploycfg-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("public")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_settings_live_outside_the_published_tree() {
+        let root = project("paths");
+        let path = config_path(&root);
+        assert!(path.ends_with(".osler-admin/deploy.json"), "{}", path.display());
+        assert!(
+            !path.to_string_lossy().contains("/public/"),
+            "a token must never sit under public/: {}",
+            path.display()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn settings_round_trip_through_the_sealed_file() {
+        let root = project("roundtrip");
+        assert_eq!(read_config(&root), json!({}), "nothing saved yet");
+        let cfg = json!({
+            "deploy": { "cloudflare_pages": { "api_token": "t", "account_id": "acct", "project_name": "site" } }
+        });
+        write_config(&root, &cfg).unwrap();
+        let back = read_config(&root);
+        assert_eq!(back["deploy"]["cloudflare_pages"]["project_name"], json!("site"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn saving_the_settings_keeps_the_sealed_folder_out_of_git_once() {
+        let root = project("gitignore");
+        let cfg = json!({ "deploy": { "cloudflare_pages": { "api_token": "t" } } });
+        write_config(&root, &cfg).unwrap();
+        write_config(&root, &cfg).unwrap();
+        let text = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+        assert_eq!(
+            text.matches(".osler-admin/").count(),
+            1,
+            "the entry is added once: {text:?}"
+        );
+        // A file that does not end in a newline still gets its own line.
+        std::fs::write(root.join(".gitignore"), "node_modules").unwrap();
+        write_config(&root, &cfg).unwrap();
+        let text = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+        assert!(text.contains("node_modules\n.osler-admin/\n"), "{text:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_display_fields_fall_back_to_the_instance_config_but_never_for_the_token() {
+        let root = project("display");
+        std::fs::write(
+            root.join("public").join("osler.config.json"),
+            json!({
+                "deploy": { "cloudflare_pages": { "account_id": "from-instance", "project_name": "site", "api_token": "instance-token" } }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let saved = json!({ "deploy": { "cloudflare_pages": { "account_id": "from-settings" } } });
+        let fields = display_fields(&root, &saved);
+        // The sealed settings win where they have a value...
+        assert_eq!(fields["account_id"], json!("from-settings"));
+        // ...the instance config fills the rest...
+        assert_eq!(fields["project_name"], json!("site"));
+        // ...and the token is only ever reported as present or not.
+        assert_eq!(fields["token_set"], json!(false));
+        assert!(fields.get("api_token").is_none(), "the token never leaves the store");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

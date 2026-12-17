@@ -145,62 +145,19 @@ pub(crate) fn read_deploy_config_pub(root: &Path) -> Value {
 }
 
 fn deploy_config_path(root: &Path) -> PathBuf {
-    admin_dir(root).join(DEPLOY_CONFIG_FILE)
+    // The path, the sealed read and the sealed write are osler-core's now: the
+    // native window reads and writes the same file.
+    osler_core::deploy::config_path(root)
 }
 
 fn read_deploy_config(root: &Path) -> Value {
-    let p = deploy_config_path(root);
-    if !p.is_file() {
-        return json!({});
-    }
-    match crate::secret_store::read(&p) {
-        Some(s) => serde_json::from_str(&s).unwrap_or_else(|_| json!({})),
-        None => json!({}),
-    }
+    osler_core::deploy::read_config(root)
 }
 
 fn write_deploy_config(root: &Path, cfg: &Value) -> Result<(), String> {
-    let dir = admin_dir(root);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let body = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-    let p = deploy_config_path(root);
-    // Windows: sealed in the Credential Manager, file keeps a marker (see
-    // src/secret_store.rs). Unix: the file, as before.
-    crate::secret_store::write(&p, &body)?;
-
-    // Restrict file permissions on Unix — the file contains PATs.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = std::fs::metadata(&p) {
-            let mut perms = meta.permissions();
-            perms.set_mode(0o600);
-            let _ = std::fs::set_permissions(&p, perms);
-        }
-    }
-
-    // Best-effort: ensure .gitignore includes .osler-admin/
-    let gitignore = root.join(".gitignore");
-    let mut existing = String::new();
-    if let Ok(s) = std::fs::read_to_string(&gitignore) {
-        existing = s;
-    }
-    if !existing.lines().any(|l| l.trim() == ".osler-admin/") {
-        let addition = if existing.is_empty() {
-            ".osler-admin/\n".to_string()
-        } else if !existing.ends_with('\n') {
-            format!("\n.osler-admin/\n")
-        } else {
-            ".osler-admin/\n".to_string()
-        };
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&gitignore)
-            .and_then(|mut f| std::io::Write::write_all(&mut f, addition.as_bytes()));
-    }
-
-    Ok(())
+    // Sealing, the 0600 tightening and the .gitignore entry are osler-core's,
+    // so a project saved from either window gets the same protection.
+    osler_core::deploy::write_config(root, cfg)
 }
 
 /* ═══════════════════════════════════════════════════════════════════════

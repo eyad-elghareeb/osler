@@ -71,7 +71,8 @@ pub fn dispatch_deploy(
     git_ref: &str,
     dry_run: bool,
 ) -> Result<serde_json::Value, String> {
-    let value = osler_core::github::dispatch_deploy(token, owner, repo, git_ref, dry_run)?;
+    let value = osler_core::github::dispatch_deploy(token, owner, repo, git_ref, dry_run)
+        .map_err(|e| e.english())?;
     let inputs = osler_core::github::deploy_dispatch_inputs(dry_run);
     Ok(serde_json::json!({ "dispatch": value, "inputs": inputs }))
 }
@@ -109,6 +110,16 @@ pub fn pages_deployment(account_id: &str, project: &str, branch: &str) -> serde_
         "deploymentUrl": deployment.url,
         "refusal": osler_core::deploy::deployment_refusal(400, "bad"),
     })
+}
+
+/// `deploy.rs` — the sealed settings file both windows read and write.
+pub fn deploy_settings(root: &Path) -> Result<serde_json::Value, String> {
+    let path = osler_core::deploy::config_path(root);
+    let read = osler_core::deploy::read_config(root);
+    osler_core::deploy::write_config(root, &read)?;
+    let sealed = osler_core::secret_store::read(&path).unwrap_or_default();
+    let fields = osler_core::deploy::display_fields(root, &read);
+    Ok(serde_json::json!({ "path": path, "read": read, "sealedBytes": sealed.len(), "fields": fields }))
 }
 
 /// `deploy.rs` — `run_deploy`: the whole sequence, handed to the core.

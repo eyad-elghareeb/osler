@@ -39,6 +39,7 @@ pub mod instances;
 pub mod platform;
 pub mod prereq;
 pub mod runner;
+pub mod secret_store;
 pub mod upstream;
 
 pub use ctx::Ctx;

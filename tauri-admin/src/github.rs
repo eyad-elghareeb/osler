@@ -1287,6 +1287,7 @@ pub fn gh_dispatch_deploy(
     // The refusals, the inputs and the request are osler-core's now: the native
     // window starts the same workflow.
     osler_core::github::dispatch_deploy(&token, &owner, &repo, &git_ref, dry_run)
+        .map_err(|e| e.english())
         .map(|value| {
             let mut out = value;
             if let Some(obj) = out.as_object_mut() {

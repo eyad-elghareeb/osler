@@ -623,6 +623,35 @@ pub fn deploy_dispatch_inputs(dry_run: bool) -> Value {
     })
 }
 
+/// Why a workflow dispatch failed. The sentence around it is ours, so each
+/// window writes it in its own language; GitHub's status is kept because it
+/// belongs in the sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatchError {
+    pub status: Option<u16>,
+    pub repo: String,
+    /// Set when the caller's own input was the problem rather than GitHub's.
+    pub invalid: Option<String>,
+}
+
+impl DispatchError {
+    pub fn english(&self) -> String {
+        if let Some(why) = &self.invalid {
+            return why.clone();
+        }
+        match self.status {
+            Some(401) | Some(403) | Some(404) => format!(
+                "GitHub refused the request for {}. The saved sign-in may have expired, or may \
+                 not have permission to start workflows there. Sign in to GitHub again and retry.",
+                self.repo
+            ),
+            Some(code) => format!("GitHub refused the request for {} ({code}).", self.repo),
+            None => "Could not reach GitHub to start the workflow. Check the connection, then retry."
+                .to_string(),
+        }
+    }
+}
+
 /// Start the deploy workflow on a branch.
 ///
 /// The three refusals before the request are ours and name what is missing,
@@ -634,15 +663,24 @@ pub fn dispatch_deploy(
     repo: &str,
     git_ref: &str,
     dry_run: bool,
-) -> Result<Value, String> {
+) -> Result<Value, DispatchError> {
     let owner = owner.trim();
     let repo = repo.trim();
     let git_ref = git_ref.trim();
+    let invalid = |why: &str| DispatchError {
+        status: None,
+        repo: format!("{owner}/{repo}"),
+        invalid: Some(why.to_string()),
+    };
     if owner.is_empty() || repo.is_empty() {
-        return Err("Choose the repository to deploy before starting a deploy.".to_string());
+        return Err(invalid(
+            "Choose the repository to deploy before starting a deploy.",
+        ));
     }
     if git_ref.is_empty() {
-        return Err("Choose the branch to deploy before starting a deploy.".to_string());
+        return Err(invalid(
+            "Choose the branch to deploy before starting a deploy.",
+        ));
     }
     dispatch_workflow(
         token,
@@ -652,6 +690,11 @@ pub fn dispatch_deploy(
         DEPLOY_WORKFLOW_FILE,
         deploy_dispatch_inputs(dry_run),
     )
+    .map_err(|message| DispatchError {
+        status: http_status_from_message(&message),
+        repo: format!("{owner}/{repo}"),
+        invalid: None,
+    })
 }
 
 /// Start a workflow on a branch. Returns the run's identity, not its result:
@@ -983,6 +1026,34 @@ mod create_pull_tests {
 }
 
 #[cfg(test)]
+mod url_guard_tests {
+    /// Every request must go through `api_base()`, so `OSLER_GH_API_BASE` is
+    /// honoured. One call site once built its URL from the constant instead and
+    /// silently talked to github.com, which no test could see because the
+    /// constant was correct; this reads the source and refuses a second
+    /// mention.
+    #[test]
+    fn no_request_builds_its_url_from_the_constant() {
+        let source = include_str!("github.rs");
+        // Only the code before the tests counts: the tests talk about the
+        // constant on purpose.
+        let code = match source.find("#[cfg(test)]") {
+            Some(idx) => &source[..idx],
+            None => source,
+        };
+        // `OSLER_GH_API_BASE` is the environment variable's name, not a use of
+        // the constant, so those are discounted.
+        let mentions = code.matches("GH_API_BASE").count()
+            - code.matches("OSLER_GH_API_BASE").count();
+        assert_eq!(
+            mentions, 2,
+            "GH_API_BASE should appear only in its own definition and in api_base(); \
+             found {mentions} mentions"
+        );
+    }
+}
+
+#[cfg(test)]
 mod dispatch_tests {
     use super::*;
 
@@ -999,10 +1070,36 @@ mod dispatch_tests {
     #[test]
     fn a_dispatch_with_nothing_to_deploy_is_refused_before_the_request() {
         let err = dispatch_deploy("t", "  ", "r", "main", true).unwrap_err();
-        assert!(err.contains("repository to deploy"), "{err}");
+        assert!(err.english().contains("repository to deploy"), "{}", err.english());
+        assert_eq!(err.status, None, "a caller mistake carries no status");
         let err = dispatch_deploy("t", "o", "", "main", true).unwrap_err();
-        assert!(err.contains("repository to deploy"), "{err}");
+        assert!(err.english().contains("repository to deploy"));
         let err = dispatch_deploy("t", "o", "r", "   ", true).unwrap_err();
-        assert!(err.contains("branch to deploy"), "{err}");
+        assert!(err.english().contains("branch to deploy"));
+    }
+
+    #[test]
+    fn a_refused_dispatch_keeps_the_status_and_names_the_repository() {
+        for status in [401u16, 403, 404] {
+            let err = DispatchError {
+                status: Some(status),
+                repo: "o/r".to_string(),
+                invalid: None,
+            };
+            assert!(err.english().contains("o/r"), "{}", err.english());
+            assert!(err.english().contains("Sign in to GitHub again"));
+        }
+        let err = DispatchError {
+            status: Some(500),
+            repo: "o/r".to_string(),
+            invalid: None,
+        };
+        assert!(err.english().contains("500"), "{}", err.english());
+        let err = DispatchError {
+            status: None,
+            repo: "o/r".to_string(),
+            invalid: None,
+        };
+        assert!(err.english().contains("Could not reach GitHub"));
     }
 }
