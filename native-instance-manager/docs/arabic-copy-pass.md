@@ -76,3 +76,12 @@ Rules for the pass:
 | `config.defaults.syncMethod` | طريقة النقل | طريقة المزامنة |
 | `config.themeDark` | Dark (مدمج) | داكن (مدمج) |
 | `config.themeLight` | Light (مدمج) | فاتح (مدمج) |
+| `content.file.imageHint` | تُحفظ الصور في مجلد images/ بجوار هذا الملف. أشر إليها بصيغة images/name.png في الماركداون. | تُحفظ الصور في مجلد images/ بجوار هذا الملف. أشر إليها في ملفات Markdown بالصيغة images/name.png. |
+| `updater.updatesAvailable` | {count} للتحديث | {count} بحاجة إلى تحديث |
+| `updater.doneUndo` | للتراجع، انسخ هذا المجلد فوق النسخة مرة أخرى. | للتراجع، انسخ هذا المجلد فوق مجلد النسخة. |
+| `updater.subtitle` | مزامنة كود src/ والسكريبتات وترحيلات Worker إلى النسخة مع الحفاظ على كل المحتوى والأسرار. | مزامنة شيفرة src/ والسكربتات وترحيلات الـ Worker إلى النسخة، مع الحفاظ على كل المحتوى والأسرار. |
+| `instance.cloud.workerUrl` | رابط Worker | رابط الـ Worker |
+| `instance.cloud.workerName` | اسم Worker | اسم الـ Worker |
+| `instance.stage.worker` | نشر Worker | نشر الـ Worker |
+| `instance.prereqs.why.cf` | حساب الاستضافة المجاني الذي ستعيش عليه مدرستك. | حساب الاستضافة المجاني الذي ستُستضاف عليه مدرستك. |
+| `instance.prereqs.warnMissing` | يمكنك المتابعة وتصميم مدرستك الآن — نشرها على الإنترنت سينتظر فقط حتى تُثبَّت العناصر الحمراء أعلاه. | يمكنك المتابعة وتصميم مدرستك الآن — لن ينتظر النشر إلا تثبيت العناصر الحمراء أعلاه. |
