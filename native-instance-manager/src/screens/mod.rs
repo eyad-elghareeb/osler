@@ -14,6 +14,7 @@ pub mod instance_gen;
 pub mod instances;
 pub mod prereq;
 pub mod updater;
+pub mod wizard;
 
 use crate::i18n::{self, Lang};
 use crate::theme::Theme;
@@ -25,6 +26,9 @@ pub enum Route {
     /// The project's front page. Not in the sidebar: `NAV_ITEMS` in the Tauri
     /// app does not list it either, and Instances → Open is how it is reached.
     Dashboard,
+    /// The first-time setup wizard. Also outside the sidebar: the reference
+    /// reaches it from the Dashboard's config banner.
+    Wizard,
     Instances,
     Instance,
     InstanceUpdater,
@@ -54,6 +58,7 @@ impl Route {
         match self {
             Route::Admin => "nav.admin",
             Route::Dashboard => "nav.dashboard",
+            Route::Wizard => "wizard.title",
             Route::Instances => "nav.instances",
             Route::Instance => "nav.instanceGenerator",
             Route::InstanceUpdater => "nav.instanceUpdater",
@@ -73,6 +78,7 @@ impl Route {
             Route::Admin => "admin",
             // Not drawn: the dashboard is not in the sidebar.
             Route::Dashboard => "content",
+            Route::Wizard => "content",
             Route::Instances => "instances",
             Route::Instance => "instance",
             Route::InstanceUpdater => "instance-updater",
@@ -89,6 +95,7 @@ impl Route {
         match self {
             Route::Admin => "admin.title",
             Route::Dashboard => "dashboard.title",
+            Route::Wizard => "wizard.title",
             Route::Instances => "instances.title",
             Route::Instance => "instance.title",
             Route::InstanceUpdater => "updater.title",
@@ -105,6 +112,7 @@ impl Route {
         match self {
             Route::Admin => "admin.subtitle",
             Route::Dashboard => "dashboard.subtitle",
+            Route::Wizard => "wizard.subtitle",
             Route::Instances => "instances.subtitle",
             Route::Instance => "instance.subtitle",
             Route::InstanceUpdater => "updater.subtitle",

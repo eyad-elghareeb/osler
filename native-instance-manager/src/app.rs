@@ -53,6 +53,7 @@ pub struct App {
     configure: crate::screens::configure::Configure,
     generator: crate::screens::instance_gen::InstanceGen,
     dashboard: crate::screens::dashboard::Dashboard,
+    wizard: crate::screens::wizard::Wizard,
     booted: bool,
     /// The project picker's text while it is open. The window asks for a folder
     /// with `rfd`, the same native dialog the Tauri app gets, and this panel is
@@ -118,6 +119,7 @@ impl App {
             configure: crate::screens::configure::Configure::default(),
             generator: crate::screens::instance_gen::InstanceGen::default(),
             dashboard: crate::screens::dashboard::Dashboard::default(),
+            wizard: crate::screens::wizard::Wizard::default(),
             booted: false,
             picker: None,
         }
@@ -1075,6 +1077,7 @@ impl eframe::App for App {
                 self.route = match route.as_str() {
                     "content" => Route::Content,
                     "dashboard" => Route::Dashboard,
+                    "wizard" => Route::Wizard,
                     "instance-updater" => Route::InstanceUpdater,
                     "admin" => Route::Admin,
                     "instance" => Route::Instance,
@@ -1152,6 +1155,7 @@ impl eframe::App for App {
         let configure = &mut self.configure;
         let generator = &mut self.generator;
         let dashboard = &mut self.dashboard;
+        let wizard = &mut self.wizard;
         ui.scope_builder(
             UiBuilder::new().max_rect(content_rect.shrink2(Vec2::new(28.0, 24.0))),
             |ui| match route {
@@ -1163,6 +1167,7 @@ impl eframe::App for App {
                 Route::Configure => configure.ui(ui, lang, theme, ctx),
                 Route::Instance => generator.ui(ui, lang, theme, ctx),
                 Route::Dashboard => dashboard.ui(ui, lang, theme, ctx),
+                Route::Wizard => wizard.ui(ui, lang, theme, ctx),
                 other => screens::stub(ui, lang, other, theme),
             },
         );
@@ -1223,7 +1228,7 @@ impl eframe::App for App {
         // been set up, so the wizard is where the click goes.
         if let Some(action) = self.dashboard.action.take() {
             match action {
-                screens::dashboard::Action::OpenWizard => self.route = Route::Instance,
+                screens::dashboard::Action::OpenWizard => self.route = Route::Wizard,
             }
         }
 
