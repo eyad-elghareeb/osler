@@ -83,6 +83,17 @@ pub fn open_pull(
     }))
 }
 
+/// `deploy.rs` — `test_deploy_connection` for Cloudflare Pages.
+pub fn test_pages(
+    token: &str,
+    account_id: &str,
+    project: &str,
+) -> Result<serde_json::Value, String> {
+    let found = osler_core::deploy::test_pages_connection(token, account_id, project)
+        .map_err(|e| e.english())?;
+    Ok(serde_json::json!({ "ok": true, "details": osler_core::deploy::connection_details(&found) }))
+}
+
 /// `github.rs` — `gh_list_prs`: the request and the fields it maps.
 pub fn pull_list(token: &str, owner: &str, repo: &str, state: &str) -> Result<serde_json::Value, String> {
     let pulls = osler_core::github::list_pulls(token, owner, repo, state)

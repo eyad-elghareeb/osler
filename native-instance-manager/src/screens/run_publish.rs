@@ -106,6 +106,8 @@ pub struct RunPublish {
     /// `prs_error` so a complaint about the form appears under the button that
     /// caused it, not in the list card below.
     pr_form_error: String,
+    /// What the Cloudflare connection test said, in the window's language.
+    deploy_test: String,
 }
 
 impl Default for RunPublish {
@@ -143,6 +145,7 @@ impl Default for RunPublish {
             pr_head: String::new(),
             pr_base: String::new(),
             pr_form_error: String::new(),
+            deploy_test: String::new(),
         }
     }
 }
@@ -1041,8 +1044,80 @@ impl RunPublish {
             });
         });
 
+        if !self.deploy_test.is_empty() {
+            ui.add_space(rhythm::CARD_GAP);
+            card(ui, lang, theme, |ui| {
+                ui.add(
+                    Label::new(self.deploy_test.clone())
+                        .text_size(12.0)
+                        .color(theme.text()),
+                );
+            });
+        }
+
         if let Some(command) = pressed {
-            self.note = Some((command.to_string(), needs_sentence(lang)));
+            match command {
+                "test_deploy_connection" => self.test_cloudflare(lang),
+                _ => self.note = Some((command.to_string(), needs_sentence(lang))),
+            }
+        }
+    }
+
+    /// Ask Cloudflare whether the saved token can see the Pages project. A read:
+    /// it creates nothing, so it is safe to press.
+    fn test_cloudflare(&mut self, lang: Lang) {
+        self.note = None;
+        self.deploy_test.clear();
+        let Some(root) = self.root.clone() else {
+            self.deploy_test = i18n::t(lang, "build.noProject").to_string();
+            return;
+        };
+        let config = std::fs::read_to_string(root.join("public").join("osler.config.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .unwrap_or(Value::Null);
+        let cf = config
+            .get("deploy")
+            .and_then(|d| d.get("cloudflare_pages"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let token = text_of(&cf, "api_token");
+        let account = if self.account_id.trim().is_empty() {
+            text_of(&cf, "account_id")
+        } else {
+            self.account_id.trim().to_string()
+        };
+        let project = if self.project_name.trim().is_empty() {
+            text_of(&cf, "project_name")
+        } else {
+            self.project_name.trim().to_string()
+        };
+        match osler_core::deploy::test_pages_connection(&token, &account, &project) {
+            Ok(found) => {
+                self.deploy_test = i18n::t(lang, "deploy.test.ok")
+                    .replace("{project}", &found.name)
+                    .replace("{subdomain}", &found.subdomain)
+            }
+            Err(e) => {
+                self.deploy_test = i18n::t(lang, "deploy.test.failed")
+                    .replace("{why}", &self.deploy_error_text(lang, &e))
+            }
+        }
+    }
+
+    /// The refusal sentence in the window's language.
+    fn deploy_error_text(&self, lang: Lang, e: &osler_core::deploy::DeployError) -> String {
+        use osler_core::deploy::DeployError as D;
+        match e {
+            D::MissingField(name) => i18n::t(lang, "deploy.err.missing").replace("{field}", name),
+            D::Unauthorized => i18n::t(lang, "deploy.err.401").to_string(),
+            D::Forbidden => i18n::t(lang, "deploy.err.403").to_string(),
+            D::NotFound => i18n::t(lang, "deploy.err.404").to_string(),
+            D::Status(code) => {
+                i18n::t(lang, "deploy.err.other").replace("{code}", &code.to_string())
+            }
+            D::Unreachable => i18n::t(lang, "deploy.err.unreachable").to_string(),
+            D::NotJson => i18n::t(lang, "deploy.err.notJson").to_string(),
         }
     }
 }

@@ -29,6 +29,7 @@ pub mod cli;
 pub mod content;
 pub mod core_sync;
 pub mod d1;
+pub mod deploy;
 pub mod ctx;
 pub mod error;
 pub mod events;

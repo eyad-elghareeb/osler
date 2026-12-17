@@ -299,7 +299,18 @@ pub async fn test_deploy_connection(
     // inside an async command will block one async worker for up to 15s,
     // but the UI thread stays responsive. Acceptable for a one-shot test.
     let result = match provider.as_str() {
-        "cloudflare_pages" => test_cloudflare_pages(&cfg),
+        // The request and its refusals are osler-core's now: the native window
+        // tests the same connection through the same function.
+        "cloudflare_pages" => {
+            let token = read_field_or_err(&cfg, "cloudflare_pages", "api_token", "API token")?;
+            let account_id =
+                read_field_or_err(&cfg, "cloudflare_pages", "account_id", "Account ID")?;
+            let project =
+                read_field_or_err(&cfg, "cloudflare_pages", "project_name", "Project name")?;
+            osler_core::deploy::test_pages_connection(&token, &account_id, &project)
+                .map(|p| osler_core::deploy::connection_details(&p))
+                .map_err(|e| e.english())
+        }
         other => Err(unsupported_provider_message(other)),
     };
     match result {
