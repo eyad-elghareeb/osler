@@ -48,6 +48,9 @@ pub struct Cloud {
     /// The line under a card after its button was pressed: the command the
     /// action needs, named as the Tauri command that owns it.
     note: Option<(String, String)>,
+    /// What the health check answered, in this window's language. Its own slot
+    /// so it sits under the card that asked, not in the "not wired" line.
+    health_msg: String,
     /// What the worker-url and site-url fields hold, per card.
     worker_url: String,
     site_url: String,
@@ -154,6 +157,15 @@ impl Cloud {
                     text_field(ui, lang, theme, "services.health.workerUrl", &mut self.worker_url);
                     if primary_button(ui, theme, i18n::t(lang, "services.health.check")) {
                         pressed = Some("setup_check_health");
+                    }
+                    // What the instance answered, under the button that asked.
+                    if !self.health_msg.is_empty() {
+                        ui.add_space(8.0);
+                        ui.add(
+                            Label::new(self.health_msg.clone())
+                                .text_size(12.5)
+                                .color(theme.text()),
+                        );
                     }
                 }
                 "worker" => {
@@ -317,7 +329,33 @@ impl Cloud {
             }
         });
         if let Some(command) = pressed {
-            self.note = Some((not_wired(lang, command), (*name).to_string()));
+            if command == "setup_check_health" {
+                self.check_health(lang);
+            } else {
+                self.note = Some((not_wired(lang, command), (*name).to_string()));
+            }
+        }
+    }
+
+    /// Ask the deployed Worker whether it is alive. A read: it changes nothing,
+    /// so it is safe to press, and the answer is the instance's own.
+    fn check_health(&mut self, lang: Lang) {
+        self.note = None;
+        self.health_msg.clear();
+        match osler_core::health::check_worker_health(&self.worker_url) {
+            Ok(report) if report.ok => {
+                self.health_msg = i18n::t(lang, "services.health.ok").to_string();
+            }
+            Ok(report) => {
+                self.health_msg = i18n::t(lang, "services.health.notOk")
+                    .replace("{status}", &report.status.to_string());
+            }
+            Err(osler_core::health::HealthError::NoAddress) => {
+                self.health_msg = i18n::t(lang, "services.health.missing").to_string();
+            }
+            Err(osler_core::health::HealthError::Unreachable(_)) => {
+                self.health_msg = i18n::t(lang, "services.health.unreachable").to_string();
+            }
         }
     }
 

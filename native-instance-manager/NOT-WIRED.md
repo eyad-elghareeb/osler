@@ -66,12 +66,12 @@ not install anything, so there is no blocked control, only a step that does not 
 
 ## Cloud services
 
-The screen is built, all nine cards, both languages. Its buttons are drawn and each answers with
-the command it needs:
+The screen is built, all nine cards, both languages. Real: «فحص الصحة», which asks the deployed
+Worker `/v1/health` through `osler_core::health` and shows the instance's own answer under the
+button. The rest are drawn and each answers with the command it needs:
 
 | Control | Needs |
 | --- | --- |
-| «فحص الصحة» | `setup_check_health` |
 | «اعرض آخر عشر ثوانٍ» | `worker_logs_capture` |
 | «حفظ رابط الـ Worker» | `write_config` (the Worker URL is the one field this page writes today, and it does not write it yet) |
 | «حفظ الأصل وإعادة نشر الـ Worker» | `update_worker_origin`, then `deploy_worker_cli` |

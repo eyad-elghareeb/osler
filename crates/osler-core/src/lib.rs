@@ -35,6 +35,7 @@ pub mod error;
 pub mod events;
 pub mod git;
 pub mod github;
+pub mod health;
 pub mod instances;
 pub mod platform;
 pub mod prereq;

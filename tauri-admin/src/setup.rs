@@ -1092,17 +1092,10 @@ pub async fn setup_apply_exams_migrations(
 /// webview CSP blocks cross-origin fetches, so this runs on the Rust side.
 #[tauri::command]
 pub async fn setup_check_health(worker_url: String) -> Result<Value, String> {
-    let url = worker_url.trim().trim_end_matches('/').to_string();
     tauri::async_runtime::spawn_blocking(move || {
-        let agent = ureq::AgentBuilder::new().timeout_read(Duration::from_secs(8)).timeout(Duration::from_secs(10)).build();
-        let res = agent
-            .get(&format!("{}/v1/health", url))
-            .call()
-            .map_err(|e| format!("Health check failed: {}", e))?;
-        let status = res.status();
-        let body = res.into_string().unwrap_or_default();
-        let ok = status == 200 && body.contains("\"ok\":true");
-        Ok(json!({ "ok": ok, "status": status, "body": body.chars().take(300).collect::<String>() }))
+        let report = osler_core::health::check_worker_health(&worker_url)
+            .map_err(|e| e.english())?;
+        Ok(json!({ "ok": report.ok, "status": report.status, "body": report.body }))
     })
     .await
     .map_err(|e| e.to_string())?

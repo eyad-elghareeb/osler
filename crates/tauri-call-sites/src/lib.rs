@@ -127,6 +127,19 @@ pub fn run_deploy(provider: &str, root: &Path, cfg: &serde_json::Value) -> Resul
     osler_core::deploy::run(provider, root, cfg)
 }
 
+/// `setup.rs` — `setup_check_health`: the address, the request, the answer.
+pub fn worker_health(worker_url: &str) -> Result<serde_json::Value, String> {
+    let url: String = osler_core::health::health_url(worker_url).map_err(|e| e.english())?;
+    let report = osler_core::health::check_worker_health(worker_url).map_err(|e| e.english())?;
+    let _parsed: osler_core::health::HealthReport = report.clone();
+    Ok(serde_json::json!({
+        "url": url,
+        "ok": report.ok,
+        "status": report.status,
+        "body": report.body,
+    }))
+}
+
 /// `deploy.rs` — the two deploys that run the project's own npm scripts.
 pub fn script_deploy(provider: &str, root: &Path) -> Result<serde_json::Value, String> {
     osler_core::deploy::start_script_deploy(provider, root)

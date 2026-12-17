@@ -958,6 +958,8 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("services.health.missing", "Enter the deployed Worker URL first", "أدخل رابط الـ Worker المنشور أولاً"),
     ("services.health.ok", "Backend is healthy", "الخادم الخلفي سليم"),
     ("services.health.failed", "Health check returned HTTP {status}", "أعاد فحص الصحة HTTP {status}"),
+    ("services.health.notOk", "The Worker answered HTTP {status} and did not say it is healthy.", "أجاب الـ Worker بالحالة {status} ولم يقل إنه سليم."),
+    ("services.health.unreachable", "Could not reach the Worker. Check the address, then retry.", "تعذّر الوصول إلى الـ Worker. تحقّق من العنوان ثم أعد المحاولة."),
     ("services.worker.title", "Worker connection & identity", "اتصال الـ Worker وهويته"),
     ("services.worker.desc", "Re-point the app at its Worker and change the public app origin. Resource names are set when the instance is created and cannot be renamed afterwards.", "أعد توجيه التطبيق إلى الـ Worker وغيّر أصل التطبيق العام. أسماء الموارد تُحدد عند الإنشاء ولا يمكن إعادة تسميتها لاحقًا."),
     ("services.worker.apiUrl", "Worker URL", "رابط الـ Worker"),
