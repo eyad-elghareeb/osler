@@ -516,6 +516,8 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
         "العنوان العام للموقع، مثل https://my-osler.pages.dev. اختياري، وله نتيجة ظاهرة واحدة: وإذا تُرك فارغًا أشارت صور المعاينة إلى localhost، فلا تظهر صورة لأي رابط تشاركه في مجموعة.",
     ),
     ("config.save", "Save", "حفظ"),
+    ("config.reset", "Undo my changes", "التراجع عن تغييراتي"),
+    ("config.resetDone", "Reverted to on-disk config", "تمّت العودة إلى ملف الإعداد على القرص"),
     ("config.saved", "osler.config.json saved", "تم حفظ osler.config.json"),
     (
         "config.engines.desc",

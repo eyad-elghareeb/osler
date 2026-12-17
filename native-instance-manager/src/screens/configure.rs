@@ -99,6 +99,7 @@ pub struct ConfigEditor {
     loaded: bool,
     file: serde_json::Value,
     site: [String; 7],
+    was_site: [String; 7],
     engines: Vec<EngineRow>,
     cloud: CloudState,
     email: EmailState,
@@ -107,6 +108,7 @@ pub struct ConfigEditor {
     curriculum: CurriculumState,
     /// The raw JSON tab's text, and whether it has been filled from the file.
     raw: String,
+    raw_initial: String,
     raw_loaded: bool,
     /// Which dropdown is open, by the key of the field it belongs to.
     open_select: Option<String>,
@@ -119,6 +121,7 @@ impl Default for ConfigEditor {
             loaded: false,
             file: serde_json::Value::Null,
             site: Default::default(),
+            was_site: Default::default(),
             engines: EngineRow::all(),
             cloud: CloudState::default(),
             email: EmailState::default(),
@@ -126,6 +129,7 @@ impl Default for ConfigEditor {
             themes: ThemesState::default(),
             curriculum: CurriculumState::default(),
             raw: String::new(),
+            raw_initial: String::new(),
             raw_loaded: false,
             open_select: None,
         }
@@ -1354,13 +1358,14 @@ impl Configure {
         if self.config.inner == InnerTab::Raw && !self.config.raw_loaded {
             self.config.raw = serde_json::to_string_pretty(&self.config.file)
                 .unwrap_or_else(|_| "{}".to_string());
+            self.config.raw_initial = self.config.raw.clone();
             self.config.raw_loaded = true;
         }
         ui.add_space(rhythm::TABS_TO_CARD);
 
         match self.config.inner {
             InnerTab::Site => {
-                let mut save = false;
+                let save = false;
                 card(ui, lang, theme, |ui| {
                     ui.add(Label::new(i18n::t(lang, "config.tab.site")).font(TextRole::Headline));
                     ui.add_space(10.0);
@@ -1379,19 +1384,13 @@ impl Configure {
                             ui.add_space(12.0);
                         }
                     }
-                    ui.add_space(16.0);
-                    save = crate::screens::content::primary_button_for(
-                        ui,
-                        theme,
-                        i18n::t(lang, "config.save"),
-                    );
                 });
                 if save {
                     self.commit(&root, lang);
                 }
             }
             InnerTab::Engines => {
-                let mut save = false;
+                let save = false;
                 {
                     let engines = &mut self.config.engines;
                     card(ui, lang, theme, |ui| {
@@ -1412,12 +1411,6 @@ impl Configure {
                             }
                             engine_card(ui, lang, theme, row);
                         }
-                        ui.add_space(16.0);
-                        save = crate::screens::content::primary_button_for(
-                            ui,
-                            theme,
-                            i18n::t(lang, "config.save"),
-                        );
                     });
                 }
                 if save {
@@ -1425,7 +1418,7 @@ impl Configure {
                 }
             }
             InnerTab::Cloud => {
-                let mut save = false;
+                let save = false;
                 {
                     let cloud = &mut self.config.cloud;
                     card(ui, lang, theme, |ui| {
@@ -1495,12 +1488,6 @@ impl Configure {
                                 );
                             }
                         });
-                        ui.add_space(16.0);
-                        save = crate::screens::content::primary_button_for(
-                            ui,
-                            theme,
-                            i18n::t(lang, "config.save"),
-                        );
                     });
                 }
                 if save {
@@ -1508,7 +1495,7 @@ impl Configure {
                 }
             }
             InnerTab::Email => {
-                let mut save = false;
+                let save = false;
                 {
                     let email = &mut self.config.email;
                     card(ui, lang, theme, |ui| {
@@ -1530,12 +1517,6 @@ impl Configure {
                                 .text_size(12.0)
                                 .color(theme.muted()),
                         );
-                        ui.add_space(16.0);
-                        save = crate::screens::content::primary_button_for(
-                            ui,
-                            theme,
-                            i18n::t(lang, "config.save"),
-                        );
                     });
                 }
                 if save {
@@ -1543,7 +1524,7 @@ impl Configure {
                 }
             }
             InnerTab::Raw => {
-                let mut save = false;
+                let save = false;
                 {
                     let palette = theme.palette();
                     card(ui, lang, theme, |ui| {
@@ -1598,12 +1579,6 @@ impl Configure {
                                         );
                                     });
                             });
-                        ui.add_space(16.0);
-                        save = crate::screens::content::primary_button_for(
-                            ui,
-                            theme,
-                            i18n::t(lang, "config.save"),
-                        );
                     });
                 }
                 if save {
@@ -1611,7 +1586,7 @@ impl Configure {
                 }
             }
             InnerTab::Curriculum => {
-                let mut save = false;
+                let save = false;
                 let mut open = self.config.open_select.clone();
                 let mut add_course = false;
                 let mut course_actions: Vec<(usize, CourseAction)> = Vec::new();
@@ -1665,12 +1640,6 @@ impl Configure {
                         if secondary_button_for(ui, theme, &label) {
                             add_course = true;
                         }
-                        ui.add_space(16.0);
-                        save = crate::screens::content::primary_button_for(
-                            ui,
-                            theme,
-                            i18n::t(lang, "config.save"),
-                        );
                     });
                 }
                 self.config.open_select = open;
@@ -1724,7 +1693,7 @@ impl Configure {
                 }
             }
             InnerTab::Themes => {
-                let mut save = false;
+                let save = false;
                 let mut open = self.config.open_select.clone();
                 let mut add = false;
                 let mut remove: Option<usize> = None;
@@ -1792,12 +1761,6 @@ impl Configure {
                         if secondary_button_for(ui, theme, &label) {
                             add = true;
                         }
-                        ui.add_space(16.0);
-                        save = crate::screens::content::primary_button_for(
-                            ui,
-                            theme,
-                            i18n::t(lang, "config.save"),
-                        );
                     });
                 }
                 self.config.open_select = open;
@@ -1813,7 +1776,7 @@ impl Configure {
                 }
             }
             InnerTab::Defaults => {
-                let mut save = false;
+                let save = false;
                 let mut open = self.config.open_select.clone();
                 {
                     let d = &mut self.config.defaults;
@@ -1990,12 +1953,6 @@ impl Configure {
                             );
                         });
 
-                        ui.add_space(16.0);
-                        save = crate::screens::content::primary_button_for(
-                            ui,
-                            theme,
-                            i18n::t(lang, "config.save"),
-                        );
                     });
                 }
                 self.config.open_select = open;
@@ -2014,6 +1971,160 @@ impl Configure {
                 });
             }
         }
+
+        // The save bar, one for the whole editor as in the reference: a ghost
+        // Undo that re-reads the file and drops the edits, and a primary Save
+        // that does nothing until something changed and says so with a star.
+        ui.add_space(16.0);
+        let dirty = self.config.dirty();
+        let mut undo = false;
+        let mut save = false;
+        save_bar(ui, lang, theme, dirty, &mut undo, &mut save);
+        if undo {
+            self.config.loaded = false;
+            self.config.raw_loaded = false;
+            self.toast = Some((i18n::t(lang, "config.resetDone").to_string(), false));
+        }
+        if save {
+            if self.config.inner == InnerTab::Raw {
+                self.commit_raw(&root, lang);
+            } else {
+                self.commit(&root, lang);
+            }
+        }
+    }
+}
+
+/// The foot of the config editor: `--border` rule, the ghost Undo and the
+/// primary Save, both at the end of the line. Save is disabled until `dirty`.
+fn save_bar(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    dirty: bool,
+    undo: &mut bool,
+    save: &mut bool,
+) {
+    let palette = theme.palette();
+    let width = ui.available_width();
+    let (bar, _) = ui.allocate_exact_size(Vec2::new(width, 57.0), Sense::hover());
+    ui.painter().rect_filled(
+        Rect::from_min_size(pos2(bar.left(), bar.top()), Vec2::new(bar.width(), 1.0)),
+        0.0,
+        palette.border,
+    );
+    let rtl = lang.rtl();
+    let mut cursor = if rtl { bar.left() } else { bar.right() };
+    // Save first in paint order at the end of the line, Undo before it.
+    let save_label = if dirty {
+        format!("{} *", i18n::t(lang, "config.save"))
+    } else {
+        i18n::t(lang, "config.save").to_string()
+    };
+    let save_width = 96.0;
+    let save_rect = Rect::from_min_size(
+        pos2(
+            if rtl {
+                cursor
+            } else {
+                cursor - save_width
+            },
+            bar.top() + 17.0,
+        ),
+        Vec2::new(save_width, 34.0),
+    );
+    let response = ui.interact(
+        save_rect,
+        ui.scope_id().with("config-save"),
+        if dirty { Sense::click() } else { Sense::hover() },
+    );
+    let fill = if dirty { palette.primary } else { palette.surface_2 };
+    let text_color = if dirty {
+        palette.primary_foreground
+    } else {
+        theme.dim()
+    };
+    ui.painter().rect(
+        save_rect,
+        metrics::RADIUS_SM,
+        fill,
+        Stroke::new(1.0, if dirty { palette.primary } else { palette.border }),
+        StrokeKind::Inside,
+    );
+    let galley = crate::text::galley(
+        ui,
+        save_label,
+        egui::FontId::proportional(13.0),
+        text_color,
+    );
+    ui.painter().galley(
+        save_rect.center() - galley.size() / 2.0,
+        galley,
+        text_color,
+    );
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        eprintln!(
+            "OSLER_RECT save-bar dirty={dirty} px={:.0},{:.0} ppp={ppp}",
+            save_rect.center().x * ppp,
+            save_rect.center().y * ppp
+        );
+    }
+    if response.clicked() && dirty {
+        *save = true;
+    }
+    cursor = if rtl {
+        save_rect.right() + 8.0
+    } else {
+        save_rect.left() - 8.0
+    };
+    let undo_label = i18n::t(lang, "config.reset");
+    let galley = crate::text::galley(
+        ui,
+        undo_label.to_string(),
+        egui::FontId::proportional(13.0),
+        theme.muted(),
+    );
+    let undo_width = galley.size().x + 24.0;
+    let undo_rect = Rect::from_min_size(
+        pos2(
+            if rtl {
+                cursor
+            } else {
+                cursor - undo_width
+            },
+            bar.top() + 17.0,
+        ),
+        Vec2::new(undo_width, 34.0),
+    );
+    let response = ui.interact(
+        undo_rect,
+        ui.scope_id().with("config-undo"),
+        Sense::click(),
+    );
+    let color = if response.hovered() {
+        theme.text()
+    } else {
+        theme.muted()
+    };
+    ui.painter().galley(
+        undo_rect.center() - galley.size() / 2.0,
+        galley,
+        color,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        eprintln!(
+            "OSLER_RECT undo-bar px={:.0},{:.0} ppp={ppp}",
+            undo_rect.center().x * ppp,
+            undo_rect.center().y * ppp
+        );
+    }
+    if response.clicked() {
+        *undo = true;
     }
 }
 
@@ -2447,12 +2558,108 @@ impl ConfigEditor {
             take("supportEmail"),
             take("url"),
         ];
+        self.was_site = self.site.clone();
         self.load_engines();
         self.load_cloud();
         self.load_email();
         self.load_defaults();
         self.load_themes();
         self.load_curriculum();
+    }
+
+    /// Whether anything on any tab differs from what the file holds. The
+    /// reference's Save is disabled until this is true, and reads "Save *".
+    fn dirty(&self) -> bool {
+        if self.site != self.was_site {
+            return true;
+        }
+        for row in &self.engines {
+            if row.enabled != row.was_enabled || row.overrides != row.were {
+                return true;
+            }
+        }
+        let c = &self.cloud;
+        if c.enabled != c.was_enabled
+            || c.api_url != c.was_api_url
+            || c.turnstile != c.was_turnstile
+            || c.sync != c.was_sync
+        {
+            return true;
+        }
+        if !self.email.absent && self.email.enabled != self.email.was_enabled {
+            return true;
+        }
+        let d = &self.defaults;
+        if d.view != d.was_view.clone().unwrap_or(d.view.clone())
+            || d.ui != d.was_ui.clone().unwrap_or(d.ui.clone())
+            || d.content != d.was_content.clone().unwrap_or(d.content.clone())
+            || d.ai_model != d.was_ai_model.clone().unwrap_or(d.ai_model.clone())
+            || d.sync_method != d.was_sync_method.clone().unwrap_or(d.sync_method.clone())
+            || d.sync_room != d.was_sync_room.clone().unwrap_or(d.sync_room.clone())
+        {
+            return true;
+        }
+        if Some(d.quiz_tutor) != d.was_quiz_tutor && d.was_quiz_tutor.is_some() {
+            return true;
+        }
+        if Some(d.quiz_shuffle) != d.was_quiz_shuffle && d.was_quiz_shuffle.is_some() {
+            return true;
+        }
+        if Some(d.ai_enabled) != d.was_ai_enabled && d.was_ai_enabled.is_some() {
+            return true;
+        }
+        let t = &self.themes;
+        if t.was_default.as_deref() != Some(t.default.as_str()) {
+            return true;
+        }
+        for row in &t.rows {
+            if row.deleted || row.original.is_none() {
+                return true;
+            }
+            if row.id != row.was_id
+                || row.name != row.was_name
+                || row.variant != row.was_variant
+                || row.colors != row.was_colors
+            {
+                return true;
+            }
+        }
+        for course in &self.curriculum.courses {
+            if course.deleted || course.original.is_none() {
+                return true;
+            }
+            if course.id != course.was_id || course.name != course.was_name {
+                return true;
+            }
+            for lecture in &course.lectures {
+                if lecture.deleted || lecture.original.is_none() {
+                    return true;
+                }
+                if lecture.id != lecture.was_id
+                    || lecture.name != lecture.was_name
+                    || lecture.subject != lecture.was_subject
+                    || lecture.date != lecture.was_date
+                {
+                    return true;
+                }
+                for link in &lecture.links {
+                    if link.original.is_none()
+                        || link.kind != link.was_kind
+                        || link.uid != link.was_uid
+                        || link.url != link.was_url
+                        || link.title != link.was_title
+                    {
+                        return true;
+                    }
+                }
+                for todo in &lecture.todos {
+                    if todo.original.is_none() || todo.text != todo.was_text {
+                        return true;
+                    }
+                }
+            }
+        }
+        self.raw_loaded && self.raw != self.raw_initial
     }
 
     fn load_curriculum(&mut self) {
