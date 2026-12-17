@@ -227,7 +227,7 @@ impl RunPublish {
 
     fn build_tab(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &Arc<Ctx>) {
         let mut pressed: Option<&'static str> = None;
-        self.poll_runner();
+        self.poll_runner(lang);
         card(ui, lang, theme, |ui| {
             row_ui(ui, lang, 34.0, |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -345,16 +345,32 @@ impl RunPublish {
     }
 
     /// Read the shared runner into the fields the console paints.
-    fn poll_runner(&mut self) {
+    ///
+    /// The core writes its exit line in English because the Tauri app's log is
+    /// English; here that line is a sentence we wrote, so it is painted in the
+    /// window's language and matches the status line above the log.
+    fn poll_runner(&mut self, lang: Lang) {
         let s = osler_core::runner::status();
         self.runner_kind = s.kind;
         self.runner_running = s.running;
         self.runner_exit = s.exit_code;
         self.runner_stopped = s.stop_requested;
+        let stopped = s.stop_requested;
+        let code = s.exit_code;
         self.runner_lines = s
             .logs
             .into_iter()
             .map(|l| {
+                if l.stream == "exit" {
+                    if stopped {
+                        return i18n::t(lang, "build.status.stopped").to_string();
+                    }
+                    if let Some(code) = code {
+                        return i18n::t(lang, "build.status.exited")
+                            .replace("{n}", &code.to_string());
+                    }
+                    return l.text;
+                }
                 if l.stream == "stderr" {
                     format!("! {}", l.text)
                 } else {
@@ -374,7 +390,7 @@ impl RunPublish {
             Ok(()) => self.runner_error.clear(),
             Err(e) => self.runner_error = e,
         }
-        self.poll_runner();
+        self.poll_runner(lang);
     }
 
     /// What the console says above the log: one sentence, chosen by the state of
