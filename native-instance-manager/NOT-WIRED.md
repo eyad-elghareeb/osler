@@ -86,13 +86,15 @@ the command it needs:
 The screen is built, four tabs, both languages. What is real on it: the Build tab builds, starts
 and stops the project through the runner in `osler-core` (the same runner the Tauri app calls)
 and streams the log, the Git tab reads the project's `.git` (origin, branch,
-`git status --porcelain`) and the preview address opens in the browser. Everything else answers
+`git status --porcelain`) and stages, commits, pushes and pulls through the same
+functions the Tauri app calls, the GitHub tab loads the account's repository list,
+and the preview address opens in the browser. Everything else answers
 with its command:
 
 | Tab | Control | Needs |
 | --- | --- | --- |
 | Build | «ابنِ الموقع» / «شغّل الموقع» / «إيقاف» / «امسح السجل» | done: `osler_core::runner` (`run_build`, `run_start`, `stop_runner`, `runner_status` call through it) |
-| Git | «حدّث الحالة» / «أضف كل التغييرات» / «احفظ نسخة» / «أرسل إلى GitHub» / «هات أحدث نسخة» | `git_status`, `git_add`, `git_commit`, `git_push`, `git_pull` |
+| Git | «حدّث الحالة» / «أضف كل التغييرات» / «احفظ نسخة» / «أرسل إلى GitHub» / «هات أحدث نسخة» | done: `osler_core::git` (`git_status`, `git_add`, `git_commit`, `git_push`, `git_pull` call through it) |
 | GitHub | «سجّل الدخول» / «اخرج» / «المستودعات» / «طلبات الدمج» / «افتح طلب دمج» | `gh_sign_in`, `gh_sign_out`, `gh_list_user_repos`, `gh_list_prs`, `gh_create_pr` |
 | Deploy | «حفظ» / «اختبر الاتصال» / «انشر Pages» / «انشر الـ Worker» / «انشر المنظومة كاملة» / «شغّل النشر على GitHub Actions» / «حالة النشر» / «أوقف النشر» | `set_deploy_config`, `test_deploy_connection`, `deploy_pages_cli`, `deploy_worker_cli`, `deploy_cloudflare_full_stack`, `gh_dispatch_deploy`, `deploy_status`, `stop_runner` |
 

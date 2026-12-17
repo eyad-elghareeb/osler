@@ -90,6 +90,9 @@ pub struct RunPublish {
     repos: Vec<(String, bool, String, String)>,
     repos_error: String,
     repos_asked: bool,
+    /// What the last git action said when it failed. Git's own words, because
+    /// "fatal: not a git repository" is the answer the owner needs.
+    git_error: String,
 }
 
 impl Default for RunPublish {
@@ -119,6 +122,7 @@ impl Default for RunPublish {
             repos: Vec::new(),
             repos_error: String::new(),
             repos_asked: false,
+            git_error: String::new(),
         }
     }
 }
@@ -545,11 +549,56 @@ impl RunPublish {
             }
         });
 
+        if !self.git_error.is_empty() {
+            ui.add_space(rhythm::CARD_GAP);
+            card(ui, lang, theme, |ui| {
+                crate::text::label_ltr(ui, self.git_error.clone(), 12.0, theme.muted());
+            });
+        }
+
         if refresh {
             self.reload();
         }
         if let Some(command) = pressed {
-            self.note = Some((command.to_string(), needs_sentence(lang)));
+            match command {
+                "git_add" => self.git_action(lang, |root| {
+                    osler_core::git::add(root, &["-A".to_string()]).map(|_| ())
+                }),
+                "git_commit" => {
+                    let msg = self.commit_msg.clone();
+                    self.git_action(lang, move |root| {
+                        osler_core::git::commit(root, &msg).map(|_| ())
+                    })
+                }
+                "git_push" => self.git_action(lang, |root| {
+                    osler_core::git::push(root).map(|_| ())
+                }),
+                "git_pull" => self.git_action(lang, |root| {
+                    osler_core::git::pull(root).map(|_| ())
+                }),
+                _ => self.note = Some((command.to_string(), needs_sentence(lang))),
+            }
+        }
+    }
+
+    /// Run one git action against the project, then reload the working tree so
+    /// the screen shows what the action did rather than what it hoped.
+    fn git_action(
+        &mut self,
+        _lang: Lang,
+        action: impl FnOnce(&std::path::Path) -> Result<(), String>,
+    ) {
+        self.note = None;
+        let Some(root) = self.root.clone() else {
+            self.git_error = i18n::t(Lang::En, "build.noProject").to_string();
+            return;
+        };
+        match action(&root) {
+            Ok(()) => {
+                self.git_error.clear();
+                self.reload();
+            }
+            Err(e) => self.git_error = e,
         }
     }
 

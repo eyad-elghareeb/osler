@@ -566,83 +566,36 @@ pub fn git_status(state: State<'_, ProjectRoot>) -> Result<Value, String> {
 #[tauri::command]
 pub fn git_add(paths: Vec<String>, state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = root_or_err(&state)?;
-    let mut args = vec!["add".to_string()];
-    args.extend(paths.iter().cloned());
-    let args_ref: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    git(&root, &args_ref)?;
-    Ok(json!({ "added": paths.len() }))
+    // Staging is osler-core's now: the native window stages through the same
+    // call, so one version of the argument list and one failure sentence.
+    let added = osler_core::git::add(&root, &paths)?;
+    Ok(json!({ "added": added }))
 }
 
 #[tauri::command]
 pub fn git_commit(message: String, state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = root_or_err(&state)?;
-    // Stage everything under public/osler-content + manifests, then commit.
-    git(&root, &["add", "public/osler-content"])?;
-    git(&root, &["add", "package.json"])?;
-    git(&root, &["add", "src/"])?;
-    let msg = if message.trim().is_empty() {
-        "Content update via Osler Admin".to_string()
-    } else {
-        message
-    };
-    git(&root, &["commit", "-m", &msg])?;
+    // What gets staged, and the message a blank field falls back to, are
+    // osler-core's: the native window commits through the same function.
+    let msg = osler_core::git::commit(&root, &message)?;
     Ok(json!({ "committed": true, "message": msg }))
 }
 
 #[tauri::command]
 pub fn git_push(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = root_or_err(&state)?;
-    let mut cmd = std::process::Command::new("git");
-    cmd.args(["push"]).current_dir(&root);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let out = crate::deploy::run_cmd_timeout(cmd, 60)
-        .map_err(|e| format!("Git push timed out or failed: {}", e))?;
     // A non-zero exit is a FAILED push (auth, non-fast-forward, protected
-    // branch). Reporting success here told the owner their content shipped
-    // when nothing left the machine — git writes the reason to stderr.
-    if !out.status.success() {
-        return Err(git_failure("push", &out));
-    }
-    Ok(json!({ "pushed": true, "output": String::from_utf8_lossy(&out.stdout).trim() }))
+    // branch): the core refuses to report success when nothing left the
+    // machine, and quotes git's reason rather than its hint.
+    let output = osler_core::git::push(&root)?;
+    Ok(json!({ "pushed": true, "output": output }))
 }
 
 #[tauri::command]
 pub fn git_pull(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = root_or_err(&state)?;
-    let mut cmd = std::process::Command::new("git");
-    cmd.args(["pull"]).current_dir(&root);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let out = crate::deploy::run_cmd_timeout(cmd, 60)
-        .map_err(|e| format!("Git pull timed out or failed: {}", e))?;
-    if !out.status.success() {
-        return Err(git_failure("pull", &out));
-    }
-    Ok(json!({ "pulled": true, "output": String::from_utf8_lossy(&out.stdout).trim() }))
-}
-
-/// Turn a failed git exit into something the owner can act on. Git puts the
-/// useful line on stderr, and its stdout is often empty.
-fn git_failure(verb: &str, out: &std::process::Output) -> String {
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let detail = stderr
-        .lines()
-        .chain(stdout.lines())
-        .map(str::trim)
-        .rev()
-        .find(|l| !l.is_empty())
-        .unwrap_or("no reason was reported");
-    format!("Git {} failed ({}): {}", verb, out.status, detail)
+    let output = osler_core::git::pull(&root)?;
+    Ok(json!({ "pulled": true, "output": output }))
 }
 
 #[tauri::command]
