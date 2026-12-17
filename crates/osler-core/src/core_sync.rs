@@ -444,6 +444,10 @@ pub fn build_plan(root: &Path, repo: &str, branch: &str) -> CoreUpdatePlan {
             return plan;
         }
     };
+    if !is_pinned_commit(&sha) {
+        plan.blocker = Some("GitHub did not return a full commit ID. Nothing can be applied from this plan.".into());
+        return plan;
+    }
     plan.latest_commit = sha.clone();
     plan.latest_date = date;
     plan.latest_message = message;
@@ -456,7 +460,7 @@ pub fn build_plan(root: &Path, repo: &str, branch: &str) -> CoreUpdatePlan {
         return plan;
     }
 
-    let remote = match fetch_remote_tree(repo, branch, token.as_deref()) {
+    let remote = match fetch_remote_tree(repo, &sha, token.as_deref()) {
         Ok(tree) => tree,
         Err(error) => {
             plan.blocker = Some(error);
@@ -481,6 +485,10 @@ pub fn build_plan(root: &Path, repo: &str, branch: &str) -> CoreUpdatePlan {
         plan.can_update = false;
     }
     plan
+}
+
+fn is_pinned_commit(value: &str) -> bool {
+    value.len() == 40 && value.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
 /// What a finished run reports back to the screen.
@@ -522,6 +530,9 @@ pub fn apply_plan(
     if plan.changed.is_empty() {
         return Ok(report);
     }
+    if !is_pinned_commit(&plan.latest_commit) {
+        return Err("This plan has no verified commit ID. Check for updates again.".into());
+    }
     let token = crate::github::read_token_for_sync();
     let backup_dir = root
         .join(".osler-backup")
@@ -543,7 +554,7 @@ pub fn apply_plan(
                 .push(format!("{} (skipped: not a framework file)", change.path));
             continue;
         }
-        let bytes = match fetch_file(&plan.repo, &change.path, &plan.branch, token.as_deref()) {
+        let bytes = match fetch_file(&plan.repo, &change.path, &plan.latest_commit, token.as_deref()) {
             Ok(bytes) => bytes,
             Err(error) => {
                 let stop = is_rate_limited(&error);

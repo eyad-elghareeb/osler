@@ -8,6 +8,7 @@
 // What is not here yet: the Tauri view's patch half (check/apply/rollback of an
 // instance patch) and the backups list. This is the core-update half.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
@@ -26,16 +27,38 @@ mod rhythm {
     pub const LINE: f32 = 18.0;
 }
 
+#[derive(PartialEq, Eq)]
+struct BoundTarget {
+    path: PathBuf,
+    config: Vec<u8>,
+}
+
+impl BoundTarget {
+    fn read(field: &str) -> Option<Self> {
+        let field = field.trim();
+        if field.is_empty() { return None; }
+        let path = Path::new(field).canonicalize().ok()?;
+        if !osler_core::instances::is_instance_dir(&path) { return None; }
+        let config = std::fs::read(path.join("public/osler.config.json")).ok()?;
+        Some(Self { path, config })
+    }
+}
+
+struct BoundPlan {
+    target: BoundTarget,
+    diff: CoreUpdatePlan,
+}
+
 pub struct Updater {
     target: String,
-    plan: Option<CoreUpdatePlan>,
-    plan_rx: Option<Receiver<CoreUpdatePlan>>,
-    apply_rx: Option<Receiver<Result<ApplyReport, String>>>,
+    plan: Option<BoundPlan>,
+    plan_rx: Option<Receiver<BoundPlan>>,
+    apply_rx: Option<Receiver<(PathBuf, Result<ApplyReport, String>)>>,
     notice: Option<(String, bool)>,
     /// The last applied update, kept so the screen can show where the safety
     /// copy went. That path is the whole reason an update is safe to run, so it
     /// stays on screen after the run rather than in a log line.
-    last: Option<ApplyReport>,
+    last: Option<(PathBuf, ApplyReport)>,
     /// Apply asks once, like Remove on the list does.
     confirm: bool,
     booted: bool,
@@ -122,8 +145,8 @@ impl Updater {
                 ui.add_space(rhythm::CARD_GAP);
             }
 
-            if let Some(report) = self.last.clone() {
-                self.done_card(ui, lang, theme, &report);
+            if let Some((target, report)) = self.last.clone() {
+                self.done_card(ui, lang, theme, &target, &report);
                 ui.add_space(rhythm::CARD_GAP);
             }
             self.plan_card(ui, lang, theme, &ctx);
@@ -132,7 +155,7 @@ impl Updater {
 
     /// What an applied update left behind: the count, the commit, and the folder
     /// holding a copy of every file it touched.
-    fn done_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, report: &ApplyReport) {
+    fn done_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, target: &Path, report: &ApplyReport) {
         egui::Frame::NONE
             .fill(theme.surface())
             .stroke(egui::Stroke::new(1.0, theme.border()))
@@ -169,7 +192,7 @@ impl Updater {
                             .color(theme.muted()),
                     );
                     ui.add(
-                        Label::new(self.target.trim().to_string())
+                        Label::new(target.display().to_string())
                             .font(TextRole::Subheadline)
                             .color(theme.text()),
                     );
@@ -222,6 +245,7 @@ impl Updater {
                     );
                     ui.add_space(6.0);
                     let mut check = false;
+                    let previous = self.target.clone();
                     row_ui(ui, lang, 32.0, |ui| {
                         let width = (ui.available_width() - 150.0).max(200.0);
                         egui::Frame::NONE
@@ -248,6 +272,9 @@ impl Updater {
                             check = true;
                         }
                     });
+                    if self.target != previous && self.plan.is_some() {
+                        self.invalidate_plan(lang);
+                    }
                     if check {
                         self.start_plan(ctx, lang);
                     }
@@ -256,9 +283,9 @@ impl Updater {
     }
 
     fn plan_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &osler_core::Ctx) {
-        let Some(plan) = self.plan.clone() else {
-            return;
-        };
+        let Some(bound) = self.plan.as_ref() else { return };
+        let target = bound.target.path.to_string_lossy().into_owned();
+        let plan = bound.diff.clone();
         let mut apply = false;
         let mut close = false;
         egui::Frame::NONE
@@ -272,6 +299,9 @@ impl Updater {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width() - 2.0);
                 ui.with_layout(crate::screens::column(lang), |ui| {
+                    ui.add(Label::new(i18n::t(lang, "updater.reviewedTarget")).text_size(12.0).color(theme.muted()));
+                    crate::text::label_ltr(ui, target.clone(), 12.0, theme.text());
+                    ui.add_space(8.0);
                     let head = if plan.can_update {
                         i18n::t_args(
                             lang,
@@ -392,46 +422,55 @@ impl Updater {
         self.target = path;
     }
 
+    fn invalidate_plan(&mut self, lang: Lang) {
+        self.plan = None;
+        self.confirm = false;
+        self.notice = Some((i18n::t(lang, "updater.targetChanged").to_string(), true));
+    }
+
     fn start_plan(&mut self, ctx: &osler_core::Ctx, lang: Lang) {
-        if self.plan_rx.is_some() {
+        if self.plan_rx.is_some() || self.apply_rx.is_some() { return; }
+        self.plan = None;
+        self.confirm = false;
+        let Some(target) = BoundTarget::read(&self.target) else {
+            self.notice = Some((i18n::t(lang, "updater.chooseInstance").to_string(), true));
             return;
-        }
-        let path = self.target.trim().to_string();
-        if path.is_empty() {
-            self.notice = Some((i18n::t(lang, "project.notPicked").to_string(), true));
-            return;
-        }
-        let repo = osler_core::instances::list(ctx)
-            .into_iter()
-            .find(|row| osler_core::instances::same_path(&row.path, &path))
-            .map(|row| row.repo)
-            .filter(|repo| !repo.is_empty())
-            .unwrap_or_else(|| core_sync::DEFAULT_REPO.to_string());
+        };
+        let path = target.path.to_string_lossy().into_owned();
+        let linked = osler_core::instances::list(ctx).into_iter()
+            .find(|row| osler_core::instances::same_path(&row.path, &path));
+        let repo = linked.as_ref().map(|row| row.repo.as_str()).filter(|repo| !repo.is_empty())
+            .unwrap_or(core_sync::DEFAULT_REPO).to_owned();
+        // The existing updater uses the upstream default branch. Preserve that
+        // choice here; the reviewed commit ID now pins the contents fetched.
         let branch = core_sync::DEFAULT_BRANCH.to_string();
         let (tx, rx) = std::sync::mpsc::channel();
         self.notice = Some((i18n::t(lang, "updater.checking").to_string(), false));
         std::thread::spawn(move || {
-            let plan = core_sync::build_plan(std::path::Path::new(&path), &repo, &branch);
-            let _ = tx.send(plan);
+            let diff = core_sync::build_plan(&target.path, &repo, &branch);
+            let _ = tx.send(BoundPlan { target, diff });
         });
         self.plan_rx = Some(rx);
     }
 
-    fn start_apply(&mut self, ctx: &osler_core::Ctx, lang: Lang) {
-        if self.apply_rx.is_some() {
+    fn start_apply(&mut self, _ctx: &osler_core::Ctx, lang: Lang) {
+        if self.apply_rx.is_some() { return; }
+        let Some(bound) = self.plan.take() else { return; };
+        if BoundTarget::read(&self.target).as_ref() != Some(&bound.target) {
+            self.invalidate_plan(lang);
             return;
         }
-        let Some(plan) = self.plan.clone() else {
-            return;
-        };
-        let path = self.target.trim().to_string();
-        let _ = ctx;
         let (tx, rx) = std::sync::mpsc::channel();
+        let changed = i18n::t(lang, "updater.targetChanged").to_string();
         self.notice = Some((i18n::t(lang, "updater.applying").to_string(), false));
         std::thread::spawn(move || {
             let mut progress = |_: usize, _: usize, _: &str| {};
-            let result = core_sync::apply_plan(std::path::Path::new(&path), &plan, &mut progress);
-            let _ = tx.send(result);
+            let result = if BoundTarget::read(&bound.target.path.to_string_lossy()).as_ref() == Some(&bound.target) {
+                core_sync::apply_plan(&bound.target.path, &bound.diff, &mut progress)
+            } else {
+                Err(changed)
+            };
+            let _ = tx.send((bound.target.path, result));
         });
         self.apply_rx = Some(rx);
     }
@@ -442,7 +481,9 @@ impl Updater {
             match rx.try_recv() {
                 Ok(plan) => {
                     self.plan_rx = None;
-                    if let Some(blocker) = plan.blocker.clone() {
+                    if BoundTarget::read(&self.target).as_ref() != Some(&plan.target) {
+                        self.invalidate_plan(self.lang);
+                    } else if let Some(blocker) = plan.diff.blocker.clone() {
                         self.notice = Some((blocker, true));
                         self.plan = None;
                     } else {
@@ -456,10 +497,10 @@ impl Updater {
         }
         if let Some(rx) = &self.apply_rx {
             match rx.try_recv() {
-                Ok(Ok(report)) => {
+                Ok((target, Ok(report))) => {
                     self.apply_rx = None;
                     self.plan = None;
-                    self.last = if report.success { Some(report.clone()) } else { None };
+                    self.last = if report.success { Some((target, report.clone())) } else { None };
                     // A successful run is reported by the card, which carries
                     // the counts and the backup folder. A line saying the same
                     // thing above it would be the same result twice.
@@ -472,7 +513,7 @@ impl Updater {
                     };
                     let _ = ctx;
                 }
-                Ok(Err(error)) => {
+                Ok((_, Err(error))) => {
                     self.apply_rx = None;
                     self.notice = Some((error, true));
                 }
@@ -480,5 +521,31 @@ impl Updater {
                 Err(TryRecvError::Disconnected) => self.apply_rx = None,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod reviewed_target_tests {
+    use super::*;
+
+    #[test]
+    fn a_review_is_bound_to_one_instance_and_its_config() {
+        let scratch = std::env::temp_dir().join(format!("osler-core-update-target-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let one = scratch.join("school-one");
+        let two = scratch.join("school-two");
+        for root in [&one, &two] {
+            std::fs::create_dir_all(root.join("public")).unwrap();
+            std::fs::write(root.join("package.json"), b"{}").unwrap();
+            std::fs::write(root.join("public/osler.config.json"), b"{}").unwrap();
+        }
+        let first = one.to_string_lossy();
+        let reviewed = BoundTarget::read(&first).unwrap();
+        assert!(BoundTarget::read(&first).as_ref() == Some(&reviewed));
+        assert!(BoundTarget::read(&two.to_string_lossy()).as_ref() != Some(&reviewed));
+        std::fs::write(one.join("public/osler.config.json"), br#"{"edited":true}"#).unwrap();
+        assert!(BoundTarget::read(&first).as_ref() != Some(&reviewed));
+        assert!(BoundTarget::read(&scratch.to_string_lossy()).is_none());
+        std::fs::remove_dir_all(scratch).unwrap();
     }
 }
