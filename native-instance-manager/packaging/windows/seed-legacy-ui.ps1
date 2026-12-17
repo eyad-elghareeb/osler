@@ -38,18 +38,24 @@ function Click-OldButton([string]$Pattern, [string]$Purpose) {
     $invoker = $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
     $invoker.Invoke()
 }
+function Find-ProjectDialog {
+    $kids = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)
+    foreach ($k in $kids) {
+        try {
+            if ($k.Current.Name -match 'Select the Osler project folder|اختر مجلد مشروع أوسلر') { return $k }
+        } catch [Windows.Automation.ElementNotAvailableException] { }
+    }
+    $null
+}
 function Set-OldProjectRoot([string]$Folder) {
-    Click-OldButton '^Change project root$|^تغيير جذر المشروع$' 'Change project root'
-    # The picker's own title follows the app's language, so match either.
-    $dialog = Wait-For {
-        $kids = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)
-        foreach ($k in $kids) {
-            try {
-                if ($k.Current.ClassName -eq '#32770' -and $k.Current.Name -match 'Select the Osler project folder|اختر مجلد مشروع أوسلر') { return $k }
-            } catch [Windows.Automation.ElementNotAvailableException] { }
-        }
-        $null
-    } 'The real Windows folder picker did not open.' 40
+    # The click can land while the app is still busy with its startup checks, so
+    # ask again rather than failing on one attempt.
+    $dialog = $null
+    for ($attempt = 1; $attempt -le 4 -and !$dialog; $attempt++) {
+        Click-OldButton '^Change project root$|^تغيير جذر المشروع$' 'Change project root'
+        $dialog = Wait-For { Find-ProjectDialog } "The real Windows folder picker did not open (attempt $attempt)." 12
+    }
+    if (!$dialog) { throw 'The real Windows folder picker did not open.' }
     $editId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationIdProperty], '1148')
     $editType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.ControlTypeProperty], [Windows.Automation.ControlType]::Edit)
     $editCondition = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@($editId, $editType))
@@ -60,8 +66,8 @@ function Set-OldProjectRoot([string]$Folder) {
     }
     if (!$edit) { throw 'Could not identify the native folder picker edit field.' }
     $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Folder)
-    # The confirm button is the dialog's default button; its label is localized,
-    # so take it by id first and only then by either wording.
+    # The confirm button's label is localized, so take the dialog's default
+    # button by id first and only then by either wording.
     $buttonType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.ControlTypeProperty], [Windows.Automation.ControlType]::Button)
     $buttonId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationIdProperty], '1')
     $button = $dialog.FindFirst([Windows.Automation.TreeScope]::Descendants, ([Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@($buttonType, $buttonId))))

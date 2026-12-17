@@ -23,7 +23,7 @@ mod windows {
     };
     use windows_sys::Win32::{
         Foundation::{
-            CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, HWND,
+            CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, FILETIME, HWND,
             INVALID_HANDLE_VALUE, LPARAM,
         },
         System::{
@@ -36,8 +36,9 @@ mod windows {
                 RRF_SUBKEY_WOW6464KEY,
             },
             Threading::{
-                CreateMutexW, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
-                CREATE_NO_WINDOW, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+                CreateMutexW, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
+                TerminateProcess, CREATE_NO_WINDOW, PROCESS_QUERY_LIMITED_INFORMATION,
+                PROCESS_TERMINATE,
             },
         },
         UI::WindowsAndMessaging::{
@@ -278,12 +279,11 @@ mod windows {
         name
     }
 
-    /// Descendants of the given ids, from the same snapshot the pid lookup
-    /// uses. A job started from the old app keeps running in its own process, so
-    /// this is what says whether stopping the shell would leave work behind.
-    /// Shells and the browser's own helpers are not work: they are what the app
-    /// leaves lying around, and counting them refused every update.
-    fn has_work_descendants(ids: &BTreeSet<u32>) -> Result<bool, String> {
+    /// Descendants of the given ids that could be doing work. Shells and the
+    /// browser's own helpers are not work: they are what the app leaves lying
+    /// around, and counting them refused every update. What is left is checked
+    /// for actual progress before it counts.
+    fn candidates(ids: &BTreeSet<u32>) -> Result<Vec<u32>, String> {
         let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if raw == INVALID_HANDLE_VALUE {
             return Err(last_error());
@@ -303,6 +303,7 @@ mod windows {
         }
         let mut frontier: Vec<u32> = ids.iter().copied().collect();
         let mut seen: BTreeSet<u32> = ids.clone();
+        let mut found = Vec::new();
         while let Some(parent) = frontier.pop() {
             for (pid, ppid, name) in &tree {
                 if *ppid != parent || seen.contains(pid) {
@@ -310,12 +311,61 @@ mod windows {
                 }
                 seen.insert(*pid);
                 frontier.push(*pid);
-                let idle = name.eq_ignore_ascii_case("msedgewebview2.exe")
+                let helper = name.eq_ignore_ascii_case("msedgewebview2.exe")
                     || name.eq_ignore_ascii_case("cmd.exe")
                     || name.eq_ignore_ascii_case("conhost.exe")
                     || name.eq_ignore_ascii_case("OpenConsole.exe")
                     || name.eq_ignore_ascii_case("WerFault.exe");
-                if !idle {
+                if !helper {
+                    found.push(*pid);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn cpu_ms(pid: u32) -> Option<u64> {
+        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if raw.is_null() {
+            return None;
+        }
+        let process = Handle(raw);
+        let mut creation = unsafe { std::mem::zeroed() };
+        let mut exit = unsafe { std::mem::zeroed() };
+        let mut kernel: FILETIME = unsafe { std::mem::zeroed() };
+        let mut user: FILETIME = unsafe { std::mem::zeroed() };
+        let ok = unsafe {
+            GetProcessTimes(
+                process.0,
+                &mut creation,
+                &mut exit,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let ms = |time: FILETIME| {
+            (((time.dwHighDateTime as u64) << 32) | time.dwLowDateTime as u64) / 10_000
+        };
+        Some(ms(kernel) + ms(user))
+    }
+
+    /// True when something under the app is getting on with work. The old app
+    /// leaves its own startup checks behind, and those sit at zero CPU waiting on
+    /// the network; a deploy, patch or build keeps using the processor. A
+    /// quarter second of processor time over five seconds is the line.
+    fn working(ids: &BTreeSet<u32>) -> Result<bool, String> {
+        let candidates = candidates(ids)?;
+        if candidates.is_empty() {
+            return Ok(false);
+        }
+        let before: Vec<Option<u64>> = candidates.iter().map(|pid| cpu_ms(*pid)).collect();
+        std::thread::sleep(Duration::from_secs(5));
+        for (pid, was) in candidates.iter().zip(before) {
+            if let (Some(was), Some(now)) = (was, cpu_ms(*pid)) {
+                if now.saturating_sub(was) > 250 {
                     return Ok(true);
                 }
             }
@@ -369,7 +419,7 @@ mod windows {
         if windowed(&remaining) {
             return Err("The current app is still open. No installation was changed.".into());
         }
-        if has_work_descendants(&remaining)? {
+        if working(&remaining)? {
             return Err(
                 "A job started from the app is still running. Reopen Osler Instance Manager from its shortcut, and run the update again once that job has finished."
                     .into(),
