@@ -743,13 +743,21 @@ fn field(
         .inner_margin(egui::Margin::symmetric(12, 7))
         .show(ui, |ui| {
             ui.set_width((width - 26.0).max(200.0));
-            ui.add_sized(
+            let response = ui.add_sized(
                 [(width - 26.0).max(200.0), 18.0],
                 egui::TextEdit::singleline(value)
                     .frame(egui::Frame::NONE)
                     .text_color(theme.text())
                     .font(egui::FontId::proportional(13.0)),
             );
+            if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+                let ppp = ui.ctx().pixels_per_point();
+                eprintln!(
+                    "OSLER_RECT wizard-field key={label_key} px={:.0},{:.0}",
+                    response.rect.center().x * ppp,
+                    response.rect.center().y * ppp
+                );
+            }
         });
     if let Some(hint) = hint_key {
         ui.add_space(4.0);
@@ -792,6 +800,14 @@ fn chip(ui: &mut egui::Ui, lang: Lang, theme: Theme, label: &str, current: bool)
     };
     let ink = if current { theme.primary() } else { theme.muted() };
     ui.painter().galley(pos, galley, ink);
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        eprintln!(
+            "OSLER_RECT wizard-chip px={:.0},{:.0} current={current}",
+            rect.center().x * ppp,
+            rect.center().y * ppp
+        );
+    }
     response.clicked()
 }
 
@@ -827,6 +843,22 @@ fn button(
         .rect(rect, metrics::RADIUS_SM, fill, egui::Stroke::NONE, egui::StrokeKind::Inside);
     let pos = rect.center() - galley.size() / 2.0;
     ui.painter().galley(pos, galley, ink);
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        eprintln!(
+            "OSLER_RECT wizard-button label={label} px={:.0},{:.0} ppp={ppp} size={:.0}x{:.0} clicked={} hovered={} press={} released={} ptr={:?} clip={:?}",
+            rect.center().x * ppp,
+            rect.center().y * ppp,
+            rect.width() * ppp,
+            rect.height() * ppp,
+            response.clicked(),
+            response.hovered(),
+            ui.input(|i| i.pointer.any_pressed()),
+            ui.input(|i| i.pointer.any_released()),
+            ui.input(|i| i.pointer.interact_pos()),
+            ui.clip_rect()
+        );
+    }
     response.clicked()
 }
 
