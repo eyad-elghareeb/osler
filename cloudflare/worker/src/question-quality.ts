@@ -195,6 +195,12 @@ export interface ItemMetrics {
   p90Ms: number | null;
   /** Per-option uptake: {index, chosen, share, upperShare}. */
   options: Array<{ index: number; chosen: number; share: number; upperShare: number }>;
+  /** Sum of every cell in the option matrix. */
+  optionTotal: number;
+  /** True when the matrix records fewer choices than attempts that answered:
+   *  the counters and the matrix have diverged (lost cells). Surfaced, never
+   *  hidden — it is the one way this design can drift. */
+  matrixMismatch: boolean;
   flags: ProblemFlag[];
   /** Worst severity present, or null when the item looks healthy. */
   severity: Severity | null;
@@ -352,64 +358,57 @@ export function timeBucket(ms: number): number {
 }
 
 /**
- * Merge one session's deltas into the pack's current rows.
- * Returns only the rows that changed, ready to upsert. Counters are returned
- * as absolute values for the JSON matrices and as increments for the scalars
- * (the caller adds the scalars in SQL, so concurrent sessions cannot lose
- * them).
+ * Fold one session's deltas into per-item counter increments.
+ *
+ * The counters are plain numbers the caller adds in SQL. The two matrices are
+ * NOT merged here: a read-then-write of the whole matrix loses a cell when two
+ * sessions finish at the same instant (exactly what a class does near a
+ * deadline), so the caller increments the single affected cell atomically with
+ * json_set instead. This function only says which cells to touch.
  */
-export function mergeSessionIntoRows(
-  deltas: ItemDelta[],
-  current: Map<string, ItemStatsRow>,
-  nowMs: number,
-): Array<{
-  pack_uid: string; item_id: string;
-  attempts: number; correct: number; wrong: number; skipped: number;
-  ms_sum: number; ms_count: number; flag_count: number; revealed_count: number;
-  options_json: string; time_json: string; updated_at: number;
-}> {
-  const byItem = new Map<string, ItemDelta[]>();
+export interface ItemCounterDelta {
+  packUid: string;
+  itemId: string;
+  attempts: number;
+  correct: number;
+  wrong: number;
+  skipped: number;
+  msSum: number;
+  msCount: number;
+  flagCount: number;
+  revealCount: number;
+  /** Matrix cells to increment: one per chosen option (multi-select can be
+   *  more than one), all at this attempt's score decile. */
+  cells: Array<{ option: number; bucket: number }>;
+  /** Timing histogram bucket, or null when the session recorded no duration. */
+  timeBucket: number | null;
+}
+
+/** One entry per item, even if a session listed the item twice. */
+export function sessionItemCounters(deltas: ItemDelta[]): ItemCounterDelta[] {
+  const byItem = new Map<string, ItemCounterDelta>();
   for (const d of deltas) {
     const key = `${d.packUid}\u0000${d.itemId}`;
-    const list = byItem.get(key);
-    if (list) list.push(d); else byItem.set(key, [d]);
-  }
-  const out: ReturnType<typeof mergeSessionIntoRows> = [];
-  for (const [key, list] of byItem) {
-    const [packUid, itemId] = key.split("\u0000");
-    const row = current.get(key);
-    const matrix = parseMatrix(row?.options_json);
-    const hist = parseHistogram(row?.time_json);
-    let attempts = 0, correct = 0, wrong = 0, skipped = 0;
-    let msSum = 0, msCount = 0, flagCount = 0, revealCount = 0;
-    for (const d of list) {
-      attempts += 1;
-      if (!d.answered) skipped += 1;
-      else if (d.correct) correct += 1;
-      else wrong += 1;
-      for (const choice of d.choices) {
-        if (choice >= 0 && choice < QQ_MAX_OPTIONS) matrix[choice][d.bucket] += 1;
-      }
-      if (d.ms != null) {
-        msSum += d.ms;
-        msCount += 1;
-        hist[timeBucket(d.ms)] += 1;
-      }
-      if (d.flagged) flagCount += 1;
-      if (d.revealed) revealCount += 1;
-    }
-    out.push({
-      pack_uid: packUid,
-      item_id: itemId,
-      attempts, correct, wrong, skipped,
-      ms_sum: msSum, ms_count: msCount,
-      flag_count: flagCount, revealed_count: revealCount,
-      options_json: JSON.stringify(matrix),
-      time_json: JSON.stringify(hist),
-      updated_at: nowMs,
+    if (byItem.has(key)) continue; // a session lists each item once; ignore a repeat
+    const cells = d.choices
+      .filter((choice) => choice >= 0 && choice < QQ_MAX_OPTIONS)
+      .map((option) => ({ option, bucket: d.bucket }));
+    byItem.set(key, {
+      packUid: d.packUid,
+      itemId: d.itemId,
+      attempts: 1,
+      correct: d.answered && d.correct ? 1 : 0,
+      wrong: d.answered && !d.correct ? 1 : 0,
+      skipped: d.answered ? 0 : 1,
+      msSum: d.ms ?? 0,
+      msCount: d.ms != null ? 1 : 0,
+      flagCount: d.flagged ? 1 : 0,
+      revealCount: d.revealed ? 1 : 0,
+      cells,
+      timeBucket: d.ms != null ? timeBucket(d.ms) : null,
     });
   }
-  return out;
+  return [...byItem.values()];
 }
 
 /* ── Metrics ─────────────────────────────────────────────────────────── */
@@ -574,6 +573,12 @@ export function itemMetrics(row: ItemStatsRow, key: { correct: number[]; options
   const discrimination = correctIndexes.length ? pointBiserial(matrix, correctIndexes) : null;
   const flags = problemFlags(row, { difficulty, discrimination, options }, correctIndexes);
   const msCount = Number(row.ms_count) || 0;
+  const skipped = Number(row.skipped) || 0;
+  const optionTotal = matrix.reduce((sum, cells) => sum + cells.reduce((a, b) => a + b, 0), 0);
+  // Every answered attempt records exactly one choice per selected option, so
+  // the matrix can never hold FEWER choices than answered attempts. Fewer
+  // means a cell was lost, and a multi-select item can only push it higher.
+  const answered = Math.max(0, attempts - skipped);
   return {
     packUid: row.pack_uid,
     itemId: row.item_id,
@@ -591,6 +596,8 @@ export function itemMetrics(row: ItemStatsRow, key: { correct: number[]; options
     p50Ms: histogramQuantile(hist, 0.5),
     p90Ms: histogramQuantile(hist, 0.9),
     options,
+    optionTotal,
+    matrixMismatch: attempts > 0 && optionTotal < answered,
     flags,
     severity: worstSeverity(flags),
   };

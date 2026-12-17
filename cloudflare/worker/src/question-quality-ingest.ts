@@ -24,8 +24,10 @@
  */
 
 import {
-  mergeSessionIntoRows,
+  emptyOptionMatrix,
+  emptyTimeHistogram,
   parsePackAnswerKey,
+  sessionItemCounters,
   sessionItemDeltas,
   type ItemStatsRow,
   type PackAnswerKey,
@@ -108,18 +110,6 @@ async function uncountedSessions(deps: ItemStatsDeps, userId: string, candidates
   return candidates.filter((c) => !seen.has(c.id));
 }
 
-/** Current counters for every item the given packs already have. */
-async function currentRows(deps: ItemStatsDeps, packUids: string[]): Promise<Map<string, ItemStatsRow>> {
-  const map = new Map<string, ItemStatsRow>();
-  if (!packUids.length) return map;
-  const rows = await deps.db
-    .prepare(`SELECT * FROM question_item_stats WHERE pack_uid IN (${packUids.map(() => "?").join(",")})`)
-    .bind(...packUids)
-    .all<ItemStatsRow>();
-  for (const row of rows.results || []) map.set(`${row.pack_uid}\u0000${row.item_id}`, row);
-  return map;
-}
-
 /**
  * Aggregate a set of finished sessions for one user.
  * Never throws: the caller is a `waitUntil` on the sync response.
@@ -163,37 +153,58 @@ export async function ingestSessionItemStats(
     }
     if (!usable.length) return empty;
 
-    const touchedPacks = [...new Set(usable.flatMap((u) => u.deltas.map((d) => d.packUid)))];
-    const current = await currentRows(deps, touchedPacks);
     const statements: D1PreparedStatement[] = [];
     let itemRows = 0;
+    // Matrices start as a full zero grid so every json_set path below is an
+    // in-range update rather than an append.
+    const zeroMatrix = JSON.stringify(emptyOptionMatrix());
+    const zeroTimes = JSON.stringify(emptyTimeHistogram());
     for (const session of usable) {
-      const merged = mergeSessionIntoRows(session.deltas, current, nowMs);
-      for (const row of merged) {
+      const counters = sessionItemCounters(session.deltas);
+      for (const c of counters) {
         itemRows += 1;
+        // Create the row if this item is new; a conflict writes nothing, so
+        // the steady state stays one billed row per item per session.
         statements.push(
           deps.db.prepare(
             `INSERT INTO question_item_stats
                (pack_uid, item_id, attempts, correct, wrong, skipped, ms_sum, ms_count, flag_count, revealed_count, options_json, time_json, updated_at)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-             WHERE NOT EXISTS (SELECT 1 FROM question_item_sources WHERE user_id = ? AND session_id = ?)
-             ON CONFLICT(pack_uid, item_id) DO UPDATE SET
-               attempts = attempts + excluded.attempts,
-               correct = correct + excluded.correct,
-               wrong = wrong + excluded.wrong,
-               skipped = skipped + excluded.skipped,
-               ms_sum = ms_sum + excluded.ms_sum,
-               ms_count = ms_count + excluded.ms_count,
-               flag_count = flag_count + excluded.flag_count,
-               revealed_count = revealed_count + excluded.revealed_count,
-               options_json = excluded.options_json,
-               time_json = excluded.time_json,
-               updated_at = excluded.updated_at`
+             VALUES (?, ?, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?, ?)
+             ON CONFLICT(pack_uid, item_id) DO NOTHING`
+          ).bind(c.packUid, c.itemId, zeroMatrix, zeroTimes, nowMs),
+        );
+        // Counters as increments and each affected matrix cell incremented IN
+        // PLACE with json_set: one statement, one billed write, and no
+        // read-then-write window for a concurrent session to overwrite.
+        const sets: string[] = [
+          "attempts = attempts + 1",
+          "correct = correct + ?",
+          "wrong = wrong + ?",
+          "skipped = skipped + ?",
+          "ms_sum = ms_sum + ?",
+          "ms_count = ms_count + ?",
+          "flag_count = flag_count + ?",
+          "revealed_count = revealed_count + ?",
+        ];
+        for (const cell of c.cells) {
+          const path = `'$[${cell.option}][${cell.bucket}]'`;
+          sets.push(
+            `options_json = json_set(options_json, ${path}, COALESCE(json_extract(options_json, ${path}), 0) + 1)`,
+          );
+        }
+        if (c.timeBucket != null) {
+          const path = `'$[${c.timeBucket}]'`;
+          sets.push(`time_json = json_set(time_json, ${path}, COALESCE(json_extract(time_json, ${path}), 0) + 1)`);
+        }
+        sets.push("updated_at = ?");
+        statements.push(
+          deps.db.prepare(
+            `UPDATE question_item_stats SET ${sets.join(", ")}
+             WHERE pack_uid = ? AND item_id = ?
+               AND NOT EXISTS (SELECT 1 FROM question_item_sources WHERE user_id = ? AND session_id = ?)`
           ).bind(
-            row.pack_uid, row.item_id, row.attempts, row.correct, row.wrong, row.skipped,
-            row.ms_sum, row.ms_count, row.flag_count, row.revealed_count,
-            row.options_json, row.time_json, row.updated_at,
-            userId, session.id,
+            c.correct, c.wrong, c.skipped, c.msSum, c.msCount, c.flagCount, c.revealCount,
+            nowMs, c.packUid, c.itemId, userId, session.id,
           ),
         );
       }
@@ -202,7 +213,7 @@ export async function ingestSessionItemStats(
           `INSERT INTO question_item_sources (user_id, session_id, pack_uid, items, created_at)
            VALUES (?, ?, ?, ?, ?)
            ON CONFLICT(user_id, session_id) DO NOTHING`
-        ).bind(userId, session.id, session.record.packUid ?? "", merged.length, nowMs),
+        ).bind(userId, session.id, session.record.packUid ?? "", counters.length, nowMs),
       );
     }
     if (!statements.length) return empty;

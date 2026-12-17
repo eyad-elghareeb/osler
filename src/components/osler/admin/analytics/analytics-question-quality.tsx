@@ -231,6 +231,11 @@ export function AnalyticsQuestionQualityPanel() {
                             <Badge variant="outline">{t(`admin.analytics.qq.difficulty.${item.difficultyBand}` as const)}</Badge>
                             <Badge variant="outline">{t(`admin.analytics.qq.r.${item.discriminationBand}` as const)}</Badge>
                             {item.insufficientSample && <Badge variant="outline">{t("admin.analytics.qq.insufficient")}</Badge>}
+                            {item.matrixMismatch && (
+                              <Badge variant="outline" className="border-warning/40 text-warning">
+                                {t("admin.analytics.qq.mismatch")}
+                              </Badge>
+                            )}
                           </div>
                         </div>
 

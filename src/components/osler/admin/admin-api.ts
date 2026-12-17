@@ -1641,6 +1641,11 @@ export interface QuestionQualityItem {
   p50Ms: number | null;
   p90Ms: number | null;
   options: Array<{ index: number; chosen: number; share: number; upperShare: number }>;
+  /** Sum of every cell in the option matrix. */
+  optionTotal: number;
+  /** True when the matrix records fewer choices than answered attempts, i.e.
+   *  the counters and the distribution have diverged. Shown, never hidden. */
+  matrixMismatch: boolean;
   flags: QuestionQualityFlag[];
   severity: QuestionQualitySeverity | null;
   difficultyBand: QuestionQualityDifficultyBand;

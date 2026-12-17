@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import {
   parsePackAnswerKey,
   sessionItemDeltas,
-  mergeSessionIntoRows,
+  sessionItemCounters,
   difficultyIndex,
   pointBiserial,
   histogramQuantile,
@@ -136,40 +136,48 @@ describe("sessionItemDeltas", () => {
   });
 });
 
-describe("mergeSessionIntoRows", () => {
-  it("accumulates counters, the decile matrix and the timing histogram", () => {
+describe("sessionItemCounters", () => {
+  it("turns a session into one counter delta per item with the cells to touch", () => {
     const keys = new Map([["pack-1", parsePackAnswerKey(KEY_BODY)!]]);
-    const deltas = sessionItemDeltas(session(), keys);
-    const rows = mergeSessionIntoRows(deltas, new Map(), 1_700_000_000_000);
-    const q1 = rows.find((r) => r.item_id === "q1")!;
-    expect(q1).toMatchObject({ pack_uid: "pack-1", attempts: 1, correct: 1, wrong: 0, skipped: 0, ms_sum: 20_000, ms_count: 1 });
-    const matrix = JSON.parse(q1.options_json);
-    expect(matrix[0][5]).toBe(1); // chose option 0 in decile 5
-    const hist = JSON.parse(q1.time_json);
-    expect(hist[timeBucket(20_000)]).toBe(1);
-
-    const q2 = rows.find((r) => r.item_id === "q2")!;
-    expect(q2).toMatchObject({ attempts: 1, correct: 0, wrong: 1, flag_count: 1, revealed_count: 1 });
-    expect(JSON.parse(q2.time_json)[timeBucket(90_000)]).toBe(1);
+    const counters = sessionItemCounters(sessionItemDeltas(session(), keys));
+    expect(counters).toHaveLength(2);
+    const q1 = counters.find((c) => c.itemId === "q1")!;
+    expect(q1).toMatchObject({ packUid: "pack-1", attempts: 1, correct: 1, wrong: 0, skipped: 0, msSum: 20_000, msCount: 1 });
+    expect(q1.cells).toEqual([{ option: 0, bucket: 5 }]);
+    expect(q1.timeBucket).toBe(timeBucket(20_000));
+    const q2 = counters.find((c) => c.itemId === "q2")!;
+    expect(q2).toMatchObject({ correct: 0, wrong: 1, flagCount: 1, revealCount: 1 });
+    expect(q2.cells).toEqual([{ option: 1, bucket: 5 }]);
   });
 
-  it("merges into the counters already stored for the item", () => {
+  it("counts a skip once with no cell and no timing", () => {
     const keys = new Map([["pack-1", parsePackAnswerKey(KEY_BODY)!]]);
-    const deltas = sessionItemDeltas(session(), keys);
-    const current = new Map([["pack-1\u0000q1", row({ attempts: 4, correct: 2, options_json: JSON.stringify(matrixWith(1, [0, 0, 0, 0, 0, 1, 0, 0, 0, 0])) })]]);
-    const merged = mergeSessionIntoRows(deltas, current, 1).find((r) => r.item_id === "q1")!;
-    // returned as an INCREMENT; the upsert adds it to the stored row
-    expect(merged.attempts).toBe(1);
-    const matrix = JSON.parse(merged.options_json);
-    expect(matrix[0][5]).toBe(2); // the stored cell plus this session's
+    const q1 = sessionItemCounters(sessionItemDeltas(session({ answers: {} }), keys)).find((c) => c.itemId === "q1")!;
+    expect(q1).toMatchObject({ attempts: 1, skipped: 1, correct: 0, wrong: 0, cells: [] });
   });
 
-  it("counts a skip without recording a choice", () => {
+  it("emits one delta per item even if a session repeats it", () => {
     const keys = new Map([["pack-1", parsePackAnswerKey(KEY_BODY)!]]);
-    const deltas = sessionItemDeltas(session({ answers: {} }), keys);
-    const q1 = mergeSessionIntoRows(deltas, new Map(), 1).find((r) => r.item_id === "q1")!;
-    expect(q1).toMatchObject({ attempts: 1, skipped: 1, correct: 0, wrong: 0 });
-    expect(JSON.parse(q1.options_json).flat().reduce((a: number, b: number) => a + b, 0)).toBe(0);
+    const deltas = sessionItemDeltas(
+      session({
+        questionRefs: [{ id: "q1", sourceUid: "pack-1" }, { id: "q1", sourceUid: "pack-1" }],
+        answers: { 0: 0, 1: 0 },
+      }),
+      keys,
+    );
+    expect(sessionItemCounters(deltas)).toHaveLength(1);
+  });
+
+  it("records every selected option of a multi-select item", () => {
+    const keys = new Map([["pack-1", parsePackAnswerKey(KEY_BODY)!]]);
+    const counters = sessionItemCounters(
+      sessionItemDeltas(
+        session({ questionRefs: [{ id: "q3", sourceUid: "pack-1" }], answers: {}, multiAnswers: { 0: [1, 0] } }),
+        keys,
+      ),
+    );
+    expect(counters[0].cells.map((c) => c.option)).toEqual([0, 1]);
+    expect(counters[0].cells.every((c) => c.bucket === 9)).toBe(true);
   });
 });
 
@@ -325,6 +333,23 @@ describe("itemMetrics", () => {
     expect(metrics.insufficientSample).toBe(false);
     expect(metrics.severity).toBeNull();
     expect(metrics.options).toHaveLength(2);
+  });
+
+  it("surfaces a matrix that records fewer choices than answered attempts", () => {
+    // 10 attempts per decile, half correct: the matrix holds 100 choices.
+    const matrix = matrixWith(10, Array(QQ_DECILES).fill(0.5));
+    const ok = itemMetrics(
+      row({ attempts: 100, correct: 50, wrong: 40, skipped: 10, options_json: JSON.stringify(matrix) }),
+      { correct: [0], options: 2 },
+    );
+    expect(ok.optionTotal).toBe(100);
+    expect(ok.matrixMismatch).toBe(false); // 100 choices >= 90 answered
+    const worse = matrix.map((cells) => cells.map((n) => Math.floor(n * 0.8)));
+    const lost = itemMetrics(
+      row({ attempts: 100, correct: 50, wrong: 40, skipped: 10, options_json: JSON.stringify(worse) }),
+      { correct: [0], options: 2 },
+    );
+    expect(lost.matrixMismatch).toBe(true);
   });
 
   it("marks an item with too few attempts as an insufficient sample", () => {
