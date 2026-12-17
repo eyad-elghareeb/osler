@@ -117,21 +117,30 @@ impl Migrations {
                             .color(theme.text()),
                     );
                     ui.add_space(4.0);
-                    let files = if db.files.is_empty() {
+                    // The label is Arabic and the file names stay as they are:
+                    // they are file names, and translating them would send the
+                    // reader looking for a directory that does not exist.
+                    let count = i18n::t(lang, "migrations.count")
+                        .replace("{n}", &db.files.len().to_string());
+                    ui.add(
+                        Label::new(count)
+                            .text_size(12.0)
+                            .color(theme.text()),
+                    );
+                    ui.add_space(2.0);
+                    let detail = if db.files.is_empty() {
                         i18n::t(lang, "migrations.notChecked").to_string()
                     } else {
-                        let newest: Vec<&str> = db
-                            .files
-                            .iter()
-                            .rev()
-                            .take(2)
-                            .map(|f| f.as_str())
-                            .collect();
-                        format!("{} · {}", db.files.len(), newest.join(" · "))
+                        // One file name, not two joined by a separator: two
+                        // Latin runs in one right-to-left line are laid out in
+                        // reverse, which made the newest file look older than
+                        // the one before it.
+                        let newest = db.files.last().cloned().unwrap_or_default();
+                        i18n::t(lang, "migrations.newest").replace("{files}", &newest)
                     };
                     ui.add(
-                        Label::new(format!("{}: {}", db.dir, files))
-                            .text_size(12.0)
+                        Label::new(detail)
+                            .text_size(11.0)
                             .color(theme.muted()),
                     );
                     ui.add_space(10.0);
