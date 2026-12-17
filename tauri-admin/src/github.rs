@@ -931,29 +931,24 @@ pub fn gh_list_user_repos(
 ) -> Result<Value, String> {
     let root = root_from_state(&state);
     let (token, _src) = require_token(root.as_deref())?;
-    let per_page = per_page.unwrap_or(50).min(100);
-    let url = format!(
-        "{}/user/repos?sort=updated&per_page={}",
-        GH_API_BASE, per_page
-    );
-    let resp = authed_get(&url, &token)?;
-    let v: Value = response_to_json(resp)?;
-    let arr = v.as_array().ok_or_else(|| "GitHub API did not return a repository array".to_string())?;
-    let compact: Vec<Value> = arr
-        .iter()
+    // The request and the shaping are osler-core's now: the native window asks
+    // the same question, and two copies of the field mapping drift.
+    let repos = osler_core::github::list_user_repos(&token, per_page.unwrap_or(50))?;
+    let compact: Vec<Value> = repos
+        .into_iter()
         .map(|r| {
             json!({
-                "id": r.get("id").cloned().unwrap_or(json!(null)),
-                "fullName": r.get("full_name").cloned().unwrap_or(json!("")),
-                "owner": r.get("owner").and_then(|o| o.get("login")).cloned().unwrap_or(json!("")),
-                "description": r.get("description").cloned().unwrap_or(json!("")),
-                "private": r.get("private").cloned().unwrap_or(json!(false)),
-                "fork": r.get("fork").cloned().unwrap_or(json!(false)),
-                "defaultBranch": r.get("default_branch").cloned().unwrap_or(json!("main")),
-                "htmlUrl": r.get("html_url").cloned().unwrap_or(json!("")),
-                "cloneUrl": r.get("clone_url").cloned().unwrap_or(json!("")),
-                "updatedAt": r.get("updated_at").cloned().unwrap_or(json!("")),
-                "permissions": r.get("permissions").cloned().unwrap_or(json!({})),
+                "id": r.id,
+                "fullName": r.full_name,
+                "owner": r.owner,
+                "description": r.description,
+                "private": r.private,
+                "fork": r.fork,
+                "defaultBranch": r.default_branch,
+                "htmlUrl": r.html_url,
+                "cloneUrl": r.clone_url,
+                "updatedAt": r.updated_at,
+                "permissions": r.permissions,
             })
         })
         .collect();

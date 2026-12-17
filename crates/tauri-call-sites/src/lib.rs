@@ -62,6 +62,30 @@ pub fn git_facts(root: &Path) -> Result<(String, String), String> {
     Ok((remote, branch))
 }
 
+/// `github.rs` — `gh_list_user_repos`: the request and the fields it maps.
+pub fn user_repos(token: &str, per_page: u64) -> Result<serde_json::Value, String> {
+    let repos = osler_core::github::list_user_repos(token, per_page)?;
+    let compact: Vec<serde_json::Value> = repos
+        .into_iter()
+        .map(|r| {
+            serde_json::json!({
+                "id": r.id,
+                "fullName": r.full_name,
+                "owner": r.owner,
+                "description": r.description,
+                "private": r.private,
+                "fork": r.fork,
+                "defaultBranch": r.default_branch,
+                "htmlUrl": r.html_url,
+                "cloneUrl": r.clone_url,
+                "updatedAt": r.updated_at,
+                "permissions": r.permissions,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({ "repos": compact }))
+}
+
 /// `d1.rs` — `parse_d1_targets` and the database list the Migrations screen reads.
 pub fn d1_targets(toml: &str, root: &Path) -> Result<(Vec<D1Target>, Vec<D1Target>), String> {
     Ok((

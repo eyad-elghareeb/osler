@@ -194,6 +194,120 @@ pub fn dispatch_failure_message(status: Option<u16>, owner: &str, repo: &str) ->
     }
 }
 
+/// One repository, as the repository list needs it. The fields are the ones the
+/// Tauri app already sends to its frontend, so both windows show the same thing.
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+pub struct Repo {
+    /// GitHub's numeric id, kept as JSON so a missing id stays `null` rather
+    /// than becoming 0 and colliding with a real one.
+    pub id: Value,
+    pub full_name: String,
+    pub owner: String,
+    pub description: String,
+    pub private: bool,
+    pub fork: bool,
+    pub default_branch: String,
+    pub html_url: String,
+    pub clone_url: String,
+    pub updated_at: String,
+    /// GitHub's own permission flags for the signed-in account, passed through
+    /// untouched: the Tauri frontend reads them to decide what it may offer.
+    pub permissions: Value,
+}
+
+/// Where the API lives. `OSLER_GH_API_BASE` exists so a test or a local stub can
+/// answer instead of github.com; the app itself never sets it.
+pub fn api_base() -> String {
+    std::env::var("OSLER_GH_API_BASE").unwrap_or_else(|_| GH_API_BASE.to_string())
+}
+
+/// Turn GitHub's repository array into the list the windows show. Kept separate
+/// from the request so it can be tested against a fixture, which is the only way
+/// to test it without a token and a network.
+pub fn parse_repos(value: &Value) -> Result<Vec<Repo>, String> {
+    let arr = value.as_array().ok_or_else(|| {
+        "GitHub API did not return a repository array".to_string()
+    })?;
+    let text = |r: &Value, key: &str| -> String {
+        r.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
+    };
+    let flag = |r: &Value, key: &str| -> bool {
+        r.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+    };
+    Ok(arr
+        .iter()
+        .map(|r| Repo {
+            id: r.get("id").cloned().unwrap_or(Value::Null),
+            full_name: text(r, "full_name"),
+            owner: r
+                .get("owner")
+                .and_then(|o| o.get("login"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            description: text(r, "description"),
+            private: flag(r, "private"),
+            fork: flag(r, "fork"),
+            default_branch: {
+                let b = text(r, "default_branch");
+                if b.is_empty() { "main".to_string() } else { b }
+            },
+            html_url: text(r, "html_url"),
+            clone_url: text(r, "clone_url"),
+            updated_at: text(r, "updated_at"),
+            permissions: r.get("permissions").cloned().unwrap_or_else(|| json!({})),
+        })
+        .collect())
+}
+
+/// The sentence a refused request produces. GitHub's own status is not a
+/// sentence a person can act on, so each case says what to do next.
+pub fn repos_failure_message(status: Option<u16>) -> String {
+    match status {
+        Some(401) => "GitHub refused the saved token (401). Sign in again, then reload the list."
+            .to_string(),
+        Some(403) => {
+            "GitHub accepted the token but refused the request (403). The token may be missing the \
+             scopes it needs, or the account is rate limited for now."
+                .to_string()
+        }
+        Some(404) => "GitHub has no repositories at that address (404).".to_string(),
+        Some(code) => format!("GitHub refused the request ({code})."),
+        None => "Could not reach GitHub. Check the connection, then reload the list.".to_string(),
+    }
+}
+
+/// The address the list is read from. GitHub caps `per_page` at 100 and rejects
+/// 0, so the number is clamped here rather than sent as asked.
+pub fn repos_url(per_page: u64) -> String {
+    let per_page = per_page.clamp(1, 100);
+    format!(
+        "{}/user/repos?sort=updated&per_page={}",
+        api_base(),
+        per_page
+    )
+}
+
+/// The repositories the saved token can see, most recently updated first.
+pub fn list_user_repos(token: &str, per_page: u64) -> Result<Vec<Repo>, String> {
+    let url = repos_url(per_page);
+    let resp = agent()
+        .get(&url)
+        .set("Authorization", &format!("token {}", token))
+        .set("Accept", "application/vnd.github+json")
+        .set("X-GitHub-Api-Version", "2022-11-28")
+        .set("User-Agent", "osler-instance-manager")
+        .call()
+        .map_err(|error| match error {
+            ureq::Error::Status(code, _) => repos_failure_message(Some(code)),
+            _ => repos_failure_message(None),
+        })?;
+    let value: Value = resp
+        .into_json()
+        .map_err(|_| "GitHub answered with something that is not JSON.".to_string())?;
+    parse_repos(&value)
+}
+
 /// Start a workflow on a branch. Returns the run's identity, not its result:
 /// the run happens on GitHub, and the view reports it.
 pub fn dispatch_workflow(
@@ -295,5 +409,97 @@ mod tests {
     fn a_missing_credential_is_a_sentence_not_a_panic() {
         let err = require_token(None).unwrap_err();
         assert!(err.contains("Not signed in to GitHub"));
+    }
+}
+
+#[cfg(test)]
+mod repo_tests {
+    use super::*;
+
+    fn sample() -> Value {
+        json!([
+            {
+                "id": 42,
+                "full_name": "eyad-elghareeb/osler",
+                "owner": { "login": "eyad-elghareeb" },
+                "description": "Admin suite",
+                "private": true,
+                "fork": false,
+                "default_branch": "dev",
+                "html_url": "https://github.com/eyad-elghareeb/osler",
+                "clone_url": "https://github.com/eyad-elghareeb/osler.git",
+                "updated_at": "2026-12-17T10:00:00Z",
+                "permissions": { "admin": true, "push": true, "pull": true }
+            },
+            {
+                "id": 7,
+                "full_name": "someone/forked",
+                "owner": { "login": "someone" },
+                "description": null,
+                "private": false,
+                "fork": true,
+                "updated_at": "2026-12-01T09:00:00Z"
+            }
+        ])
+    }
+
+    #[test]
+    fn a_repository_array_becomes_the_list_both_windows_show() {
+        let repos = parse_repos(&sample()).unwrap();
+        assert_eq!(repos.len(), 2);
+        assert_eq!(repos[0].full_name, "eyad-elghareeb/osler");
+        assert_eq!(repos[0].owner, "eyad-elghareeb");
+        assert!(repos[0].private);
+        assert_eq!(repos[0].default_branch, "dev");
+        assert_eq!(repos[0].id, json!(42));
+        assert_eq!(
+            repos[0].permissions,
+            json!({ "admin": true, "push": true, "pull": true }),
+            "GitHub's permission flags pass through untouched"
+        );
+        assert_eq!(
+            repos[1].permissions,
+            json!({}),
+            "a repository with no permissions block still has an object"
+        );
+    }
+
+    #[test]
+    fn a_repository_that_omits_fields_still_produces_a_row() {
+        // The second entry has no default_branch, no html_url, a null
+        // description and no id: none of that may drop the row or panic.
+        let repos = parse_repos(&sample()).unwrap();
+        let fork = &repos[1];
+        assert_eq!(fork.default_branch, "main", "a missing branch defaults to main");
+        assert_eq!(fork.description, "");
+        assert_eq!(fork.html_url, "");
+        assert!(fork.fork);
+        assert_eq!(fork.id, json!(7));
+        let bare = parse_repos(&json!([{}])).unwrap();
+        assert_eq!(bare[0].id, Value::Null, "a missing id stays null, never 0");
+    }
+
+    #[test]
+    fn an_answer_that_is_not_a_list_is_refused_in_words() {
+        let err = parse_repos(&json!({ "message": "Bad credentials" })).unwrap_err();
+        assert!(err.contains("did not return a repository array"), "{err}");
+    }
+
+    #[test]
+    fn each_refusal_says_what_to_do_next() {
+        assert!(repos_failure_message(Some(401)).contains("Sign in again"));
+        assert!(repos_failure_message(Some(403)).contains("scopes"));
+        assert!(repos_failure_message(Some(500)).contains("500"));
+        assert!(repos_failure_message(None).contains("Could not reach GitHub"));
+    }
+
+    #[test]
+    fn the_list_is_capped_at_what_github_allows() {
+        // GitHub rejects per_page above 100 and below 1, so the address carries
+        // the clamped number rather than the one asked for.
+        assert!(repos_url(500).ends_with("per_page=100"), "{}", repos_url(500));
+        assert!(repos_url(0).ends_with("per_page=1"), "{}", repos_url(0));
+        assert!(repos_url(25).ends_with("per_page=25"), "{}", repos_url(25));
+        assert!(repos_url(25).contains("/user/repos?sort=updated"));
     }
 }

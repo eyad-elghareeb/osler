@@ -85,6 +85,11 @@ pub struct RunPublish {
     runner_stopped: bool,
     runner_lines: Vec<String>,
     runner_error: String,
+    /// The repositories the GitHub tab last loaded, and why it could not when
+    /// it could not. Read once per press, never polled.
+    repos: Vec<(String, bool, String, String)>,
+    repos_error: String,
+    repos_asked: bool,
 }
 
 impl Default for RunPublish {
@@ -111,6 +116,9 @@ impl Default for RunPublish {
             runner_stopped: false,
             runner_lines: Vec::new(),
             runner_error: String::new(),
+            repos: Vec::new(),
+            repos_error: String::new(),
+            repos_asked: false,
         }
     }
 }
@@ -610,8 +618,87 @@ impl RunPublish {
             });
         });
 
+        // The list itself, once it has been asked for: name, visibility and when
+        // it last changed. Names are Latin identifiers, so each is painted as
+        // one LTR run.
+        if self.repos_asked {
+            ui.add_space(rhythm::CARD_GAP);
+            card(ui, lang, theme, |ui| {
+                ui.add(
+                    Label::new(i18n::t(lang, "github.repos.title"))
+                        .font(TextRole::Subheadline)
+                        .color(theme.text()),
+                );
+                ui.add_space(6.0);
+                if !self.repos_error.is_empty() {
+                    ui.add(
+                        Label::new(self.repos_error.clone())
+                            .text_size(12.0)
+                            .color(theme.muted()),
+                    );
+                } else if self.repos.is_empty() {
+                    ui.add(
+                        Label::new(i18n::t(lang, "github.repos.empty"))
+                            .text_size(12.0)
+                            .color(theme.muted()),
+                    );
+                } else {
+                    for (name, private, updated, description) in self.repos.iter().take(30) {
+                        // Name and date are both Latin tokens, so they share one
+                        // left-to-right run: inside the Arabic sentence the date
+                        // came out as 17-12-2026 instead of 2026-12-17.
+                        crate::text::label_ltr(
+                            ui,
+                            format!("{name}  ·  {updated}"),
+                            13.0,
+                            theme.text(),
+                        );
+                        let visibility = if *private {
+                            i18n::t(lang, "github.repos.private")
+                        } else {
+                            i18n::t(lang, "github.repos.public")
+                        };
+                        let line = if description.is_empty() {
+                            visibility.to_string()
+                        } else {
+                            format!("{visibility} · {description}")
+                        };
+                        ui.add(Label::new(line).text_size(11.0).color(theme.muted()));
+                        ui.add_space(6.0);
+                    }
+                }
+            });
+        }
+
         if let Some(command) = pressed {
-            self.note = Some((command.to_string(), needs_sentence(lang)));
+            match command {
+                "gh_list_user_repos" => self.load_repos(lang),
+                _ => self.note = Some((command.to_string(), needs_sentence(lang))),
+            }
+        }
+    }
+
+    /// Read the repository list through the core, which owns the request and the
+    /// field mapping. The token comes from the same stored credential the Tauri
+    /// app uses, and is never shown.
+    fn load_repos(&mut self, lang: Lang) {
+        self.note = None;
+        self.repos_asked = true;
+        self.repos.clear();
+        let stored = osler_core::github::read_stored_token(self.root.as_deref());
+        let Some(stored) = stored.filter(|s| !s.token.trim().is_empty()) else {
+            self.repos_error = i18n::t(lang, "github.repos.notSignedIn").to_string();
+            return;
+        };
+        match osler_core::github::list_user_repos(&stored.token, 50) {
+            Ok(repos) => {
+                self.repos_error.clear();
+                self.repos = repos
+                    .into_iter()
+                    .map(|r| (r.full_name, r.private, short_date(&r.updated_at), r.description))
+                    .collect();
+            }
+            Err(e) => self.repos_error = e,
         }
     }
 
@@ -693,6 +780,12 @@ impl RunPublish {
             self.note = Some((command.to_string(), needs_sentence(lang)));
         }
     }
+}
+
+/// GitHub's `updated_at` is an ISO timestamp; the list shows the day, because
+/// the hour a repository was pushed to is noise at this size.
+fn short_date(iso: &str) -> String {
+    iso.split('T').next().unwrap_or(iso).to_string()
 }
 
 fn needs_sentence(lang: Lang) -> String {
