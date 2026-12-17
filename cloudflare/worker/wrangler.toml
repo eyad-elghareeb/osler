@@ -8,6 +8,22 @@ compatibility_flags = ["nodejs_compat"]
 # `wrangler dev` works locally without it.
 workers_dev = false
 
+# ── Worker-only hosting (opt-in at deploy time, not here) ──
+# `npm run deploy` uploads the static export in `out/` with this Worker when
+# the export exists, so one deployment and one origin serve both the app and
+# the API: no Pages project, no CORS between them, no second place to set the
+# domain. The `[assets]` block cannot live in this file: a directory that is
+# missing (every instance that hosts the app on Pages, and CI's worker deploy,
+# which never downloads the build) fails `wrangler deploy` outright. The
+# deploy script therefore adds the block to a generated config for that run
+# only — see cloudflare/worker/scripts/deploy.mjs and
+# docs/worker-only-hosting.md.
+#
+# Routing in that mode: an asset that matches is served without invoking this
+# Worker at all; only a miss reaches the fetch handler, which is what makes the
+# RSC dot-path rewrite and the export's own 404 page possible
+# (src/static-assets.ts) and keeps ordinary page reads off the request budget.
+
 [[d1_databases]]
 binding = "DB"
 database_name = "osler-cloud"

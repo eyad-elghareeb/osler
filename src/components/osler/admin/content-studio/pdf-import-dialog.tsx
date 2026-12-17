@@ -36,6 +36,10 @@ import { SegmentedControl } from "@/components/osler/ui-primitives";
 import { errText } from "@/components/osler/admin/admin-api";
 import type { BundleImportResult } from "@/components/osler/admin/admin-api";
 import { extractPdfPages, PdfTextError } from "@/lib/osler/pdf-import/pdf-text";
+import { extractPdfTextRemote } from "@/lib/osler/pdf-import/remote-extract";
+import { cloudEnabled, resolvedApiUrl } from "@/lib/osler/cloud";
+import { readCloudSession } from "@/lib/osler/cloud/session-store";
+import { getConfig } from "@/lib/osler/config";
 import { parseMcqText, parseWrittenText } from "@/lib/osler/pdf-import/parsers";
 import {
   buildPackBody,
@@ -141,7 +145,31 @@ export function PdfImportDialog({
     setTitle(packTitleFromFile(file.name));
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const result = await extractPdfPages(bytes);
+      // The Worker parses first when the instance has one: the same PDF.js text
+      // layer the MCP tools use, so an import does not depend on the 1,400-line
+      // reader in this browser. Anything short of a clean answer falls back to
+      // that reader — a slower import beats a broken one.
+      const apiUrl = resolvedApiUrl();
+      const remote = apiUrl
+        ? await extractPdfTextRemote({
+            bytes,
+            cloudEnabled: await cloudEnabled().catch(() => false),
+            flag: (getConfig() as { pdf?: { workerPdfExtraction?: unknown } }).pdf?.workerPdfExtraction,
+            maxBytes: 20_000_000,
+            fetchImpl: fetch,
+            endpoint: apiUrl,
+            token: readCloudSession()?.token ?? null,
+          })
+        : { ok: false as const, reason: "no-cloud" as const };
+      const result = remote.ok && remote.result
+        ? {
+            pageCount: remote.result.pageCount,
+            pages: remote.result.pages,
+            truncated: remote.result.truncated,
+            likelyScanned: !remote.result.pages.some((page: string) => page.trim().length > 0),
+            warnings: [] as string[],
+          }
+        : await extractPdfPages(bytes);
       if (result.likelyScanned) {
         setPages([]);
         setReview(null);

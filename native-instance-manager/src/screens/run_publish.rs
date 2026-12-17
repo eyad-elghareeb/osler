@@ -164,9 +164,12 @@ impl RunPublish {
         let config = std::fs::read_to_string(root.join("public").join("osler.config.json"))
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        // The token is not a config key: both windows read it from the store
+        // osler-core owns (github::read_stored_token), which is why asking the
+        // config file for `github_token` would always answer "none saved" while
+        // the Tauri app was signed in. Only whether one exists is ever reported.
+        self.token_set = osler_core::github::read_stored_token(self.root.as_deref()).is_some();
         if let Some(config) = config.as_ref() {
-            let token = config.get("github_token").and_then(|v| v.as_str()).unwrap_or("");
-            self.token_set = !token.trim().is_empty();
             let deploy = config.get("deploy").cloned().unwrap_or(Value::Null);
             let cf = deploy.get("cloudflare_pages").cloned().unwrap_or(Value::Null);
             let api = cf.get("api_token").and_then(|v| v.as_str()).unwrap_or("");

@@ -245,7 +245,7 @@ function BatchSummary({
 // ── Single-node detail ──────────────────────────────────────────────────────
 
 function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { node, validationStates, canManage, busy, onOpen, onConvert } = props;
 
   if (node.kind === "folder") {
@@ -297,7 +297,7 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
           <MetaRow label={t("admin.studio.columnType")} value={node.cloudObject.content_type} />
           <MetaRow label={t("admin.content.col.author")} value={node.cloudObject.creator_username ? `@${node.cloudObject.creator_username}` : "-"} />
           <MetaRow label={t("admin.content.language")} value={node.cloudObject.language} />
-          <MetaRow label={t("admin.studio.columnUpdated")} value={formatRelativeTime(node.cloudObject.updated_at)} />
+          <MetaRow label={t("admin.studio.columnUpdated")} value={formatRelativeTime(node.cloudObject.updated_at, t, lang)} />
           <div className="col-span-2">
             <MetaRow
               label={t("admin.studio.studentPath")}

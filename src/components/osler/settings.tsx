@@ -50,6 +50,17 @@ const SECTIONS: SectionMeta[] = [
   { id: "danger",    labelKey: "settings.section.danger",    descriptionKey: "settings.section.danger.desc",     icon: AlertTriangle, keywords: "danger reset clear data delete wipe progress" },
 ];
 
+/** Every section id, derived from the catalog above. The settings route's
+ *  deep-link allowlist reads this instead of keeping its own copy, which had
+ *  drifted: `?section=sessions` (and aiKeys, agents, flashcards) bounced the
+ *  user back to Account. */
+export const SETTINGS_SECTION_IDS: readonly SettingsSection[] = SECTIONS.map((s) => s.id);
+
+/** True when `value` names a settings section that actually exists. */
+export function isSettingsSection(value: string): value is SettingsSection {
+  return (SETTINGS_SECTION_IDS as readonly string[]).includes(value);
+}
+
 
 /* Sections are code-split: each settings pane loads its own chunk when the
  * user opens it, keeping the app shell lean. Fallback matches LoadingState. */

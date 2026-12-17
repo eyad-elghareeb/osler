@@ -6,6 +6,7 @@
  * instead of in the middle of the sync engine. `cloud.ts` re-exports every
  * name here, so callers keep importing from `@/lib/osler/cloud`.
  */
+import { readLocal, writeLocal, removeLocal, readSession, writeSession, removeSession } from "@/lib/osler/local";
 import { setActiveAccountScope } from "@/lib/osler/storage";
 import { setSessionBearerReader } from "../guest-credential";
 import type { AuthResponse, CloudSession } from "../cloud";
@@ -57,17 +58,17 @@ function parseCloudSession(raw: string | null): CloudSession | null {
 export function readStoredCloudSession(): CloudSession | null {
   if (typeof window === "undefined") return null;
   let session: CloudSession | null = null;
-  try { session = parseCloudSession(sessionStorage.getItem(SESSION_STORAGE_KEY)); } catch {}
+  session = parseCloudSession(readSession(SESSION_STORAGE_KEY));
   if (!session && !readRefreshToken()) {
     try {
-      const legacy = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY));
+      const legacy = parseCloudSession(readLocal(SESSION_STORAGE_KEY));
       if (legacy && legacy.expiresAt > Date.now()) {
-        sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(legacy));
+        writeSession(SESSION_STORAGE_KEY, JSON.stringify(legacy));
         session = legacy;
       }
     } catch {}
   }
-  try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
+  removeLocal(SESSION_STORAGE_KEY);
   return session;
 }
 
@@ -93,20 +94,18 @@ export function readCloudSession(): CloudSession | null {
 export function saveCloudSession(session: CloudSession | AuthResponse, opts?: { silent?: boolean }): void {
   if (typeof window === "undefined") return;
   const { refreshToken, refreshExpiresAt, ...pure } = session as AuthResponse;
-  try { sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(pure)); } catch {}
-  try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
+  writeSession(SESSION_STORAGE_KEY, JSON.stringify(pure));
+  removeLocal(SESSION_STORAGE_KEY);
   // A fresh refresh token supersedes the stored one (rotation). When the
   // response carries none (plain access-token rotation), the stored token
   // stays untouched — it is still the device's valid re-auth path.
   if (typeof refreshToken === "string" && refreshToken.length >= 32) {
-    try {
-      localStorage.setItem(REFRESH_TOKEN_KEY, JSON.stringify({ token: refreshToken, expiresAt: refreshExpiresAt ?? 0 }));
-    } catch {}
+    writeLocal(REFRESH_TOKEN_KEY, JSON.stringify({ token: refreshToken, expiresAt: refreshExpiresAt ?? 0 }));
   } else if (typeof refreshExpiresAt === "number") {
     try {
-      const stored = JSON.parse(localStorage.getItem(REFRESH_TOKEN_KEY) ?? "null");
+      const stored = JSON.parse(readLocal(REFRESH_TOKEN_KEY) ?? "null");
       if (typeof stored?.token === "string") {
-        localStorage.setItem(REFRESH_TOKEN_KEY, JSON.stringify({ token: stored.token, expiresAt: refreshExpiresAt }));
+        writeLocal(REFRESH_TOKEN_KEY, JSON.stringify({ token: stored.token, expiresAt: refreshExpiresAt }));
       }
     } catch {}
   }
@@ -132,7 +131,7 @@ export function saveCloudSession(session: CloudSession | AuthResponse, opts?: { 
 export function readRefreshToken(): string | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = localStorage.getItem(REFRESH_TOKEN_KEY);
+    const raw = readLocal(REFRESH_TOKEN_KEY);
     if (!raw) return null;
     const value = JSON.parse(raw);
     if (typeof value?.token !== "string" || value.token.length < 32) return null;
@@ -145,10 +144,10 @@ export function readRefreshToken(): string | null {
 
 export function clearCloudSession(opts?: { notify?: "logout" | "expired" | "none" }): void {
   if (typeof window === "undefined") return;
-  try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
-  try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
-  try { localStorage.removeItem(REFRESH_TOKEN_KEY); } catch {}
-  try { localStorage.removeItem(DIRTY_KINDS_STORAGE_KEY); } catch {}
+  removeSession(SESSION_STORAGE_KEY);
+  removeLocal(SESSION_STORAGE_KEY);
+  removeLocal(REFRESH_TOKEN_KEY);
+  removeLocal(DIRTY_KINDS_STORAGE_KEY);
   setActiveAccountScope(null);
   const kind = opts?.notify ?? "logout";
   if (kind === "none") return;

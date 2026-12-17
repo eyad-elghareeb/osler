@@ -84,8 +84,11 @@ export function OslerI18nProvider({ children }: { children: React.ReactNode }) {
   const [, setConfigVersion] = React.useState(0);
   // Bumped when ANY lazy dictionary lands (a UI language, or the admin.*
   // namespace once an admin surface mounts), so consumers re-render and swap
-  // from English fallback strings to the real translations.
-  const [, setStringsVersion] = React.useState(0);
+  // from English fallback strings to the real translations. The counter is
+  // read, not just written: `t` has to change identity when a dictionary
+  // arrives, or the memoized context value stays the same object and a
+  // component that rendered during the load keeps its English strings.
+  const [stringsVersion, setStringsVersion] = React.useState(0);
 
   // One subscription covers every future table load; onStringsLoaded returns
   // an unsubscribe. Reconnects re-try a dictionary that failed while offline
@@ -152,9 +155,11 @@ export function OslerI18nProvider({ children }: { children: React.ReactNode }) {
       if (key === "app.tagline") return getSiteTagline() || translateForUi(lang, key, params);
       return translateForUi(lang, key, params);
     },
-    [lang],
+    // stringsVersion is a dependency on purpose: a dictionary that lands after
+    // the first render has to reach the components already on screen.
+    [lang, stringsVersion],
   );
-  const tList = React.useCallback((key: StringKey) => translateList(lang, key), [lang]);
+  const tList = React.useCallback((key: StringKey) => translateList(lang, key), [lang, stringsVersion]);
 
   const value = React.useMemo<I18nContextValue>(
     () => ({

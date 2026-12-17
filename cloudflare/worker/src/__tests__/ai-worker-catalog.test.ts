@@ -9,14 +9,15 @@ import {
 
 const flash = findModel("deepseek/deepseek-flash")!;
 
-// estimateCostUsd takes an instant and defaults to `new Date()`, and DeepSeek
-// doubles its rates between 01:00-04:00 and 06:00-10:00 UTC on weekdays. These
-// tests used to assert the off-peak arithmetic while reading the clock, so they
-// passed all evening and failed the moment CI ran inside a peak window: on
-// 17 Dec at 07:35 UTC the code returned exactly 2x the expected number, which is
-// the peak multiplier doing its job. Both windows are now pinned.
-const OFF_PEAK = new Date("2026-12-16T22:00:00Z"); // Wednesday 22:00 UTC
-const PEAK = new Date("2026-12-17T07:00:00Z"); // Thursday 07:00 UTC, inside 06:00-10:00
+// DeepSeek doubles its rates in two weekday windows (01:00-04:00 and
+// 06:00-10:00 UTC), and estimateCostUsd reads the clock when no instant is
+// given. Pinning one here keeps these tests about the arithmetic instead of
+// about what time the suite happened to run: unpinned, they failed every
+// weekday morning and passed every evening. On 17 Dec at 07:35 UTC the code
+// returned exactly 2x the expected figure, which was the multiplier doing its
+// job while the assertion expected the off-peak price.
+const OFF_PEAK = new Date("2026-12-16T12:00:00Z"); // Wednesday, noon UTC
+const PEAK = new Date("2026-12-16T07:00:00Z"); // Wednesday, inside 06:00-10:00
 
 describe("AI worker: cost estimation", () => {
   it("prices a 900-in, 400-out explanation at the off-peak rate", () => {
@@ -24,9 +25,17 @@ describe("AI worker: cost estimation", () => {
     expect(estimateCostUsd(flash, { input: 900, output: 400, cachedInput: 0 }, OFF_PEAK)).toBeCloseTo(0.000375, 9);
   });
 
-  it("doubles the same call inside a peak window", () => {
-    // 0.000375 off-peak x the catalog's multiplier of 2.
-    expect(estimateCostUsd(flash, { input: 900, output: 400, cachedInput: 0 }, PEAK)).toBeCloseTo(0.00075, 9);
+  it("doubles that price inside DeepSeek's peak window", () => {
+    const usage = { input: 900, output: 400, cachedInput: 0 };
+    const offPeak = estimateCostUsd(flash, usage, OFF_PEAK);
+    expect(estimateCostUsd(flash, usage, PEAK)).toBeCloseTo(offPeak * 2, 9);
+  });
+
+  it("leaves the weekend at the off-peak rate", () => {
+    // Saturday 07:00 UTC sits inside a peak window but not on a peak day.
+    const saturday = new Date("2026-12-19T07:00:00Z");
+    const usage = { input: 900, output: 400, cachedInput: 0 };
+    expect(estimateCostUsd(flash, usage, saturday)).toBeCloseTo(estimateCostUsd(flash, usage, OFF_PEAK), 9);
   });
 
   it("bills cached input at its own rate", () => {

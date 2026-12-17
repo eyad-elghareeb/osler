@@ -16,6 +16,11 @@ import type { ChatRequest } from "../../../ai-worker/src/contract.ts";
 
 const flash = findModel("deepseek/deepseek-flash")!;
 
+/** Wednesday noon UTC: outside DeepSeek's weekday peak windows (01:00-04:00
+ *  and 06:00-10:00 UTC), so the assertion below does not depend on the hour
+ *  the suite runs at. */
+const OFF_PEAK = new Date("2026-12-16T12:00:00Z");
+
 const studentCall: ChatRequest = {
   contract: 1,
   userId: "user-42",
@@ -107,9 +112,7 @@ describe("DeepSeek smoke: the stream that comes back", () => {
       funding: "student",
       feature: "explain",
       userId: "user-42",
-      // A fixed off-peak instant: the default is the wall clock, and this assertion
-      // is about the arithmetic, not about when the suite happens to run.
-      costUsd: estimateCostUsd(flash, usage, new Date("2026-12-16T22:00:00Z")),
+      costUsd: estimateCostUsd(flash, usage, OFF_PEAK),
     };
 
     const relay = new UsageRelay();

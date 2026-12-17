@@ -1,5 +1,6 @@
 "use client";
 
+import { readLocal, writeLocal, removeLocal, readSession, writeSession, removeSession } from "@/lib/osler/local";
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -156,12 +157,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
       setLoading(false);
       return;
     }
-    let local: string | null = null;
-    try {
-      local = sessionStorage.getItem(LOCAL_SESSION_KEY) ?? localStorage.getItem(LOCAL_SESSION_KEY);
-    } catch {
-      local = null;
-    }
+    const local = readSession(LOCAL_SESSION_KEY) ?? readLocal(LOCAL_SESSION_KEY);
     if (local) {
       setUsername(local);
       setLoading(false);
@@ -200,16 +196,12 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
    */
   const persistLocalUsername = React.useCallback((name: string | null) => {
     if (typeof window === "undefined") return;
-    try {
-      if (name) {
-        sessionStorage.setItem(LOCAL_SESSION_KEY, name);
-        localStorage.setItem(LOCAL_SESSION_KEY, name);
-      } else {
-        sessionStorage.removeItem(LOCAL_SESSION_KEY);
-        localStorage.removeItem(LOCAL_SESSION_KEY);
-      }
-    } catch {
-      // ignore storage failures (private mode)
+    if (name) {
+      writeSession(LOCAL_SESSION_KEY, name);
+      writeLocal(LOCAL_SESSION_KEY, name);
+    } else {
+      removeSession(LOCAL_SESSION_KEY);
+      removeLocal(LOCAL_SESSION_KEY);
     }
   }, []);
 
@@ -278,7 +270,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
 
         // 3. Local guest session (no cloud, or no valid cloud session on this
         //    device). sessionStorage fast path, then the localStorage mirror.
-        const storedLocal = sessionStorage.getItem(LOCAL_SESSION_KEY) ?? localStorage.getItem(LOCAL_SESSION_KEY);
+        const storedLocal = readSession(LOCAL_SESSION_KEY) ?? readLocal(LOCAL_SESSION_KEY);
         // A dead cloud session must not silently degrade to a guest name
         // left over from an older local login — that hides the expiry from
         // the user and stops cloud sync without explanation.
@@ -298,7 +290,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
         //    local mode).
         if (refreshFailed) {
           try {
-            sessionStorage.setItem(SESSION_EXPIRED_FLAG, "1");
+            writeSession(SESSION_EXPIRED_FLAG, "1");
           } catch {
             // ignore
           }
@@ -429,7 +421,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     }
     let cancelled = false;
     const lastUserId = (() => {
-      try { return localStorage.getItem(LOCAL_ACCOUNT_KEY); } catch { return null; }
+      return readLocal(LOCAL_ACCOUNT_KEY);
     })();
     const currentUserId = cloudSession.user.id;
     if (lastUserId === currentUserId) {
@@ -462,7 +454,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
           // No conflict: either side is empty. Remember this user as the last
           // one on this device so a subsequent sign-out + sign-in of the SAME
           // account doesn't re-trigger the check.
-          try { localStorage.setItem(LOCAL_ACCOUNT_KEY, currentUserId); } catch {}
+          writeLocal(LOCAL_ACCOUNT_KEY, currentUserId);
         }
       } finally {
         if (!cancelled) setConflictCheckPending(false);
@@ -509,7 +501,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
             if (hasConflict(local, remote)) {
               setPendingConflict({ cloudSession: live, local, remote });
             } else {
-              try { localStorage.setItem(LOCAL_ACCOUNT_KEY, live.user.id); } catch {}
+              writeLocal(LOCAL_ACCOUNT_KEY, live.user.id);
             }
           } catch {
             // Stale-session refetch failed (e.g. 401 after revocation) —
@@ -538,7 +530,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
           await mergeNow(current.cloudSession);
         }
         try {
-          localStorage.setItem(LOCAL_ACCOUNT_KEY, current.cloudSession.user.id);
+          writeLocal(LOCAL_ACCOUNT_KEY, current.cloudSession.user.id);
         } catch {}
         // Only NOW is it safe to clear the conflict — the network call has
         // either succeeded or thrown, and the dialog has surfaced the error.
@@ -585,7 +577,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
    */
   const signOutToLogin = React.useCallback(() => {
     try {
-      sessionStorage.setItem(SESSION_EXPIRED_FLAG, "1");
+      writeSession(SESSION_EXPIRED_FLAG, "1");
     } catch {
       // ignore
     }

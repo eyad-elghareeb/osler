@@ -1,3 +1,4 @@
+import { readLocal } from "@/lib/osler/local";
 import { storage, videoProgress, videoWatch } from "@/lib/osler/storage";
 import type { SyncPayload } from "./sync-protocol";
 import { assertSaneTimestamps } from "./p2p-guard";
@@ -73,7 +74,7 @@ export async function buildExportPayload(): Promise<SyncPayload> {
   return {
     timestamp: Date.now(),
     senderName: typeof window !== "undefined"
-      ? localStorage.getItem("osler_sync_device_name") ?? "Osler User"
+      ? readLocal("osler_sync_device_name") ?? "Osler User"
       : "Osler User",
     data,
   };

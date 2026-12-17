@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { geminiApiBase } from "@/lib/osler/gemini-url";
 
 // Same storage key + validation as settings/ai-section.tsx and
@@ -30,9 +31,7 @@ const FEATURES = [
 
 export function AiStep() {
   const { t } = useI18n();
-  const [key, setKey] = React.useState(() =>
-    typeof window !== "undefined" ? localStorage.getItem(API_KEY_STORAGE) || "" : "",
-  );
+  const [key, setKey] = React.useState(() => readLocal(API_KEY_STORAGE) ?? "");
   const [saved, setSaved] = React.useState(false);
   const [invalid, setInvalid] = React.useState(false);
   const [testing, setTesting] = React.useState(false);
@@ -45,14 +44,12 @@ export function AiStep() {
       setInvalid(true);
       return;
     }
-    try {
-      localStorage.setItem(API_KEY_STORAGE, trimmed);
-      setSaved(true);
-      setInvalid(false);
-      haptic("success");
-    } catch {
-      // private mode — key just won't persist
-    }
+    // A refused write must not show the green "Saved": the key sits in the
+    // field, but every AI feature reads it back from storage.
+    if (!writeLocal(API_KEY_STORAGE, trimmed)) return;
+    setSaved(true);
+    setInvalid(false);
+    haptic("success");
   };
 
   const testKey = async () => {

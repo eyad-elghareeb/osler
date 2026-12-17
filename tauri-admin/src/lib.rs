@@ -26,6 +26,7 @@ pub mod secret_store;
 pub mod setup;
 pub mod upstream;
 pub mod update_signature;
+pub mod upgrade;
 pub mod worker_logs;
 
 /// Library version string. Matches Cargo.toml `version`.

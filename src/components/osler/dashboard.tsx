@@ -59,6 +59,7 @@ import { DashboardInsights } from "./dashboard-insights";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, routeForContentNode } from "@/lib/osler/deep-link";
 import { useOslerSession } from "@/lib/osler/session-context";
+import { dateLocale } from "@/lib/osler/i18n";
 import {
   useActiveSession,
   ResumeSessionDialog,
@@ -119,20 +120,33 @@ export function Dashboard({
   // pack JSON fetched). Recent packs + continue card need node metadata, so
   // the dashboard no longer waits for every pack's data files to hydrate.
   const [leaves, setLeaves] = React.useState<ContentTreeNode[] | null>(() => getCachedAllCategoryLeaves());
+  // Set when no category could be read at all. The dashboard's empty state is
+  // "you have no packs", which must never be shown because a read failed.
+  const [leavesFailed, setLeavesFailed] = React.useState(false);
 
   const loadLeavesData = React.useCallback(() => {
     const types = enabledEngines().filter((t) => t !== "library");
     const folders = [...new Set(types)];
     Promise.all(
-      folders.map((type) => loadCategoryTree(type).catch(() => [] as ContentTreeNode[]))
+      folders.map((type) =>
+        loadCategoryTree(type)
+          .then((tree) => ({ ok: true, tree }))
+          .catch(() => ({ ok: false, tree: [] as ContentTreeNode[] })),
+      ),
     )
-      .then((trees) => {
+      .then((results) => {
         const byUid = new Map(
-          trees.flatMap((tree) => flattenTree(tree)).map((n) => [n.uid, n]),
+          results.flatMap((r) => flattenTree(r.tree)).map((n) => [n.uid, n]),
         );
         setLeaves([...byUid.values()]);
+        // Partial failure still renders what loaded; only a total miss is a
+        // failure the student has to see.
+        setLeavesFailed(results.length > 0 && !results.some((r) => r.ok));
       })
-      .catch(() => setLeaves([]));
+      .catch(() => {
+        setLeaves([]);
+        setLeavesFailed(true);
+      });
   }, []);
 
   React.useEffect(() => {
@@ -430,6 +444,29 @@ export function Dashboard({
   // instead of flashing zeros and popping in.
   if (leaves === null || !hydrated) {
     return <HubSkeleton hero statCount={4} cardCount={3} />;
+  }
+
+  if (leavesFailed) {
+    return (
+      <div className="osler-page flex-1 min-h-0">
+        <div className="osler-page__inner--wide">
+          <div className="flex flex-col items-start gap-3 rounded-xl border border-border bg-card p-5">
+            <p className="text-sm font-medium">{t("dash.contentLoadFailed")}</p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setLeaves(null);
+                setLeavesFailed(false);
+                loadLeavesData();
+              }}
+            >
+              {t("common.retry")}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -758,7 +795,7 @@ function ContinueHeroCard({
   onOpenArticle: (id: string) => void;
   onOpenVideo: (id: string) => void;
 }) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const Icon =
     item.kind === "video"
       ? PlayCircle
@@ -846,7 +883,7 @@ function ContinueHeroCard({
               <span className="flex items-center gap-1 text-muted-foreground">
                 <Clock className="size-3" />
                 {item.progress.lastAttempt
-                  ? new Date(item.progress.lastAttempt).toLocaleDateString()
+                  ? new Date(item.progress.lastAttempt).toLocaleDateString(dateLocale(lang))
                   : ""}
               </span>
             </div>

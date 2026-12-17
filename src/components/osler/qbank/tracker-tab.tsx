@@ -36,7 +36,7 @@ import {
   type FullQuestion, type PdfExportConfig,
 } from "@/lib/osler/pdf";
 import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
-import { ensureUiLang, loadUiLang } from "@/lib/osler/i18n";
+import { dateLocale, ensureUiLang, loadUiLang } from "@/lib/osler/i18n";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useExamTries } from "@/components/osler/exams/tracker-exam-results";
@@ -1422,7 +1422,7 @@ export function TrackerTab({
                         {formatTime(durationSec)}
                       </span>
                       <span aria-hidden>·</span>
-                      <span>{new Date(s.startedAt).toLocaleDateString()}</span>
+                      <span>{new Date(s.startedAt).toLocaleDateString(dateLocale(lang))}</span>
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">

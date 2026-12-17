@@ -10,6 +10,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { startBackgroundPrecaching } from "@/lib/osler/precache";
 import { WelcomeStep } from "./welcome-step";
 import { TourStep } from "./tour-step";
@@ -29,21 +30,14 @@ import { ConsentStep } from "./consent-step";
 const ONBOARDING_KEY = "osler-onboarding-complete";
 
 export function isOnboardingComplete(): boolean {
-  try {
-    return !!localStorage.getItem(ONBOARDING_KEY);
-  } catch {
-    // Storage blocked (private mode) — never trap the user in the wizard.
-    return true;
-  }
+  // Storage blocked (private mode) reads as complete: never trap the user in
+  // the wizard because the flag cannot be written.
+  return readLocal(ONBOARDING_KEY) !== null;
 }
 
 function markOnboardingComplete(withConsent: boolean) {
-  try {
-    localStorage.setItem(ONBOARDING_KEY, "1");
-    if (withConsent) localStorage.setItem("osler_cookie_consent", "1");
-  } catch {
-    // ignore — private mode
-  }
+  writeLocal(ONBOARDING_KEY, "1");
+  if (withConsent) writeLocal("osler_cookie_consent", "1");
 }
 
 const STEPS = [WelcomeStep, TourStep, GoalStep, LanguageStep, ThemeStep, AiStep, SyncStep, InstallStep, PermissionsStep, ConsentStep];

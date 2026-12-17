@@ -1,0 +1,303 @@
+"use client";
+
+import * as React from "react";
+import { AlertTriangle, CheckCircle2, CloudUpload, Loader2, RotateCcw, ScanSearch } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { dateLocale } from "@/lib/osler/i18n";
+import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
+import { useToast } from "@/hooks/use-toast";
+import {
+  adminApi,
+  errText,
+  type AdminDryRun,
+  type AdminDryRunItem,
+  type AdminPublishBatch,
+  type AdminUndoResult,
+} from "@/components/osler/admin/admin-api";
+
+/**
+ * The content pipeline: look before publishing, then publish, then be able to
+ * take it back.
+ *
+ * The dry run is the whole point. It reports what a publish would change, what
+ * it would refuse and why, and how many files it would move — so a tree of
+ * forty files is checked before one of them reaches a student. Everything the
+ * worker sends back is a code, never a sentence, because this screen is
+ * translated and English prose from the server would appear verbatim inside an
+ * Arabic panel.
+ *
+ * Undo is deliberately not a "revert everything" button: files that someone
+ * else has published over since are reported as conflicts and left alone.
+ */
+
+const KIND_TONE: Record<NonNullable<AdminDryRunItem["kind"]>, string> = {
+  new: "bg-success-soft text-success border-success/30",
+  changed: "bg-warning-soft text-warning border-warning/30",
+  unchanged: "bg-muted text-muted-foreground border-border",
+};
+
+function formatDate(ts: number, lang: Parameters<typeof dateLocale>[0]): string {
+  return new Date(ts).toLocaleString(dateLocale(lang), { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** R2 keys are Latin script: isolate them so an Arabic page keeps their order. */
+function KeyText({ value }: { value: string }) {
+  return (
+    <span className="font-mono text-xs break-all" dir="ltr" style={{ unicodeBidi: "isolate" }}>
+      {value}
+    </span>
+  );
+}
+
+export function PipelinePanel() {
+  const { t, lang } = useI18n();
+  const { toast } = useToast();
+  const [report, setReport] = React.useState<AdminDryRun | null>(null);
+  const [batches, setBatches] = React.useState<AdminPublishBatch[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  // A failed load is not an empty history. Without this the panel told an admin
+  // "No batches yet" when the request had actually failed, which reads as "you
+  // have never published anything" — a different and wrong claim.
+  const [batchesFailed, setBatchesFailed] = React.useState(false);
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [undoResult, setUndoResult] = React.useState<AdminUndoResult | null>(null);
+  const [publishResult, setPublishResult] = React.useState<{ published: number; remaining: number } | null>(null);
+
+  const loadBatches = React.useCallback(async () => {
+    try {
+      const result = await adminApi.listBatches();
+      setBatches(result.batches ?? []);
+      setBatchesFailed(false);
+    } catch (e) {
+      setBatchesFailed(true);
+      setError(errText(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadBatches();
+  }, [loadBatches]);
+
+  const runDryRun = React.useCallback(async () => {
+    setBusy("dry-run");
+    setError(null);
+    setPublishResult(null);
+    setUndoResult(null);
+    try {
+      const result = await adminApi.pipelineDryRun();
+      setReport(result);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(null);
+    }
+  }, []);
+
+  const publish = React.useCallback(async () => {
+    if (!report) return;
+    const keys = report.items.filter((i) => i.block === null && i.kind !== "unchanged").map((i) => i.key);
+    if (!keys.length) return;
+    setBusy("publish");
+    try {
+      const result = await adminApi.publishBatch(keys);
+      setPublishResult({ published: result.published.length, remaining: result.remaining });
+      toast({ title: t("admin.pipeline.published", { n: result.published.length }) });
+      setReport(null);
+      await loadBatches();
+    } catch (e) {
+      // Same as the undo path: keep the reason after the toast is gone.
+      console.error("pipeline publish failed", e);
+      toast({ title: errText(e), variant: "destructive" });
+    } finally {
+      setBusy(null);
+    }
+  }, [report, loadBatches, t, toast]);
+
+  const undo = React.useCallback(async (batchId: string) => {
+    setBusy(batchId);
+    try {
+      const result = await adminApi.undoBatch(batchId);
+      setUndoResult(result);
+      await loadBatches();
+    } catch (e) {
+      // The toast carries the worker's reason while it is on screen; the
+      // console line keeps it afterwards and feeds the js_error series.
+      console.error("pipeline undo failed", e);
+      toast({ title: errText(e), variant: "destructive" });
+    } finally {
+      setBusy(null);
+    }
+  }, [loadBatches, toast]);
+
+  if (loading) return <LoadingState label={t("admin.pipeline.loading")} />;
+
+  const publishableKeys = report ? report.items.filter((i) => i.block === null && i.kind !== "unchanged") : [];
+
+  return (
+    <div className="space-y-8">
+      {error ? (
+        <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      {/* Dry run */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button onClick={() => void runDryRun()} disabled={busy === "dry-run"} className="gap-2">
+            {busy === "dry-run" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <ScanSearch className="h-4 w-4" aria-hidden />}
+            {t("admin.pipeline.dryRun")}
+          </Button>
+          {report ? (
+            <Button
+              onClick={() => void publish()}
+              disabled={busy === "publish" || publishableKeys.length === 0}
+              variant="default"
+              className="gap-2"
+            >
+              {busy === "publish" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <CloudUpload className="h-4 w-4" aria-hidden />}
+              {t("admin.pipeline.publishCount", { n: publishableKeys.length })}
+            </Button>
+          ) : null}
+        </div>
+
+        {publishResult ? (
+          <p className="text-sm text-muted-foreground">
+            {t("admin.pipeline.publishResult", { published: publishResult.published, remaining: publishResult.remaining })}
+          </p>
+        ) : null}
+
+        {report ? (
+          <>
+            <p className="text-sm font-medium">{t(`admin.pipeline.verdict.${report.verdict}` as "admin.pipeline.verdict.ready")}</p>
+            <p className="text-sm text-muted-foreground">
+              {t("admin.pipeline.counts", {
+                checked: report.checked,
+                new: report.counts.new,
+                changed: report.counts.changed,
+                unchanged: report.counts.unchanged,
+                blocked: report.counts.blocked,
+              })}
+            </p>
+            {report.partial ? <p className="text-xs text-warning">{t("admin.pipeline.partial")}</p> : null}
+            {report.blocks.length ? (
+              <ul className="space-y-1">
+                {report.blocks.map((code) => (
+                  <li key={code} className="flex items-start gap-2 text-sm text-warning">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <span>{t(`admin.pipeline.block.${code}` as "admin.pipeline.block.invalid_key")}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            {report.items.length === 0 ? (
+              <EmptyState icon={CheckCircle2} title={t("admin.pipeline.empty")} description={t("admin.pipeline.emptyHint")} />
+            ) : (
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full text-sm">
+                  <thead className="bg-muted/40 text-start">
+                    <tr>
+                      <th className="p-2 font-medium">{t("admin.pipeline.col.file")}</th>
+                      <th className="p-2 font-medium">{t("admin.pipeline.col.category")}</th>
+                      <th className="p-2 font-medium">{t("admin.pipeline.col.change")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.items.map((item) => (
+                      <tr key={item.key} className="border-t border-border align-top">
+                        <td className="p-2">
+                          <KeyText value={item.key.replace(/^content-staging\//, "")} />
+                          {item.errors.length ? (
+                            <ul className="mt-1 space-y-0.5">
+                              {item.errors.map((message) => (
+                                <li key={message} className="text-xs text-destructive" dir="auto">{message}</li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </td>
+                        <td className="p-2">
+                          <KeyText value={item.category || "—"} />
+                        </td>
+                        <td className="p-2">
+                          {item.block ? (
+                            <Badge variant="outline" className="border-destructive/30 text-destructive">
+                              {t(`admin.pipeline.block.${item.block}` as "admin.pipeline.block.invalid_key")}
+                            </Badge>
+                          ) : item.kind ? (
+                            <Badge variant="outline" className={KIND_TONE[item.kind]}>
+                              {t(`admin.pipeline.kind.${item.kind}` as "admin.pipeline.kind.new")}
+                            </Badge>
+                          ) : null}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {report.truncated ? <p className="text-xs text-muted-foreground">{t("admin.pipeline.truncated")}</p> : null}
+          </>
+        ) : null}
+      </section>
+
+      {/* Undo result */}
+      {undoResult ? (
+        <section className="rounded-lg border border-border p-3 text-sm">
+          <p className="font-medium">{t(`admin.pipeline.undoVerdict.${undoResult.verdict}` as "admin.pipeline.undoVerdict.clean")}</p>
+          <p className="mt-1 text-muted-foreground">
+            {t("admin.pipeline.undoCounts", { restored: undoResult.restored.length, deleted: undoResult.deleted.length, conflicts: undoResult.conflicts.length })}
+          </p>
+          {undoResult.conflicts.length ? (
+            <ul className="mt-2 space-y-1">
+              {undoResult.conflicts.map((c) => (
+                <li key={c.dstKey} className="text-xs text-warning">
+                  <KeyText value={c.dstKey} /> — {t("admin.pipeline.undoConflict")}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
+
+      {/* Batches */}
+      <section className="space-y-3">
+        <h3 className="text-sm font-semibold">{t("admin.pipeline.batches.title")}</h3>
+        {batches.length === 0 ? (
+          batchesFailed ? (
+            <EmptyState icon={RotateCcw} title={t("admin.pipeline.batches.loadFailed")} description={t("admin.pipeline.batches.loadFailedHint")} />
+          ) : (
+            <EmptyState icon={RotateCcw} title={t("admin.pipeline.batches.empty")} description={t("admin.pipeline.batches.emptyHint")} />
+          )
+        ) : (
+          <ul className="space-y-2">
+            {batches.map((batch) => (
+              <li key={batch.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3">
+                <div className="min-w-0">
+                  <p className="text-sm">
+                    {t("admin.pipeline.batches.line", { files: batch.files, published: batch.published, failed: batch.failed })}
+                  </p>
+                  <p className="text-xs text-muted-foreground">{formatDate(batch.created_at, lang)}</p>
+                </div>
+                {batch.status === "undone" ? (
+                  <Badge variant="outline">{t("admin.pipeline.batches.undone")}</Badge>
+                ) : (
+                  <Button size="sm" variant="outline" onClick={() => void undo(batch.id)} disabled={busy === batch.id} className="gap-1.5">
+                    {busy === batch.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RotateCcw className="h-3.5 w-3.5" aria-hidden />}
+                    {t("admin.pipeline.batches.undo")}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

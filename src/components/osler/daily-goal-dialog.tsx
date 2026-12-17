@@ -27,6 +27,8 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget }: DailyGoal
   const [target, setTarget] = React.useState<number>(currentTarget);
   const [isCustom, setIsCustom] = React.useState<boolean>(() => !GOAL_PRESETS.some((p) => p.value === currentTarget));
   const [customValue, setCustomValue] = React.useState<string>(() => String(currentTarget));
+  // A refused write must not close the dialog as if the goal had been set.
+  const [saveFailed, setSaveFailed] = React.useState(false);
 
   React.useEffect(() => {
     if (open) {
@@ -34,6 +36,8 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget }: DailyGoal
       const isPreset = GOAL_PRESETS.some((p) => p.value === currentTarget);
       setIsCustom(!isPreset);
       setCustomValue(String(currentTarget));
+      // The warning belongs to the last attempt, not to this opening.
+      setSaveFailed(false);
     }
   }, [open, currentTarget]);
 
@@ -46,7 +50,13 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget }: DailyGoal
 
   const handleSave = async () => {
     const finalTarget = isCustom ? parseInt(customValue, 10) || 50 : target;
-    await dailyGoal.save({ target: Math.max(5, finalTarget) });
+    try {
+      await dailyGoal.save({ target: Math.max(5, finalTarget) });
+    } catch {
+      setSaveFailed(true);
+      return;
+    }
+    setSaveFailed(false);
     haptic("success");
     onOpenChange(false);
   };
@@ -132,6 +142,11 @@ export function DailyGoalDialog({ open, onOpenChange, currentTarget }: DailyGoal
           </div>
         </div>
 
+        {saveFailed && (
+          <p className="text-2xs font-medium text-amber-600 dark:text-amber-400">
+            {t("dash.goal.saveFailed")}
+          </p>
+        )}
         <div className="flex items-center justify-end gap-2 pt-2">
           <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
             {t("common.cancel")}

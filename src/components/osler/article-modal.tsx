@@ -47,6 +47,7 @@ import { usePlatform } from "@/hooks/use-platform";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 import { AUTHORED_FRAME_SANDBOX } from "@/lib/osler/frame-sandbox";
+import { toast } from "@/hooks/use-toast";
 
 
 interface FloatingArticleModalProps {
@@ -223,12 +224,22 @@ export function FloatingArticleModal({
     onOpenArticle?.(id);
   };
 
+  const { t, rtl } = useI18n();
   const toggleBookmark = React.useCallback(() => {
     if (!activeId) return;
+    const wasBookmarked = bookmarks.has(activeId);
     // Deletion is a first-class LWW tombstone (storage layer), so an
     // un-bookmark survives cross-device sync instead of resurrecting.
-    setBookmarks(new Set(articleBookmarks.toggle(activeId)));
-  }, [activeId]);
+    articleBookmarks.toggle(activeId);
+    // Read the store back instead of trusting the toggle's return: when the
+    // write is refused the store keeps the old state, and the icon must not
+    // claim a bookmark the browser never kept.
+    const next = new Set(articleBookmarks.live());
+    setBookmarks(next);
+    if (next.has(activeId) === wasBookmarked) {
+      toast({ title: t("library.bookmarkSaveFailed"), variant: "destructive" });
+    }
+  }, [activeId, bookmarks, t]);
 
   // Keyboard shortcuts
   React.useEffect(() => {
@@ -254,7 +265,6 @@ export function FloatingArticleModal({
     }
   }, [articleId]);
 
-  const { t, rtl } = useI18n();
   const platform = usePlatform();
   const isPhone = platform.isPhone;
 

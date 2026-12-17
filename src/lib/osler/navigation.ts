@@ -69,6 +69,8 @@ export function useCurrentView(): OslerView {
       return "study-tracker";
     case "notes":
       return "notes";
+    case "cram":
+      return "cram";
     case "profile":
       return "profile";
     case "settings":
@@ -132,6 +134,8 @@ export function routeFor(
       if (params?.article) q.set("article", params.article);
       return q.size > 0 ? `/library/?${q.toString()}` : "/library/";
     }
+    case "cram":
+      return "/cram/";
     case "qbank": {
       const q = new URLSearchParams();
       if (params?.uid) q.set("uid", params.uid);

@@ -16,11 +16,12 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useI18n } from "@/components/osler/i18n-provider";
-import type { StringKey } from "@/lib/osler/i18n";
+import { dateLocale, type StringKey } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import { isTextInput } from "@/lib/osler/shortcuts";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
+import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
 import { EmptyState, LoadingState, SectionHeading } from "@/components/osler/ui-primitives";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -65,7 +66,7 @@ const PROGRESS_LABEL: Record<BatchKind, StringKey> = {
 };
 
 export function ReviewQueue() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { toast } = useToast();
   const router = useRouter();
 
@@ -573,6 +574,13 @@ export function ReviewQueue() {
     return <LoadingState label={t("common.loading")} />;
   }
 
+  // A failed load is not an all-clear. `failed` was set by the pending-queue
+  // loader and never read, so an unreachable Worker rendered "Nothing to
+  // review: all clear." on the queue that decides whether content ships.
+  if (failed && items.length === 0 && stagedGroups.length === 0) {
+    return <LoadFailedState onRetry={load} />;
+  }
+
   const empty = items.length === 0 && !stagedLoading && stagedGroups.length === 0;
   if (empty) {
     return (
@@ -732,7 +740,7 @@ export function ReviewQueue() {
                         <span>{t("admin.review.submittedBy", { name: `@${item.creator_username}` })}</span>
                       )}
                       {item.submitted_at && (
-                        <span>{t("admin.review.submittedAt", { date: new Date(item.submitted_at).toLocaleDateString() })}</span>
+                        <span>{t("admin.review.submittedAt", { date: new Date(item.submitted_at).toLocaleDateString(dateLocale(lang)) })}</span>
                       )}
                       {waitDays >= 1 && (
                         <span className={cn(

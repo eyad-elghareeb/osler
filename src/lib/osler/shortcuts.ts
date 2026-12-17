@@ -1,3 +1,4 @@
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import type { StringKey } from "@/lib/osler/i18n";
 
 export type ShortcutScope = "global" | "qbank" | "flashcard" | "reader" | "videos" | "admin";
@@ -110,7 +111,7 @@ export function defaultBindings(): Record<string, string> {
 export function loadBindings(): Record<string, string> {
   if (typeof window === "undefined") return defaultBindings();
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readLocal(STORAGE_KEY);
     if (!raw) return defaultBindings();
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const merged = defaultBindings();
@@ -128,7 +129,7 @@ export function loadBindings(): Record<string, string> {
     }
     if (migrated) {
       try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        writeLocal(STORAGE_KEY, JSON.stringify(merged));
       } catch {}
     }
     return merged;
@@ -137,19 +138,24 @@ export function loadBindings(): Record<string, string> {
   }
 }
 
-export function saveBindings(bindings: Record<string, string>): void {
-  if (typeof window === "undefined") return;
+/** Returns false when the store refused the write, so the caller does not
+ *  show a "Saved" affordance the browser never confirmed. */
+export function saveBindings(bindings: Record<string, string>): boolean {
+  if (typeof window === "undefined") return false;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(bindings));
+    writeLocal(STORAGE_KEY, JSON.stringify(bindings));
     window.dispatchEvent(new CustomEvent("osler:shortcuts-changed"));
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function resetBindings(): Record<string, string> {
   const d = defaultBindings();
   if (typeof window !== "undefined") {
     try {
-      window.localStorage.removeItem(STORAGE_KEY);
+      removeLocal(STORAGE_KEY);
       window.dispatchEvent(new CustomEvent("osler:shortcuts-changed"));
     } catch {}
   }
@@ -242,8 +248,13 @@ export function captureChord(e: KeyboardEvent): string | null {
   return parts.join("+");
 }
 
-export function describeBinding(binding: string): string {
-  if (!binding || !binding.trim()) return "Disabled";
+export function describeBinding(
+  binding: string,
+  /** Localized words for the pieces that are prose rather than keys. The key
+   *  names themselves stay Latin so a chord reads the same everywhere. */
+  words?: { then?: string; disabled?: string },
+): string {
+  if (!binding || !binding.trim()) return words?.disabled ?? "Disabled";
   const isMac = PLATFORM_MAC;
   const chords = parseBinding(binding);
   return chords
@@ -255,7 +266,7 @@ export function describeBinding(binding: string): string {
       parts.push(prettyKey(chord.key));
       return parts.join(isMac ? "" : "+");
     })
-    .join(isMac ? " " : " then ");
+    .join(isMac ? " " : ` ${words?.then ?? "then"} `);
 }
 
 function prettyKey(k: string): string {

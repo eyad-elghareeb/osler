@@ -173,11 +173,11 @@ export function VerifyFolderDialog({
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
+function Stat({ label, value }: { label: string; value: number | null }) {
   return (
     <div className="flex items-baseline justify-between gap-2">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="font-semibold tabular-nums">{formatNumber(value)}</dd>
+      <dd className="font-semibold tabular-nums">{value === null ? "—" : formatNumber(value)}</dd>
     </div>
   );
 }

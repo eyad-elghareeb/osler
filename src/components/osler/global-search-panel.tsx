@@ -11,6 +11,7 @@
  * with kind-specific icons.
  */
 
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { m as Motion } from "framer-motion";
 import {
@@ -95,7 +96,7 @@ export function GlobalSearchPanel({
   const [recent, setRecent] = React.useState<SearchResult[]>([]);
   React.useEffect(() => {
     try {
-      const raw = localStorage.getItem("osler-search-recent");
+      const raw = readLocal("osler-search-recent");
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) setRecent(parsed.slice(0, 5));
@@ -107,7 +108,7 @@ export function GlobalSearchPanel({
     setRecent((prev) => {
       const next = [item, ...prev.filter((r) => r.id !== item.id)].slice(0, 5);
       try {
-        localStorage.setItem("osler-search-recent", JSON.stringify(next));
+        writeLocal("osler-search-recent", JSON.stringify(next));
       } catch {}
       return next;
     });
@@ -122,7 +123,7 @@ export function GlobalSearchPanel({
   const clearRecent = React.useCallback(() => {
     setRecent([]);
     try {
-      localStorage.removeItem("osler-search-recent");
+      removeLocal("osler-search-recent");
     } catch {}
   }, []);
 

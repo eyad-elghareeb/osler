@@ -1,3 +1,5 @@
+import { createBooleanPref } from "@/lib/osler/prefs";
+
 export type PerformanceTier = "constrained" | "standard";
 
 /**
@@ -8,31 +10,39 @@ export type PerformanceTier = "constrained" | "standard";
 const LOW_POWER_KEY = "osler-low-power-mode";
 const LOW_POWER_EVENT = "osler-low-power-changed";
 
+const lowPowerPref = createBooleanPref({
+  key: LOW_POWER_KEY,
+  fallback: false,
+  encode: (enabled) => (enabled ? "true" : null),
+});
+
 export function isLowPowerModeEnabled(): boolean {
   if (typeof window === "undefined") return false;
-  try {
-    return window.localStorage.getItem(LOW_POWER_KEY) === "true";
-  } catch {
-    return false;
-  }
+  return lowPowerPref.get();
 }
 
-export function setLowPowerModeEnabled(enabled: boolean): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (enabled) window.localStorage.setItem(LOW_POWER_KEY, "true");
-    else window.localStorage.removeItem(LOW_POWER_KEY);
-  } catch {
-    /* storage-disabled contexts still apply for this session */
-  }
+/**
+ * Apply the switch. Returns false when the browser refused to store it — the
+ * mode still applies for this session, but Settings has to say so.
+ */
+export function setLowPowerModeEnabled(enabled: boolean): boolean {
+  if (typeof window === "undefined") return false;
+  const persisted = lowPowerPref.set(enabled);
   applyPerformanceTier();
   window.dispatchEvent(new CustomEvent(LOW_POWER_EVENT, { detail: { enabled } }));
+  return persisted;
 }
 
 export function subscribeLowPowerMode(listener: () => void): () => void {
   if (typeof window === "undefined") return () => {};
   window.addEventListener(LOW_POWER_EVENT, listener);
-  const onStorage = (e: StorageEvent) => { if (e.key === LOW_POWER_KEY) listener(); };
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== LOW_POWER_KEY) return;
+    // Another tab made the change, so its value wins over ours.
+    lowPowerPref.resetSession();
+    applyPerformanceTier();
+    listener();
+  };
   window.addEventListener("storage", onStorage);
   return () => {
     window.removeEventListener(LOW_POWER_EVENT, listener);

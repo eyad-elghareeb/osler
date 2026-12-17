@@ -19,6 +19,7 @@
  * not have to re-challenge a device that already holds one.
  */
 
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { getConfig } from "./config";
 
 const STORAGE_KEY = "osler-guest-credential";
@@ -54,7 +55,7 @@ export function resolveContentApiUrl(): string | null {
 function readStorage(): GuestCredential | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readLocal(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<GuestCredential>;
     if (typeof parsed?.token !== "string" || !parsed.token || typeof parsed.expiresAt !== "number") return null;
@@ -67,8 +68,8 @@ function readStorage(): GuestCredential | null {
 function writeStorage(value: GuestCredential | null): void {
   if (typeof window === "undefined") return;
   try {
-    if (value) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
-    else window.localStorage.removeItem(STORAGE_KEY);
+    if (value) writeLocal(STORAGE_KEY, JSON.stringify(value));
+    else removeLocal(STORAGE_KEY);
   } catch {
     /* private mode / quota — the in-memory copy still works for this session */
   }

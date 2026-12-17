@@ -18,6 +18,7 @@ import { haptic } from "@/lib/osler/native";
 import { randomId } from "@/lib/osler/random";
 import { adminApi, AdminApiError, errText, type AdminUser } from "@/components/osler/admin/admin-api";
 import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
+import { dateLocale, type UiLang } from "@/lib/osler/i18n";
 import {
   ANNOUNCEMENTS_R2_KEY,
   NOTIF_SETTINGS_R2_KEY,
@@ -25,8 +26,8 @@ import {
   type Announcement,
 } from "@/lib/osler/notifications";
 
-function formatDate(ts: number): string {
-  return new Date(ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+function formatDate(ts: number, lang: UiLang): string {
+  return new Date(ts).toLocaleString(dateLocale(lang), { dateStyle: "medium", timeStyle: "short" });
 }
 
 async function readAnnouncements(): Promise<Announcement[]> {
@@ -407,7 +408,7 @@ export function NotificationsAdmin() {
                   {lang === "ar" && a.bodyAr ? a.bodyAr : a.body}
                 </p>
                 <div className="mt-1 flex items-center gap-2 flex-wrap text-xs text-muted-foreground tabular-nums">
-                  <span>{formatDate(a.createdAt)}</span>
+                  <span>{formatDate(a.createdAt, lang)}</span>
                   {a.targetUsername && (
                     <span className="inline-flex items-center gap-1 rounded-md border border-info/30 bg-info-soft px-1.5 py-0.5 font-medium text-info">
                       <UserSearch className="size-3" />

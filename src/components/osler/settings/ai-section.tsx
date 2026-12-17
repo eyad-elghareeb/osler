@@ -1,5 +1,6 @@
 "use client";
 
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { Sparkles, Trash2, Check, Save, Undo2, Cloud } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -13,6 +14,7 @@ import { FormField } from "@/components/osler/ui-primitives";
 import {
   GEMINI_MODELS as MODELS,
   GEMINI_LIVE_MODELS as OSCE_VOICE_MODELS,
+  modelOptionLabel,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GEMINI_LIVE_MODEL,
 } from "@/lib/osler/gemini-models";
@@ -41,19 +43,23 @@ interface AiFormState {
 
 function loadAiForm(): AiFormState {
   return {
-    apiKey: (typeof window !== "undefined" && localStorage.getItem(STORAGE_KEYS.apiKey)) || "",
-    model: (typeof window !== "undefined" && localStorage.getItem(STORAGE_KEYS.model)) || DEFAULT_GEMINI_MODEL,
-    maxWait: (typeof window !== "undefined" && localStorage.getItem(STORAGE_KEYS.maxWait)) || "30",
+    apiKey: readLocal(STORAGE_KEYS.apiKey) ?? "",
+    model: readLocal(STORAGE_KEYS.model) ?? DEFAULT_GEMINI_MODEL,
+    maxWait: readLocal(STORAGE_KEYS.maxWait) ?? "30",
   };
 }
 
-function saveAiForm(state: AiFormState): void {
-  localStorage.setItem(STORAGE_KEYS.apiKey, state.apiKey);
-  localStorage.setItem(STORAGE_KEYS.model, state.model);
-  localStorage.setItem(STORAGE_KEYS.maxWait, state.maxWait);
+/** Store the form. Returns false when the browser refused it, so the section
+ *  cannot show a green "Saved" over a write that never landed. */
+function saveAiForm(state: AiFormState): boolean {
+  const wrote =
+    writeLocal(STORAGE_KEYS.apiKey, state.apiKey) &&
+    writeLocal(STORAGE_KEYS.model, state.model) &&
+    writeLocal(STORAGE_KEYS.maxWait, state.maxWait);
   // A locally-edited key is no longer a pristine cloud-synced copy, so the
   // removal-reconciliation flag no longer applies.
-  localStorage.removeItem(GEMINI_CLOUD_SYNCED_FLAG);
+  removeLocal(GEMINI_CLOUD_SYNCED_FLAG);
+  return wrote;
 }
 
 /**
@@ -151,6 +157,9 @@ export function AiSettingsSection() {
   const [draft, setDraft] = React.useState<AiFormState>(() => saved);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const [justSaved, setJustSaved] = React.useState(false);
+  // Which write the browser refused, if any. The form keeps the values the
+  // user typed, but nothing may claim they were saved or cleared.
+  const [saveRefused, setSaveRefused] = React.useState<null | "save" | "clear">(null);
   const [testing, setTesting] = React.useState(false);
   const [testResult, setTestResult] = React.useState<string | null>(null);
   const [cloudSynced, setCloudSynced] = React.useState(false);
@@ -158,12 +167,15 @@ export function AiSettingsSection() {
   // the Live API WebSocket setup can read it on every connection without a
   // round-trip through the cloud DB.
   const [liveTranscripts, setLiveTranscripts] = React.useState<boolean>(() =>
-    typeof window !== "undefined" && localStorage.getItem(OSCE_STORAGE_KEYS.liveTranscripts) === "true"
+    readLocal(OSCE_STORAGE_KEYS.liveTranscripts) === "true"
   );
   const toggleLiveTranscripts = React.useCallback(() => {
     setLiveTranscripts((prev) => {
       const next = !prev;
-      localStorage.setItem(OSCE_STORAGE_KEYS.liveTranscripts, String(next));
+      // A refused write must not throw out of the updater: the switch still
+      // flips for this session and the OSCE studio falls back to its default
+      // on reload.
+      writeLocal(OSCE_STORAGE_KEYS.liveTranscripts, String(next));
       return next;
     });
   }, []);
@@ -186,15 +198,18 @@ export function AiSettingsSection() {
   const setField = <K extends keyof AiFormState>(key: K, value: AiFormState[K]) => {
     setDraft((d) => ({ ...d, [key]: value }));
     setErrors((prev) => { const next = { ...prev }; delete next[key]; return next; });
+    // The warning is about the last attempt, not this draft.
+    setSaveRefused(null);
   };
 
   const handleSave = () => {
     const errs = validateAiForm(draft, t);
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
-    saveAiForm(draft);
+    const wrote = saveAiForm(draft);
     setSaved(draft);
-    setJustSaved(true);
+    setSaveRefused(wrote ? null : "save");
+    setJustSaved(wrote);
     setTimeout(() => setJustSaved(false), 2000);
     // Async push to the cloud DB. The local copy is already saved, so a failure
     // never blocks the save - but it must not be reported as a sync either.
@@ -219,9 +234,12 @@ export function AiSettingsSection() {
     const next = { ...draft, apiKey: "" };
     setDraft(next);
     setErrors((prev) => { const n = { ...prev }; delete n.apiKey; return n; });
-    saveAiForm(next);
+    const wrote = saveAiForm(next);
     setSaved(next);
-    setJustSaved(true);
+    // A refused clear leaves the key on the device while the field reads
+    // empty, which is the worst version of this: the user believes it is gone.
+    setSaveRefused(wrote ? null : "clear");
+    setJustSaved(wrote);
     setTimeout(() => setJustSaved(false), 2000);
     // Also clear the cloud copy. This one cannot fail quietly: the user just
     // asked for their key to be gone, and a key left in the cloud while the
@@ -314,7 +332,7 @@ export function AiSettingsSection() {
               className="w-full h-9 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
             >
               {MODELS.map(([id, label]) => (
-                <option key={id} value={id}>{label}</option>
+                <option key={id} value={id}>{modelOptionLabel(label, t)}</option>
               ))}
             </select>
           </FormField>
@@ -363,12 +381,12 @@ export function AiSettingsSection() {
               >
                 <select
                   id="ai-live-model"
-                  value={typeof window !== "undefined" ? localStorage.getItem(OSCE_STORAGE_KEYS.liveModel) || DEFAULT_GEMINI_LIVE_MODEL : DEFAULT_GEMINI_LIVE_MODEL}
-                  onChange={(e) => { localStorage.setItem(OSCE_STORAGE_KEYS.liveModel, e.target.value); }}
+                  value={readLocal(OSCE_STORAGE_KEYS.liveModel) || DEFAULT_GEMINI_LIVE_MODEL}
+                  onChange={(e) => { writeLocal(OSCE_STORAGE_KEYS.liveModel, e.target.value); }}
                   className="w-full h-9 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
                 >
                   {OSCE_VOICE_MODELS.map(([id, label]) => (
-                    <option key={id} value={id}>{label}</option>
+                    <option key={id} value={id}>{modelOptionLabel(label, t)}</option>
                   ))}
                 </select>
               </FormField>
@@ -379,8 +397,8 @@ export function AiSettingsSection() {
               >
                 <select
                   id="ai-tts-rate"
-                  value={typeof window !== "undefined" ? localStorage.getItem(OSCE_STORAGE_KEYS.ttsRate) || "0.95" : "0.95"}
-                  onChange={(e) => { localStorage.setItem(OSCE_STORAGE_KEYS.ttsRate, e.target.value); }}
+                  value={readLocal(OSCE_STORAGE_KEYS.ttsRate) || "0.95"}
+                  onChange={(e) => { writeLocal(OSCE_STORAGE_KEYS.ttsRate, e.target.value); }}
                   className="w-full h-9 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
                 >
                   <option value="0.5">{t("settings.ai.ttsRate.slow")}</option>
@@ -428,6 +446,11 @@ export function AiSettingsSection() {
             <Trash2 className="size-3 me-1" /> {t("settings.ai.clearKey")}
           </Button>
         </div>
+        {saveRefused && (
+          <p className="text-2xs font-medium text-amber-600 dark:text-amber-400 pt-2">
+            {t(saveRefused === "clear" ? "settings.ai.clearRefused" : "settings.ai.saveRefused")}
+          </p>
+        )}
       </div>
     </Card>
   );

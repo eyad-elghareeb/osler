@@ -1,18 +1,13 @@
 import { resolveContentAsset } from "@/lib/osler/richtext";
+import { readLocal } from "@/lib/osler/local";
 import type { OsceStation, OsceDataImage, OsceExaminer } from "@/lib/osler/types";
 import {
-  GEMINI_MODELS,
-  GEMINI_LIVE_MODELS,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GEMINI_LIVE_MODEL,
 } from "@/lib/osler/gemini-models";
 import { geminiRequest, hasGeminiAccess, hasGeminiProxy } from "@/lib/osler/gemini-transport";
 
-export const MODELS: [string, string][] = GEMINI_MODELS.map(([id, label]) => [id, label]);
-
 // Live API is now the default voice path, with server-side transcription opt-in.
-export const LIVE_MODELS: [string, string][] = GEMINI_LIVE_MODELS.map(([id, label]) => [id, label]);
-
 export const MAX_TURNS = 30;
 export const WARN_TURNS = 25;
 export const EXAM_TIME = 480;
@@ -384,7 +379,7 @@ export function scoreDataInterp(raw: string): ExamResult | null {
 
 export function getApiKey(): string {
   if (typeof window === "undefined") return "";
-  return localStorage.getItem(API_KEY) || "";
+  return readLocal(API_KEY) ?? "";
 }
 
 export function hasApiKey(): boolean {
@@ -395,11 +390,12 @@ export function hasApiKey(): boolean {
 
 export function getModel(): string {
   if (typeof window === "undefined") return DEFAULT_GEMINI_MODEL;
-  return localStorage.getItem(API_MODEL) || DEFAULT_GEMINI_MODEL;
+  return readLocal(API_MODEL) ?? DEFAULT_GEMINI_MODEL;
 }
 
 export function getLiveModel(): string {
-  return localStorage.getItem(LIVE_MODEL_KEY) || DEFAULT_GEMINI_LIVE_MODEL;
+  if (typeof window === "undefined") return DEFAULT_GEMINI_LIVE_MODEL;
+  return readLocal(LIVE_MODEL_KEY) ?? DEFAULT_GEMINI_LIVE_MODEL;
 }
 
 export type GeminiInlineData = { mimeType: string; data: string };

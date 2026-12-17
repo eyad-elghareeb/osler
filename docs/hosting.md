@@ -490,7 +490,7 @@ npx wrangler r2 object get osler-content/content/library/abc123/published.json /
 
 ### Backups
 
-- **D1**: `npx wrangler d1 export osler-cloud --remote --output=backup.sql`
+- **D1**: the Instance Generator's table-by-table backup (`--no-schema` per table, leaving out `content_fts`, which the schema's triggers rebuild). A whole-database `wrangler d1 export` refuses this schema: it contains an FTS5 virtual table. See `docs/instance-backup-and-restore.md`.
 - **R2**: Use `r2 object get` per object or a script that walks the prefix tree
 - **VPS / Docker**: retain the previous static build and Docker image tags for frontend rollback. User study progress is stored in each browser; back up D1 and R2 for cloud data. A custom backend's database needs its own backup plan.
 

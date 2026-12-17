@@ -1,5 +1,6 @@
 "use client";
 
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { m as Motion } from "framer-motion";
@@ -26,7 +27,7 @@ const STORAGE_PREFIX = "osler-walkthrough-v2-";
 export function isWalkthroughCompleted(tour: TourId): boolean {
   if (typeof window === "undefined") return true;
   try {
-    return localStorage.getItem(`${STORAGE_PREFIX}${tour}`) === "1";
+    return readLocal(`${STORAGE_PREFIX}${tour}`) === "1";
   } catch {
     return true;
   }
@@ -35,19 +36,23 @@ export function isWalkthroughCompleted(tour: TourId): boolean {
 export function markWalkthroughCompleted(tour: TourId): void {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(`${STORAGE_PREFIX}${tour}`, "1");
+    writeLocal(`${STORAGE_PREFIX}${tour}`, "1");
   } catch {
     // Ignore storage errors in private browsing
   }
 }
 
-export function clearWalkthroughCompleted(tour: TourId): void {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.removeItem(`${STORAGE_PREFIX}${tour}`);
-  } catch {
-    // Ignore
-  }
+/**
+ * Forget that a tour was completed, so it auto-opens again.
+ *
+ * Returns false when the flag could not be removed (Safari "Block All
+ * Cookies" refuses localStorage). The caller's Replay button navigates to the
+ * view expecting the tour to start there; without this it would walk the user
+ * into a view that silently does nothing.
+ */
+export function clearWalkthroughCompleted(tour: TourId): boolean {
+  if (typeof window === "undefined") return false;
+  return removeLocal(`${STORAGE_PREFIX}${tour}`);
 }
 
 interface SpotlightRect {

@@ -26,6 +26,9 @@ export function AccountSettingsSection() {
   // Daily Goal state
   const [goalTarget, setGoalTarget] = React.useState(() => dailyGoal.getSync().target);
   const [goalSavedMsg, setGoalSavedMsg] = React.useState(false);
+  // Set when the write was refused. The preset and the custom field both show
+  // the target the user picked, so a silent failure would read as "set".
+  const [goalSaveFailed, setGoalSaveFailed] = React.useState(false);
   const goalDirtyRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -68,6 +71,12 @@ export function AccountSettingsSection() {
   // Export state
   const [exporting, setExporting] = React.useState(false);
 
+  // A session exists but the Worker could not confirm it - the request failed,
+  // or answered with no user. The card then shows its signed-out fallback, and
+  // this flag is what stops that fallback from reading as "you were signed
+  // out" when the truth is "we could not ask".
+  const [accountUnconfirmed, setAccountUnconfirmed] = React.useState(false);
+
   React.useEffect(() => {
     let cancelled = false;
     void cloudEnabled().then((enabled) => {
@@ -77,11 +86,21 @@ export function AccountSettingsSection() {
       getCloudAccount(session)
         .then((acc) => {
           if (cancelled) return;
+          // A Worker answer with no user (an older instance, a proxy error page
+          // served as JSON, a half-migrated deployment) used to throw on
+          // acc.user.email and take the whole settings page down with it. Leave
+          // the account unset so the card shows its sign-in fallback instead.
+          if (!acc?.user) {
+            setAccountUnconfirmed(true);
+            return;
+          }
           setAccount(acc);
           setDisplayName(acc.user.displayName);
           setEmail(acc.user.email || "");
         })
-        .catch(() => {})
+        .catch(() => {
+          if (!cancelled) setAccountUnconfirmed(true);
+        })
         .finally(() => {
           if (!cancelled) setLoading(false);
         });
@@ -289,6 +308,11 @@ export function AccountSettingsSection() {
         <p className="text-xs text-muted-foreground mb-4">
           {t("settings.account.localGuestDesc")}
         </p>
+        {session && accountUnconfirmed && (
+          <p className="text-xs text-warning mb-4" role="status">
+            {t("settings.account.unconfirmed")}
+          </p>
+        )}
         <Button onClick={() => window.location.reload()} size="default" className="gap-2">
           <User className="size-4" />
           {t("login.signIn")}
@@ -346,6 +370,11 @@ export function AccountSettingsSection() {
               {t("dash.goal.saved")}
             </span>
           )}
+          {goalSaveFailed && (
+            <span className="text-2xs font-medium text-amber-600 dark:text-amber-400">
+              {t("dash.goal.saveFailed")}
+            </span>
+          )}
         </div>
 
         <p className="text-xs text-muted-foreground mb-4">
@@ -360,8 +389,16 @@ export function AccountSettingsSection() {
                 key={presetVal}
                 type="button"
                 onClick={async () => {
+                  const previous = goalTarget;
                   setGoalTarget(presetVal);
-                  await dailyGoal.save({ target: presetVal });
+                  try {
+                    await dailyGoal.save({ target: presetVal });
+                  } catch {
+                    setGoalTarget(previous);
+                    setGoalSaveFailed(true);
+                    return;
+                  }
+                  setGoalSaveFailed(false);
                   setGoalSavedMsg(true);
                   haptic("selection");
                   setTimeout(() => setGoalSavedMsg(false), 2000);
@@ -399,8 +436,16 @@ export function AccountSettingsSection() {
               const val = parseInt(e.target.value, 10);
               if (!isNaN(val) && val >= 5 && val <= 500) {
                 goalDirtyRef.current = true;
+                const previous = goalTarget;
                 setGoalTarget(val);
-                await dailyGoal.save({ target: val });
+                try {
+                  await dailyGoal.save({ target: val });
+                } catch {
+                  setGoalTarget(previous);
+                  setGoalSaveFailed(true);
+                  return;
+                }
+                setGoalSaveFailed(false);
                 setGoalSavedMsg(true);
                 setTimeout(() => setGoalSavedMsg(false), 2000);
               }

@@ -29,6 +29,7 @@ import { EmptyState, SectionHeading } from "@/components/osler/ui-primitives";
 import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { useToast } from "@/hooks/use-toast";
+import { dateLocale } from "@/lib/osler/i18n";
 
 type Role = "student" | "content_admin" | "admin";
 
@@ -138,7 +139,7 @@ function AvatarInitials({ name, role }: { name: string; role: string }) {
 }
 
 export function UsersTable() {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const { toast } = useToast();
   const { settings } = useAdminSettings();
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -452,7 +453,7 @@ export function UsersTable() {
                         @{user.username}
                         {user.email && <span className="hidden sm:inline"> · {user.email}</span>}
                         <span className="sm:hidden"> · </span>
-                        <span className="sm:hidden">{new Date(user.createdAt).toLocaleDateString()}</span>
+                        <span className="sm:hidden">{new Date(user.createdAt).toLocaleDateString(dateLocale(lang))}</span>
                       </div>
                     </div>
                     <RoleBadge role={user.role} />
@@ -551,7 +552,7 @@ export function UsersTable() {
                       {guest.displayName}
                     </div>
                     <div className="text-xs text-muted-foreground truncate">
-                      {t("admin.users.lastSeen", { date: new Date(guest.lastSeenAt).toLocaleDateString() })}
+                      {t("admin.users.lastSeen", { date: new Date(guest.lastSeenAt).toLocaleDateString(dateLocale(lang)) })}
                       {" · "}
                       {t("admin.users.answeredCount", { n: String(guest.answers) })}
                     </div>

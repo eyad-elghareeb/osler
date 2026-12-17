@@ -10,6 +10,7 @@
  * rendering are used underneath; only the skin is third-party.
  */
 
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { sessionIsExamMode, settingLockedDuringExam } from "@/lib/osler/exam-settings";
 import * as React from "react";
 import { ArrowLeft, BarChart3, Clock3, CalendarDays, LayoutTemplate, Moon, Contrast, Highlighter, List, Timer, Type, BookOpen, Zap, Forward, GraduationCap } from "lucide-react";
@@ -56,7 +57,7 @@ interface UwPrefs {
 
 function loadUwPrefs(): UwPrefs {
   try {
-    const raw = window.localStorage.getItem(UW_PREFS_KEY);
+    const raw = readLocal(UW_PREFS_KEY);
     return raw ? (JSON.parse(raw) as UwPrefs) : {};
   } catch {
     return {};
@@ -295,7 +296,7 @@ export function UWorldQuizView(props: Props) {
   React.useEffect(() => {
     if (preview) return;
     try {
-      window.localStorage.setItem(UW_PREFS_KEY, JSON.stringify({ dark, rev, zoom, listOpen, hlOn, showPeerStats, showTimer }));
+      writeLocal(UW_PREFS_KEY, JSON.stringify({ dark, rev, zoom, listOpen, hlOn, showPeerStats, showTimer }));
     } catch {
       /* private mode / quota — preferences stay session-only */
     }

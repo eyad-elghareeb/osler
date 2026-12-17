@@ -7,6 +7,7 @@ import { haptic } from "@/lib/osler/native";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { OslerCard, EmptyState, AnimatedDisclosure } from "@/components/osler/ui-primitives";
+import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +32,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { apiTokens, getMcpEndpoint, type AdminApiToken } from "@/components/osler/admin/admin-api";
+import { dateLocale, type UiLang } from "@/lib/osler/i18n";
 
 const EXPIRY_OPTIONS = [
   { value: "0", labelKey: "admin.tokens.expiry.never" },
@@ -48,8 +50,11 @@ const CLIENTS = [
 
 /** Admin → Settings → "AI Agents" section: mint/revoke MCP API tokens. */
 export function ApiTokensSection() {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const [tokens, setTokens] = React.useState<AdminApiToken[]>([]);
+  // A failed list used to fall through to the empty state, which says the
+  // account has no tokens - a claim the request never established.
+  const [failed, setFailed] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [endpoint, setEndpoint] = React.useState("");
   const [name, setName] = React.useState("");
@@ -58,6 +63,11 @@ export function ApiTokensSection() {
   const [creating, setCreating] = React.useState(false);
   const [createdToken, setCreatedToken] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState<string | null>(null);
+  // A clipboard write can be refused (no permission, an insecure origin, a
+  // browser that requires a gesture). Showing the tick anyway tells an admin
+  // the one-time token is on their clipboard when it is not - and it is shown
+  // once.
+  const [copyFailed, setCopyFailed] = React.useState<string | null>(null);
 
   const { cloudSession } = useOslerSession();
   const isAdminUser = cloudSession?.user?.role === "admin";
@@ -65,7 +75,9 @@ export function ApiTokensSection() {
   const refresh = React.useCallback(async () => {
     try {
       setTokens((await apiTokens.list()).items);
+      setFailed(false);
     } catch (e: any) {
+      setFailed(true);
       toast({ title: t("admin.tokens.loadError"), description: e?.message, variant: "destructive" });
     } finally {
       setLoading(false);
@@ -79,7 +91,15 @@ export function ApiTokensSection() {
 
   const copy = async (value: string, tag: string) => {
     haptic("light");
-    await navigator.clipboard.writeText(value).catch(() => {});
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      setCopied(null);
+      setCopyFailed(tag);
+      setTimeout(() => setCopyFailed((c) => (c === tag ? null : c)), 5000);
+      return;
+    }
+    setCopyFailed(null);
     setCopied(tag);
     setTimeout(() => setCopied((c) => (c === tag ? null : c)), 1500);
   };
@@ -236,6 +256,9 @@ export function ApiTokensSection() {
                 {copied === "token" ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
               </Button>
             </div>
+            {copyFailed === "token" && (
+              <p className="mt-2 text-2xs font-medium text-destructive">{t("admin.tokens.copyFailed")}</p>
+            )}
           </div>
         )}
       </OslerCard>
@@ -248,6 +271,8 @@ export function ApiTokensSection() {
         </div>
         {loading ? (
           <div className="py-8 text-center text-sm text-muted-foreground">{t("common.loading")}</div>
+        ) : failed ? (
+          <LoadFailedState onRetry={() => void refresh()} backHref="/settings" />
         ) : tokens.length === 0 ? (
           <EmptyState icon={Bot} title={t("admin.tokens.empty")} description={t("admin.tokens.emptyDesc")} />
         ) : (
@@ -284,8 +309,8 @@ export function ApiTokensSection() {
                       </Badge>
                     </div>
                     <div className="text-xs text-muted-foreground truncate" dir="ltr">
-                      {tok.prefix}… · {t("admin.tokens.lastUsed")}: {tok.lastUsedAt ? fmtDate(tok.lastUsedAt) : t("admin.tokens.neverUsed")}
-                      {tok.expiresAt ? ` · ${t("admin.tokens.expires")}: ${fmtDate(tok.expiresAt)}` : ""}
+                      {tok.prefix}… · {t("admin.tokens.lastUsed")}: {tok.lastUsedAt ? fmtDate(tok.lastUsedAt, lang) : t("admin.tokens.neverUsed")}
+                      {tok.expiresAt ? ` · ${t("admin.tokens.expires")}: ${fmtDate(tok.expiresAt, lang)}` : ""}
                     </div>
                   </div>
                   {status !== "revoked" && status !== "expired" && (
@@ -317,6 +342,6 @@ export function ApiTokensSection() {
   );
 }
 
-function fmtDate(ts: number): string {
-  return new Date(ts).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+function fmtDate(ts: number, lang: UiLang): string {
+  return new Date(ts).toLocaleDateString(dateLocale(lang), { year: "numeric", month: "short", day: "numeric" });
 }

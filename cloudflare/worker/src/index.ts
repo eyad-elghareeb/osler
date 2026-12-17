@@ -37,7 +37,9 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, type SyncKind } from "./sync-docs";
+import { instanceHealth } from "./instance-health";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
+import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
 import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
 import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
@@ -105,8 +107,40 @@ import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./teleme
 import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
-import { refreshWorkerPlan, invalidateWorkerPlan } from "./worker-plan";
+import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
+import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings } from "./worker-plan";
+import {
+  accessPreview,
+  claimInviteUse,
+  findInviteByCode,
+  generateInviteCode,
+  inviteCodeHash,
+  inviteVerdict,
+  normalizeInviteCode,
+  parseAccessRequest,
+  parseMintInvite,
+  googleSignInGate,
+  releaseInviteUse,
+  INVITE_REFUSED_MESSAGE,
+  type InviteRow,
+} from "./access";
+import { batchBackupKey, planUndo, type BatchItemFacts } from "./content-batch-undo";
+import {
+  DRY_RUN_ITEM_LIMIT,
+  dryRunContent,
+  dryRunVerdict,
+  stagedRelative,
+  type StagedFacts,
+} from "./content-pipeline";
 import { planLimits, planName, PLAN_LIMIT_NAMES, FREE_LIMITS, PAID_LIMITS } from "./plan-limits";
+import {
+  isVersionString,
+  readRecordedVersion,
+  readSchemaVersion,
+  readUpgrades,
+  recordVersion,
+} from "./instance-version";
+import { backupChunk, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
 import {
   aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
   aeWebVitals, aeErrors, aeAiUsage, aeVisitorsNow, aeActiveSessions,
@@ -339,6 +373,15 @@ interface Env {
    *  mode). */
   DB_TELEMETRY?: D1Database;
   CONTENT?: R2Bucket;
+  /** Static export served by this same Worker (worker-only hosting, see
+   *  wrangler.toml `[assets]` and src/static-assets.ts). Absent on instances
+   *  that still host the frontend on Pages: the RSC dot-path rewrite and the
+   *  HTML 404 page then do nothing and API 404s stay JSON. */
+  ASSETS?: Fetcher;
+  /** Optional second bucket the content backup copies into. Absent means
+   *  content has no second copy, which the admin surface says plainly rather
+   *  than reporting a backup that never happened. */
+  CONTENT_BACKUP?: R2Bucket;
   /** Optional KV read-through cache for the admin config document. Absent ⇒
    *  config is read from R2 exactly as before. Never used for auth/sessions. */
   CONFIG_CACHE?: KVNamespace;
@@ -352,6 +395,10 @@ interface Env {
    *  plain HTTP (push + foreground pull), just without instant pokes. */
   USER_SYNC_HUB?: DurableObjectNamespace<UserSyncHub>;
   JWT_SECRET: string;
+  /** The version the running bundle was built from, set at deploy time by
+   *  the deploy script. Absent on an instance deployed before this existed,
+   *  which reads as unknown rather than as an error. */
+  BUILD_VERSION?: string;
   AUDIT_HMAC_KEY?: string;
   ALLOWED_ORIGIN: string;
   TURNSTILE_ENABLED?: string;
@@ -1180,6 +1227,7 @@ export function adminRateBucket(path: string): "admin" | "admin:bulk" {
 export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
   "auth:login",
   "auth:register",
+  "access:request",
   "auth:reset",
   "auth:google:start",
   "auth:google:consume",
@@ -1687,14 +1735,30 @@ async function rotateViaRefreshToken(refreshToken: string, env: Env, userAgent?:
  * devices" and password change: other devices lose their silent re-auth
  * path and fall back to the login screen, while this device keeps working.
  */
-async function revokeOtherRefreshTokens(env: Env, userId: string, keepRawToken?: string): Promise<void> {
-  if (typeof keepRawToken === "string" && keepRawToken.length >= 32) {
-    await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND token_hash != ?")
-      .bind(now(), userId, await sha256(keepRawToken)).run();
-  } else {
-    await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
-      .bind(now(), userId).run();
-  }
+/**
+ * Revoke every refresh token of `userId` except the caller's own.
+ *
+ * The caller's row is kept two ways: by hash when the device sent its raw
+ * token, and by the session it is using. The session binding is what makes
+ * this safe when the client cannot read its raw token (blocked storage, a
+ * device that signed in before the token existed): the old code fell through
+ * to a blanket revoke in that case, so "sign out all other devices" also
+ * killed this device's silent re-auth and signed the user out of the device
+ * they were holding at the next session expiry.
+ */
+export async function revokeOtherRefreshTokens(
+  env: Env,
+  userId: string,
+  keepRawToken?: string,
+  keepSessionId?: string,
+): Promise<void> {
+  // Empty strings match no row, so an absent hash or session id keeps nothing
+  // extra - the password-change path still revokes everything.
+  const keepHash = typeof keepRawToken === "string" && keepRawToken.length >= 32 ? await sha256(keepRawToken) : "";
+  const keepSid = typeof keepSessionId === "string" ? keepSessionId : "";
+  await env.DB.prepare(
+    "UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND token_hash != ? AND (session_id IS NULL OR session_id != ?)",
+  ).bind(now(), userId, keepHash, keepSid).run();
 }
 
 // ─── Sync merging ────────────────────────────────────────────────────────────
@@ -2258,7 +2322,17 @@ async function availableGoogleUsername(env: Env, email: string): Promise<string>
   return `google-${id().slice(0, 8)}`;
 }
 
-async function googleUser(env: Env, claims: any): Promise<UserRow | null> {
+/** Whether a Google sign-in for these claims lands on an existing account.
+ *  The invite gate only applies to the creation case: someone already inside
+ *  the instance signs in as they always did. */
+async function googleAccountExists(env: Env, claims: any): Promise<boolean> {
+  const identity = await env.DB.prepare("SELECT 1 AS one FROM auth_identities WHERE provider = 'google' AND provider_subject = ?").bind(claims.sub).first<{ one: number }>();
+  if (identity) return true;
+  const byEmail = await env.DB.prepare("SELECT 1 AS one FROM users WHERE email = ? COLLATE NOCASE").bind(String(claims.email || "").toLowerCase()).first<{ one: number }>();
+  return Boolean(byEmail);
+}
+
+async function googleUser(env: Env, claims: any, cohortId: string = "default"): Promise<UserRow | null> {
   const existingIdentity = await env.DB.prepare("SELECT u.* FROM auth_identities i JOIN users u ON u.id = i.user_id WHERE i.provider = 'google' AND i.provider_subject = ?").bind(claims.sub).first<UserRow>();
   if (existingIdentity) return existingIdentity;
   let user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(claims.email.toLowerCase()).first<UserRow>();
@@ -2279,8 +2353,8 @@ async function googleUser(env: Env, claims: any): Promise<UserRow | null> {
     try {
       // Google proved ownership of this address — stamp it verified so a
       // later password login isn't gated by the anti-spam check.
-      await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, email_verified_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'default')")
-        .bind(userId, await availableGoogleUsername(env, claims.email), claims.email.toLowerCase(), String(claims.name || claims.email.split("@")[0]).slice(0, 80), generatedPassword.hash, generatedPassword.salt, syncShardForUserId(userId), now(), now(), now()).run();
+      await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, email_verified_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)")
+        .bind(userId, await availableGoogleUsername(env, claims.email), claims.email.toLowerCase(), String(claims.name || claims.email.split("@")[0]).slice(0, 80), generatedPassword.hash, generatedPassword.salt, syncShardForUserId(userId), now(), now(), now(), cohortId || "default").run();
     } catch {
       // Lost the race: a concurrent Google callback just created the
       // account for this email (email is UNIQUE). Re-read the winner and
@@ -7244,6 +7318,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     return json({ error: "Too many requests" }, 429, origin, log);
   }
 
+  /* ── Instance health (admin only): /v1/admin/health ── */
+  if (request.method === "GET" && path === "/v1/admin/health") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    // No cache: the point of asking is to see the instance as it is now.
+    return json(await instanceHealth(env), 200, origin, { ...log, cacheControl: "no-store" });
+  }
+
   /* ── Exam mode (admin only): /v1/admin/exams* ── */
   if (path.startsWith("/v1/admin/exams")) {
     const examCtx: ExamRouteCtx = {
@@ -7281,6 +7362,165 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // capability set were ever split.
       bulkStorage: isAdmin(session),
     }}, 200, origin, log);
+  }
+
+  /* ── Instance version (admin only) ──
+   *
+   * What an instance is running, and the record of how it got here. Three
+   * numbers, because they answer three different questions: the recorded
+   * version is the release tag that was deployed, the code version is what the
+   * running bundle was built from, and the schema version is the last migration
+   * wrangler applied. An upgrade needs the first to know what it is moving
+   * from, and a disagreement between the first two is worth seeing.
+   */
+  if (path === "/v1/admin/instance/version") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (request.method === "GET") {
+      const [recorded, schema, upgrades] = await Promise.all([
+        readRecordedVersion(env.DB).catch(() => null),
+        readSchemaVersion(env.DB),
+        readUpgrades(env.DB, 10).catch(() => []),
+      ]);
+      return json({
+        instanceVersion: recorded?.version ?? null,
+        recordedAt: recorded?.recordedAt ?? null,
+        codeVersion: typeof env.BUILD_VERSION === "string" ? env.BUILD_VERSION : null,
+        schemaVersion: schema.last,
+        schemaMigrations: schema.count,
+        upgrades,
+      }, 200, origin, log);
+    }
+    if (request.method === "PUT") {
+      const body = await readJson(request);
+      if (!isVersionString(body?.version)) {
+        return json({ error: "version must be a release tag or a commit id" }, 400, origin, log);
+      }
+      const note = typeof body?.note === "string" ? body.note.slice(0, 500) : null;
+      const result = await recordVersion(env.DB, {
+        version: body.version,
+        actor: String(session.user.username ?? session.user.id),
+        note,
+        now: now(),
+        id: id(),
+      });
+      // The version an instance runs is a fact about the instance, so it goes in
+      // the audit log beside every other admin action.
+      await auditLog(env, String(session.user.id), "instance_version_recorded", null, {
+        version: result.version,
+        previous: result.previous,
+        changed: result.changed,
+      }, log);
+      return json(result, 200, origin, log);
+    }
+    return json({ error: "Method not allowed" }, 405, origin, log);
+  }
+
+  /* ── Content backup (admin only) ──
+   *
+   * The content bucket has no Time Travel and no export: if it goes, the packs,
+   * the PDFs and the images go with it. This copies it into the backup bucket
+   * one page at a time and records a manifest, so the copy can be verified
+   * rather than trusted. A chunk returns a cursor and the caller repeats it;
+   * one request cannot walk a bucket.
+   */
+  if (path === "/v1/admin/instance/content-backup" && request.method === "GET") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    // Whether the binding exists is the first thing an admin needs to know: the
+    // bucket is his to create, and without it there is no second copy at all.
+    const bound = !!env.CONTENT_BACKUP;
+    if (!bound) {
+      return json({
+        ok: true,
+        binding: false,
+        runs: [],
+        setup: {
+          command: "npx wrangler r2 bucket create osler-content-backup",
+          config: "[[r2_buckets]]\nbinding = \"CONTENT_BACKUP\"\nbucket_name = \"osler-content-backup\"",
+          note: "Create the bucket, add that block to cloudflare/worker/wrangler.toml, and redeploy. Until then content has no second copy.",
+        },
+      }, 200, origin, log);
+    }
+    const listed = await listContentBackups(env);
+    if (!listed.ok) return json({ error: listed.message, reason: listed.reason }, 409, origin, log);
+    return json({ ok: true, binding: true, runs: listed.runs }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/instance/content-backup" && request.method === "POST") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const body = await readJson(request);
+    const action = typeof body?.action === "string" ? body.action : "start";
+    if (action === "start") {
+      const runId = id();
+      const started = await startContentBackup(env, { runId, now: now() });
+      if (!started.ok) return json({ error: started.message, reason: started.reason }, 409, origin, log);
+      await auditLog(env, String(session.user.id), "content_backup_started", null, { runId }, log);
+      return json({ ok: true, runId, cursor: null, done: false, objects: 0, bytes: 0 }, 200, origin, log);
+    }
+    if (action === "chunk") {
+      const runId = typeof body?.runId === "string" ? body.runId : "";
+      if (!runId) return json({ error: "runId is required" }, 400, origin, log);
+      const chunk = await backupChunk(env, {
+        runId,
+        cursor: typeof body?.cursor === "string" ? body.cursor : null,
+        limit: typeof body?.limit === "number" ? body.limit : undefined,
+        now: now(),
+      });
+      if (!chunk.ok) return json({ error: chunk.message, reason: chunk.reason }, 409, origin, log);
+      if (chunk.done) {
+        await auditLog(env, String(session.user.id), "content_backup_finished", null, {
+          runId,
+          objects: chunk.manifest.objects,
+          bytes: chunk.manifest.bytes,
+        }, log);
+      }
+      return json({
+        ok: true,
+        runId,
+        processed: chunk.processed,
+        bytes: chunk.bytes,
+        cursor: chunk.nextCursor,
+        done: chunk.done,
+        objects: chunk.manifest.objects,
+        totalBytes: chunk.manifest.bytes,
+      }, 200, origin, log);
+    }
+    if (action === "verify") {
+      const runId = typeof body?.runId === "string" ? body.runId : "";
+      if (!runId) return json({ error: "runId is required" }, 400, origin, log);
+      const verified = await verifyContentBackup(env, runId);
+      if (!verified.ok) return json({ error: verified.message, reason: verified.reason }, 409, origin, log);
+      await auditLog(env, String(session.user.id), "content_backup_verified", null, {
+        runId,
+        checked: verified.checked,
+        missing: verified.missing.length,
+        mismatched: verified.mismatched.length,
+      }, log);
+      return json({ ...verified, ok: true }, 200, origin, log);
+    }
+    if (action === "restore" || action === "restore-dry-run") {
+      const runId = typeof body?.runId === "string" ? body.runId : "";
+      if (!runId) return json({ error: "runId is required" }, 400, origin, log);
+      const dryRun = action === "restore-dry-run";
+      const restored = await restoreContentBackup(env, {
+        runId,
+        dryRun,
+        cursor: typeof body?.cursor === "string" ? body.cursor : null,
+        limit: typeof body?.limit === "number" ? body.limit : undefined,
+      });
+      if (!restored.ok) return json({ error: restored.message, reason: restored.reason }, 409, origin, log);
+      // A dry run is a question, not a change: it is not audited as one. A real
+      // restore is, before it is reported as done.
+      if (!dryRun) {
+        await auditLog(env, String(session.user.id), "content_restored", null, {
+          runId,
+          restored: restored.restored,
+          corrupted: restored.corrupted.length,
+          skipped: restored.skipped,
+        }, log);
+      }
+      return json({ runId, ...restored }, 200, origin, log);
+    }
+    return json({ error: "action must be start, chunk, verify, restore or restore-dry-run" }, 400, origin, log);
   }
 
   /* ── Cloudflare Access email (for the admin shell's "protected" gate) ──
@@ -8100,6 +8340,226 @@ function parseAuditDetail(raw: unknown): unknown {
       const body = await obj.text();
       return json({ body, contentType: obj.httpMetadata?.contentType ?? "application/octet-stream" }, 200, origin, log);
     }
+    // Content pipeline, first step: the dry run. Reads what is staged, compares
+    // it with what is published, validates the packs, and reports what a batch
+    // publish would change and what it would refuse — without writing anything.
+    // Same ledger as the publish itself, so a free instance checks a few files
+    // per run and the screen says how many it managed.
+    if (request.method === "POST" && path === "/v1/admin/content/pipeline/dry-run") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request).catch(() => null);
+      const ledger: OpLedger = ledgerFrom(env);
+      // Two heads per key (staged + published) and one body read for a JSON
+      // pack, so three subrequests a key with headroom left for the response.
+      const maxKeys = Math.max(1, Math.min(DRY_RUN_ITEM_LIMIT, Math.floor((ledger.cap - opReserve(ledger.cap) - 6) / 3)));
+      let keys: string[] = Array.isArray(body?.keys)
+        ? body.keys.filter((k: unknown): k is string => typeof k === "string").slice(0, maxKeys)
+        : [];
+      let discovered = false;
+      if (!keys.length) {
+        const listed = await env.CONTENT.list({ prefix: "content-staging/", limit: Math.min(maxKeys, 1000) });
+        keys = (listed.objects ?? []).map((o) => o.key).slice(0, maxKeys);
+        discovered = true;
+      }
+      const facts: StagedFacts[] = [];
+      for (const key of keys) {
+        const rel = stagedRelative(key);
+        if (!rel) {
+          facts.push({ key, category: "", dstKey: null, exists: false, identical: false, missing: false, errors: [] });
+          continue;
+        }
+        const category = rel.split("/")[0];
+        const dstKey = `content-files/${rel}`;
+        const staged = await env.CONTENT.head(key);
+        const published = await env.CONTENT.head(dstKey);
+        let errors: string[] = [];
+        const contentType = CATEGORY_TYPE_MAP[category];
+        // Only JSON packs are parsed here: an image or a video has nothing to
+        // validate, and reading one to prove it would cost the whole budget.
+        if (staged && rel.endsWith(".json") && contentType && contentType !== "library" && (staged.size ?? 0) <= 2 * 1024 * 1024) {
+          try {
+            const obj = await env.CONTENT.get(key);
+            const parsed = obj ? JSON.parse(await obj.text()) : null;
+            errors = validateContent(contentType, parsed);
+          } catch (e: any) {
+            errors = [`Invalid JSON: ${String(e?.message ?? e).slice(0, 160)}`];
+          }
+        }
+        facts.push({
+          key,
+          category,
+          dstKey,
+          exists: Boolean(published),
+          // An etag we could not compare counts as changed: publishing it is
+          // harmless, and calling it unchanged could hide a real change.
+          identical: Boolean(
+            published && staged && published.etag && staged.etag &&
+            published.etag === staged.etag && published.size === staged.size,
+          ),
+          missing: !staged,
+          errors,
+        });
+      }
+      const report = dryRunContent(facts, (cat) => cat in CATEGORY_TYPE_MAP);
+      await auditLog(env, session.user.id, "content_dry_run", null, { checked: keys.length, publishable: report.counts.publishable, blocked: report.counts.blocked }, log);
+      return json({
+        ok: true,
+        checked: keys.length,
+        discovered,
+        // True when the ledger stopped the run short: the screen says so rather
+        // than implying the tree was checked whole.
+        partial: keys.length >= maxKeys,
+        verdict: dryRunVerdict(report),
+        ...report,
+      }, 200, origin, log);
+    }
+    // ── Publish batches: publish a set of staged files, and undo it ──
+    //
+    // The dry run says what would change; this is what makes acting on it
+    // reversible. Every file records the published object that was there before
+    // (and, when there was one, a copy of its bytes under
+    // content-batch-backup/<batch>/), so an undo can put the previous state
+    // back. The copy happens BEFORE the overwrite: an etag cannot be turned
+    // back into an object.
+    if (request.method === "POST" && path === "/v1/admin/content/publish-batch") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      const requested = Array.isArray(body.keys) ? body.keys.filter(isStagedKey) : [];
+      const keys = dedupeStagedKeys(requested);
+      if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
+      const batchLedger: OpLedger = ledgerFrom(env);
+      // Per key: a head, a backup copy (2 ops, only when a published object
+      // exists), the publish copy itself, and a head to record what landed.
+      const maxKeys = Math.min(MAX_PUBLISH_PER_RUN, Math.max(1, Math.floor((batchLedger.cap - opReserve(batchLedger.cap) - 10) / 6)));
+      const head = keys.slice(0, maxKeys);
+      const batchId = id();
+      await env.DB.prepare("INSERT INTO content_publish_batches (id, actor_id, created_at, files, published, failed, status) VALUES (?, ?, ?, ?, 0, 0, 'open')")
+        .bind(batchId, session.user.id, now(), head.length)
+        .run();
+      for (const key of head) {
+        const rel = stagedRelative(key);
+        if (!rel) continue;
+        const dstKey = `content-files/${rel}`;
+        const before = await env.CONTENT.head(dstKey);
+        let backupKey: string | null = null;
+        if (before) {
+          // Park the bytes this batch is about to overwrite.
+          backupKey = batchBackupKey(batchId, rel);
+          const prior = await env.CONTENT.get(dstKey);
+          if (prior?.body) await env.CONTENT.put(backupKey, prior.body, { httpMetadata: { contentType: guessImageContentType(rel) } });
+        }
+        const itemId = id();
+        await env.DB.prepare("INSERT INTO content_publish_batch_items (id, batch_id, staged_key, dst_key, prior_etag, prior_size, backup_key, new_etag, new_size, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, 'pending', ?)")
+          .bind(itemId, batchId, key, dstKey, before?.etag ?? null, before?.size ?? null, backupKey, now())
+          .run();
+      }
+      const outcome = await publishStagedBatch(env.CONTENT, head, {
+        maxPerRun: maxKeys,
+        isCategory: (cat) => cat in CATEGORY_TYPE_MAP,
+        contentTypeFor: (rel) => guessImageContentType(rel),
+        onError: (key, e) => console.error("publish-batch copy failed:", key, e),
+      });
+      // Record what the batch actually put there, so an undo can prove the file
+      // is still this batch's before it touches it.
+      for (const dstKey of outcome.published) {
+        const after = await env.CONTENT.head(dstKey);
+        await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'published', new_etag = ?, new_size = ? WHERE batch_id = ? AND dst_key = ?")
+          .bind(after?.etag ?? null, after?.size ?? null, batchId, dstKey)
+          .run();
+      }
+      for (const key of outcome.failedKeys) {
+        await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'failed' WHERE batch_id = ? AND staged_key = ?").bind(batchId, key).run();
+      }
+      for (const key of outcome.skippedKeys) {
+        await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'skipped' WHERE batch_id = ? AND staged_key = ?").bind(batchId, key).run();
+      }
+      for (const cat of outcome.categories) {
+        try { await regenerateManifestForCategory(env, cat, batchLedger); } catch (e) { console.error("manifest regen failed:", e); }
+      }
+      await env.DB.prepare("UPDATE content_publish_batches SET published = ?, failed = ? WHERE id = ?")
+        .bind(outcome.published.length, outcome.failed, batchId)
+        .run();
+      await auditLog(env, session.user.id, "publish_batch", batchId, { keys: head.length, published: outcome.published.length, failed: outcome.failed }, log);
+      return json({
+        ok: true,
+        batchId,
+        published: outcome.published,
+        failed: outcome.failed,
+        failedKeys: outcome.failedKeys,
+        skippedKeys: outcome.skippedKeys,
+        remaining: Math.max(0, keys.length - head.length) + outcome.remaining,
+        complete: outcome.complete && keys.length <= head.length,
+        categories: outcome.categories,
+      }, 200, origin, log);
+    }
+
+    {
+      const undoMatch = /^\/v1\/admin\/content\/batches\/([A-Za-z0-9_-]{1,64})\/undo$/.exec(path);
+      if (undoMatch && request.method === "POST") {
+        if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        const batchId = undoMatch[1];
+        const batch = await env.DB.prepare("SELECT * FROM content_publish_batches WHERE id = ?").bind(batchId).first<any>();
+        if (!batch) return json({ error: "No such batch" }, 404, origin, log);
+        if (batch.status === "undone") return json({ error: "That batch is already undone" }, 409, origin, log);
+        const rows = await env.DB.prepare("SELECT * FROM content_publish_batch_items WHERE batch_id = ?").bind(batchId).all<any>();
+        const items = rows.results ?? [];
+        const undoLedger: OpLedger = ledgerFrom(env);
+        const undoMax = Math.max(1, Math.min(items.length, Math.floor((undoLedger.cap - opReserve(undoLedger.cap) - 6) / 3)));
+        const facts: Array<{ item: BatchItemFacts; current: { exists: boolean; etag: string | null } }> = [];
+        for (const row of items.slice(0, undoMax)) {
+          const headNow = await env.CONTENT.head(row.dst_key);
+          facts.push({
+            item: {
+              dstKey: row.dst_key,
+              newEtag: row.new_etag ?? null,
+              backupKey: row.backup_key ?? null,
+              alreadyUndone: row.status === "undone",
+            },
+            current: { exists: Boolean(headNow), etag: headNow?.etag ?? null },
+          });
+        }
+        const plan = planUndo(facts);
+        for (const entry of plan.restore) {
+          const backup = await env.CONTENT.get(entry.backupKey!);
+          if (!backup?.body) continue;
+          await env.CONTENT.put(entry.dstKey, backup.body, { httpMetadata: { contentType: guessImageContentType(entry.dstKey) } });
+          await env.CONTENT.delete(entry.backupKey!);
+        }
+        for (const entry of plan.delete) await env.CONTENT.delete(entry.dstKey);
+        for (const entry of [...plan.restore, ...plan.delete]) {
+          await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'undone' WHERE batch_id = ? AND dst_key = ?").bind(batchId, entry.dstKey).run();
+        }
+        const remaining = Math.max(0, items.length - undoMax);
+        if (remaining === 0 && plan.nothingToDo !== true) {
+          await env.DB.prepare("UPDATE content_publish_batches SET status = 'undone', undone_at = ? WHERE id = ?").bind(now(), batchId).run();
+        }
+        await auditLog(env, session.user.id, "undo_publish_batch", batchId, { restored: plan.restore.length, deleted: plan.delete.length, conflicts: plan.conflicts.length }, log);
+        return json({
+          ok: true,
+          batchId,
+          verdict: plan.verdict,
+          restored: plan.restore.map((i) => i.dstKey),
+          deleted: plan.delete.map((i) => i.dstKey),
+          // A conflict is another admin's publish. Reported, never reverted.
+          conflicts: plan.conflicts.map((i) => ({ dstKey: i.dstKey, reason: i.reason })),
+          skipped: plan.skipped.map((i) => ({ dstKey: i.dstKey, reason: i.reason })),
+          remaining,
+          complete: remaining === 0,
+        }, 200, origin, log);
+      }
+    }
+
+    if (request.method === "GET" && path === "/v1/admin/content/batches") {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      const rows = await env.DB.prepare("SELECT id, actor_id, created_at, files, published, failed, status, undone_at FROM content_publish_batches ORDER BY created_at DESC LIMIT 20").all<any>();
+      return json({ batches: rows.results ?? [] }, 200, origin, log);
+    }
     if (request.method === "POST" && path === "/v1/admin/content/publish-staged") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
@@ -8625,11 +9085,14 @@ function parseAuditDetail(raw: unknown): unknown {
         return /\.(json|md|html|htm|pdf|epub)$/i.test(rel);
       });
       const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
-      let adopted = 0;
+      // `null` when the count could not be read: a preflight that reports
+      // "0 adopted" over a failed query tells an operator the upload never
+      // landed and invites a duplicate backfill.
+      let adopted: number | null = null;
       try {
         const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(`${escapeLike(scope.scope)}%`).first<any>();
         adopted = Number(rows?.n ?? 0);
-      } catch { adopted = 0; }
+      } catch { adopted = null; }
       return json({ ok: true, scope: scope.scope, category: scope.cat, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, truncated, sample: dataFiles.slice(0, 20) }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/regenerate-manifest") {
@@ -9753,6 +10216,99 @@ function parseAuditDetail(raw: unknown): unknown {
     return json({ ok: true }, 200, origin, log);
   }
 
+  /* ── Access: invites and requests (invite-only mode) ── */
+  // The mode itself lives in the instance config (`worker.access.mode`), so
+  // turning it on is a config write an admin already knows how to make. What
+  // needs endpoints is everything around it: minting keys, revoking them,
+  // working the request queue, and the dry run that says what the mode would
+  // mean for this instance before it is switched on.
+  if (path === "/v1/admin/access/preview" && request.method === "GET") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const [activeInvites, pendingRequests, registeredUsers] = await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) AS n FROM invites WHERE revoked_at IS NULL AND uses < max_uses AND (expires_at IS NULL OR expires_at > ?)").bind(now()).first<{ n: number }>(),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM access_requests WHERE status = 'pending'").first<{ n: number }>(),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM users").first<{ n: number }>(),
+    ]);
+    return json({
+      settings: accessSettings(),
+      ...accessPreview({
+        settings: accessSettings(),
+        activeInvites: Number(activeInvites?.n ?? 0),
+        pendingRequests: Number(pendingRequests?.n ?? 0),
+        registeredUsers: Number(registeredUsers?.n ?? 0),
+      }),
+    }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/invites" && request.method === "GET") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const rows = await env.DB.prepare("SELECT id, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at FROM invites ORDER BY created_at DESC LIMIT 200").all<Record<string, unknown>>();
+    return json({ invites: rows.results ?? [] }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/invites" && request.method === "POST") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const body = await readJson(request).catch(() => null);
+    const parsed = parseMintInvite(body, now());
+    if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+    const code = generateInviteCode();
+    const inviteId = id();
+    await env.DB.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)")
+      .bind(inviteId, await inviteCodeHash(code), code.slice(-4), parsed.value.cohortId, parsed.value.note, parsed.value.maxUses, parsed.value.expiresAt, session.user.id, now())
+      .run();
+    await auditLog(env, session.user.id, "create_invite", inviteId, { cohortId: parsed.value.cohortId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt }, log);
+    // The plaintext is returned exactly once. Nothing can read it back later,
+    // which is the point: the database cannot hand out a working key.
+    return json({ ok: true, id: inviteId, code, cohortId: parsed.value.cohortId, maxUses: parsed.value.maxUses, expiresAt: parsed.value.expiresAt }, 201, origin, log);
+  }
+
+  if (path === "/v1/admin/invites/revoke" && request.method === "POST") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const body = await readJson(request).catch(() => null);
+    const inviteId = typeof body?.id === "string" ? body.id : "";
+    if (!inviteId) return json({ error: "id is required" }, 400, origin, log);
+    const result = await env.DB.prepare("UPDATE invites SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").bind(now(), inviteId).run();
+    if ((result.meta?.changes ?? 0) === 0) return json({ error: "No such invite, or it is already revoked" }, 404, origin, log);
+    await auditLog(env, session.user.id, "revoke_invite", inviteId, null, log);
+    return json({ ok: true }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/access/requests" && request.method === "GET") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const onlyPending = url.searchParams.get("status") !== "all";
+    const rows = onlyPending
+      ? await env.DB.prepare("SELECT * FROM access_requests WHERE status = 'pending' ORDER BY created_at DESC LIMIT 200").all<Record<string, unknown>>()
+      : await env.DB.prepare("SELECT * FROM access_requests ORDER BY created_at DESC LIMIT 200").all<Record<string, unknown>>();
+    return json({ requests: rows.results ?? [] }, 200, origin, log);
+  }
+
+  if (path === "/v1/admin/access/requests/decide" && request.method === "POST") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const body = await readJson(request).catch(() => null);
+    const requestId = typeof body?.id === "string" ? body.id : "";
+    const decision = body?.decision === "approve" ? "approve" : body?.decision === "deny" ? "deny" : "";
+    if (!requestId || !decision) return json({ error: "id and decision (approve or deny) are required" }, 400, origin, log);
+    const row = await env.DB.prepare("SELECT * FROM access_requests WHERE id = ? AND status = 'pending'").bind(requestId).first<{ id: string; email: string }>();
+    if (!row) return json({ error: "No pending request with that id" }, 404, origin, log);
+    if (decision === "deny") {
+      await env.DB.prepare("UPDATE access_requests SET status = 'denied', decided_at = ?, decided_by = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, requestId).run();
+      await auditLog(env, session.user.id, "deny_access_request", requestId, null, log);
+      return json({ ok: true, decision: "deny" }, 200, origin, log);
+    }
+    // Approving mints a single-use invite in the default cohort and returns the
+    // code once, so the admin can paste it into the reply they are already
+    // writing. Nothing is emailed from here: a private instance may have no
+    // mail relay at all, and a silent send would be a worse surprise.
+    const code = generateInviteCode();
+    const inviteId = id();
+    await env.DB.prepare("INSERT INTO invites (id, code_hash, code_hint, cohort_id, note, max_uses, uses, expires_at, revoked_at, created_by, created_at) VALUES (?, ?, ?, 'default', ?, 1, 0, NULL, NULL, ?, ?)")
+      .bind(inviteId, await inviteCodeHash(code), code.slice(-4), `access request from ${row.email}`.slice(0, 200), session.user.id, now())
+      .run();
+    await env.DB.prepare("UPDATE access_requests SET status = 'approved', decided_at = ?, decided_by = ?, invite_id = ? WHERE id = ? AND status = 'pending'").bind(now(), session.user.id, inviteId, requestId).run();
+    await auditLog(env, session.user.id, "approve_access_request", requestId, { inviteId }, log);
+    return json({ ok: true, decision: "approve", inviteId, code }, 200, origin, log);
+  }
+
   /* ── Config ── */
   if (path === "/v1/admin/guest/revoke" && request.method === "POST") {
     // Kill switch for guest credentials. Every guest credential and media token
@@ -9921,6 +10477,13 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const origin = requestOrigin(request, env);
     if (!origin) return json({ error: "Origin is not allowed" }, 403, "", { requestId: "blocked" });
+    // Worker-only hosting. The asset layer answers every real file before this
+    // handler runs, so reaching it means no asset matched — which is the RSC
+    // dot-path case Next's client prefetches (dot) but the export writes
+    // (slash). Served before the config checks: a page payload needs no
+    // database, and a half-configured instance should still render its pages.
+    const rscAsset = await handleRscAssetRequest(request, env);
+    if (rscAsset) return rscAsset;
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin) });
     if (!env.DB || !env.JWT_SECRET) return json({ error: "Worker is not configured" }, 503, origin, { requestId: "unconfigured" });
     // Development defaults must not survive into a public deployment. The 503
@@ -10502,9 +11065,27 @@ export default {
         if (!rateLimit(ip, "auth:google:start")) return startFail(429, "Too many attempts");
         if (!validatedReturnTo) return json({ error: "Invalid return URL" }, 400, origin, log);
         if (validatedReturnTo.origin !== env.ALLOWED_ORIGIN) return json({ error: "Invalid return URL" }, 400, origin, log);
+        // Invite-only mode: the code rides the OAuth state. Validated here so a
+        // bad code never costs a round trip to Google, and parked as the invite
+        // id so the callback that creates the account can spend the use. The
+        // gate is on creation only — an existing account signs in as before.
+        let inviteId: string | null = null;
+        if (accessSettings().mode === "invite") {
+          const submitted = url.searchParams.get("invite") || "";
+          const verdict = inviteVerdict(await findInviteByCode(env.DB, submitted), now());
+          if (!verdict.usable) return startFail(403, "This instance is invite-only");
+          inviteId = verdict.invite.id;
+        }
         const state = `${id()}${id()}`;
         const nonce = `${id()}${id()}`;
         await env.DB.prepare("INSERT INTO oauth_states (state, nonce, return_to, expires_at, created_at) VALUES (?, ?, ?, ?, ?)").bind(state, nonce, returnTo, now() + OAUTH_TTL_MS, now()).run();
+        if (inviteId) {
+          // Separate statement, and best-effort: an instance whose migrations
+          // have not added the column still signs people in, and the callback
+          // then refuses to create an account (see its invite check) instead of
+          // creating one without a key.
+          await env.DB.prepare("UPDATE oauth_states SET invite_id = ? WHERE state = ?").bind(inviteId, state).run().catch(() => {});
+        }
         const authorize = new URL("https://accounts.google.com/o/oauth2/v2/auth");
         authorize.search = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID || "", redirect_uri: workerCallback(env), response_type: "code", scope: "openid email profile", state, nonce, prompt: "select_account" }).toString();
         return Response.redirect(authorize.toString(), 302);
@@ -10519,7 +11100,7 @@ export default {
         // which would strand the user mid-sign-in with no way back. Prefer the
         // stored return_to (already origin-pinned at /start time); fall back
         // to /login when the state itself is missing or expired.
-        const googleFail = (code: "google" | "email_claimed"): Response => {
+        const googleFail = (code: "google" | "email_claimed" | "invite"): Response => {
           const rt = typeof authState?.return_to === "string" ? authState.return_to : "";
           if (rt) {
             const rtHasQuery = rt.includes("?");
@@ -10549,7 +11130,41 @@ export default {
           }
           const tokenResponse: any = await response.json();
           const claims = await verifyGoogleIdToken(tokenResponse.id_token, env, authState.nonce);
-          const user = await googleUser(env, claims);
+          // Invite-only mode, the creation case. An account that already exists
+          // signs in unchanged; a sign-in that would CREATE one needs the use
+          // the start route parked on the state row, claimed before the insert
+          // and given back if the insert does not happen.
+          let claimedInvite: InviteRow | null = null;
+          if (accessSettings().mode === "invite") {
+            const parked = typeof authState.invite_id === "string" && authState.invite_id ? authState.invite_id : "";
+            const parkedInvite = parked ? await env.DB.prepare("SELECT * FROM invites WHERE id = ?").bind(parked).first<InviteRow>() : null;
+            const gate = googleSignInGate({
+              settings: accessSettings(),
+              accountExists: await googleAccountExists(env, claims),
+              parkedInvite,
+              nowMs: now(),
+            });
+            if (gate.action === "refuse") {
+              log.info("google sign-in refused: invite required", { reason: gate.reason });
+              return googleFail("invite");
+            }
+            if (gate.invite) {
+              if (!await claimInviteUse(env.DB, gate.invite.id, now())) return googleFail("invite");
+              claimedInvite = gate.invite;
+            }
+          }
+          const user = await googleUser(env, claims, claimedInvite?.cohort_id);
+          if (!user && claimedInvite) {
+            // The account was not created (or the linking guard refused), so
+            // the use goes back: a spent use on a single-use invite is a person
+            // who cannot join.
+            await releaseInviteUse(env.DB, claimedInvite.id).catch(() => {});
+            return googleFail("email_claimed");
+          }
+          if (user && claimedInvite) {
+            await env.DB.prepare("INSERT INTO invite_uses (id, invite_id, user_id, used_at) VALUES (?, ?, ?, ?)").bind(id(), claimedInvite.id, user.id, now()).run().catch(() => {});
+            await auditLog(env, user.id, "redeem_invite", claimedInvite.id, { cohortId: claimedInvite.cohort_id, via: "google" }, log);
+          }
           if (!user) return googleFail("email_claimed");
           const ticket = await createAuthHandoff(env, user.id);
           // Ticket travels in the URL fragment, not the query — fragments are
@@ -10602,10 +11217,38 @@ export default {
         const displayName = String(body.displayName || username).trim().slice(0, 80);
         if (!validUsername(username) || !validEmail(email) || !validPassword(body.password) || !displayName) return json({ error: "Invalid registration details" }, 400, origin, log);
         if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
+        // Invite-only mode. Checked after Turnstile (a bot never reaches the
+        // invite lookup) and before anything is written. The refusal says the
+        // code cannot be used and never whether it exists, so the endpoint is
+        // not an oracle for guessing codes.
+        let invite: InviteRow | null = null;
+        if (accessSettings().mode === "invite") {
+          const submitted = typeof body.inviteCode === "string" ? body.inviteCode : "";
+          const verdict = inviteVerdict(await findInviteByCode(env.DB, submitted), now());
+          if (!verdict.usable) return json({ error: INVITE_REFUSED_MESSAGE, code: "invite_required" }, 403, origin, log);
+          invite = verdict.invite;
+          // Take the use BEFORE creating the account: two people racing for the
+          // last use of one code cannot both win, and a use that is taken and
+          // then fails is given back below.
+          if (!await claimInviteUse(env.DB, invite.id, now())) {
+            return json({ error: INVITE_REFUSED_MESSAGE, code: "invite_required" }, 403, origin, log);
+          }
+        }
         const userId = id(); const password = await passwordHash(body.password);
         try {
-          await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'default')").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now()).run();
-        } catch { return json({ error: "That username or email is already in use" }, 409, origin, log); }
+          await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now(), invite?.cohort_id || "default").run();
+        } catch {
+          // The account was not created, so the use it claimed goes back: a
+          // spent use on a single-use invite is a person who cannot join.
+          if (invite) await releaseInviteUse(env.DB, invite.id).catch(() => {});
+          return json({ error: "That username or email is already in use" }, 409, origin, log);
+        }
+        if (invite) {
+          // The audit row outlives the account: the invite spent a use whether
+          // or not that person stays.
+          await env.DB.prepare("INSERT INTO invite_uses (id, invite_id, user_id, used_at) VALUES (?, ?, ?, ?)").bind(id(), invite.id, userId, now()).run().catch(() => {});
+          await auditLog(env, userId, "redeem_invite", invite.id, { cohortId: invite.cohort_id, via: "register" }, log);
+        }
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<any>();
         // Email signups verify before their first session: the account is
         // created and the link goes out, but no session is issued — a wallet
@@ -10869,6 +11512,13 @@ export default {
         // demand a challenge the app has no UI for mid-session.
         const presented = typeof body?.refresh === "string" ? body.refresh : guestTokenFromRequest(request, url);
         const renewing = await verifyGuestToken(env, presented, GUEST_RENEW_GRACE_MS);
+        // Invite-only mode closes the anonymous tier: a guest credential reads
+        // content without an account, which is the door this mode is closing.
+        // A renewal still goes through, so a device already inside keeps
+        // working until its credential lapses instead of breaking mid-session.
+        if (!renewing && !accessSettings().guestsAllowed) {
+          return json({ error: "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
+        }
         if (!renewing && env.TURNSTILE_ENABLED === "true") {
           // A signed-in student is not a bot and has no widget to solve: the
           // guest challenge exists for callers with no credential at all. The
@@ -10897,6 +11547,7 @@ export default {
       // call passes and guests are unaffected. The response also carries a
       // content credential so the guest login path gets both in one round trip.
       if (request.method === "POST" && url.pathname === "/v1/guest/verify") {
+        if (!accessSettings().guestsAllowed) return json({ error: "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
         if (!rateLimit(ip, "guest")) return json({ error: "Too many requests" }, 429, origin, log);
         const body = await readJson(request).catch(() => null);
         if (!body || typeof body.turnstileToken !== "string") return json({ error: "Invalid request" }, 400, origin, log);
@@ -11564,9 +12215,79 @@ export default {
         if (examAssetResponse) return examAssetResponse;
       }
 
+      // ── Request access (pre-auth) ──
+      // The person who arrives at a private instance without a code. Stored as
+      // a row for an admin to work through; nothing here grants anything, and
+      // the response never says whether the address is already known.
+      if (request.method === "POST" && url.pathname === "/v1/access/request") {
+        if (!accessSettings().requestsOpen) return json({ error: "This instance is not taking access requests" }, 404, origin, log);
+        if (!rateLimit(ip, "access:request")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        const body = await readJson(request).catch(() => null);
+        const parsed = parseAccessRequest(body);
+        if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+        if (!await verifyTurnstile(body?.turnstileToken, env, "osler-access")) return json({ error: "Verification failed" }, 400, origin, log);
+        const duplicate = await env.DB.prepare("SELECT id FROM access_requests WHERE email = ? AND status = 'pending'").bind(parsed.value.email).first<{ id: string }>();
+        if (!duplicate) {
+          await env.DB.prepare("INSERT INTO access_requests (id, name, email, note, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)")
+            .bind(id(), parsed.value.name, parsed.value.email, parsed.value.note, now())
+            .run();
+        }
+        return json({ ok: true }, 202, origin, log);
+      }
+
+      // ── PDF text extraction (student path) ──
+      // The browser has a hand-written extractor that handles glyph cases
+      // nobody wrote down; this is the other path, so an import can be parsed
+      // once on the server instead of once per device. Same engine the MCP
+      // tools use (unpdf), so the two cannot disagree about what a page says.
+      // The client falls back to its own reader when this refuses.
+      if (request.method === "POST" && url.pathname === "/v1/pdf/text") {
+        const pdfSession = await requireUser(request, env, ctx);
+        if (!pdfSession) return json({ error: "Authentication required" }, 401, origin, log);
+        if (!rateLimit(ip, "pdf:text")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        const declared = Number(request.headers.get("content-length") ?? "0");
+        if (Number.isFinite(declared) && declared > MAX_PDF_BYTES) {
+          return json({ error: `PDF too large — the limit is ${MAX_PDF_BYTES / 1e6} MB` }, 413, origin, log);
+        }
+        let bytes: Uint8Array;
+        try {
+          bytes = new Uint8Array(await request.arrayBuffer());
+        } catch {
+          return json({ error: "Could not read the upload" }, 400, origin, log);
+        }
+        if (bytes.length === 0) return json({ error: "No PDF in the request body" }, 400, origin, log);
+        if (bytes.length > MAX_PDF_BYTES) {
+          return json({ error: `PDF too large — the limit is ${MAX_PDF_BYTES / 1e6} MB` }, 413, origin, log);
+        }
+        if (!looksLikePdf(bytes)) return json({ error: "That does not look like a PDF" }, 400, origin, log);
+        // A page cap the caller controls, clamped: an import never needs more
+        // than a few hundred pages, and an unbounded parse is a way to spend
+        // the instance's whole CPU budget in one request.
+        const requestedPages = Number(url.searchParams.get("maxPages") ?? "0");
+        const maxPages = Number.isFinite(requestedPages) && requestedPages > 0 ? Math.min(Math.floor(requestedPages), 400) : 400;
+        try {
+          const result = await extractPdfPages(bytes, maxPages);
+          return json(result, 200, origin, log);
+        } catch (error: any) {
+          const message = String(error?.message ?? "Could not read the PDF");
+          log.info("pdf text extraction failed", { message });
+          return json({ error: message }, 422, origin, log);
+        }
+      }
+
       // ── From here on: authenticated routes ──
       const session = await requireUser(request, env, ctx);
-      if (!session) return json({ error: "Authentication required" }, 401, origin, log);
+      if (!session) {
+        // Worker-only hosting: a page navigation that reached this gate matched
+        // no asset and no route above, so the path does not exist — and a
+        // visitor who mistyped a URL is not signed in. Answer with the export's
+        // 404 page rather than 401, which is what the Pages deployment did and
+        // what "the page is not here" should look like. API paths and XHR
+        // misses keep the JSON 401/404 they already parse.
+        const pageMiss = await serveNotFoundPage(request, env);
+        if (pageMiss) return pageMiss;
+        return json({ error: "Authentication required" }, 401, origin, log);
+      }
 
       // Mint a short-lived ticket for the /v1/realtime WebSocket upgrade. The
       // ticket inherits the session's identity (sub + sid) so the upgrade can
@@ -11648,7 +12369,7 @@ export default {
           .bind(now(), session.user.id, session.sessionId).run();
         // Other devices lose their silent re-auth path too — otherwise
         // "sign out all other devices" wouldn't sign them out at all.
-        await revokeOtherRefreshTokens(env, session.user.id, revokeBody.refreshToken);
+        await revokeOtherRefreshTokens(env, session.user.id, revokeBody.refreshToken, session.sessionId);
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "DELETE" && url.pathname.startsWith("/v1/account/sessions/")) {
@@ -11990,6 +12711,10 @@ export default {
         return json({ ...pushed.response, quota: pushed.quota }, 200, origin, log);
       }
 
+      // A navigation to a path that does not exist gets the export's own 404
+      // page; API and XHR misses keep the JSON body the client parses.
+      const notFoundPage = await serveNotFoundPage(request, env);
+      if (notFoundPage) return notFoundPage;
       return json({ error: "Not found" }, 404, origin, log);
     } catch (error: any) {
       console.error("Unhandled error:", error);

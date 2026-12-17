@@ -55,6 +55,8 @@ ok(deviceStyle !== formatNumber(1234567), "the helper does not inherit the devic
 
 /* -- Same output as an explicit English locale ---------------------- */
 eq(formatNumber(1234567), (1234567).toLocaleString("en-US"), "the helper matches an explicit en-US format");
+eq(formatNumber(45.678, { maximumFractionDigits: 1 }), (45.678).toLocaleString("en-US", { maximumFractionDigits: 1 }), "options pass through to the pinned locale");
+ok(!/[\u0660-\u0669]/.test(formatNumber(45.678, { maximumFractionDigits: 1 })), "options keep Western digits");
 
 if (failures.length) {
   console.error(`test:number-format FAILED (${failures.length})`);

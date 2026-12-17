@@ -4,7 +4,7 @@ import * as React from "react";
 import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import { CheckCircle2, ChevronDown, Flag, Timer, X } from "lucide-react";
 import type { EngineType } from "@/lib/osler/types";
-import type { StringKey } from "@/lib/osler/i18n";
+import { dateLocale, type StringKey, type UiLang } from "@/lib/osler/i18n";
 import { ENGINE_META } from "@/lib/osler/content";
 import { renderRichText } from "@/lib/osler/richtext";
 import type { PoolQuestion } from "@/lib/osler/qbank-pool";
@@ -117,12 +117,13 @@ function Disclosure({ title, html }: { title: string; html: string }) {
   );
 }
 
-function PreviewCard({ item, pack, selected, onToggle, t }: {
+function PreviewCard({ item, pack, selected, onToggle, t, lang }: {
   item: TrackerPreviewItem;
   pack: TrackerPreviewPack;
   selected: boolean;
   onToggle: () => void;
   t: (key: StringKey) => string;
+  lang: UiLang;
 }) {
   const { record, question: q } = item;
   return (
@@ -138,7 +139,7 @@ function PreviewCard({ item, pack, selected, onToggle, t }: {
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <StatusBadges record={record} wrong={item.wrong} flagged={item.flagged} t={t} />
             <span className="flex items-center gap-2 text-2xs text-muted-foreground tabular-nums">
-              <span>{new Date(record.timestamp).toLocaleDateString()}</span>
+              <span>{new Date(record.timestamp).toLocaleDateString(dateLocale(lang))}</span>
               {(record.timeMs ?? 0) > 0 && (
                 <span className="flex items-center gap-1">
                   <Timer className="size-3" />
@@ -203,7 +204,7 @@ export function TrackerPreviewSheet({
   selectedKeys,
   onToggleRecord,
 }: TrackerPreviewSheetProps) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   // Keep the last non-null pack + items around so the sheet stays populated
   // while its exit animation plays (parent clears previewUid on close).
   const snapshot = React.useRef<{ pack: TrackerPreviewPack; items: TrackerPreviewItem[] } | null>(null);
@@ -265,6 +266,7 @@ export function TrackerPreviewSheet({
                     selected={selectedKeys.has(it.key)}
                     onToggle={() => onToggleRecord(it.key)}
                     t={t}
+                    lang={lang}
                   />
                 ))
               )}

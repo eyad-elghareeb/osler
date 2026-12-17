@@ -10,6 +10,7 @@
  * silently dropped. Never throws into the session flow.
  */
 
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { cloudEnabled, readCloudSession, reportGuestPresence } from "@/lib/osler/cloud";
 import { getContributorId } from "@/lib/osler/question-stats";
 
@@ -23,10 +24,10 @@ export async function maybeReportGuestPresence(displayName: string): Promise<voi
   try {
     if (!(await cloudEnabled())) return;
     if (readCloudSession()?.token) return;
-    const last = Number(window.localStorage.getItem(LAST_REPORT_KEY) || 0);
+    const last = Number(readLocal(LAST_REPORT_KEY) || 0);
     if (Date.now() - last < REPORT_INTERVAL_MS) return;
     await reportGuestPresence(getContributorId(), name);
-    window.localStorage.setItem(LAST_REPORT_KEY, String(Date.now()));
+    writeLocal(LAST_REPORT_KEY, String(Date.now()));
   } catch {
     // Dropped — best-effort by contract.
   }

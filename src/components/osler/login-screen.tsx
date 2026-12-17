@@ -1,5 +1,6 @@
 "use client";
 
+import { readSession, removeSession } from "@/lib/osler/local";
 import * as React from "react";
 import { m as Motion } from "framer-motion";
 import {
@@ -41,6 +42,7 @@ import {
   loginCloudAccount,
   registerCloudAccount,
   requestEmailVerify,
+  requestInstanceAccess,
   requestPasswordReset,
   startGoogleLogin,
   verifyGuestTurnstile,
@@ -72,7 +74,7 @@ declare global {
 interface LoginScreenProps {
   onLogin: (username: string) => void;
   /** When set, show the corresponding error banner (e.g. Google OAuth failure). */
-  cloudAuthError?: "google" | "email_claimed";
+  cloudAuthError?: "google" | "email_claimed" | "invite";
   /** Hide the guest entry (used by the admin panel — guests have no role). */
   hideGuest?: boolean;
   /** Same-origin absolute URL Google returns to (lets /admin round-trip). */
@@ -98,6 +100,10 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const [showPasswordConfirm, setShowPasswordConfirm] = React.useState(false);
   const [cloudMode, setCloudMode] = React.useState<"login" | "register" | "reset" | "verify">("login");
   const [cloudActive, setCloudActive] = React.useState(false);
+  // Whether the instance check has come back yet. A submit that lands before
+  // it resolves must wait for it: the alternative is a credential form that
+  // quietly creates a local profile because the answer had not arrived.
+  const [cloudResolved, setCloudResolved] = React.useState(false);
   const [cloudGoogleActive, setCloudGoogleActive] = React.useState(false);
   const [email, setEmail] = React.useState("");
   const [displayName, setDisplayName] = React.useState("");
@@ -115,6 +121,17 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const [verifySent, setVerifySent] = React.useState(false);
   const [usernameStatus, setUsernameStatus] = React.useState<"idle" | "checking" | "available" | "taken">("idle");
   const [turnstileToken, setTurnstileToken] = React.useState("");
+  // Invite-only instances: the field appears when the server says a code is
+  // needed (a 403 with code invite_required), so an open instance never shows
+  // a box nobody has to fill.
+  const [inviteNeeded, setInviteNeeded] = React.useState(false);
+  const [inviteCode, setInviteCode] = React.useState("");
+  const [accessOpen, setAccessOpen] = React.useState(false);
+  const [accessEmail, setAccessEmail] = React.useState("");
+  const [accessNote, setAccessNote] = React.useState("");
+  const [accessBusy, setAccessBusy] = React.useState(false);
+  const [accessSent, setAccessSent] = React.useState(false);
+  const [accessError, setAccessError] = React.useState("");
   // True while a #cloudAuth ticket is being consumed (set from the initial
   // hash — the provider clears it via navigation on success or the error
   // event on failure). Covers the form so a half-signed-in user can't
@@ -215,6 +232,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     void cloudEnabled().then((enabled) => {
       if (cancelled) return;
       setCloudActive(enabled);
+      setCloudResolved(true);
       if (enabled) {
         // An explicit `false` from /v1/health means "not configured" and is
         // trusted immediately; a network throw is transient and retried twice
@@ -271,19 +289,19 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     if (cloudAuthError === "google" || params.get("cloudAuthError") === "google") {
       setCloudError(t("login.googleError"));
     }
+    if (cloudAuthError === "invite" || params.get("cloudAuthError") === "invite") {
+      setInviteNeeded(true);
+      setCloudError(t("login.inviteNeeded"));
+    }
     if (cloudAuthError === "email_claimed" || params.get("cloudAuthError") === "email_claimed") {
       setCloudError(t("login.googleEmailClaimed"));
     }
     // If a stored cloud session died (revoked / expired beyond the refresh
     // grace), tell the user why they're back on the login screen instead of
     // silently dropping them to a local-only account.
-    try {
-      if (sessionStorage.getItem(SESSION_EXPIRED_FLAG)) {
-        sessionStorage.removeItem(SESSION_EXPIRED_FLAG);
-        setCloudError(t("login.sessionExpired"));
-      }
-    } catch {
-      // ignore
+    if (readSession(SESSION_EXPIRED_FLAG)) {
+      removeSession(SESSION_EXPIRED_FLAG);
+      setCloudError(t("login.sessionExpired"));
     }
     return () => { cancelled = true; };
   }, [t, cloudAuthError]);
@@ -402,7 +420,13 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (coolingLink) return;
-    if (cloudActive) {
+    // An instance that has accounts is the only thing this form may sign into.
+    // If the check has not come back yet, wait for it rather than falling
+    // through to the name-only path below: that path makes a local profile,
+    // and a student who typed their instance password would land on a
+    // dashboard that says "welcome back" without ever reaching the instance.
+    const instanceActive = cloudResolved ? cloudActive : await cloudEnabled().catch(() => false);
+    if (instanceActive) {
       const { errors, firstId } = validateFields();
       if (firstId) {
         setFieldErrors(errors);
@@ -422,6 +446,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             displayName: displayName.trim() || username.trim(),
             password,
             turnstileToken: turnstileToken || undefined,
+            inviteCode: inviteCode.trim() || undefined,
           });
           if (!("token" in res) || !res.token) {
             // Email signup verifies before its first session: land on the
@@ -472,7 +497,13 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
         onLogin(session.user.displayName);
         return;
       } catch (error) {
-        if (error instanceof CloudApiError && error.code === "email_unverified") {
+        if (error instanceof CloudApiError && error.code === "invite_required") {
+          // Not a failed password: the instance is invite-only and this attempt
+          // had no usable code. Ask for one instead of repeating the error.
+          setInviteNeeded(true);
+          setCloudError(inviteCode.trim() ? t("login.inviteInvalid") : t("login.inviteNeeded"));
+          haptic("warning");
+        } else if (error instanceof CloudApiError && error.code === "email_unverified") {
           // Correct password, unverified address: the server already sent a
           // fresh link — point at the inbox and the manual resend form.
           setCloudError("");
@@ -593,6 +624,28 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
               {cloudMode === "reset" && resetToken ? t("login.modeResetTokenDesc") : t(MODE_COPY[cloudMode].desc)}
             </p>
           </Motion.div>
+          {cloudMode === "register" && inviteNeeded && (
+            <div>
+              <label htmlFor="invite-code" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                {t("login.inviteCode")}
+              </label>
+              <input
+                id="invite-code"
+                type="text"
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                placeholder={t("login.inviteCodePlaceholder")}
+                autoComplete="off"
+                spellCheck={false}
+                // The code is Latin script and dash-grouped in every language:
+                // isolate it so an Arabic page does not reorder the groups.
+                dir="ltr"
+                style={{ unicodeBidi: "isolate" }}
+                className="w-full h-10 px-3 bg-background border border-border-strong rounded-md font-mono text-sm tracking-wider outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
+          )}
+
           {cloudMode === "register" && (
             <div>
               <label htmlFor="display-name" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -844,7 +897,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
               size="lg"
               onClick={() => {
                 haptic("selection");
-                startGoogleLogin(googleReturnTo);
+                startGoogleLogin(googleReturnTo, inviteNeeded ? inviteCode.trim() || undefined : undefined);
               }}
               className="w-full gap-2 text-[13px] font-medium"
             >
@@ -888,6 +941,75 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
               {(cloudMode === "reset" || cloudMode === "verify") && <Button type="button" variant="link" size="sm" onClick={() => { setCloudMode("login"); setResetToken(""); setUnverified(false); setVerifyState("idle"); }}>
                 {t("login.backToSignIn")}
               </Button>}
+            </div>
+          )}
+
+          {cloudActive && inviteNeeded && (
+            <div className="rounded-md border border-border-strong p-3">
+              {accessSent ? (
+                <p className="text-xs text-muted-foreground">{t("login.requestAccessSent")}</p>
+              ) : accessOpen ? (
+                <div className="space-y-2">
+                  <p className="text-xs font-medium">{t("login.requestAccessTitle")}</p>
+                  <p className="text-2xs text-muted-foreground">{t("login.requestAccessDesc")}</p>
+                  <input
+                    type="email"
+                    value={accessEmail}
+                    onChange={(e) => setAccessEmail(e.target.value)}
+                    placeholder={t("login.requestAccessEmail")}
+                    autoComplete="email"
+                    dir="ltr"
+                    style={{ unicodeBidi: "isolate" }}
+                    className="w-full h-9 px-3 bg-background border border-border-strong rounded-md text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  />
+                  <textarea
+                    value={accessNote}
+                    onChange={(e) => setAccessNote(e.target.value)}
+                    placeholder={t("login.requestAccessNote")}
+                    rows={2}
+                    maxLength={500}
+                    className="w-full px-3 py-2 bg-background border border-border-strong rounded-md text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  />
+                  {accessError && <FormNotice tone="error" message={accessError} />}
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={accessBusy || !accessEmail.trim()}
+                      onClick={async () => {
+                        setAccessBusy(true);
+                        setAccessError("");
+                        try {
+                          await requestInstanceAccess({
+                            name: (displayName.trim() || username.trim() || accessEmail.trim().split("@")[0]),
+                            email: accessEmail.trim(),
+                            note: accessNote.trim() || undefined,
+                          });
+                          setAccessSent(true);
+                          haptic("success");
+                        } catch (error) {
+                          // A 404 is the instance saying it does not take
+                          // requests; anything else is worth retrying.
+                          setAccessError(error instanceof CloudApiError && error.status === 404 ? t("login.requestAccessClosed") : friendlyError(error));
+                          haptic("error");
+                        } finally {
+                          setAccessBusy(false);
+                        }
+                      }}
+                    >
+                      {accessBusy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                      {t("login.requestAccessSend")}
+                    </Button>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setAccessOpen(false)}>
+                      {t("login.requestAccessCancel")}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button type="button" variant="link" size="sm" className="px-0" onClick={() => { setAccessOpen(true); setAccessEmail(email.trim()); }}>
+                  {t("login.requestAccess")}
+                </Button>
+              )}
             </div>
           )}
 

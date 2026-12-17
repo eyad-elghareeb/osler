@@ -69,6 +69,7 @@ import {
   SwipeableSideSheetContent,
 } from "./ui-primitives";
 import { cn } from "@/lib/utils";
+import { dateLocale } from "@/lib/osler/i18n";
 
 /* ─────────────────────────────────────────────────────────────────────────
  * SessionHistoryView — full-page version of the Tracker tab's "Recent
@@ -91,7 +92,7 @@ interface PackSessionsState {
 }
 
 export function SessionHistoryView() {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const router = useRouter();
   const [, force] = React.useReducer((x) => x + 1, 0);
 
@@ -592,7 +593,7 @@ export function SessionHistoryView() {
                         <span className="flex-1 min-w-0">
                           <span className="block text-sm font-medium truncate">{video.title}</span>
                           <span className="block text-2xs text-muted-foreground tabular-nums">
-                            {new Date(at).toLocaleDateString()}
+                            {new Date(at).toLocaleDateString(dateLocale(lang))}
                           </span>
                         </span>
                       </button>
@@ -622,7 +623,7 @@ export function SessionHistoryView() {
                         <span className="flex-1 min-w-0">
                           <span className="block text-sm font-medium truncate">{node.title}</span>
                           <span className="block text-2xs text-muted-foreground tabular-nums">
-                            {new Date(at).toLocaleDateString()}
+                            {new Date(at).toLocaleDateString(dateLocale(lang))}
                           </span>
                         </span>
                       </button>
@@ -652,7 +653,7 @@ export function SessionHistoryView() {
                         <span className="flex-1 min-w-0">
                           <span className="block text-sm font-medium truncate">{article.title}</span>
                           <span className="block text-2xs text-muted-foreground tabular-nums">
-                            {new Date(at).toLocaleDateString()}
+                            {new Date(at).toLocaleDateString(dateLocale(lang))}
                           </span>
                         </span>
                       </button>
@@ -829,7 +830,7 @@ function SessionRow({
   onExport: () => void;
   onDelete: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const total = s.totalQuestions;
   const pct = total ? Math.round((s.correctCount / total) * 100) : 0;
   const durationSec = sessionDurationSec(s);
@@ -875,7 +876,7 @@ function SessionRow({
             {formatTime(durationSec)}
           </span>
           <span aria-hidden>·</span>
-          <span>{new Date(s.startedAt).toLocaleDateString()}</span>
+          <span>{new Date(s.startedAt).toLocaleDateString(dateLocale(lang))}</span>
         </div>
       </div>
       <div className="flex items-center gap-1 shrink-0">

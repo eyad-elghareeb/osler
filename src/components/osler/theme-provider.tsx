@@ -1,5 +1,6 @@
 "use client";
 
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import * as React from "react";
 import {
   getConfig,
@@ -33,11 +34,7 @@ export function systemTheme(): Theme {
 
 function readStoredThemeChoice(): string | null {
   if (typeof window === "undefined") return null;
-  try {
-    return localStorage.getItem(THEME_STORAGE_KEY);
-  } catch {
-    return null;
-  }
+  return readLocal(THEME_STORAGE_KEY);
 }
 
 /**
@@ -422,13 +419,9 @@ export function OslerThemeProvider({ children }: { children: React.ReactNode }) 
       const resolved = (valid ? stored : null) ?? cfg.themes.default ?? "dark";
       // If we fell back, persist the resolved id so we don't re-evaluate
       // the stale stored value on every mount.
-      if (!valid && typeof window !== "undefined") {
-        try {
-          localStorage.setItem(THEME_STORAGE_KEY, resolved);
-        } catch {
-          // ignore storage failures (private mode)
-        }
-      }
+      // A refused write only costs the remembered choice: the theme still
+      // applies for this session, which is what the user asked for.
+      if (!valid && typeof window !== "undefined") writeLocal(THEME_STORAGE_KEY, resolved);
       setThemeChoice(resolved);
       setThemeState(resolved);
       applyThemeClass(resolved, cfg.themes.custom);
@@ -458,13 +451,7 @@ export function OslerThemeProvider({ children }: { children: React.ReactNode }) 
     (id: string) => {
       setThemeChoice(id);
       setThemeState(id);
-      if (typeof window !== "undefined") {
-        try {
-          localStorage.setItem(THEME_STORAGE_KEY, id);
-        } catch {
-          // ignore storage failures (private mode)
-        }
-      }
+      if (typeof window !== "undefined") writeLocal(THEME_STORAGE_KEY, id);
       // Ease the dark↔light jump: browsers with the View Transitions API
       // crossfade the old and new snapshots (direction "none" = plain fade);
       // everything else applies the class instantly as before.
@@ -477,13 +464,7 @@ export function OslerThemeProvider({ children }: { children: React.ReactNode }) 
     setThemeChoice(SYSTEM_THEME_CHOICE);
     const sys = systemTheme();
     setThemeState(sys);
-    if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem(THEME_STORAGE_KEY, SYSTEM_THEME_CHOICE);
-      } catch {
-        // ignore storage failures (private mode)
-      }
-    }
+    if (typeof window !== "undefined") writeLocal(THEME_STORAGE_KEY, SYSTEM_THEME_CHOICE);
     withViewTransition(() => applyThemeClass(sys, customThemesRef.current), "none");
   }, []);
 

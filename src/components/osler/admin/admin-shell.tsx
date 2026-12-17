@@ -26,8 +26,7 @@ import {
   Search,
   GraduationCap,
   FileDown,
-  Share2,
-} from "lucide-react";
+  Share2, KeyRound, GitBranch, Activity } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
 import {
   DropdownMenu,
@@ -312,8 +311,25 @@ function AdminShellInner({ children }: AdminShellProps) {
     ...(isAdmin
       ? ([{ href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", badge: openTicketCount, badgeTone: "info" as const }] satisfies NavItemDef[])
       : []),
+    // Pipeline is the publish loop: dry run, batch publish, undo. Admin-only
+    // because the worker refuses these endpoints to a content_admin.
+    ...(isAdmin
+      ? ([{ href: "/admin/pipeline", icon: GitBranch, labelKey: "admin.nav.pipeline" }] satisfies NavItemDef[])
+      : []),
+    // Access is where an invite-only instance is run: the keys and the queue of
+    // people asking for one. Admin-only because the worker refuses these
+    // endpoints to a content_admin.
+    ...(isAdmin
+      ? ([{ href: "/admin/access", icon: KeyRound, labelKey: "admin.nav.access" }] satisfies NavItemDef[])
+      : []),
     ...(isAdmin
       ? [{ href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications" }]
+      : []),
+    // Health is the "what is broken right now" page: dependency status and
+    // counts, nothing that changes anything. Admin-only because the worker
+    // refuses /v1/admin/health to a content_admin.
+    ...(isAdmin
+      ? [{ href: "/admin/health", icon: Activity, labelKey: "admin.nav.health" }]
       : []),
   ];
   const systemItems: NavItemDef[] = [

@@ -42,3 +42,49 @@ export const GEMINI_LIVE_MODELS = [
   ["gemini-3.1-flash-live-preview", "Gemini 3.1 Flash Live (legacy preview)"],
   ["gemini-2.5-flash-native-audio-preview-12-2025", "Gemini 2.5 Flash Native Audio (legacy)"],
 ] as const;
+
+/**
+ * The parenthetical in each label is prose, the model name is not. The name
+ * stays Latin in every language; the descriptor is translated, so an Arabic
+ * settings page does not read "Gemini 3.5 Flash-Lite (default, fastest &
+ * cost-efficient)".
+ */
+const DESCRIPTOR_KEYS: Record<string, string> = {
+  "newest, fast & efficient": "ai.model.newestFastEfficient",
+  "efficient frontier reasoning": "ai.model.frontierReasoning",
+  "strongest reasoning, 1M context": "ai.model.strongestReasoning",
+  "frontier speed, 1M context": "ai.model.frontierSpeed",
+  "stable, most capable Flash": "ai.model.stableCapableFlash",
+  "previous generation": "ai.model.previousGeneration",
+  "fast & efficient": "ai.model.fastEfficient",
+  "default, fastest & cost-efficient": "ai.model.defaultFastestCheapest",
+  "stable, high-throughput": "ai.model.stableHighThroughput",
+  "fast & modern": "ai.model.fastModern",
+  "most capable, premium": "ai.model.mostCapablePremium",
+  "experimental": "ai.model.experimental",
+  "open model, strong & free": "ai.model.openStrongFree",
+  "larger open model": "ai.model.largerOpen",
+  "legacy, limited access": "ai.model.legacyLimited",
+  "default, recommended": "ai.model.defaultRecommended",
+  "speech-to-speech translation": "ai.model.speechToSpeech",
+  "high-reasoning voice": "ai.model.highReasoningVoice",
+  "legacy preview": "ai.model.legacyPreview",
+  "legacy": "ai.model.legacy",
+};
+
+/** Just the translated parenthetical, for a surface that shows the name and the
+ *  description on separate lines (the assistant's model picker). */
+export function modelDescriptor(label: string, t: (key: never) => string): string | null {
+  const match = label.match(/^(.*) \((.*)\)$/);
+  if (!match) return null;
+  const key = DESCRIPTOR_KEYS[match[2]];
+  return key ? t(key as never) : match[2];
+}
+
+/** The label with its parenthetical translated, for any surface that has `t`. */
+export function modelOptionLabel(label: string, t: (key: never) => string): string {
+  const match = label.match(/^(.*) \((.*)\)$/);
+  if (!match) return label;
+  const key = DESCRIPTOR_KEYS[match[2]];
+  return key ? `${match[1]} (${t(key as never)})` : label;
+}

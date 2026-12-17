@@ -87,6 +87,7 @@ import {
 } from "@/components/osler/ui-primitives";
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { AdminTable } from "@/components/osler/admin/admin-table";
+import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
 import { CardComposerDialog } from "@/components/osler/admin/cards/card-composer-dialog";
 import { specFromExamTop3, type CardSpec } from "@/lib/osler/cards";
@@ -116,6 +117,9 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
   const locale = lang === "ar" ? AR_DATE_LOCALE : "en";
   const [data, setData] = React.useState<AdminExamScores | null>(null);
   const [loading, setLoading] = React.useState(true);
+  // A failed scores load left `data` null with loading false, which used to
+  // render the loading skeleton forever.
+  const [failed, setFailed] = React.useState(false);
   const [busyAction, setBusyAction] = React.useState<string | null>(null);
   const [convertOpen, setConvertOpen] = React.useState(false);
   const [attemptDetail, setAttemptDetail] = React.useState<AdminExamAttemptRow | null>(null);
@@ -162,7 +166,9 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
     try {
       const res = await adminApi.examScores(exam.id);
       setData(res);
+      setFailed(false);
     } catch (err) {
+      setFailed(true);
       toast({ title: t("admin.exams.scoresLoadFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setLoading(false);
@@ -299,8 +305,10 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
       }
     >
       <div className="flex flex-col gap-5 p-4 lg:p-6">
-        {loading || !data ? (
+        {loading ? (
           <LoadingState className="min-h-[40dvh]" label={t("admin.exams.loading")} />
+        ) : failed || !data ? (
+          <LoadFailedState onRetry={load} />
         ) : (
           <>
             {/* ── Summary tiles ── */}

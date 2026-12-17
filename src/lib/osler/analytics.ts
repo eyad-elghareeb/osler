@@ -50,6 +50,7 @@
  *      (Override with `localStorage.osler_analytics_force = "1"`.)
  */
 
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { getConfig } from "@/lib/osler/config";
 import { readCloudSession } from "@/lib/osler/cloud";
 import { ensureGuestCredential, guestCredentialHeaders } from "@/lib/osler/guest-credential";
@@ -156,7 +157,7 @@ let persistentEnabled: boolean | null = null; // null = not yet probed
 function localStorageFlag(): "0" | "1" | null {
   if (typeof window === "undefined") return null;
   try {
-    const v = window.localStorage.getItem("osler_analytics_opt_out");
+    const v = readLocal("osler_analytics_opt_out");
     if (v === "1" || v === "0") return v;
   } catch {
     // localStorage can throw in private mode / sandboxed iframes
@@ -178,7 +179,7 @@ function persistentCheck(): boolean {
   // Dev preview: do not POST unless explicitly forced on.
   if (process.env.NODE_ENV !== "production") {
     let forced = false;
-    try { forced = window.localStorage.getItem("osler_analytics_force") === "1"; } catch {}
+    try { forced = readLocal("osler_analytics_force") === "1"; } catch {}
     if (!forced) return (persistentEnabled = false);
   }
   if (isDoNotTrack()) return (persistentEnabled = false);
@@ -206,7 +207,7 @@ export function analyticsDisabledReason(): string | null {
   if (typeof window === "undefined") return "ssr";
   if (process.env.NODE_ENV !== "production") {
     let forced = false;
-    try { forced = window.localStorage.getItem("osler_analytics_force") === "1"; } catch {}
+    try { forced = readLocal("osler_analytics_force") === "1"; } catch {}
     if (!forced) return "dev-mode";
   }
   if (isDoNotTrack()) return "do-not-track";
@@ -237,7 +238,7 @@ export function subscribeAnalyticsState(listener: AnalyticsStateListener): () =>
 export function setAnalyticsOptOut(optOut: boolean): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem("osler_analytics_opt_out", optOut ? "1" : "0");
+    writeLocal("osler_analytics_opt_out", optOut ? "1" : "0");
   } catch {}
   persistentEnabled = null;
   if (optOut) {

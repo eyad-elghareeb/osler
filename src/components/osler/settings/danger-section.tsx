@@ -62,13 +62,15 @@ export function DangerZoneSection() {
     };
   }, []);
 
-  const handleClearProgress = () => {
+  const handleClearProgress = async () => {
     if (typeof window === "undefined") return;
     setClearing(true);
     setClearError("");
     haptic("warning");
     try {
-      storage.clearAll();
+      // Awaited: the tombstones are the clear, so "cleared" may only be said
+      // once the writes landed.
+      await storage.clearAll();
       setProgressCount(0);
       setConfirmClear(false);
       haptic("success");
@@ -130,7 +132,13 @@ export function DangerZoneSection() {
                 className="shrink-0"
                 onClick={() => {
                   haptic("selection");
-                  clearWalkthroughCompleted(g.tour);
+                  // Only walk the user into the view if the tour will actually
+                  // open there; a refused write would navigate to nothing.
+                  if (!clearWalkthroughCompleted(g.tour)) {
+                    haptic("error");
+                    toast({ title: t("settings.guides.replayFailed"), variant: "destructive" });
+                    return;
+                  }
                   navigate(g.view);
                 }}
               >

@@ -13,7 +13,7 @@ import { runNpx } from "./lib/npx.mjs";
 
 runNpx([
   "esbuild", "src/lib/osler/native/blur-effects.ts", "--bundle", "--platform=node", "--format=cjs",
-  "--outfile=out/.blur-effects.cjs", "--log-level=error",
+  "--alias:@=./src", "--outfile=out/.blur-effects.cjs", "--log-level=error",
 ]);
 
 const requireBundle = createRequire(import.meta.url);
@@ -95,9 +95,11 @@ eq(win.events, ["osler-blur-changed", "osler-blur-changed"], "with a second even
 root.attributes = {};
 const failing = makeWindow({ throwOnWrite: true });
 setWindow(failing);
-setBlurEffectsEnabled(true);
+const persisted = setBlurEffectsEnabled(true);
 eq(root.attributes["data-blur"], "on", "a failed write still applies the flag");
 eq(failing.events, ["osler-blur-changed"], "and still notifies listeners");
+eq(persisted, false, "and reports that nothing was persisted");
+eq(isBlurEffectsEnabled(), true, "so the switch and the preference agree for this session");
 
 // Without a window there is nothing to store or notify, and it must not throw.
 Object.defineProperty(globalThis, "window", { value: undefined, configurable: true, writable: true });

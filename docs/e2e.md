@@ -1,0 +1,111 @@
+# End-to-end flows
+
+`npm run test:e2e` boots `next dev` on :3100 and drives the real app in real
+Chrome against a stubbed Worker. The split is deliberate: the Worker's own
+behaviour has about a thousand vitest tests in `cloudflare/worker`, and what
+those cannot see is the browser half - a session that never persists, a form
+that never leaves the screen, a page that throws while rendering.
+
+```
+npm run test:e2e                       # every flow, booting its own server
+npm run test:e2e -- --only publishing  # one flow
+E2E_TRACE=1 npm run test:e2e           # step-by-step trace on stdout
+```
+
+`--keep-open` screenshots a failing flow to `/tmp/e2e-<flow>.png`. A failure
+also prints the screen's own text and the app's cached `cloud` config, because
+the usual cause of a red flow is the app reading the repo's cloud-off config
+instead of the stub.
+
+## What each flow proves
+
+| Flow | Proves |
+| --- | --- |
+| `signin` | a credential submit reaches the Worker, the session lands in `sessionStorage`, no local profile is created alongside it, the form is dismissed and the dashboard replaces it |
+| `publishing` | the pipeline page reads a dry run, publishes the batch it lists, shows the published count, lists the batch, and takes it back: the undo marks the batch undone on the server response and in the row |
+
+## What they do not prove
+
+The Worker is stubbed, so no flow covers real D1/R2 behaviour, real auth, or the
+real publish endpoints. Those are the worker suite's job. A flow passing here
+means the browser half works against the contract the app expects.
+
+## The route sweep
+
+`npm run test:routes` walks every route under `src/app` and asserts each one
+answers, renders text and logs no error. It is the cheap proxy for the part of
+`next build` that tsc and eslint cannot see: the build renders every route, and
+a `window` touched during render, `useSearchParams` outside Suspense, or a route
+segment config static export refuses all fail there and nowhere else.
+
+```
+npm run test:routes                             # every route, boots its own server
+npm run test:routes -- --only /login,/nbme      # named routes
+npm run test:routes -- --limit 6                # first six
+```
+
+A route that cannot compile inside `--route-timeout` (default 60s) is reported
+`UNVERIFIED`, not as a pass: on a 2GB box `/qbank`, `/settings` and `/library`
+each take longer than that to compile in dev. That is a statement about the
+machine, and the sweep says so rather than hiding it. The same goes for a dev
+server that dies mid-run, which a 2GB box with Chrome open will do: the rest of
+the routes are reported `UNVERIFIED (dev server stopped answering)` instead of
+thirty-five failures that name the app. `--strict` makes an
+`UNVERIFIED` route fail the run, which is the shape CI should use.
+
+What the sweep cannot replace: the export itself, the asset graph, and bundle
+boundaries. Only a real build in CI proves those.
+
+## Traps worth knowing
+
+- The stub must be applied per flow (`stub(context)` inside the loop). Without
+  it the app reads the repo's `osler.config.json`, which has cloud off, and the
+  flow quietly exercises a different app.
+- A stray `next dev -p 3100` from an earlier run makes the harness talk to a
+  stale build, which is how a suite goes green against code nobody changed.
+  Both harnesses now refuse to start when something is already answering on
+  the port, and tell you to stop it or pass `--no-server` to use it on purpose.
+- On a machine where the harness's own `next dev` boot times out, start the
+  server yourself and use it on purpose:
+  `npm run dev -- -p 3100` in one shell, then `npm run test:e2e -- --no-server`.
+  Both flows pass that way; the harness's boot needs more headroom than a small
+  box gives it.
+- The login fields exist in the server-rendered HTML before React attaches its
+  handler, so a flow that fills immediately submits nothing. Wait for the
+  instance check (~1500ms after `#username` appears).
+- The publishing flow's stub keeps the batch list in memory. A stub that
+  answers every call identically cannot tell a real undo from a no-op.
+- A stub that returns `{}` for `/v1/admin/me` makes the admin shell throw on
+  `user.role`, which reads like a page defect and is not. Both harnesses answer
+  that path with the session user.
+- A resource that fails with `net::ERR_CONNECTION_*` means the dev server went
+  away, not that the app is broken: those are filtered out of the console-error
+  check and the flow's own assertions decide. Chrome dying between flows is
+  handled by one relaunch, with a note in the output.
+- On a small machine the dev server and Chrome compete for memory: launch
+  Chrome with `--disable-dev-shm-usage --disable-gpu --no-zygote`, or it fails
+  to open a tab mid-sweep.
+- On a 2GB box the OOM killer can take `next-server` while Chrome loads an
+  admin page: the flow then reports `ERR_CONNECTION_REFUSED` for that route,
+  which reads like a dead server and is really the machine. Confirm with
+  `dmesg | grep oom-kill` (it names `next-server`, ~1.5GB RSS) before
+  suspecting the app. Warming the routes first does not save it — the compile
+  is only half the footprint; Chrome's is the other half.
+- Warming a route means requesting it WITH the trailing slash: a bare
+  `/admin/pipeline` answers `308` and compiles nothing, so a "warm" pass that
+  curls the bare path leaves the flow to pay the compile inside its own 30s
+  goto timeout.
+
+## The exam flow: written, not verified
+
+`exam` starts a quiz from the pack the repo ships under `public/osler-content`
+(`?uid=quiz-cardiology-acute-coronary`), answers every question through the
+`role="radio"` option rows, ends the test and asserts a percentage reaches the
+screen. It is skipped by default and runs with `E2E_EXAM=1`.
+
+It has never had a green run here: `/qbank` takes longer to compile in dev than
+this machine allows a single command window (over 110s, and a Turbopack panic
+once left `.next` stale enough that the route answered 500 until the cache was
+cleared). The flow has therefore not been proven, and it is skipped rather than
+committed as a green claim. On a machine or CI runner that can compile `/qbank`
+in the background, `E2E_EXAM=1 npm run test:e2e -- --only exam` is the check.

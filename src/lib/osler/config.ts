@@ -37,7 +37,9 @@
  *     helpers (`getSiteName()`, `isEngineEnabled()`, `getActiveTheme()`).
  */
 
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import type { EngineType } from "./types";
+import { resolveSameOriginApiUrl } from "./same-origin";
 import type { UiLang, ContentLangFilter } from "./i18n/languages";
 
 /* ─────────────────────────── Types ────────────────────────────────── */
@@ -220,7 +222,13 @@ export interface SyncDefaultsConfig {
 export interface CloudConfig {
   /** Cloud mode remains fully opt-in; local IndexedDB works when disabled. */
   enabled: boolean;
-  /** Absolute Worker URL, for example https://study-api.example.com. */
+  /** Absolute Worker URL, for example https://study-api.example.com.
+   *
+   *  Worker-only hosting (one Worker serving the app and the API) writes
+   *  "same-origin" here instead: getConfig() resolves it to the page's own
+   *  origin once, so every reader of this field still sees an absolute URL.
+   *  An empty string keeps meaning "cloud is configured but has no address",
+   *  which the app treats as cloud off. */
   apiUrl: string;
   /** Optional public Turnstile site key used to protect authentication forms. */
   turnstileSiteKey?: string;
@@ -1330,17 +1338,13 @@ export async function loadConfig(): Promise<OslerConfig> {
       await fetchCloudConfigOverlay(staticRaw);
       // Persist a copy to localStorage so subsequent boots can read it
       // synchronously (avoids a flash of default config before fetch resolves).
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(cached));
-      } catch {
-        // ignore quota errors
-      }
+      writeLocal(STORAGE_KEY, JSON.stringify(cached));
       return cached;
     } catch {
       // Network/parse failure — fall back to cached localStorage value if any,
       // otherwise the default config.
       try {
-        const stored = localStorage.getItem(STORAGE_KEY);
+        const stored = readLocal(STORAGE_KEY);
         if (stored) {
           cached = mergeConfig(JSON.parse(stored));
           return cached;
@@ -1393,11 +1397,7 @@ async function fetchCloudConfigOverlay(staticRaw: unknown): Promise<void> {
           : val;
     }
     cached = mergeConfig(layered);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(cached));
-    } catch {
-      // ignore quota errors
-    }
+    writeLocal(STORAGE_KEY, JSON.stringify(cached));
   } catch {
     // keep the static config
   }
@@ -1409,6 +1409,15 @@ async function fetchCloudConfigOverlay(staticRaw: unknown): Promise<void> {
  * can't await; prefer `loadConfig()` in effects.
  */
 export function getConfig(): OslerConfig {
+  return resolveSameOriginApiUrl(getConfigUnresolved());
+}
+
+/**
+ * The stored config, with `cloud.apiUrl` still as written. Split out so the
+ * same-origin token is resolved at exactly one place (getConfig) instead of
+ * every reader of `cloud.apiUrl` having to know about it.
+ */
+function getConfigUnresolved(): OslerConfig {
   if (cached) return cached;
   // Try localStorage cache (synchronous) so first paint matches last boot.
   // Deliberately NOT assigned to `cached`: assigning here would make the
@@ -1417,7 +1426,7 @@ export function getConfig(): OslerConfig {
   // engine plugin) would never reach clients that booted before the change.
   if (typeof window !== "undefined") {
     try {
-      const stored = localStorage.getItem(STORAGE_KEY);
+      const stored = readLocal(STORAGE_KEY);
       if (stored) return mergeConfig(JSON.parse(stored));
     } catch {
       // ignore
@@ -1435,21 +1444,13 @@ export function getConfig(): OslerConfig {
 export function isConfigCached(): boolean {
   if (cached) return true;
   if (typeof window === "undefined") return false;
-  try {
-    return localStorage.getItem(STORAGE_KEY) !== null;
-  } catch {
-    return false;
-  }
+  return readLocal(STORAGE_KEY) !== null;
 }
 
 /** Replace the in-memory cache (used after admin writes a new config). */
 export function setCachedConfig(cfg: OslerConfig): void {
   cached = cfg;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
-  } catch {
-    // ignore
-  }
+  writeLocal(STORAGE_KEY, JSON.stringify(cfg));
 }
 
 /* ─────────────────────────── Helpers ──────────────────────────────── */

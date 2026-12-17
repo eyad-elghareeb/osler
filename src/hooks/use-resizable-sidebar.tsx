@@ -1,5 +1,6 @@
 "use client";
 
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
@@ -42,7 +43,7 @@ export function useResizableSidebar({
   const [width, setWidth] = React.useState<number | null>(() => {
     if (typeof window === "undefined") return null;
     try {
-      const raw = localStorage.getItem(storageKey);
+      const raw = readLocal(storageKey);
       if (!raw) return null;
       const n = parseInt(raw, 10);
       if (isNaN(n)) return null;
@@ -62,7 +63,7 @@ export function useResizableSidebar({
   const persist = React.useCallback(
     (w: number) => {
       try {
-        localStorage.setItem(storageKey, String(w));
+        writeLocal(storageKey, String(w));
       } catch {
         /* ignore quota errors */
       }

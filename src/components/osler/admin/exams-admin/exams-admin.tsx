@@ -84,6 +84,7 @@ import {
 } from "@/components/osler/ui-primitives";
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { AdminTable } from "@/components/osler/admin/admin-table";
+import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
 
 import { specFromExamTop3, type CardSpec } from "@/lib/osler/cards";
@@ -113,6 +114,9 @@ export function ExamsAdmin() {
   const { t, lang } = useI18n();
   const locale = lang === "ar" ? AR_DATE_LOCALE : "en";
   const [loading, setLoading] = React.useState(true);
+  // A failed load used to fall through to the empty table, which claims the
+  // instance has no exams at all.
+  const [failed, setFailed] = React.useState(false);
   const [exams, setExams] = React.useState<AdminExam[]>([]);
   const [folders, setFolders] = React.useState<AdminExamFolder[]>([]);
   const [folderId, setFolderId] = React.useState<string | null>(null);
@@ -138,7 +142,9 @@ export function ExamsAdmin() {
       // The worker flags list responses when the dedicated exams DB is not
       // bound — the console paints that instead of an empty table.
       setNotConfigured(!!res.notConfigured);
+      setFailed(false);
     } catch (err) {
+      setFailed(true);
       toast({ title: t("admin.exams.loadFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setLoading(false);
@@ -321,6 +327,8 @@ export function ExamsAdmin() {
         )}
         {loading ? (
           <LoadingState className="min-h-[40dvh]" label={t("admin.exams.loading")} />
+        ) : failed ? (
+          <LoadFailedState onRetry={load} />
         ) : notConfigured && exams.length === 0 ? (
           <EmptyState
             icon={FileBadge}

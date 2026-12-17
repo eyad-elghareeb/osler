@@ -211,13 +211,23 @@ const goodStore = win.localStorage;
 globalThis.localStorage = throwingStore;
 win.localStorage = throwingStore;
 let threw = null;
+let persisted = null;
 try {
-  setAnimationsEnabled(false);
-  eq(isAnimationsEnabled(), true, "with storage denied the preference falls back to on rather than throwing");
+  persisted = setAnimationsEnabled(false);
+  // The switch used to move and then disagree with every reader, because
+  // nothing was stored and the reader only ever looked at storage. The choice
+  // applies for the session now, and the setter reports that it did not stick.
+  eq(isAnimationsEnabled(), false, "with storage denied the choice still applies for this session");
 } catch (error) {
   threw = error;
 }
 eq(threw, null, "a denied storage never throws out of the toggle");
+eq(persisted, false, "and the toggle reports that nothing was persisted");
+
+// A reload starts from storage, which is what the Settings row warns about.
+delete requireBundle.cache[requireBundle.resolve("../out/.motion.cjs")];
+const reloaded = requireBundle("../out/.motion.cjs");
+eq(reloaded.isAnimationsEnabled(), true, "and a reloaded page is back to animations on");
 globalThis.localStorage = goodStore;
 win.localStorage = goodStore;
 

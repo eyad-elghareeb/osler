@@ -1,8 +1,27 @@
 /**
  * Osler storage — progress tracking + sessions + highlights + notes + quiz settings.
  * Powered by IndexedDB for robust, large-capacity local persistence.
+ *
+ * Two kinds of write live here, and the order of the cache and the store is
+ * what tells them apart:
+ *
+ *  - A save the user asked for and will look for (settings, the daily goal, a
+ *    note, a deck's schedule) persists FIRST and only then moves the in-memory
+ *    cache. If the store refuses it, nothing has changed, the rejection reaches
+ *    the caller, and the surface can say the change did not stick. Moving the
+ *    cache first would show every synchronous reader a value storage does not
+ *    hold, until the next reload quietly dropped it.
+ *  - A write that runs on every answer or every few seconds of playback
+ *    (recordAnswer, setFlagged, recordReview, video positions, tracker records)
+ *    moves the cache first and lets the store catch up, because waiting would
+ *    put IndexedDB latency in the interaction path. Those swallow their own
+ *    rejection with `.catch(console.warn)` and no surface claims they were
+ *    saved, so a lost write costs a stat, not a lie.
+ *
+ * `scripts/test-load-error-states.mjs` enforces the first rule structurally.
  */
 
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { resetPatch } from "./exam-settings";
 import type { EngineType, ProgressResolution } from "./types";
 import type { AchievementRecord } from "./achievements";
@@ -82,7 +101,7 @@ export async function claimGuestScopedSettings(keys: string[]): Promise<void> {
   if (!activeAccountScope.startsWith("user:")) return;
   const currentUserId = activeAccountScope.slice(5);
   try {
-    const lastUserId = localStorage.getItem("osler-last-cloud-user-id");
+    const lastUserId = readLocal("osler-last-cloud-user-id");
     if (lastUserId && lastUserId !== currentUserId) return;
     for (const key of keys) {
       const guestKey = `${key}::account:guest`;
@@ -95,7 +114,7 @@ export async function claimGuestScopedSettings(keys: string[]): Promise<void> {
         await settings.delete(guestKey);
       }
     }
-    if (!lastUserId) localStorage.setItem("osler-last-cloud-user-id", currentUserId);
+    if (!lastUserId) writeLocal("osler-last-cloud-user-id", currentUserId);
   } catch {}
 }
 
@@ -275,6 +294,10 @@ export const videoProgress = {
       ...(Number.isFinite(d) && (d as number) > 0 ? { d: Math.floor(d as number) } : {}),
       updatedAt: Math.max(Date.now(), (cur?.updatedAt ?? 0) + 1),
     };
+    // Deliberately optimistic, unlike the settings saves: this runs on a
+    // playing video every few seconds, and waiting for the write would put
+    // IndexedDB latency in the scroll path. A lost write costs a resume
+    // position, and nothing on screen claims the position was saved.
     setCached(VIDEO_PROGRESS_STORE, id, entry);
     await idbPut(VIDEO_PROGRESS_STORE, id, entry).catch(console.warn);
     if (!opts?.silent) dispatchChange(VIDEO_PROGRESS_EVENT);
@@ -564,8 +587,6 @@ function summarizeProgress(uid: string, records: QuestionRecord[]): PackProgress
 
 
 
-
-
 /* ── Merge helpers (shared by cloud snapshot merge) ─────────────────── */
 
 function sessionVersion(s: SavedSession): number {
@@ -705,14 +726,6 @@ export interface HighlightItem {
   updatedAt?: number;
 }
 
-export interface StickyNoteData {
-  id: string;
-  x: number;
-  y: number;
-  text: string;
-  color: string;
-}
-
 export interface WrittenEvaluation {
   score: number | null;
   passed: boolean;
@@ -842,6 +855,23 @@ function mergeQuestionRecord(
   };
 }
 
+/**
+ * Await a batch of tombstone writes and surface a refusal.
+ *
+ * Destructive actions report "cleared" to the user, so a swallowed write would
+ * empty the screen now and put the data back on the next reload. The cache
+ * already holds the tombstones when this rejects, so it rehydrates from
+ * IndexedDB before throwing: the screen then shows what is actually stored.
+ */
+async function persistTombstones(writes: Promise<unknown>[]): Promise<void> {
+  try {
+    await Promise.all(writes);
+  } catch (error) {
+    await storage.ensureCacheHydrated().catch(() => {});
+    throw error;
+  }
+}
+
 export const storage = {
   recordAnswer(
     uid: string,
@@ -946,29 +976,16 @@ export const storage = {
     return record?.deletedAt ? null : record;
   },
 
-  async clearPack(uid: string) {
-    // Tombstone every record of the pack instead of deleting: the cloud merge
-    // is a per-key union ranked by timestamp, so a plain delete would be
-    // resurrected by the next pull from a device that still holds the records.
-    const now = Date.now();
-    // Snapshot the keys first so the tombstone writes below can't perturb
-    // the iteration order (setCached mutates the same Map).
-    const targetKeys: string[] = [];
-    for (const [k, v] of memoryCache) {
-      if (k.startsWith(`progress:${uid}:`) && !(v as QuestionRecord).deletedAt) {
-        targetKeys.push(k);
-      }
-    }
-    for (const k of targetKeys) {
-      const v = memoryCache.get(k) as QuestionRecord;
-      const record = { ...v, timestamp: now, deletedAt: now };
-      setCached("progress", k.replace("progress:", ""), record);
-      idbPut("progress", k.replace("progress:", ""), record).catch(console.warn);
-    }
-    dispatchChange("osler-progress-changed");
-  },
-
-  async clearAll() {
+  /**
+   * Tombstone every answered question, so the clear propagates to other
+   * devices.
+   *
+   * The writes are awaited and a refusal is thrown, because the caller is a
+   * destructive button that reports "cleared": swallowing the failure would
+   * show an empty screen now and put the progress back on the next reload,
+   * with the user already told it was gone.
+   */
+  async clearAll(): Promise<void> {
     const now = Date.now();
     const targetKeys: string[] = [];
     for (const [k, v] of memoryCache) {
@@ -976,12 +993,14 @@ export const storage = {
         targetKeys.push(k);
       }
     }
+    const writes: Promise<unknown>[] = [];
     for (const k of targetKeys) {
       const v = memoryCache.get(k) as QuestionRecord;
       const record = { ...v, timestamp: now, deletedAt: now };
       setCached("progress", k.replace("progress:", ""), record);
-      idbPut("progress", k.replace("progress:", ""), record).catch(console.warn);
+      writes.push(idbPut("progress", k.replace("progress:", ""), record));
     }
+    await persistTombstones(writes);
     dispatchChange("osler-progress-changed");
   },
 
@@ -990,8 +1009,8 @@ export const storage = {
    * `osler-*` localStorage key except the live session mirror (so the user
    * stays signed in), clear the in-memory caches, and re-open a fresh DB.
    *
-   * Unlike `clearAll`/`clearPack` (which tombstone progress so the deletion
-   * propagates to other devices), this is a *local* wipe — the next sync
+   * Unlike `clearAll` (which tombstones progress so the deletion propagates
+   * to other devices), this is a *local* wipe — the next sync
    * pull will resurrect any data the cloud still holds, but the user
    * explicitly opted into a clean slate.
    *
@@ -1009,7 +1028,7 @@ export const storage = {
           removeKeys.push(k);
         }
       }
-      for (const k of removeKeys) localStorage.removeItem(k);
+      for (const k of removeKeys) removeLocal(k);
     } catch {}
     // 2. Wipe the IndexedDB. This clears progress, sessions, flashcards,
     //    notes, sticky notes, article highlights, achievements, settings —
@@ -1060,7 +1079,7 @@ export const storage = {
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
         if (k && k.startsWith(LOCALSTORAGE_OSLER_PREFIX) && !LOCALSTORAGE_PRESERVE.has(k)) {
-          const v = localStorage.getItem(k);
+          const v = readLocal(k);
           if (v !== null) ls[k] = v;
         }
       }
@@ -1084,7 +1103,7 @@ export const storage = {
       });
     }
     try {
-      for (const [k, v] of Object.entries(backup.ls)) localStorage.setItem(k, v);
+      for (const [k, v] of Object.entries(backup.ls)) writeLocal(k, v);
     } catch {}
     await storage.ensureCacheHydrated();
     notifyAllStoresChanged();
@@ -1415,8 +1434,8 @@ export const storage = {
         const merged = pruneHighlightTombstones(mergeItemArraysById(current, incoming, (h) => itemVersion(h)));
         if (merged.length !== current.length || merged.some((it, i) => it !== current[i])) {
           changed = true;
-          setCached(kind, key, merged);
           await idbPut(kind, key, merged);
+          setCached(kind, key, merged);
         }
       }
       if (changed) dispatchChange("osler-article-highlights-changed");
@@ -1600,14 +1619,13 @@ export const storage = {
       return !local || sessionVersion(incoming) > sessionVersion(local);
     });
     if (freshSessions.length > 0) {
-      for (const session of freshSessions) {
-        const key = sessionKey(session.id);
-        setCached("sessions", key, session);
-      }
       await idbPutBatch(
         "sessions",
         freshSessions.map((s) => ({ key: sessionKey(s.id), value: s })),
       );
+      for (const session of freshSessions) {
+        setCached("sessions", sessionKey(session.id), session);
+      }
       dispatchChange("osler-sessions-changed");
     }
 
@@ -1642,8 +1660,8 @@ export const storage = {
       const current = getCached<HighlightItem[]>("articleHighlights", e.key) ?? [];
       const merged = pruneHighlightTombstones(mergeItemArraysById(current, e.value, (h) => itemVersion(h)));
       if (merged.length !== current.length || merged.some((it, i) => it !== current[i])) {
-        setCached("articleHighlights", e.key, merged);
         await idbPut("articleHighlights", e.key, merged);
+        setCached("articleHighlights", e.key, merged);
       }
     }
     if (articleHlEntries.length > 0) {
@@ -1966,72 +1984,6 @@ export const articleHighlights = {
   },
 };
 
-/* ── Sticky Notes (per question in a pack) ──────────────────────────── */
-
-function stickyNotesKey(packUid: string, questionIdx?: number): string {
-  return questionIdx !== undefined
-    ? `${packUid}:${questionIdx}`
-    : packUid;
-}
-
-export const stickyNotes = {
-  get(packUid: string, questionIdx: number): StickyNoteData[] {
-    const key = stickyNotesKey(packUid, questionIdx);
-    return getCached<StickyNoteData[]>("stickyNotes", key) ?? [];
-  },
-
-  add(packUid: string, questionIdx: number, note: StickyNoteData) {
-    const existing = stickyNotes.get(packUid, questionIdx);
-    const updated = [...existing, note];
-    const key = stickyNotesKey(packUid, questionIdx);
-    setCached("stickyNotes", key, updated);
-    idbPut("stickyNotes", key, updated).catch(console.warn);
-  },
-
-  update(packUid: string, questionIdx: number, id: string, text: string) {
-    const existing = stickyNotes.get(packUid, questionIdx);
-    const note = existing.find((n) => n.id === id);
-    if (note) {
-      note.text = text;
-      const key = stickyNotesKey(packUid, questionIdx);
-      setCached("stickyNotes", key, existing);
-      idbPut("stickyNotes", key, existing).catch(console.warn);
-    }
-  },
-
-  move(packUid: string, questionIdx: number, id: string, x: number, y: number) {
-    const existing = stickyNotes.get(packUid, questionIdx);
-    const note = existing.find((n) => n.id === id);
-    if (note) {
-      note.x = x;
-      note.y = y;
-      const key = stickyNotesKey(packUid, questionIdx);
-      setCached("stickyNotes", key, existing);
-      idbPut("stickyNotes", key, existing).catch(console.warn);
-    }
-  },
-
-  delete(packUid: string, questionIdx: number, id: string) {
-    const existing = stickyNotes.get(packUid, questionIdx);
-    const updated = existing.filter((n) => n.id !== id);
-    const key = stickyNotesKey(packUid, questionIdx);
-    setCached("stickyNotes", key, updated);
-    idbPut("stickyNotes", key, updated).catch(console.warn);
-  },
-
-  clearAll(packUid: string) {
-    const prefix = `stickyNotes:${packUid}:`;
-    const keys: string[] = [];
-    for (const [k] of memoryCache) {
-      if (k.startsWith(prefix)) keys.push(k);
-    }
-    for (const k of keys) {
-      const rawKey = k.replace("stickyNotes:", "");
-      memoryCache.delete(k);
-      idbDelete("stickyNotes", rawKey).catch(console.warn);
-    }
-  },
-};
 
 /* ── Flashcard Review Data (spaced repetition) ──────────────────────── */
 
@@ -2210,10 +2162,12 @@ export const flashcardReview = {
     return out;
   },
 
-  clearDeck(deckUid: string, cardIds: string[]) {
+  async clearDeck(deckUid: string, cardIds: string[]): Promise<void> {
     // Tombstone every card's record (even ones never reviewed here) so the
-    // reset out-ranks the records other devices still hold.
+    // reset out-ranks the records other devices still hold. Awaited: the
+    // caller's "Deck progress reset" is only true once these writes land.
     const now = Date.now();
+    const writes: Promise<unknown>[] = [];
     for (const id of cardIds) {
       const key = flashcardKey(deckUid, id);
       const existing = getCached<FlashcardReviewRecord>("flashcardReviews", key);
@@ -2223,8 +2177,9 @@ export const flashcardReview = {
         reps: 0, lapses: 0, relearnStep: 0, deletedAt: now,
       };
       setCached("flashcardReviews", key, tombstone);
-      idbPut("flashcardReviews", key, tombstone).catch(console.warn);
+      writes.push(idbPut("flashcardReviews", key, tombstone));
     }
+    await persistTombstones(writes);
     dispatchChange("osler-flashcard-changed");
   },
 
@@ -2232,6 +2187,7 @@ export const flashcardReview = {
     // Tombstone every record (same semantics as clearDeck) so a full reset
     // propagates to every synced device instead of being resurrected by pulls.
     const now = Date.now();
+    const writes: Promise<unknown>[] = [];
     for (const [k, v] of memoryCache) {
       if (k.startsWith("flashcardReviews:") && !(v as FlashcardReviewRecord).deletedAt) {
         const tombstone: FlashcardReviewRecord = {
@@ -2239,9 +2195,10 @@ export const flashcardReview = {
           reps: 0, lapses: 0, relearnStep: 0, deletedAt: now,
         };
         setCached("flashcardReviews", k.replace("flashcardReviews:", ""), tombstone);
-        idbPut("flashcardReviews", k.replace("flashcardReviews:", ""), tombstone).catch(console.warn);
+        writes.push(idbPut("flashcardReviews", k.replace("flashcardReviews:", ""), tombstone));
       }
     }
+    await persistTombstones(writes);
     dispatchChange("osler-flashcard-changed");
   },
 
@@ -2263,11 +2220,13 @@ async function migrateFromLocalStorage() {
   if (typeof window === "undefined") return;
 
   const migrated = "osler-idb-migrated-v1";
-  if (localStorage.getItem(migrated)) return;
+  // This read sits ahead of the try below, so a browser that refuses storage
+  // would reject the whole migration instead of skipping it.
+  if (readLocal(migrated)) return;
 
   try {
     // Progress
-    const progressRaw = localStorage.getItem("osler-progress-v1");
+    const progressRaw = readLocal("osler-progress-v1");
     if (progressRaw) {
       const db = JSON.parse(progressRaw) as { records: Record<string, QuestionRecord> };
       const entries = Object.entries(db.records).map(([key, value]) => ({
@@ -2282,7 +2241,7 @@ async function migrateFromLocalStorage() {
     }
 
     // Sessions
-    const sessionsRaw = localStorage.getItem("osler-qbank-sessions-v1");
+    const sessionsRaw = readLocal("osler-qbank-sessions-v1");
     if (sessionsRaw) {
       const list = JSON.parse(sessionsRaw) as SavedSession[];
       const entries = list.map((s) => ({ key: sessionKey(s.id), value: s }));
@@ -2295,7 +2254,7 @@ async function migrateFromLocalStorage() {
     }
 
     // Flashcard reviews
-    const flashRaw = localStorage.getItem("osler-flashcard-review-v1");
+    const flashRaw = readLocal("osler-flashcard-review-v1");
     if (flashRaw) {
       const reviews = JSON.parse(flashRaw) as Record<string, FlashcardReviewRecord>;
       const entries = Object.entries(reviews).map(([key, value]) => ({
@@ -2310,7 +2269,7 @@ async function migrateFromLocalStorage() {
     }
 
     // Article highlights
-    const artHlRaw = localStorage.getItem("osler-article-highlights-v1");
+    const artHlRaw = readLocal("osler-article-highlights-v1");
     if (artHlRaw) {
       const data = JSON.parse(artHlRaw) as Record<string, HighlightItem[]>;
       const entries = Object.entries(data).map(([articleId, items]) => ({
@@ -2324,7 +2283,7 @@ async function migrateFromLocalStorage() {
       }
     }
 
-    localStorage.setItem(migrated, "true");
+    writeLocal(migrated, "true");
   } catch (e) {
     console.warn("Failed to migrate from localStorage:", e);
   }
@@ -2347,7 +2306,7 @@ export async function getAccountScopedSetting(key: string): Promise<string | nul
       await settings.delete(key);
       return legacy;
     }
-    const lastUserId = localStorage.getItem("osler-last-cloud-user-id");
+    const lastUserId = readLocal("osler-last-cloud-user-id");
     if (lastUserId !== activeAccountScope.slice(5)) return null;
     await settings.set(scopedKey, legacy);
     await settings.delete(key);
@@ -2362,14 +2321,17 @@ export const settings = {
   },
 
   async set(key: string, value: string): Promise<void> {
-    setCached("settings", key, value);
+    // Persist first: a cache that holds a value storage refused would be read
+    // back by every synchronous caller until the next reload dropped it.
     await idbPut("settings", key, value);
+    setCached("settings", key, value);
     dispatchChange("osler-settings-changed");
   },
 
   async delete(key: string): Promise<void> {
-    deleteCached("settings", key);
+    // Same order as set(): the cache follows the store, never leads it.
     await idbDelete("settings", key);
+    deleteCached("settings", key);
     dispatchChange("osler-settings-changed");
   },
 
@@ -2868,7 +2830,7 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
 function getDefaultQuestionAlign(): QuestionAlign {
   if (typeof window !== "undefined") {
     try {
-      const uiLang = localStorage.getItem("osler-ui-lang");
+      const uiLang = readLocal("osler-ui-lang");
       if (uiLang === "ar") return "right";
     } catch {}
   }
@@ -2934,9 +2896,9 @@ export const quizSettings = {
       ...(cachedQuizSettings ?? { ...DEFAULT_QUIZ_SETTINGS, questionAlign: getDefaultQuestionAlign() }),
       ...patch,
     };
+    await idbPut("settings", QUIZ_SETTINGS_KEY, next);
     cachedQuizSettings = next;
     setCached("settings", QUIZ_SETTINGS_KEY, next);
-    await idbPut("settings", QUIZ_SETTINGS_KEY, next);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(QUIZ_SETTINGS_EVENT));
       window.dispatchEvent(new CustomEvent("osler-settings-changed"));
@@ -3111,9 +3073,9 @@ export const flashcardSettings = {
       ...patch,
       scheduler: { ...flashcardSettings.getSync().scheduler, ...(patch.scheduler ?? {}) },
     });
+    await idbPut("settings", FLASHCARD_SETTINGS_KEY, next);
     cachedFlashcardSettings = next;
     setCached("settings", FLASHCARD_SETTINGS_KEY, next);
-    await idbPut("settings", FLASHCARD_SETTINGS_KEY, next);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(FLASHCARD_SETTINGS_EVENT));
       window.dispatchEvent(new CustomEvent("osler-settings-changed"));
@@ -3160,7 +3122,7 @@ let dailyGoalHydrated = false;
 // Fast initial synchronous read from localStorage if present
 if (typeof window !== "undefined") {
   try {
-    const raw = localStorage.getItem(DAILY_GOAL_SETTINGS_KEY);
+    const raw = readLocal(DAILY_GOAL_SETTINGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (typeof parsed?.target === "number" && parsed.target > 0) {
@@ -3211,12 +3173,13 @@ export const dailyGoal = {
     const current = cachedDailyGoal ?? DEFAULT_DAILY_GOAL;
     const target = patch.target != null && patch.target > 0 ? Math.round(patch.target) : current.target;
     const next: DailyGoalSettings = { target };
+    // Persist first. If the write is refused the goal has not changed, so the
+    // cache must not move either: a cached goal that storage does not hold
+    // shows the new target on every screen until the next reload reverts it.
+    await idbPut("settings", DAILY_GOAL_SETTINGS_KEY, next);
     cachedDailyGoal = next;
     setCached("settings", DAILY_GOAL_SETTINGS_KEY, next);
-    try {
-      localStorage.setItem(DAILY_GOAL_SETTINGS_KEY, JSON.stringify(next));
-    } catch {}
-    await idbPut("settings", DAILY_GOAL_SETTINGS_KEY, next);
+    writeLocal(DAILY_GOAL_SETTINGS_KEY, JSON.stringify(next));
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(DAILY_GOAL_EVENT));
       window.dispatchEvent(new CustomEvent("osler-settings-changed"));

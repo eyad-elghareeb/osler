@@ -1,4 +1,5 @@
 import { swapLocalWithCloud } from "./cloud-swap";
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { annotationsStore } from "./annotations-store";
 import { getConfig, loadConfig } from "@/lib/osler/config";
 import {
@@ -236,6 +237,8 @@ export async function registerCloudAccount(input: {
   displayName: string;
   password: string;
   turnstileToken?: string;
+  /** Required on an invite-only instance; ignored where registration is open. */
+  inviteCode?: string;
 }): Promise<CloudSession | { ok: boolean; verifySent: boolean }> {
   const res = await request<AuthResponse & { ok?: boolean; verifySent?: boolean }>("/v1/auth/register", { method: "POST", body: JSON.stringify(input) });
   // Email signups get no session until they verify — only persist when the
@@ -246,6 +249,18 @@ export async function registerCloudAccount(input: {
   // New account has no server settings yet — the first device's local
   // settings will be pushed on the first sync; no pull needed here.
   return session;
+}
+
+/** Ask a private instance for an invite. Public and unauthenticated: it writes
+ *  a row an admin works through, and it never reveals whether the address is
+ *  already known. A 404 means the instance is not taking requests. */
+export async function requestInstanceAccess(input: {
+  name: string;
+  email: string;
+  note?: string;
+  turnstileToken?: string;
+}): Promise<void> {
+  await request<{ ok: boolean }>("/v1/access/request", { method: "POST", body: JSON.stringify(input) });
 }
 
 export async function cloudUsernameAvailable(username: string): Promise<boolean> {
@@ -284,7 +299,7 @@ export async function loginCloudAccount(input: {
   return session;
 }
 
-export function startGoogleLogin(returnTo?: string): void {
+export function startGoogleLogin(returnTo?: string, inviteCode?: string): void {
   if (typeof window === "undefined") return;
   const config = getConfig();
   // Same-origin absolute URLs only — the Worker also pins returnTo to
@@ -305,8 +320,11 @@ export function startGoogleLogin(returnTo?: string): void {
   // Guarded: with no configured API URL a location.assign would navigate to a
   // same-origin /v1/... path that doesn't exist (a dead 404 mid-sign-in).
   if (!apiUrl) return;
+  // An invite-only instance needs the code to travel with the OAuth state: the
+  // start route validates it before any round trip to Google.
+  const invite = inviteCode?.trim() ? `&invite=${encodeURIComponent(inviteCode.trim())}` : "";
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-  window.location.assign(`${apiUrl}/v1/auth/google/start?returnTo=${encodeURIComponent(returnUrl)}`);
+  window.location.assign(`${apiUrl}/v1/auth/google/start?returnTo=${encodeURIComponent(returnUrl)}${invite}`);
 }
 
 export async function consumeGoogleLogin(ticket: string): Promise<CloudSession> {
@@ -445,20 +463,20 @@ export function applyGeminiKeyInfo(info: {
 }): void {
   if (typeof window === "undefined") return;
   if (!info.apiKey) return;
-  localStorage.setItem(GEMINI_API_KEY, info.apiKey);
-  if (info.model) localStorage.setItem(GEMINI_MODEL, info.model);
-  if (info.maxWait != null) localStorage.setItem(GEMINI_MAX_WAIT, String(info.maxWait));
-  localStorage.setItem(GEMINI_CLOUD_SYNCED_FLAG, "1");
+  writeLocal(GEMINI_API_KEY, info.apiKey);
+  if (info.model) writeLocal(GEMINI_MODEL, info.model);
+  if (info.maxWait != null) writeLocal(GEMINI_MAX_WAIT, String(info.maxWait));
+  writeLocal(GEMINI_CLOUD_SYNCED_FLAG, "1");
   window.dispatchEvent(new CustomEvent("osler-gemini-key-synced", { detail: info }));
 }
 
 /** Remove the locally-cached Gemini key copy entirely. */
 export function clearGeminiLocalKey(): void {
   if (typeof window === "undefined") return;
-  localStorage.removeItem(GEMINI_API_KEY);
-  localStorage.removeItem(GEMINI_MODEL);
-  localStorage.removeItem(GEMINI_MAX_WAIT);
-  localStorage.removeItem(GEMINI_CLOUD_SYNCED_FLAG);
+  removeLocal(GEMINI_API_KEY);
+  removeLocal(GEMINI_MODEL);
+  removeLocal(GEMINI_MAX_WAIT);
+  removeLocal(GEMINI_CLOUD_SYNCED_FLAG);
 }
 
 /**
@@ -488,7 +506,7 @@ export async function syncGeminiKeyFromCloud(): Promise<void> {
     } else if (info?.hasKey === false) {
       // Key removed on another device — drop the stale local copy only if it
       // was cloud-synced before. Never a locally-entered key.
-      if (localStorage.getItem(GEMINI_CLOUD_SYNCED_FLAG) === "1") {
+      if (readLocal(GEMINI_CLOUD_SYNCED_FLAG) === "1") {
         clearGeminiLocalKey();
       }
     }
@@ -1323,7 +1341,7 @@ export function getSyncQuota(): { usedBytes: number; limitBytes: number } | null
   return syncQuota;
 }
 
-export type CloudSyncStatus = "off" | "synced" | "syncing" | "offline";
+export type CloudSyncStatus = "off" | "synced" | "syncing" | "offline" | "error";
 
 let lastSyncStatus: CloudSyncStatus = "off";
 
@@ -1349,7 +1367,7 @@ export function startCloudSync(session: CloudSession): () => void {
 
   const loadPersistedDirtyKinds = (): Set<SyncKind> => {
     try {
-      const raw = localStorage.getItem(DIRTY_KINDS_STORAGE_KEY);
+      const raw = readLocal(DIRTY_KINDS_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) return new Set(parsed.filter((k) => (SYNC_KINDS as readonly string[]).includes(k)));
@@ -1360,8 +1378,8 @@ export function startCloudSync(session: CloudSession): () => void {
 
   const persistDirtyKinds = (set: Set<SyncKind>) => {
     try {
-      if (set.size === 0) localStorage.removeItem(DIRTY_KINDS_STORAGE_KEY);
-      else localStorage.setItem(DIRTY_KINDS_STORAGE_KEY, JSON.stringify(Array.from(set)));
+      if (set.size === 0) removeLocal(DIRTY_KINDS_STORAGE_KEY);
+      else writeLocal(DIRTY_KINDS_STORAGE_KEY, JSON.stringify(Array.from(set)));
     } catch {}
   };
 
@@ -1567,11 +1585,13 @@ export function startCloudSync(session: CloudSession): () => void {
               body: JSON.stringify(payload),
             }, currentSession.token);
 
+            let quarantined = false;
             for (const kind of pushableKinds) {
               // Per-kind structural refusal rides the 200 envelope: keep the
               // kind dirty and quarantine it instead of marking it synced.
               if (pushedResult.errors?.[kind]) {
                 quarantineUntil[kind] = Date.now() + QUARANTINE_RETRY_DELAY_MS;
+                quarantined = true;
                 continue;
               }
               if (pushedResult[kind]?.updatedAt) {
@@ -1582,7 +1602,10 @@ export function startCloudSync(session: CloudSession): () => void {
             if (trackerTake) tracker.clearDirty(trackerTake);
             ingestQuota(pushedResult.quota);
             lastSyncAt = Date.now();
-            notifySyncStatus("synced", lastSyncAt);
+            // A refused kind means this cycle did not land everything: the
+            // card must not say "synced" while that kind sits only on this
+            // device, so it reports a failure and keeps the last good time.
+            notifySyncStatus(quarantined ? "error" : "synced", quarantined ? undefined : lastSyncAt);
           }
         } else {
           // Every requested kind is gated off on this instance — nothing

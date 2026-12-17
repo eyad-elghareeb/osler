@@ -1,6 +1,7 @@
 "use client";
 
 import { readCloudSession, cloudEnabled } from "@/lib/osler/cloud";
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { getConfig } from "@/lib/osler/config";
 import type { TicketContext, TicketSource } from "@/lib/osler/support";
 
@@ -556,6 +557,25 @@ export const adminApi = {
   userSessions:    (id: string)                  => req<{ sessions: AdminSession[] }>(`/v1/admin/users/${id}/sessions`),
   revokeUserSessions: (id: string)               => req<{ ok: boolean }>(`/v1/admin/users/${id}/sessions`, "DELETE"),
 
+  // Content pipeline (admin only): the dry run, a batch publish, and undo.
+  pipelineDryRun:  (keys?: string[])              => req<AdminDryRun>("/v1/admin/content/pipeline/dry-run", "POST", keys?.length ? { keys } : {}),
+  publishBatch:    (keys: string[])               => req<AdminPublishBatchResult>("/v1/admin/content/publish-batch", "POST", { keys }),
+  listBatches:     ()                             => req<{ batches: AdminPublishBatch[] }>("/v1/admin/content/batches"),
+  undoBatch:       (id: string)                   => req<AdminUndoResult>(`/v1/admin/content/batches/${encodeURIComponent(id)}/undo`, "POST", {}),
+
+  // Access: invite-only mode (admin only). The mode itself is a config value
+  // (`worker.access.mode`); these calls are everything around it — minting the
+  // keys, revoking them, and working the queue of people asking for one.
+  // Instance health: dependency status and counts, never content. Read-only,
+  // and the worker answers it only for an admin session.
+  instanceHealth:  ()                            => req<AdminInstanceHealth>("/v1/admin/health"),
+  accessPreview:   ()                            => req<AdminAccessPreview>("/v1/admin/access/preview"),
+  listInvites:     ()                            => req<{ invites: AdminInvite[] }>("/v1/admin/invites"),
+  createInvite:    (input: { cohortId?: string; note?: string | null; maxUses?: number; expiresInDays?: number }) => req<AdminInviteMinted>("/v1/admin/invites", "POST", input),
+  revokeInvite:    (id: string)                  => req<{ ok: boolean }>("/v1/admin/invites/revoke", "POST", { id }),
+  listAccessRequests: (all?: boolean)            => req<{ requests: AdminAccessRequest[] }>(`/v1/admin/access/requests${all ? "?status=all" : ""}`),
+  decideAccessRequest: (id: string, decision: "approve" | "deny") => req<AdminAccessDecision>("/v1/admin/access/requests/decide", "POST", { id, decision }),
+
   // Site config (admin only) — full-envelope reads and writes of
   // `_osler.config.json` in R2. The Worker validates top-level keys and
   // nesting depth. The curriculum has its own doc (`_osler.curriculum.json`)
@@ -678,12 +698,12 @@ export const adminApi = {
         const k = localStorage.key(i);
         if (k && k.startsWith("osler-mpu-resume:") && k !== resumeKey && (k === `osler-mpu-resume:${key}:${file.size}` || k.startsWith(oldPrefix))) dead.push(k);
       }
-      for (const k of dead) localStorage.removeItem(k);
+      for (const k of dead) removeLocal(k);
     } catch {}
     const resumeStore = {
       load: (): { uploadId: string; partSize: number; etags: Record<string, string> } | null => {
         try {
-          const raw = localStorage.getItem(resumeKey);
+          const raw = readLocal(resumeKey);
           if (!raw) return null;
           const parsed = JSON.parse(raw);
           if (!parsed || typeof parsed.uploadId !== "string" || typeof parsed.partSize !== "number") return null;
@@ -693,14 +713,10 @@ export const adminApi = {
         }
       },
       save: (s: { uploadId: string; partSize: number; etags: Record<string, string> }) => {
-        try {
-          localStorage.setItem(resumeKey, JSON.stringify(s));
-        } catch {}
+        writeLocal(resumeKey, JSON.stringify(s));
       },
       clear: () => {
-        try {
-          localStorage.removeItem(resumeKey);
-        } catch {}
+        removeLocal(resumeKey);
       },
     };
     let uploadId: string;
@@ -891,7 +907,7 @@ export const adminApi = {
 
   /** Read-only preflight for the rclone-first workflow: confirms what an
    *  out-of-band upload landed before backfill. Admin only. */
-  verifyPrefix: (prefix: string) => req<{ ok: boolean; scope: string; category: string; keys: number; dataFiles: number; imageFiles: number; adopted: number; truncated: boolean; sample: string[] }>("/v1/admin/content/verify-prefix", "POST", { prefix }),
+  verifyPrefix: (prefix: string) => req<{ ok: boolean; scope: string; category: string; keys: number; dataFiles: number; imageFiles: number; adopted: number | null; truncated: boolean; sample: string[] }>("/v1/admin/content/verify-prefix", "POST", { prefix }),
 
   /** One-shot rclone-first import: verify-list + adopt + folder manifest in a
    *  single bounded run. Re-call until `complete`. Admin only. */
@@ -1715,6 +1731,36 @@ export const aiApi = {
   putConfig: (config: Record<string, unknown>) => adminApi.putSiteConfig(config),
 };
 
+export interface InstanceVersionState {
+  instanceVersion: string | null;
+  recordedAt: number | null;
+  codeVersion: string | null;
+  schemaVersion: string | null;
+  schemaMigrations: number;
+  upgrades: Array<{
+    id: string;
+    fromVersion: string | null;
+    toVersion: string;
+    recordedAt: number;
+    actor: string | null;
+    status: string;
+    detail: string | null;
+  }>;
+}
+
+export interface ContentBackupState {
+  binding: boolean;
+  runs: Array<{ runId: string; startedAt: number; finishedAt: number | null; complete: boolean; objects: number; bytes: number }>;
+  setup?: { command: string; config: string; note: string };
+}
+
+export const instanceApi = {
+  version: () => authedFetch<InstanceVersionState>("/v1/admin/instance/version"),
+  contentBackup: () => authedFetch<ContentBackupState>("/v1/admin/instance/content-backup"),
+  contentBackupAction: (body: Record<string, unknown>) =>
+    authedFetch<Record<string, unknown>>("/v1/admin/instance/content-backup", "POST", body),
+};
+
 export const geminiApi = {
   get:    ()                          => authedFetch<GeminiKeyInfo>("/v1/account/gemini-key"),
   save:   (apiKey: string | null, model?: string | null, maxWait?: number | null) =>
@@ -1983,3 +2029,120 @@ export const mcpOAuth = {
     }),
 };
 
+
+/** Invite-only mode, as the admin screens read it. */
+export interface AdminInvite {
+  id: string;
+  /** Last four characters of the code: enough to match a row to the message an
+   *  admin sent, never enough to rebuild the code. */
+  code_hint: string;
+  cohort_id: string;
+  note: string | null;
+  max_uses: number;
+  uses: number;
+  expires_at: number | null;
+  revoked_at: number | null;
+  created_by: string | null;
+  created_at: number;
+}
+
+export interface AdminInviteMinted extends AdminInvite {
+  code: string;
+}
+
+export interface AdminAccessRequest {
+  id: string;
+  name: string;
+  email: string;
+  note: string | null;
+  status: "pending" | "approved" | "denied";
+  created_at: number;
+  decided_at: number | null;
+  invite_id: string | null;
+}
+
+export interface AdminAccessDecision {
+  ok: boolean;
+  decision: "approve" | "deny";
+  inviteId?: string;
+  code?: string;
+}
+
+/** What GET /v1/admin/health answers. Codes and counts only: no content, no
+ *  student data. */
+export interface AdminInstanceHealth {
+  version: string | null;
+  database: { ok: boolean; users: number | null; invites: number | null };
+  storage: { ok: boolean; bound: boolean };
+  now: number;
+}
+
+export interface AdminAccessPreview {
+  settings: { mode: "open" | "invite"; guestsAllowed: boolean; requestsOpen: boolean };
+  mode: "open" | "invite";
+  /** Warning codes, not sentences: the panel writes them in the UI language. */
+  warnings: Array<"no_usable_invites" | "guests_closed">;
+  counts: { activeInvites: number; pendingRequests: number; registeredUsers: number };
+}
+
+
+/** Content pipeline, as the admin screens read it. Reasons are codes so the
+ *  screen can write them in the reader's language. */
+export type AdminDryRunBlock = "invalid_key" | "unknown_category" | "invalid_content" | "missing_object";
+
+export interface AdminDryRunItem {
+  key: string;
+  dstKey: string | null;
+  category: string;
+  kind: "new" | "changed" | "unchanged" | null;
+  block: AdminDryRunBlock | null;
+  errors: string[];
+}
+
+export interface AdminDryRun {
+  ok: boolean;
+  checked: number;
+  discovered: boolean;
+  partial: boolean;
+  verdict: "nothing_to_publish" | "blocked_only" | "ready";
+  counts: { total: number; publishable: number; blocked: number; new: number; changed: number; unchanged: number };
+  items: AdminDryRunItem[];
+  blocks: AdminDryRunBlock[];
+  categories: string[];
+  truncated: boolean;
+}
+
+export interface AdminPublishBatchResult {
+  ok: boolean;
+  batchId: string;
+  published: string[];
+  failed: number;
+  failedKeys: string[];
+  skippedKeys: string[];
+  remaining: number;
+  complete: boolean;
+  categories: string[];
+}
+
+export interface AdminPublishBatch {
+  id: string;
+  actor_id: string | null;
+  created_at: number;
+  files: number;
+  published: number;
+  failed: number;
+  status: "open" | "undone";
+  undone_at: number | null;
+}
+
+export interface AdminUndoResult {
+  ok: boolean;
+  batchId: string;
+  verdict: "clean" | "partial_conflict" | "all_conflict" | "nothing_to_undo";
+  restored: string[];
+  deleted: string[];
+  conflicts: Array<{ dstKey: string; reason?: "changed_since_batch" | "missing_now" }>;
+  skipped: Array<{ dstKey: string; reason?: string }>;
+  remaining: number;
+  complete: boolean;
+}

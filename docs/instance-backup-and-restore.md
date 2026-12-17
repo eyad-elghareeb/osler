@@ -1,0 +1,197 @@
+# Backing up an instance, restoring it, and rehearsing both safely
+
+An instance holds two kinds of data and they need different handling:
+
+| What | Where | How it is backed up | How it comes back |
+|---|---|---|---|
+| Users, content records, exams, counters | D1 (one to three databases) | The Instance Generator exports it, table by table | Applied back into the same instance |
+| Packs, PDFs, images, every asset | The `CONTENT` R2 bucket | `POST /v1/admin/instance/content-backup` copies it into `CONTENT_BACKUP` | `action: restore`, after a dry run |
+
+Two rules run through everything below. **A production database is never the
+source of a rehearsal**, and **a live bucket is never the target of a restore**.
+Rehearsing the procedure and recovering a real instance are different jobs with
+different blast radii, and the document keeps them apart on purpose.
+
+## Why the D1 backup exports table by table
+
+Cloudflare's `wrangler d1 export` refuses any database that contains a virtual
+table. This schema has one: `content_fts`, the FTS5 index created in
+`cloudflare/worker/migrations/0001_schema.sql`. On a real instance the old
+whole-database export failed with:
+
+```
+D1 Export error: cannot export databases with Virtual Tables (fts5)
+```
+
+That failure used to read like a backup that mostly worked. It now reads as a
+sentence that names the table, says nothing was written, and says what happens
+instead. What happens instead is what the generator does today: it lists the
+ordinary tables, exports each one with `--no-schema`, joins them into a single
+`.sql` file in `.osler-admin/d1-backups/`, and records its sha256.
+
+`content_fts` is maintained by triggers over `content_objects` (insert, update
+of title, delete), so the index is never exported and never restored directly:
+the rows land, and the triggers rebuild the index as they do. The rehearsal
+below checks that the rebuilt index actually finds the restored content, which a
+row count over the index would not show.
+
+**What the backup does not contain:** the schema. It is data only, because the
+schema is what the migrations already produce. Restoring a backup into an
+instance whose migrations are behind will leave rows for tables that do not
+exist yet, so the upgrade path applies migrations first and restores second.
+
+## The scratch rehearsal, and what it proves
+
+`cloudflare/worker/scripts/restore-rehearsal.mjs` is a **rehearsal**, not a drill
+against your instance. It creates two throwaway local D1 databases under a
+temporary wrangler config, seeds synthetic rows into one, runs the real
+export/restore procedure between them, and deletes both when it finishes.
+
+```bash
+node cloudflare/worker/scripts/restore-rehearsal.mjs
+```
+
+It opens with a preflight that prints what it is about to touch, and it refuses
+to run if any database or config name looks like a real instance (`prod`,
+`production`, `live`, `main`, `osler-cloud`):
+
+```
+rehearsal preflight
+  source       drill-source  (local, disposable, synthetic rows only)
+  destination  drill-scratch  (local, disposable, empty)
+  config       /tmp/osler-restore-rehearsal-.../wrangler.toml
+  migrations   30, 0001_schema.sql .. 0030_content_publish_batches.sql
+  wrangler     --local only; this run never passes --remote
+```
+
+The migrations are read from `cloudflare/worker/migrations` every run, so the
+rehearsal always applies the schema this repository actually ships rather than a
+list someone remembered to update. Every wrangler call it makes is checked to be
+`--local`; a `--remote` argument aborts the run.
+
+Expected output, last lines:
+
+```
+schema: 30 migrations applied to both databases
+rows: seeded 7 statements into drill-source
+tables: 7 of 40 (the seeded ones; --all for every table)
+export: 7 table(s) had rows to write
+restore: data applied; content_fts repopulated by the schema's triggers
+ok   users                        rows   2 ->   2  digest cf541dae46975f08
+ok   sessions                     rows   1 ->   1  digest bcaca7defa95e058
+ok   content_objects              rows   2 ->   2  digest 5cbcb75e9236ee2b
+...
+ok   schema objects               47 tables, 60 indexes, 3 triggers on both sides
+ok   SELECT id, username, role FR [{"id":"u1","username":"eyad","role":"admin"},...]
+ok   SELECT id, title FROM conten [{"id":"c1","title":"Pack one"},...]
+ok   SELECT key, value FROM insta [{"key":"app_version","value":"v1.0.3"}]
+ok   search: MATCH 'renal'        ["c2"]
+
+rehearsal passed: 7 tables came back with identical row digests, the schema came back whole ...
+```
+
+Four checks, because each one fails differently:
+
+- **Row digests, not row counts.** Every table is compared on a sha256 over its
+  rows, so a restore that keeps the count and loses a column fails.
+- **Schema objects.** Every table, index and trigger on the source exists on the
+  destination. D1 refuses `PRAGMA integrity_check` (`SQLITE_AUTH`), so this
+  comparison plus the read-backs is the structural proof available.
+- **Spot reads.** A few real queries, printed with their values, so a person can
+  see the rows rather than trust a number.
+- **A search.** `content_fts MATCH` on both sides must return the same content
+  ids, which proves the index was rebuilt from the restored rows.
+
+`--all` round-trips every table instead of the seven the rehearsal seeds; it
+takes longer, most of it wrangler starting up. `--keep` leaves the two databases
+on disk to look at.
+
+**What the rehearsal proves:** the export/restore procedure works against the
+schema in this repository, and the checks above are the ones that catch a
+partial or lossy restore.
+
+**What it does not prove:** that a particular instance's backup file is complete
+or current, anything about the R2 content bucket, or how the procedure behaves
+against a database whose migrations are behind. It also cannot run against a
+hosted database at all: it is local by construction.
+
+## Rehearsing the hosted path, without touching production
+
+The hosted procedure (create a database, export tables, execute them into the
+destination) is the same shape, and it is worth rehearsing once before you need
+it. Do it against a **disposable account, database and bucket, with synthetic
+data** - a separate Cloudflare account if you have one, or a scratch database
+and bucket in a project you are willing to delete.
+
+Never rehearse by exporting a production table into a second database. That
+copies real user rows - password hashes and salts included - into another live
+database and onto the disk of whatever machine ran it, which is a data-handling
+problem in exchange for a test you can run with fake rows instead.
+
+1. In the disposable account, create the destination database and apply the
+   schema the instance will have:
+
+   ```bash
+   cd cloudflare/worker
+   for f in migrations/*.sql; do npx wrangler d1 execute rehearsal-db --remote --file "$f"; done
+   ```
+
+2. Seed synthetic rows: a couple of users, a content object, a session.
+3. Export those tables from the disposable source and execute them into the
+   destination, exactly as the generator does: `--table <t> --no-schema`.
+4. Prove it the way the rehearsal does: row digests per table, the schema-object
+   comparison, two or three spot reads, and a `content_fts MATCH` query.
+5. Delete the disposable database and bucket.
+
+Before any of it, print what you are about to touch and check the names yourself.
+A command that names `osler-cloud` is a production command whatever the intent
+was.
+
+## Content, which is the half nothing else copies
+
+D1 has Time Travel; the content bucket has neither Time Travel nor an export.
+Losing it loses every pack, PDF and image.
+
+1. Create the bucket once: `npx wrangler r2 bucket create osler-content-backup`,
+   then add to `cloudflare/worker/wrangler.toml`:
+
+   ```toml
+   [[r2_buckets]]
+   binding = "CONTENT_BACKUP"
+   bucket_name = "osler-content-backup"
+   ```
+
+2. In the admin API, `GET /v1/admin/instance/content-backup` says whether the
+   binding is there and lists the runs. With no binding it returns the command
+   and the block above, rather than a backup that never happened.
+3. `POST` with `{"action":"start"}`, then `{"action":"chunk","runId":"…","cursor":"…"}`
+   until `done` is true. Each chunk copies up to 40 objects and records their
+   sha256 in a manifest.
+4. `{"action":"verify","runId":"…"}` reads the copy back and compares size and
+   sha per object. That is the check that turns a copy into a backup.
+5. `{"action":"restore-dry-run","runId":"…"}` says what a restore would write.
+   `{"action":"restore","runId":"…"}` writes it, verifying each object against
+   its recorded sha first, and refusing any object whose bytes changed.
+
+A restore writes into the `CONTENT` bucket it is bound to, so the bucket is the
+one thing you must check before running it: a dry run first, a verified backup
+behind it, and never a restore pointed at a live bucket to "see what happens".
+Rehearse restores against a disposable bucket with a handful of synthetic
+objects.
+
+The test suite runs this end to end: it backs up, empties the content bucket,
+restores, and compares every object byte for byte
+(`cloudflare/worker/src/__tests__/content-backup.test.ts`).
+
+## What an instance owner has to do
+
+1. Run the scratch rehearsal once on the machine that will do the work:
+   `node cloudflare/worker/scripts/restore-rehearsal.mjs`. It needs Node and
+   `wrangler` installed (`npx` fetches it the first time); it needs no Cloudflare
+   account, no credentials and no instance data.
+2. Bind a backup bucket, then take one content backup and verify it.
+3. Rehearse the hosted path once in a disposable account with synthetic rows, as
+   above. It is the only way to see the remote procedure work before a bad day.
+4. Write down, somewhere you will find it, which database and bucket are
+   production. Every command in this document that names one should have been
+   typed on purpose.

@@ -33,6 +33,7 @@
  *    English without crashing.
  */
 
+import { readLocal, writeLocal } from "@/lib/osler/local";
 import { en } from "./en";
 // Non-default dictionaries are NOT statically imported. `ensureUiLang` loads
 // them on demand, so a session never executes a dictionary it isn't reading.
@@ -312,24 +313,24 @@ export function translateList(lang: UiLang, key: StringKey): string[] {
 
 export function loadUiLang(): UiLang {
   if (typeof window === "undefined") return DEFAULT_UI_LANG;
-  const v = localStorage.getItem(UI_LANG_STORAGE_KEY);
+  const v = readLocal(UI_LANG_STORAGE_KEY);
   return (v && v in LANGUAGES ? v : DEFAULT_UI_LANG) as UiLang;
 }
 
 export function saveUiLang(lang: UiLang): void {
   if (typeof window === "undefined") return;
-  localStorage.setItem(UI_LANG_STORAGE_KEY, lang);
+  writeLocal(UI_LANG_STORAGE_KEY, lang);
 }
 
 export function loadContentLangFilter(): ContentLangFilter {
   if (typeof window === "undefined") return DEFAULT_CONTENT_LANG_FILTER;
-  const v = localStorage.getItem(CONTENT_LANG_STORAGE_KEY);
+  const v = readLocal(CONTENT_LANG_STORAGE_KEY);
   return v && v in LANGUAGES ? (v as ContentLangFilter) : DEFAULT_CONTENT_LANG_FILTER;
 }
 
 export function saveContentLangFilter(v: ContentLangFilter): void {
   if (typeof window === "undefined") return;
-  localStorage.setItem(CONTENT_LANG_STORAGE_KEY, v);
+  writeLocal(CONTENT_LANG_STORAGE_KEY, v);
 }
 
 /* ─────────────────────────── Direction helpers ──────────────────────── */

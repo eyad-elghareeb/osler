@@ -1,0 +1,654 @@
+/*
+ * The NBME skin's own stylesheet, as a CSS module so nothing here can reach a
+ * class outside it. Every number is measured from the captured interface
+ * (SPEC-04c13261.md) rather than guessed: the bars are 64px and 44px, the nav
+ * panel is 104px, an option row is 39.39px, the stem column is 56vw.
+ *
+ * The original is a frameset of eight iframes. This is one page with the same
+ * regions in the same places, which is the deliberate deviation.
+ */
+
+.skin {
+  --nbme-bar: #004976;
+  --nbme-primary: #0a8cbd;
+  --nbme-panel: #d6dcec;
+  --nbme-row: #d2d2d2;
+  --nbme-table: #e8e7e7;
+  --nbme-border: #325b77;
+  --nbme-accent: #144aad;
+  --nbme-muted: #5f5f5f;
+  --nbme-flag: #d0021b;
+
+  /* Arial_for_NBME is bundled with the original, so this stack is the closest
+     available, not the same metrics. See docs/nbme-skin.md. */
+  --nbme-font: "Arial Unicode MS", Arial, "Liberation Sans", Helvetica, "Lucida Sans Unicode", "Trebuchet MS", sans-serif;
+
+  /* The mode takes the whole screen, the way the original does: no app chrome
+     above it, nothing of the app's theme showing through. */
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  grid-template-rows: 64px 1fr 44px;
+  grid-template-areas:
+    "nav top"
+    "nav main"
+    "nav bottom";
+  background: #fff;
+  color: #000;
+  font-family: var(--nbme-font);
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+/* ── Top bar ───────────────────────────────────────────────────────────── */
+.top {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 64px;
+  padding-inline: 8px;
+  background: var(--nbme-bar);
+  color: #fff;
+}
+.itemBox {
+  border: 1px solid #fff;
+  padding: 3px 8px;
+  font-size: 12px;
+  line-height: 1.25;
+}
+.itemBox strong { font-weight: 600; }
+.pager {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  font-size: 13px;
+}
+.pagerButton {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  color: var(--nbme-bar);
+  border: 0;
+  cursor: pointer;
+}
+.pagerButton:disabled { background: #7f8c8d; color: #fff; cursor: default; }
+.pagerButton:not(:disabled):hover { background: var(--nbme-primary); color: #fff; }
+.pagerSlot { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
+.pagerLabel { font-size: 11px; }
+.tools { display: flex; align-items: center; gap: 22px; }
+.tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: none;
+  border: 0;
+  color: #fff;
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* ── Left panel: question status ───────────────────────────────────────── */
+.nav {
+  grid-area: nav;
+  background: var(--nbme-panel);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+/* One row tall, like the capture, with the label centred inside the band so it
+   never reads as if it were clipped by the top edge. */
+.navHeader {
+  background: var(--nbme-bar);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  flex: 0 0 auto;
+}
+.navList { overflow-y: auto; flex: 1; }
+.navRow {
+  display: grid;
+  grid-template-columns: 16px 1fr 14px;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding-inline: 4px;
+  font-size: 13px;
+  background: #fff;
+  color: #000;
+  border: 0;
+  width: 100%;
+  text-align: start;
+  cursor: pointer;
+  font-family: inherit;
+}
+.navRow:nth-child(even) { background: var(--nbme-row); }
+.navRowCurrent,
+.navRowCurrent:nth-child(even) {
+  background: var(--nbme-bar);
+  color: #fff;
+  border-block: 2px solid #000;
+}
+.navGlyph { display: inline-flex; align-items: center; justify-content: center; }
+.navDot { width: 7px; height: 7px; border-radius: 50%; background: #000; }
+.navFlag { font-size: 11px; line-height: 1; color: var(--nbme-flag); text-align: end; }
+.navKey { height: 26px; padding: 4px 6px; font-size: 13px; }
+
+/* ── Item area ─────────────────────────────────────────────────────────── */
+.main {
+  grid-area: main;
+  overflow: auto;
+  padding: 40px 20px 20px;
+  background: #fff;
+}
+.column { max-width: 56vw; }
+
+.mark { display: flex; align-items: center; gap: 6px; font-size: 16px; margin-bottom: 8px; }
+.mark input { width: 13px; height: 13px; margin: 0; }
+.flag { color: var(--nbme-flag); }
+
+.stem { font-size: 16px; line-height: 22.4px; }
+.stem p { margin: 0 0 6px; }
+
+/* Lab tables sit in the stem as two columns with no rules or shading. */
+.labs {
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  column-gap: 40px;
+  margin: 8px 0 14px;
+  font-size: 16px;
+  line-height: 22.4px;
+}
+.labsLabel { text-align: end; }
+.labsValue { text-align: start; }
+
+.options {
+  margin-top: 16px;
+  border: 1px solid var(--nbme-border);
+  width: 360px;
+  max-width: 100%;
+}
+.option {
+  display: grid;
+  grid-template-columns: 18px 1fr 32px;
+  align-items: center;
+  gap: 4px;
+  /* 39.39px is the original's row; min-height keeps that rhythm and lets a
+     long option wrap instead of overlapping the next row (the original's
+     bundled font is narrower than anything available here). */
+  min-height: 39.39px;
+  padding-block: 6px;
+  padding-inline: 5px 4px;
+  font-size: 16px;
+}
+.option + .option { border-top: 1px solid rgb(50 91 119 / 0.18); }
+.optionRadio {
+  width: 13px;
+  height: 13px;
+  margin-inline-start: 5px;
+  accent-color: var(--nbme-accent);
+  cursor: pointer;
+}
+.optionText { cursor: pointer; }
+.optionStruck .optionText { text-decoration: line-through; }
+/* The capture's strike control is the glyph itself: no chip, no border. */
+.strikeButton {
+  width: 24px;
+  height: 19px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--nbme-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.strikeButton:hover { background: rgb(50 91 119 / 0.12); color: #000; }
+.strikeGlyph { font-size: 14px; line-height: 1; text-decoration: line-through; text-decoration-thickness: 1px; }
+
+.proceed {
+  margin-top: 20px;
+  background: var(--nbme-primary);
+  color: #fff;
+  font-family: inherit;
+  font-size: 14px;
+  border: 0;
+  border-radius: 3px;
+  padding: 12px 20px;
+  cursor: pointer;
+}
+
+/* ── Bottom bar ────────────────────────────────────────────────────────── */
+.bottom {
+  grid-area: bottom;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 44px;
+  background: var(--nbme-bar);
+  color: #fff;
+  padding-inline: 8px;
+}
+.timers {
+  border: 1px solid #fff;
+  padding: 2px 8px;
+  font-size: 15px;
+  line-height: 1.15;
+}
+.timers strong { font-weight: 700; }
+.lock {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 11px;
+  gap: 1px;
+}
+.endBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: none;
+  border: 0;
+  color: #fff;
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  gap: 1px;
+}
+.endBlockIcon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--nbme-flag);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Narrow: the original drops bar labels to icons and keeps its 104px panel.
+   Below 900px this keeps the panel, hides the tool labels, and lets the stem
+   use the width — a phone-shaped screen rather than a shrunken desktop. */
+@media (max-width: 900px) {
+  .skin { grid-template-columns: 64px 1fr; }
+  .navHeader { font-size: 9px; }
+  .navRow { grid-template-columns: 10px 1fr; font-size: 11px; height: 22px; }
+  .navDot { width: 6px; height: 6px; }
+  .tool span { display: none; }
+  .column { max-width: 100%; }
+  .labs { grid-template-columns: 45% 1fr; column-gap: 12px; }
+  .options { width: 100%; }
+  .main { padding: 16px 12px; }
+  .itemBox { font-size: 10px; }
+}
+
+/* ── Lab values: a docked right column, #d6dcec, scrolling table ────────── */
+.labClose {
+  position: absolute;
+  top: 4px;
+  inset-inline-end: 4px;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  border: 1px solid var(--nbme-border);
+  border-radius: 2px;
+  cursor: pointer;
+  color: #000;
+  z-index: 1;
+}
+.labPanel {
+  position: absolute;
+  inset-block: 64px 44px;
+  inset-inline-end: 0;
+  width: 380px;
+  background: var(--nbme-panel);
+  border-inline-start: 1px solid var(--nbme-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 28px 6px 6px;
+  font-size: 12px;
+  z-index: 2;
+}
+.labSearchRow { display: flex; align-items: center; gap: 8px; }
+.labSearchRow .labSearch { flex: 1; }
+/* Four tabs on one row, as the capture has them. */
+.labTabs { display: flex; gap: 1px; min-width: 0; }
+.labTabs > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.labTab {
+  font-family: inherit;
+  font-size: 9px;
+  border: 1px solid var(--nbme-border);
+  background: #c3ccdf;
+  color: #000;
+  padding: 2px 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.labTabActive { background: #fff; }
+.labSearch { font-family: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var(--nbme-border); }
+.labSi { display: flex; align-items: center; gap: 4px; font-size: 10px; white-space: nowrap; }
+.labTable { overflow-y: auto; background: #fff; border: 1px solid var(--nbme-border); flex: 1; }
+.labHead {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  padding: 4px 6px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--nbme-border);
+  position: sticky;
+  top: 0;
+  background: #fff;
+}
+.labRow { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 3px 6px; }
+.labRowAlt { background: var(--nbme-table); }
+
+/* End Block warning: the capture's dialog, no scrim behind it */
+.dialogWrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 200px;
+  pointer-events: none;
+  z-index: 5;
+}
+.dialog {
+  pointer-events: auto;
+  width: 680px;
+  max-width: calc(100vw - 40px);
+  border: 1px solid #333;
+  background: #fff;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
+}
+.dialogTitle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  background: linear-gradient(#f06a5a, #c0392b);
+  border-bottom: 2px solid #fff;
+  color: #fff;
+  font-weight: 700;
+  font-size: 17px;
+}
+.dialogTitleText { text-align: center; }
+.dialogClose {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  color: #000;
+  border: 1px dashed #333;
+  cursor: pointer;
+  padding: 0;
+}
+.dialogBody {
+  padding: 18px 20px 16px;
+  text-align: center;
+  font-size: 15px;
+  line-height: 1.35;
+}
+.dialogBody p { margin: 0 0 4px; }
+.dialogButtons { display: flex; justify-content: center; gap: 100px; margin-top: 22px; }
+.dialogPrimary,
+.dialogSecondary {
+  width: 140px;
+  height: 36px;
+  border-radius: 6px;
+  border: 1px solid rgb(0 0 0 / 0.25);
+  color: #fff;
+  font-family: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+.dialogPrimary { background: linear-gradient(#2e9fd6, #0a8cbd); }
+.dialogSecondary { background: linear-gradient(#d4a017, #b8860b); }
+
+/* Result Summary: stripped chrome, the frame's own serif face */
+.summarySkin {
+  grid-template-columns: 1fr;
+  grid-template-rows: 64px 1fr 44px;
+  grid-template-areas: "top" "main" "bottom";
+  font-family: "Times New Roman", Times, serif;
+}
+.summaryTop {
+  grid-area: top;
+  background: var(--nbme-bar);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-inline: 10px;
+}
+.summaryGear {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #fff;
+  color: #000;
+  border: 0;
+  border-radius: 4px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.summaryBody {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  padding-top: 28px;
+  background: #fff;
+  font-size: 16px;
+  text-align: center;
+}
+.summaryLine { margin: 0; }
+.summaryStrong { margin: 0; font-weight: 700; }
+.summaryScore { display: flex; flex-direction: column; gap: 4px; }
+.summaryLink { margin: 0; text-decoration: underline; color: #1a1a1a; }
+.summaryClose {
+  background: none;
+  border: 0;
+  color: #144aad;
+  text-decoration: underline;
+  font-family: inherit;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0;
+}
+.summaryBottom {
+  grid-area: bottom;
+  background: var(--nbme-bar);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ── Dark theme (the capture's html.white-on-black) ─────────────────────── */
+.themeDark {
+  --nbme-panel: #000;
+  --nbme-row: #444;
+  --nbme-table: #1a1a1a;
+  --nbme-border: #94eaff;
+  --nbme-muted: #d6d6d6;
+  background: #000;
+  color: #fff;
+  /* Native radios and checkboxes follow the page, not the OS. */
+  color-scheme: dark;
+}
+.themeDark .main,
+.themeDark .options { background: #000; color: #fff; }
+.themeDark .nav { background: #000; border-inline-end: 1px solid #94eaff; }
+.themeDark .navRow { background: #000; color: #fff; }
+.themeDark .navRow:nth-child(even) { background: #444; }
+.themeDark .navDot { background: #d6d6d6; }
+.themeDark .navFlag { color: #fff; }
+.themeDark .navKey { color: #fff; }
+.themeDark .options { border-color: #94eaff; }
+.themeDark .option + .option { border-top-color: rgb(148 234 255 / 0.4); }
+.themeDark .strikeButton { color: #d6d6d6; }
+.themeDark .labTable,
+.themeDark .labHead { background: #000; color: #fff; }
+.themeDark .labRowAlt { background: #444; }
+.themeDark .labTab { background: #333; color: #fff; border-color: #94eaff; }
+.themeDark .labTabActive { background: #000; }
+.themeDark .labSearch { background: #000; color: #fff; border-color: #94eaff; }
+.themeDark .labClose { background: #000; color: #fff; border-color: #94eaff; }
+.themeDark .dialog { background: #111; color: #fff; }
+
+/* ── Resize Text: the measured class names, and the stem column re-capping ─ */
+.zoom100 .column { max-width: 56vw; }
+.zoom125 .column { max-width: 66vw; }
+.zoom150 .column { max-width: 80vw; }
+.zoom175 .column { max-width: 88vw; }
+.zoom200 .column { max-width: 98vw; }
+
+/* Settings menu: the capture's small dropdown under the gear */
+.menu {
+  position: absolute;
+  top: 62px;
+  inset-inline-end: 10px;
+  min-width: 170px;
+  background: #fff;
+  color: #000;
+  border: 1px solid #333;
+  font-family: "Times New Roman", Times, serif;
+  font-size: 15px;
+  z-index: 8;
+}
+.menuRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 3px 8px;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.menuRow:hover { background: #e8e7e7; }
+.menuRowOn { font-weight: 700; }
+.submenu { border-top: 1px solid #d2d2d2; border-bottom: 1px solid #d2d2d2; background: #fff; }
+
+/* Block review: reconstructed, see nbme-screen.tsx and docs/nbme-skin.md */
+.reviewSkin {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.reviewHead {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid #c9c9c9;
+  font-size: 17px;
+}
+.reviewSub { font-size: 13px; color: #555; }
+.reviewList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+}
+.reviewRow {
+  display: grid;
+  grid-template-columns: 18px 34px 20px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid #e2e2e2;
+  padding: 9px 18px;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.reviewRow:hover { background: #eef6fb; }
+.reviewNum { font-weight: 700; }
+.reviewFlag { color: #c00; }
+.reviewText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Item content is English inside an Arabic shell, so the cell is LTR: the
+     ellipsis then cuts the end of the stem, not its beginning. */
+  direction: ltr;
+  text-align: left;
+  unicode-bidi: isolate;
+}
+.reviewGrade { font-size: 13px; color: #666; }
+.reviewGradeRight { color: #0a6b2c; font-weight: 700; }
+.reviewGradeWrong { color: #b00; font-weight: 700; }
+.reviewBottom {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 18px;
+  border-top: 1px solid #c9c9c9;
+}
+.reviewBack, .reviewOpen {
+  background: #004976;
+  color: #fff;
+  border: 0;
+  padding: 7px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+/* It sits inside the 44px bottom bar, so it has to fit that height rather
+   than hang below it: the first version was clipped by the bar. */
+.reviewOpen {
+  margin: 0 auto;
+  padding: 4px 12px;
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+/* The capture moves this menu to the bottom edge once the text is scaled up:
+   at 150% and above the top bar and the stem leave no room under the gear. */
+.zoom150 .menu,
+.zoom175 .menu,
+.zoom200 .menu {
+  top: auto;
+  bottom: 10px;
+}
+
+/* The search matched nothing: one line instead of an empty table. */
+.labEmpty {
+  grid-column: 1 / -1;
+  color: #444;
+  font-style: italic;
+}

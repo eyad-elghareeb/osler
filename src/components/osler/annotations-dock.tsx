@@ -177,6 +177,10 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
   const enabled = isExperimentalOn("annotations");
   const [items, setItems] = React.useState<Annotation[]>([]);
   const [open, setOpen] = React.useState(false);
+  const [loadFailed, setLoadFailed] = React.useState(false);
+  // A note that could not be created used to fail silently: the dock stayed
+  // open and nothing said the tap had done nothing.
+  const [noteFailed, setNoteFailed] = React.useState(false);
   const [backupNote, setBackupNote] = React.useState<string | null>(null);
   // A sheet over the reader is a modal: it has to take focus, keep Tab inside
   // it, and give focus back to the pill when it closes.
@@ -195,8 +199,16 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
     if (!enabled || !articlePath) return;
     annotationsStore
       .listForSource(articlePath)
-      .then(setItems)
-      .catch(() => setItems([]));
+      .then((next) => {
+        setItems(next);
+        setLoadFailed(false);
+      })
+      // A failed read used to render as "nothing marked yet", which reads as
+      // "my highlights are gone". Keep the failure separate from the empty list.
+      .catch(() => {
+        setItems([]);
+        setLoadFailed(true);
+      });
   }, [enabled, articlePath]);
 
   React.useEffect(() => {
@@ -284,7 +296,11 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
         createdAt: now,
         updatedAt: now,
       })
-      .then(() => setOpen(false));
+      .then(() => {
+        setNoteFailed(false);
+        setOpen(false);
+      })
+      .catch(() => setNoteFailed(true));
   };
 
   return (
@@ -319,7 +335,14 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
                 <X className="size-4" />
               </button>
             </div>
-            {items.length === 0 ? (
+            {loadFailed ? (
+              <p className="flex items-center gap-2 text-xs text-destructive">
+                {t("annotations.loadFailed")}
+                <button type="button" onClick={reload} className="underline underline-offset-2">
+                  {t("common.retry")}
+                </button>
+              </p>
+            ) : items.length === 0 ? (
               <p className="text-xs text-muted-foreground">{t("annotations.dock.empty")}</p>
             ) : (
               <div className="flex flex-col gap-2">
@@ -340,6 +363,7 @@ export function AnnotationsDock({ articlePath }: { articlePath: string | null })
             {stale.size > 0 && (
               <p className="text-[11px] text-warning">{t("annotations.stale", { count: stale.size })}</p>
             )}
+            {noteFailed && <p className="text-[11px] text-destructive">{t("annotations.noteFailed")}</p>}
             <p className="text-[11px] text-muted-foreground">{t("annotations.localOnly")}</p>
           </div>
         </div>
@@ -352,6 +376,10 @@ export function AnnotationsFromReading({ scope = "all" }: { scope?: "all" | "pdf
   const { t } = useI18n();
   const enabled = isExperimentalOn("annotations");
   const [items, setItems] = React.useState<Annotation[]>([]);
+  const [loadFailed, setLoadFailed] = React.useState(false);
+  // A note that could not be created used to fail silently: the dock stayed
+  // open and nothing said the tap had done nothing.
+  const [noteFailed, setNoteFailed] = React.useState(false);
   const [backupNote, setBackupNote] = React.useState<string | null>(null);
   // The pens, so a backup carries them and a restore puts them back. They are
   // preferences in their own settings record, so nothing here can reach a
@@ -373,7 +401,16 @@ export function AnnotationsFromReading({ scope = "all" }: { scope?: "all" | "pdf
 
   const reload = React.useCallback(() => {
     if (!enabled) return;
-    annotationsStore.list().then(setItems).catch(() => setItems([]));
+    annotationsStore
+      .list()
+      .then((next) => {
+        setItems(next);
+        setLoadFailed(false);
+      })
+      .catch(() => {
+        setItems([]);
+        setLoadFailed(true);
+      });
   }, [enabled]);
 
   React.useEffect(() => {
@@ -403,14 +440,17 @@ export function AnnotationsFromReading({ scope = "all" }: { scope?: "all" | "pdf
   const toNote = (item: Annotation) => {
     const draft = noteDraftFrom(item);
     const now = Date.now();
-    void notes.save({
-      id: noteIdFor(item.id),
-      title: draft.title,
-      body: draft.body,
-      tags: draft.tags,
-      createdAt: now,
-      updatedAt: now,
-    });
+    void notes
+      .save({
+        id: noteIdFor(item.id),
+        title: draft.title,
+        body: draft.body,
+        tags: draft.tags,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .then(() => setNoteFailed(false))
+      .catch(() => setNoteFailed(true));
   };
 
   /** A file the student owns: sync only helps a device that is signed in and
@@ -482,13 +522,23 @@ export function AnnotationsFromReading({ scope = "all" }: { scope?: "all" | "pdf
         </div>
       </div>
       {backupNote && <p className="text-xs text-muted-foreground">{backupNote}</p>}
+      {noteFailed && <p className="text-xs text-destructive">{t("annotations.noteFailed")}</p>}
       <div>
         <p className="sr-only">{subtitle}</p>
-        <p className="text-xs text-muted-foreground">
-          {total === 0
-            ? emptyText
-            : subtitle}
-        </p>
+        {loadFailed ? (
+          <p className="flex items-center gap-2 text-xs text-destructive">
+            {t("annotations.loadFailed")}
+            <button type="button" onClick={reload} className="underline underline-offset-2">
+              {t("common.retry")}
+            </button>
+          </p>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            {total === 0
+              ? emptyText
+              : subtitle}
+          </p>
+        )}
       </div>
       {groups.map((group) => (
         <div key={`${group.source.type}:${group.source.path}`} className="flex flex-col gap-2">

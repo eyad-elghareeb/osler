@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { readLocal, writeLocal, removeLocal } from "@/lib/osler/local";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import { Send, RotateCcw, Stethoscope, Clock, Check, X, ChevronLeft, ChevronRight, Home, Activity, Lightbulb, RefreshCw, Loader2, AlertCircle, AlignLeft, Tag, BarChart3, ArrowRight, ArrowLeft, Folder, Play, Phone, PhoneOff, Maximize2, FlaskConical, Flag } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -505,9 +506,7 @@ function OsceStudioInner({
       // `sc.outputTranscription` events — this matches the ChatGPT-voice
       // UX where the conversation is purely audio and the transcript is a
       // deliberate user choice. Saves Live API quota and latency.
-      const wantTranscripts =
-        typeof window !== "undefined" &&
-        localStorage.getItem(STORAGE.liveTranscripts) === "true";
+      const wantTranscripts = readLocal(STORAGE.liveTranscripts) === "true";
       const setup: Record<string, unknown> = {
         model: "models/" + modelName,
         generationConfig: {
@@ -910,7 +909,7 @@ function OsceStudioInner({
     // Opening voice also opens the full-screen overlay (ChatGPT-voice-style).
     // Closing voice dismisses the overlay and ends the call.
     setVoiceOverlayOpen(next);
-    localStorage.setItem(STORAGE.voiceOn, String(next));
+    writeLocal(STORAGE.voiceOn, String(next));
     if (!next) {
       stopGeminiLive();
       setVoicePhase("idle");
@@ -938,7 +937,7 @@ function OsceStudioInner({
     haptic("light");
     setVoiceOn(false);
     setVoiceOverlayOpen(false);
-    localStorage.setItem(STORAGE.voiceOn, "false");
+    writeLocal(STORAGE.voiceOn, "false");
     stopGeminiLive();
     setVoicePhase("idle");
     micLevelRef.current = 0;
@@ -947,7 +946,7 @@ function OsceStudioInner({
 
   /** Whether on-screen transcripts are enabled in Live mode (opt-in, default off). */
   function isLiveTranscriptsOn(): boolean {
-    return typeof window !== "undefined" && localStorage.getItem(STORAGE.liveTranscripts) === "true";
+    return readLocal(STORAGE.liveTranscripts) === "true";
   }
 
   /** Toggle the Live transcripts setting from inside the voice overlay.
@@ -957,7 +956,7 @@ function OsceStudioInner({
       sc.inputTranscription / sc.outputTranscription frames. */
   function toggleLiveTranscripts() {
     const next = !isLiveTranscriptsOn();
-    localStorage.setItem(STORAGE.liveTranscripts, String(next));
+    writeLocal(STORAGE.liveTranscripts, String(next));
     // Force a re-render so the overlay's captions badge updates.
     setRenderedCount((prev) => prev + 1);
   }
@@ -1012,7 +1011,7 @@ function OsceStudioInner({
     clearTtsResume();
     setVoicePhase("speaking");
     const utt = new SpeechSynthesisUtterance(text);
-    const savedVoice = localStorage.getItem(STORAGE.ttsVoice);
+    const savedVoice = readLocal(STORAGE.ttsVoice);
     const voices = window.speechSynthesis.getVoices();
     if (savedVoice) {
       const v = voices.find((v) => v.name === savedVoice);
@@ -1023,7 +1022,7 @@ function OsceStudioInner({
       );
       if (preferred) utt.voice = preferred;
     }
-    utt.rate = parseFloat(localStorage.getItem(STORAGE.ttsRate) || "0.95");
+    utt.rate = parseFloat(readLocal(STORAGE.ttsRate) || "0.95");
     utt.pitch = 1;
     utt.onend = () => { clearTtsResume(); setVoicePhase(voiceOnRef.current ? "listening" : "idle"); };
     utt.onerror = () => { clearTtsResume(); setVoicePhase(voiceOnRef.current ? "listening" : "idle"); };
@@ -1039,7 +1038,7 @@ function OsceStudioInner({
     // Warm the voice list: iOS populates getVoices() asynchronously, so
     // prime the load here and the preferred voice exists by first speak.
     try { window.speechSynthesis?.getVoices(); } catch {}
-    const on = localStorage.getItem(STORAGE.voiceOn) === "true";
+    const on = readLocal(STORAGE.voiceOn) === "true";
     setVoiceOn(on);
     if (on) setTimeout(startGeminiLive, 500);
     return () => { clearTtsResume(); try { window.speechSynthesis?.cancel(); } catch {} stopGeminiLive(); };
@@ -1081,20 +1080,21 @@ function OsceStudioInner({
   function saveSession(list?: TranscriptEntry[]) {
     const entries = list ?? transcript;
     if (!activeCase || !entries.length) return;
-    try {
-      localStorage.setItem(sessionKey(), JSON.stringify({ transcript: entries, timerRemaining }));
-    } catch {}
+    writeLocal(sessionKey(), JSON.stringify({ transcript: entries, timerRemaining }));
   }
 
   function loadSession(): { transcript: TranscriptEntry[]; timerRemaining: number } | null {
+    const r = readLocal(sessionKey());
+    if (!r) return null;
     try {
-      const r = localStorage.getItem(sessionKey());
-      return r ? JSON.parse(r) : null;
-    } catch { return null; }
+      return JSON.parse(r);
+    } catch {
+      return null;
+    }
   }
 
   function clearSession() {
-    try { localStorage.removeItem(sessionKey()); } catch {}
+    removeLocal(sessionKey());
   }
 
   /* Scroll to bottom */
@@ -1615,7 +1615,7 @@ function OsceStudioInner({
               className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground mb-4 transition-colors"
             >
               <ChevronLeft className="size-3.5" />
-              All scenarios
+              {t("osce.allScenarios")}
             </button>
 
             {/* Header */}

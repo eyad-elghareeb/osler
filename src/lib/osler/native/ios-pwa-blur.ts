@@ -10,9 +10,13 @@
  * desktop and iOS Safari tabs are never touched.
  */
 
+import { createBooleanPref } from "@/lib/osler/prefs";
+
 const FIX_KEY = "osler-ios-pwa-blur-fix-enabled";
 const FIX_EVENT = "osler-ios-pwa-blur-fix-changed";
 const STRIP_CLASS = "osler-ios-pwa-blur-fix";
+
+const fixPref = createBooleanPref({ key: FIX_KEY, fallback: true });
 
 export function isIosStandalonePwa(): boolean {
   if (typeof window === "undefined") return false;
@@ -21,11 +25,7 @@ export function isIosStandalonePwa(): boolean {
 
 export function isIosPwaBlurFixEnabled(): boolean {
   if (typeof window === "undefined") return true;
-  try {
-    return window.localStorage.getItem(FIX_KEY) !== "false";
-  } catch {
-    return true;
-  }
+  return fixPref.get();
 }
 
 /** Idempotent DOM publication — mirror of the pre-paint layout script. */
@@ -50,15 +50,16 @@ export function applyIosPwaBlurFix(enabled: boolean): void {
   }
 }
 
-export function setIosPwaBlurFixEnabled(enabled: boolean): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(FIX_KEY, String(enabled));
-  } catch {
-    /* private mode / quota — preference stays session-only */
-  }
+/**
+ * Apply the switch. Returns false when the browser refused to store it — the
+ * strip still comes and goes for this session, but Settings has to say so.
+ */
+export function setIosPwaBlurFixEnabled(enabled: boolean): boolean {
+  if (typeof window === "undefined") return false;
+  const persisted = fixPref.set(enabled);
   applyIosPwaBlurFix(enabled);
   window.dispatchEvent(new CustomEvent(FIX_EVENT));
+  return persisted;
 }
 
 export function subscribeIosPwaBlurFix(listener: () => void): () => void {
@@ -66,6 +67,8 @@ export function subscribeIosPwaBlurFix(listener: () => void): () => void {
   window.addEventListener(FIX_EVENT, listener);
   const onStorage = (e: StorageEvent) => {
     if (e.key !== FIX_KEY) return;
+    // Another tab made the change, so its value wins over ours.
+    fixPref.resetSession();
     applyIosPwaBlurFix(isIosPwaBlurFixEnabled());
     listener();
   };

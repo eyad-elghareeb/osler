@@ -39,6 +39,13 @@ export function NativeSettingsSection() {
   const [iosPwa, setIosPwa] = React.useState(false);
   const [iosBlurFixOn, setIosBlurFixOn] = React.useState(true);
   const [lowPowerOn, setLowPowerOn] = React.useState(false);
+  // True when the browser refused to store the choice. The setting still
+  // applies for this session, so the switch stays where the user put it and
+  // the row says it will not survive a reload instead of failing silently.
+  const [animationsSessionOnly, setAnimationsSessionOnly] = React.useState(false);
+  const [blurSessionOnly, setBlurSessionOnly] = React.useState(false);
+  const [lowPowerSessionOnly, setLowPowerSessionOnly] = React.useState(false);
+  const [iosBlurFixSessionOnly, setIosBlurFixSessionOnly] = React.useState(false);
   const [isIos, setIsIos] = React.useState(false);
 
   // Hydrate initial state from the lib helpers.
@@ -69,27 +76,27 @@ export function NativeSettingsSection() {
   const toggleAnimations = () => {
     const next = !animationsOn;
     setAnimationsOn(next);
-    setAnimationsEnabled(next);
+    setAnimationsSessionOnly(!setAnimationsEnabled(next));
     haptic(next ? "success" : "light");
   };
 
   const toggleBlur = () => {
     const next = !blurOn;
     setBlurOn(next);
-    setBlurEffectsEnabled(next);
+    setBlurSessionOnly(!setBlurEffectsEnabled(next));
     haptic(next ? "success" : "light");
   };
 
   const toggleLowPower = () => {
     const next = !lowPowerOn;
     haptic(next ? "success" : "light");
-    setLowPowerModeEnabled(next);
+    setLowPowerSessionOnly(!setLowPowerModeEnabled(next));
   };
 
   const toggleIosBlurFix = () => {
     const next = !iosBlurFixOn;
     setIosBlurFixOn(next);
-    setIosPwaBlurFixEnabled(next);
+    setIosBlurFixSessionOnly(!setIosPwaBlurFixEnabled(next));
     haptic(next ? "success" : "light");
   };
 
@@ -189,6 +196,11 @@ export function NativeSettingsSection() {
               onChange={toggleAnimations}
               label={t("animations.enable")}
             />
+            {animationsSessionOnly && (
+              <p className="text-2xs font-medium text-amber-600 dark:text-amber-400 mt-2">
+                {t("native.pref.sessionOnly")}
+              </p>
+            )}
             {!animationsOn && (
               <p className="text-2xs text-muted-foreground/70 mt-2">
                 {t("animations.reduceHint")}
@@ -214,6 +226,11 @@ export function NativeSettingsSection() {
               onChange={toggleBlur}
               label={t("native.blur.enable")}
             />
+            {blurSessionOnly && (
+              <p className="text-2xs font-medium text-amber-600 dark:text-amber-400 mt-2">
+                {t("native.pref.sessionOnly")}
+              </p>
+            )}
             {!blurOn && (
               <p className="text-2xs text-muted-foreground/70 mt-2">
                 {t("native.blur.offHint")}
@@ -236,6 +253,11 @@ export function NativeSettingsSection() {
                 {t("native.lowPower.desc")}
               </p>
               <ToggleSwitch checked={lowPowerOn} onChange={toggleLowPower} label={t("native.lowPower.title")} />
+            {lowPowerSessionOnly && (
+              <p className="text-2xs font-medium text-amber-600 dark:text-amber-400 mt-2">
+                {t("native.pref.sessionOnly")}
+              </p>
+            )}
             </div>
           </div>
         </Card>
@@ -258,6 +280,11 @@ export function NativeSettingsSection() {
                 onChange={toggleIosBlurFix}
                 label={t("native.iosBlur.enable")}
               />
+            {iosBlurFixSessionOnly && (
+              <p className="text-2xs font-medium text-amber-600 dark:text-amber-400 mt-2">
+                {t("native.pref.sessionOnly")}
+              </p>
+            )}
               <p className="text-2xs text-muted-foreground/70 mt-2">
                 {t("native.iosBlur.onlyHint")}
               </p>

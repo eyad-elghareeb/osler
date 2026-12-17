@@ -14,7 +14,7 @@
 /** Latin digits and comma grouping, whatever the device is set to. */
 const NUMBER_LOCALE = "en-US";
 
-export function formatNumber(value: number): string {
+export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
   if (!Number.isFinite(value)) return String(value);
-  return value.toLocaleString(NUMBER_LOCALE);
+  return value.toLocaleString(NUMBER_LOCALE, options);
 }

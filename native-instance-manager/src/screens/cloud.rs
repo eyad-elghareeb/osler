@@ -354,7 +354,21 @@ impl Cloud {
                 .unwrap_or_default()
                 .to_string()
         };
-        self.worker_url = pick(cloud, "apiUrl");
+        // "same-origin" is a value the app writes when one Worker serves both the
+        // app and the API (see src/lib/osler/same-origin.ts): the app resolves it
+        // to the page's own origin at getConfig. This window reads the file, so it
+        // shows what that resolves to here rather than the literal word.
+        let raw_url = pick(cloud, "apiUrl");
+        self.worker_url = if raw_url == "same-origin" {
+            let site = pick(config.get("site"), "url");
+            if site.is_empty() {
+                "same-origin".to_string()
+            } else {
+                format!("{site} (same origin)")
+            }
+        } else {
+            raw_url
+        };
         self.d1_name = pick(cloud, "d1Name");
         self.turnstile_site = pick(cloud, "turnstileSiteKey");
         self.site_url = pick(config.get("site"), "url");

@@ -121,6 +121,8 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
    *  account-scoped so the "new results" dot survives restarts. */
   const [resultsSeenAt, setResultsSeenAt] = React.useState<number>(0);
   const [notConfigured, setNotConfigured] = React.useState(false);
+  /** A failed pull with no cache behind it is not "no exams yet". */
+  const [loadFailed, setLoadFailed] = React.useState(false);
   const [active, setActive] = React.useState<ActiveExamState | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [startTarget, setStartTarget] = React.useState<ExamSummary | null>(null);
@@ -177,6 +179,7 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
     }
     await hydrateExamCache();
     const cache = getCachedExamsSync();
+    let gotData = !!cache;
     if (cache) {
       setExams(cache.exams);
       setResults(cache.results);
@@ -186,11 +189,15 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
     }
     const fresh = await refreshExamsCache();
     if (fresh) {
+      gotData = true;
       setExams(fresh.exams);
       setResults(fresh.results);
       setFolders(fresh.folders ?? []);
       setNotConfigured(!!fresh.notConfigured);
     }
+    // Only an empty screen with nothing behind it is a failure worth saying
+    // out loud; a cached list stays usable and the next poke refreshes it.
+    setLoadFailed(!gotData);
     const activeState = await loadActiveExam();
     if (activeState) {
       if (attemptIsResumable(activeState, Date.now(), activeState.clockSkewMs)) {
@@ -610,7 +617,19 @@ export function ExamsView({ onStartExam, onReviewExamResult, examFocus = null }:
               above already show what it contains. */}
           {scope.exams.length === 0 && layerFolders.length === 0 && (
             <div className="mt-6 flex justify-center">
-              {notConfigured ? (
+              {loadFailed ? (
+                <EmptyState
+                  icon={FileBadge}
+                  title={t("exam.hub.loadFailedTitle")}
+                  description={t("exam.hub.loadFailedBody")}
+                  actions={
+                    <Button variant="outline" size="sm" onClick={() => { haptic("light"); void pull(); }}>
+                      <RefreshCw className="size-3.5" />
+                      {t("exam.hub.refresh")}
+                    </Button>
+                  }
+                />
+              ) : notConfigured ? (
                 <EmptyState icon={FileBadge} title={t("exam.hub.notConfiguredTitle")} description={t("exam.hub.notConfiguredBody")} />
               ) : (
                 <EmptyState

@@ -155,7 +155,8 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
       loadCategoryTree("flashcard"),
       loadCategoryTree("osce"),
       loadCategoryTree("video"),
-      loadCategoryTreeByFolder("pdf").catch(() => [] as ContentTreeNode[]),
+      // A failed PDF shelf is not "no PDFs": the card renders null as "—".
+      loadCategoryTreeByFolder("pdf").catch(() => null),
     ])
       .then(([libraryTree, flashcardTree, osceTree, videoTree, pdfTree]) => {
         const sumCounts = (nodes: ContentTreeNode[]) =>
@@ -166,7 +167,7 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
 
         setCounts({
           library: sumCounts(libraryTree),
-          pdfs: sumPdfs(pdfShelfTree(pdfTree, libraryTree)),
+          pdfs: pdfTree ? sumPdfs(pdfShelfTree(pdfTree, libraryTree)) : null,
           flashcards: sumCounts(flashcardTree),
           osce: sumCounts(osceTree),
           videos: sumCounts(videoTree),
