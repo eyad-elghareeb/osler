@@ -52,6 +52,7 @@ pub struct App {
     prereq: crate::screens::prereq::Prereq,
     configure: crate::screens::configure::Configure,
     generator: crate::screens::instance_gen::InstanceGen,
+    dashboard: crate::screens::dashboard::Dashboard,
     booted: bool,
     /// The project picker's text while it is open. The window asks for a folder
     /// with `rfd`, the same native dialog the Tauri app gets, and this panel is
@@ -116,6 +117,7 @@ impl App {
             prereq: crate::screens::prereq::Prereq::default(),
             configure: crate::screens::configure::Configure::default(),
             generator: crate::screens::instance_gen::InstanceGen::default(),
+            dashboard: crate::screens::dashboard::Dashboard::default(),
             booted: false,
             picker: None,
         }
@@ -1072,6 +1074,7 @@ impl eframe::App for App {
             if let Ok(route) = std::env::var("OSLER_ROUTE") {
                 self.route = match route.as_str() {
                     "content" => Route::Content,
+                    "dashboard" => Route::Dashboard,
                     "instance-updater" => Route::InstanceUpdater,
                     "admin" => Route::Admin,
                     "instance" => Route::Instance,
@@ -1148,6 +1151,7 @@ impl eframe::App for App {
         let prereq = &mut self.prereq;
         let configure = &mut self.configure;
         let generator = &mut self.generator;
+        let dashboard = &mut self.dashboard;
         ui.scope_builder(
             UiBuilder::new().max_rect(content_rect.shrink2(Vec2::new(28.0, 24.0))),
             |ui| match route {
@@ -1158,6 +1162,7 @@ impl eframe::App for App {
                 Route::Prereq => prereq.ui(ui, lang, theme, ctx),
                 Route::Configure => configure.ui(ui, lang, theme, ctx),
                 Route::Instance => generator.ui(ui, lang, theme, ctx),
+                Route::Dashboard => dashboard.ui(ui, lang, theme, ctx),
                 other => screens::stub(ui, lang, other, theme),
             },
         );
@@ -1210,7 +1215,28 @@ impl eframe::App for App {
                 // The Tauri app redirects a legacy `navigate("git")` to Run &
                 // Publish, and that is where the GitHub connection lives.
                 screens::instances::ListAction::OpenGithub => self.route = Route::RunPublish,
+                screens::instances::ListAction::OpenDashboard => self.route = Route::Dashboard,
             }
+        }
+
+        // The dashboard's one banner: a project with no config file has never
+        // been set up, so the wizard is where the click goes.
+        if let Some(action) = self.dashboard.action.take() {
+            match action {
+                screens::dashboard::Action::OpenWizard => self.route = Route::Instance,
+            }
+        }
+
+        // «تبديل المشروع» in the wizard's ready card: the admin window moves to
+        // the project the wizard just described, which is what the Tauri
+        // view's switchProject does.
+        if self.generator.switch_project {
+            self.generator.switch_project = false;
+            let target = self.generator.target_dir().to_string();
+            if !target.is_empty() {
+                self.ctx.set_root(Some(std::path::PathBuf::from(target)));
+            }
+            self.route = Route::Dashboard;
         }
 
         self.picker_window(ui, full);

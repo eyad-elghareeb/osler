@@ -39,6 +39,11 @@ const THEME_PRESETS: [(&str, &str); 2] = [("dark", "Dark"), ("light", "Light")];
 pub struct InstanceGen {
     step: u8,
     target_dir: String,
+    /// The switch-project button in the ready card: the window moves its root
+    /// to the folder the wizard described and opens the dashboard on it. Set
+    /// here and carried out by the window, because a screen does not own the
+    /// route.
+    pub switch_project: bool,
     site_name: String,
     short_name: String,
     tagline: String,
@@ -103,6 +108,7 @@ impl Default for InstanceGen {
         Self {
             step: 1,
             target_dir: String::new(),
+            switch_project: false,
             site_name: String::new(),
             short_name: String::new(),
             tagline: String::new(),
@@ -453,6 +459,7 @@ impl InstanceGen {
                 ui.add_space(8.0);
                 let mut open_site = false;
                 let mut open_dir = false;
+                let mut switch_project = false;
                 row_ui(ui, lang, 34.0, |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if crate::screens::content::primary_button_for(
@@ -471,7 +478,17 @@ impl InstanceGen {
                     ) {
                         open_dir = true;
                     }
+                    if secondary_button_for(
+                        ui,
+                        theme,
+                        i18n::t(lang, "instance.result.switchProject"),
+                    ) {
+                        switch_project = true;
+                    }
                 });
+                if switch_project {
+                    self.switch_project = true;
+                }
                 ui.add_space(6.0);
                 ui.add(
                     Label::new(i18n::t(lang, "instance.pipeline.blocked"))
@@ -491,6 +508,12 @@ impl InstanceGen {
                 }
             });
         });
+    }
+
+    /// The folder the wizard is set to build into, which is what the
+    /// switch-project button moves the admin window onto.
+    pub fn target_dir(&self) -> &str {
+        &self.target_dir
     }
 
     /// Start the pipeline. The stages themselves live in the Tauri app today,

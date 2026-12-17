@@ -542,3 +542,31 @@ Each rung is "screen exists and behaves" before the next starts:
    say so?
 4. Platform: Windows first, or Windows and Linux from the start? The Tauri app ships both, and
    egui behaves differently enough on Wayland that it is worth deciding early.
+
+---
+
+## 19. Deliberate differences from the reference
+
+Each of these is a place where the native window does not copy the reference, and why. Nothing
+here is a mistake to be tidied away later without reading the reason first.
+
+1. **The compass on «إكمال الإعداد».** The reference puts a compass before that heading. Neither
+   bundled emoji face (Noto Emoji, egui's emoji icon face) has that codepoint, so it paints as an
+   empty box on a machine with no system emoji font. It is left out and the heading is plain: a
+   missing glyph is better than a box. Every other emoji in the wizard draws, because both faces
+   are now in the font chain as companions.
+2. **The Dashboard's stat tiles have no icons.** The reference draws a 20px SVG in the top corner
+   of each tile. egui has no SVG, and the rasteriser the sidebar icons came from is not in the
+   tree any more, so the tiles are label and value only until those four paths are rasterised.
+3. **The Dashboard's two checks answer honestly.** `health_check` and `credential_health` are
+   Tauri-side commands with no equivalent in `osler-core`. The buttons are drawn, and pressing one
+   says the check is not wired here yet and that nothing was asked and nothing changed. The
+   reference's result rows are not painted at all rather than faked.
+4. **The pack count counts packs.** The reference's `countPacks` sums files, because it tests an
+   `item.files` key `list_files` has never returned. Here a pack is a folder that holds files and
+   no folders, which is what the label says.
+5. **«تبديل المشروع» sits in the quick-actions row**, at the end of it, rather than inside the ready
+   card. Same action: the window's root moves to the folder the wizard describes and the dashboard
+   opens on it.
+6. **The Dashboard's quick-actions card is not built yet.** Its four tiles (regenerate manifests,
+   run build, commit and push, deploy) are all Tauri-side commands.

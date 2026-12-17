@@ -73,6 +73,9 @@ pub enum ListAction {
     NewInstance,
     /// `navigate("git")`, which the Tauri app redirects to Run & Publish.
     OpenGithub,
+    /// A row's Open: the root is set and the dashboard is where the window
+    /// goes next, which is what the Tauri window does.
+    OpenDashboard,
 }
 
 pub struct Instances {
@@ -512,8 +515,9 @@ impl Instances {
                         egui::pos2(start_x, first_y),
                         Vec2::new(card_width, y - first_y),
                     ));
-                    if let Some((path, action)) = asked {
-                        match action {
+                    if let Some((path, row_action)) = asked {
+                        let mut open_dashboard = false;
+                        match row_action {
                             RowAction::Save => {
                                 let edit = self.edits.get(&path).cloned().unwrap_or_default();
                                 match instances::set_repo(&ctx, &path, &edit.repo, &edit.branch) {
@@ -534,14 +538,16 @@ impl Instances {
                                 }
                             }
                             RowAction::Open => {
-                                // The Tauri window sets the project root, refreshes
-                                // the project state and goes to the dashboard. The
-                                // dashboard is not built here yet, so this does the
-                                // part that exists: the root is set and the list
-                                // reloads, which is what the pill then shows.
+                                // The Tauri window sets the project root and goes
+                                // to the dashboard; the pill in the topbar reads
+                                // the same root.
                                 ctx.set_root(Some(std::path::PathBuf::from(&path)));
                                 self.load(&ctx);
+                                open_dashboard = true;
                             }
+                        }
+                        if open_dashboard {
+                            action = Some(ListAction::OpenDashboard);
                         }
                     }
                 }

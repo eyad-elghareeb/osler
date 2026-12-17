@@ -9,6 +9,7 @@
 pub mod admin;
 pub mod configure;
 pub mod content;
+pub mod dashboard;
 pub mod instance_gen;
 pub mod instances;
 pub mod prereq;
@@ -21,6 +22,9 @@ use crate::theme::Theme;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     Admin,
+    /// The project's front page. Not in the sidebar: `NAV_ITEMS` in the Tauri
+    /// app does not list it either, and Instances → Open is how it is reached.
+    Dashboard,
     Instances,
     Instance,
     InstanceUpdater,
@@ -49,6 +53,7 @@ impl Route {
     pub fn label_key(self) -> &'static str {
         match self {
             Route::Admin => "nav.admin",
+            Route::Dashboard => "nav.dashboard",
             Route::Instances => "nav.instances",
             Route::Instance => "nav.instanceGenerator",
             Route::InstanceUpdater => "nav.instanceUpdater",
@@ -66,6 +71,8 @@ impl Route {
     pub fn icon_name(self) -> &'static str {
         match self {
             Route::Admin => "admin",
+            // Not drawn: the dashboard is not in the sidebar.
+            Route::Dashboard => "content",
             Route::Instances => "instances",
             Route::Instance => "instance",
             Route::InstanceUpdater => "instance-updater",
@@ -81,6 +88,7 @@ impl Route {
     pub fn title_key(self) -> &'static str {
         match self {
             Route::Admin => "admin.title",
+            Route::Dashboard => "dashboard.title",
             Route::Instances => "instances.title",
             Route::Instance => "instance.title",
             Route::InstanceUpdater => "updater.title",
@@ -96,6 +104,7 @@ impl Route {
     pub fn subtitle_key(self) -> &'static str {
         match self {
             Route::Admin => "admin.subtitle",
+            Route::Dashboard => "dashboard.subtitle",
             Route::Instances => "instances.subtitle",
             Route::Instance => "instance.subtitle",
             Route::InstanceUpdater => "updater.subtitle",
