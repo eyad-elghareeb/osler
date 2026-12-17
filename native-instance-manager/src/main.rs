@@ -15,6 +15,7 @@ mod app;
 mod fonts;
 mod diagnostics;
 mod i18n;
+mod pipeline;
 mod icons;
 mod look;
 mod platform;

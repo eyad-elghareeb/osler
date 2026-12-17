@@ -13,7 +13,7 @@ use fastframe_ui::{Label, TextRole};
 
 use crate::i18n::{self, Lang};
 use crate::screens::configure::{card, cell_label, input_box, secondary_button_for, select};
-use crate::screens::{column, row, row_ui};
+use crate::screens::{column, row_ui};
 use crate::theme::Theme;
 use crate::tokens::metrics;
 
