@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 if (!$IsWindows -or ![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) {
     throw 'No interactive Windows user session. This host cannot prove the window opens.'
 }
+if (!('OslerQaDesktop' -as [type])) {
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -12,7 +13,7 @@ public static class OslerQaDesktop {
   [DllImport("user32.dll", SetLastError=true)] static extern IntPtr GetProcessWindowStation();
   [DllImport("user32.dll", SetLastError=true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
   [DllImport("user32.dll", SetLastError=true)] static extern bool CloseDesktop(IntPtr desktop);
-  [DllImport("user32.dll", SetLastError=true, CharSet=CharSet.Unicode)] static extern bool GetUserObjectInformationW(IntPtr handle, int index, StringBuilder text, uint length, out uint needed);
+  [DllImport("user32.dll", SetLastError=true, CharSet=CharSet.Unicode, ExactSpelling=true)] static extern bool GetUserObjectInformationW(IntPtr handle, int index, StringBuilder text, uint length, out uint needed);
   static string Name(IntPtr handle) {
     if (handle == IntPtr.Zero) return "";
     var text = new StringBuilder(260);
@@ -27,5 +28,6 @@ public static class OslerQaDesktop {
   }
 }
 '@
+}
 if (![OslerQaDesktop]::Ready()) { throw 'No unlocked WinSta0/Default input desktop. No install was attempted; GUI acceptance is unverified.' }
 Write-Output 'PASS: active Windows WinSta0/Default input desktop.'

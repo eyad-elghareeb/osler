@@ -3,15 +3,17 @@
 # The real legacy in-app discovery is a separate live-release gate.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory=$true)][string]$CandidateSetup,
-    [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$NativeExeSha256,
+    [string]$CandidateSetup,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$NativeExeSha256,
+    [switch]$LegacyOnly,
     [Parameter(Mandatory=$true)][switch]$DisposableWindowsVm
 )
 $ErrorActionPreference = 'Stop'
 if (!$DisposableWindowsVm -or !$IsWindows) { throw 'Use a disposable Windows VM with an interactive desktop and PowerShell 7.' }
 if (![Environment]::UserInteractive) { throw 'An interactive Windows desktop is required to verify both GUI launches.' }
 & (Join-Path $PSScriptRoot "test-input-desktop.ps1")
-$candidate = (Resolve-Path -LiteralPath $CandidateSetup).Path
+if (!$LegacyOnly -and (!$CandidateSetup -or !$NativeExeSha256)) { throw 'The full rehearsal needs the candidate setup and its native executable digest.' }
+if (!$LegacyOnly) { $candidate = (Resolve-Path -LiteralPath $CandidateSetup).Path }
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Osler Instance Manager'
 $config = Join-Path $env:APPDATA 'com.osler.admin'
 $local = Join-Path $env:LOCALAPPDATA 'com.osler.admin'
@@ -53,18 +55,43 @@ function Seed-LegacyWindow([hashtable]$Settings) {
     $l.Start()
     $port = ([Net.IPEndPoint]$l.LocalEndpoint).Port
     $l.Stop()
-    $saved = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
-    try {
-        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"
-        Start-Process -FilePath $exe | Out-Null
-    } finally { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $saved }
-    $page = Wait-For {
+    Close-FixtureGui
+    $launch = [Diagnostics.ProcessStartInfo]::new($exe)
+    $launch.WorkingDirectory = $install
+    $launch.UseShellExecute = $false
+    $launch.Environment['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"
+    $oldApp = [Diagnostics.Process]::Start($launch)
+    $deadline = [DateTime]::UtcNow.AddSeconds(45)
+    $page = $null
+    $browserEndpoint = $false
+    $origins = [Collections.Generic.HashSet[string]]::new()
+    $sawWindow = $false
+    do {
+        if ($oldApp.HasExited) { throw "Pinned old app exited before the WebView fixture; exit $($oldApp.ExitCode)." }
+        if (!$sawWindow -and (Running-Gui)) { $sawWindow = $true; Write-Output 'PASS: exact old GUI has a visible main window handle on the active desktop.' }
         try {
-            Invoke-RestMethod "http://127.0.0.1:$port/json/list" -TimeoutSec 2 |
-                Where-Object { $_.type -eq 'page' -and $_.url -like 'http://tauri.localhost/*' } |
-                Select-Object -First 1
-        } catch { $null }
-    } 'The exact old GUI did not expose its local fixture WebView page.'
+            $version = Invoke-RestMethod "http://127.0.0.1:$port/json/version" -TimeoutSec 1
+            $browserEndpoint = [bool]$version.Browser
+            $targets = Invoke-RestMethod "http://127.0.0.1:$port/json/list" -TimeoutSec 1
+            foreach ($entry in @($targets)) {
+                if ($entry.type -ne 'page') { continue }
+                $origin = $null
+                if ([Uri]::TryCreate([string]$entry.url, [UriKind]::Absolute, [ref]$origin)) {
+                    $kind = if ($origin.Host -eq 'tauri.localhost') { "$($origin.Scheme)://tauri.localhost" } else { 'other-page' }
+                    [void]$origins.Add($kind)
+                }
+                if ($entry.url -like 'http://tauri.localhost/*' -and $entry.webSocketDebuggerUrl) { $page = $entry; break }
+            }
+        } catch { }
+        if (!$page) { Start-Sleep -Milliseconds 200 }
+    } until ($page -or [DateTime]::UtcNow -ge $deadline)
+    if (!$page) {
+        $webviewStarted = @(Get-Process -Name 'msedgewebview2' -ErrorAction SilentlyContinue).Count -gt 0
+        $legacyUdf = Test-Path -LiteralPath (Join-Path $local 'EBWebView')
+        $legacyLocalStorage = Test-Path -LiteralPath (Join-Path $local 'EBWebView\Default\Local Storage\leveldb')
+        $debugOrigins = if ($origins.Count -eq 0) { 'none' } else { ($origins | Sort-Object) -join ', ' }
+        throw "Legacy fixture not ready. Main GUI=$sawWindow; WebView2 process=$webviewStarted; local profile=$legacyUdf; local storage=$legacyLocalStorage; loopback debugger=$browserEndpoint; page origins=$debugOrigins. No candidate was run."
+    }
     $target = [Uri]$page.webSocketDebuggerUrl
     if ($target.Scheme -ne 'ws' -or !$target.IsLoopback -or $target.Port -ne $port) { throw 'Unexpected fixture debugger endpoint.' }
     $settingsJson = ConvertTo-Json -Compress -InputObject $Settings
@@ -94,6 +121,7 @@ $install = $registration.InstallLocation.Trim('"')
 $exe = Join-Path $install 'osler-admin.exe'
 $cli = Join-Path $install 'osler.exe'
 Check-Sha $exe $legacyExeHash
+Write-Output 'PASS: digest-pinned v0.5.0 setup installed and its registered GUI bytes match.'
 $cliHash = (Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash
 $uninstaller = Join-Path $install 'uninstall.exe'
 $uninstallHash = (Get-FileHash -LiteralPath $uninstaller -Algorithm SHA256).Hash
@@ -123,6 +151,12 @@ $valid = @{
     'osler-actions-repo' = 'fixture/osler'; 'osler-actions-ref' = 'dev';
     'osler-actions-instance' = $instances[0].path;
     'osler-admin-migrate-repo' = 'fixture/osler'; 'osler-admin-migrate-ref' = 'dev';
+}
+if ($LegacyOnly) {
+    Seed-LegacyWindow $valid
+    Close-FixtureGui
+    Write-Output 'PASS: active Windows desktop, exact v0.5.0 GUI launch, and real WebView2 localStorage fixture read-back. No candidate was run.'
+    return
 }
 $invalid = $valid.Clone()
 $invalid['osler-admin-theme'] = 'invalid-fixture-theme'
