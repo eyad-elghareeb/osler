@@ -267,9 +267,22 @@ mod windows {
         state.windowed
     }
 
+    fn image_name(entry: &PROCESSENTRY32W) -> String {
+        let mut name = String::new();
+        for unit in entry.szExeFile.iter() {
+            if *unit == 0 {
+                break;
+            }
+            name.push(char::from_u32(*unit as u32).unwrap_or('\u{fffd}'));
+        }
+        name
+    }
+
     /// Child processes of the given ids, from the same snapshot the pid lookup
     /// uses. A job started from the old app keeps running in its own process, so
-    /// this is what says whether stopping the shell would leave work behind.
+    /// this is what says whether stopping the shell would leave work behind. The
+    /// browser's own helper processes are children too and are not work: they
+    /// are the reason the shell is still there after its window closed.
     fn has_children(ids: &BTreeSet<u32>) -> Result<bool, String> {
         let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if raw == INVALID_HANDLE_VALUE {
@@ -280,7 +293,10 @@ mod windows {
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         let mut state = unsafe { Process32FirstW(snap.0, &mut entry) };
         while state != 0 {
-            if ids.contains(&entry.th32ParentProcessID) && !ids.contains(&entry.th32ProcessID) {
+            if ids.contains(&entry.th32ParentProcessID)
+                && !ids.contains(&entry.th32ProcessID)
+                && !image_name(&entry).eq_ignore_ascii_case("msedgewebview2.exe")
+            {
                 return Ok(true);
             }
             state = unsafe { Process32NextW(snap.0, &mut entry) };
@@ -336,7 +352,7 @@ mod windows {
         }
         if has_children(&remaining)? {
             return Err(
-                "A job started from the app is still running. Run the update again once it finishes."
+                "A job started from the app is still running. Reopen Osler Instance Manager from its shortcut, and run the update again once that job has finished."
                     .into(),
             );
         }

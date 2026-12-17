@@ -91,6 +91,9 @@ function Show-OslerWindowState([string]$Label) {
         try { $path = $p.Path } catch { }
         try { $started = $p.StartTime } catch { }
         Write-Output ("  process id={0} path='{1}' window=0x{2:x} title='{3}' started={4}" -f $p.Id, $path, [int64]$p.MainWindowHandle, $p.MainWindowTitle, $started)
+        foreach ($child in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" -ErrorAction SilentlyContinue)) {
+            Write-Output ("    child id={0} name='{1}'" -f $child.ProcessId, $child.Name)
+        }
     }
     if (!$any) { Write-Output '  no osler-admin process is running' }
     foreach ($line in Get-TopLevelWindowDump) { Write-Output ('  window ' + $line) }
