@@ -40,7 +40,9 @@ mod windows {
                 PROCESS_QUERY_LIMITED_INFORMATION,
             },
         },
-        UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE},
+        UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+        },
     };
 
     const LEGACY_GUI: &str = "osler-admin.exe";
@@ -222,7 +224,11 @@ mod windows {
         unsafe {
             GetWindowThreadProcessId(window, &mut pid);
         }
-        if ids.contains(&pid) {
+        // Only the window the owner actually sees. Posting WM_CLOSE at every
+        // top-level window of the process also hits the browser's hidden helper
+        // windows, and the old app then keeps running with no window at all:
+        // the update refuses and the owner is left with nothing on screen.
+        if ids.contains(&pid) && unsafe { IsWindowVisible(window) } != 0 {
             unsafe {
                 PostMessageW(window, WM_CLOSE, 0, 0);
             }
@@ -238,7 +244,9 @@ mod windows {
         unsafe {
             EnumWindows(Some(close_window), (&ids as *const BTreeSet<u32>) as LPARAM);
         }
-        let until = Instant::now() + Duration::from_secs(20);
+        // A cold first launch measured 33 seconds to finish shutting down, so a
+        // 20 second wait refused updates the owner could have had.
+        let until = Instant::now() + Duration::from_secs(60);
         while Instant::now() < until {
             if pids(canonical)?.is_empty() {
                 return Ok(true);

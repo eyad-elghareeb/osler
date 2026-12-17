@@ -39,7 +39,7 @@ function Click-OldButton([string]$Pattern, [string]$Purpose) {
     $invoker.Invoke()
 }
 function Set-OldProjectRoot([string]$Folder) {
-    Click-OldButton '^Change project root$' 'Change project root'
+    Click-OldButton '^Change project root$|^تغيير جذر المشروع$' 'Change project root'
     $dialogTitle = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Select the Osler project folder')
     $dialog = Wait-For {
         [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $dialogTitle)
@@ -65,15 +65,15 @@ if ($AssertArabicOnly) {
     [void](Old-Element { param($node) $node.Current.Name -eq 'اضبط' } 'the Arabic old GUI after the rejected transition')
     return
 }
-Click-OldButton '^Configure$' 'Configure'
-Click-OldButton '^App settings$' 'App settings'
-Click-OldButton '^Light$' 'Light theme'
-Click-OldButton '^Configure$' 'Configure after changing the theme'
-Click-OldButton '^App settings$' 'App settings after changing the theme'
+Click-OldButton '^Configure$|^اضبط$' 'Configure'
+Click-OldButton '^App settings$|^إعدادات التطبيق$' 'App settings'
+Click-OldButton '^Light$|^فاتحة$' 'Light theme'
+Click-OldButton '^Configure$|^اضبط$' 'Configure after changing the theme'
+Click-OldButton '^App settings$|^إعدادات التطبيق$' 'App settings after changing the theme'
 if ($ProbeProjectPicker) {
     $before = @{}
     foreach ($line in Get-TopLevelWindowDump) { $before[$line] = $true }
-    Click-OldButton '^Change project root$' 'Change project root'
+    Click-OldButton '^Change project root$|^تغيير جذر المشروع$' 'Change project root'
     Write-Output 'PROBE: clicked Change project root on the real old App settings page; watching every top-level window for 60s.'
     $seen = @{}
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
@@ -108,8 +108,8 @@ if ($ProbeProjectPicker) {
 if ($FixtureFolder) {
     if (!(Test-Path -LiteralPath $FixtureFolder -PathType Container)) { throw 'The fixture project folder is missing.' }
     Set-OldProjectRoot $FixtureFolder
-    Click-OldButton '^Configure$' 'Configure after selecting the project'
-    Click-OldButton '^App settings$' 'App settings after selecting the project'
+    Click-OldButton '^Configure$|^اضبط$' 'Configure after selecting the project'
+    Click-OldButton '^App settings$|^إعدادات التطبيق$' 'App settings after selecting the project'
 }
 Click-OldButton 'العربية|RTL' 'Arabic interface language'
 [void](Old-Element { param($node) $node.Current.Name -eq 'اضبط' } 'the Arabic Configure label')
