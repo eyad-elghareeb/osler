@@ -30,6 +30,7 @@ pub mod config_edit;
 pub mod content;
 pub mod core_sync;
 pub mod d1;
+pub mod d1_bookmarks;
 pub mod deploy;
 pub mod email_relay;
 pub mod ctx;

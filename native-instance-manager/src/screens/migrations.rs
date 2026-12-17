@@ -50,6 +50,7 @@ pub struct Migrations {
     databases: Vec<Database>,
     checks: HashMap<String, Check>,
     proof: Option<std::io::Result<Option<osler_core::restore_proof::Proof>>>,
+    undo: Option<std::io::Result<Vec<osler_core::d1_bookmarks::BookmarkRecord>>>,
     bucket: String,
     /// The last command a button named, and the sentence that goes with it.
     note: Option<String>,
@@ -62,6 +63,7 @@ impl Default for Migrations {
             databases: Vec::new(),
             checks: HashMap::new(),
             proof: None,
+            undo: None,
             bucket: String::new(),
             note: None,
         }
@@ -75,6 +77,7 @@ impl Migrations {
             self.root = root.clone();
             self.checks.clear();
             self.proof = None;
+            self.undo = None;
             self.databases = root
                 .as_ref()
                 .map(|root| databases_in(root))
@@ -210,29 +213,54 @@ impl Migrations {
                 ui.ctx().request_repaint();
             }
 
-            // Going back to an earlier point.
+            // Read saved points without asking Cloudflare to create or restore one.
             card(ui, lang, theme, |ui| {
-                ui.add(
-                    Label::new(i18n::t(lang, "migrations.putBackTitle"))
-                        .font(TextRole::Subheadline)
-                        .color(theme.text()),
-                );
+                ui.add(Label::new(i18n::t(lang, "migrations.undoTitle")).font(TextRole::Subheadline).color(theme.text()));
                 ui.add_space(6.0);
-                ui.add(
-                    Label::new(i18n::t(lang, "migrations.putBackDesc"))
-                        .text_size(12.0)
-                        .color(theme.muted()),
-                );
+                ui.add(Label::new(i18n::t(lang, "migrations.undoLocalOnly")).text_size(12.0).color(theme.muted()));
                 ui.add_space(10.0);
                 row_ui(ui, lang, 34.0, |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    if secondary_button(ui, theme, i18n::t(lang, "migrations.putBack")) {
-                        pressed = Some("d1_undo_points");
+                    if secondary_button(ui, theme, i18n::t(lang, "migrations.undoRead")) {
+                        self.undo = root.as_ref().map(|path| osler_core::d1_bookmarks::read_undo_points(path, 5));
                     }
-                    if secondary_button(ui, theme, i18n::t(lang, "migrations.bookmark")) {
-                        pressed = Some("d1_bookmark");
-                    }
+                    ui.add_enabled_ui(false, |ui| {
+                        secondary_button(ui, theme, i18n::t(lang, "migrations.bookmark"));
+                    });
                 });
+                if let Some(result) = self.undo.as_ref() {
+                    ui.add_space(8.0);
+                    match result {
+                        Ok(points) if points.is_empty() => {
+                            ui.add(Label::new(i18n::t(lang, "migrations.undoEmpty")).text_size(12.0).color(theme.muted()));
+                        }
+                        Ok(points) => {
+                            for point in points {
+                                ui.separator();
+                                let when = if point.at == 0 {
+                                    i18n::t(lang, "migrations.undoUnknownDate").to_string()
+                                } else {
+                                    osler_core::d1_bookmarks::format_epoch(point.at)
+                                };
+                                crate::text::label_ltr(ui, format!("{}  ·  {when}", point.database), 12.0, theme.text());
+                                let label = match point.label.as_str() {
+                                    "apply" => "migrations.point.apply",
+                                    "restore" => "migrations.point.restore",
+                                    "manual" => "migrations.point.manual",
+                                    "workflow" => "migrations.point.workflow",
+                                    _ => "migrations.putBackUnlabelled",
+                                };
+                                ui.add(Label::new(i18n::t(lang, label)).text_size(11.0).color(theme.muted()));
+                                ui.add_enabled_ui(false, |ui| {
+                                    secondary_button(ui, theme, i18n::t(lang, "migrations.putBack"));
+                                });
+                            }
+                        }
+                        Err(_) => {
+                            ui.add(Label::new(i18n::t(lang, "migrations.undoUnreadable")).text_size(12.0).color(theme.warning()));
+                        }
+                    }
+                }
             });
             ui.add_space(rhythm::CARD_GAP);
 

@@ -7,6 +7,8 @@
 // pressing a button twice, so the backup is a precondition rather than a
 // suggestion.
 
+pub use osler_core::d1_bookmarks::{looks_like_bookmark, BookmarkRecord};
+use osler_core::d1_bookmarks::bookmark_file;
 use osler_core::restore_proof::{proof_file, proof_is_fresh};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -139,21 +141,6 @@ fn write_proof(root: &Path, at: u64, scratch: &str, ok: bool) -> Result<(), Stri
         .map_err(|e| format!("Could not write the restore check record: {}", e))
 }
 
-/// A D1 Time Travel bookmark the app recorded before touching a database.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct BookmarkRecord {
-    pub database: String,
-    pub bookmark: String,
-    pub at: u64,
-    /// What the app was about to do when it took this point, as a short code
-    /// (`apply`, `restore`, `manual`, `workflow`) that the view translates.
-    /// A code rather than a sentence, because a sentence written here would be
-    /// English in an Arabic window. Older records have none, and a missing
-    /// label is never a reason to hide an undo point.
-    #[serde(default)]
-    pub label: String,
-}
-
 /// The bookmark wrangler reports, from either its JSON output or its text.
 /// Wrangler has changed the shape of this output before, so both are read and
 /// a missing bookmark is None rather than a guess.
@@ -207,28 +194,6 @@ pub fn newest_in(list: &[BookmarkRecord], database: &str) -> Option<BookmarkReco
 /// The newest recorded bookmark for one database.
 pub fn newest_bookmark(text: &str, database: &str) -> Option<BookmarkRecord> {
     newest_in(&parse_bookmarks(text), database)
-}
-
-/// Whether a string is shaped like a D1 Time Travel bookmark.
-///
-/// A bookmark that reaches the app from somewhere other than wrangler's own
-/// output (a workflow that publishes it, a person pasting it) is checked for
-/// shape first: hex groups joined by dashes. Anything else is refused rather
-/// than written into the undo list and offered as a restore target.
-pub fn looks_like_bookmark(text: &str) -> bool {
-    let value = text.trim();
-    if value.len() < 16 || value.len() > 80 {
-        return false;
-    }
-    let mut dashes = 0;
-    for ch in value.chars() {
-        if ch == '-' {
-            dashes += 1;
-        } else if !ch.is_ascii_hexdigit() {
-            return false;
-        }
-    }
-    dashes >= 2
 }
 
 /// Whether this bookmark was recorded for this database. A bookmark taken for
@@ -571,10 +536,6 @@ pub async fn d1_backups(database: String, state: State<'_, ProjectRoot>) -> Resu
     Ok(json!({ "database": target.database, "backups": list }))
 }
 
-fn bookmark_file(root: &Path) -> PathBuf {
-    root.join(".osler-admin").join("d1-bookmarks.json")
-}
-
 fn read_bookmark_file(root: &Path) -> Vec<BookmarkRecord> {
     std::fs::read_to_string(bookmark_file(root))
         .map(|text| parse_bookmarks(&text))
@@ -638,28 +599,6 @@ fn capture_bookmark(root: &Path, target: &D1Target, label: &str) -> Result<Strin
         },
     )?;
     Ok(bookmark)
-}
-
-/// The undo points to offer, newest first. One row per (database, bookmark):
-/// the same point can be written twice when a workflow publishes it and the app
-/// records it, and offering it twice would be offering one undo as two.
-pub fn undo_points(text: &str, limit: usize) -> Vec<BookmarkRecord> {
-    let mut list: Vec<BookmarkRecord> = Vec::new();
-    for record in parse_bookmarks(text) {
-        if !looks_like_bookmark(&record.bookmark) {
-            continue;
-        }
-        if list
-            .iter()
-            .any(|r| r.database == record.database && r.bookmark == record.bookmark)
-        {
-            continue;
-        }
-        list.push(record);
-    }
-    list.sort_by(|a, b| b.at.cmp(&a.at));
-    list.truncate(limit.max(1));
-    list
 }
 
 /// Take a bookmark now, without changing anything, and show the ones already
@@ -734,8 +673,8 @@ pub async fn d1_bookmarks(database: String, state: State<'_, ProjectRoot>) -> Re
 #[tauri::command]
 pub async fn d1_undo_points(limit: Option<usize>, state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
-    let text = std::fs::read_to_string(bookmark_file(&root)).unwrap_or_default();
-    let points = undo_points(&text, limit.unwrap_or(20));
+    let points = osler_core::d1_bookmarks::read_undo_points(&root, limit.unwrap_or(20))
+        .map_err(|e| format!("Could not read saved undo points: {e}"))?;
     Ok(json!({
         "points": points.iter().map(|r| json!({
             "database": r.database,
@@ -1389,77 +1328,5 @@ migrations_dir = "migrations-exams"
         assert!(!bookmark_recorded(&listed, "osler-cloud", "ccc"));
         assert_eq!(bookmark_file(&root).file_name().unwrap(), "d1-bookmarks.json");
         let _ = std::fs::remove_dir_all(&root);
-    }
-}
-
-#[cfg(test)]
-mod undo_point_tests {
-    use super::{undo_points, BookmarkRecord};
-
-    const A: &str = "0000000a-00000000-0000-0000-000000000001";
-    const B: &str = "0000000b-00000000-0000-0000-000000000002";
-
-    fn record(database: &str, bookmark: &str, at: u64, label: &str) -> BookmarkRecord {
-        BookmarkRecord {
-            database: database.to_string(),
-            bookmark: bookmark.to_string(),
-            at,
-            label: label.to_string(),
-        }
-    }
-
-    #[test]
-    fn the_newest_undo_point_comes_first_across_databases() {
-        let list = vec![
-            record("osler-cloud", A, 100, "apply"),
-            record("osler-exams", B, 300, "restore"),
-        ];
-        let text = serde_json::to_string(&list).unwrap();
-        let points = undo_points(&text, 20);
-        assert_eq!(points[0].database, "osler-exams");
-        assert_eq!(points[1].database, "osler-cloud");
-        assert_eq!(points[1].label, "apply");
-    }
-
-    #[test]
-    fn one_point_is_offered_once_even_when_it_was_recorded_twice() {
-        let list = vec![
-            record("osler-cloud", A, 100, "apply"),
-            record("osler-cloud", A, 100, "apply"),
-            // The same bookmark for another database is a different undo.
-            record("osler-exams", A, 100, "apply"),
-        ];
-        let points = undo_points(&serde_json::to_string(&list).unwrap(), 20);
-        assert_eq!(points.len(), 2);
-    }
-
-    #[test]
-    fn an_old_record_without_a_label_is_still_offered() {
-        let text = r#"[{"database":"osler-cloud","bookmark":"0000000a-00000000-0000-0000-000000000001","at":5}]"#;
-        let points = undo_points(text, 20);
-        assert_eq!(points.len(), 1);
-        assert_eq!(points[0].label, "");
-    }
-
-    #[test]
-    fn something_that_is_not_a_bookmark_is_never_an_undo_point() {
-        let list = vec![
-            record("osler-cloud", "not-a-bookmark", 10, "junk"),
-            record("osler-cloud", A, 9, "apply"),
-        ];
-        let points = undo_points(&serde_json::to_string(&list).unwrap(), 20);
-        assert_eq!(points.len(), 1);
-        assert_eq!(points[0].bookmark, A);
-    }
-
-    #[test]
-    fn the_list_stops_at_the_limit_and_never_returns_nothing_for_zero() {
-        let list: Vec<BookmarkRecord> = (0..5)
-            .map(|i| record("osler-cloud", &format!("0000000a-00000000-0000-0000-00000000000{}", i), i, "x"))
-            .collect();
-        let text = serde_json::to_string(&list).unwrap();
-        assert_eq!(undo_points(&text, 3).len(), 3);
-        assert_eq!(undo_points(&text, 0).len(), 1);
-        assert_eq!(undo_points("", 5).len(), 0);
     }
 }

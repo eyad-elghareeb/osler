@@ -26,6 +26,15 @@ pub use osler_core::d1::Target as D1Target;
 pub use osler_core::deploy::{DeployLine, DeployState};
 pub use osler_core::runner::LogLine;
 
+/// `d1.rs`: shared bookmark history and UTC formatting for local undo points.
+pub use osler_core::d1_bookmarks::{format_epoch, looks_like_bookmark, BookmarkRecord};
+use osler_core::d1_bookmarks::bookmark_file;
+
+pub fn undo_points(root: &Path, limit: usize) -> std::io::Result<Vec<BookmarkRecord>> {
+    let _ = bookmark_file(root);
+    osler_core::d1_bookmarks::read_undo_points(root, limit)
+}
+
 /// `d1.rs`: the saved restore-proof location, gate, and read shape.
 use osler_core::restore_proof::{proof_file, proof_is_fresh};
 
