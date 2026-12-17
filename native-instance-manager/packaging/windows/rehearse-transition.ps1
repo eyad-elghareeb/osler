@@ -89,6 +89,12 @@ function Show-TransitionError {
         Write-Output 'TRANSITION ERROR: the controller left no reason file.'
     }
 }
+function Show-ProcessTree([int]$Id, [string]$Indent) {
+    foreach ($child in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$Id" -ErrorAction SilentlyContinue)) {
+        Write-Output ("{0}child id={1} name='{2}'" -f $Indent, $child.ProcessId, $child.Name)
+        Show-ProcessTree -Id $child.ProcessId -Indent ($Indent + '  ')
+    }
+}
 function Show-OslerWindowState([string]$Label) {
     Write-Output "STATE ($Label): the old app's processes and every top-level window on this desktop"
     $any = $false
@@ -99,9 +105,7 @@ function Show-OslerWindowState([string]$Label) {
         try { $path = $p.Path } catch { }
         try { $started = $p.StartTime } catch { }
         Write-Output ("  process id={0} path='{1}' window=0x{2:x} title='{3}' started={4}" -f $p.Id, $path, [int64]$p.MainWindowHandle, $p.MainWindowTitle, $started)
-        foreach ($child in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" -ErrorAction SilentlyContinue)) {
-            Write-Output ("    child id={0} name='{1}'" -f $child.ProcessId, $child.Name)
-        }
+        Show-ProcessTree -Id $p.Id -Indent '  '
     }
     if (!$any) { Write-Output '  no osler-admin process is running' }
     foreach ($line in Get-TopLevelWindowDump) { Write-Output ('  window ' + $line) }
@@ -162,6 +166,7 @@ if ($LegacyProbe) {
     Measure-OldAppClose 'plain launch, no automation'
     if (!$plain.HasExited) { Stop-Process -Id $plain.Id -Force }
     Seed-LegacyWindow
+    Show-OslerWindowState 'legacy probe: app seeded and still open'
     Measure-OldAppClose 'after the fixture drove the real controls'
     Stop-FixtureGui
     Seed-LegacyWindow -ProbePicker
