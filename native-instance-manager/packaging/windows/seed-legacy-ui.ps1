@@ -1,7 +1,7 @@
 ﻿# Runs on the disposable fixture desktop under Windows PowerShell so the
 # built-in .NET Framework UI Automation assemblies are available.
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$GuiPath, [string]$FixtureFolder, [switch]$AssertArabicOnly)
+param([Parameter(Mandatory=$true)][string]$GuiPath, [string]$FixtureFolder, [switch]$AssertArabicOnly, [switch]$ProbeProjectPicker)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName UIAutomationClient
@@ -37,6 +37,38 @@ function Click-OldButton([string]$Pattern, [string]$Purpose) {
     $invoker = $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
     $invoker.Invoke()
 }
+# Every top-level window on this desktop, including hidden ones, so a picker
+# that opened but stayed off the accessibility tree is still visible as evidence.
+function Get-TopLevelWindowDump {
+    if (!('OslerProbeWindows' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class OslerProbeWindows {
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    public static string[] Dump() {
+        var list = new List<string>();
+        EnumWindows((h, l) => {
+            var title = new StringBuilder(512); GetWindowTextW(h, title, 512);
+            var cls = new StringBuilder(256); GetClassNameW(h, cls, 256);
+            uint pid; GetWindowThreadProcessId(h, out pid);
+            list.Add(pid.ToString() + "|" + cls.ToString() + "|" + IsWindowVisible(h).ToString() + "|" + title.ToString());
+            return true;
+        }, IntPtr.Zero);
+        return list.ToArray();
+    }
+}
+'@
+    }
+    [OslerProbeWindows]::Dump()
+}
 function Set-OldProjectRoot([string]$Folder) {
     Click-OldButton '^Change project root$' 'Change project root'
     $dialogTitle = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Select the Osler project folder')
@@ -69,6 +101,41 @@ Click-OldButton '^App settings$' 'App settings'
 Click-OldButton '^Light$' 'Light theme'
 Click-OldButton '^Configure$' 'Configure after changing the theme'
 Click-OldButton '^App settings$' 'App settings after changing the theme'
+if ($ProbeProjectPicker) {
+    $before = @{}
+    foreach ($line in Get-TopLevelWindowDump) { $before[$line] = $true }
+    Click-OldButton '^Change project root$' 'Change project root'
+    Write-Output 'PROBE: clicked Change project root on the real old App settings page; watching every top-level window for 60s.'
+    $seen = @{}
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
+    do {
+        foreach ($line in Get-TopLevelWindowDump) {
+            if (!$before.ContainsKey($line) -and !$seen.ContainsKey($line)) {
+                $seen[$line] = $true
+                Write-Output ('PROBE NEW WINDOW pid|class|visible|title = ' + $line)
+            }
+        }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($current = Running-Gui) {
+        try {
+            $root = [Windows.Automation.AutomationElement]::FromHandle($current.MainWindowHandle)
+            $items = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+            foreach ($item in $items) {
+                try {
+                    $name = $item.Current.Name
+                    if ($name -and ($name -match '(?i)error|fail|could not|denied|refus|تعذر|خطأ')) {
+                        Write-Output ('PROBE APP TEXT: ' + $name)
+                    }
+                } catch [Windows.Automation.ElementNotAvailableException] { }
+            }
+        } catch [Windows.Automation.ElementNotAvailableException] { }
+    } else {
+        Write-Output 'PROBE APP TEXT: the old GUI no longer has a window handle.'
+    }
+    Write-Output ('PROBE: {0} new top-level window(s) appeared in 60s.' -f $seen.Count)
+    return
+}
 if ($FixtureFolder) {
     if (!(Test-Path -LiteralPath $FixtureFolder -PathType Container)) { throw 'The fixture project folder is missing.' }
     Set-OldProjectRoot $FixtureFolder

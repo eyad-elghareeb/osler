@@ -16,10 +16,14 @@ on:
         description: Diagnose the exact published legacy GUI and WebView fixture without building a candidate
         type: boolean
         default: false
+      windows-root-probe:
+        description: Diagnose the old app's project-root folder picker on the runner desktop (no candidate, no upload)
+        type: boolean
+        default: false
 
 concurrency:
   # A manual desktop fixture run must not cancel ordinary CI on the branch.
-  group: ci-${{ github.ref }}${{ (inputs['windows-transition'] || inputs['windows-legacy-only']) && '-desktop-fixture' || '' }}
+  group: ci-${{ github.ref }}${{ (inputs['windows-transition'] || inputs['windows-legacy-only'] || inputs['windows-root-probe']) && '-desktop-fixture' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -376,7 +380,7 @@ jobs:
 
   native-windows-transition:
     name: Native transition acceptance on Windows (no upload)
-    if: github.event_name == 'workflow_dispatch' && (inputs['windows-transition'] || inputs['windows-legacy-only']) && github.ref == 'refs/heads/dev'
+    if: github.event_name == 'workflow_dispatch' && (inputs['windows-transition'] || inputs['windows-legacy-only'] || inputs['windows-root-probe']) && github.ref == 'refs/heads/dev'
     runs-on: windows-latest
     timeout-minutes: 40
     permissions:
@@ -396,7 +400,7 @@ jobs:
         shell: pwsh
         run: ./native-instance-manager/packaging/windows/rehearse-transition.ps1 -LegacyOnly -DisposableWindowsVm
       - name: Install the pinned NSIS compiler in the disposable runner
-        if: ${{ !inputs['windows-legacy-only'] }}
+        if: ${{ !inputs['windows-legacy-only'] && !inputs['windows-root-probe'] }}
         shell: pwsh
         run: |
           choco install nsis --version=3.11.0 --yes --no-progress
@@ -404,15 +408,19 @@ jobs:
           Join-Path ${env:ProgramFiles(x86)} 'NSIS' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Build the exact Windows candidate in runner temp (no upload)
         id: candidate
-        if: ${{ !inputs['windows-legacy-only'] }}
+        if: ${{ !inputs['windows-legacy-only'] && !inputs['windows-root-probe'] }}
         shell: pwsh
         run: |
           $candidate = & ./native-instance-manager/packaging/windows/build-transition.ps1 -Version 0.5.1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'osler-transition-candidate') | Select-Object -Last 1
           if (!$candidate.Setup -or !$candidate.NativeExeSha256) { throw 'The packaged candidate did not provide its validated identity.' }
           "setup=$($candidate.Setup)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "native-sha=$($candidate.NativeExeSha256)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Diagnose the old project-root folder picker on this desktop
+        if: inputs['windows-root-probe']
+        shell: pwsh
+        run: ./native-instance-manager/packaging/windows/rehearse-transition.ps1 -RootProbe -DisposableWindowsVm
       - name: Rehearse rejected and successful installed Windows transitions (fixture only)
-        if: ${{ !inputs['windows-legacy-only'] }}
+        if: ${{ !inputs['windows-legacy-only'] && !inputs['windows-root-probe'] }}
         shell: pwsh
         env:
           CANDIDATE_SETUP: ${{ steps.candidate.outputs.setup }}

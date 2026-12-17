@@ -6,13 +6,15 @@ param(
     [string]$CandidateSetup,
     [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$NativeExeSha256,
     [switch]$LegacyOnly,
+    [switch]$RootProbe,
     [Parameter(Mandatory=$true)][switch]$DisposableWindowsVm
 )
 $ErrorActionPreference = 'Stop'
 if (!$DisposableWindowsVm -or !$IsWindows) { throw 'Use a disposable Windows VM with an interactive desktop and PowerShell 7.' }
 if (![Environment]::UserInteractive) { throw 'An interactive Windows desktop is required to verify both GUI launches.' }
 & (Join-Path $PSScriptRoot "test-input-desktop.ps1")
-if (!$LegacyOnly -and (!$CandidateSetup -or !$NativeExeSha256)) { throw 'The full rehearsal needs the candidate setup and its native executable digest.' }
+if ($RootProbe -and ($LegacyOnly -or $CandidateSetup -or $NativeExeSha256)) { throw 'The root probe is a diagnostic on its own; it takes no candidate and no other mode.' }
+if (!$LegacyOnly -and !$RootProbe -and (!$CandidateSetup -or !$NativeExeSha256)) { throw 'The full rehearsal needs the candidate setup and its native executable digest.' }
 if (!$LegacyOnly) { $candidate = (Resolve-Path -LiteralPath $CandidateSetup).Path }
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Osler Instance Manager'
 $config = Join-Path $env:APPDATA 'com.osler.admin'
@@ -50,7 +52,7 @@ function Close-FixtureGui {
         if (!$running.WaitForExit(20000)) { throw 'Fixture app did not close normally.' }
     }
 }
-function Seed-LegacyWindow {
+function Seed-LegacyWindow([switch]$ProbePicker) {
     Close-FixtureGui
     $oldApp = Start-Process -FilePath $exe -WorkingDirectory $install -PassThru
     [void](Wait-For {
@@ -58,7 +60,9 @@ function Seed-LegacyWindow {
         Running-Gui
     } 'The exact old GUI did not show its window.')
     Write-Output 'PASS: exact old GUI has a visible main window handle.'
-    & powershell.exe -NoProfile -STA -File (Join-Path $PSScriptRoot 'seed-legacy-ui.ps1') -GuiPath $exe
+    $seed = @('-NoProfile', '-STA', '-File', (Join-Path $PSScriptRoot 'seed-legacy-ui.ps1'), '-GuiPath', $exe)
+    if ($ProbePicker) { $seed += '-ProbeProjectPicker' }
+    & powershell.exe @seed
     if ($LASTEXITCODE -ne 0) { throw 'The real old GUI could not be populated through its normal controls.' }
 }
 
@@ -94,6 +98,14 @@ $registry = Join-Path $config 'instances.json'
 $registryHash = (Get-FileHash -LiteralPath $registry -Algorithm SHA256).Hash
 $siteHashes = @{}
 foreach ($file in $siteFiles) { $siteHashes[$file] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash }
+if ($RootProbe) {
+    # Diagnostic only. Records what the real old folder picker does on this
+    # desktop so the next fix is aimed at observed behaviour, not a guess.
+    Seed-LegacyWindow -ProbePicker
+    Close-FixtureGui
+    Write-Output 'DIAGNOSTIC: root picker probe finished. Nothing here proves a migration, a project root or a native setting.'
+    return
+}
 Seed-LegacyWindow
 if ($LegacyOnly) {
     Close-FixtureGui
