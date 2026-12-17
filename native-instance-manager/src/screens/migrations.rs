@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 
 use osler_core::d1::{MigrationStatus, StatusError};
+use osler_core::upgrade_probe::{self, ProbeError, RecordedVersion};
 
 use egui::{Sense, Vec2};
 use fastframe_ui::{Label, TextRole};
@@ -79,6 +80,11 @@ enum Check {
     Finished(Result<MigrationStatus, StatusError>),
 }
 
+enum VersionCheck {
+    Waiting(mpsc::Receiver<Result<RecordedVersion, ProbeError>>),
+    Finished(Result<RecordedVersion, ProbeError>),
+}
+
 pub struct Migrations {
     root: Option<PathBuf>,
     databases: Vec<Database>,
@@ -86,6 +92,7 @@ pub struct Migrations {
     proof: Option<std::io::Result<Option<osler_core::restore_proof::Proof>>>,
     undo: Option<std::io::Result<Vec<osler_core::d1_bookmarks::BookmarkRecord>>>,
     cloud_index: Option<std::io::Result<osler_core::r2_index::R2Index>>,
+    version_check: Option<VersionCheck>,
 }
 
 impl Default for Migrations {
@@ -97,6 +104,7 @@ impl Default for Migrations {
             proof: None,
             undo: None,
             cloud_index: None,
+            version_check: None,
         }
     }
 }
@@ -123,6 +131,7 @@ impl Migrations {
             self.proof = None;
             self.undo = None;
             self.cloud_index = None;
+            self.version_check = None;
             self.databases = root
                 .as_ref()
                 .map(|root| databases_in(root))
@@ -141,7 +150,17 @@ impl Migrations {
             }
         }
 
-        // The page is taller than the window: the five cards do not fit at once.
+        if let Some(VersionCheck::Waiting(rx)) = self.version_check.as_ref() {
+            match rx.try_recv() {
+                Ok(result) => self.version_check = Some(VersionCheck::Finished(result)),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.version_check = Some(VersionCheck::Finished(Err(ProbeError::Command(String::new()))));
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        // The page is taller than the window: the cards do not fit at once.
         // The scroll area inherits the screen's direction and would stack its
         // children sideways in Arabic, so everything lives in one column inside it.
         egui::ScrollArea::vertical()
@@ -259,6 +278,53 @@ impl Migrations {
                 });
                 ui.ctx().request_repaint();
             }
+
+            card(ui, lang, theme, |ui| {
+                ui.add(Label::new(i18n::t(lang, "migrations.versionTitle")).font(TextRole::Subheadline).color(theme.text()));
+                ui.add_space(6.0);
+                ui.add(Label::new(i18n::t(lang, "migrations.versionReadOnly")).text_size(12.0).color(theme.muted()));
+                ui.add_space(10.0);
+                let waiting = matches!(self.version_check, Some(VersionCheck::Waiting(_)));
+                let pressed = ui.add_enabled_ui(root.is_some() && !waiting, |ui| {
+                    secondary_button(ui, theme, i18n::t(lang, "migrations.versionCheck"))
+                }).inner;
+                if pressed {
+                    if let Some(root) = root.clone() {
+                        let (tx, rx) = mpsc::channel();
+                        self.version_check = Some(VersionCheck::Waiting(rx));
+                        let context = ui.ctx().clone();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(upgrade_probe::read_recorded_version(&root));
+                            context.request_repaint();
+                        });
+                        ui.ctx().request_repaint();
+                    }
+                }
+                if let Some(check) = &self.version_check {
+                    ui.add_space(8.0);
+                    match check {
+                        VersionCheck::Waiting(_) => {
+                            ui.add(Label::new(i18n::t(lang, "migrations.checking")).text_size(12.0).color(theme.muted()));
+                        }
+                        VersionCheck::Finished(Ok(RecordedVersion::Recorded(version))) => {
+                            crate::text::label_ltr(ui, version.clone(), 12.0, theme.text());
+                        }
+                        VersionCheck::Finished(Ok(RecordedVersion::NotRecorded)) => {
+                            ui.add(Label::new(i18n::t(lang, "migrations.versionNotRecorded")).text_size(12.0).color(theme.muted()));
+                        }
+                        VersionCheck::Finished(Err(error)) => {
+                            let key = match error {
+                                ProbeError::Project(_) | ProbeError::MissingMainBinding | ProbeError::AmbiguousMainBinding | ProbeError::InvalidDatabaseName
+                                    => "migrations.versionUnknownDatabase",
+                                ProbeError::Command(_) | ProbeError::Failed(_) | ProbeError::Unrecognized
+                                    => "migrations.versionUnknown",
+                            };
+                            ui.add(Label::new(i18n::t(lang, key)).text_size(12.0).color(theme.warning()));
+                        }
+                    }
+                }
+            });
+            ui.add_space(rhythm::CARD_GAP);
 
             // Read saved points without asking Cloudflare to create or restore one.
             card(ui, lang, theme, |ui| {

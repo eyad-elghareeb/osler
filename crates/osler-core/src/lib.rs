@@ -47,6 +47,7 @@ pub mod prereq;
 pub mod proc;
 pub mod r2_index;
 pub mod restore_proof;
+pub mod upgrade_probe;
 pub mod roles;
 pub mod runner;
 pub mod secret_store;

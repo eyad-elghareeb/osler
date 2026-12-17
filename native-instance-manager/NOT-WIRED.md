@@ -120,6 +120,9 @@ Each database card shows the newest local SQL file and lists its saved files new
 with file names, times and sizes. Empty and unreadable states are separate. This reads
 metadata only, not SQL contents or whether any file can restore the database. The
 Restore button stays visibly disabled for every saved SQL file.
+The recorded version check selects the main `DB` binding and reads `app_version` in D1.
+A failed query is unknown, not an unrecorded version. This does not read the deployed
+code version, check content backups, or run the v1.1 upgrade.
 The restore card can read an existing local rehearsal record and the undo card reads up to
 five saved points, but neither can create a bookmark, run a rehearsal, or restore. Backup, Apply, and the rehearsal button stay visibly disabled until wired. The other
 Cloudflare controls below remain disabled. The R2 card reads the saved bucket and index counts
