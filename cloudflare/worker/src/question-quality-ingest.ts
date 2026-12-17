@@ -1,0 +1,273 @@
+/**
+ * Question quality — the ingest half (D1 + R2).
+ *
+ * Called fire-and-forget from the sync PUT path after the push has committed,
+ * so a slow or failing aggregation can never delay or fail a student's sync.
+ * Everything it needs from the outside world is injected (see ItemStatsDeps):
+ * this module holds no Worker globals and imports nothing from index.ts, the
+ * same shape exams.ts uses to avoid a circular import.
+ *
+ * TWO ENTRY POINTS
+ *   ingestSessionItemStats — the hot path: a handful of just-finished sessions
+ *                            from one push.
+ *   backfillQuestionItemStats — the bounded catch-up: one page of users' stored
+ *                            `sessions` documents per cron run, so an instance
+ *                            that upgrades mid-year fills its history without a
+ *                            one-shot scan of every user.
+ *
+ * IDEMPOTENCY
+ * `question_item_sources` holds one row per (user, session) already counted.
+ * Every counter upsert carries `WHERE NOT EXISTS (... question_item_sources
+ * ...)`, so a re-pushed session (the client retries a push it never saw
+ * acknowledged) cannot double-count — the same guard question_choice_stats
+ * uses. The source row is written LAST in the same batch.
+ */
+
+import {
+  emptyOptionMatrix,
+  emptyTimeHistogram,
+  parsePackAnswerKey,
+  sessionItemCounters,
+  sessionItemDeltas,
+  type ItemStatsRow,
+  type PackAnswerKey,
+  type SessionRecord,
+} from "./question-quality";
+
+export interface ItemStatsDeps {
+  /** The telemetry shard (falls back to the primary database). */
+  db: D1Database;
+  /** content_objects → the R2 key base for a pack uid, or null when unknown. */
+  resolvePackBase(packUid: string): Promise<string | null>;
+  /** Read an R2 object as text (null when absent). */
+  readBody(key: string): Promise<string | null>;
+  now(): number;
+  log?(message: string, ...args: unknown[]): void;
+}
+
+/** Sessions aggregated per push. A client normally pushes one or two finished
+ *  sessions; the cap bounds a bulk restore from a fresh device. */
+export const QQ_MAX_SESSIONS_PER_PUSH = 10;
+
+/** Answer-key cache: packs are re-read per push otherwise, and a class working
+ *  through one pack would pay an R2 read per student. */
+const KEY_CACHE_TTL_MS = 10 * 60_000;
+const KEY_CACHE_MAX = 64;
+const keyCache = new Map<string, { at: number; key: PackAnswerKey | null }>();
+
+/** Test seam — the cache must not leak between cases. */
+export function resetQuestionQualityCache(): void {
+  keyCache.clear();
+}
+
+export async function loadPackAnswerKey(deps: ItemStatsDeps, packUid: string): Promise<PackAnswerKey | null> {
+  const hit = keyCache.get(packUid);
+  if (hit && deps.now() - hit.at < KEY_CACHE_TTL_MS) return hit.key;
+  let key: PackAnswerKey | null = null;
+  try {
+    const base = await deps.resolvePackBase(packUid);
+    if (base) {
+      // Students study the published slot; a pack still in draft (author
+      // previewing on their own account) falls back to the draft copy.
+      const body = (await deps.readBody(`${base}/published.json`)) ?? (await deps.readBody(`${base}/draft.json`));
+      key = parsePackAnswerKey(body);
+    }
+  } catch (e) {
+    deps.log?.("question-quality: answer key unavailable", packUid, e);
+    key = null;
+  }
+  if (keyCache.size >= KEY_CACHE_MAX) {
+    const oldest = keyCache.keys().next().value;
+    if (oldest) keyCache.delete(oldest);
+  }
+  keyCache.set(packUid, { at: deps.now(), key });
+  return key;
+}
+
+/** Completed sessions worth counting, newest first, capped. */
+function completedSessions(records: Record<string, SessionRecord>, cap: number): Array<{ id: string; record: SessionRecord }> {
+  const out: Array<{ id: string; record: SessionRecord }> = [];
+  for (const [id, record] of Object.entries(records ?? {})) {
+    if (!record || typeof record !== "object") continue;
+    if (!record.completedAt) continue; // in-progress sessions autosave constantly
+    if (!Array.isArray(record.questionRefs) || record.questionRefs.length === 0) continue;
+    if (record.deletedAt) continue;
+    out.push({ id: typeof record.id === "string" && record.id ? record.id : id, record });
+  }
+  out.sort((a, b) => (Number(b.record.completedAt) || 0) - (Number(a.record.completedAt) || 0));
+  return out.slice(0, cap);
+}
+
+/** Sessions in `candidates` that have no source row yet. */
+async function uncountedSessions(deps: ItemStatsDeps, userId: string, candidates: Array<{ id: string; record: SessionRecord }>): Promise<Array<{ id: string; record: SessionRecord }>> {
+  if (!candidates.length) return [];
+  const ids = candidates.map((c) => c.id);
+  const rows = await deps.db
+    .prepare(`SELECT session_id FROM question_item_sources WHERE user_id = ? AND session_id IN (${ids.map(() => "?").join(",")})`)
+    .bind(userId, ...ids)
+    .all<{ session_id: string }>();
+  const seen = new Set((rows.results || []).map((r) => r.session_id));
+  return candidates.filter((c) => !seen.has(c.id));
+}
+
+/**
+ * Aggregate a set of finished sessions for one user.
+ * Never throws: the caller is a `waitUntil` on the sync response.
+ */
+export async function ingestSessionItemStats(
+  deps: ItemStatsDeps,
+  userId: string,
+  records: Record<string, SessionRecord>,
+  opts: { maxSessions?: number; nowMs?: number } = {},
+): Promise<{ sessions: number; items: number; skipped: number }> {
+  const empty = { sessions: 0, items: 0, skipped: 0 };
+  try {
+    const candidates = completedSessions(records, opts.maxSessions ?? QQ_MAX_SESSIONS_PER_PUSH);
+    if (!candidates.length) return empty;
+    const fresh = await uncountedSessions(deps, userId, candidates);
+    if (!fresh.length) return empty;
+
+    // Answer keys first: a pack whose key is missing contributes nothing, and
+    // counting it as done would lose those sessions forever.
+    const keys = new Map<string, PackAnswerKey>();
+    const packUids = new Set<string>();
+    for (const { record } of fresh) {
+      for (const ref of record.questionRefs ?? []) {
+        if (typeof ref?.sourceUid === "string" && ref.sourceUid) packUids.add(ref.sourceUid);
+      }
+      if (record.packUid) packUids.add(record.packUid);
+    }
+    for (const uid of packUids) {
+      const key = await loadPackAnswerKey(deps, uid);
+      if (key) keys.set(uid, key);
+    }
+    if (!keys.size) return empty;
+
+    const nowMs = opts.nowMs ?? deps.now();
+    const usable: Array<{ id: string; deltas: ReturnType<typeof sessionItemDeltas>; record: SessionRecord }> = [];
+    let skipped = 0;
+    for (const { id, record } of fresh) {
+      const deltas = sessionItemDeltas(record, keys);
+      if (!deltas.length) { skipped += 1; continue; }
+      usable.push({ id, deltas, record });
+    }
+    if (!usable.length) return empty;
+
+    const statements: D1PreparedStatement[] = [];
+    let itemRows = 0;
+    // Matrices start as a full zero grid so every json_set path below is an
+    // in-range update rather than an append.
+    const zeroMatrix = JSON.stringify(emptyOptionMatrix());
+    const zeroTimes = JSON.stringify(emptyTimeHistogram());
+    for (const session of usable) {
+      const counters = sessionItemCounters(session.deltas);
+      for (const c of counters) {
+        itemRows += 1;
+        // Create the row if this item is new; a conflict writes nothing, so
+        // the steady state stays one billed row per item per session.
+        statements.push(
+          deps.db.prepare(
+            `INSERT INTO question_item_stats
+               (pack_uid, item_id, attempts, correct, wrong, skipped, ms_sum, ms_count, flag_count, revealed_count, options_json, time_json, updated_at)
+             VALUES (?, ?, 0, 0, 0, 0, 0, 0, 0, 0, ?, ?, ?)
+             ON CONFLICT(pack_uid, item_id) DO NOTHING`
+          ).bind(c.packUid, c.itemId, zeroMatrix, zeroTimes, nowMs),
+        );
+        // Counters as increments and each affected matrix cell incremented IN
+        // PLACE with json_set: one statement, one billed write, and no
+        // read-then-write window for a concurrent session to overwrite.
+        const sets: string[] = [
+          "attempts = attempts + 1",
+          "correct = correct + ?",
+          "wrong = wrong + ?",
+          "skipped = skipped + ?",
+          "ms_sum = ms_sum + ?",
+          "ms_count = ms_count + ?",
+          "flag_count = flag_count + ?",
+          "revealed_count = revealed_count + ?",
+        ];
+        for (const cell of c.cells) {
+          const path = `'$[${cell.option}][${cell.bucket}]'`;
+          sets.push(
+            `options_json = json_set(options_json, ${path}, COALESCE(json_extract(options_json, ${path}), 0) + 1)`,
+          );
+        }
+        if (c.timeBucket != null) {
+          const path = `'$[${c.timeBucket}]'`;
+          sets.push(`time_json = json_set(time_json, ${path}, COALESCE(json_extract(time_json, ${path}), 0) + 1)`);
+        }
+        sets.push("updated_at = ?");
+        statements.push(
+          deps.db.prepare(
+            `UPDATE question_item_stats SET ${sets.join(", ")}
+             WHERE pack_uid = ? AND item_id = ?
+               AND NOT EXISTS (SELECT 1 FROM question_item_sources WHERE user_id = ? AND session_id = ?)`
+          ).bind(
+            c.correct, c.wrong, c.skipped, c.msSum, c.msCount, c.flagCount, c.revealCount,
+            nowMs, c.packUid, c.itemId, userId, session.id,
+          ),
+        );
+      }
+      statements.push(
+        deps.db.prepare(
+          `INSERT INTO question_item_sources (user_id, session_id, pack_uid, items, created_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_id, session_id) DO NOTHING`
+        ).bind(userId, session.id, session.record.packUid ?? "", counters.length, nowMs),
+      );
+    }
+    if (!statements.length) return empty;
+    await deps.db.batch(statements);
+    return { sessions: usable.length, items: itemRows, skipped };
+  } catch (e) {
+    deps.log?.("question-quality: ingest failed", userId, e);
+    return empty;
+  }
+}
+
+/**
+ * Bounded catch-up over sessions already stored before this feature existed.
+ * One page of users per cron run, cursor in analytics_job_state so each run
+ * continues where the last stopped. Reads are the cheap side of D1's budget
+ * (5M rows/day free); the write side is already covered by the per-session
+ * guard, so re-reading a user costs nothing.
+ */
+export async function backfillQuestionItemStats(
+  deps: ItemStatsDeps & {
+    /** One page of stored session documents, ordered by user id after the cursor. */
+    listSessionDocuments(cursor: string | null, limit: number): Promise<Array<{ user_id: string; payload: Record<string, SessionRecord> }>>;
+  },
+  opts: { limit?: number } = {},
+): Promise<{ users: number; sessions: number; cursor: string | null }> {
+  const limit = Math.max(1, Math.min(opts.limit ?? 20, 100));
+  try {
+    const state = await deps.db
+      .prepare("SELECT value FROM analytics_job_state WHERE name = 'question_item_backfill'")
+      .first<{ value: string }>();
+    const cursor = state?.value ?? null;
+    const page = await deps.listSessionDocuments(cursor, limit);
+    if (!page.length) {
+      // Wrap around to the start: a new cohort's history gets picked up on the
+      // next sweep instead of the job parking forever at the end.
+      await deps.db
+        .prepare("INSERT INTO analytics_job_state (name, value, updated_at) VALUES ('question_item_backfill', '', ?) ON CONFLICT(name) DO UPDATE SET value = '', updated_at = excluded.updated_at")
+        .bind(deps.now())
+        .run();
+      return { users: 0, sessions: 0, cursor: null };
+    }
+    let sessions = 0;
+    for (const doc of page) {
+      const result = await ingestSessionItemStats(deps, doc.user_id, doc.payload, { maxSessions: 200 });
+      sessions += result.sessions;
+    }
+    const next = page[page.length - 1].user_id;
+    await deps.db
+      .prepare("INSERT INTO analytics_job_state (name, value, updated_at) VALUES ('question_item_backfill', ?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+      .bind(next, deps.now())
+      .run();
+    return { users: page.length, sessions, cursor: next };
+  } catch (e) {
+    deps.log?.("question-quality: backfill failed", e);
+    return { users: 0, sessions: 0, cursor: null };
+  }
+}

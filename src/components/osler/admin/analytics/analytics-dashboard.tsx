@@ -23,6 +23,7 @@ import {
   Users,
   BarChart3,
   Activity,
+  Target,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
@@ -57,6 +58,7 @@ import { AnalyticsErrorsPanel } from "./analytics-errors";
 import { AnalyticsApiPerformancePanel } from "./analytics-api-performance";
 import { AnalyticsContentPanel } from "./analytics-content";
 import { AnalyticsQuestionStatsPanel } from "./analytics-question-stats";
+import { AnalyticsQuestionQualityPanel } from "./analytics-question-quality";
 import { AnalyticsCloudflareLimitsPanel } from "./analytics-cloudflare-limits";
 import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { AnalyticsAiPanel } from "./analytics-ai";
@@ -400,6 +402,12 @@ export function AnalyticsDashboard() {
               <section className="space-y-3">
                 <SectionHeading icon={HelpCircle}>{t("admin.analytics.section.qstats")}</SectionHeading>
                 {gate("qstats", <AnalyticsQuestionStatsPanel packs={data.qstatsPacks} loading={loading("qstats", data.qstatsPacks != null)} />)}
+              </section>
+              {/* Self-loading: per-pack drill-down with its own fetch, so the
+                  range/tab machinery above never re-fetches it. */}
+              <section className="space-y-3">
+                <SectionHeading icon={Target}>{t("admin.analytics.section.questionQuality")}</SectionHeading>
+                <AnalyticsQuestionQualityPanel />
               </section>
               <section className="space-y-3">
                 <SectionHeading icon={Sparkles} description={t("admin.analytics.ai.rangeNote", { range: t(`admin.analytics.range.${range}` as const) })}>

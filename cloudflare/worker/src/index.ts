@@ -42,6 +42,8 @@ import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
 import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
+import { ingestSessionItemStats, backfillQuestionItemStats, loadPackAnswerKey, type ItemStatsDeps } from "./question-quality-ingest";
+import { itemMetrics, difficultyBand, discriminationBand, type ItemStatsRow } from "./question-quality";
 import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
@@ -653,6 +655,40 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
   computed_at        INTEGER NOT NULL,
   source_max_updated INTEGER NOT NULL,
   min_sample         INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID`,
+    // Per-item question quality, derived from finished study sessions (see
+    // migrations-telemetry/0008). WITHOUT ROWID + a composite primary key is
+    // the only index the panels need, so a counter update bills ONE row
+    // written instead of the ~4 a rowid table with two indexes carries.
+    `CREATE TABLE IF NOT EXISTS question_item_stats (
+  pack_uid       TEXT NOT NULL,
+  item_id        TEXT NOT NULL,
+  attempts       INTEGER NOT NULL DEFAULT 0,
+  correct        INTEGER NOT NULL DEFAULT 0,
+  wrong          INTEGER NOT NULL DEFAULT 0,
+  skipped        INTEGER NOT NULL DEFAULT 0,
+  ms_sum         INTEGER NOT NULL DEFAULT 0,
+  ms_count       INTEGER NOT NULL DEFAULT 0,
+  flag_count     INTEGER NOT NULL DEFAULT 0,
+  revealed_count INTEGER NOT NULL DEFAULT 0,
+  options_json   TEXT NOT NULL DEFAULT '[]',
+  time_json      TEXT NOT NULL DEFAULT '[]',
+  updated_at     INTEGER NOT NULL,
+  PRIMARY KEY (pack_uid, item_id)
+) WITHOUT ROWID`,
+    `CREATE TABLE IF NOT EXISTS question_item_sources (
+  user_id    TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  pack_uid   TEXT NOT NULL DEFAULT '',
+  items      INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, session_id)
+) WITHOUT ROWID`,
+    "CREATE INDEX IF NOT EXISTS question_item_sources_created ON question_item_sources(created_at)",
+    `CREATE TABLE IF NOT EXISTS analytics_job_state (
+  name       TEXT NOT NULL PRIMARY KEY,
+  value      TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
 ) WITHOUT ROWID`,
   ],
 };
@@ -2208,6 +2244,16 @@ export async function applySyncPush(
     if (changedKinds.length && env.USER_SYNC_HUB) {
       opts.waitUntil(env.USER_SYNC_HUB.getByName(user.id).notify(opts.realtimeConn ?? "", changedKinds).catch(() => {}));
     }
+    // Question-quality aggregates for the sessions that just committed.
+    // Fire-and-forget: the work reads the pack's answer key from R2 and
+    // writes a bounded number of counter rows, so it must never delay or
+    // fail the student's sync response. Aggregating from the INCOMING
+    // records (not the merged document) keeps a big existing history out of
+    // this path.
+    const pushedSessions = changedKinds.includes("sessions") ? body?.sessions?.records : null;
+    if (pushedSessions && typeof pushedSessions === "object" && Object.keys(pushedSessions).length) {
+      opts.waitUntil(recordQuestionQuality(env, user.id, pushedSessions).catch(() => {}));
+    }
   }
   // Include the storage budget in the PUT response so push-only sync
   // cycles (which no longer HEAD first) keep the client's quota widget
@@ -2856,6 +2902,11 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
       // (~2.6K rows), and a bound keeps a backlog from billing the whole table
       // in one hourly burst.
       telemetryDb(env).prepare("DELETE FROM question_choice_respondents WHERE rowid IN (SELECT rowid FROM question_choice_respondents WHERE created_at < ? LIMIT ?)").bind(now() - QBANK_STATS_RESPONDENT_RETENTION_MS, planLimits().pruneRowsPerRun),
+      // Question-quality idempotency ledger: only needed long enough that a
+      // device re-pushing an old session cannot double-count. The per-item
+      // AGGREGATES it protects are never pruned. WITHOUT ROWID, so the delete
+      // targets the composite key rather than a rowid.
+      telemetryDb(env).prepare("DELETE FROM question_item_sources WHERE (user_id, session_id) IN (SELECT user_id, session_id FROM question_item_sources WHERE created_at < ? LIMIT ?)").bind(now() - QUESTION_QUALITY_SOURCE_RETENTION_MS, planLimits().pruneRowsPerRun),
     ]);
 
     // Spent and expired assistant proposals live in the main database, not the
@@ -5609,6 +5660,102 @@ async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
   return data;
 }
 
+/* ── Question quality (per-item aggregates from finished sessions) ─────── */
+
+/** How long a (user, session) idempotency row is kept. Long enough that a
+ *  device re-pushing an old session cannot double-count; the aggregates it
+ *  protects are permanent. */
+const QUESTION_QUALITY_SOURCE_RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
+
+/** Daily logical-row budget name for the aggregates. */
+const QUESTION_QUALITY_COUNTER = "question_item_stats";
+
+/** Opt-out switch in the admin config, alongside every other telemetry flag.
+ *  Default ON: the numbers are derived from data the instance already stores,
+ *  so an operator who never sets the key still gets the panels. Set
+ *  `worker.analytics.questionQuality` to false to stop the writes entirely. */
+async function questionQualityEnabled(env: Env): Promise<boolean> {
+  try {
+    const cfg = await readConfigForRequest<{ worker?: { analytics?: { questionQuality?: unknown } } }>(env);
+    return cfg?.worker?.analytics?.questionQuality !== false;
+  } catch {
+    return true;
+  }
+}
+
+/** Injected dependencies for the aggregation module — it never imports this
+ *  file (same shape exams.ts uses to stay acyclic). */
+function questionStatsDeps(env: Env): ItemStatsDeps {
+  return {
+    db: telemetryDb(env),
+    resolvePackBase: async (packUid: string) => {
+      const row = await env.DB.prepare("SELECT r2_key_base FROM content_objects WHERE id = ?")
+        .bind(packUid)
+        .first<{ r2_key_base: string }>();
+      return row?.r2_key_base ?? null;
+    },
+    readBody: (key: string) => r2Get(env, key),
+    now,
+    log: (message, ...args) => console.warn(message, ...args),
+  };
+}
+
+/** Aggregate the sessions a sync push just committed, inside its daily row
+ *  budget. Best-effort by contract: the caller wraps it in `waitUntil` and a
+ *  failure only means those sessions are not counted (the backfill retries
+ *  them from the stored document). */
+async function recordQuestionQuality(env: Env, userId: string, records: Record<string, any>): Promise<void> {
+  if (!(await questionQualityEnabled(env))) return;
+  if (!(await dailyWriteCountOk(env, QUESTION_QUALITY_COUNTER, planLimits().questionStatsDailyWriteCap))) return;
+  const result = await ingestSessionItemStats(questionStatsDeps(env), userId, records);
+  if (result.items <= 0) return;
+  bumpCachedDailyCounter(QUESTION_QUALITY_COUNTER, result.items);
+  await bumpDailyCounter(env, QUESTION_QUALITY_COUNTER, result.items);
+}
+
+/** One bounded page of stored `sessions` documents across every sync shard,
+ *  ordered by user id after the cursor. Reads are the cheap side of D1's
+ *  budget; a corrupt document is skipped and retried on the next sweep. */
+async function listStoredSessionDocuments(
+  env: Env,
+  cursor: string | null,
+  limit: number,
+): Promise<Array<{ user_id: string; payload: Record<string, any> }>> {
+  const parts = await Promise.all(allSyncDbs(env).map((db) =>
+    db.prepare("SELECT user_id, payload, compressed FROM progress_documents WHERE kind = 'sessions' AND user_id > ? ORDER BY user_id LIMIT ?")
+      .bind(cursor ?? "", limit)
+      .all<{ user_id: string; payload: string; compressed: number }>()
+      .catch(() => null),
+  ));
+  const page = parts
+    .flatMap((part) => part?.results ?? [])
+    .sort((a, b) => (a.user_id < b.user_id ? -1 : a.user_id > b.user_id ? 1 : 0))
+    .slice(0, limit);
+  const out: Array<{ user_id: string; payload: Record<string, any> }> = [];
+  for (const row of page) {
+    try {
+      const json = row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
+      const parsed = JSON.parse(json);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) out.push({ user_id: row.user_id, payload: parsed });
+    } catch { /* unreadable document: leave it for the next sweep */ }
+  }
+  return out;
+}
+
+/** Daily bounded catch-up for question quality (see the scheduled handler). */
+async function backfillStoredSessionQuality(env: Env): Promise<void> {
+  if (!(await questionQualityEnabled(env))) return;
+  if (!(await dailyWriteCountOk(env, QUESTION_QUALITY_COUNTER, planLimits().questionStatsDailyWriteCap))) return;
+  const result = await backfillQuestionItemStats({
+    ...questionStatsDeps(env),
+    listSessionDocuments: (cursor, limit) => listStoredSessionDocuments(env, cursor, limit),
+  }, { limit: 20 });
+  // Advisory bump: ~40 counter rows per session. The durable per-session
+  // guard already makes a re-run free, so an over-count only sheds a little
+  // headroom for the rest of the day.
+  if (result.sessions > 0) await bumpDailyCounter(env, QUESTION_QUALITY_COUNTER, result.sessions * 40);
+}
+
 async function handleAnalytics(request: Request, env: Env, url: URL, origin: string, log: Logger, ctx: ExecutionContext): Promise<Response | null> {
   // Every branch below reads the sync/telemetry shards (dashboards, choice
   // stats, quota panel) — bootstrap the whole pool once per isolate first.
@@ -6095,6 +6242,46 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
       "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ?"
     ).bind(uid).all<StatsRow>();
     return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { pack: uid, stats: groupChoiceRows(rows.results || [], 0) });
+  }
+
+  /* ── Question quality (per-item difficulty, discrimination, distractors) ──
+   * Reads question_item_stats, which the sync path maintains from finished
+   * sessions. Without ?pack= it lists the packs that have data; with ?pack=
+   * it returns one row per item with every metric and the problem rule
+   * already applied, so the panel never recomputes a threshold client-side. */
+  if (request.method === "GET" && path === "/v1/admin/analytics/question-quality") {
+    const qqHit = await matchCachedAdminJson(request, origin, log);
+    if (qqHit) return qqHit;
+    const pack = sanitizeStatsId(url.searchParams.get("pack"));
+    if (!pack) {
+      const rows = await telemetryDb(env).prepare(
+        "SELECT pack_uid, COUNT(*) AS items, SUM(attempts) AS attempts, SUM(correct) AS correct, SUM(skipped) AS skipped, MAX(updated_at) AS updated_at FROM question_item_stats GROUP BY pack_uid ORDER BY attempts DESC LIMIT 50"
+      ).all<{ pack_uid: string; items: number; attempts: number; correct: number; skipped: number; updated_at: number }>();
+      return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, {
+        packs: (rows.results || []).map((r) => ({
+          uid: r.pack_uid,
+          items: Number(r.items) || 0,
+          attempts: Number(r.attempts) || 0,
+          correct: Number(r.correct) || 0,
+          skipped: Number(r.skipped) || 0,
+          updatedAt: Number(r.updated_at) || 0,
+        })),
+      });
+    }
+    const limit = Math.max(1, Math.min(500, Number(url.searchParams.get("limit")) || 200));
+    const rows = await telemetryDb(env).prepare(
+      "SELECT * FROM question_item_stats WHERE pack_uid = ? ORDER BY attempts DESC LIMIT ?"
+    ).bind(pack, limit).all<ItemStatsRow>();
+    const key = await loadPackAnswerKey(questionStatsDeps(env), pack);
+    const items = (rows.results || []).map((row) => {
+      const metrics = itemMetrics(row, key?.items.get(row.item_id) ?? null);
+      return {
+        ...metrics,
+        difficultyBand: difficultyBand(metrics.difficulty),
+        discriminationBand: discriminationBand(metrics.discrimination),
+      };
+    });
+    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { pack, items });
   }
 
   /* ── Live Cloudflare usage (GraphQL Analytics API) ──
@@ -10442,6 +10629,12 @@ export default {
     const isDailyRollup = event.cron === DAILY_ROLLUP_CRON;
     if (isDailyRollup) {
       ctx.waitUntil(refreshQuestionStatsCache(env));
+      // Question-quality catch-up: a page of users' stored session documents
+      // per daily run, so an instance that upgrades mid-year fills its item
+      // history without a one-shot scan of every user. The cursor lives in
+      // analytics_job_state, and the per-session idempotency ledger makes a
+      // re-read free.
+      ctx.waitUntil(backfillStoredSessionQuality(env));
       return;
     }
     ctx.waitUntil(cleanupStale(env));
