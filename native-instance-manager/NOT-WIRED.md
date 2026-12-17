@@ -85,7 +85,11 @@ the instance's own rule. The rest are drawn and each answers with the command it
 
 | Control | Needs |
 | --- | --- |
-| «نشر مرحّل Gmail» | `update_worker_origin`, then `deploy_worker_cli` |
+
+
+The Email card checks the HTTPS origin and the two local Worker config files. It does not
+use credentials or deploy. Actual Gmail relay deployment now lives in `osler_core::email_relay`,
+called by Tauri. The native deployment form, email enable/disable, and Resend are not wired yet.
 
 ## Run & Publish
 

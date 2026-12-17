@@ -76,6 +76,8 @@ pub struct Cloud {
     origin_msg: String,
     /// What the worker-url and site-url fields hold, per card.
     worker_url: String,
+    email_origin: String,
+    email_check: Option<Result<(), osler_core::email_relay::PreflightError>>,
     site_url: String,
     google_id: String,
     google_secret: String,
@@ -90,6 +92,7 @@ impl Cloud {
         let root = ctx.root();
         if root != self.root {
             self.root = root.clone();
+            self.email_check = None;
             self.config = root
                 .as_ref()
                 .and_then(|root| std::fs::read_to_string(config_path(root)).ok())
@@ -427,16 +430,27 @@ impl Cloud {
                     }
                 }
                 "email" => {
-                    text_field(
-                        ui,
-                        lang,
-                        theme,
-                        "services.email.origin",
-                        &mut self.site_url,
-                    );
-                    if primary_button(ui, theme, i18n::t(lang, "services.email.deploy")) {
-                        pressed = Some("update_worker_origin + deploy_worker_cli");
+                    let old_origin = self.email_origin.clone();
+                    text_field(ui, lang, theme, "services.email.origin", &mut self.email_origin);
+                    if old_origin != self.email_origin {
+                        self.email_check = None;
                     }
+                    if primary_button(ui, theme, i18n::t(lang, "services.email.check")) {
+                        self.note = None;
+                        self.email_check = self.root.as_ref().map(|root| {
+                            osler_core::email_relay::preflight(root, &self.email_origin)
+                        });
+                    }
+                    use osler_core::email_relay::PreflightError as E;
+                    let key = match self.email_check.as_ref() {
+                        None => "services.email.previewOnly",
+                        Some(Ok(())) => "services.email.checkPassed",
+                        Some(Err(E::BadOrigin)) => "services.email.badOrigin",
+                        Some(Err(E::MissingRelay)) => "services.email.noRelay",
+                        Some(Err(E::MissingMain)) => "services.email.noMain",
+                    };
+                    ui.add_space(8.0);
+                    ui.add(Label::new(i18n::t(lang, key)).text_size(12.5).color(theme.text()));
                 }
                 _ => {}
             }
@@ -859,6 +873,8 @@ impl Cloud {
         self.d1_name = pick(cloud, "d1Name");
         self.turnstile_site = pick(cloud, "turnstileSiteKey");
         self.site_url = pick(config.get("site"), "url");
+        self.email_origin = self.site_url.clone();
+        self.email_check = None;
         self.google_id = String::new();
         self.google_secret = String::new();
         self.turnstile_secret = String::new();
@@ -892,9 +908,17 @@ fn lines_sentence(lang: Lang, count: usize, seconds: u64) -> String {
     let n = count.to_string();
     let s = seconds.to_string();
     match lang {
-        Lang::En => i18n::t(Lang::En, "services.logs.lines").replace("{n}", &n).replace("{s}", &s),
+        Lang::En => {
+            let key = match count {
+                0 => "services.logs.lines.zero",
+                1 => "services.logs.lines.one",
+                _ => "services.logs.lines",
+            };
+            i18n::t(lang, key).replace("{n}", &n).replace("{s}", &s)
+        }
         Lang::Ar => {
             let key = match count {
+                0 => "services.logs.lines.zero",
                 1 => "services.logs.lines.one",
                 2 => "services.logs.lines.two",
                 3..=10 => "services.logs.lines.few",

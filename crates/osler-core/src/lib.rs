@@ -31,6 +31,7 @@ pub mod content;
 pub mod core_sync;
 pub mod d1;
 pub mod deploy;
+pub mod email_relay;
 pub mod ctx;
 pub mod error;
 pub mod events;

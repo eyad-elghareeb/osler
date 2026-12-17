@@ -127,6 +127,14 @@ pub fn run_deploy(provider: &str, root: &Path, cfg: &serde_json::Value) -> Resul
     osler_core::deploy::run(provider, root, cfg)
 }
 
+/// `setup.rs`: relay deployment and the shared Wrangler name reader.
+pub use osler_core::email_relay::EmailWorkerSetup;
+
+pub fn email_relay(root: &Path, setup: EmailWorkerSetup) -> Result<serde_json::Value, String> {
+    let _name = osler_core::email_relay::wrangler_name(root);
+    osler_core::email_relay::deploy(root, setup)
+}
+
 /// `setup.rs` — `setup_promote_admin` / `setup_demote_admin`.
 pub fn user_roles(root: &Path) -> Result<serde_json::Value, String> {
     let _valid: bool = osler_core::roles::valid_username("admin");
