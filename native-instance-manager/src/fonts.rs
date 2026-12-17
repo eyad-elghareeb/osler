@@ -20,6 +20,12 @@ pub const GEIST: &[u8] = include_bytes!("../fonts/Geist-Variable.ttf");
 pub const CAIRO: &[u8] = include_bytes!("../fonts/Cairo-Variable.ttf");
 /// Geist Mono, for `--font-mono`: the version line and code.
 pub const GEIST_MONO: &[u8] = include_bytes!("../fonts/GeistMono-Variable.ttf");
+/// Noto Emoji, for the emoji the reference puts in front of a few headings.
+/// Neither Geist nor Cairo draws one, and a missing glyph paints as an empty
+/// box, which is worse than the emoji being absent.
+pub const NOTO_EMOJI: &[u8] = include_bytes!("../fonts/NotoEmoji-Regular.ttf");
+/// egui's own emoji face, for the pictographs Noto Emoji leaves out.
+pub const EMOJI_ICON: &[u8] = include_bytes!("../fonts/emoji-icon-font.ttf");
 
 /// A variable face at one weight.
 fn face(bytes: &'static [u8], weight: f32) -> Arc<FontData> {
@@ -31,7 +37,12 @@ fn face(bytes: &'static [u8], weight: f32) -> Arc<FontData> {
 /// The window's fonts: Geist for Latin, Cairo behind it for Arabic, in the
 /// families fastframe's weights name, then whatever the system supplies.
 pub fn definitions() -> FontDefinitions {
-    let mut fonts = fastframe_fonts::FontSetup::default().definitions();
+    // The emoji faces ride along in every family, right after the interface
+    // faces and ahead of the system ones, which is what `companion` is for.
+    let mut setup = fastframe_fonts::FontSetup::default()
+        .companion("noto-emoji", Arc::new(FontData::from_static(NOTO_EMOJI)))
+        .companion("emoji-icon", Arc::new(FontData::from_static(EMOJI_ICON)));
+    let mut fonts = setup.definitions();
 
     for (key, weight) in [
         ("geist", 400.0),

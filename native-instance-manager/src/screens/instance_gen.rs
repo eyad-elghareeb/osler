@@ -196,7 +196,7 @@ impl InstanceGen {
         card(ui, lang, theme, |ui| {
             ui.with_layout(column(lang), |ui| {
                 ui.add(
-                    Label::new(i18n::t(lang, "instance.ready.title"))
+                    Label::new(format!("🎉 {}", i18n::t(lang, "instance.ready.title")))
                         .font(TextRole::Headline)
                         .color(theme.success()),
                 );
@@ -221,12 +221,12 @@ impl InstanceGen {
                         ui.with_layout(column(lang), |ui| {
                             for line in [
                                 if dir.is_empty() {
-                                    "—".to_string()
+                                    "📁 —".to_string()
                                 } else {
-                                    dir.clone()
+                                    format!("📁 {dir}")
                                 },
-                                format!("Pages Project: {pages}"),
-                                format!("Worker: {worker}"),
+                                format!("🌐 Pages Project: {pages}"),
+                                format!("⚡ Worker: {worker}"),
                             ] {
                                 ui.add(
                                     Label::new(line).text_size(12.5).color(theme.text()),
@@ -246,7 +246,10 @@ impl InstanceGen {
                         ui.set_width(ui.available_width() - 2.0);
                         ui.with_layout(column(lang), |ui| {
                             ui.add(
-                                Label::new(i18n::t(lang, "instance.setup.title"))
+                                // The reference puts a compass here. Neither bundled emoji face has
+                // one, so it would paint as a box on a machine without a system
+                // emoji font; the heading reads without it.
+                Label::new(i18n::t(lang, "instance.setup.title"))
                                     .text_size(14.0)
                                     .color(theme.text()),
                             );
@@ -270,7 +273,7 @@ impl InstanceGen {
                             // 2. Google secrets.
                             ui.add_space(10.0);
                             ui.add(
-                                Label::new(i18n::t(lang, "instance.google.title"))
+                                Label::new(format!("🔐 {}", i18n::t(lang, "instance.google.title")))
                                     .text_size(13.0)
                                     .color(theme.text()),
                             );
@@ -341,7 +344,10 @@ impl InstanceGen {
                             // 3. Turnstile secret.
                             ui.add_space(10.0);
                             ui.add(
-                                Label::new(i18n::t(lang, "instance.turnstile.title"))
+                                Label::new(format!(
+                                    "🛡️ {}",
+                                    i18n::t(lang, "instance.turnstile.title")
+                                ))
                                 .text_size(13.0)
                                 .color(theme.text()),
                             );
@@ -379,7 +385,7 @@ impl InstanceGen {
                             // 4. The first administrator.
                             ui.add_space(10.0);
                             ui.add(
-                                Label::new(i18n::t(lang, "instance.admin.title"))
+                                Label::new(format!("👤 {}", i18n::t(lang, "instance.admin.title")))
                                     .text_size(13.0)
                                     .color(theme.text()),
                             );
