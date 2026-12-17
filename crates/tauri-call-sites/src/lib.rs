@@ -63,6 +63,19 @@ pub fn git_facts(root: &Path) -> Result<(String, String), String> {
     Ok((remote, branch))
 }
 
+/// `github.rs` — `gh_dispatch_deploy`: the inputs and the refusals.
+pub fn dispatch_deploy(
+    token: &str,
+    owner: &str,
+    repo: &str,
+    git_ref: &str,
+    dry_run: bool,
+) -> Result<serde_json::Value, String> {
+    let value = osler_core::github::dispatch_deploy(token, owner, repo, git_ref, dry_run)?;
+    let inputs = osler_core::github::deploy_dispatch_inputs(dry_run);
+    Ok(serde_json::json!({ "dispatch": value, "inputs": inputs }))
+}
+
 /// `github.rs` — `gh_create_pr`.
 pub fn open_pull(
     token: &str,

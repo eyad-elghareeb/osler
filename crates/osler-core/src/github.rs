@@ -610,6 +610,50 @@ pub fn list_user_repos(token: &str, per_page: u64) -> Result<Vec<Repo>, ReposErr
     parse_repos(&value)
 }
 
+/// The deploy workflow both windows start.
+pub const DEPLOY_WORKFLOW_FILE: &str = "deploy.yml";
+
+/// The inputs a deploy dispatch sends. Kept apart from the request so the shape
+/// is testable without GitHub.
+pub fn deploy_dispatch_inputs(dry_run: bool) -> Value {
+    json!({
+        "target": "both",
+        "dry_run": if dry_run { "true" } else { "false" },
+        "note": "Started from the Osler admin app",
+    })
+}
+
+/// Start the deploy workflow on a branch.
+///
+/// The three refusals before the request are ours and name what is missing,
+/// because a dispatch with an empty repository is a 404 that reads like a
+/// broken token.
+pub fn dispatch_deploy(
+    token: &str,
+    owner: &str,
+    repo: &str,
+    git_ref: &str,
+    dry_run: bool,
+) -> Result<Value, String> {
+    let owner = owner.trim();
+    let repo = repo.trim();
+    let git_ref = git_ref.trim();
+    if owner.is_empty() || repo.is_empty() {
+        return Err("Choose the repository to deploy before starting a deploy.".to_string());
+    }
+    if git_ref.is_empty() {
+        return Err("Choose the branch to deploy before starting a deploy.".to_string());
+    }
+    dispatch_workflow(
+        token,
+        owner,
+        repo,
+        git_ref,
+        DEPLOY_WORKFLOW_FILE,
+        deploy_dispatch_inputs(dry_run),
+    )
+}
+
 /// Start a workflow on a branch. Returns the run's identity, not its result:
 /// the run happens on GitHub, and the view reports it.
 pub fn dispatch_workflow(
@@ -622,7 +666,10 @@ pub fn dispatch_workflow(
 ) -> Result<Value, String> {
     let url = format!(
         "{}/repos/{}/{}/actions/workflows/{}/dispatches",
-        GH_API_BASE, owner, repo, workflow
+        api_base(),
+        owner,
+        repo,
+        workflow
     );
     let payload = json!({ "ref": git_ref, "inputs": inputs });
     match agent()
@@ -932,5 +979,30 @@ mod create_pull_tests {
         assert_eq!(bare.state, "open");
         assert_eq!(bare.title, "fallback");
         assert_eq!(bare.number, Value::Null);
+    }
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn the_deploy_inputs_carry_the_target_and_the_dry_run_flag() {
+        let real = deploy_dispatch_inputs(false);
+        assert_eq!(real["target"], json!("both"));
+        assert_eq!(real["dry_run"], json!("false"));
+        let dry = deploy_dispatch_inputs(true);
+        assert_eq!(dry["dry_run"], json!("true"));
+        assert!(dry["note"].as_str().unwrap().contains("Osler"));
+    }
+
+    #[test]
+    fn a_dispatch_with_nothing_to_deploy_is_refused_before_the_request() {
+        let err = dispatch_deploy("t", "  ", "r", "main", true).unwrap_err();
+        assert!(err.contains("repository to deploy"), "{err}");
+        let err = dispatch_deploy("t", "o", "", "main", true).unwrap_err();
+        assert!(err.contains("repository to deploy"), "{err}");
+        let err = dispatch_deploy("t", "o", "r", "   ", true).unwrap_err();
+        assert!(err.contains("branch to deploy"), "{err}");
     }
 }

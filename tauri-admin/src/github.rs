@@ -1284,41 +1284,16 @@ pub fn gh_dispatch_deploy(
 ) -> Result<Value, String> {
     let root = root_from_state(&state);
     let (token, _src) = require_token(root.as_deref())?;
-    let owner = owner.trim().to_string();
-    let repo = repo.trim().to_string();
-    let git_ref = git_ref.trim().to_string();
-    if owner.is_empty() || repo.is_empty() {
-        return Err("Choose the repository to deploy before starting a deploy.".to_string());
-    }
-    if git_ref.is_empty() {
-        return Err("Choose the branch to deploy before starting a deploy.".to_string());
-    }
-    let url = format!(
-        "{}/repos/{}/{}/actions/workflows/{}/dispatches",
-        GH_API_BASE, owner, repo, DEPLOY_WORKFLOW_FILE
-    );
-    let payload = json!({
-        "ref": git_ref,
-        "inputs": {
-            "target": "both",
-            "dry_run": if dry_run { "true" } else { "false" },
-            "note": "Started from the Osler admin app",
-        },
-    });
-    match authed_post(&url, &token, &payload) {
-        Ok(_) => Ok(json!({
-            "dispatched": true,
-            "workflow": DEPLOY_WORKFLOW_FILE,
-            "repo": format!("{}/{}", owner, repo),
-            "ref": git_ref,
-            "dryRun": dry_run,
-        })),
-        Err(e) => Err(dispatch_failure_message(
-            http_status_from_message(&e),
-            &owner,
-            &repo,
-        )),
-    }
+    // The refusals, the inputs and the request are osler-core's now: the native
+    // window starts the same workflow.
+    osler_core::github::dispatch_deploy(&token, &owner, &repo, &git_ref, dry_run)
+        .map(|value| {
+            let mut out = value;
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert("dryRun".to_string(), json!(dry_run));
+            }
+            out
+        })
 }
 
 /// Newest manual run of the deploy workflow, with its jobs and steps.

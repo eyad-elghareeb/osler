@@ -1203,6 +1203,7 @@ impl RunPublish {
                 "deploy_pages_cli" => self.deploy_pages(lang),
                 "deploy_worker_cli" => self.deploy_worker(lang),
                 "deploy_cloudflare_full_stack" => self.deploy_full_stack(lang),
+                "gh_dispatch_deploy" => self.dispatch_deploy(lang),
                 "stop_runner" => {
                     osler_core::deploy::cancel();
                     self.read_deploy_status();
@@ -1265,6 +1266,51 @@ impl RunPublish {
             Err(e) => {
                 self.deploy_test = i18n::t(lang, "deploy.pages.failed")
                     .replace("{why}", &self.deploy_error_text(lang, &e))
+            }
+        }
+    }
+
+    /// Start the deploy workflow on GitHub Actions, as a dry run: it proves the
+    /// path works without publishing anything.
+    fn dispatch_deploy(&mut self, lang: Lang) {
+        self.note = None;
+        self.deploy_test.clear();
+        self.deploy_link.clear();
+        let Some(root) = self.root.clone() else {
+            self.deploy_test = i18n::t(lang, "build.noProject").to_string();
+            return;
+        };
+        let remote = osler_core::git::remote(&root).unwrap_or_default();
+        let Some((owner, repo)) = osler_core::github::parse_owner_repo(&remote) else {
+            self.deploy_test = i18n::t(lang, "github.prs.needsRemote").to_string();
+            return;
+        };
+        let Some(stored) = osler_core::github::read_stored_token(self.root.as_deref())
+            .filter(|s| !s.token.trim().is_empty())
+        else {
+            self.deploy_test = i18n::t(lang, "github.repos.notSignedIn").to_string();
+            return;
+        };
+        let branch = if self.branch.is_empty() {
+            "main".to_string()
+        } else {
+            self.branch.clone()
+        };
+        match osler_core::github::dispatch_deploy(
+            &stored.token,
+            &owner,
+            &repo,
+            &branch,
+            true,
+        ) {
+            Ok(_) => {
+                self.deploy_test = i18n::t(lang, "deploy.dispatch.started")
+                    .replace("{repo}", &format!("{owner}/{repo}"))
+                    .replace("{branch}", &branch);
+            }
+            Err(why) => {
+                self.deploy_test =
+                    i18n::t(lang, "deploy.dispatch.failed").replace("{why}", &why)
             }
         }
     }

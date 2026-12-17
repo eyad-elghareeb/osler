@@ -1156,6 +1156,8 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("deploy.status.ok", "Finished: {provider} · {url}", "انتهى: {provider} · {url}"),
     ("deploy.status.failed", "Failed: {provider} · {error}", "فشل: {provider} · {error}"),
     ("deploy.status.stopped", "Stopped: {provider}", "أُوقف: {provider}"),
+    ("deploy.dispatch.started", "A dry-run deploy was started on GitHub Actions for {repo} at {branch}.", "شُغّل نشر تجريبي على GitHub Actions للمستودع {repo} عند الفرع {branch}."),
+    ("deploy.dispatch.failed", "The workflow was not started: {why}", "لم يُشغّل المسار: {why}"),
     ("deploy.worker.started", "The Worker was deployed.", "نُشر الـ Worker."),
     ("deploy.worker.failed", "The Worker was not deployed: {why}", "لم يُنشر الـ Worker: {why}"),
     ("deploy.full.started", "The whole stack is deployed:", "نُشرت المنظومة كاملة:"),
