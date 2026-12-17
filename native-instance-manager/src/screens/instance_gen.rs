@@ -462,6 +462,54 @@ impl InstanceGen {
                                     .color(theme.muted()),
                             );
                             ui.add_space(10.0);
+                            // The reference's own setup guide: a title, the
+                            // advice to wait, four steps, and the console.
+                            let mut open_console = false;
+                            egui::Frame::NONE
+                                .fill(theme.surface())
+                                .stroke(Stroke::new(1.0, theme.border()))
+                                .corner_radius(metrics::RADIUS_SM)
+                                .inner_margin(egui::Margin::symmetric(12, 10))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width() - 2.0);
+                                    ui.add(
+                                        Label::new(i18n::t(lang, "instance.google.setupTitle"))
+                                            .text_size(13.0)
+                                            .color(theme.text()),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.add(
+                                        Label::new(i18n::t(lang, "instance.google.setupIntro"))
+                                            .text_size(11.5)
+                                            .color(theme.muted()),
+                                    );
+                                    ui.add_space(6.0);
+                                    for step in 1..=4 {
+                                        let key = format!("instance.google.setupStep{step}");
+                                        ui.add(
+                                            Label::new(format!(
+                                                "{step}. {}",
+                                                i18n::t(lang, &key)
+                                            ))
+                                            .text_size(11.5)
+                                            .color(theme.dim()),
+                                        );
+                                    }
+                                    ui.add_space(8.0);
+                                    if secondary_button_for(
+                                        ui,
+                                        theme,
+                                        i18n::t(lang, "instance.google.openConsole"),
+                                    ) {
+                                        open_console = true;
+                                    }
+                                });
+                            if open_console {
+                                let _ = ctx.platform().open_url(
+                                    "https://console.cloud.google.com/apis/credentials",
+                                );
+                            }
+                            ui.add_space(10.0);
                             let mut id = std::mem::take(&mut self.google_client_id);
                             let mut secret = std::mem::take(&mut self.google_client_secret);
                             cloud_field_pair(
