@@ -15,7 +15,6 @@ use tauri::State;
 use crate::commands::ProjectRoot;
 
 /// One `[[d1_databases]]` block from the Worker config.
-#[derive(Debug, Clone, PartialEq)]
 /// The database list is osler-core's now: the native Migrations screen needs the
 /// same answer, so the type is defined once, there.
 pub use osler_core::d1::Target as D1Target;

@@ -21,7 +21,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// process lives.
 pub const LOG_CAP: usize = 2000;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Serialized into the Tauri app's JSON status, so the shape the frontend reads
+/// stays what it was: stream, text, ts.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LogLine {
     pub stream: String,
     pub text: String,

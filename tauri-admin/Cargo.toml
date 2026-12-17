@@ -38,6 +38,10 @@ getrandom = "0.2"
 sha2 = "0.10"
 dryoc = { version = "0.7.2", default-features = false }
 
+# The shared logic crate: git reads, the D1 list and the build runner live there
+# so the native window and this app run the same code rather than two copies.
+osler-core = { path = "../crates/osler-core" }
+
 # Windows keeps standing credentials in the Credential Manager (DPAPI-encrypted
 # per user) instead of a plaintext file — see src/secret_store.rs. The 0600
 # tightening the Unix path relies on is a no-op on Windows.

@@ -2537,6 +2537,7 @@ dependencies = [
  "dryoc",
  "getrandom 0.2.17",
  "keyring",
+ "osler-core",
  "serde",
  "serde_json",
  "sha2",
@@ -2550,6 +2551,15 @@ dependencies = [
  "ureq",
  "walkdir",
  "which",
+]
+
+[[package]]
+name = "osler-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]
