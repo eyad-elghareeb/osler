@@ -74,6 +74,8 @@ pub struct InstanceGen {
     r2_rx: Option<std::sync::mpsc::Receiver<Result<serde_json::Value, String>>>,
     /// Whether the names have been seeded from the site name this session.
     cloud_seeded: bool,
+    /// Step 4's terminal: the pipeline's own lines, empty until it runs.
+    log: Vec<String>,
     /// The prerequisite probe's answer for step 1, and the thread still running.
     prereq: Option<osler_core::prereq::PrereqsReport>,
     prereq_rx: Option<std::sync::mpsc::Receiver<Result<osler_core::prereq::PrereqsReport, String>>>,
@@ -117,6 +119,7 @@ impl Default for InstanceGen {
             r2_result: None,
             r2_rx: None,
             cloud_seeded: false,
+            log: Vec::new(),
             prereq: None,
             prereq_rx: None,
             prereq_error: None,
@@ -157,6 +160,62 @@ fn slugify(name: &str) -> String {
 }
 
 impl InstanceGen {
+    /// Step 4, the deploy pipeline. The card, its description and the terminal
+    /// it writes into are here; the pipeline itself is not, so the card carries
+    /// no Finish button yet. The reference disables that button until the
+    /// pipeline has succeeded, so drawing it now would be a button that can
+    /// never be pressed.
+    fn deploy_step(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        card(ui, lang, theme, |ui| {
+            ui.with_layout(column(lang), |ui| {
+                ui.add(Label::new(i18n::t(lang, "instance.pipeline.title")).font(TextRole::Headline));
+                ui.add_space(4.0);
+                ui.add(
+                    Label::new(i18n::t(lang, "instance.pipeline.desc"))
+                        .text_size(13.0)
+                        .color(theme.muted()),
+                );
+                ui.add_space(14.0);
+                // `.terminal`: #0d1117 on #c9d1d9, mono, its own scroll box.
+                egui::Frame::NONE
+                    .fill(egui::Color32::from_rgb(0x0d, 0x11, 0x17))
+                    .corner_radius(metrics::RADIUS_SM)
+                    .inner_margin(egui::Margin::symmetric(14, 12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width() - 2.0);
+                        let lines: Vec<String> = if self.log.is_empty() {
+                            vec![i18n::t(lang, "instance.pipeline.idle").to_string()]
+                        } else {
+                            self.log.clone()
+                        };
+                        egui::ScrollArea::vertical()
+                            .max_height(280.0)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                for line in lines {
+                                    ui.add(
+                                        Label::new(line)
+                                            .text_size(12.0)
+                                            .color(egui::Color32::from_rgb(0xc9, 0xd1, 0xd9)),
+                                    );
+                                }
+                            });
+                    });
+                ui.add_space(14.0);
+                let mut back = false;
+                row_ui(ui, lang, 36.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if secondary_button_for(ui, theme, i18n::t(lang, "common.prev")) {
+                        back = true;
+                    }
+                });
+                if back {
+                    self.step = 3;
+                }
+            });
+        });
+    }
+
     /// Ask Cloudflare whether R2 is switched on for this account. Read-only,
     /// and it needs the same login the deploy does.
     fn start_r2_check(&mut self) {
@@ -921,6 +980,7 @@ impl InstanceGen {
                         1 => self.prereq_step(ui, lang, theme),
                         2 => self.identity_step(ui, lang, theme),
                         3 => self.cloud_step(ui, lang, theme, &ctx),
+                        4 => self.deploy_step(ui, lang, theme),
                         other => self.pending_step(ui, lang, theme, other),
                     });
                 });
