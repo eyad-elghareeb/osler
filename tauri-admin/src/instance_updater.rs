@@ -50,15 +50,7 @@ pub struct PreservedPath {
     pub reason: String,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct BackupEntry {
-    pub id: String,
-    pub timestamp: u64,
-    pub formatted_date: String,
-    pub path: String,
-    pub file_count: usize,
-}
+use osler_core::patch_backups::BackupEntry;
 
 /// Locate the main Osler source root (typically parent of `tauri-admin` or current workspace).
 fn resolve_source_root() -> Option<PathBuf> {
@@ -379,39 +371,7 @@ pub async fn list_instance_backups(
 }
 
 fn list_instance_backups_sync(target_root: PathBuf) -> Result<Vec<BackupEntry>, String> {
-    let backups_root = target_root.join(".osler-backup");
-    if !backups_root.is_dir() {
-        return Ok(Vec::new());
-    }
-
-    let mut results = Vec::new();
-    if let Ok(entries) = fs::read_dir(backups_root) {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if path.is_dir() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with("backup-") {
-                    let ts_str = name.trim_start_matches("backup-");
-                    let ts = ts_str.parse::<u64>().unwrap_or(0);
-                    let file_count = WalkDir::new(&path)
-                        .into_iter()
-                        .filter_map(|e| e.ok())
-                        .filter(|e| e.file_type().is_file())
-                        .count();
-                    results.push(BackupEntry {
-                        id: name,
-                        timestamp: ts,
-                        formatted_date: format_epoch(ts),
-                        path: path.to_string_lossy().into(),
-                        file_count,
-                    });
-                }
-            }
-        }
-    }
-
-    results.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
-    Ok(results)
+    osler_core::patch_backups::list(&target_root, false)
 }
 
 /// A backup id is a single directory name we created ourselves (`backup-<ts>` /

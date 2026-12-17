@@ -61,7 +61,10 @@ The updater downloads only from the pinned commit and checks both the incoming a
 file hashes. Paths redirected by links fail closed. Saved copies contain only files that
 existed before they were replaced; this is not an automatic rollback.
 
-Still missing: the Tauri view's local-source patch check/apply, saved snapshot list and rollback.
+Native lists saved local patch snapshots and GitHub safety copies for the selected folder.
+The list reads metadata only and does not verify a restore.
+
+Still missing: the Tauri view's local-source patch check/apply and rollback.
 
 ## Prerequisites
 

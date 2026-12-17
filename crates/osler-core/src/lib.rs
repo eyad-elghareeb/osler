@@ -43,6 +43,7 @@ pub mod github;
 pub mod health;
 pub mod instances;
 pub mod migrations;
+pub mod patch_backups;
 pub mod platform;
 pub mod prereq;
 pub mod proc;

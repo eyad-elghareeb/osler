@@ -32,7 +32,7 @@ this gate. No deletion or publishing is part of this checklist.
 | Area | Source to check | Not yet replaced or verified |
 | --- | --- | --- |
 | Generator | `tauri-admin/frontend/views/instance.js`, `tauri-admin/src/setup.rs` | Full scaffold and dependency install, D1/R2 creation and deployed bootstrap, credential controls, first-admin creation, health and redeploy in the Ready step. |
-| Updater | `tauri-admin/frontend/views/instance-updater.js`, `tauri-admin/src/instance_updater.rs` | The local-source patch plan, its safety snapshot, history and rollback. The GitHub core-update path is a different operation. |
+| Updater | `tauri-admin/frontend/views/instance-updater.js`, `tauri-admin/src/instance_updater.rs` | Native lists existing local snapshots and separately labels GitHub copies. The local-source patch plan, snapshot creation and rollback are still missing; inventory is not restore proof. |
 | Instance upgrade | `tauri-admin/frontend/views/upgrade.js`, `tauri-admin/src/upgrade.rs` | Native reads the recorded main-D1 version; no v1.1 upgrade runner, snapshot recovery, or content-backup evidence checks are implemented in native. |
 | Accounts, health and readiness | `tauri-admin/src/{github,credential_health,health,prereq}.rs`, reference views | GitHub sign-in/out, full Dashboard and credential health, Dashboard quick actions, prerequisite install and retry. |
 | Cloud/email | `tauri-admin/frontend/views/cloud-services.js`, `tauri-admin/src/setup.rs` | Gmail relay deployment and enable/disable, Resend, and action-level sign-in and failure behavior. Native Gmail does only local preflight. |

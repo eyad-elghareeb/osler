@@ -2,11 +2,11 @@
 //
 // The engine is `osler_core::core_sync`, the same one the Instances screen uses:
 // plan first (read-only), show what would change, then apply with a safety copy
-// of every file it touches. The policy that keeps content, config and secrets
+// of files that existed before the update. The policy that keeps content, config and secrets
 // out of the write set lives in that module and is tested there, not here.
 //
 // What is not here yet: the Tauri view's patch half (check/apply/rollback of an
-// instance patch) and the backups list. This is the core-update half.
+// instance patch). Saved copies are listed read-only.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
@@ -20,6 +20,7 @@ use crate::screens::row_ui;
 use crate::theme::Theme;
 use crate::tokens::metrics;
 use osler_core::core_sync::{self, ApplyReport, CoreUpdatePlan};
+use osler_core::patch_backups::{self, BackupEntry};
 
 mod rhythm {
     pub const HEADER_TO_CARD: f32 = 20.0;
@@ -44,6 +45,8 @@ impl BoundTarget {
     }
 }
 
+type BackupResult = Result<Vec<BackupEntry>, String>;
+
 struct BoundPlan {
     target: BoundTarget,
     diff: CoreUpdatePlan,
@@ -57,6 +60,10 @@ pub struct Updater {
     plan_rx: Option<Receiver<BoundPlan>>,
     apply_rx: Option<Receiver<(PathBuf, Result<ApplyReport, String>)>>,
     notice: Option<(String, bool)>,
+    backups_target: Option<String>,
+    backups_after: std::time::Instant,
+    backups_rx: Option<Receiver<(String, BackupResult)>>,
+    backups: Option<BackupResult>,
     /// The last applied update, kept so the screen can show where the safety
     /// copy went. That path is the whole reason an update is safe to run, so it
     /// stays on screen after the run rather than in a log line.
@@ -77,6 +84,10 @@ impl Default for Updater {
             plan_rx: None,
             apply_rx: None,
             notice: None,
+            backups_target: None,
+            backups_after: std::time::Instant::now(),
+            backups_rx: None,
+            backups: None,
             last: None,
             confirm: false,
             booted: false,
@@ -154,7 +165,105 @@ impl Updater {
                 ui.add_space(rhythm::CARD_GAP);
             }
             self.plan_card(ui, lang, theme, &ctx);
+            self.poll_backups(ui.ctx());
+            ui.add_space(rhythm::CARD_GAP);
+            self.backups_card(ui, lang, theme);
         });
+    }
+
+    fn poll_backups(&mut self, ctx: &egui::Context) {
+        use std::sync::mpsc::TryRecvError;
+        use std::time::{Duration, Instant};
+        let target = self.target.trim().to_owned();
+        if self.backups_target.as_deref() != Some(target.as_str()) {
+            self.backups_target = Some(target.clone());
+            self.backups = None;
+            self.backups_after = Instant::now() + Duration::from_millis(300);
+        }
+        if let Some(rx) = &self.backups_rx {
+            match rx.try_recv() {
+                Ok((origin, result)) => {
+                    if origin == target { self.backups = Some(result); }
+                    self.backups_rx = None;
+                }
+                Err(TryRecvError::Empty) => (),
+                Err(TryRecvError::Disconnected) => {
+                    self.backups_rx = None;
+                    self.backups = Some(Err(String::new()));
+                }
+            }
+        }
+        if self.backups.is_none() && self.backups_rx.is_none() && !target.is_empty() && self.apply_rx.is_none() {
+            let remaining = self.backups_after.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let result = Path::new(&target).canonicalize().map_err(|_| String::new()).and_then(|root| {
+                        if !osler_core::instances::is_instance_dir(&root) { return Err(String::new()); }
+                        patch_backups::list(&root, true)
+                    });
+                    let _ = tx.send((target, result));
+                });
+                self.backups_rx = Some(rx);
+            } else { ctx.request_repaint_after(remaining); }
+        }
+        if self.backups_rx.is_some() { ctx.request_repaint_after(Duration::from_millis(50)); }
+    }
+
+    fn backups_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        egui::Frame::NONE.fill(theme.surface())
+            .stroke(egui::Stroke::new(1.0, theme.border()))
+            .corner_radius(metrics::RADIUS_LG)
+            .inner_margin(egui::Margin::symmetric(metrics::CARD_PAD_X as i8, metrics::CARD_PAD_Y as i8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width() - 2.0);
+                ui.with_layout(crate::screens::column(lang), |ui| {
+                    ui.add(Label::new(i18n::t(lang, "updater.backupsTitle")).text_size(13.0).color(theme.muted()));
+                    ui.add_space(8.0);
+                    let state = match &self.backups {
+                        _ if self.target.trim().is_empty() => "updater.chooseInstance",
+                        _ if self.apply_rx.is_some() => "common.loading",
+                        None => "common.loading",
+                        Some(Err(_)) => "updater.copiesUnavailable",
+                        Some(Ok(rows)) if rows.is_empty() => "updater.noBackups",
+                        Some(Ok(rows)) => {
+                            for entry in rows {
+                                let row_width = (ui.available_width() - 24.0).max(0.0);
+                                egui::Frame::NONE.fill(theme.palette().surface_2)
+                                    .corner_radius(metrics::RADIUS)
+                                    .inner_margin(egui::Margin::symmetric(12, 8))
+                                    .show(ui, |ui| {
+                                        ui.set_width(row_width);
+                                        crate::text::label_ltr(ui, entry.id.clone(), 13.0, theme.text());
+                                        let key = if entry.id.starts_with("core-") { "updater.coreCopy" } else { "updater.patchCopy" };
+                                        let num = i18n::count(lang, entry.file_count as u64, "common.noun.file");
+                                        ui.add(Label::new(format!("{} · {}", i18n::t(lang, key), num)).text_size(12.0).color(theme.muted()));
+                                        if entry.timestamp == 0 {
+                                            ui.add(Label::new(i18n::t(lang, "updater.copyDateUnknown")).text_size(11.0).color(theme.muted()));
+                                        } else {
+                                            crate::text::label_ltr(ui, entry.formatted_date.clone(), 11.0, theme.muted());
+                                        }
+                                    });
+                                ui.add_space(8.0);
+                            }
+                            "updater.copiesReadOnly"
+                        }
+                    };
+                    ui.add(Label::new(i18n::t(lang, state)).text_size(13.0).color(theme.muted()));
+                    ui.add_space(8.0);
+                    row_ui(ui, lang, 28.0, |ui| {
+                        let can_refresh = self.backups_rx.is_none() && self.apply_rx.is_none() && self.backups.is_some();
+                        let refresh = ui.add_enabled_ui(can_refresh, |ui| {
+                            crate::screens::content::button_for(ui, theme, i18n::t(lang, "updater.refreshCopies"))
+                        });
+                        if refresh.inner {
+                            self.backups = None;
+                            self.backups_after = std::time::Instant::now();
+                            ui.ctx().request_repaint();
+                        }
+                    });
+                });
+            });
     }
 
     /// What an applied update left behind: the count, the commit, and the folder
@@ -520,6 +629,8 @@ impl Updater {
             match rx.try_recv() {
                 Ok((target, Ok(report))) => {
                     self.apply_rx = None;
+                    self.backups = None;
+                    self.backups_rx = None;
                     self.plan = None;
                     self.last = if !report.backup_dir.is_empty() { Some((target, report.clone())) } else { None };
                     // A successful run is reported by the card, which carries

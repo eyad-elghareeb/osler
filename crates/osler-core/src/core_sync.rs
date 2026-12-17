@@ -382,7 +382,7 @@ pub fn parse_tree(body: &str) -> Result<BTreeMap<String, String>, String> {
 }
 
 /// Check each path component without following links or Windows reparse points.
-fn linked(meta: &std::fs::Metadata) -> bool {
+pub(crate) fn linked(meta: &std::fs::Metadata) -> bool {
     if meta.file_type().is_symlink() { return true; }
     #[cfg(windows)]
     {
@@ -393,7 +393,7 @@ fn linked(meta: &std::fs::Metadata) -> bool {
     false
 }
 
-fn guarded_path(root: &Path, relative: &str, leaf_directory: bool) -> Result<Option<std::fs::Metadata>, String> {
+pub(crate) fn guarded_path(root: &Path, relative: &str, leaf_directory: bool) -> Result<Option<std::fs::Metadata>, String> {
     let unsafe_path = || format!("{relative}: not a regular path inside the selected instance.");
     let parts: Vec<_> = relative.split('/').collect();
     if parts.iter().any(|part| part.is_empty() || *part == "." || *part == ".." || part.ends_with(['.', ' '])

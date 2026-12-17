@@ -26,6 +26,13 @@ pub use osler_core::d1::Target as D1Target;
 pub use osler_core::deploy::{DeployLine, DeployState};
 pub use osler_core::runner::LogLine;
 
+/// `instance_updater.rs`: list only local-source patch snapshots in Tauri.
+pub use osler_core::patch_backups::BackupEntry;
+
+pub fn list_instance_backups(root: &Path) -> Result<Vec<BackupEntry>, String> {
+    osler_core::patch_backups::list(root, false)
+}
+
 /// `r2_backup.rs`: saved index read and compatible write path.
 use osler_core::r2_index::{index_file, read_index, R2Index, R2Object};
 
