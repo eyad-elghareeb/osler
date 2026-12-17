@@ -121,38 +121,27 @@ pub fn unauthenticated_budget_blocker(files: usize, has_token: bool) -> Option<S
     ))
 }
 
+pub(crate) const CORE_DIRS: &[&str] = &[
+    "src", "scripts", "functions", "cloudflare/worker/src",
+    "cloudflare/worker/migrations", "cloudflare/worker/migrations-exams",
+    "cloudflare/email-worker/src",
+];
+
+pub(crate) const CORE_FILES: &[&str] = &[
+    "next.config.ts", "next.config.mjs", "tailwind.config.ts", "postcss.config.mjs",
+    "tsconfig.json", "components.json", "eslint.config.mjs", "cloudflare/worker/package.json",
+    "cloudflare/worker/tsconfig.json", "cloudflare/email-worker/package.json",
+    "cloudflare/email-worker/tsconfig.json",
+];
+
 /// Core framework files an update may touch. Everything else in the instance
 /// (content, config, secrets, the instance's own history) is off limits.
 pub fn is_core_path(rel: &str) -> bool {
     let r = rel.replace('\\', "/");
     let r = r.trim_start_matches('/');
-    if is_protected_path(&r) {
-        return false;
-    }
-    if r.starts_with("src/")
-        || r.starts_with("scripts/")
-        || r.starts_with("functions/")
-        || r.starts_with("cloudflare/worker/src/")
-        || r.starts_with("cloudflare/worker/migrations/")
-        || r.starts_with("cloudflare/worker/migrations-exams/")
-        || r.starts_with("cloudflare/email-worker/src/")
-    {
-        return true;
-    }
-    matches!(
-        r,
-        "next.config.ts"
-            | "next.config.mjs"
-            | "tailwind.config.ts"
-            | "postcss.config.mjs"
-            | "tsconfig.json"
-            | "components.json"
-            | "eslint.config.mjs"
-            | "cloudflare/worker/package.json"
-            | "cloudflare/worker/tsconfig.json"
-            | "cloudflare/email-worker/package.json"
-            | "cloudflare/email-worker/tsconfig.json"
-    )
+    !is_protected_path(r) && (CORE_FILES.contains(&r) || CORE_DIRS.iter().any(|dir| {
+        r.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
+    }))
 }
 
 /// Paths an update must NEVER write: the owner's identity, their content, their

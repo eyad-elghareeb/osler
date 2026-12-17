@@ -5,8 +5,10 @@
 // of files that existed before the update. The policy that keeps content, config and secrets
 // out of the write set lives in that module and is tested there, not here.
 //
-// What is not here yet: the Tauri view's patch half (check/apply/rollback of an
-// instance patch). Saved copies are listed read-only.
+// Local-source comparison and saved copies are read-only. Local patch apply
+// and rollback remain in the Tauri window.
+
+mod local_comparison;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
@@ -47,6 +49,7 @@ pub struct Updater {
     plan_rx: Option<Receiver<BoundPlan>>,
     apply_rx: Option<Receiver<(PathBuf, Result<ApplyReport, String>)>>,
     notice: Option<(String, bool)>,
+    local: local_comparison::Comparison,
     backups_target: Option<String>,
     backups_after: std::time::Instant,
     backups_rx: Option<Receiver<(String, BackupResult)>>,
@@ -71,6 +74,7 @@ impl Default for Updater {
             plan_rx: None,
             apply_rx: None,
             notice: None,
+            local: Default::default(),
             backups_target: None,
             backups_after: std::time::Instant::now(),
             backups_rx: None,
@@ -152,6 +156,8 @@ impl Updater {
                 ui.add_space(rhythm::CARD_GAP);
             }
             self.plan_card(ui, lang, theme, &ctx);
+            ui.add_space(rhythm::CARD_GAP);
+            self.local.ui(ui, lang, theme, &self.target, self.apply_rx.is_some());
             self.poll_backups(ui.ctx());
             ui.add_space(rhythm::CARD_GAP);
             self.backups_card(ui, lang, theme);
@@ -371,6 +377,7 @@ impl Updater {
                         check = hit.inner;
                     });
                     ui.add_space(8.0);
+                    ui.add(Label::new(i18n::t(lang, "updater.ghTitle")).text_size(13.0));
                     source_field(ui, lang, theme, "updater.sourceRepo", &mut self.repo, core_sync::DEFAULT_REPO);
                     source_field(ui, lang, theme, "updater.sourceBranch", &mut self.branch, core_sync::DEFAULT_BRANCH);
                     if (self.target != previous.0 || self.repo != previous.1 || self.branch != previous.2) && self.plan.is_some() {

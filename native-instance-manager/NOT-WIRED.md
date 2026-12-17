@@ -65,7 +65,10 @@ existed before they were replaced; this is not an automatic rollback.
 Native lists saved local patch snapshots and GitHub safety copies for the selected folder.
 The list reads metadata only and does not verify a restore.
 
-Still missing: the Tauri view's local-source patch check/apply and rollback.
+Native can compare an explicitly entered local Osler source folder against the chosen
+instance, showing added and modified framework paths without writes. Linked or unreadable
+framework entries stop the comparison rather than produce a partial result. Still missing:
+local patch apply, snapshot creation and rollback.
 
 ## Prerequisites
 
