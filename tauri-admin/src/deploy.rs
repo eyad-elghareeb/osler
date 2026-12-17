@@ -14,7 +14,6 @@ use tauri::State;
    Shared deploy state — single slot, polled by the frontend
    ═══════════════════════════════════════════════════════════════════════ */
 
-#[derive(Clone, serde::Serialize)]
 pub use osler_core::deploy::DeployLine as DeployLogLine;
 
 /// The deploy state is osler-core's type now, under the name this file used.

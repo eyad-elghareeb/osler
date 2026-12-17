@@ -281,6 +281,46 @@ mod tests {
         );
     }
 
+    /// A `#[derive]` left above a `pub use` is E0774, and it has now happened
+    /// twice: a struct replaced by a re-export keeps its derive. The app cannot
+    /// be compiled here, so the shape is checked here instead.
+    #[test]
+    fn no_derive_sits_above_a_reexport() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tauri-admin/src");
+        let mut offenders = Vec::new();
+        for entry in std::fs::read_dir(&src).unwrap().flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                if !line.trim_start().starts_with("#[derive(") {
+                    continue;
+                }
+                // The item the derive applies to is the next non-attribute line.
+                for next in lines.iter().skip(i + 1).take(4) {
+                    let trimmed = next.trim_start();
+                    if trimmed.is_empty() || trimmed.starts_with("#[") || trimmed.starts_with("//")
+                    {
+                        continue;
+                    }
+                    if trimmed.starts_with("pub use ") || trimmed.starts_with("use ") {
+                        offenders.push(format!(
+                            "{}:{} derives above `{}`",
+                            path.file_name().unwrap().to_string_lossy(),
+                            i + 1,
+                            trimmed
+                        ));
+                    }
+                    break;
+                }
+            }
+        }
+        assert!(offenders.is_empty(), "derives above a re-export: {offenders:?}");
+    }
+
     /// Every command the app registers must still exist in the source.
     ///
     /// This catches the other half of a bad edit: `main.rs` registering

@@ -10,7 +10,7 @@
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use tauri::{State, Window};
 
 /// Shared project-root state. `None` until the user picks a folder.
