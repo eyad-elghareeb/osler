@@ -67,6 +67,11 @@ pub struct InstanceGen {
     /// Which of the reference's collapsed sections are open.
     show_advanced: bool,
     show_google: bool,
+    show_r2: bool,
+    show_workers: bool,
+    /// The R2 readiness check's answer, and the thread still running.
+    r2_result: Option<(String, bool)>,
+    r2_rx: Option<std::sync::mpsc::Receiver<Result<serde_json::Value, String>>>,
     /// Whether the names have been seeded from the site name this session.
     cloud_seeded: bool,
     /// The prerequisite probe's answer for step 1, and the thread still running.
@@ -107,6 +112,10 @@ impl Default for InstanceGen {
             google_client_secret: String::new(),
             show_advanced: false,
             show_google: false,
+            show_r2: false,
+            show_workers: false,
+            r2_result: None,
+            r2_rx: None,
             cloud_seeded: false,
             prereq: None,
             prereq_rx: None,
@@ -148,6 +157,46 @@ fn slugify(name: &str) -> String {
 }
 
 impl InstanceGen {
+    /// Ask Cloudflare whether R2 is switched on for this account. Read-only,
+    /// and it needs the same login the deploy does.
+    fn start_r2_check(&mut self) {
+        if self.r2_rx.is_some() {
+            return;
+        }
+        self.r2_result = None;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(osler_core::prereq::check_r2_access());
+        });
+        self.r2_rx = Some(rx);
+    }
+
+    fn poll_r2(&mut self) {
+        let Some(rx) = &self.r2_rx else { return };
+        match rx.try_recv() {
+            Ok(Ok(value)) => {
+                self.r2_rx = None;
+                let ok = value
+                    .get("ok")
+                    .and_then(|v| v.as_bool())
+                    .or_else(|| value.get("ready").and_then(|v| v.as_bool()))
+                    .unwrap_or(false);
+                let message = value
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                self.r2_result = Some((message, ok));
+            }
+            Ok(Err(error)) => {
+                self.r2_rx = None;
+                self.r2_result = Some((error, false));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.r2_rx = None,
+        }
+    }
+
     /// The reference's autofillCloudNames: the technical names follow the site
     /// name, but only while they still hold their generic defaults, so a name
     /// typed by hand is never overwritten.
@@ -173,7 +222,7 @@ impl InstanceGen {
     /// Step 3, the Cloudflare stack: the five technical names the deploy will
     /// create, then the R2 hosting note. The R2 and Workers panels, the
     /// advanced settings and the Google card are not built yet.
-    fn cloud_step(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+    fn cloud_step(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &Arc<osler_core::Ctx>) {
         if !self.cloud_seeded {
             self.cloud_seeded = true;
             self.autofill_cloud_names();
@@ -269,6 +318,122 @@ impl InstanceGen {
                                 .text_size(11.5)
                                 .color(theme.dim()),
                         );
+                    }
+                }
+
+                ui.add_space(10.0);
+                let r2_label = format!(
+                    "{} {}",
+                    if self.show_r2 { "▾" } else { "▸" },
+                    i18n::t(lang, "instance.r2.title")
+                );
+                if secondary_button_for(ui, theme, &r2_label) {
+                    self.show_r2 = !self.show_r2;
+                }
+                if self.show_r2 {
+                    ui.add_space(10.0);
+                    let mut open_dash = false;
+                    let mut verify = false;
+                    egui::Frame::NONE
+                        .fill(theme.background())
+                        .stroke(Stroke::new(1.0, theme.border()))
+                        .corner_radius(metrics::RADIUS_SM)
+                        .inner_margin(egui::Margin::symmetric(14, 12))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width() - 2.0);
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.r2.intro"))
+                                    .text_size(12.0)
+                                    .color(theme.muted()),
+                            );
+                            ui.add_space(8.0);
+                            for step in 1..=4 {
+                                let key = format!("instance.r2.step{step}");
+                                ui.add(
+                                    Label::new(format!("{step}. {}", i18n::t(lang, &key)))
+                                        .text_size(11.5)
+                                        .color(theme.dim()),
+                                );
+                            }
+                            ui.add_space(10.0);
+                            row_ui(ui, lang, 32.0, |ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                if secondary_button_for(
+                                    ui,
+                                    theme,
+                                    i18n::t(lang, "instance.r2.openDash"),
+                                ) {
+                                    open_dash = true;
+                                }
+                                if secondary_button_for(
+                                    ui,
+                                    theme,
+                                    i18n::t(lang, "instance.r2.verify"),
+                                ) {
+                                    verify = true;
+                                }
+                            });
+                            if let Some((line, ok)) = &self.r2_result {
+                                ui.add_space(6.0);
+                                ui.add(
+                                    Label::new(line.as_str())
+                                        .text_size(12.0)
+                                        .color(if *ok { theme.success() } else { theme.danger() }),
+                                );
+                            }
+                        });
+                    if open_dash {
+                        let _ = ctx.platform().open_url("https://dash.cloudflare.com/");
+                    }
+                    if verify {
+                        self.start_r2_check();
+                    }
+                }
+
+                ui.add_space(10.0);
+                let workers_label = format!(
+                    "{} {}",
+                    if self.show_workers { "▾" } else { "▸" },
+                    i18n::t(lang, "instance.workers.title")
+                );
+                if secondary_button_for(ui, theme, &workers_label) {
+                    self.show_workers = !self.show_workers;
+                }
+                if self.show_workers {
+                    ui.add_space(10.0);
+                    let mut open_dash = false;
+                    egui::Frame::NONE
+                        .fill(theme.background())
+                        .stroke(Stroke::new(1.0, theme.border()))
+                        .corner_radius(metrics::RADIUS_SM)
+                        .inner_margin(egui::Margin::symmetric(14, 12))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width() - 2.0);
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.workers.intro"))
+                                    .text_size(12.0)
+                                    .color(theme.muted()),
+                            );
+                            ui.add_space(8.0);
+                            for step in 1..=3 {
+                                let key = format!("instance.workers.step{step}");
+                                ui.add(
+                                    Label::new(format!("{step}. {}", i18n::t(lang, &key)))
+                                        .text_size(11.5)
+                                        .color(theme.dim()),
+                                );
+                            }
+                            ui.add_space(10.0);
+                            if secondary_button_for(
+                                ui,
+                                theme,
+                                i18n::t(lang, "instance.workers.openDash"),
+                            ) {
+                                open_dash = true;
+                            }
+                        });
+                    if open_dash {
+                        let _ = ctx.platform().open_url("https://dash.cloudflare.com/");
                     }
                 }
 
@@ -673,9 +838,13 @@ impl InstanceGen {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, _ctx: Arc<osler_core::Ctx>) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<osler_core::Ctx>) {
         self.poll_dir();
         self.poll_prereq();
+        self.poll_r2();
+        if self.r2_rx.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        }
         if self.dir_rx.is_some() || self.prereq_rx.is_some() || self.install_rx.is_some() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
         }
@@ -703,7 +872,7 @@ impl InstanceGen {
                     ui.with_layout(column(lang), |ui| match self.step {
                         1 => self.prereq_step(ui, lang, theme),
                         2 => self.identity_step(ui, lang, theme),
-                        3 => self.cloud_step(ui, lang, theme),
+                        3 => self.cloud_step(ui, lang, theme, &ctx),
                         other => self.pending_step(ui, lang, theme, other),
                     });
                 });
