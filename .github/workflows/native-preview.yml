@@ -66,8 +66,9 @@ jobs:
              %APPDATA%\com.osler.admin\instances.json, so the instances should
              be there when it opens. Pick a project root for the Configure tabs,
              the same way the Tauri window asks for one.
-          4. The config editor's themes, curriculum and raw JSON tabs are not
-             built yet. They are in the bar and say so when opened.
+          4. Run and Publish and Migrations are not built yet. They are in the
+             sidebar and say so when opened. Every button that needs a command
+             from the Tauri backend names that command instead of running it.
           '@ | Set-Content -Encoding utf8 out/README.txt
           Compress-Archive -Path out/* -DestinationPath "$env:ZIP" -Force
 
@@ -87,6 +88,6 @@ jobs:
             gh release create "$PREVIEW_TAG" \
               --prerelease \
               --title "Native Instance Manager - preview" \
-              --notes "A Windows build of the native Osler Instance Manager, rebuilt from the native-instance-manager-preview branch. Unpack the zip and run osler-instance-manager.exe. It is unsigned, so SmartScreen asks once: More info, then Run anyway. This is a preview: the themes, curriculum and raw JSON tabs of the config editor are not built yet."
+              --notes "A Windows build of the native Osler Instance Manager, rebuilt from the native-instance-manager-preview branch. Unpack the zip and run osler-instance-manager.exe. It is unsigned, so SmartScreen asks once: More info, then Run anyway. This is a preview: Run and Publish and Migrations are not built yet, and a button that needs a command from the Tauri backend names the command instead of running it."
           fi
           gh release upload "$PREVIEW_TAG" "$ZIP" --clobber
