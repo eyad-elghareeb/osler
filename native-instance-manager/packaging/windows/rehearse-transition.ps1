@@ -6,7 +6,7 @@ param(
     [string]$CandidateSetup,
     [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$NativeExeSha256,
     [switch]$LegacyOnly,
-    [switch]$RootProbe,
+    [switch]$LegacyProbe,
     [Parameter(Mandatory=$true)][switch]$DisposableWindowsVm
 )
 $ErrorActionPreference = 'Stop'
@@ -14,9 +14,9 @@ $ErrorActionPreference = 'Stop'
 if (!$DisposableWindowsVm -or !$IsWindows) { throw 'Use a disposable Windows VM with an interactive desktop and PowerShell 7.' }
 if (![Environment]::UserInteractive) { throw 'An interactive Windows desktop is required to verify both GUI launches.' }
 & (Join-Path $PSScriptRoot "test-input-desktop.ps1")
-if ($RootProbe -and ($LegacyOnly -or $CandidateSetup -or $NativeExeSha256)) { throw 'The root probe is a diagnostic on its own; it takes no candidate and no other mode.' }
-if (!$LegacyOnly -and !$RootProbe -and (!$CandidateSetup -or !$NativeExeSha256)) { throw 'The full rehearsal needs the candidate setup and its native executable digest.' }
-if (!$LegacyOnly) { $candidate = (Resolve-Path -LiteralPath $CandidateSetup).Path }
+if ($LegacyProbe -and ($LegacyOnly -or $CandidateSetup -or $NativeExeSha256)) { throw 'The legacy probe is a diagnostic on its own; it takes no candidate and no other mode.' }
+if (!$LegacyOnly -and !$LegacyProbe -and (!$CandidateSetup -or !$NativeExeSha256)) { throw 'The full rehearsal needs the candidate setup and its native executable digest.' }
+if (!$LegacyOnly -and !$LegacyProbe) { $candidate = (Resolve-Path -LiteralPath $CandidateSetup).Path }
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Osler Instance Manager'
 $config = Join-Path $env:APPDATA 'com.osler.admin'
 $local = Join-Path $env:LOCALAPPDATA 'com.osler.admin'
@@ -53,6 +53,34 @@ function Close-FixtureGui {
         if (!$running.WaitForExit(20000)) { throw 'Fixture app did not close normally.' }
     }
 }
+function Stop-FixtureGui([int]$Seconds = 20) {
+    if ($running = Running-Gui) {
+        [void]$running.CloseMainWindow()
+        if (!$running.WaitForExit($Seconds * 1000)) {
+            Write-Output 'NOTE: the old app closed its window but its process stayed; the fixture stopped it so the next step can start.'
+            Stop-Process -Id $running.Id -Force
+        }
+    }
+}
+function Measure-OldAppClose([string]$Label, [int]$Seconds = 60) {
+    $running = Running-Gui
+    if (!$running) {
+        Write-Output "PROBE ($Label): no old app with a window is running."
+        return
+    }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    [void]$running.CloseMainWindow()
+    while ($watch.Elapsed.TotalSeconds -lt $Seconds) {
+        if ($running.HasExited) {
+            Write-Output ("PROBE ({0}): the old app exited {1:N1}s after its window was closed." -f $Label, $watch.Elapsed.TotalSeconds)
+            return
+        }
+        Start-Sleep -Milliseconds 200
+        $running.Refresh()
+    }
+    Write-Output ("PROBE ({0}): the old app was still running {1}s after its window was closed." -f $Label, $Seconds)
+    Show-OslerWindowState "close probe: $Label"
+}
 function Show-OslerWindowState([string]$Label) {
     Write-Output "STATE ($Label): the old app's processes and every top-level window on this desktop"
     $any = $false
@@ -68,7 +96,7 @@ function Show-OslerWindowState([string]$Label) {
     foreach ($line in Get-TopLevelWindowDump) { Write-Output ('  window ' + $line) }
 }
 function Seed-LegacyWindow([switch]$ProbePicker) {
-    Close-FixtureGui
+    Stop-FixtureGui
     $oldApp = Start-Process -FilePath $exe -WorkingDirectory $install -PassThru
     [void](Wait-For {
         if ($oldApp.HasExited) { throw "Pinned old app exited with $($oldApp.ExitCode) before opening its window." }
@@ -113,12 +141,21 @@ $registry = Join-Path $config 'instances.json'
 $registryHash = (Get-FileHash -LiteralPath $registry -Algorithm SHA256).Hash
 $siteHashes = @{}
 foreach ($file in $siteFiles) { $siteHashes[$file] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash }
-if ($RootProbe) {
-    # Diagnostic only. Records what the real old folder picker does on this
-    # desktop so the next fix is aimed at observed behaviour, not a guess.
+if ($LegacyProbe) {
+    # Diagnostic only. Three questions the migration gate cannot answer from a
+    # failed run: does the pinned old app exit when its window is closed at all,
+    # does it still exit after the fixture has driven its real controls, and
+    # what does its project-root folder picker actually do on this desktop.
+    $plain = Start-Process -FilePath $exe -WorkingDirectory $install -PassThru
+    [void](Wait-For { Running-Gui } 'The exact old GUI did not show its window.')
+    Measure-OldAppClose 'plain launch, no automation'
+    if (!$plain.HasExited) { Stop-Process -Id $plain.Id -Force }
+    Seed-LegacyWindow
+    Measure-OldAppClose 'after the fixture drove the real controls'
+    Stop-FixtureGui
     Seed-LegacyWindow -ProbePicker
-    Close-FixtureGui
-    Write-Output 'DIAGNOSTIC: root picker probe finished. Nothing here proves a migration, a project root or a native setting.'
+    Stop-FixtureGui
+    Write-Output 'DIAGNOSTIC: legacy probe finished. Nothing here proves a migration, a project root or a native setting.'
     return
 }
 Seed-LegacyWindow
