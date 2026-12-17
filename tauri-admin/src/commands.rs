@@ -742,21 +742,14 @@ pub fn git_branch_string(root: &Path) -> Result<String, String> {
 
 #[tauri::command]
 pub fn git_status(state: State<'_, ProjectRoot>) -> Result<Value, String> {
+    // The parsing lives in osler-core now, because the native window asks the
+    // same question and two copies of a porcelain parser drift.
     let root = root_or_err(&state)?;
-    let s = git(&root, &["status", "--porcelain=v1"])?;
-    let lines: Vec<Value> = s
-        .lines()
-        .map(|l| {
-            let l = l.trim();
-            if l.len() < 3 {
-                return json!({ "raw": l });
-            }
-            let xy = &l[..2];
-            let path = l[3..].to_string();
-            json!({ "status": xy, "path": path, "raw": l })
-        })
+    let entries: Vec<Value> = osler_core::git::status(&root)?
+        .into_iter()
+        .map(|e| json!({ "status": e.status, "path": e.path, "raw": e.raw }))
         .collect();
-    Ok(json!({ "entries": lines }))
+    Ok(json!({ "entries": entries }))
 }
 
 #[tauri::command]
@@ -844,8 +837,8 @@ fn git_failure(verb: &str, out: &std::process::Output) -> String {
 #[tauri::command]
 pub fn git_remote(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = root_or_err(&state)?;
-    let remote = git_remote_string_pub(&root)?;
-    let branch = git_branch_string(&root)?;
+    let remote = osler_core::git::remote(&root)?;
+    let branch = osler_core::git::branch(&root)?;
     Ok(json!({ "remote": remote, "branch": branch }))
 }
 
@@ -988,7 +981,7 @@ pub fn git_list_branches(state: State<'_, ProjectRoot>) -> Result<Value, String>
 #[tauri::command]
 pub fn git_current_branch(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = root_or_err(&state)?;
-    let b = git_branch_string(&root)?;
+    let b = osler_core::git::branch(&root)?;
     Ok(json!({ "branch": b }))
 }
 

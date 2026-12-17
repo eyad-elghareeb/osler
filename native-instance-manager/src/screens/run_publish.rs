@@ -61,8 +61,11 @@ pub struct RunPublish {
     branch: String,
     /// `git status --porcelain` rows: (status, path).
     entries: Vec<(String, String)>,
-    /// Whether a GitHub token is in the project's config. Never the token.
+    /// Whether a GitHub token exists, and the account it belongs to when the
+    /// stored token recorded one. Never the token itself.
     token_set: bool,
+    github_login: String,
+    github_scopes: Vec<String>,
     /// The Cloudflare fields the config holds, and whether a token is saved.
     deploy_token_set: bool,
     account_id: String,
@@ -83,6 +86,8 @@ impl Default for RunPublish {
             branch: String::new(),
             entries: Vec::new(),
             token_set: false,
+            github_login: String::new(),
+            github_scopes: Vec::new(),
             deploy_token_set: false,
             account_id: String::new(),
             project_name: String::new(),
@@ -156,10 +161,17 @@ impl RunPublish {
         let Some(root) = self.root.clone() else {
             return;
         };
-        let (remote, branch) = git_facts(&root);
-        self.remote = remote;
-        self.branch = branch;
-        self.entries = git_status_entries(&root);
+        // One implementation, shared with the Tauri window: osler-core owns the
+        // git reads now, so the two apps cannot disagree about what changed.
+        self.remote = osler_core::git::remote(&root).unwrap_or_default();
+        self.branch = osler_core::git::branch(&root).unwrap_or_default();
+        self.entries = osler_core::git::status(&root)
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|e| (e.status, e.path))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
 
         let config = std::fs::read_to_string(root.join("public").join("osler.config.json"))
             .ok()
@@ -168,7 +180,18 @@ impl RunPublish {
         // osler-core owns (github::read_stored_token), which is why asking the
         // config file for `github_token` would always answer "none saved" while
         // the Tauri app was signed in. Only whether one exists is ever reported.
-        self.token_set = osler_core::github::read_stored_token(self.root.as_deref()).is_some();
+        match osler_core::github::read_stored_token(self.root.as_deref()) {
+            Some(stored) => {
+                self.token_set = !stored.token.trim().is_empty();
+                self.github_login = stored.login.clone();
+                self.github_scopes = stored.scopes.clone();
+            }
+            None => {
+                self.token_set = false;
+                self.github_login.clear();
+                self.github_scopes.clear();
+            }
+        }
         if let Some(config) = config.as_ref() {
             let deploy = config.get("deploy").cloned().unwrap_or(Value::Null);
             let cf = deploy.get("cloudflare_pages").cloned().unwrap_or(Value::Null);
@@ -409,15 +432,20 @@ impl RunPublish {
 
     fn github_tab(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
         let mut pressed: Option<&'static str> = None;
-        let account = i18n::t(
-            lang,
-            if self.token_set {
-                "github.tokenSet"
-            } else {
-                "github.tokenMissing"
-            },
-        )
-        .to_string();
+        // The stored token records the account it belongs to, so the tab can say
+        // who is signed in instead of only that something is saved.
+        let account = if self.token_set && !self.github_login.is_empty() {
+            i18n::t(lang, "github.signedInAs").replace("{login}", &self.github_login)
+        } else if self.token_set {
+            i18n::t(lang, "github.tokenSet").to_string()
+        } else {
+            i18n::t(lang, "github.tokenMissing").to_string()
+        };
+        let scopes = if self.token_set && !self.github_scopes.is_empty() {
+            Some(i18n::t(lang, "github.scopes").replace("{scopes}", &self.github_scopes.join(", ")))
+        } else {
+            None
+        };
 
         card(ui, lang, theme, |ui| {
             ui.add(
@@ -431,6 +459,14 @@ impl RunPublish {
                     .text_size(12.0)
                     .color(theme.muted()),
             );
+            if let Some(scopes) = scopes.clone() {
+                ui.add_space(4.0);
+                ui.add(
+                    Label::new(scopes)
+                        .text_size(11.0)
+                        .color(theme.muted()),
+                );
+            }
             ui.add_space(10.0);
             row_ui(ui, lang, 34.0, |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
@@ -556,66 +592,19 @@ fn text_of(value: &Value, key: &str) -> String {
         .to_string()
 }
 
-/// The origin URL and the checked-out branch, straight out of .git. The same
-/// two facts diagnostics.rs reads, so the two screens cannot disagree.
-fn git_facts(root: &Path) -> (String, String) {
-    let config = std::fs::read_to_string(root.join(".git").join("config")).unwrap_or_default();
-    let remote = config
-        .lines()
-        .skip_while(|line| !line.starts_with("[remote \"origin\"]"))
-        .find_map(|line| {
-            let line = line.trim();
-            line.strip_prefix("url = ").map(|url| url.to_string())
-        })
-        .unwrap_or_default();
-    let head = std::fs::read_to_string(root.join(".git").join("HEAD")).unwrap_or_default();
-    let branch = head
-        .trim()
-        .strip_prefix("ref: refs/heads/")
-        .unwrap_or("")
-        .to_string();
-    (remote, branch)
-}
-
-/// `git status --porcelain`, as (status, path) pairs. Git is a prerequisite of
-/// this app, so a missing git is an empty list rather than an error card.
-fn git_status_entries(root: &Path) -> Vec<(String, String)> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .arg("status")
-        .arg("--porcelain")
-        .output();
-    let Ok(out) = out else {
-        return Vec::new();
-    };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|line| {
-            if line.len() < 4 {
-                return None;
-            }
-            let status = line[..2].trim().to_string();
-            let path = line[3..].to_string();
-            Some((status, path))
-        })
-        .collect()
-}
-
+/// The label above its value, not beside it. A fastframe label takes the width
+/// it is given, so a long remote URL beside a label wrapped one character per
+/// line and rendered as a vertical column of letters, which is how this looked
+/// first. Two lines, and the URL stays readable.
 fn fact_row(ui: &mut egui::Ui, lang: Lang, theme: Theme, label_key: &str, value: &str) {
-    row_ui(ui, lang, 20.0, |ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        ui.add(
-            Label::new(i18n::t(lang, label_key))
-                .text_size(12.0)
-                .color(theme.muted()),
-        );
-        ui.add(Label::new(value.to_string()).text_size(12.0).color(theme.text()));
-    });
-    ui.add_space(4.0);
+    ui.add(
+        Label::new(i18n::t(lang, label_key))
+            .text_size(11.0)
+            .color(theme.muted()),
+    );
+    ui.add_space(2.0);
+    ui.add(Label::new(value.to_string()).text_size(13.0).color(theme.text()));
+    ui.add_space(6.0);
 }
 
 fn card(ui: &mut egui::Ui, lang: Lang, theme: Theme, add: impl FnOnce(&mut egui::Ui)) {
@@ -733,46 +722,6 @@ fn button(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn porcelain_rows_split_into_status_and_path() {
-        // The shapes git actually writes: a modified file, an untracked one, a
-        // rename, and a deleted one.
-        let sample = " M src/app.rs\n?? new.txt\nR  old.rs -> new.rs\n D gone.rs\n";
-        let rows: Vec<(String, String)> = sample
-            .lines()
-            .filter_map(|line| {
-                if line.len() < 4 {
-                    return None;
-                }
-                Some((line[..2].trim().to_string(), line[3..].to_string()))
-            })
-            .collect();
-        assert_eq!(rows[0], ("M".to_string(), "src/app.rs".to_string()));
-        assert_eq!(rows[1], ("??".to_string(), "new.txt".to_string()));
-        assert_eq!(rows[2], ("R".to_string(), "old.rs -> new.rs".to_string()));
-        assert_eq!(rows[3], ("D".to_string(), "gone.rs".to_string()));
-    }
-
-    #[test]
-    fn git_facts_reads_the_origin_and_the_branch_from_the_project() {
-        let dir = std::env::temp_dir().join(format!("osler-git-facts-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join(".git")).unwrap();
-        std::fs::write(
-            dir.join(".git").join("config"),
-            "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = https://github.com/eyad-elghareeb/osler.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join(".git").join("HEAD"),
-            "ref: refs/heads/native-instance-manager\n",
-        )
-        .unwrap();
-        let (remote, branch) = git_facts(&dir);
-        assert_eq!(remote, "https://github.com/eyad-elghareeb/osler.git");
-        assert_eq!(branch, "native-instance-manager");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+    // The git reads this screen shows are tested where they live now:
+    // crates/osler-core/src/git.rs, against real repositories.
 }
