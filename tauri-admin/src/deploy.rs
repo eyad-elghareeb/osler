@@ -15,52 +15,23 @@ use tauri::State;
    ═══════════════════════════════════════════════════════════════════════ */
 
 #[derive(Clone, serde::Serialize)]
-pub struct DeployLogLine {
-    pub stream: String, // "info" | "warn" | "error" | "success" | "exit"
-    pub text: String,
-    pub ts: u64,
+pub use osler_core::deploy::DeployLine as DeployLogLine;
+
+/// The deploy state is osler-core's type now, under the name this file used.
+type DeployInner = osler_core::deploy::DeployState;
+
+fn shared_deploy() -> &'static std::sync::Arc<std::sync::Mutex<DeployInner>> {
+    osler_core::deploy::slot()
 }
 
-#[derive(Default, Clone)]
-pub struct DeployInner {
-    pub provider: String,        // "" when idle
-    pub running: bool,
-    pub success: bool,
-    pub started_at: u64,
-    pub ended_at: u64,
-    pub logs: Vec<DeployLogLine>,
-    pub result_url: String,      // deployment URL when available
-    pub error: String,
-    pub stop_requested: bool,
-}
-
-fn shared_deploy() -> &'static Arc<std::sync::Mutex<DeployInner>> {
-    static SHARED: OnceLock<Arc<std::sync::Mutex<DeployInner>>> = OnceLock::new();
-    SHARED.get_or_init(|| Arc::new(std::sync::Mutex::new(DeployInner::default())))
-}
-
+// The slot itself, its log and the stop flag are osler-core's now: the native
+// window reads the same slot to show what a deploy is doing and to stop it.
 fn now_millis() -> u64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    osler_core::deploy::now_millis()
 }
 
 fn log(line: &str, kind: &str) {
-    // Use `match` instead of `.unwrap()` so a poisoned mutex doesn't
-    // cascade-panic every subsequent log call. If the mutex is poisoned
-    // (e.g. a previous deploy thread panicked while holding it), we
-    // recover the inner guard via `into_inner()` so logging resumes.
-    let mut g = match shared_deploy().lock() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
-    };
-    g.logs.push(DeployLogLine {
-        stream: kind.to_string(),
-        text: line.to_string(),
-        ts: now_millis(),
-    });
+    osler_core::deploy::log(kind, line);
 }
 
 fn log_info(line: impl Into<String>)  { log(&line.into(), "info"); }
@@ -331,23 +302,9 @@ pub async fn deploy(
     let root = crate::commands::root_or_err_pub(&state)?;
     let cfg = read_deploy_config(&root);
 
-    // Reset shared state. Recover from poison so a previously panicked
-    // deploy thread doesn't permanently break the deploy feature.
-    {
-        let mut g = match shared_deploy().lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        g.provider = provider.clone();
-        g.running = true;
-        g.success = false;
-        g.started_at = now_millis();
-        g.ended_at = 0;
-        g.logs.clear();
-        g.result_url = String::new();
-        g.error = String::new();
-        g.stop_requested = false;
-    }
+    // Reset the shared slot. Poison-tolerant, so a previously panicked deploy
+    // thread does not permanently break the feature.
+    osler_core::deploy::lock().reset(&provider);
 
     let skip = skip_build.unwrap_or(true);
     let provider_for_task = provider.clone();
@@ -355,34 +312,7 @@ pub async fn deploy(
     std::thread::spawn(move || {
         log_info("Deploy thread started");
         let result = run_deploy(&provider_for_task, &root, &cfg, skip);
-        // Use try_lock on completion so a stuck deploy_status poll can't
-        // deadlock the deploy thread. If the lock is poisoned, we just
-        // drop the result — the next deploy call resets everything.
-        let mut g = match shared_deploy().lock() {
-            Ok(g) => g,
-            Err(e) => {
-                eprintln!("deploy: shared state mutex poisoned on completion: {}", e);
-                return;
-            }
-        };
-        g.running = false;
-        g.ended_at = now_millis();
-        match result {
-            Ok(url) => {
-                g.success = true;
-                g.result_url = url.clone();
-                if !url.is_empty() {
-                    log_ok(format!("Deployment live at: {}", url));
-                } else {
-                    log_ok("Deployment triggered successfully.");
-                }
-            }
-            Err(e) => {
-                g.success = false;
-                g.error = e.clone();
-                log_err(format!("Deploy failed: {}", e));
-            }
-        }
+        osler_core::deploy::lock().finish(result);
     });
 
     Ok(json!({ "started": true, "provider": provider }))
@@ -400,24 +330,7 @@ pub async fn deploy_status() -> Value {
     // from poison so a previously panicked deploy thread doesn't break the
     // status polling. We also cap the returned logs to the last 500 lines
     // so the IPC payload stays small.
-    let snapshot = {
-        let g = match shared_deploy().lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        let start = g.logs.len().saturating_sub(500);
-        DeployInner {
-            provider: g.provider.clone(),
-            running: g.running,
-            success: g.success,
-            started_at: g.started_at,
-            ended_at: g.ended_at,
-            logs: g.logs[start..].to_vec(),
-            result_url: g.result_url.clone(),
-            error: g.error.clone(),
-            stop_requested: g.stop_requested,
-        }
-    };
+    let snapshot = osler_core::deploy::status();
     json!({
         "provider": snapshot.provider,
         "running": snapshot.running,
@@ -435,33 +348,21 @@ pub async fn deploy_status() -> Value {
 pub async fn deploy_stop() -> Value {
     // Async for the same reason as `deploy_status` — never block the
     // main thread on the shared mutex.
-    if let Ok(mut g) = shared_deploy().lock() {
-        g.stop_requested = true;
-        g.running = false;
-        g.ended_at = now_millis();
-        g.success = false;
-        g.error = "Cancelled by user".to_string();
-    }
+    osler_core::deploy::cancel();
     json!({ "stopped": true })
 }
 
 #[tauri::command]
 pub async fn clear_deploy_logs() -> Value {
-    if let Ok(mut g) = shared_deploy().lock() {
-        g.logs.clear();
-    }
+    osler_core::deploy::clear_logs();
     json!({ "cleared": true })
 }
 
 /// Check if the deploy has been requested to stop. Call between steps so the
 /// user's cancellation takes effect promptly.
 fn stop_if_requested() -> Result<(), String> {
-    let g = match shared_deploy().lock() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
-    };
-    if g.stop_requested {
-        return Err("Deploy cancelled by user".to_string());
+    if osler_core::deploy::stop_requested() {
+        return Err(osler_core::deploy::stopped_error());
     }
     Ok(())
 }

@@ -23,6 +23,7 @@
 use std::path::Path;
 
 pub use osler_core::d1::Target as D1Target;
+pub use osler_core::deploy::{DeployLine, DeployState};
 pub use osler_core::runner::LogLine;
 
 /// `commands.rs` — `runner_status`: the JSON the frontend polls.
@@ -81,6 +82,31 @@ pub fn open_pull(
         "state": created.state,
         "title": created.title,
     }))
+}
+
+/// `deploy.rs` — the deploy state slot, its log, its status and its stop.
+pub fn deploy_slot_round_trip() -> serde_json::Value {
+    osler_core::deploy::lock().reset("cloudflare_pages");
+    osler_core::deploy::log("info", "hello");
+    let _started = osler_core::deploy::now_millis();
+    let snapshot: DeployState = osler_core::deploy::status();
+    let lines: Vec<DeployLine> = snapshot.logs.clone();
+    osler_core::deploy::cancel();
+    let _stopping: bool = osler_core::deploy::stop_requested();
+    let _sentence: String = osler_core::deploy::stopped_error();
+    osler_core::deploy::clear_logs();
+    let _slot: &'static std::sync::Arc<std::sync::Mutex<DeployState>> = osler_core::deploy::slot();
+    serde_json::json!({
+        "provider": snapshot.provider,
+        "running": snapshot.running,
+        "success": snapshot.success,
+        "startedAt": snapshot.started_at,
+        "endedAt": snapshot.ended_at,
+        "logs": lines,
+        "resultUrl": snapshot.result_url,
+        "error": snapshot.error,
+        "stopRequested": snapshot.stop_requested,
+    })
 }
 
 /// `deploy.rs` — `test_deploy_connection` for Cloudflare Pages.

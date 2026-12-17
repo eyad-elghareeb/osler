@@ -1,13 +1,177 @@
-// deploy.rs — what the deploy screens ask before anything is deployed.
+// deploy.rs — the deploy screens' shared pieces: the connection test, the state
+// slot a running deploy fills, its log, and the stop flag.
 //
-// Only the reads live here so far: the connection test against Cloudflare and
-// the shape of its answer. The deploy itself is a long job with its own state
-// and log, and it stays in the Tauri app until it is moved whole rather than in
-// halves.
+// The provider steps themselves (Cloudflare Pages, the Worker, the full stack)
+// are still in the Tauri app and move next; what is here is the part both
+// windows must agree on, because the native window reads the same slot to show
+// what a deploy is doing and to stop it.
+
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
 
 pub const CF_API_BASE: &str = "https://api.cloudflare.com/client/v4";
+
+/// How many log lines a deploy keeps. A full stack deploy prints hundreds; the
+/// status snapshot sends the last 500, and the slot keeps more so a reader can
+/// scroll back.
+pub const LOG_CAP: usize = 4000;
+/// How many lines a status snapshot carries.
+pub const SNAPSHOT_LINES: usize = 500;
+
+/// One line of a deploy's log. `stream` is "info", "warn", "error" or
+/// "success", which is how the window colours it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct DeployLine {
+    pub stream: String,
+    pub text: String,
+    pub ts: u64,
+}
+
+/// What a deploy is doing, and what it said.
+#[derive(Debug, Default, Clone)]
+pub struct DeployState {
+    /// Empty when nothing has run yet.
+    pub provider: String,
+    pub running: bool,
+    pub success: bool,
+    pub started_at: u64,
+    pub ended_at: u64,
+    pub logs: Vec<DeployLine>,
+    /// The deployment URL when the provider returned one.
+    pub result_url: String,
+    pub error: String,
+    pub stop_requested: bool,
+}
+
+pub fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+impl DeployState {
+    /// Clear the slot for a new deploy.
+    pub fn reset(&mut self, provider: &str) {
+        self.provider = provider.to_string();
+        self.running = true;
+        self.success = false;
+        self.started_at = now_millis();
+        self.ended_at = 0;
+        self.logs.clear();
+        self.result_url.clear();
+        self.error.clear();
+        self.stop_requested = false;
+    }
+
+    /// Append a line, dropping the oldest when the cap is reached.
+    pub fn push(&mut self, stream: &str, text: &str) {
+        self.logs.push(DeployLine {
+            stream: stream.to_string(),
+            text: text.to_string(),
+            ts: now_millis(),
+        });
+        if self.logs.len() > LOG_CAP {
+            let cut = self.logs.len() - LOG_CAP;
+            self.logs.drain(0..cut);
+        }
+    }
+
+    /// Record the outcome of a finished deploy.
+    pub fn finish(&mut self, result: Result<String, String>) {
+        self.running = false;
+        self.ended_at = now_millis();
+        match result {
+            Ok(url) => {
+                self.success = true;
+                self.result_url = url.clone();
+                if url.is_empty() {
+                    self.push("success", "Deployment triggered successfully.");
+                } else {
+                    self.push("success", &format!("Deployment live at: {url}"));
+                }
+            }
+            Err(e) => {
+                self.success = false;
+                self.error = e.clone();
+                self.push("error", &format!("Deploy failed: {e}"));
+            }
+        }
+    }
+}
+
+fn shared() -> &'static Arc<Mutex<DeployState>> {
+    static SHARED: OnceLock<Arc<Mutex<DeployState>>> = OnceLock::new();
+    SHARED.get_or_init(|| Arc::new(Mutex::new(DeployState::default())))
+}
+
+/// The slot itself, for a caller that sets several fields in one go. Prefer
+/// `lock()`; this exists so the Tauri deploy code keeps its existing shape.
+pub fn slot() -> &'static Arc<Mutex<DeployState>> {
+    shared()
+}
+
+/// Poison-tolerant access: a panicked deploy thread must not wedge the slot for
+/// the rest of the session.
+pub fn lock() -> std::sync::MutexGuard<'static, DeployState> {
+    match shared().lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    }
+}
+
+/// A copy of the slot for the status command, with the log capped so the
+/// payload stays small.
+pub fn status() -> DeployState {
+    let g = lock();
+    let start = g.logs.len().saturating_sub(SNAPSHOT_LINES);
+    DeployState {
+        provider: g.provider.clone(),
+        running: g.running,
+        success: g.success,
+        started_at: g.started_at,
+        ended_at: g.ended_at,
+        logs: g.logs[start..].to_vec(),
+        result_url: g.result_url.clone(),
+        error: g.error.clone(),
+        stop_requested: g.stop_requested,
+    }
+}
+
+/// Append one line to the running deploy's log.
+pub fn log(stream: &str, text: &str) {
+    lock().push(stream, text);
+}
+
+/// Stop the running deploy.
+///
+/// The slot says so at once, so the window shows it stopped and the button that
+/// started it is free again; the work itself asks between steps, because a
+/// deploy is a sequence and each step checks before starting the next.
+pub fn cancel() {
+    let mut g = lock();
+    g.stop_requested = true;
+    g.running = false;
+    g.ended_at = now_millis();
+    g.success = false;
+    g.error = "Cancelled by user".to_string();
+    g.push("warn", "Stop requested. The deploy will stop at the next step.");
+}
+
+pub fn stop_requested() -> bool {
+    lock().stop_requested
+}
+
+/// The error a step returns when the owner asked it to stop.
+pub fn stopped_error() -> String {
+    "Deploy cancelled by user".to_string()
+}
+
+/// Clear the log without touching the rest of the state.
+pub fn clear_logs() {
+    lock().logs.clear();
+}
 
 /// Where the Cloudflare API lives. `OSLER_CF_API_BASE` exists so a test or a
 /// local stub can answer instead of Cloudflare; the app never sets it.
@@ -216,5 +380,103 @@ mod tests {
         });
         assert_eq!(details["project"], json!("my-site"));
         assert_eq!(details["subdomain"], json!("my-site.pages.dev"));
+    }
+}
+
+#[cfg(test)]
+mod job_tests {
+    use super::*;
+
+    /// The slot is process-wide, so the tests that touch it take turns.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static M: OnceLock<Mutex<()>> = OnceLock::new();
+        M.get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+    }
+
+    #[test]
+    fn a_reset_clears_the_previous_deploy() {
+        let _turn = serial();
+        {
+            let mut g = lock();
+            g.reset("cloudflare_pages");
+            g.push("info", "working");
+            g.finish(Ok("https://x.pages.dev".to_string()));
+        }
+        lock().reset("worker");
+        let s = status();
+        assert_eq!(s.provider, "worker");
+        assert!(s.running);
+        assert!(!s.success);
+        assert!(s.logs.is_empty());
+        assert_eq!(s.result_url, "");
+        assert!(!s.stop_requested);
+    }
+
+    #[test]
+    fn a_successful_finish_records_the_url_and_says_so() {
+        let _turn = serial();
+        lock().reset("cloudflare_pages");
+        lock().finish(Ok("https://site.pages.dev".to_string()));
+        let s = status();
+        assert!(!s.running);
+        assert!(s.success);
+        assert_eq!(s.result_url, "https://site.pages.dev");
+        assert!(s.logs.iter().any(|l| l.text.contains("site.pages.dev")));
+        // A deploy that returns no URL still says it went through.
+        lock().reset("worker");
+        lock().finish(Ok(String::new()));
+        let s = status();
+        assert!(s.success);
+        assert!(s.logs.iter().any(|l| l.text.contains("triggered successfully")));
+    }
+
+    #[test]
+    fn a_failed_finish_keeps_the_reason_and_the_error_stream() {
+        let _turn = serial();
+        lock().reset("cloudflare_pages");
+        lock().finish(Err("Cloudflare refused the request (401).".to_string()));
+        let s = status();
+        assert!(!s.success);
+        assert_eq!(s.error, "Cloudflare refused the request (401).");
+        assert!(s
+            .logs
+            .iter()
+            .any(|l| l.stream == "error" && l.text.contains("401")));
+    }
+
+    #[test]
+    fn the_log_keeps_its_most_recent_lines_and_the_snapshot_caps_what_it_sends() {
+        let _turn = serial();
+        lock().reset("cloudflare_pages");
+        for i in 0..(LOG_CAP + 10) {
+            log("info", &format!("line {i}"));
+        }
+        assert_eq!(lock().logs.len(), LOG_CAP);
+        let s = status();
+        assert_eq!(s.logs.len(), SNAPSHOT_LINES, "the snapshot is capped");
+        assert!(
+            s.logs.last().unwrap().text.ends_with(&format!("{}", LOG_CAP + 9)),
+            "the newest line survives the cap"
+        );
+    }
+
+    #[test]
+    fn a_stop_is_visible_to_the_step_that_checks_it() {
+        let _turn = serial();
+        lock().reset("cloudflare_pages");
+        assert!(!stop_requested());
+        cancel();
+        assert!(stop_requested());
+        let s = status();
+        assert!(s.stop_requested, "the slot carries the flag");
+        assert!(!s.running, "a cancelled deploy is not running");
+        assert_eq!(s.error, "Cancelled by user");
+        assert_eq!(stopped_error(), "Deploy cancelled by user");
+        // Clearing the log leaves the flag alone: a stop is not a log entry.
+        clear_logs();
+        assert!(lock().logs.is_empty());
+        assert!(stop_requested());
     }
 }

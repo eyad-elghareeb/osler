@@ -111,6 +111,10 @@ pub struct RunPublish {
     pr_form_error: String,
     /// What the Cloudflare connection test said, in the window's language.
     deploy_test: String,
+    /// The shared deploy slot, read when the status button is pressed or a
+    /// deploy is running: the same slot the Tauri app fills.
+    deploy_snapshot: Option<(String, bool, bool, String, String, Vec<String>)>,
+    deploy_asked: bool,
 }
 
 impl Default for RunPublish {
@@ -150,6 +154,8 @@ impl Default for RunPublish {
             pr_base: String::new(),
             pr_form_error: String::new(),
             deploy_test: String::new(),
+            deploy_snapshot: None,
+            deploy_asked: false,
         }
     }
 }
@@ -1109,6 +1115,69 @@ impl RunPublish {
             );
         });
 
+        // What the shared deploy slot says, once it has been asked for. A
+        // deploy started in either window shows here, because it is one slot.
+        if self.deploy_asked {
+            ui.add_space(rhythm::CARD_GAP);
+            card(ui, lang, theme, |ui| {
+                ui.add(
+                    Label::new(i18n::t(lang, "deploy.status.title"))
+                        .font(TextRole::Subheadline)
+                        .color(theme.text()),
+                );
+                ui.add_space(6.0);
+                let Some((provider, running, success, url, error, lines)) =
+                    self.deploy_snapshot.clone()
+                else {
+                    ui.add(
+                        Label::new(i18n::t(lang, "deploy.status.idle"))
+                            .text_size(12.0)
+                            .color(theme.muted()),
+                    );
+                    return;
+                };
+                let state = if provider.is_empty() {
+                    i18n::t(lang, "deploy.status.idle").to_string()
+                } else if running {
+                    i18n::t(lang, "deploy.status.running").replace("{provider}", &provider)
+                } else if !error.is_empty() {
+                    i18n::t(lang, "deploy.status.failed")
+                        .replace("{provider}", &provider)
+                        .replace("{error}", &error)
+                } else if success {
+                    i18n::t(lang, "deploy.status.ok")
+                        .replace("{provider}", &provider)
+                        .replace("{url}", &url)
+                } else {
+                    i18n::t(lang, "deploy.status.stopped").replace("{provider}", &provider)
+                };
+                ui.add(Label::new(state).text_size(12.0).color(theme.text()));
+                if !lines.is_empty() {
+                    ui.add_space(8.0);
+                    egui::Frame::NONE
+                        .fill(theme.palette().surface_2)
+                        .corner_radius(metrics::RADIUS_SM)
+                        .inner_margin(egui::Margin::symmetric(12, 10))
+                        .show(ui, |ui| {
+                            ui.set_width((ui.available_width() - 26.0).max(200.0));
+                            for line in lines.iter().rev().take(40).rev() {
+                                crate::text::label_ltr(ui, line.clone(), 11.5, theme.muted());
+                            }
+                        });
+                }
+            });
+        }
+
+        if self
+            .deploy_snapshot
+            .as_ref()
+            .map(|(_, running, ..)| *running)
+            .unwrap_or(false)
+        {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(800));
+            self.read_deploy_status();
+        }
         if !self.deploy_test.is_empty() {
             ui.add_space(rhythm::CARD_GAP);
             card(ui, lang, theme, |ui| {
@@ -1123,12 +1192,33 @@ impl RunPublish {
         if let Some(command) = pressed {
             match command {
                 "test_deploy_connection" => self.test_cloudflare(lang),
+                "deploy_status" => self.read_deploy_status(),
+                "stop_runner" => {
+                    osler_core::deploy::cancel();
+                    self.read_deploy_status();
+                }
                 _ => {
                     self.note_tab = Some(self.tab);
                     self.note = Some((command.to_string(), describe_command(command, lang)))
                 }
             }
         }
+    }
+
+    /// Read the shared deploy slot: what a deploy in either window is doing,
+    /// what it said, and how it ended.
+    fn read_deploy_status(&mut self) {
+        self.note = None;
+        let s = osler_core::deploy::status();
+        self.deploy_asked = true;
+        self.deploy_snapshot = Some((
+            s.provider,
+            s.running,
+            s.success,
+            s.result_url,
+            s.error,
+            s.logs.into_iter().map(|l| l.text).collect(),
+        ));
     }
 
     /// Ask Cloudflare whether the saved token can see the Pages project. A read:
