@@ -440,6 +440,200 @@ pub fn trigger_pages_deployment(
     Ok(parse_deployment(&value, account_id, project))
 }
 
+/// One field of one provider's block in the deploy config.
+pub fn config_field(cfg: &Value, provider: &str, field: &str) -> Option<String> {
+    cfg.get("deploy")
+        .and_then(|d| d.get(provider))
+        .and_then(|p| p.get(field))
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| v.trim().to_string())
+}
+
+/// The same, or the sentence that says which box to fill.
+pub fn require_config_field(
+    cfg: &Value,
+    provider: &str,
+    field: &str,
+    label: &'static str,
+) -> Result<String, DeployError> {
+    config_field(cfg, provider, field).ok_or(DeployError::MissingField(label))
+}
+
+/// The message a provider id that no longer exists produces.
+pub fn unsupported_provider_message(id: &str) -> String {
+    format!("The deploy provider '{id}' is not supported by this build.")
+}
+
+/// The worker directory a project keeps its Worker in.
+pub fn worker_dir(root: &std::path::Path) -> std::path::PathBuf {
+    root.join("cloudflare").join("worker")
+}
+
+/// How wrangler is invoked, given which of the three launchers is installed.
+/// Kept as a function of the answer so the mapping is testable without any of
+/// them being installed.
+pub fn wrangler_args(launcher: &str) -> Option<Vec<&'static str>> {
+    match launcher {
+        "npx" | "bunx" => Some(vec!["wrangler", "deploy"]),
+        "wrangler" => Some(vec!["deploy"]),
+        _ => None,
+    }
+}
+
+/// The sentence a failed wrangler run produces. Wrangler writes the reason to
+/// stderr, and its last line is usually the useful one.
+pub fn wrangler_failure(exit: Option<i32>, stderr: &str) -> String {
+    let detail = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .next_back()
+        .unwrap_or("no reason was reported");
+    format!(
+        "Wrangler deploy failed (exit {}): {detail}",
+        exit.unwrap_or(-1)
+    )
+}
+
+/// Deploy the Worker with the Wrangler CLI.
+///
+/// Wrangler is the only correct path here: a raw API upload cannot carry the
+/// Worker's module graph, bindings or Durable Object migration. A project with
+/// no `cloudflare/worker` folder has no Worker to deploy, which is not a
+/// failure.
+pub fn worker_deploy(
+    token: &str,
+    account_id: &str,
+    dir: &std::path::Path,
+) -> Result<(), DeployError> {
+    if !dir.is_dir() {
+        log("info", "No cloudflare/worker directory found - skipping Worker deploy.");
+        return Ok(());
+    }
+    let launcher = ["npx", "bunx", "wrangler"]
+        .into_iter()
+        .find(|name| which(name).is_some());
+    let Some(launcher) = launcher else {
+        return Err(DeployError::Refused(
+            "Wrangler CLI not found on local system PATH".to_string(),
+        ));
+    };
+    let args = wrangler_args(launcher).expect("a known launcher has arguments");
+    let mut cmd = std::process::Command::new(launcher);
+    cmd.args(&args)
+        .current_dir(dir)
+        .env("CLOUDFLARE_API_TOKEN", token.trim())
+        .env("CLOUDFLARE_ACCOUNT_ID", account_id.trim())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().map_err(|e| {
+        DeployError::Refused(format!("Wrangler CLI could not be executed: {e}"))
+    })?;
+    if out.status.success() {
+        log("success", "Cloudflare Worker deployed successfully via Wrangler.");
+        return Ok(());
+    }
+    Err(DeployError::Refused(wrangler_failure(
+        out.status.code(),
+        &String::from_utf8_lossy(&out.stderr),
+    )))
+}
+
+/// `which`, without a dependency for it: an executable file on PATH.
+fn which(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        for candidate in [dir.join(name), dir.join(format!("{name}.exe"))] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Run a whole deploy: push the branch, then hand it to the provider.
+///
+/// The steps are the Tauri app's, in its order, because a deploy that behaves
+/// differently in the two windows would be worse than one that is only wired in
+/// one of them.
+pub fn run(provider: &str, root: &std::path::Path, cfg: &Value) -> Result<String, String> {
+    log("info", &format!("Starting {provider} deploy"));
+    if stop_requested() {
+        return Err(stopped_error());
+    }
+
+    log(
+        "info",
+        "Pushing current branch to remote... (capped at 20s; non-blocking)",
+    );
+    if stop_requested() {
+        return Err(stopped_error());
+    }
+    match crate::git::push_timeout(root, 20) {
+        Ok(_) => log("success", "Git push complete."),
+        Err(f) => log(
+            "warn",
+            &format!(
+                "Git push skipped or failed (continuing with deploy anyway): {}",
+                f.english()
+            ),
+        ),
+    }
+
+    log("info", &format!("Phase: dispatching to provider '{provider}'"));
+    if stop_requested() {
+        return Err(stopped_error());
+    }
+    match provider {
+        "cloudflare_pages" | "cloudflare" => {
+            let token = require_config_field(cfg, "cloudflare_pages", "api_token", "API token")
+                .map_err(|e| e.english())?;
+            let account_id =
+                require_config_field(cfg, "cloudflare_pages", "account_id", "Account ID")
+                    .map_err(|e| e.english())?;
+            let project =
+                require_config_field(cfg, "cloudflare_pages", "project_name", "Project name")
+                    .map_err(|e| e.english())?;
+            let branch = config_field(cfg, "cloudflare_pages", "branch")
+                .or_else(|| crate::git::branch(root).ok().filter(|b| !b.is_empty()))
+                .unwrap_or_else(|| "main".to_string());
+
+            log(
+                "info",
+                &format!("--- Step 1/2: Deploying Cloudflare Pages (Frontend) ---"),
+            );
+            log(
+                "info",
+                &format!("Triggering Cloudflare Pages deploy for '{project}' (branch {branch})..."),
+            );
+            let deployment = trigger_pages_deployment(&token, &account_id, &project, &branch)
+                .map_err(|e| e.english())?;
+            log(
+                "success",
+                &format!("Cloudflare deployment created (id: {})", deployment.id),
+            );
+
+            log(
+                "info",
+                "--- Step 2/2: Deploying Cloudflare Worker (Backend & Sync) ---",
+            );
+            worker_deploy(&token, &account_id, &worker_dir(root))
+                .map_err(|e| e.english())?;
+
+            Ok(deployment.url)
+        }
+        other => Err(unsupported_provider_message(other)),
+    }
+}
+
 /// The details a successful test reports, in the shape the Tauri command sends.
 pub fn connection_details(project: &PagesProject) -> Value {
     json!({ "project": project.name, "subdomain": project.subdomain })
@@ -679,5 +873,70 @@ mod trigger_tests {
         assert!(refused.english().starts_with("Cloudflare API 400: "));
         assert!(refused.english().contains("no"));
         assert_eq!(refused.status(), None);
+    }
+}
+
+#[cfg(test)]
+mod orchestration_tests {
+    use super::*;
+
+    fn cfg() -> Value {
+        json!({
+            "deploy": {
+                "cloudflare_pages": {
+                    "api_token": "t",
+                    "account_id": "acct",
+                    "project_name": "site",
+                    "branch": "dev"
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn a_config_field_is_read_from_the_provider_block_or_refused_by_name() {
+        assert_eq!(config_field(&cfg(), "cloudflare_pages", "project_name"), Some("site".to_string()));
+        assert_eq!(config_field(&cfg(), "cloudflare_pages", "branch"), Some("dev".to_string()));
+        assert_eq!(config_field(&cfg(), "cloudflare_pages", "missing"), None);
+        assert_eq!(config_field(&json!({}), "cloudflare_pages", "api_token"), None);
+        // A field that is only spaces is empty, not a value.
+        let blank = json!({ "deploy": { "cloudflare_pages": { "api_token": "   " } } });
+        assert_eq!(config_field(&blank, "cloudflare_pages", "api_token"), None);
+        let err = require_config_field(&blank, "cloudflare_pages", "api_token", "API token")
+            .unwrap_err();
+        assert_eq!(err, DeployError::MissingField("API token"));
+    }
+
+    #[test]
+    fn wrangler_is_invoked_through_whichever_launcher_is_installed() {
+        assert_eq!(wrangler_args("npx"), Some(vec!["wrangler", "deploy"]));
+        assert_eq!(wrangler_args("bunx"), Some(vec!["wrangler", "deploy"]));
+        assert_eq!(wrangler_args("wrangler"), Some(vec!["deploy"]));
+        assert_eq!(wrangler_args("pnpm"), None);
+    }
+
+    #[test]
+    fn a_wrangler_failure_quotes_its_last_line_and_its_exit() {
+        let msg = wrangler_failure(Some(1), "\nfirst line\nError: no such binding\n");
+        assert_eq!(msg, "Wrangler deploy failed (exit 1): Error: no such binding");
+        // Nothing on stderr is still a sentence rather than an empty tail.
+        let bare = wrangler_failure(None, "   \n");
+        assert!(bare.contains("no reason was reported"), "{bare}");
+    }
+
+    #[test]
+    fn a_project_with_no_worker_folder_has_nothing_to_deploy_and_that_is_not_a_failure() {
+        let dir = std::env::temp_dir().join(format!("osler-noworker-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(worker_deploy("t", "acct", &dir).is_ok());
+    }
+
+    #[test]
+    fn an_unsupported_provider_is_named_rather_than_silently_ignored() {
+        let msg = unsupported_provider_message("vercel");
+        assert!(msg.contains("vercel"), "{msg}");
+        let root = std::env::temp_dir();
+        let err = run("vercel", &root, &cfg()).unwrap_err();
+        assert!(err.contains("vercel"), "{err}");
     }
 }

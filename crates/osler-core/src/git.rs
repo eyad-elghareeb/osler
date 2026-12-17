@@ -191,7 +191,13 @@ pub fn commit(root: &Path, message: &str) -> Result<String, String> {
 /// writes the reason to stderr, and reporting success would tell the owner
 /// their content shipped when nothing left the machine.
 pub fn push(root: &Path) -> Result<String, Failure> {
-    let out = run_timed(root, &["push"], 60).map_err(|e| Failure {
+    push_timeout(root, 60)
+}
+
+/// The same, with the caller's own deadline: a deploy gives the push 20 seconds
+/// and carries on if it does not make it.
+pub fn push_timeout(root: &Path, secs: u64) -> Result<String, Failure> {
+    let out = run_timed(root, &["push"], secs).map_err(|e| Failure {
         verb: "push".to_string(),
         status: "no exit".to_string(),
         detail: format!("git did not finish: {e}"),

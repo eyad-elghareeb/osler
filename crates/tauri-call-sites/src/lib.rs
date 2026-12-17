@@ -98,6 +98,11 @@ pub fn pages_deployment(account_id: &str, project: &str, branch: &str) -> serde_
     })
 }
 
+/// `deploy.rs` — `run_deploy`: the whole sequence, handed to the core.
+pub fn run_deploy(provider: &str, root: &Path, cfg: &serde_json::Value) -> Result<String, String> {
+    osler_core::deploy::run(provider, root, cfg)
+}
+
 /// `deploy.rs` — the deploy state slot, its log, its status and its stop.
 pub fn deploy_slot_round_trip() -> serde_json::Value {
     osler_core::deploy::lock().reset("cloudflare_pages");

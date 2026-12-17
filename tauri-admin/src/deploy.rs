@@ -357,15 +357,6 @@ pub async fn clear_deploy_logs() -> Value {
     json!({ "cleared": true })
 }
 
-/// Check if the deploy has been requested to stop. Call between steps so the
-/// user's cancellation takes effect promptly.
-fn stop_if_requested() -> Result<(), String> {
-    if osler_core::deploy::stop_requested() {
-        return Err(osler_core::deploy::stopped_error());
-    }
-    Ok(())
-}
-
 /* ═══════════════════════════════════════════════════════════════════════
    Helpers — config merge, redaction
    ═══════════════════════════════════════════════════════════════════════ */
@@ -483,58 +474,12 @@ fn run_deploy(
     cfg: &Value,
     _skip_build: bool,
 ) -> Result<String, String> {
-    log_info(format!("Starting {} deploy", provider));
-    stop_if_requested()?;
-
-    // Other providers (Vercel, GitHub Pages, Netlify) deploy cloud-side via REST API / Git remote
-    // without invoking local build tasks on the user's local system.
-    // Cloudflare deploys everything: Pages (Frontend) + Worker (Backend & Sync).
-
-    // Step 1 — Push current branch to remote (non-blocking, capped at 20s) if configured
-    log_info("Pushing current branch to remote… (capped at 20s; non-blocking)");
-    stop_if_requested()?;
-    match git_push_quiet(root, 20) {
-        Ok(()) => log_ok("Git push complete."),
-        Err(e) => log_warn(format!("Git push skipped or failed (continuing with deploy anyway): {}", e)),
-    }
-
-    // Step 2 — Dispatch to provider pipeline.
-    log_info(format!("Phase: dispatching to provider '{}'", provider));
-    stop_if_requested()?;
-    let url = match provider {
-        "cloudflare_pages" | "cloudflare" => {
-            log_info("Checkpoint: calling deploy_cloudflare (Pages + Worker)…");
-            let r = deploy_cloudflare_everything(root, cfg)?;
-            log_info("Checkpoint: deploy_cloudflare returned");
-            r
-        }
-        other => return Err(unsupported_provider_message(other)),
-    };
-
-    Ok(url)
+    // The whole sequence - the branch push, Pages, then the Worker, with the
+    // stop checked between steps - is osler-core's now: the native window
+    // deploys through the same function.
+    osler_core::deploy::run(provider, root, cfg)
 }
 
-fn git_push_quiet(root: &Path, secs: u64) -> Result<(), String> {
-    let mut cmd = std::process::Command::new("git");
-    cmd.args(["push"]).current_dir(root);
-    // Suppress credential prompts so git push fails fast instead of hanging
-    // on GCM or SSH passphrase dialogs.
-    cmd.env("GIT_TERMINAL_PROMPT", "0");
-    // Also neutralise SSH askpass helpers that bypass GIT_TERMINAL_PROMPT.
-    cmd.env("SSH_ASKPASS", "");
-    cmd.env("SSH_ASKPASS_REQUIRE", "never");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let out = run_cmd_timeout(cmd, secs).map_err(|e| format!("Git push failed: {}", e))?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).to_string());
-    }
-    Ok(())
-}
 
 /// Run a command with a timeout (in seconds). Kills the process if it does not
 /// complete within the limit, preventing orphaned processes that would otherwise
@@ -580,13 +525,6 @@ pub(crate) fn run_cmd_timeout(mut cmd: std::process::Command, secs: u64) -> Resu
     }
 }
 
-fn build_cloudflare_client() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(300))
-        .build()
-}
-
 fn test_cloudflare_pages(cfg: &Value) -> Result<Value, String> {
     let token = read_field_or_err(cfg, "cloudflare_pages", "api_token", "API token")?;
     let account_id = read_field_or_err(cfg, "cloudflare_pages", "account_id", "Account ID")?;
@@ -611,54 +549,7 @@ fn test_cloudflare_pages(cfg: &Value) -> Result<Value, String> {
     Ok(json!({ "project": name, "subdomain": subdomain }))
 }
 
-fn deploy_cloudflare_pages(root: &Path, cfg: &Value) -> Result<String, String> {
-    let token = read_field_or_err(cfg, "cloudflare_pages", "api_token", "API token")?;
-    let account_id = read_field_or_err(cfg, "cloudflare_pages", "account_id", "Account ID")?;
-    let project = read_field_or_err(cfg, "cloudflare_pages", "project_name", "Project name")?;
-    let branch = read_field(cfg, "cloudflare_pages", "branch").unwrap_or_else(|| crate::commands::git_branch_string(root).unwrap_or_else(|_| "main".to_string()));
 
-    log_info(format!("Triggering Cloudflare Pages deploy for '{}' (branch {})…", project, branch));
-
-    let client = build_cloudflare_client();
-    // The address, the multipart body and the answer's shape are osler-core's:
-    // the native window triggers the same deployment.
-    let url = osler_core::deploy::deployments_url(&account_id, &project);
-    let boundary = format!("------------------------{}", now_millis());
-    let body = osler_core::deploy::pages_deployment_body(&branch, &boundary);
-    log_info("Cloudflare deploy: POST deployment (300s timeout)…");
-    let resp = bearer_post!(client, &url, token)
-        .set("Content-Type", &format!("multipart/form-data; boundary={}", boundary))
-        .send_bytes(&body)
-        .map_err(|e| e.to_string())?;
-    log_info("Cloudflare deploy: response received");
-
-    let status = resp.status();
-    let text = resp.into_string().map_err(|e| e.to_string())?;
-    if status < 200 || status >= 300 {
-        return Err(osler_core::deploy::deployment_refusal(status, &text));
-    }
-    let json: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    let deployment = osler_core::deploy::parse_deployment(&json, &account_id, &project);
-    log_ok(format!("Cloudflare deployment created (id: {})", deployment.id));
-    Ok(deployment.url)
-}
-
-fn deploy_cloudflare_everything(root: &Path, cfg: &Value) -> Result<String, String> {
-    let token = read_field_or_err(cfg, "cloudflare_pages", "api_token", "API token")?;
-    let account_id = read_field_or_err(cfg, "cloudflare_pages", "account_id", "Account ID")?;
-
-    // Step 1/2: Deploy Cloudflare Pages (Frontend web app)
-    log_info("--- Step 1/2: Deploying Cloudflare Pages (Frontend) ---");
-    let pages_url = deploy_cloudflare_pages(root, cfg)?;
-
-    // Step 2/2: Deploy Cloudflare Worker (Backend & Sync) — a failure here
-    // fails the whole pipeline: the frontend is useless without its backend,
-    // so swallowing the error would report success on a broken deploy.
-    log_info("--- Step 2/2: Deploying Cloudflare Worker (Backend & Sync) ---");
-    deploy_cloudflare_worker(root, &token, &account_id)?;
-
-    Ok(pages_url)
-}
 
 /// The Cloudflare API token and account id this instance already deploys with.
 /// `wrangler tail` reads with the same credentials, so a Worker command needs no
@@ -670,57 +561,6 @@ pub(crate) fn cloudflare_credentials(root: &Path) -> Option<(String, String)> {
     Some((token, account_id))
 }
 
-fn deploy_cloudflare_worker(root: &Path, token: &str, account_id: &str) -> Result<(), String> {
-    let worker_dir = root.join("cloudflare").join("worker");
-    if !worker_dir.is_dir() {
-        log_info("No cloudflare/worker directory found — skipping Worker deploy.");
-        return Ok(());
-    }
-
-    log_info("Deploying Cloudflare Worker backend from cloudflare/worker…");
-
-    // Attempt Wrangler CLI execution first
-    let pm = which::which("npx")
-        .map(|_| "npx")
-        .or_else(|_| which::which("bunx").map(|_| "bunx"))
-        .or_else(|_| which::which("wrangler").map(|_| "wrangler"));
-
-    let wrangler_res = if let Ok(cmd_name) = pm {
-        let mut cmd = std::process::Command::new(cmd_name);
-        if cmd_name == "npx" || cmd_name == "bunx" {
-            cmd.args(["wrangler", "deploy"]);
-        } else {
-            cmd.args(["deploy"]);
-        }
-        cmd.current_dir(&worker_dir);
-        cmd.env("CLOUDFLARE_API_TOKEN", token);
-        cmd.env("CLOUDFLARE_ACCOUNT_ID", account_id);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        run_cmd_timeout(cmd, 120)
-    } else {
-        Err("Wrangler CLI not found on local system PATH".to_string())
-    };
-
-    // Wrangler is the only correct deploy path: a raw API upload cannot carry
-    // the Worker's module graph, bindings, or Durable Object migration.
-    match wrangler_res {
-        Ok(out) if out.status.success() => {
-            log_ok("Cloudflare Worker deployed successfully via Wrangler.");
-            Ok(())
-        }
-        Ok(out) => Err(format!(
-            "Wrangler deploy failed (exit {}): {}",
-            out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stderr).trim()
-        )),
-        Err(e) => Err(format!("Wrangler CLI could not be executed: {e}")),
-    }
-}
 
 /* ═══════════════════════════════════════════════════════════════════════
    Direct CLI deployment commands (npm run deploy:pages / deploy:worker / full-stack)

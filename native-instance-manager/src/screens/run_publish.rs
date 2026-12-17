@@ -1201,6 +1201,8 @@ impl RunPublish {
                 "test_deploy_connection" => self.test_cloudflare(lang),
                 "deploy_status" => self.read_deploy_status(),
                 "deploy_pages_cli" => self.deploy_pages(lang),
+                "deploy_worker_cli" => self.deploy_worker(lang),
+                "deploy_cloudflare_full_stack" => self.deploy_full_stack(lang),
                 "stop_runner" => {
                     osler_core::deploy::cancel();
                     self.read_deploy_status();
@@ -1265,6 +1267,75 @@ impl RunPublish {
                     .replace("{why}", &self.deploy_error_text(lang, &e))
             }
         }
+    }
+
+    /// The Cloudflare fields this project holds, as the core wants them.
+    fn cloudflare_fields(&self, root: &std::path::Path) -> Value {
+        let config = std::fs::read_to_string(root.join("public").join("osler.config.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .unwrap_or(Value::Null);
+        config
+            .get("deploy")
+            .and_then(|d| d.get("cloudflare_pages"))
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+
+    /// Deploy the Worker alone, through the Wrangler CLI.
+    fn deploy_worker(&mut self, lang: Lang) {
+        self.note = None;
+        self.deploy_test.clear();
+        self.deploy_link.clear();
+        let Some(root) = self.root.clone() else {
+            self.deploy_test = i18n::t(lang, "build.noProject").to_string();
+            return;
+        };
+        let cf = self.cloudflare_fields(&root);
+        let token = text_of(&cf, "api_token");
+        let account = if self.account_id.trim().is_empty() {
+            text_of(&cf, "account_id")
+        } else {
+            self.account_id.trim().to_string()
+        };
+        let dir = osler_core::deploy::worker_dir(&root);
+        match osler_core::deploy::worker_deploy(&token, &account, &dir) {
+            Ok(()) => {
+                self.deploy_test = i18n::t(lang, "deploy.worker.started").to_string();
+                self.read_deploy_status();
+            }
+            Err(e) => {
+                self.deploy_test = i18n::t(lang, "deploy.worker.failed")
+                    .replace("{why}", &self.deploy_error_text(lang, &e))
+            }
+        }
+    }
+
+    /// Deploy Pages and the Worker in one run, through the same sequence the
+    /// Tauri app uses: push the branch, then Pages, then the Worker.
+    fn deploy_full_stack(&mut self, lang: Lang) {
+        self.note = None;
+        self.deploy_test.clear();
+        self.deploy_link.clear();
+        let Some(root) = self.root.clone() else {
+            self.deploy_test = i18n::t(lang, "build.noProject").to_string();
+            return;
+        };
+        let cf = self.cloudflare_fields(&root);
+        let cfg = serde_json::json!({ "deploy": { "cloudflare_pages": cf } });
+        osler_core::deploy::lock().reset("cloudflare_pages");
+        match osler_core::deploy::run("cloudflare_pages", &root, &cfg) {
+            Ok(url) => {
+                osler_core::deploy::lock().finish(Ok(url.clone()));
+                self.deploy_test = i18n::t(lang, "deploy.full.started").to_string();
+                self.deploy_link = url;
+            }
+            Err(why) => {
+                osler_core::deploy::lock().finish(Err(why.clone()));
+                self.deploy_test = i18n::t(lang, "deploy.full.failed").replace("{why}", &why);
+            }
+        }
+        self.read_deploy_status();
     }
 
     /// Read the shared deploy slot: what a deploy in either window is doing,
