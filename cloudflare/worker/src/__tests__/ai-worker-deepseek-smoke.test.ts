@@ -107,7 +107,9 @@ describe("DeepSeek smoke: the stream that comes back", () => {
       funding: "student",
       feature: "explain",
       userId: "user-42",
-      costUsd: estimateCostUsd(flash, usage),
+      // A fixed off-peak instant: the default is the wall clock, and this assertion
+      // is about the arithmetic, not about when the suite happens to run.
+      costUsd: estimateCostUsd(flash, usage, new Date("2026-12-16T22:00:00Z")),
     };
 
     const relay = new UsageRelay();

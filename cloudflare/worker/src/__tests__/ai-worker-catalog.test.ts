@@ -9,15 +9,29 @@ import {
 
 const flash = findModel("deepseek/deepseek-flash")!;
 
+// estimateCostUsd takes an instant and defaults to `new Date()`, and DeepSeek
+// doubles its rates between 01:00-04:00 and 06:00-10:00 UTC on weekdays. These
+// tests used to assert the off-peak arithmetic while reading the clock, so they
+// passed all evening and failed the moment CI ran inside a peak window: on
+// 17 Dec at 07:35 UTC the code returned exactly 2x the expected number, which is
+// the peak multiplier doing its job. Both windows are now pinned.
+const OFF_PEAK = new Date("2026-12-16T22:00:00Z"); // Wednesday 22:00 UTC
+const PEAK = new Date("2026-12-17T07:00:00Z"); // Thursday 07:00 UTC, inside 06:00-10:00
+
 describe("AI worker: cost estimation", () => {
   it("prices a 900-in, 400-out explanation at the off-peak rate", () => {
     // 900 * 0.15/M + 400 * 0.60/M = 0.000135 + 0.00024
-    expect(estimateCostUsd(flash, { input: 900, output: 400, cachedInput: 0 })).toBeCloseTo(0.000375, 9);
+    expect(estimateCostUsd(flash, { input: 900, output: 400, cachedInput: 0 }, OFF_PEAK)).toBeCloseTo(0.000375, 9);
+  });
+
+  it("doubles the same call inside a peak window", () => {
+    // 0.000375 off-peak x the catalog's multiplier of 2.
+    expect(estimateCostUsd(flash, { input: 900, output: 400, cachedInput: 0 }, PEAK)).toBeCloseTo(0.00075, 9);
   });
 
   it("bills cached input at its own rate", () => {
-    const uncached = estimateCostUsd(flash, { input: 1000, output: 0, cachedInput: 0 });
-    const cached = estimateCostUsd(flash, { input: 1000, output: 0, cachedInput: 1000 });
+    const uncached = estimateCostUsd(flash, { input: 1000, output: 0, cachedInput: 0 }, OFF_PEAK);
+    const cached = estimateCostUsd(flash, { input: 1000, output: 0, cachedInput: 1000 }, OFF_PEAK);
     expect(cached).toBeLessThan(uncached);
     // 1000 cached tokens at $0.003 per 1M
 expect(cached).toBeCloseTo(0.000003, 12);
