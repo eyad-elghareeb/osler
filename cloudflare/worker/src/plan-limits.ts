@@ -44,6 +44,8 @@ export interface PlanLimits {
   analyticsPresenceDailyWriteCap: number;
   /** Analytics js_error rows/day. */
   analyticsJsErrorDailyWriteCap: number;
+  /** Per-item question-quality counter rows/day (see question-quality.ts). */
+  questionStatsDailyWriteCap: number;
   /** Per-invocation subrequest ledger for bulk tools and pack copies. */
   opBudget: number;
   /** Multiplier applied to every per-IP and per-user rate-limit bucket. */
@@ -67,6 +69,11 @@ export const FREE_LIMITS: PlanLimits = {
   analyticsDailyWriteCap: 12_000,
   analyticsPresenceDailyWriteCap: 10_000,
   analyticsJsErrorDailyWriteCap: 2_000,
+  // One row per answered item per finished session (~40 for a normal quiz).
+  // 20K leaves room for ~500 sessions a day, well past what a free instance
+  // does, while the account-wide D1 write ceiling stays intact for sync,
+  // login and content.
+  questionStatsDailyWriteCap: 20_000,
   opBudget: 40,
   rateMultiplier: 1,
   staleUploadAbortLimit: 100,
@@ -85,6 +92,7 @@ export const PAID_LIMITS: PlanLimits = {
   analyticsDailyWriteCap: 120_000,
   analyticsPresenceDailyWriteCap: 100_000,
   analyticsJsErrorDailyWriteCap: 20_000,
+  questionStatsDailyWriteCap: 200_000,
   opBudget: 900,
   rateMultiplier: 2,
   staleUploadAbortLimit: 400,
@@ -115,6 +123,7 @@ export const PLAN_LIMIT_NAMES: Array<{ key: keyof PlanLimits; label: string }> =
   { key: "analyticsDailyWriteCap", label: "Analytics events/day" },
   { key: "analyticsPresenceDailyWriteCap", label: "Analytics presence rows/day" },
   { key: "analyticsJsErrorDailyWriteCap", label: "Analytics error rows/day" },
+  { key: "questionStatsDailyWriteCap", label: "Question-quality counter rows/day" },
   { key: "opBudget", label: "Subrequests per bulk run" },
   { key: "rateMultiplier", label: "Rate-limit multiplier" },
   { key: "staleUploadAbortLimit", label: "Abandoned uploads aborted per cron run" },

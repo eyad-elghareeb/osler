@@ -1598,6 +1598,63 @@ export const questionStatsApi = {
   detail:  (uid: string) => req<AdminQuestionStatsDetail>(`/v1/admin/analytics/question-stats?uid=${encodeURIComponent(uid)}`),
 };
 
+/* ── Question quality (per-item difficulty, discrimination, distractors) ──
+ * Derived from finished study sessions by the sync path, so these numbers are
+ * all-time and update as students study. Every threshold is applied server
+ * side; the panel only renders what it is given. */
+
+export interface QuestionQualityPack {
+  uid: string;
+  items: number;
+  attempts: number;
+  correct: number;
+  skipped: number;
+  updatedAt: number;
+}
+
+export type QuestionQualitySeverity = "high" | "medium" | "low";
+export type QuestionQualityDifficultyBand = "very_hard" | "hard" | "good" | "easy" | "too_easy" | "unknown";
+export type QuestionQualityDiscriminationBand =
+  | "excellent" | "good" | "marginal" | "weak" | "none" | "negative" | "unknown";
+
+export interface QuestionQualityFlag {
+  code: "non_discriminating" | "distractor_beats_key" | "negative_discrimination" | "below_chance" | "avoided" | "disputed";
+  severity: QuestionQualitySeverity;
+}
+
+export interface QuestionQualityItem {
+  packUid: string;
+  itemId: string;
+  attempts: number;
+  correct: number;
+  wrong: number;
+  skipped: number;
+  /** Difficulty index (p-value), 0..1. */
+  difficulty: number | null;
+  skipRate: number;
+  flagRate: number;
+  revealRate: number;
+  /** Point-biserial discrimination; null under the minimum sample. */
+  discrimination: number | null;
+  insufficientSample: boolean;
+  meanMs: number | null;
+  p50Ms: number | null;
+  p90Ms: number | null;
+  options: Array<{ index: number; chosen: number; share: number; upperShare: number }>;
+  flags: QuestionQualityFlag[];
+  severity: QuestionQualitySeverity | null;
+  difficultyBand: QuestionQualityDifficultyBand;
+  discriminationBand: QuestionQualityDiscriminationBand;
+}
+
+export const questionQualityApi = {
+  packs: () => req<{ packs: QuestionQualityPack[] }>("/v1/admin/analytics/question-quality"),
+  items: (pack: string) =>
+    req<{ pack: string; items: QuestionQualityItem[] }>(
+      `/v1/admin/analytics/question-quality?pack=${encodeURIComponent(pack)}`,
+    ),
+};
+
 // ── Gemini key management (per-user, stored in D1) ──────────────────────────
 //
 // These endpoints live on /v1/account/* (not /v1/admin/*) so any signed-in
