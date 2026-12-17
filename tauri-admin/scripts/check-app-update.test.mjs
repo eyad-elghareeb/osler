@@ -75,7 +75,12 @@ test("downloading without verifying is caught", () => {
 });
 
 test("fetching by asset id instead of a supplied url is caught", () => {
-  const broken = { ...files, appUpdateRs: files.appUpdateRs.replace("releases/assets/{}", "releases/download/tag/file") };
+  // replaceAll, not replace: the app builds that asset URL in two places now,
+  // one for the picked asset and one for the signature beside it. Replacing the
+  // first left the second in place, so the checker still found what it looks for
+  // and this test asserted against an empty list of problems instead of a
+  // failure. Caught by dev's CI on 17 Dec, not by the test.
+  const broken = { ...files, appUpdateRs: files.appUpdateRs.replaceAll("releases/assets/{}", "releases/download/tag/file") };
   assert.match(checkAppUpdate(broken).join("; "), /no longer fetched by its asset id/);
 });
 

@@ -14,6 +14,7 @@ pub mod dashboard;
 pub mod instance_gen;
 pub mod instances;
 pub mod prereq;
+pub mod run_publish;
 pub mod updater;
 pub mod wizard;
 
