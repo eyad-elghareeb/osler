@@ -81,6 +81,14 @@ function Measure-OldAppClose([string]$Label, [int]$Seconds = 60) {
     Write-Output ("PROBE ({0}): the old app was still running {1}s after its window was closed." -f $Label, $Seconds)
     Show-OslerWindowState "close probe: $Label"
 }
+function Show-TransitionError {
+    $file = Join-Path $config 'last-transition-error.txt'
+    if (Test-Path -LiteralPath $file) {
+        Write-Output ('TRANSITION ERROR: ' + (Get-Content -Raw -LiteralPath $file).Trim())
+    } else {
+        Write-Output 'TRANSITION ERROR: the controller left no reason file.'
+    }
+}
 function Show-OslerWindowState([string]$Label) {
     Write-Output "STATE ($Label): the old app's processes and every top-level window on this desktop"
     $any = $false
@@ -180,10 +188,12 @@ Check-Sha $nativeSettings $invalidHash
 Check-Sha $exe $legacyExeHash
 Check-Sha $registry $registryHash
 Show-OslerWindowState 'right after the refused candidate installer exited'
+Show-TransitionError
 try {
     [void](Wait-For { Running-Gui } 'The rejected transition did not leave the old app launchable.' 90)
 } catch {
     Show-OslerWindowState 'after waiting for the relaunched old app'
+    Show-TransitionError
     throw
 }
 & powershell.exe -NoProfile -STA -File (Join-Path $PSScriptRoot 'seed-legacy-ui.ps1') -GuiPath $exe -AssertArabicOnly

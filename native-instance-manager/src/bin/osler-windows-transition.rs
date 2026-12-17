@@ -278,12 +278,12 @@ mod windows {
         name
     }
 
-    /// Child processes of the given ids, from the same snapshot the pid lookup
+    /// Descendants of the given ids, from the same snapshot the pid lookup
     /// uses. A job started from the old app keeps running in its own process, so
-    /// this is what says whether stopping the shell would leave work behind. The
-    /// browser's own helper processes are children too and are not work: they
-    /// are the reason the shell is still there after its window closed.
-    fn has_children(ids: &BTreeSet<u32>) -> Result<bool, String> {
+    /// this is what says whether stopping the shell would leave work behind.
+    /// Shells and the browser's own helpers are not work: they are what the app
+    /// leaves lying around, and counting them refused every update.
+    fn has_work_descendants(ids: &BTreeSet<u32>) -> Result<bool, String> {
         let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if raw == INVALID_HANDLE_VALUE {
             return Err(last_error());
@@ -291,15 +291,34 @@ mod windows {
         let snap = Handle(raw);
         let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut tree: Vec<(u32, u32, String)> = Vec::new();
         let mut state = unsafe { Process32FirstW(snap.0, &mut entry) };
         while state != 0 {
-            if ids.contains(&entry.th32ParentProcessID)
-                && !ids.contains(&entry.th32ProcessID)
-                && !image_name(&entry).eq_ignore_ascii_case("msedgewebview2.exe")
-            {
-                return Ok(true);
-            }
+            tree.push((
+                entry.th32ProcessID,
+                entry.th32ParentProcessID,
+                image_name(&entry),
+            ));
             state = unsafe { Process32NextW(snap.0, &mut entry) };
+        }
+        let mut frontier: Vec<u32> = ids.iter().copied().collect();
+        let mut seen: BTreeSet<u32> = ids.clone();
+        while let Some(parent) = frontier.pop() {
+            for (pid, ppid, name) in &tree {
+                if *ppid != parent || seen.contains(pid) {
+                    continue;
+                }
+                seen.insert(*pid);
+                frontier.push(*pid);
+                let idle = name.eq_ignore_ascii_case("msedgewebview2.exe")
+                    || name.eq_ignore_ascii_case("cmd.exe")
+                    || name.eq_ignore_ascii_case("conhost.exe")
+                    || name.eq_ignore_ascii_case("OpenConsole.exe")
+                    || name.eq_ignore_ascii_case("WerFault.exe");
+                if !idle {
+                    return Ok(true);
+                }
+            }
         }
         Ok(false)
     }
@@ -350,7 +369,7 @@ mod windows {
         if windowed(&remaining) {
             return Err("The current app is still open. No installation was changed.".into());
         }
-        if has_children(&remaining)? {
+        if has_work_descendants(&remaining)? {
             return Err(
                 "A job started from the app is still running. Reopen Osler Instance Manager from its shortcut, and run the update again once that job has finished."
                     .into(),
@@ -367,6 +386,21 @@ mod windows {
             std::thread::sleep(Duration::from_millis(200));
         }
         Err("The current app did not close. No installation was changed.".into())
+    }
+
+    /// The message the owner sees in the installer box is short by design; this
+    /// keeps the full reason next to his settings so a failed update can be
+    /// explained without guessing. Cleared by the next update that works.
+    fn record_error(config: &Path, result: &Result<(), String>) {
+        let file = config.join("last-transition-error.txt");
+        match result {
+            Ok(()) => {
+                let _ = fs::remove_file(&file);
+            }
+            Err(error) => {
+                let _ = fs::write(&file, format!("{error}\n"));
+            }
+        }
     }
 
     fn wait(child: &mut Child, time: Duration) -> Result<(), String> {
@@ -488,7 +522,13 @@ mod windows {
             fs::create_dir(&config).map_err(|e| e.to_string())?;
         }
         let roots = Roots::existing(&install, &config)?;
-        let had_old_window = close_old(&old)?;
+        let had_old_window = match close_old(&old) {
+            Ok(value) => value,
+            Err(error) => {
+                record_error(&config, &Err(error.clone()));
+                return Err(error);
+            }
+        };
         let result = (|| {
             let settings = if copy_storage(local.data_local_dir(), &stage)? {
                 let mut child = Command::new(&bridge)
@@ -538,6 +578,7 @@ mod windows {
         if result.is_err() && had_old_window && digest(&old).ok() == Some(old_hash) {
             let _ = Command::new(&old).spawn();
         }
+        record_error(&config, &result);
         result
     }
 }
