@@ -233,7 +233,12 @@ fn wait_for_exit(child: Arc<Mutex<Child>>) {
         match status {
             Ok(s) => {
                 g.exit_code = s.code();
-                g.push("exit", &format!("Exited with code {:?}", s.code()));
+                // Not `{:?}`: that printed `Some(0)` into the window's log.
+                let text = match s.code() {
+                    Some(code) => format!("Exited with code {code}"),
+                    None => "Exited without a code".to_string(),
+                };
+                g.push("exit", &text);
             }
             Err(e) => {
                 g.exit_code = Some(-1);
