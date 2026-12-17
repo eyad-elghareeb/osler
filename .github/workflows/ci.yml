@@ -18,7 +18,8 @@ on:
         default: false
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # A manual desktop fixture run must not cancel ordinary CI on the branch.
+  group: ci-${{ github.ref }}${{ (inputs['windows-transition'] || inputs['windows-legacy-only']) && '-desktop-fixture' || '' }}
   cancel-in-progress: true
 
 jobs:
