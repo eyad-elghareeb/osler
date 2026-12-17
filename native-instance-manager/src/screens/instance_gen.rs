@@ -54,6 +54,15 @@ pub struct InstanceGen {
     error: Option<&'static str>,
     /// The folder dialog's answer, when one is open.
     dir_rx: Option<std::sync::mpsc::Receiver<Option<std::path::PathBuf>>>,
+    /// Step 3's technical names, filled from the site name the way the
+    /// reference's autofillCloudNames fills them.
+    project_name: String,
+    worker_name: String,
+    d1_name: String,
+    r2_name: String,
+    allowed_origin: String,
+    /// Whether the names have been seeded from the site name this session.
+    cloud_seeded: bool,
     /// The prerequisite probe's answer for step 1, and the thread still running.
     prereq: Option<osler_core::prereq::PrereqsReport>,
     prereq_rx: Option<std::sync::mpsc::Receiver<Result<osler_core::prereq::PrereqsReport, String>>>,
@@ -82,6 +91,12 @@ impl Default for InstanceGen {
             include_sample: true,
             error: None,
             dir_rx: None,
+            project_name: "osler".to_string(),
+            worker_name: "osler-cloud".to_string(),
+            d1_name: "osler-cloud".to_string(),
+            r2_name: "osler-content".to_string(),
+            allowed_origin: "http://localhost:3000".to_string(),
+            cloud_seeded: false,
             prereq: None,
             prereq_rx: None,
             prereq_error: None,
@@ -122,10 +137,134 @@ fn slugify(name: &str) -> String {
 }
 
 impl InstanceGen {
+    /// The reference's autofillCloudNames: the technical names follow the site
+    /// name, but only while they still hold their generic defaults, so a name
+    /// typed by hand is never overwritten.
+    fn autofill_cloud_names(&mut self) {
+        let slug = slugify(&self.site_name);
+        if self.project_name == "osler" {
+            self.project_name = slug.clone();
+        }
+        if self.worker_name == "osler-cloud" {
+            self.worker_name = format!("{slug}-cloud");
+        }
+        if self.d1_name == "osler-cloud" {
+            self.d1_name = format!("{slug}-db");
+        }
+        if self.r2_name == "osler-content" {
+            self.r2_name = format!("{slug}-content");
+        }
+        if self.allowed_origin == "http://localhost:3000" {
+            self.allowed_origin = format!("https://{slug}.pages.dev");
+        }
+    }
+
+    /// Step 3, the Cloudflare stack: the five technical names the deploy will
+    /// create, then the R2 hosting note. The R2 and Workers panels, the
+    /// advanced settings and the Google card are not built yet.
+    fn cloud_step(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        if !self.cloud_seeded {
+            self.cloud_seeded = true;
+            self.autofill_cloud_names();
+        }
+        card(ui, lang, theme, |ui| {
+            ui.with_layout(column(lang), |ui| {
+                ui.add(Label::new(i18n::t(lang, "instance.cloud.title")).font(TextRole::Headline));
+                ui.add_space(4.0);
+                ui.add(
+                    Label::new(i18n::t(lang, "instance.cloud.namesAuto"))
+                        .text_size(12.5)
+                        .color(theme.muted()),
+                );
+                ui.add_space(14.0);
+
+                let gap = 12.0;
+                let cell = (ui.available_width() - gap) / 2.0;
+                let mut project = std::mem::take(&mut self.project_name);
+                let mut worker = std::mem::take(&mut self.worker_name);
+                cloud_field_pair(
+                    ui,
+                    lang,
+                    theme,
+                    cell,
+                    ("instance.cloud.projectName", &mut project),
+                    ("instance.cloud.workerName", &mut worker),
+                );
+                self.project_name = project;
+                self.worker_name = worker;
+                ui.add_space(10.0);
+                let mut d1 = std::mem::take(&mut self.d1_name);
+                let mut r2 = std::mem::take(&mut self.r2_name);
+                cloud_field_pair(
+                    ui,
+                    lang,
+                    theme,
+                    cell,
+                    ("instance.cloud.d1Name", &mut d1),
+                    ("instance.cloud.r2Name", &mut r2),
+                );
+                self.d1_name = d1;
+                self.r2_name = r2;
+                ui.add_space(10.0);
+                let mut origin = std::mem::take(&mut self.allowed_origin);
+                cloud_field_pair(
+                    ui,
+                    lang,
+                    theme,
+                    cell,
+                    ("instance.cloud.allowedOrigin", &mut origin),
+                    ("", &mut String::new()),
+                );
+                self.allowed_origin = origin;
+
+                ui.add_space(16.0);
+                egui::Frame::NONE
+                    .fill(theme.accent().gamma_multiply(0.10))
+                    .stroke(Stroke::new(1.0, theme.accent().gamma_multiply(0.30)))
+                    .corner_radius(metrics::RADIUS_SM)
+                    .inner_margin(egui::Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width() - 2.0);
+                        ui.add(
+                            Label::new(i18n::t(lang, "instance.cloud.r2HostingNote"))
+                                .text_size(12.5)
+                                .color(theme.text()),
+                        );
+                    });
+
+                ui.add_space(16.0);
+                let mut back = false;
+                let mut next = false;
+                row_ui(ui, lang, 36.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if secondary_button_for(ui, theme, i18n::t(lang, "common.prev")) {
+                        back = true;
+                    }
+                    if crate::screens::content::primary_button_for(
+                        ui,
+                        theme,
+                        i18n::t(lang, "common.next"),
+                    ) {
+                        next = true;
+                    }
+                });
+                if back {
+                    self.step = 2;
+                }
+                if next {
+                    self.step = 4;
+                }
+            });
+        });
+    }
+
     /// Run the four probes off the UI thread: each one spawns a process.
     fn start_prereq_check(&mut self) {
         if self.prereq_rx.is_some() {
             return;
+        }
+        if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+            eprintln!("OSLER_DEBUG prereq-check-start");
         }
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -478,6 +617,7 @@ impl InstanceGen {
                     ui.with_layout(column(lang), |ui| match self.step {
                         1 => self.prereq_step(ui, lang, theme),
                         2 => self.identity_step(ui, lang, theme),
+                        3 => self.cloud_step(ui, lang, theme),
                         other => self.pending_step(ui, lang, theme, other),
                     });
                 });
@@ -939,6 +1079,51 @@ impl InstanceGen {
             }
         }
     }
+}
+
+
+/// One row of two labelled fields, the way step 3's names grid is laid out.
+fn cloud_field_pair(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    cell: f32,
+    left: (&str, &mut String),
+    right: (&str, &mut String),
+) {
+    let (left_key, left_value) = left;
+    let (right_key, right_value) = right;
+    // A lone field takes the whole row: the reference gives the allowed origin
+    // the width the other names share.
+    let width = if right_key.is_empty() {
+        ui.available_width()
+    } else {
+        cell
+    };
+    row_ui(ui, lang, 58.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        let mut cells: Vec<(&str, &mut String)> = vec![(left_key, left_value)];
+        if !right_key.is_empty() {
+            cells.push((right_key, right_value));
+        }
+        for (key, value) in cells {
+            ui.allocate_ui_with_layout(
+                Vec2::new(width, 58.0),
+                column(lang),
+                |ui| {
+                    ui.set_min_width(width);
+                    ui.add_space(2.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, key))
+                            .text_size(12.0)
+                            .color(theme.muted()),
+                    );
+                    ui.add_space(4.0);
+                    input_box(ui, theme, value, width);
+                },
+            );
+        }
+    });
 }
 
 #[cfg(test)]
