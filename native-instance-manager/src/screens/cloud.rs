@@ -54,6 +54,8 @@ pub struct Cloud {
     /// The log capture: it listens for ten seconds, so it runs on its own thread
     /// and the window keeps drawing while it waits.
     logs: LogsCapture,
+    /// What saving the Worker address said, under the card that asked.
+    worker_msg: String,
     /// What the worker-url and site-url fields hold, per card.
     worker_url: String,
     site_url: String,
@@ -191,6 +193,14 @@ impl Cloud {
                     text_field(ui, lang, theme, "services.worker.apiUrl", &mut self.worker_url);
                     if secondary_button(ui, theme, i18n::t(lang, "services.worker.save")) {
                         pressed = Some("write_config");
+                    }
+                    if !self.worker_msg.is_empty() {
+                        ui.add_space(8.0);
+                        ui.add(
+                            Label::new(self.worker_msg.clone())
+                                .text_size(12.5)
+                                .color(theme.text()),
+                        );
                     }
                     ui.add_space(8.0);
                     let names = self.resource_names();
@@ -376,6 +386,8 @@ impl Cloud {
         if let Some(command) = pressed {
             if command == "setup_check_health" {
                 self.check_health(lang);
+            } else if command == "write_config" {
+                self.save_worker_url(lang);
             } else if command == "worker_logs_capture" {
                 self.start_logs(lang);
                 // The capture ends on another thread. Without this the window
@@ -385,6 +397,42 @@ impl Cloud {
                     .request_repaint_after(std::time::Duration::from_millis(200));
             } else {
                 self.note = Some((not_wired(lang, command), (*name).to_string()));
+            }
+        }
+    }
+
+    /// Save the Worker address into the project's own config.
+    ///
+    /// One field, one file, and nothing else in it changes: the core replaces
+    /// that value in place, so the key order and the rest of the file survive.
+    /// A local write - it reaches Cloudflare for nothing.
+    fn save_worker_url(&mut self, lang: Lang) {
+        self.note = None;
+        self.worker_msg.clear();
+        let Some(root) = self.root.clone() else {
+            self.worker_msg = i18n::t(lang, "services.worker.noProject").to_string();
+            return;
+        };
+        match osler_core::config_edit::set_cloud_api_url(&root, &self.worker_url) {
+            Ok(_) => {
+                self.worker_msg = i18n::t(lang, "services.worker.saved").to_string();
+                // Re-read the file so the card shows what was written, not what
+                // was typed.
+                self.config = std::fs::read_to_string(config_path(&root))
+                    .ok()
+                    .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+                self.seed();
+            }
+            Err(why) => {
+                use osler_core::config_edit::ConfigError as C;
+                let sentence = match &why {
+                    C::Missing => i18n::t(lang, "services.worker.noConfig").to_string(),
+                    C::NoCloudSection => i18n::t(lang, "services.worker.noCloud").to_string(),
+                    C::NoValue => i18n::t(lang, "services.worker.noValue").to_string(),
+                    other => i18n::t(lang, "services.worker.saveFailed")
+                        .replace("{why}", &other.english()),
+                };
+                self.worker_msg = sentence;
             }
         }
     }

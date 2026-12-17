@@ -26,6 +26,7 @@
 // here, and each of those files says so at the top.
 
 pub mod cli;
+pub mod config_edit;
 pub mod content;
 pub mod core_sync;
 pub mod d1;
