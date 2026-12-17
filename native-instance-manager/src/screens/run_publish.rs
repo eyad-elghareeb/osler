@@ -599,7 +599,9 @@ impl RunPublish {
                 "git_pull" => self.git_action(lang, "git.fail.pull", |root| {
                     osler_core::git::pull(root).map(|_| ()).map_err(|f| f.detail)
                 }),
-                _ => self.note = Some((command.to_string(), needs_sentence(lang))),
+                _ => {
+                    self.note = Some((command.to_string(), describe_command(command, lang)))
+                }
             }
         }
     }
@@ -815,7 +817,9 @@ impl RunPublish {
                 "gh_list_user_repos" => self.load_repos(lang),
                 "gh_list_prs" => self.load_prs(lang),
                 "gh_create_pr" => self.open_pr(lang),
-                _ => self.note = Some((command.to_string(), needs_sentence(lang))),
+                _ => {
+                    self.note = Some((command.to_string(), describe_command(command, lang)))
+                }
             }
         }
     }
@@ -1058,7 +1062,9 @@ impl RunPublish {
         if let Some(command) = pressed {
             match command {
                 "test_deploy_connection" => self.test_cloudflare(lang),
-                _ => self.note = Some((command.to_string(), needs_sentence(lang))),
+                _ => {
+                    self.note = Some((command.to_string(), describe_command(command, lang)))
+                }
             }
         }
     }
@@ -1126,6 +1132,34 @@ impl RunPublish {
 /// the hour a repository was pushed to is noise at this size.
 fn short_date(iso: &str) -> String {
     iso.split('T').next().unwrap_or(iso).to_string()
+}
+
+/// What an unwired button will do, then that it does not do it yet.
+///
+/// A button that answers with nothing is the failure this window exists to
+/// remove, so each one names its own action rather than sharing a single
+/// sentence that would read the same for six different buttons.
+fn describe_command(command: &str, lang: Lang) -> String {
+    let what = match command {
+        "deploy_pages_cli" => Some("wired.pages"),
+        "deploy_worker_cli" => Some("wired.worker"),
+        "deploy_cloudflare_full_stack" => Some("wired.full"),
+        "gh_dispatch_deploy" => Some("wired.dispatch"),
+        "deploy_status" => Some("wired.deployStatus"),
+        "stop_runner" => Some("wired.deployStop"),
+        "set_deploy_config" => Some("wired.saveDeploy"),
+        "gh_sign_in" => Some("wired.signIn"),
+        "gh_sign_out" => Some("wired.signOut"),
+        _ => None,
+    };
+    match what {
+        Some(key) => format!(
+            "{} {}",
+            i18n::t(lang, key),
+            i18n::t(lang, "runPublish.needs")
+        ),
+        None => i18n::t(lang, "runPublish.needs").to_string(),
+    }
 }
 
 fn needs_sentence(lang: Lang) -> String {
