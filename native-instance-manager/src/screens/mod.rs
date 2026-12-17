@@ -11,6 +11,7 @@ pub mod cloud;
 pub mod configure;
 pub mod content;
 pub mod dashboard;
+mod guarded_d1;
 pub mod instance_gen;
 pub mod migrations;
 pub mod instances;

@@ -32,6 +32,7 @@ pub mod core_sync;
 pub mod d1;
 pub mod d1_backups;
 pub mod d1_bookmarks;
+pub mod d1_guard;
 pub mod deploy;
 pub mod email_relay;
 pub mod ctx;

@@ -58,11 +58,12 @@ jobs:
           3. It reads the instance list your Tauri app already has, from
              %APPDATA%\com.osler.admin\instances.json. Pick a project root for
              the Configure tabs, the same way the Tauri window asks for one.
-          4. Apply D1 migrations is disabled in Cloud Services. Open Migrations
-             and choose Check status to read pending migrations without applying
-             them. The local SQL backup list, undo points, saved rehearsal
-             result, and R2 index are records, not proof a restore will work.
-             Backup, Apply, Restore and rehearsal are not wired in Migrations.
+          4. Cloud Services D1 Apply now reviews the database identity and
+             pending files first. Only a separate confirmation can apply them,
+             after another check and a fresh saved Time Travel bookmark.
+             This changes the live database; a bookmark does not verify a
+             restore. Use Migrations > Check status to read without applying.
+             Backup, Apply, Restore and rehearsal are disabled on Migrations.
           5. Other Cloud Services and deploy controls can make real changes if
              credentials are available. The Gmail relay button only checks local
              settings. Do not use this preview to deploy to a live instance.

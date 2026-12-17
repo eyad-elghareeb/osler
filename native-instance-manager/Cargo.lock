@@ -2155,6 +2155,7 @@ dependencies = [
  "osler-core",
  "rfd",
  "serde_json",
+ "toml_edit",
 ]
 
 [[package]]

@@ -12,7 +12,7 @@
 // where most of it is on screen.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 
 use egui::{Sense, Vec2};
 use fastframe_ui::{Label, TextRole};
@@ -22,6 +22,7 @@ use crate::i18n::{self, Lang};
 use crate::screens::{column, row_ui};
 use crate::theme::Theme;
 use crate::tokens::metrics;
+use osler_core::d1_guard::{Outcome, Refusal, Rehearsal, Review};
 use osler_core::Ctx;
 
 mod rhythm {
@@ -40,6 +41,17 @@ const GROUPS: [(&str, &[&str]); 4] = [
     ("who", &["google", "turnstile", "admins"]),
     ("email", &["email"]),
 ];
+
+#[derive(Default)]
+enum D1Flow {
+    #[default]
+    Idle,
+    Reviewing(mpsc::Receiver<Result<Review, Refusal>>),
+    Ready(Review),
+    ReviewRefused(Refusal),
+    Applying(String, mpsc::Receiver<Outcome>),
+    Finished(String, Outcome),
+}
 
 #[derive(Default)]
 pub struct Cloud {
@@ -79,6 +91,7 @@ pub struct Cloud {
     turnstile_site: String,
     turnstile_secret: String,
     d1_name: String,
+    d1_flow: D1Flow,
     admin_username: String,
 }
 
@@ -88,6 +101,9 @@ impl Cloud {
         if root != self.root {
             self.root = root.clone();
             self.email_check = None;
+            if !matches!(self.d1_flow, D1Flow::Applying(..) | D1Flow::Finished(..)) {
+                self.d1_flow = D1Flow::Idle;
+            }
             self.config = root
                 .as_ref()
                 .and_then(|root| std::fs::read_to_string(config_path(root)).ok())
@@ -104,6 +120,7 @@ impl Cloud {
                 .request_repaint_after(std::time::Duration::from_millis(250));
         }
         self.logs.poll(lang);
+        self.poll_d1();
         self.poll_secrets(lang);
         self.poll_roles(lang);
         ui.with_layout(column(lang), |ui| {
@@ -311,24 +328,7 @@ impl Cloud {
                     });
                     self.secret_answer(ui, lang, theme, "turnstile");
                 }
-                "database" => {
-                    text_field(
-                        ui,
-                        lang,
-                        theme,
-                        "services.database.name",
-                        &mut self.d1_name,
-                    );
-                    ui.add_enabled_ui(false, |ui| {
-                        secondary_button(ui, theme, i18n::t(lang, "services.database.migrate"));
-                    });
-                    ui.add_space(8.0);
-                    ui.add(
-                        Label::new(i18n::t(lang, "services.database.applyUnavailable"))
-                            .text_size(12.0)
-                            .color(theme.muted()),
-                    );
-                }
+                "database" => self.d1_card(ui, lang, theme),
                 "exams" => {
                     let on = self
                         .config
@@ -475,6 +475,140 @@ impl Cloud {
                     .request_repaint_after(std::time::Duration::from_millis(200));
             } else {
                 self.note = Some((not_wired(lang, command), (*name).to_string()));
+            }
+        }
+    }
+
+    fn poll_d1(&mut self) {
+        match &self.d1_flow {
+            D1Flow::Reviewing(receiver) => match receiver.try_recv() {
+                Ok(Ok(review)) => self.d1_flow = D1Flow::Ready(review),
+                Ok(Err(error)) => self.d1_flow = D1Flow::ReviewRefused(error),
+                Err(mpsc::TryRecvError::Disconnected) => self.d1_flow = D1Flow::ReviewRefused(Refusal::UnknownHistory),
+                Err(mpsc::TryRecvError::Empty) => {}
+            },
+            D1Flow::Applying(database, receiver) => match receiver.try_recv() {
+                Ok(result) => self.d1_flow = D1Flow::Finished(database.clone(), result),
+                // A vanished worker cannot tell us that nothing happened.
+                Err(mpsc::TryRecvError::Disconnected) => self.d1_flow = D1Flow::Finished(database.clone(), Outcome::Unconfirmed { bookmark: String::new() }),
+                Err(mpsc::TryRecvError::Empty) => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn d1_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        let old_name = self.d1_name.clone();
+        let applying = matches!(self.d1_flow, D1Flow::Applying(..));
+        ui.add_enabled_ui(!applying, |ui| {
+            text_field(ui, lang, theme, "services.database.name", &mut self.d1_name);
+        });
+        if self.d1_name != old_name && !applying { self.d1_flow = D1Flow::Idle; }
+        let can_review = self.root.is_some() && !self.d1_name.trim().is_empty()
+            && !matches!(self.d1_flow, D1Flow::Applying(..) | D1Flow::Reviewing(..) | D1Flow::Ready(_));
+        if ui.add_enabled_ui(can_review, |ui| secondary_button(ui, theme, i18n::t(lang, "d1Guard.review"))).inner {
+            if let Some(root) = self.root.clone() {
+                let database = self.d1_name.trim().to_owned();
+                let (tx, rx) = mpsc::channel();
+                self.d1_flow = D1Flow::Reviewing(rx);
+                let redraw = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(super::guarded_d1::review(&root, &database));
+                    redraw.request_repaint();
+                });
+                ui.ctx().request_repaint();
+            }
+        }
+        ui.add_space(8.0);
+        let mut accept = false;
+        let mut cancel = false;
+        let message = |ui: &mut egui::Ui, key, ink| {
+            ui.add(Label::new(i18n::t(lang, key)).text_size(12.0).color(ink));
+        };
+        match &self.d1_flow {
+            D1Flow::Idle => message(ui, "d1Guard.instructions", theme.muted()),
+            D1Flow::Reviewing(_) => message(ui, "d1Guard.checking", theme.muted()),
+            D1Flow::ReviewRefused(refusal) => {
+                message(ui, super::guarded_d1::reason(refusal), theme.warning());
+                message(ui, "d1Guard.noDispatch", theme.muted());
+            }
+            D1Flow::Ready(review) => {
+                let db = review.database();
+                message(ui, "d1Guard.checkedTarget", theme.text());
+                crate::text::label_ltr(ui, format!("{} ({})", db.name, db.binding), 13.0, theme.text());
+                crate::text::label_ltr(ui, db.id.clone(), 11.0, theme.muted());
+                ui.add_space(8.0);
+                if review.pending().next().is_none() {
+                    message(ui, "migrations.noPending", theme.text());
+                } else {
+                    message(ui, "d1Guard.pending", theme.text());
+                    for file in review.pending() {
+                        crate::text::label_ltr(ui, file, 11.0, theme.muted());
+                    }
+                    ui.add_space(8.0);
+                    let rehearsal = match review.rehearsal() {
+                        Rehearsal::Recent => "d1Guard.rehearsalRecent",
+                        Rehearsal::Old => "d1Guard.rehearsalOld",
+                        Rehearsal::Missing => "d1Guard.rehearsalMissing",
+                        Rehearsal::UnsuccessfulOrUnknown => "d1Guard.rehearsalUnknown",
+                    };
+                    message(ui, rehearsal, theme.muted());
+                    message(ui, "d1Guard.warning", theme.warning());
+                    message(ui, "d1Guard.bookmarkWarning", theme.warning());
+                    ui.add_space(8.0);
+                }
+                row_ui(ui, lang, 34.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if review.pending().next().is_some() {
+                        accept = primary_button(ui, theme, i18n::t(lang, "d1Guard.confirm"));
+                    }
+                    cancel = secondary_button(ui, theme, i18n::t(lang, "common.cancel"));
+                });
+            }
+            D1Flow::Applying(database, _) => {
+                message(ui, "d1Guard.applying", theme.muted());
+                crate::text::label_ltr(ui, database.clone(), 12.0, theme.text());
+            }
+            D1Flow::Finished(database, outcome) => {
+                crate::text::label_ltr(ui, database.clone(), 12.0, theme.text());
+                let bookmark = match outcome {
+                    Outcome::Refused(error) => {
+                        message(ui, super::guarded_d1::reason(error), theme.warning());
+                        message(ui, "d1Guard.noDispatch", theme.muted());
+                        None
+                    }
+                    Outcome::Verified { bookmark } => {
+                        message(ui, "d1Guard.verified", theme.text());
+                        Some(bookmark.as_str())
+                    }
+                    Outcome::Unconfirmed { bookmark } => {
+                        message(ui, "d1Guard.unconfirmed", theme.warning());
+                        Some(bookmark.as_str()).filter(|mark| !mark.is_empty())
+                    }
+                };
+                if let Some(bookmark) = bookmark {
+                    message(ui, "d1Guard.bookmarkSaved", theme.muted());
+                    crate::text::label_ltr(ui, bookmark, 11.0, theme.muted());
+                }
+            }
+        }
+        if cancel { self.d1_flow = D1Flow::Idle; }
+        if accept {
+            if let D1Flow::Ready(review) = std::mem::take(&mut self.d1_flow) {
+                if self.root.as_ref().and_then(|p| p.canonicalize().ok()).as_deref() != Some(review.root())
+                    || self.d1_name.trim() != review.database().name {
+                    self.d1_flow = D1Flow::ReviewRefused(Refusal::Changed);
+                    return;
+                }
+                let database = review.database().name.clone();
+                let (tx, rx) = mpsc::channel();
+                self.d1_flow = D1Flow::Applying(database, rx);
+                let redraw = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(osler_core::d1_guard::apply_confirmed(review));
+                    redraw.request_repaint();
+                });
+                ui.ctx().request_repaint();
             }
         }
     }

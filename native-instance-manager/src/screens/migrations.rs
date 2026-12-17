@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 
-use osler_core::d1::{MigrationStatus, StatusError};
+use osler_core::d1_guard::{Refusal, Review};
 use osler_core::upgrade_probe::{self, ProbeError, RecordedVersion};
 
 use egui::{Sense, Vec2};
@@ -76,8 +76,8 @@ impl LocalBackups {
 }
 
 enum Check {
-    Waiting(mpsc::Receiver<Result<MigrationStatus, StatusError>>),
-    Finished(Result<MigrationStatus, StatusError>),
+    Waiting(mpsc::Receiver<Result<Review, Refusal>>),
+    Finished(Result<Review, Refusal>),
 }
 
 enum VersionCheck {
@@ -143,7 +143,7 @@ impl Migrations {
                 match rx.try_recv() {
                     Ok(result) => *check = Check::Finished(result),
                     Err(mpsc::TryRecvError::Disconnected) => {
-                        *check = Check::Finished(Err(StatusError::Command(String::new())));
+                        *check = Check::Finished(Err(Refusal::UnknownHistory));
                     }
                     Err(mpsc::TryRecvError::Empty) => {}
                 }
@@ -273,7 +273,7 @@ impl Migrations {
                 let root = root.clone();
                 let redraw = ui.ctx().clone();
                 std::thread::spawn(move || {
-                    let _ = tx.send(osler_core::d1::migration_status(&root, &database));
+                    let _ = tx.send(super::guarded_d1::review(&root, &database));
                     redraw.request_repaint();
                 });
                 ui.ctx().request_repaint();
@@ -492,24 +492,20 @@ fn paint_backup_history(ui: &mut egui::Ui, lang: Lang, theme: Theme, backups: &L
 fn paint_check(ui: &mut egui::Ui, lang: Lang, theme: Theme, check: &Check) {
     let (text, ink) = match check {
         Check::Waiting(_) => (i18n::t(lang, "migrations.checking").to_string(), theme.muted()),
-        Check::Finished(Ok(status)) if status.pending.is_empty() =>
+        Check::Finished(Ok(status)) if status.pending().next().is_none() =>
             (i18n::t(lang, "migrations.noPending").to_string(), theme.text()),
         Check::Finished(Ok(status)) => (
-            i18n::t(lang, "migrations.pendingTotal").replace("{count}", &status.pending.len().to_string()),
+            i18n::t(lang, "migrations.pendingTotal").replace("{count}", &status.pending().count().to_string()),
             theme.warning(),
         ),
         Check::Finished(Err(error)) => {
-            let key = match error {
-                StatusError::InvalidName | StatusError::Project(_) | StatusError::NotDeclared => "migrations.targetUnavailable",
-                StatusError::Command(_) | StatusError::Failed(_) => "migrations.statusFailed",
-                StatusError::Unrecognized => "migrations.statusUnknown",
-            };
+            let key = super::guarded_d1::reason(error);
             (i18n::t(lang, key).to_string(), theme.warning())
         }
     };
     ui.add(Label::new(text).text_size(12.0).color(ink));
     if let Check::Finished(Ok(status)) = check {
-        for filename in &status.pending {
+        for filename in status.pending() {
             crate::text::label_ltr(ui, filename, 11.0, theme.muted());
         }
     }

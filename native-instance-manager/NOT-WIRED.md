@@ -82,9 +82,12 @@ checked, and only an optional integration's secret can be deleted), and «ترق
 «تخفيض», which run one `UPDATE` through `osler_core::roles` after the username has been held to
 the instance's own rule.
 
-The native Cloud Services shortcut «تطبيق ترحيلات D1» is disabled and cannot start Wrangler.
-Use Migrations → Check status to read the pending migrations without applying them.
-The shipped Tauri shortcut is unchanged.
+The native Cloud Services D1 card first checks the configured database ID and reads its
+migration history through fixed SELECTs. Applying requires a separate explicit confirmation,
+rechecks the identity and plan, and refuses if a fresh Time Travel bookmark cannot be saved.
+The apply uses only the reviewed SQL files and verifies the migration journal afterward.
+A stored bookmark or scratch rehearsal is not proof this database can be restored. A failed
+or unverified dispatch may have applied some files. The shipped Tauri shortcut is unchanged.
 
 The Email card checks the HTTPS origin and the two local Worker config files. It does not
 use credentials or deploy. Actual Gmail relay deployment now lives in `osler_core::email_relay`,
@@ -115,7 +118,9 @@ this computer and skip the dry run and the preflight.
 
 The screen is built, both languages. Real: the databases the Worker declares, read from
 `cloudflare/worker/wrangler.toml`, and the migration files counted from the directories it names.
-«تحقق من الحالة» also reads the selected database's pending migrations through Wrangler.
+«تحقق من الحالة» verifies the declared database and reads its migration history through
+fixed SELECTs. It does not use Wrangler’s migrations-list command, which can initialize the
+migration tracker table.
 Each database card shows the newest local SQL file and lists its saved files newest first,
 with file names, times and sizes. Empty and unreadable states are separate. This reads
 metadata only, not SQL contents or whether any file can restore the database. The

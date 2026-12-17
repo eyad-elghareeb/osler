@@ -25,6 +25,7 @@ osler-core = { path = "../crates/osler-core" }
 # `preserve_order` keeps osler.config.json's keys in the order the file has
 # them: a config editor that rewrites the file must not reshuffle it.
 serde_json = { version = "1", features = ["preserve_order"] }
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 # The sidebar icons are PNGs (egui has no SVG); this decodes them at startup.
 image = { version = "0.25", default-features = false, features = ["png"] }
 directories = "6"
