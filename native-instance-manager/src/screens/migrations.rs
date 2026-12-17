@@ -135,14 +135,18 @@ impl Migrations {
                         // Latin runs in one right-to-left line are laid out in
                         // reverse, which made the newest file look older than
                         // the one before it.
-                        let newest = db.files.last().cloned().unwrap_or_default();
-                        i18n::t(lang, "migrations.newest").replace("{files}", &newest)
+                        i18n::t(lang, "migrations.newest").to_string()
                     };
                     ui.add(
                         Label::new(detail)
                             .text_size(11.0)
                             .color(theme.muted()),
                     );
+                    // The file name is a token, not a sentence: painted as one
+                    // left-to-right run so its underscores cannot reorder it.
+                    if let Some(newest) = db.files.last() {
+                        crate::text::label_ltr(ui, newest.clone(), 11.0, theme.muted());
+                    }
                     ui.add_space(10.0);
                     row_ui(ui, lang, 34.0, |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;

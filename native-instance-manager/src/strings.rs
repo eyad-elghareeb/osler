@@ -161,7 +161,7 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("migrations.applyConfirm", "Apply {count} migration(s) to {database}? A Time Travel bookmark is taken first, and that bookmark is the way back if something goes wrong.", "تطبيق {count} ترقية على {database}؟ تُسجَّل نقطة حفظ في Time Travel أولًا، وهي طريق الرجوع إن حدث خطأ."),
     ("migrations.applied", "Applied the pending migrations to {database}.", "تم تطبيق الترقيات المعلّقة على {database}."),
     ("migrations.count", "Migrations: {n}", "الترحيلات: {n}"),
-    ("migrations.newest", "Newest: {files}", "الأحدث: {files}"),
+    ("migrations.newest", "Newest", "الأحدث"),
     ("migrations.empty", "This project declares no D1 database, so there is nothing to migrate.", "هذا المشروع لا يعلن أي قاعدة D1، فلا يوجد ما يُرقّى."),
     ("migrations.githubTitle", "Run it on GitHub instead", "شغّلها من GitHub بدل الجهاز"),
     ("migrations.githubNote", "This runs the same change as a workflow in the repository that holds this instance, so the Cloudflare credential stays in GitHub and every change has a run number you can open. The run takes a Time Travel bookmark first and files it with the undo points above.", "يشغّل هذا التغيير نفسه كـ workflow داخل المستودع الذي يحوي هذه النسخة، فيبقى Cloudflare token في GitHub ولكل تغيير رقم run يمكنك فتحه. يأخذ الـ run أولًا Time Travel bookmark ويسجّله مع نقاط الرجوع أعلاه."),
