@@ -36,8 +36,8 @@ mod windows {
                 RRF_SUBKEY_WOW6464KEY,
             },
             Threading::{
-                CreateMutexW, OpenProcess, QueryFullProcessImageNameW, CREATE_NO_WINDOW,
-                PROCESS_QUERY_LIMITED_INFORMATION,
+                CreateMutexW, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
+                CREATE_NO_WINDOW, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
             },
         },
         UI::WindowsAndMessaging::{
@@ -218,17 +218,22 @@ mod windows {
         Ok(ids)
     }
 
+    struct CloseState {
+        ids: BTreeSet<u32>,
+        windowed: bool,
+    }
+
     unsafe extern "system" fn close_window(window: HWND, state: LPARAM) -> i32 {
-        let ids = unsafe { &*(state as *const BTreeSet<u32>) };
+        let state = unsafe { &mut *(state as *mut CloseState) };
         let mut pid = 0;
         unsafe {
             GetWindowThreadProcessId(window, &mut pid);
         }
         // Only the window the owner actually sees. Posting WM_CLOSE at every
         // top-level window of the process also hits the browser's hidden helper
-        // windows, and the old app then keeps running with no window at all:
-        // the update refuses and the owner is left with nothing on screen.
-        if ids.contains(&pid) && unsafe { IsWindowVisible(window) } != 0 {
+        // windows, and the old app then keeps running with no window at all.
+        if state.ids.contains(&pid) && unsafe { IsWindowVisible(window) } != 0 {
+            state.windowed = true;
             unsafe {
                 PostMessageW(window, WM_CLOSE, 0, 0);
             }
@@ -236,16 +241,85 @@ mod windows {
         1
     }
 
+    unsafe extern "system" fn inspect_window(window: HWND, state: LPARAM) -> i32 {
+        let state = unsafe { &mut *(state as *mut CloseState) };
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(window, &mut pid);
+        }
+        if state.ids.contains(&pid) && unsafe { IsWindowVisible(window) } != 0 {
+            state.windowed = true;
+        }
+        1
+    }
+
+    fn windowed(ids: &BTreeSet<u32>) -> bool {
+        let mut state = CloseState {
+            ids: ids.clone(),
+            windowed: false,
+        };
+        unsafe {
+            EnumWindows(
+                Some(inspect_window),
+                (&mut state as *mut CloseState) as LPARAM,
+            );
+        }
+        state.windowed
+    }
+
+    /// Child processes of the given ids, from the same snapshot the pid lookup
+    /// uses. A job started from the old app keeps running in its own process, so
+    /// this is what says whether stopping the shell would leave work behind.
+    fn has_children(ids: &BTreeSet<u32>) -> Result<bool, String> {
+        let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(last_error());
+        }
+        let snap = Handle(raw);
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut state = unsafe { Process32FirstW(snap.0, &mut entry) };
+        while state != 0 {
+            if ids.contains(&entry.th32ParentProcessID) && !ids.contains(&entry.th32ProcessID) {
+                return Ok(true);
+            }
+            state = unsafe { Process32NextW(snap.0, &mut entry) };
+        }
+        Ok(false)
+    }
+
+    fn terminate(pid: u32) {
+        let raw = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+        if raw.is_null() {
+            return;
+        }
+        let process = Handle(raw);
+        unsafe {
+            TerminateProcess(process.0, 1);
+        }
+    }
+
+    /// Closes the old app the way the owner does: one WM_CLOSE at the window he
+    /// sees. A cold first launch measured 33 seconds to finish shutting down, so
+    /// the wait is generous. If the window is gone but the process lingers, it
+    /// has already finished with the screen; it is stopped only when it has no
+    /// child process of its own, because a job it started must not be orphaned
+    /// by an update.
     fn close_old(canonical: &Path) -> Result<bool, String> {
         let ids = pids(canonical)?;
         if ids.is_empty() {
             return Ok(false);
         }
+        let mut state = CloseState {
+            ids: ids.clone(),
+            windowed: false,
+        };
         unsafe {
-            EnumWindows(Some(close_window), (&ids as *const BTreeSet<u32>) as LPARAM);
+            EnumWindows(
+                Some(close_window),
+                (&mut state as *mut CloseState) as LPARAM,
+            );
         }
-        // A cold first launch measured 33 seconds to finish shutting down, so a
-        // 20 second wait refused updates the owner could have had.
         let until = Instant::now() + Duration::from_secs(60);
         while Instant::now() < until {
             if pids(canonical)?.is_empty() {
@@ -253,7 +327,30 @@ mod windows {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-        Err("The current app is still open. No installation was changed.".into())
+        let remaining = pids(canonical)?;
+        if remaining.is_empty() {
+            return Ok(true);
+        }
+        if windowed(&remaining) {
+            return Err("The current app is still open. No installation was changed.".into());
+        }
+        if has_children(&remaining)? {
+            return Err(
+                "A job started from the app is still running. Run the update again once it finishes."
+                    .into(),
+            );
+        }
+        for pid in &remaining {
+            terminate(*pid);
+        }
+        let until = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < until {
+            if pids(canonical)?.is_empty() {
+                return Ok(true);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        Err("The current app did not close. No installation was changed.".into())
     }
 
     fn wait(child: &mut Child, time: Duration) -> Result<(), String> {
