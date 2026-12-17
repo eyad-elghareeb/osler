@@ -61,7 +61,8 @@ jobs:
           4. Cloud services: Worker health and logs, local Worker URL save,
              origin save and Worker redeploy, D1 migration apply, Google and
              Turnstile secret controls, and administrator role changes.
-             Only run live changes against the instance you mean to use.
+             The mutating controls were tested with fixtures and refusals,
+             not against a live account. Try them on a disposable instance.
              The Gmail relay button is a local check. Deploying or disabling
              email and setting up Resend still need the shipped Tauri app.
           5. Run & Publish includes Build, Git, repository and pull-request

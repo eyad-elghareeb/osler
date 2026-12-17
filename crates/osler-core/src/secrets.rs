@@ -31,7 +31,10 @@ pub enum SecretsError {
     /// A value that is empty: wrangler would prompt, and nothing would be set.
     EmptyValue(String),
     NoWorkerDir(PathBuf),
-    Failed { name: String, why: String },
+    Failed {
+        name: String,
+        why: String,
+    },
     NotStarted(String),
 }
 
@@ -108,37 +111,47 @@ fn last_line(out: &str) -> String {
     crate::migrations::last_line(out)
 }
 
-/// Write one secret. The value goes to wrangler on stdin and nowhere else.
-pub fn put(root: &Path, name: &str, value: &str) -> Result<(), SecretsError> {
+fn validate_put(name: &str, value: &str) -> Result<(), SecretsError> {
     if !valid_secret_name(name) {
         return Err(SecretsError::BadName(name.to_string()));
     }
     if value.trim().is_empty() {
         return Err(SecretsError::EmptyValue(name.to_string()));
     }
+    Ok(())
+}
+
+/// Write one secret. The value goes to wrangler on stdin and nowhere else.
+pub fn put(root: &Path, name: &str, value: &str) -> Result<(), SecretsError> {
+    validate_put(name, value)?;
     let dir = checked_dir(root)?;
     let args = put_args(name);
     let borrowed: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     let mut cmd = crate::proc::platform_command("npx", &borrowed, &dir);
-    let (code, out) = crate::proc::run_captured(&mut cmd, Some(value), 120)
-        .map_err(SecretsError::NotStarted)?;
+    let (code, _) =
+        crate::proc::run_captured(&mut cmd, Some(value), 120).map_err(SecretsError::NotStarted)?;
     if code != 0 {
         return Err(SecretsError::Failed {
             name: name.to_string(),
-            why: last_line(&out),
+            why: format!("Wrangler exited with status {code}"),
         });
     }
     Ok(())
 }
 
-/// Delete one secret. Only an optional integration's secret may be deleted.
-pub fn delete(root: &Path, name: &str) -> Result<(), SecretsError> {
+fn validate_delete(name: &str) -> Result<(), SecretsError> {
     if !valid_secret_name(name) {
         return Err(SecretsError::BadName(name.to_string()));
     }
     if !is_optional(name) {
         return Err(SecretsError::NotOptional(name.to_string()));
     }
+    Ok(())
+}
+
+/// Delete one secret. Only an optional integration's secret may be deleted.
+pub fn delete(root: &Path, name: &str) -> Result<(), SecretsError> {
+    validate_delete(name)?;
     let dir = checked_dir(root)?;
     let args = delete_args(name);
     let borrowed: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
@@ -150,6 +163,75 @@ pub fn delete(root: &Path, name: &str) -> Result<(), SecretsError> {
         });
     }
     Ok(())
+}
+
+/// A stopped batch distinguishes untouched local refusals from a remote
+/// operation that might have succeeded before its response was lost.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BatchError {
+    Refused(SecretsError),
+    Unconfirmed {
+        completed: Vec<String>,
+        name: String,
+    },
+}
+
+impl BatchError {
+    pub fn english(&self) -> String {
+        match self {
+            Self::Refused(error) => format!("Nothing was sent: {}", error.english()),
+            Self::Unconfirmed { completed, name } if completed.is_empty() => format!(
+                "Could not confirm the change to {name}. Check the Worker before retrying."
+            ),
+            Self::Unconfirmed { completed, name } => format!(
+                "Completed: {}. Could not confirm the change to {name}. Check the Worker before retrying.",
+                completed.join(", ")
+            ),
+        }
+    }
+}
+
+fn run_batch<T>(
+    root: &Path,
+    items: &[T],
+    name_of: impl Fn(&T) -> &str,
+    validate: impl Fn(&T) -> Result<(), SecretsError>,
+    mut apply: impl FnMut(&T) -> Result<(), SecretsError>,
+) -> Result<Vec<String>, BatchError> {
+    for item in items {
+        validate(item).map_err(BatchError::Refused)?;
+    }
+    checked_dir(root).map_err(BatchError::Refused)?;
+    let mut completed = Vec::new();
+    for item in items {
+        let name = name_of(item).to_owned();
+        if apply(item).is_err() {
+            // Do not echo process output: it might contain credential values.
+            return Err(BatchError::Unconfirmed { completed, name });
+        }
+        completed.push(name);
+    }
+    Ok(completed)
+}
+
+pub fn put_batch(root: &Path, secrets: &[(String, String)]) -> Result<Vec<String>, BatchError> {
+    run_batch(
+        root,
+        secrets,
+        |item| &item.0,
+        |(name, value)| validate_put(name, value),
+        |(name, value)| put(root, name, value),
+    )
+}
+
+pub fn delete_batch(root: &Path, names: &[String]) -> Result<Vec<String>, BatchError> {
+    run_batch(
+        root,
+        names,
+        |name| name,
+        |name| validate_delete(name),
+        |name| delete(root, name),
+    )
 }
 
 #[cfg(test)]
@@ -228,5 +310,61 @@ mod tests {
         assert!(already_gone("✘ Secret GOOGLE_CLIENT_ID not found"));
         assert!(already_gone("The secret does not exist"));
         assert!(!already_gone("Successfully deleted"));
+    }
+
+    #[test]
+    fn google_batch_reports_local_refusal_partial_write_and_uncertain_first_write() {
+        let root = std::env::temp_dir().join(format!("osler-secret-batch-{}", std::process::id()));
+        std::fs::create_dir_all(worker_dir(&root)).unwrap();
+        let mut items = [
+            ("GOOGLE_CLIENT_ID".into(), "fixture-id".into()),
+            ("GOOGLE_CLIENT_SECRET".into(), String::new()),
+        ];
+        let invoke = |items: &[(String, String)], fail_on: usize| {
+            let mut calls = 0;
+            let result = run_batch(
+                &root,
+                items,
+                |item| &item.0,
+                |(name, value)| validate_put(name, value),
+                |(name, _)| {
+                    calls += 1;
+                    if calls == fail_on {
+                        Err(SecretsError::Failed {
+                            name: name.clone(),
+                            why: "fixture credential must not appear".into(),
+                        })
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+            (calls, result)
+        };
+        let (calls, refusal) = invoke(&items, 2);
+        assert_eq!(calls, 0);
+        assert!(matches!(
+            refusal,
+            Err(BatchError::Refused(SecretsError::EmptyValue(_)))
+        ));
+        items[1].1 = "fixture-secret".into();
+        let (calls, partial) = invoke(&items, 2);
+        assert_eq!(calls, 2);
+        let partial = partial.unwrap_err();
+        assert_eq!(
+            partial,
+            BatchError::Unconfirmed {
+                completed: vec!["GOOGLE_CLIENT_ID".into()],
+                name: "GOOGLE_CLIENT_SECRET".into()
+            }
+        );
+        assert!(!partial.english().contains("fixture credential"));
+        let (calls, uncertain) = invoke(&items, 1);
+        assert_eq!(calls, 1);
+        assert!(
+            matches!(uncertain, Err(BatchError::Unconfirmed { completed, .. }) if completed.is_empty())
+        );
+        assert_eq!(invoke(&items, 3).1.unwrap().len(), 2);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

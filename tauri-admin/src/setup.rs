@@ -151,12 +151,9 @@ pub async fn setup_write_secrets(
         root_or_err_pub(&state)?
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let mut results = Vec::new();
-        for secret in secrets {
-            osler_core::secrets::put(&root, &secret.name, &secret.value)
-                .map_err(|e| e.english())?;
-            results.push(json!({ "name": secret.name, "ok": true }));
-        }
+        let pairs: Vec<_> = secrets.into_iter().map(|s| (s.name, s.value)).collect();
+        let names = osler_core::secrets::put_batch(&root, &pairs).map_err(|e| e.english())?;
+        let results: Vec<_> = names.into_iter().map(|name| json!({ "name": name, "ok": true })).collect();
         Ok(json!({ "written": results }))
     })
     .await
@@ -469,13 +466,8 @@ pub async fn setup_delete_secrets(
         root_or_err_pub(&state)?
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let mut results = Vec::new();
-        for name in names {
-            // The allow-list and the name check are the core's, so both windows
-            // refuse the same names.
-            osler_core::secrets::delete(&root, &name).map_err(|e| e.english())?;
-            results.push(json!({ "name": name, "ok": true }));
-        }
+        let names = osler_core::secrets::delete_batch(&root, &names).map_err(|e| e.english())?;
+        let results: Vec<_> = names.into_iter().map(|name| json!({ "name": name, "ok": true })).collect();
         Ok(json!({ "deleted": results }))
     })
     .await

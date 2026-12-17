@@ -152,8 +152,8 @@ pub fn worker_secrets(root: &Path) -> Result<serde_json::Value, String> {
     let _optional: bool = osler_core::secrets::is_optional("TURNSTILE_SECRET_KEY");
     let _gone: bool = osler_core::secrets::already_gone("not found");
     let _names: &[&str] = osler_core::secrets::OPTIONAL_SECRETS;
-    osler_core::secrets::put(root, "GOOGLE_CLIENT_ID", "value").map_err(|e| e.english())?;
-    osler_core::secrets::delete(root, "GOOGLE_CLIENT_ID").map_err(|e| e.english())?;
+    osler_core::secrets::put_batch(root, &[("GOOGLE_CLIENT_ID".into(), "value".into())]).map_err(|e| e.english())?;
+    osler_core::secrets::delete_batch(root, &["GOOGLE_CLIENT_ID".into()]).map_err(|e| e.english())?;
     Ok(serde_json::json!({ "ok": true }))
 }
 

@@ -64,7 +64,7 @@ pub struct Cloud {
     secret_msg: String,
     secret_card: String,
     /// The secrets write/delete runs on its own thread: wrangler is slow.
-    secrets: Pending,
+    secrets: Pending<(bool, Result<Vec<String>, osler_core::secrets::BatchError>)>,
     /// The role change runs on its own thread for the same reason.
     roles: Pending,
     /// The apply writes to the owner's database and can take minutes, so it runs
@@ -612,6 +612,9 @@ impl Cloud {
     /// run on their own thread, and both refuse an empty field before wrangler is
     /// started.
     fn secret_action(&mut self, lang: Lang, card: &str, write: bool) {
+        if self.secrets.running {
+            return;
+        }
         self.note = None;
         self.secret_msg.clear();
         self.secret_card = card.to_string();
@@ -649,46 +652,25 @@ impl Cloud {
                 self.secret_msg = i18n::t(lang, "services.secrets.empty").replace("{name}", name);
                 return;
             }
-            let pairs_for_thread = pairs.clone();
-            self.secrets.start(move || {
-                for (name, value) in &pairs_for_thread {
-                    osler_core::secrets::put(&root, name, value).map_err(|e| e.english())?;
-                }
-                Ok(serde_json::json!({ "written": pairs_for_thread.len() }))
-            });
+            self.google_secret.clear();
+            self.turnstile_secret.clear();
+            self.secrets.start(move || (true, osler_core::secrets::put_batch(&root, &pairs)));
         } else {
-            let names_for_thread = names.clone();
-            self.secrets.start(move || {
-                for name in &names_for_thread {
-                    osler_core::secrets::delete(&root, name).map_err(|e| e.english())?;
-                }
-                Ok(serde_json::json!({ "deleted": names_for_thread.len() }))
-            });
+            self.secrets.start(move || (false, osler_core::secrets::delete_batch(&root, &names)));
         }
+        self.secret_msg = i18n::t(lang, "services.secrets.working").to_string();
     }
 
     fn poll_secrets(&mut self, lang: Lang) {
-        let Some(answer) = self.secrets.take() else {
-            return;
-        };
-        let card = self.secret_card.clone();
-        let what = match card.as_str() {
+        let Some((write, answer)) = self.secrets.take() else { return };
+        let what = match self.secret_card.as_str() {
             "google" => i18n::t(lang, "services.google.name"),
             _ => i18n::t(lang, "services.turnstile.name"),
         };
         self.secret_msg = match answer {
-            Ok(value) if value.get("written").is_some() => {
-                i18n::t(lang, "services.secrets.saved").replace("{what}", what)
-            }
+            Ok(_) if write => i18n::t(lang, "services.secrets.saved").replace("{what}", what),
             Ok(_) => i18n::t(lang, "services.secrets.disabled").replace("{what}", what),
-            Err(why) => {
-                let shown = if why.contains("Worker directory not found") {
-                    i18n::t(lang, "services.worker.noWorkerDir").to_string()
-                } else {
-                    why
-                };
-                i18n::t(lang, "services.secrets.failed").replace("{why}", &shown)
-            }
+            Err(error) => secret_failure(lang, &error),
         };
     }
 
@@ -929,25 +911,45 @@ fn lines_sentence(lang: Lang, count: usize, seconds: u64) -> String {
     }
 }
 
-/// One blocking core call, started from a button and collected on a later
-/// frame. The answer is a `Value` on success and a sentence on failure, which is
-/// all any of these buttons need.
-#[derive(Default)]
-struct Pending {
-    running: bool,
-    slot: Option<Arc<std::sync::Mutex<Option<Result<Value, String>>>>>,
+fn secret_failure(lang: Lang, error: &osler_core::secrets::BatchError) -> String {
+    use osler_core::secrets::{BatchError as B, SecretsError as E};
+    match error {
+        B::Refused(why) => {
+            let reason = match why {
+                E::NoWorkerDir(_) => i18n::t(lang, "services.worker.noWorkerDir").to_string(),
+                E::EmptyValue(name) => i18n::t(lang, "services.secrets.empty").replace("{name}", name),
+                other => other.english(),
+            };
+            i18n::t(lang, "services.secrets.refused").replace("{why}", &reason)
+        }
+        B::Unconfirmed { completed, name } if completed.is_empty() =>
+            i18n::t(lang, "services.secrets.uncertain").replace("{name}", name),
+        B::Unconfirmed { completed, name } =>
+            i18n::t(lang, "services.secrets.partial").replace("{done}", &completed.join(", ")).replace("{name}", name),
+    }
 }
 
-impl Pending {
+/// One blocking core call, started from a button and collected on a later
+/// frame. Callers keep their result type until the UI can phrase it.
+struct Pending<T = Result<Value, String>> {
+    running: bool,
+    slot: Option<Arc<std::sync::Mutex<Option<T>>>>,
+}
+
+impl<T> Default for Pending<T> {
+    fn default() -> Self { Self { running: false, slot: None } }
+}
+
+impl<T: Send + 'static> Pending<T> {
     fn start<F>(&mut self, work: F)
     where
-        F: FnOnce() -> Result<Value, String> + Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
     {
         if self.running {
             return;
         }
         self.running = true;
-        let slot: Arc<std::sync::Mutex<Option<Result<Value, String>>>> =
+        let slot =
             Arc::new(std::sync::Mutex::new(None));
         self.slot = Some(slot.clone());
         std::thread::spawn(move || {
@@ -958,7 +960,7 @@ impl Pending {
         });
     }
 
-    fn take(&mut self) -> Option<Result<Value, String>> {
+    fn take(&mut self) -> Option<T> {
         if !self.running {
             return None;
         }
@@ -1113,6 +1115,7 @@ fn text_field(ui: &mut egui::Ui, lang: Lang, theme: Theme, label_key: &str, valu
             let response = ui.add_sized(
                 [(width - 26.0).max(200.0), 18.0],
                 egui::TextEdit::singleline(value)
+                    .password(matches!(label_key, "instance.google.clientSecret" | "services.turnstile.secret"))
                     .frame(egui::Frame::NONE)
                     .text_color(theme.text())
                     .font(egui::FontId::proportional(13.0)),
