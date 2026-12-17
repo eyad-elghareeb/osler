@@ -55,8 +55,13 @@ Not in this list: the settings tab's three cards read and write the app's own se
 
 ## Instance Updater
 
-Not in this list: the update check and the plan are real. The Tauri view's patch half (check,
-apply, rollback of an upstream patch) is not drawn yet, so it is not a row here.
+GitHub core update: native checks the selected instance path and the chosen repository and
+branch, shows the exact reviewed commit, and discards a plan when the folder or source changes.
+The updater downloads only from the pinned commit and checks both the incoming and current
+file hashes. Paths redirected by links fail closed. Saved copies contain only files that
+existed before they were replaced; this is not an automatic rollback.
+
+Still missing: the Tauri view's local-source patch check/apply, saved snapshot list and rollback.
 
 ## Prerequisites
 

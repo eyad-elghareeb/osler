@@ -240,14 +240,26 @@ pub fn parse_repo(input: &str) -> Result<String, String> {
         .or_else(|| raw.strip_prefix("git@github.com:"))
         .unwrap_or(raw);
     let cleaned = cleaned.strip_suffix(".git").unwrap_or(cleaned);
-    let parts: Vec<&str> = cleaned.split('/').filter(|p| !p.is_empty()).collect();
+    let parts: Vec<&str> = cleaned.split('/').collect();
+    let name = |part: &str| !part.is_empty() && part.len() <= 100 && part != "." && part != ".."
+        && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
     match parts.as_slice() {
-        [owner, repo] if !owner.is_empty() && !repo.is_empty() => Ok(format!("{}/{}", owner, repo)),
+        [owner, repo] if name(owner) && name(repo) => Ok(format!("{}/{}", owner, repo)),
         _ => Err(format!(
             "\"{}\" is not a repository like owner/name.",
             input.trim()
         )),
     }
+}
+
+fn url_segment(value: &str) -> String {
+    value.bytes().map(|ch| {
+        if ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_' | b'.' | b'~') {
+            (ch as char).to_string()
+        } else {
+            format!("%{ch:02X}")
+        }
+    }).collect()
 }
 
 /// GET a GitHub API path with an optional bearer token.
@@ -273,7 +285,11 @@ pub fn fetch_latest_commit(
     branch: &str,
     token: Option<&str>,
 ) -> Result<(String, String, String), String> {
-    let url = format!("https://api.github.com/repos/{}/commits/{}", repo, branch);
+    let repo = parse_repo(repo)?;
+    if branch.is_empty() || branch == "." || branch == ".." || branch.chars().any(char::is_control) {
+        return Err("Choose a GitHub branch or commit before checking.".into());
+    }
+    let url = format!("https://api.github.com/repos/{repo}/commits/{}", url_segment(branch));
     let (status, body) = gh_get(&url, token)?;
     if status == 404 {
         return Err(
@@ -319,10 +335,9 @@ pub fn fetch_remote_tree(
     git_ref: &str,
     token: Option<&str>,
 ) -> Result<BTreeMap<String, String>, String> {
-    let url = format!(
-        "https://api.github.com/repos/{}/git/trees/{}?recursive=1",
-        repo, git_ref
-    );
+    let repo = parse_repo(repo)?;
+    if !is_pinned_commit(git_ref) { return Err("GitHub did not give a verified commit to read.".into()); }
+    let url = format!("https://api.github.com/repos/{repo}/git/trees/{git_ref}?recursive=1");
     let (status, body) = gh_get(&url, token)?;
     if !(200..300).contains(&status) {
         return Err(format!(
@@ -349,7 +364,8 @@ pub fn parse_tree(body: &str) -> Result<BTreeMap<String, String>, String> {
         .and_then(|t| t.as_array())
         .ok_or("no file list")?
     {
-        if entry.get("type").and_then(|k| k.as_str()) != Some("blob") {
+        if entry.get("type").and_then(|k| k.as_str()) != Some("blob")
+            || !matches!(entry.get("mode").and_then(|m| m.as_str()), Some("100644" | "100755")) {
             continue;
         }
         let (Some(path), Some(sha)) = (
@@ -365,47 +381,80 @@ pub fn parse_tree(body: &str) -> Result<BTreeMap<String, String>, String> {
     Ok(map)
 }
 
-/// Local git blob shas for the given core paths, computed by ONE
-/// `git hash-object --stdin-paths` run inside the instance.
-pub fn local_blob_shas(
-    root: &Path,
-    paths: &[String],
-) -> Result<BTreeMap<String, String>, String> {
+/// Check each path component without following links or Windows reparse points.
+fn linked(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() { return true; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        return meta.file_attributes() & 0x400 != 0;
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+fn guarded_path(root: &Path, relative: &str, leaf_directory: bool) -> Result<Option<std::fs::Metadata>, String> {
+    let unsafe_path = || format!("{relative}: not a regular path inside the selected instance.");
+    let parts: Vec<_> = relative.split('/').collect();
+    if parts.iter().any(|part| part.is_empty() || *part == "." || *part == ".." || part.ends_with(['.', ' '])
+        || part.chars().any(|c| c.is_control() || matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))) {
+        return Err(unsafe_path());
+    }
+    let mut path = root.to_path_buf();
+    for (index, part) in parts.iter().enumerate() {
+        path.push(part);
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(unsafe_path()),
+        };
+        let is_leaf = index + 1 == parts.len();
+        let designated_type = if !is_leaf || leaf_directory { meta.is_dir() } else { meta.is_file() };
+        if linked(&meta) || !designated_type { return Err(unsafe_path()); }
+        if is_leaf { return Ok(Some(meta)); }
+    }
+    Err(unsafe_path())
+}
+
+/// Async stdin writes let Git emit hashes even if either pipe fills.
+fn git_hash(root: &Path, args: &[&str], bytes: Vec<u8>) -> Result<Vec<String>, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
-
-    let existing: Vec<&String> = paths.iter().filter(|p| root.join(p).is_file()).collect();
-    if existing.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let mut child = Command::new("git")
-        .args(["hash-object", "--stdin-paths"])
-        .current_dir(root)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Could not run git to compare files: {}", e))?;
-    {
-        let stdin = child.stdin.as_mut().ok_or("Could not talk to git.")?;
-        for path in &existing {
-            writeln!(stdin, "{}", path).map_err(|e| e.to_string())?;
-        }
-    }
+    let mut command = Command::new("git");
+    command.args(args).current_dir(root).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    crate::prereq::apply_fresh_path(&mut command);
+    let mut child = command.spawn().map_err(|e| format!("Could not run git to compare files: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("Could not talk to git.")?;
+    let writer = std::thread::spawn(move || stdin.write_all(&bytes));
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    writer.join().map_err(|_| "Could not feed files to git.")?.map_err(|e| e.to_string())?;
     if !out.status.success() {
-        return Err(format!(
-            "Could not compare local files: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+        return Err(format!("Could not compare files: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let mut map = BTreeMap::new();
-    // git prints one sha per input line, in order.
-    for (path, sha) in existing.iter().zip(stdout.lines()) {
-        map.insert((*path).clone(), sha.trim().to_string());
+    let output = String::from_utf8(out.stdout).map_err(|_| "Unreadable hashes from git.")?;
+    Ok(output.lines().map(|line| line.trim().to_owned()).collect())
+}
+
+/// Local raw Git blob IDs for the given core paths, computed by one Git call.
+pub fn local_blob_shas(root: &Path, paths: &[String]) -> Result<BTreeMap<String, String>, String> {
+    let mut existing = Vec::new();
+    for path in paths {
+        if guarded_path(root, path, false)?.is_some() { existing.push(path.clone()); }
     }
-    Ok(map)
+    if existing.is_empty() { return Ok(BTreeMap::new()); }
+    let mut input = existing.join("\n");
+    input.push('\n');
+    let hashes = git_hash(root, &["hash-object", "--no-filters", "--stdin-paths"], input.into_bytes())?;
+    if hashes.len() != existing.len() || hashes.iter().any(|id| !is_pinned_commit(id)) {
+        return Err("Git did not return one complete hash for each local file.".into());
+    }
+    Ok(existing.into_iter().zip(hashes).collect())
+}
+
+fn raw_blob_sha(root: &Path, bytes: &[u8]) -> Result<String, String> {
+    let mut sha = git_hash(root, &["hash-object", "--stdin"], bytes.to_vec())?;
+    if sha.len() != 1 || !is_pinned_commit(&sha[0]) { return Err("Could not verify the file's Git hash.".into()); }
+    Ok(sha.remove(0))
 }
 
 /// Build the full update plan for an instance. Never throws for the ordinary
@@ -508,106 +557,153 @@ pub struct ApplyReport {
     pub marker_written: bool,
 }
 
-/// Apply a planned update: back up every file that will change, download only
-/// those files, write them, and record the commit the instance now runs.
-///
-/// The backup is taken BEFORE the first write and is the only thing standing
-/// between a self-hoster and a broken instance, so a failure part-way through
-/// is reported with what did and did not land rather than being swallowed.
+/// Download only the files pinned by a reviewed plan from its exact commit.
 pub fn apply_plan(
     root: &Path,
     plan: &CoreUpdatePlan,
     on_progress: &mut dyn FnMut(usize, usize, &str),
 ) -> Result<ApplyReport, String> {
-    if !root.is_dir() {
-        return Err("That instance folder no longer exists.".into());
-    }
-    let mut report = ApplyReport {
-        success: true,
-        commit: plan.latest_commit.clone(),
-        ..Default::default()
-    };
-    if plan.changed.is_empty() {
-        return Ok(report);
-    }
-    if !is_pinned_commit(&plan.latest_commit) {
-        return Err("This plan has no verified commit ID. Check for updates again.".into());
-    }
     let token = crate::github::read_token_for_sync();
-    let backup_dir = root
-        .join(".osler-backup")
-        .join(format!("core-{}", now_secs()));
-    std::fs::create_dir_all(&backup_dir)
-        .map_err(|e| format!("Could not create the safety copy: {}", e))?;
-    report.backup_dir = backup_dir.to_string_lossy().to_string();
+    apply_with(root, plan, on_progress, |path, commit| fetch_file(&plan.repo, path, commit, token.as_deref()))
+}
 
-    let mut written = 0usize;
+fn recheck_local(root: &Path, change: &CoreFileChange) -> Result<Option<Vec<u8>>, String> {
+    let path = root.join(&change.path);
+    let old = if guarded_path(root, &change.path, false)?.is_some() {
+        Some(std::fs::read(path).map_err(|e| format!("Could not read {} again: {e}", change.path))?)
+    } else {
+        None
+    };
+    let actual = old.as_ref().map(|bytes| raw_blob_sha(root, bytes)).transpose()?;
+    if actual != change.local_sha {
+        return Err(format!("{} changed since review. Check for updates again.", change.path));
+    }
+    Ok(old)
+}
+
+fn apply_with(
+    root: &Path,
+    plan: &CoreUpdatePlan,
+    on_progress: &mut dyn FnMut(usize, usize, &str),
+    mut fetch: impl FnMut(&str, &str) -> Result<Vec<u8>, String>,
+) -> Result<ApplyReport, String> {
+    let root = root.canonicalize().map_err(|_| "That instance folder no longer exists.")?;
+    if !crate::instances::is_instance_dir(&root) { return Err("This folder is not an Osler instance.".into()); }
+    let mut report = ApplyReport { success: true, commit: plan.latest_commit.clone(), ..Default::default() };
+    if plan.changed.is_empty() { return Ok(report); }
+    if !is_pinned_commit(&plan.latest_commit) || !plan.can_update || plan.blocker.is_some() {
+        return Err("This plan is not ready to apply. Check for updates again.".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let paths = plan.changed.iter().map(|change| {
+        let path = &change.path;
+        if !is_core_path(path) || is_protected_path(path) || !seen.insert(path.to_ascii_lowercase())
+            || !is_pinned_commit(&change.remote_sha) {
+            return Err(format!("{path}: this plan does not name a unique, verified framework file."));
+        }
+        Ok(path.clone())
+    }).collect::<Result<Vec<_>, String>>()?;
+    // Refuse a stale plan before fetching or writing even a backup.
+    let local = local_blob_shas(&root, &paths)?;
+    for change in &plan.changed {
+        if local.get(&change.path) != change.local_sha.as_ref() {
+            return Err(format!("{} changed since review. Check for updates again.", change.path));
+        }
+    }
+    guarded_path(&root, ".osler-backup", true)?;
+    guarded_path(&root, ".osler-core.json", false)?;
+    let backup_base = root.join(".osler-backup");
+    std::fs::create_dir_all(&backup_base).map_err(|e| format!("Could not create the safety copy: {e}"))?;
+    guarded_path(&root, ".osler-backup", true)?;
+    let backup_id = format!("core-{}", now_secs());
+    let backup_dir = backup_base.join(&backup_id);
+    // Never reuse a previous backup folder, even if an update starts in the same second.
+    std::fs::create_dir(&backup_dir).map_err(|e| format!("Could not start a new safety copy: {e}"))?;
+    report.backup_dir = backup_dir.to_string_lossy().into_owned();
+
     let total = plan.changed.len();
-
     for (index, change) in plan.changed.iter().enumerate() {
         on_progress(index, total, &change.path);
-        // Re-check the policy at the point of writing, not only when planning:
-        // this is the last gate before an owner file is overwritten.
-        if is_protected_path(&change.path) || !is_core_path(&change.path) {
-            report
-                .failures
-                .push(format!("{} (skipped: not a framework file)", change.path));
-            continue;
-        }
-        let bytes = match fetch_file(&plan.repo, &change.path, &plan.latest_commit, token.as_deref()) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                let stop = is_rate_limited(&error);
-                report.failures.push(error);
-                if stop {
-                    // Asking the rest cannot succeed and would spend whatever is
-                    // left of the hour's allowance, so the remainder is reported
-                    // as not attempted rather than silently missing.
-                    for rest in &plan.changed[index + 1..] {
-                        report.failures.push(format!(
-                            "{} (not attempted: GitHub's hourly limit was reached)",
-                            rest.path
-                        ));
-                    }
-                    break;
+        let result = (|| -> Result<bool, String> {
+            let bytes = fetch(&change.path, &plan.latest_commit)?;
+            if raw_blob_sha(&root, &bytes)? != change.remote_sha {
+                return Err(format!("{} was not the reviewed file returned by GitHub.", change.path));
+            }
+            let old = recheck_local(&root, change)?;
+            if let Some(original) = old.as_ref() {
+                let backup_path = format!(".osler-backup/{backup_id}/{}", change.path);
+                guarded_path(&root, &backup_path, false)?;
+                let destination = backup_dir.join(&change.path);
+                if let Some(parent) = destination.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| format!("Could not prepare the safety copy: {e}"))?;
                 }
-                continue;
+                guarded_path(&root, &backup_path, false)?;
+                write_new(&destination, original).map_err(|e| format!("{} could not be backed up: {e}", change.path))?;
             }
-        };
-        let target = root.join(&change.path);
-        if target.is_file() {
-            let backup_file = backup_dir.join(&change.path);
-            if let Some(parent) = backup_file.parent() {
-                let _ = std::fs::create_dir_all(parent);
+            let target = root.join(&change.path);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            if let Err(e) = std::fs::copy(&target, &backup_file) {
-                report
-                    .failures
-                    .push(format!("{} (could not back up: {})", change.path, e));
-                continue;
+            // Reject paths redirected while downloads were in progress. Replace
+            // the file, rather than writing into an existing linked inode.
+            if recheck_local(&root, change)? != old {
+                return Err(format!("{} changed before it could be replaced.", change.path));
             }
-        } else {
-            report.added += 1;
-        }
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        match std::fs::write(&target, &bytes) {
-            Ok(()) => written += 1,
-            Err(e) => report.failures.push(format!("{} ({})", change.path, e)),
+            replace_regular(&root, &change.path, &bytes)?;
+            Ok(old.is_none())
+        })();
+        match result {
+            Ok(true) => report.added += 1,
+            Ok(false) => report.updated += 1,
+            Err(error) => {
+                report.failures.push(error);
+                for rest in &plan.changed[index + 1..] {
+                    report.failures.push(format!("{} (not attempted after the update stopped)", rest.path));
+                }
+                break;
+            }
         }
     }
-
-    report.updated = written.saturating_sub(report.added);
     report.failed = report.failures.len();
     report.success = report.failures.is_empty();
-    // Rule 2: the marker only when something landed and every file in the plan
-    // landed. A part-applied run leaves it where it was.
+    let written = report.updated + report.added;
     if should_record_marker(written, report.success) {
-        write_core_marker(root, &plan.latest_commit, &plan.latest_date, written)?;
-        report.marker_written = true;
+        match write_core_marker(&root, &plan.latest_commit, &plan.latest_date, written) {
+            Ok(()) => report.marker_written = true,
+            Err(error) => {
+                report.success = false;
+                report.failures.push(error);
+                report.failed = report.failures.len();
+            }
+        }
     }
     Ok(report)
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    out.write_all(bytes)?;
+    out.sync_all()
+}
+
+fn replace_regular(root: &Path, relative: &str, bytes: &[u8]) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let previous = guarded_path(root, relative, false)?;
+    let path = root.join(relative);
+    let parent = path.parent().ok_or("Could not find the target's directory.")?;
+    let temp = parent.join(format!(".osler-update-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    write_new(&temp, bytes).map_err(|e| format!("Could not stage {relative}: {e}"))?;
+    let result = (|| -> Result<(), String> {
+        if let Some(meta) = previous {
+            std::fs::set_permissions(&temp, meta.permissions()).map_err(|e| e.to_string())?;
+        }
+        guarded_path(root, relative, false)?;
+        std::fs::rename(&temp, path).map_err(|e| format!("Could not replace {relative}: {e}"))
+    })();
+    if result.is_err() { let _ = std::fs::remove_file(temp); }
+    result
 }
 
 /// Fetch one file's bytes from the repository at `ref`.
@@ -635,7 +731,7 @@ pub fn fetch_file(
         "https://api.github.com/repos/{}/contents/{}?ref={}",
         repo,
         encoded.join("/"),
-        git_ref
+        url_segment(git_ref)
     );
     let (status, body) = gh_get(&url, token)?;
     if status == 403 || status == 429 {
@@ -686,6 +782,7 @@ pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
 
 /// The commit an instance last received, from `.osler-core.json` at its root.
 pub fn read_core_marker(root: &Path) -> Option<String> {
+    guarded_path(root, ".osler-core.json", false).ok()??;
     let text = std::fs::read_to_string(core_marker_path(root)).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     value
@@ -708,11 +805,8 @@ pub fn write_core_marker(
         "appliedAt": now_secs(),
         "repo": DEFAULT_REPO,
     });
-    std::fs::write(
-        core_marker_path(root),
-        serde_json::to_string_pretty(&body).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| format!("Could not record the applied version: {}", e))
+    let bytes = serde_json::to_vec_pretty(&body).map_err(|e| e.to_string())?;
+    replace_regular(root, ".osler-core.json", &bytes).map_err(|e| format!("Could not record the applied version: {e}"))
 }
 
 fn core_marker_path(root: &Path) -> PathBuf {
@@ -746,6 +840,122 @@ mod tests {
             added_count: 0,
             protected_paths: Vec::new(),
         }
+    }
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("osler-update-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("public")).unwrap();
+            std::fs::create_dir_all(root.join("src")).unwrap();
+            std::fs::write(root.join("package.json"), b"{}").unwrap();
+            std::fs::write(root.join("public/osler.config.json"), b"{}").unwrap();
+            Self(root)
+        }
+        fn change(&self, path: &str, content: &[u8]) -> CoreFileChange {
+            let local_sha = local_blob_shas(&self.0, &[path.to_owned()]).unwrap().remove(path);
+            CoreFileChange {
+                path: path.into(), status: if local_sha.is_some() { "modified" } else { "added" }.into(),
+                local_sha, remote_sha: raw_blob_sha(&self.0, content).unwrap(), bytes: content.len(),
+            }
+        }
+        fn plan(&self, changes: Vec<CoreFileChange>) -> CoreUpdatePlan {
+            let mut plan = empty_plan(None, false, changes.len());
+            plan.latest_commit = COMMIT.into();
+            plan.changed = changes;
+            plan
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn edited_file_refuses_before_fetch_or_backup() {
+        let fixture = Fixture::new("stale");
+        let path = fixture.0.join("src/fixture.ts");
+        std::fs::write(&path, b"old").unwrap();
+        let change = fixture.change("src/fixture.ts", b"new");
+        std::fs::write(&path, b"owner edited").unwrap();
+        let result = apply_with(&fixture.0, &fixture.plan(vec![change]), &mut |_,_,_| {}, |_,_| panic!("stale plan tried a download"));
+        assert!(result.unwrap_err().contains("changed since review"));
+        assert_eq!(std::fs::read(path).unwrap(), b"owner edited");
+        assert!(!fixture.0.join(".osler-backup").exists());
+    }
+
+    #[test]
+    fn matching_content_is_downloaded_only_from_the_reviewed_commit() {
+        let fixture = Fixture::new("pin");
+        let target = fixture.0.join("src/example.ts");
+        let other = fixture.0.join("old-inode.txt");
+        std::fs::write(&target, b"old").unwrap();
+        std::fs::hard_link(&target, &other).unwrap();
+        let plan = fixture.plan(vec![fixture.change("src/example.ts", b"reviewed")]);
+        let report = apply_with(&fixture.0, &plan, &mut |_,_,_| {}, |path, commit| {
+            assert_eq!(path, "src/example.ts");
+            assert_eq!(commit, COMMIT);
+            Ok(b"reviewed".to_vec())
+        }).unwrap();
+        assert!(report.success && report.marker_written);
+        assert_eq!(report.updated, 1);
+        assert_eq!(std::fs::read(&target).unwrap(), b"reviewed");
+        assert_eq!(std::fs::read(&other).unwrap(), b"old");
+        assert_eq!(std::fs::read(Path::new(&report.backup_dir).join("src/example.ts")).unwrap(), b"old");
+        assert_eq!(read_core_marker(&fixture.0).as_deref(), Some(COMMIT));
+    }
+
+    #[test]
+    fn mismatched_bytes_and_edits_after_download_are_not_overwritten() {
+        for (scenario, downloaded) in [("wrong-blob", b"not reviewed".as_slice()), ("edit-after-fetch", b"reviewed".as_slice())] {
+            let fixture = Fixture::new(scenario);
+            let path = fixture.0.join("src/example.ts");
+            std::fs::write(&path, b"old").unwrap();
+            let plan = fixture.plan(vec![fixture.change("src/example.ts", b"reviewed")]);
+            let report = apply_with(&fixture.0, &plan, &mut |_,_,_| {}, |_, _| {
+                if scenario == "edit-after-fetch" { std::fs::write(&path, b"owner edited").unwrap(); }
+                Ok(downloaded.to_vec())
+            }).unwrap();
+            assert!(!report.success && !report.marker_written);
+            assert_eq!(report.updated + report.added, 0);
+            let expected = if scenario == "edit-after-fetch" { b"owner edited".as_slice() } else { b"old".as_slice() };
+            assert_eq!(std::fs::read(path).unwrap(), expected);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_framework_paths_and_backup_folders_refuse_before_download() {
+        use std::os::unix::fs::symlink;
+        let fixture = Fixture::new("links");
+        let elsewhere = Fixture::new("link-outsider");
+        let dir = fixture.0.join("src");
+        let change = fixture.change("src/new.ts", b"reviewed");
+        let plan = fixture.plan(vec![change]);
+        std::fs::remove_dir(&dir).unwrap();
+        symlink(elsewhere.0.join("src"), &dir).unwrap();
+        let result = apply_with(&fixture.0, &plan, &mut |_,_,_| {}, |_,_| panic!("linked target tried a download"));
+        assert!(result.is_err());
+        assert!(!elsewhere.0.join("src/new.ts").exists());
+        std::fs::remove_file(&dir).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        symlink(&elsewhere.0, fixture.0.join(".osler-backup")).unwrap();
+        let result = apply_with(&fixture.0, &plan, &mut |_,_,_| {}, |_,_| panic!("linked backup tried a download"));
+        assert!(result.is_err());
+        assert!(!std::fs::read_dir(&elsewhere.0).unwrap().filter_map(Result::ok).any(|file| file.file_name().to_string_lossy().starts_with("core-")));
+    }
+
+    #[test]
+    fn repository_and_ref_enter_the_api_only_as_validated_segments() {
+        assert_eq!(parse_repo("https://github.com/owner/example.repo.git").unwrap(), "owner/example.repo");
+        for bad in ["other/..", "owner//repo", "owner/repo?ref=wrong", "owner/repo#fragment"] {
+            assert!(parse_repo(bad).is_err(), "{bad}");
+        }
+        assert_eq!(url_segment("v1.1/upgrade-path"), "v1.1%2Fupgrade-path");
     }
 
     // Rule 1.

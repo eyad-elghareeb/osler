@@ -51,6 +51,8 @@ struct BoundPlan {
 
 pub struct Updater {
     target: String,
+    repo: String,
+    branch: String,
     plan: Option<BoundPlan>,
     plan_rx: Option<Receiver<BoundPlan>>,
     apply_rx: Option<Receiver<(PathBuf, Result<ApplyReport, String>)>>,
@@ -69,6 +71,8 @@ impl Default for Updater {
     fn default() -> Self {
         Self {
             target: String::new(),
+            repo: String::new(),
+            branch: core_sync::DEFAULT_BRANCH.to_owned(),
             plan: None,
             plan_rx: None,
             apply_rx: None,
@@ -167,7 +171,8 @@ impl Updater {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width() - 2.0);
                 ui.with_layout(crate::screens::column(lang), |ui| {
-                    ui.add(Label::new(i18n::t(lang, "updater.doneTitle")).font(TextRole::Headline));
+                    let title = if report.success { "updater.doneTitle" } else { "updater.partialTitle" };
+                    ui.add(Label::new(i18n::t(lang, title)).font(TextRole::Headline));
                     ui.add(
                         Label::new(format!(
                             "{} · {}",
@@ -187,7 +192,7 @@ impl Updater {
                     );
                     ui.add_space(8.0);
                     ui.add(
-                        Label::new(i18n::t(lang, "updater.doneInstance"))
+                        Label::new(i18n::t(lang, "updater.resultTarget"))
                             .font(TextRole::Subheadline)
                             .color(theme.muted()),
                     );
@@ -211,7 +216,7 @@ impl Updater {
                     ui.add(
                         Label::new(i18n::t_args(
                             lang,
-                            "updater.doneCommit",
+                            if report.marker_written { "updater.doneCommit" } else { "updater.reviewCommit" },
                             &[("commit", &report.commit.chars().take(8).collect::<String>())],
                         ))
                         .font(TextRole::Subheadline)
@@ -245,7 +250,7 @@ impl Updater {
                     );
                     ui.add_space(6.0);
                     let mut check = false;
-                    let previous = self.target.clone();
+                    let previous = (self.target.clone(), self.repo.clone(), self.branch.clone());
                     row_ui(ui, lang, 32.0, |ui| {
                         let width = (ui.available_width() - 150.0).max(200.0);
                         egui::Frame::NONE
@@ -254,7 +259,7 @@ impl Updater {
                             .corner_radius(metrics::RADIUS)
                             .inner_margin(egui::Margin::symmetric(12, 6))
                             .show(ui, |ui| {
-                                ui.add_sized(
+                                let field = ui.add_sized(
                                     [width - 26.0, 20.0],
                                     egui::TextEdit::singleline(&mut self.target)
                                         .hint_text("/path/to/osler-instance")
@@ -262,17 +267,17 @@ impl Updater {
                                         .text_color(theme.text())
                                         .font(egui::FontId::monospace(13.0)),
                                 );
+                                debug_rect("target", field.rect);
                             });
                         ui.add_space(8.0);
-                        if crate::screens::content::button_for(
-                            ui,
-                            theme,
-                            i18n::t(lang, "updater.checkUpdates"),
-                        ) {
-                            check = true;
-                        }
+                        let hit = ui.scope(|ui| crate::screens::content::button_for(ui, theme, i18n::t(lang, "updater.checkUpdates")));
+                        debug_rect("check", hit.response.rect);
+                        check = hit.inner;
                     });
-                    if self.target != previous && self.plan.is_some() {
+                    ui.add_space(8.0);
+                    source_field(ui, lang, theme, "updater.sourceRepo", &mut self.repo, core_sync::DEFAULT_REPO);
+                    source_field(ui, lang, theme, "updater.sourceBranch", &mut self.branch, core_sync::DEFAULT_BRANCH);
+                    if (self.target != previous.0 || self.repo != previous.1 || self.branch != previous.2) && self.plan.is_some() {
                         self.invalidate_plan(lang);
                     }
                     if check {
@@ -301,6 +306,9 @@ impl Updater {
                 ui.with_layout(crate::screens::column(lang), |ui| {
                     ui.add(Label::new(i18n::t(lang, "updater.reviewedTarget")).text_size(12.0).color(theme.muted()));
                     crate::text::label_ltr(ui, target.clone(), 12.0, theme.text());
+                    ui.add(Label::new(i18n::t(lang, "updater.reviewedSource")).text_size(12.0).color(theme.muted()));
+                    crate::text::label_ltr(ui, format!("{} @ {}", plan.repo, plan.branch), 12.0, theme.text());
+                    crate::text::label_ltr(ui, plan.latest_commit.clone(), 11.0, theme.muted());
                     ui.add_space(8.0);
                     let head = if plan.can_update {
                         i18n::t_args(
@@ -391,7 +399,7 @@ impl Updater {
                                 } else {
                                     self.confirm = true;
                                     self.notice = Some((
-                                        i18n::t(lang, "instances.updateConfirm").to_string(),
+                                        i18n::t(lang, "updater.confirmReview").to_string(),
                                         false,
                                     ));
                                 }
@@ -436,14 +444,10 @@ impl Updater {
             self.notice = Some((i18n::t(lang, "updater.chooseInstance").to_string(), true));
             return;
         };
-        let path = target.path.to_string_lossy().into_owned();
-        let linked = osler_core::instances::list(ctx).into_iter()
-            .find(|row| osler_core::instances::same_path(&row.path, &path));
-        let repo = linked.as_ref().map(|row| row.repo.as_str()).filter(|repo| !repo.is_empty())
-            .unwrap_or(core_sync::DEFAULT_REPO).to_owned();
-        // The existing updater uses the upstream default branch. Preserve that
-        // choice here; the reviewed commit ID now pins the contents fetched.
-        let branch = core_sync::DEFAULT_BRANCH.to_string();
+        let (repo, branch) = match self.source(ctx, &target.path) {
+            Ok(source) => source,
+            Err(error) => { self.notice = Some((error, true)); return; }
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         self.notice = Some((i18n::t(lang, "updater.checking").to_string(), false));
         std::thread::spawn(move || {
@@ -453,10 +457,27 @@ impl Updater {
         self.plan_rx = Some(rx);
     }
 
-    fn start_apply(&mut self, _ctx: &osler_core::Ctx, lang: Lang) {
+    fn source(&self, ctx: &osler_core::Ctx, target: &Path) -> Result<(String, String), String> {
+        let repo = if self.repo.trim().is_empty() {
+            let path = target.to_string_lossy();
+            osler_core::instances::list(ctx).into_iter()
+                .find(|row| osler_core::instances::same_path(&row.path, &path))
+                .map(|row| row.repo).filter(|repo| !repo.trim().is_empty())
+                .unwrap_or_else(|| core_sync::DEFAULT_REPO.to_owned())
+        } else { self.repo.trim().to_owned() };
+        let branch = if self.branch.trim().is_empty() { core_sync::DEFAULT_BRANCH } else { self.branch.trim() };
+        Ok((core_sync::parse_repo(&repo)?, branch.to_owned()))
+    }
+
+    fn still_reviewed(&self, ctx: &osler_core::Ctx, bound: &BoundPlan) -> bool {
+        BoundTarget::read(&self.target).as_ref() == Some(&bound.target)
+            && self.source(ctx, &bound.target.path).is_ok_and(|(repo, branch)| repo == bound.diff.repo && branch == bound.diff.branch)
+    }
+
+    fn start_apply(&mut self, ctx: &osler_core::Ctx, lang: Lang) {
         if self.apply_rx.is_some() { return; }
         let Some(bound) = self.plan.take() else { return; };
-        if BoundTarget::read(&self.target).as_ref() != Some(&bound.target) {
+        if !self.still_reviewed(ctx, &bound) {
             self.invalidate_plan(lang);
             return;
         }
@@ -481,7 +502,7 @@ impl Updater {
             match rx.try_recv() {
                 Ok(plan) => {
                     self.plan_rx = None;
-                    if BoundTarget::read(&self.target).as_ref() != Some(&plan.target) {
+                    if !self.still_reviewed(ctx, &plan) {
                         self.invalidate_plan(self.lang);
                     } else if let Some(blocker) = plan.diff.blocker.clone() {
                         self.notice = Some((blocker, true));
@@ -500,7 +521,7 @@ impl Updater {
                 Ok((target, Ok(report))) => {
                     self.apply_rx = None;
                     self.plan = None;
-                    self.last = if report.success { Some((target, report.clone())) } else { None };
+                    self.last = if !report.backup_dir.is_empty() { Some((target, report.clone())) } else { None };
                     // A successful run is reported by the card, which carries
                     // the counts and the backup folder. A line saying the same
                     // thing above it would be the same result twice.
@@ -521,6 +542,29 @@ impl Updater {
                 Err(TryRecvError::Disconnected) => self.apply_rx = None,
             }
         }
+    }
+}
+
+fn source_field(ui: &mut egui::Ui, lang: Lang, theme: Theme, key: &str, value: &mut String, hint: &str) {
+    ui.add_space(4.0);
+    ui.add(Label::new(i18n::t(lang, key)).text_size(12.0).color(theme.muted()));
+    egui::Frame::NONE
+        .fill(theme.palette().surface_2)
+        .stroke(egui::Stroke::new(1.0, theme.palette().border_strong))
+        .corner_radius(metrics::RADIUS)
+        .inner_margin(egui::Margin::symmetric(12, 6))
+        .show(ui, |ui| {
+            let field = ui.add_sized([ui.available_width().max(120.0), 20.0], egui::TextEdit::singleline(value)
+                .hint_text(hint).frame(egui::Frame::NONE).text_color(theme.text())
+                .font(egui::FontId::monospace(13.0)));
+            debug_rect(key, field.rect);
+        });
+}
+
+fn debug_rect(label: &str, rect: egui::Rect) {
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let point = rect.center();
+        eprintln!("OSLER_RECT updater-{label} px={:.0},{:.0}", point.x, point.y);
     }
 }
 
