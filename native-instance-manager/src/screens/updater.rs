@@ -139,28 +139,39 @@ impl Updater {
             );
 
             ui.add_space(rhythm::HEADER_TO_CARD);
-            self.target_card(ui, lang, theme, &ctx);
-            ui.add_space(rhythm::CARD_GAP);
+            // Keep the header visible, but let long reviews and saved copies
+            // stay reachable at or below the default window height.
+            let height = ui.available_height();
+            egui::ScrollArea::vertical()
+                .id_salt("updater-view")
+                .auto_shrink([false, false])
+                .max_height(height)
+                .show(ui, |ui| {
+                    ui.with_layout(crate::screens::column(lang), |ui| {
+                        self.target_card(ui, lang, theme, &ctx);
+                        ui.add_space(rhythm::CARD_GAP);
 
-            if let Some((text, is_error)) = self.notice.clone() {
-                ui.add(
-                    Label::new(text)
-                        .font(TextRole::Subheadline)
-                        .color(if is_error { theme.danger() } else { theme.muted() }),
-                );
-                ui.add_space(rhythm::CARD_GAP);
-            }
+                        if let Some((text, is_error)) = self.notice.clone() {
+                            ui.add(
+                                Label::new(text)
+                                    .font(TextRole::Subheadline)
+                                    .color(if is_error { theme.danger() } else { theme.muted() }),
+                            );
+                            ui.add_space(rhythm::CARD_GAP);
+                        }
 
-            if let Some((target, report)) = self.last.clone() {
-                self.done_card(ui, lang, theme, &target, &report);
-                ui.add_space(rhythm::CARD_GAP);
-            }
-            self.plan_card(ui, lang, theme, &ctx);
-            ui.add_space(rhythm::CARD_GAP);
-            self.local.ui(ui, lang, theme, &self.target, self.apply_rx.is_some());
-            self.poll_backups(ui.ctx());
-            ui.add_space(rhythm::CARD_GAP);
-            self.backups_card(ui, lang, theme);
+                        if let Some((target, report)) = self.last.clone() {
+                            self.done_card(ui, lang, theme, &target, &report);
+                            ui.add_space(rhythm::CARD_GAP);
+                        }
+                        self.plan_card(ui, lang, theme, &ctx);
+                        ui.add_space(rhythm::CARD_GAP);
+                        self.local.ui(ui, lang, theme, &self.target, self.apply_rx.is_some());
+                        self.poll_backups(ui.ctx());
+                        ui.add_space(rhythm::CARD_GAP);
+                        self.backups_card(ui, lang, theme);
+                    });
+                });
         });
     }
 

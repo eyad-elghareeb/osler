@@ -218,33 +218,23 @@ fn report(ui: &mut egui::Ui, lang: Lang, theme: Theme, plan: &Plan) {
         .inner_margin(8)
         .show(ui, |ui| {
             ui.set_width(files_width);
-            egui::ScrollArea::vertical()
-                .id_salt("local-patch-files")
-                .max_height(160.0)
-                .show(ui, |ui| {
-                    ui.set_width(files_width);
-                    ui.with_layout(crate::screens::column(lang), |ui| {
-                        for entry in &plan.changes {
-                            let (key, color) = if entry.added {
-                                ("updater.diff.added", theme.success())
-                            } else {
-                                ("updater.diff.modified", theme.accent())
-                            };
-                            ui.add(Label::new(i18n::t(lang, key)).text_size(11.0).color(color));
-                            egui::ScrollArea::horizontal()
-                                .id_salt(&entry.path)
-                                .show(ui, |ui| {
-                                    crate::text::label_ltr(
-                                        ui,
-                                        entry.path.clone(),
-                                        12.0,
-                                        theme.text(),
-                                    );
-                                });
-                            ui.add_space(4.0);
-                        }
-                    });
-                });
+            // The surrounding Updater view owns vertical scroll.
+            ui.with_layout(crate::screens::column(lang), |ui| {
+                for entry in &plan.changes {
+                    let (key, color) = if entry.added {
+                        ("updater.diff.added", theme.success())
+                    } else {
+                        ("updater.diff.modified", theme.accent())
+                    };
+                    ui.add(Label::new(i18n::t(lang, key)).text_size(11.0).color(color));
+                    egui::ScrollArea::horizontal()
+                        .id_salt(&entry.path)
+                        .show(ui, |ui| {
+                            crate::text::label_ltr(ui, entry.path.clone(), 12.0, theme.text());
+                        });
+                    ui.add_space(4.0);
+                }
+            });
         });
 }
 
