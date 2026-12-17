@@ -1,16 +1,8 @@
 name: Native Instance Manager Preview
 
-# A Windows build of native-instance-manager, for trying on a PC.
-#
-# This workflow touches nothing else: not main, not tauri-admin, not the
-# admin-v* release. It builds the native app from the branch it runs on, zips
-# the one file it needs, and puts the zip on a moving prerelease called
-# native-preview, which anyone can download from the Releases page without a
-# token because the repository is public.
-#
-# The tag is fixed on purpose. Re-running the workflow replaces the asset on the
-# same release with --clobber, so the download link a person already has keeps
-# working and always points at the newest build of this branch.
+# A Windows build for trying on a PC. All runs upload an Actions artifact.
+# Only runs on native-instance-manager-preview may replace the moving
+# native-preview prerelease asset. A manual run on dev is artifact-only.
 
 on:
   push:
@@ -19,17 +11,16 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: native-preview
+  group: native-preview-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   windows:
     runs-on: windows-latest
     env:
-      PREVIEW_TAG: native-preview
       ZIP: osler-instance-manager-native-windows.zip
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +46,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path out | Out-Null
           Copy-Item native-instance-manager/target/release/osler-instance-manager.exe out/
+          $env:GITHUB_SHA | Set-Content -Encoding utf8 out/BUILD-COMMIT.txt
           @'
           Osler Instance Manager - native preview
 
@@ -66,22 +58,19 @@ jobs:
              %APPDATA%\com.osler.admin\instances.json, so the instances should
              be there when it opens. Pick a project root for the Configure tabs,
              the same way the Tauri window asks for one.
-          4. What works in this build: the Build tab (build, start, stop, with
-             the log streamed), the Git tab (add, commit, push, pull), the
-             GitHub tab (sign in state, the repository list, the pull-request
-             list and opening one), Migrations (the databases the Worker
-             declares and the migration files), and the Deploy tab's connection
-             test, Pages deployment, Worker deployment, full-stack deploy, the
-             GitHub Actions dry run, deploy status and stop.
-
-          5. What is not connected yet: signing in and out of GitHub from this
-             window (the GitHub tab already reads the saved sign-in, the
-             repository list and the pull requests), the Cloud services screen,
-             the Dashboard's two health checks, the Migrations screen's
-             Cloudflare buttons, and the Instance Generator's later steps. Each
-             of those says what it would do and that it is not connected in this
-             window yet. native-instance-manager/NOT-WIRED.md in the repository
-             keeps the full list.
+          4. Cloud services: Worker health and logs, local Worker URL save,
+             origin save and Worker redeploy, D1 migration apply, Google and
+             Turnstile secret controls, and administrator role changes.
+             Only run live changes against the instance you mean to use.
+             The Gmail relay button is a local check. Deploying or disabling
+             email and setting up Resend still need the shipped Tauri app.
+          5. Run & Publish includes Build, Git, repository and pull-request
+             actions, and Cloudflare deploys (including local npm scripts).
+             GitHub Actions dispatch is dry-run only in this preview.
+          6. Still open: GitHub sign-in/out from this window, the Dashboard
+             health checks, the Migrations tab's Cloudflare controls,
+             Instance Generator's later steps, and the v1.1 upgrade path.
+             See native-instance-manager/NOT-WIRED.md for details.
           '@ | Set-Content -Encoding utf8 out/README.txt
           Compress-Archive -Path out/* -DestinationPath "$env:ZIP" -Force
 
@@ -90,6 +79,21 @@ jobs:
           name: native-windows
           path: osler-instance-manager-native-windows.zip
           if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/native-instance-manager-preview'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      PREVIEW_TAG: native-preview
+      ZIP: osler-instance-manager-native-windows.zip
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-windows
 
       - name: Publish the preview release
         env:

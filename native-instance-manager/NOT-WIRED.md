@@ -81,11 +81,7 @@ core has checked the database name, the Google and Turnstile cards' save and dis
 buttons, which write and delete those Worker secrets through `osler_core::secrets` (the name is
 checked, and only an optional integration's secret can be deleted), and «ترقية إلى مسؤول» /
 «تخفيض», which run one `UPDATE` through `osler_core::roles` after the username has been held to
-the instance's own rule. The rest are drawn and each answers with the command it needs:
-
-| Control | Needs |
-| --- | --- |
-
+the instance's own rule.
 
 The Email card checks the HTTPS origin and the two local Worker config files. It does not
 use credentials or deploy. Actual Gmail relay deployment now lives in `osler_core::email_relay`,
