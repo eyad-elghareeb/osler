@@ -64,6 +64,23 @@ Not in this list: the probes are real and are the same `osler_core::prereq` the 
 The Tauri view also installs what is missing on its own, once per session; the native window does
 not install anything, so there is no blocked control, only a step that does not exist yet.
 
+## Cloud services
+
+The screen is built, all nine cards, both languages. Its buttons are drawn and each answers with
+the command it needs:
+
+| Control | Needs |
+| --- | --- |
+| «فحص الصحة» | `setup_check_health` |
+| «اعرض آخر عشر ثوانٍ» | `worker_logs_capture` |
+| «حفظ رابط الـ Worker» | `write_config` (the Worker URL is the one field this page writes today, and it does not write it yet) |
+| «حفظ الأصل وإعادة نشر الـ Worker» | `update_worker_origin`, then `deploy_worker_cli` |
+| «تطبيق ترحيلات D1» | `setup_apply_d1_migrations` |
+| «حفظ بيانات Google» / «إيقاف تسجيل الدخول عبر Google» | `setup_write_secrets` / `setup_delete_secrets` |
+| «تشغيل الحماية» / «إيقاف الحماية» (Turnstile) | `setup_write_secrets` / `setup_delete_secrets` |
+| «ترقية إلى مسؤول» / «تخفيض» | `setup_promote_admin` / `setup_demote_admin` |
+| «نشر مرحّل Gmail» | `update_worker_origin`, then `deploy_worker_cli` |
+
 ## Not built at all
 
 These screens are stubs that say so, in both languages. Each one is a set of commands from
@@ -71,6 +88,5 @@ These screens are stubs that say so, in both languages. Each one is a set of com
 
 | Screen | What it needs |
 | --- | --- |
-| Cloud services | 18 Tauri-side commands; all of them live in the Tauri app, none in `osler-core` |
 | Run & Publish | four tabs: build, git, GitHub, deploy |
-| Migrations | D1 migration list, apply, rollback |
+| Migrations | D1 migration list, apply, rollback, backups, bookmarks, R2 copies |
