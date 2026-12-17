@@ -75,13 +75,16 @@ left-to-right run, «حفظ رابط الـ Worker», which writes that one valu
 file as it was, and «احفظ الأصل وأعد نشر الـ Worker», which writes `APP_ORIGIN` and
 `ALLOWED_ORIGIN` into the Worker's `wrangler.toml` through `osler_core::worker_origin` (same
 in-place rule, the site's own address following in the config) and then starts the project's
-`npm run deploy:worker` so the new origin takes effect, «تطبيق ترحيلات D1», which runs
-`wrangler d1 migrations apply <database> --remote` through `osler_core::migrations` after the
-core has checked the database name, the Google and Turnstile cards' save and disable
+`npm run deploy:worker` so the new origin takes effect,
+the Google and Turnstile cards' save and disable
 buttons, which write and delete those Worker secrets through `osler_core::secrets` (the name is
 checked, and only an optional integration's secret can be deleted), and «ترقية إلى مسؤول» /
 «تخفيض», which run one `UPDATE` through `osler_core::roles` after the username has been held to
 the instance's own rule.
+
+The native Cloud Services shortcut «تطبيق ترحيلات D1» is disabled and cannot start Wrangler.
+Use Migrations → Check status to read the pending migrations without applying them.
+The shipped Tauri shortcut is unchanged.
 
 The Email card checks the HTTPS origin and the two local Worker config files. It does not
 use credentials or deploy. Actual Gmail relay deployment now lives in `osler_core::email_relay`,

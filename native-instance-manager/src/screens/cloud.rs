@@ -56,8 +56,6 @@ pub struct Cloud {
     logs: LogsCapture,
     /// What saving the Worker address said, under the button that saved it.
     worker_msg: String,
-    /// What the D1 migration apply said, under its own button.
-    database_msg: String,
     /// What a role change said, under the administrators card.
     role_msg: String,
     /// What a secrets write or delete said, and which card it belongs under.
@@ -67,9 +65,6 @@ pub struct Cloud {
     secrets: Pending<(bool, Result<Vec<String>, osler_core::secrets::BatchError>)>,
     /// The role change runs on its own thread for the same reason.
     roles: Pending,
-    /// The apply writes to the owner's database and can take minutes, so it runs
-    /// on its own thread like the log capture.
-    migrations: Pending,
     /// What the origin save and its redeploy said. A second slot, because the
     /// rule this window keeps is that an answer sits under the button that was
     /// pressed, and these are two different buttons in one card.
@@ -104,12 +99,11 @@ impl Cloud {
         // repaint is asked for here rather than in the card: a card that is
         // scrolled out of view is not drawn, and then nothing would wake the
         // window to collect the answer.
-        if self.logs.running || self.migrations.running || self.secrets.running || self.roles.running {
+        if self.logs.running || self.secrets.running || self.roles.running {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
         }
         self.logs.poll(lang);
-        self.poll_migrations(lang);
         self.poll_secrets(lang);
         self.poll_roles(lang);
         ui.with_layout(column(lang), |ui| {
@@ -325,23 +319,15 @@ impl Cloud {
                         "services.database.name",
                         &mut self.d1_name,
                     );
-                    if self.migrations.running {
-                        ui.add(
-                            Label::new(i18n::t(lang, "services.database.applying"))
-                                .text_size(12.0)
-                                .color(theme.muted()),
-                        );
-                    } else if secondary_button(ui, theme, i18n::t(lang, "services.database.migrate")) {
-                        pressed = Some("setup_apply_d1_migrations");
-                    }
-                    if !self.database_msg.is_empty() {
-                        ui.add_space(8.0);
-                        ui.add(
-                            Label::new(self.database_msg.clone())
-                                .text_size(12.5)
-                                .color(theme.text()),
-                        );
-                    }
+                    ui.add_enabled_ui(false, |ui| {
+                        secondary_button(ui, theme, i18n::t(lang, "services.database.migrate"));
+                    });
+                    ui.add_space(8.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "services.database.applyUnavailable"))
+                            .text_size(12.0)
+                            .color(theme.muted()),
+                    );
                 }
                 "exams" => {
                     let on = self
@@ -474,10 +460,6 @@ impl Cloud {
                     .request_repaint_after(std::time::Duration::from_millis(300));
             } else if command == "setup_write_secrets" || command == "setup_delete_secrets" {
                 self.secret_action(lang, name, command == "setup_write_secrets");
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(300));
-            } else if command == "setup_apply_d1_migrations" {
-                self.apply_migrations(lang);
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(300));
             } else if command == "write_config" {
@@ -671,50 +653,6 @@ impl Cloud {
             Ok(_) if write => i18n::t(lang, "services.secrets.saved").replace("{what}", what),
             Ok(_) => i18n::t(lang, "services.secrets.disabled").replace("{what}", what),
             Err(error) => secret_failure(lang, &error),
-        };
-    }
-
-    /// Apply the database's pending migrations. This writes to the owner's
-    /// database, so it is the one button on this page that changes anything on
-    /// Cloudflare; the name is checked in the core before wrangler is started.
-    fn apply_migrations(&mut self, lang: Lang) {
-        self.note = None;
-        self.database_msg.clear();
-        let Some(root) = self.root.clone() else {
-            self.database_msg = i18n::t(lang, "services.worker.noProject").to_string();
-            return;
-        };
-        let database = self.d1_name.trim().to_string();
-        self.migrations.start(move || {
-            osler_core::migrations::apply(&root, &database)
-                .map(|applied| serde_json::json!({ "database": applied.database }))
-                .map_err(|e| e.english())
-        });
-    }
-
-    fn poll_migrations(&mut self, lang: Lang) {
-        let Some(answer) = self.migrations.take() else {
-            return;
-        };
-        self.database_msg = match answer {
-            Ok(value) => {
-                let database = value
-                    .get("database")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                i18n::t(lang, "services.database.applied").replace("{db}", &database)
-            }
-            Err(why) => {
-                let shown = if why.contains("Invalid D1 database name") {
-                    i18n::t(lang, "services.database.badName").to_string()
-                } else if why.contains("Worker directory not found") {
-                    i18n::t(lang, "services.worker.noWorkerDir").to_string()
-                } else {
-                    why
-                };
-                i18n::t(lang, "services.database.failed").replace("{why}", &shown)
-            }
         };
     }
 
@@ -1161,21 +1099,26 @@ fn secondary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
 }
 
 fn button(ui: &mut egui::Ui, theme: Theme, label: &str, fill: egui::Color32, ink: egui::Color32) -> bool {
+    let enabled = ui.is_enabled();
+    let ink = if enabled { ink } else { theme.dim() };
     let galley = crate::text::galley(ui, label.to_string(), egui::FontId::proportional(13.0), ink);
     let size = Vec2::new(galley.size().x + 28.0, galley.size().y + 16.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let fill = if response.hovered() {
-        fill.gamma_multiply(1.08)
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let (fill, stroke) = if !enabled {
+        (theme.surface(), egui::Stroke::new(1.0, theme.border()))
+    } else if response.hovered() {
+        (fill.gamma_multiply(1.08), egui::Stroke::NONE)
     } else {
-        fill
+        (fill, egui::Stroke::NONE)
     };
     ui.painter()
-        .rect(rect, metrics::RADIUS_SM, fill, egui::Stroke::NONE, egui::StrokeKind::Inside);
+        .rect(rect, metrics::RADIUS_SM, fill, stroke, egui::StrokeKind::Inside);
     let pos = rect.center() - galley.size() / 2.0;
     ui.painter().galley(pos, galley, ink);
     if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
         eprintln!(
-            "OSLER_RECT cloud-button label={label} px={:.0},{:.0} clicked={}",
+            "OSLER_RECT cloud-button label={label} px={:.0},{:.0} enabled={enabled} clicked={}",
             rect.center().x,
             rect.center().y,
             response.clicked()
