@@ -299,12 +299,19 @@ impl Wizard {
     /// that builds the config, so there is no Save button until that exists.
     fn footer(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, root: Option<&PathBuf>) {
         let mut save = false;
+        // The reference's hairline above the footer, drawn as a rule rather than
+        // as a frame: a frame here owns the buttons' rects, and they end up
+        // painting somewhere a click cannot reach.
+        ui.add_space(4.0);
         let width = ui.available_width();
-        egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(0, 12))
-            .show(ui, |ui| {
-                ui.set_width(width);
-                row_ui(ui, lang, 34.0, |ui| {
+        let (rule, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
+        ui.painter().hline(
+            rule.x_range(),
+            rule.center().y,
+            egui::Stroke::new(1.0, theme.border()),
+        );
+        ui.add_space(11.0);
+        row_ui(ui, lang, 34.0, |ui| {
                     if self.step > 0
                         && secondary_button(
                             ui,
@@ -325,8 +332,12 @@ impl Wizard {
                     } else if primary_button(ui, theme, i18n::t(lang, "wizard.save")) {
                         save = true;
                     }
-                });
-            });
+        });
+        if save {
+            if let Some(root) = root {
+                self.save(root, lang);
+            }
+        }
     }
 
     /// Step three: the two optional OAuth fields and the reference's help block
