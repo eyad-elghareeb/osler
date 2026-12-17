@@ -75,8 +75,11 @@ pub struct RunPublish {
     worker_name: String,
     commit_msg: String,
     preview_url: String,
-    /// The last command a button named, and the sentence that goes with it.
+    /// The last command a button named, and the sentence that goes with it,
+    /// painted inside the tab that was clicked rather than at the foot of the
+    /// screen, where a taller window would leave it out of sight.
     note: Option<(String, String)>,
+    note_tab: Option<Tab>,
     /// The shared runner, read each frame: a run started here or in the Tauri
     /// app fills the same slot, so both windows show the same build.
     runner_kind: String,
@@ -128,6 +131,7 @@ impl Default for RunPublish {
             commit_msg: String::new(),
             preview_url: "http://localhost:3000".to_string(),
             note: None,
+            note_tab: None,
             runner_kind: String::new(),
             runner_running: false,
             runner_exit: None,
@@ -187,16 +191,7 @@ impl RunPublish {
                 Tab::Deploy => self.deploy_tab(ui, lang, theme),
             }
 
-            if let Some((command, sentence)) = self.note.clone() {
-                ui.add_space(12.0);
-                note_box(ui, lang, theme, &sentence, theme.palette().surface_2, theme.muted());
-                ui.add_space(6.0);
-                ui.add(
-                    Label::new(format!("{command}"))
-                        .text_size(11.0)
-                        .color(theme.muted()),
-                );
-            }
+
         });
     }
 
@@ -258,6 +253,48 @@ impl RunPublish {
                 self.worker_name = text_of(&cf, "worker_name");
             }
         }
+    }
+
+    /// The answer to the last click, painted under the buttons of the tab that
+    /// was clicked. The command name stays under it while the command is not
+    /// moved yet, so the owner can see exactly what is left; it disappears with
+    /// the note once the button does the real thing.
+    fn paint_note(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        self.paint_note_for(ui, lang, theme, &[]);
+    }
+
+    /// The same, but only when the note belongs to one of these commands, so a
+    /// card can answer directly under the buttons it owns.
+    fn paint_note_for(
+        &self,
+        ui: &mut egui::Ui,
+        lang: Lang,
+        theme: Theme,
+        commands: &[&str],
+    ) {
+        if self.note_tab != Some(self.tab) {
+            return;
+        }
+        if !commands.is_empty()
+            && !self
+                .note
+                .as_ref()
+                .map(|(command, _)| commands.contains(&command.as_str()))
+                .unwrap_or(false)
+        {
+            return;
+        }
+        let Some((command, sentence)) = self.note.clone() else {
+            return;
+        };
+        ui.add_space(12.0);
+        note_box(ui, lang, theme, &sentence, theme.palette().surface_2, theme.muted());
+        ui.add_space(6.0);
+        ui.add(
+            Label::new(command)
+                .text_size(11.0)
+                .color(theme.muted()),
+        );
     }
 
     fn build_tab(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &Arc<Ctx>) {
@@ -377,6 +414,7 @@ impl RunPublish {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(500));
         }
+        self.paint_note(ui, lang, theme);
     }
 
     /// Read the shared runner into the fields the console paints.
@@ -600,10 +638,12 @@ impl RunPublish {
                     osler_core::git::pull(root).map(|_| ()).map_err(|f| f.detail)
                 }),
                 _ => {
+                    self.note_tab = Some(self.tab);
                     self.note = Some((command.to_string(), describe_command(command, lang)))
                 }
             }
         }
+        self.paint_note(ui, lang, theme);
     }
 
     /// Run one git action against the project, then reload the working tree so
@@ -818,10 +858,12 @@ impl RunPublish {
                 "gh_list_prs" => self.load_prs(lang),
                 "gh_create_pr" => self.open_pr(lang),
                 _ => {
+                    self.note_tab = Some(self.tab);
                     self.note = Some((command.to_string(), describe_command(command, lang)))
                 }
             }
         }
+        self.paint_note(ui, lang, theme);
     }
 
     /// Read the repository list through the core, which owns the request and the
@@ -1030,6 +1072,19 @@ impl RunPublish {
                     .text_size(11.0)
                     .color(theme.muted()),
             );
+            // The answer to this card's buttons, under this card.
+            self.paint_note_for(
+                ui,
+                lang,
+                theme,
+                &[
+                    "set_deploy_config",
+                    "test_deploy_connection",
+                    "deploy_pages_cli",
+                    "deploy_worker_cli",
+                    "deploy_cloudflare_full_stack",
+                ],
+            );
         });
         ui.add_space(rhythm::CARD_GAP);
 
@@ -1046,6 +1101,12 @@ impl RunPublish {
                     pressed = Some("stop_runner");
                 }
             });
+            self.paint_note_for(
+                ui,
+                lang,
+                theme,
+                &["gh_dispatch_deploy", "deploy_status", "stop_runner"],
+            );
         });
 
         if !self.deploy_test.is_empty() {
@@ -1063,6 +1124,7 @@ impl RunPublish {
             match command {
                 "test_deploy_connection" => self.test_cloudflare(lang),
                 _ => {
+                    self.note_tab = Some(self.tab);
                     self.note = Some((command.to_string(), describe_command(command, lang)))
                 }
             }
