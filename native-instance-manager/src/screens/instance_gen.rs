@@ -61,6 +61,12 @@ pub struct InstanceGen {
     d1_name: String,
     r2_name: String,
     allowed_origin: String,
+    turnstile_key: String,
+    google_client_id: String,
+    google_client_secret: String,
+    /// Which of the reference's collapsed sections are open.
+    show_advanced: bool,
+    show_google: bool,
     /// Whether the names have been seeded from the site name this session.
     cloud_seeded: bool,
     /// The prerequisite probe's answer for step 1, and the thread still running.
@@ -96,6 +102,11 @@ impl Default for InstanceGen {
             d1_name: "osler-cloud".to_string(),
             r2_name: "osler-content".to_string(),
             allowed_origin: "http://localhost:3000".to_string(),
+            turnstile_key: String::new(),
+            google_client_id: String::new(),
+            google_client_secret: String::new(),
+            show_advanced: false,
+            show_google: false,
             cloud_seeded: false,
             prereq: None,
             prereq_rx: None,
@@ -205,19 +216,7 @@ impl InstanceGen {
                 );
                 self.d1_name = d1;
                 self.r2_name = r2;
-                ui.add_space(10.0);
-                let mut origin = std::mem::take(&mut self.allowed_origin);
-                cloud_field_pair(
-                    ui,
-                    lang,
-                    theme,
-                    cell,
-                    ("instance.cloud.allowedOrigin", &mut origin),
-                    ("", &mut String::new()),
-                );
-                self.allowed_origin = origin;
-
-                ui.add_space(16.0);
+                ui.add_space(14.0);
                 egui::Frame::NONE
                     .fill(theme.accent().gamma_multiply(0.10))
                     .stroke(Stroke::new(1.0, theme.accent().gamma_multiply(0.30)))
@@ -231,6 +230,93 @@ impl InstanceGen {
                                 .color(theme.text()),
                         );
                     });
+
+                // The reference's two collapsed sections, each behind a ▸/▾
+                // button: advanced settings, then Google sign-in.
+                ui.add_space(14.0);
+                let advanced_label = format!(
+                    "{} {}",
+                    if self.show_advanced { "▾" } else { "▸" },
+                    i18n::t(lang, "instance.cloud.advanced")
+                );
+                if secondary_button_for(ui, theme, &advanced_label) {
+                    self.show_advanced = !self.show_advanced;
+                }
+                if self.show_advanced {
+                    ui.add_space(10.0);
+                    let mut origin = std::mem::take(&mut self.allowed_origin);
+                    let mut turnstile = std::mem::take(&mut self.turnstile_key);
+                    cloud_field_pair(
+                        ui,
+                        lang,
+                        theme,
+                        cell,
+                        ("instance.cloud.allowedOrigin", &mut origin),
+                        ("instance.cloud.turnstileKey", &mut turnstile),
+                    );
+                    self.allowed_origin = origin;
+                    self.turnstile_key = turnstile;
+                    ui.add_space(6.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "instance.ts.hint"))
+                            .text_size(12.0)
+                            .color(theme.muted()),
+                    );
+                    for step in 1..=3 {
+                        let key = format!("instance.ts.step{step}");
+                        ui.add(
+                            Label::new(i18n::t(lang, &key))
+                                .text_size(11.5)
+                                .color(theme.dim()),
+                        );
+                    }
+                }
+
+                ui.add_space(10.0);
+                let google_label = format!(
+                    "{} {} · {}",
+                    if self.show_google { "▾" } else { "▸" },
+                    i18n::t(lang, "instance.google.title"),
+                    i18n::t(lang, "instance.optional")
+                );
+                if secondary_button_for(ui, theme, &google_label) {
+                    self.show_google = !self.show_google;
+                }
+                if self.show_google {
+                    ui.add_space(10.0);
+                    egui::Frame::NONE
+                        .fill(theme.background())
+                        .stroke(Stroke::new(1.0, theme.border()))
+                        .corner_radius(metrics::RADIUS_SM)
+                        .inner_margin(egui::Margin::symmetric(14, 12))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width() - 2.0);
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.google.hint"))
+                                    .text_size(12.0)
+                                    .color(theme.muted()),
+                            );
+                            ui.add_space(10.0);
+                            let mut id = std::mem::take(&mut self.google_client_id);
+                            let mut secret = std::mem::take(&mut self.google_client_secret);
+                            cloud_field_pair(
+                                ui,
+                                lang,
+                                theme,
+                                cell,
+                                ("instance.google.clientId", &mut id),
+                                ("instance.google.clientSecret", &mut secret),
+                            );
+                            self.google_client_id = id;
+                            self.google_client_secret = secret;
+                            ui.add_space(6.0);
+                            ui.add(
+                                Label::new(i18n::t(lang, "instance.google.postDeployNote"))
+                                    .text_size(11.5)
+                                    .color(theme.dim()),
+                            );
+                        });
+                }
 
                 ui.add_space(16.0);
                 let mut back = false;
