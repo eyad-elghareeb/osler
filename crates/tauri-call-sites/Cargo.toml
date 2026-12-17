@@ -1,0 +1,16 @@
+[package]
+name = "osler-tauri-call-sites"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+description = "Compile-time check that every osler-core call the Tauri app makes still resolves."
+# Internal: this crate exists to be checked, never published or shipped.
+publish = false
+
+# Its own workspace root, like osler-core: tauri-admin/ keeps its own lockfile
+# and releases are cut from that folder.
+[workspace]
+
+[dependencies]
+osler-core = { path = "../osler-core" }
+serde_json = "1"

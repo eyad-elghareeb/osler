@@ -104,6 +104,16 @@ jobs:
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
             libxdo-dev libssl-dev libgtk-3-dev patchelf
 
+      # tauri-admin cannot be compiled on a development box at all: glib-sys
+      # needs the GTK headers, so a Tauri-side change to the shared crate is
+      # unverifiable until this job runs. crates/tauri-call-sites mirrors every
+      # osler-core call the app makes and checks it, and fails when the app uses
+      # a call that is not mirrored. Three batches once shipped with osler-core
+      # never declared in tauri-admin/Cargo.toml; this is the check that would
+      # have caught them without a runner.
+      - name: Tauri-side core calls resolve
+        run: cargo test --manifest-path crates/tauri-call-sites/Cargo.toml
+
       - name: Tests
         run: cargo test --manifest-path tauri-admin/Cargo.toml --all-targets
 

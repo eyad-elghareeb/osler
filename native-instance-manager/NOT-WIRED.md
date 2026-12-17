@@ -115,3 +115,24 @@ Everything that reaches Cloudflare answers with its command:
 
 Nothing is left as a stub: every one of the ten sidebar screens is built. What remains blocked is
 the commands above, and the shared-backend decision that moves them into `osler-core`.
+
+## How a Tauri-side change gets checked (read this before touching tauri-admin)
+
+`tauri-admin` cannot be compiled on the development box. `glib-sys` needs the GTK
+development headers, so `cargo check --manifest-path tauri-admin/Cargo.toml` fails before it
+reaches any of our code. Any change this app makes against `osler-core` - a moved function, a
+changed signature, a dependency missing from its `Cargo.toml` - compiles nowhere until CI sees
+it.
+
+That is not hypothetical. Three batches of call-throughs (git reads, the D1 list, the runner)
+shipped with `osler-core` never declared in `tauri-admin/Cargo.toml`; eleven uses of it were
+unresolved, and the only reason it was caught is that CI ran and the admin jobs failed.
+
+So the local proof is `crates/tauri-call-sites`: a crate that mirrors every `osler_core::`
+call the Tauri app makes, with the same arguments and field names, and whose tests read
+`tauri-admin/src` and fail if the app uses a call that is not mirrored, or if the manifest
+stops depending on the core. Run it before pushing any Tauri-side change:
+
+    cargo test --manifest-path crates/tauri-call-sites/Cargo.toml
+
+It runs in CI too, in the admin job, before the app itself is built.

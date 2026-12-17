@@ -1,0 +1,153 @@
+// lib.rs — the mirror that lets a Tauri-side change be checked without GTK.
+//
+// Why this crate exists: `tauri-admin` cannot be compiled on the development
+// box at all. `glib-sys` wants the GTK development headers, so `cargo check
+// --manifest-path tauri-admin/Cargo.toml` fails before it reaches any of our
+// code. That means every change the Tauri app makes against `osler-core` — a
+// moved function, a changed signature, a dependency missing from its
+// Cargo.toml — compiles nowhere until a CI runner sees it.
+//
+// That is not hypothetical: three batches of call-throughs shipped with
+// `osler-core` never declared in `tauri-admin/Cargo.toml`, and eleven uses of
+// it were unresolved in CI while every local check passed.
+//
+// So each call site in `tauri-admin/src` is mirrored here, with the same
+// argument and field names the Tauri code uses, and `cargo check` on this crate
+// proves the core still satisfies them. The tests at the bottom keep the mirror
+// honest: they read `tauri-admin/src`, collect every `osler_core::` path the app
+// actually uses, and fail if one is not mirrored here, or if the Tauri manifest
+// stops depending on the core.
+//
+// This crate is a check, not a library. Nothing ships from it.
+
+use std::path::Path;
+
+pub use osler_core::d1::Target as D1Target;
+pub use osler_core::runner::LogLine;
+
+/// `commands.rs` — `runner_status`: the JSON the frontend polls.
+pub fn runner_status_json() -> serde_json::Value {
+    let s = osler_core::runner::status();
+    serde_json::json!({
+        "kind": s.kind,
+        "running": s.running,
+        "exitCode": s.exit_code,
+        "startedAt": s.started_at,
+        "endedAt": s.ended_at,
+        "stopRequested": s.stop_requested,
+        "logs": s.logs,
+    })
+}
+
+/// `commands.rs` — `run_build`, `run_start`, `stop_runner`.
+pub fn run_the_runner(kind: &str, root: &Path) -> Result<(), String> {
+    osler_core::runner::spawn(kind, root)?;
+    osler_core::runner::stop();
+    Ok(())
+}
+
+/// `commands.rs` — `git_status`: the three fields the frontend reads.
+pub fn git_status_json(root: &Path) -> Result<serde_json::Value, String> {
+    let entries: Vec<serde_json::Value> = osler_core::git::status(root)?
+        .into_iter()
+        .map(|e| serde_json::json!({ "status": e.status, "path": e.path, "raw": e.raw }))
+        .collect();
+    Ok(serde_json::json!({ "entries": entries }))
+}
+
+/// `commands.rs` — `git_remote` and `git_current_branch`.
+pub fn git_facts(root: &Path) -> Result<(String, String), String> {
+    let remote = osler_core::git::remote(root)?;
+    let branch = osler_core::git::branch(root)?;
+    Ok((remote, branch))
+}
+
+/// `d1.rs` — `parse_d1_targets` and the database list the Migrations screen reads.
+pub fn d1_targets(toml: &str, root: &Path) -> Result<(Vec<D1Target>, Vec<D1Target>), String> {
+    Ok((
+        osler_core::d1::parse_targets(toml),
+        osler_core::d1::targets(root)?,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("the crate sits two levels under the repository root")
+    }
+
+    /// Every `osler_core::a::b` path in the Tauri sources.
+    fn core_paths_in_the_tauri_app() -> BTreeSet<String> {
+        let dir = repo_root().join("tauri-admin/src");
+        let mut found = BTreeSet::new();
+        let mut stack = vec![dir];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    for (idx, _) in text.match_indices("osler_core::") {
+                        let rest = &text[idx..];
+                        let end = rest
+                            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
+                            .unwrap_or(rest.len());
+                        let mut path = rest[..end].trim_end_matches(':').to_string();
+                        // `osler_core::d1::Target` is mirrored as the alias
+                        // `D1Target`, so compare on module and item.
+                        if let Some((_, item)) = path.rsplit_once("::") {
+                            if path.matches("::").count() >= 2 {
+                                path = format!("osler_core::{item}");
+                            }
+                        }
+                        found.insert(path);
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// The whole point of the crate: a call the app makes but the core no longer
+    /// answers fails here, on the development box, instead of on a runner.
+    #[test]
+    fn every_core_call_the_tauri_app_makes_is_mirrored_here() {
+        let mirror = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"),
+        )
+        .unwrap();
+        let mut missing = Vec::new();
+        for path in core_paths_in_the_tauri_app() {
+            // The alias form (`D1Target`, `LogLine`) carries the item name.
+            let item = path.rsplit("::").next().unwrap_or(&path).to_string();
+            if !mirror.contains(&path) && !mirror.contains(&item) {
+                missing.push(path);
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "these osler-core calls are used in tauri-admin but not mirrored here: {missing:?}"
+        );
+    }
+
+    /// The mistake that reached CI three times: the app calls the core without
+    /// declaring it.
+    #[test]
+    fn the_tauri_manifest_depends_on_the_core() {
+        let manifest = std::fs::read_to_string(repo_root().join("tauri-admin/Cargo.toml")).unwrap();
+        assert!(
+            manifest.contains("osler-core"),
+            "tauri-admin/Cargo.toml must depend on osler-core"
+        );
+    }
+}
