@@ -77,13 +77,14 @@ file as it was, and «احفظ الأصل وأعد نشر الـ Worker», which
 in-place rule, the site's own address following in the config) and then starts the project's
 `npm run deploy:worker` so the new origin takes effect, «تطبيق ترحيلات D1», which runs
 `wrangler d1 migrations apply <database> --remote` through `osler_core::migrations` after the
-core has checked the database name, and the Google and Turnstile cards' save and disable
+core has checked the database name, the Google and Turnstile cards' save and disable
 buttons, which write and delete those Worker secrets through `osler_core::secrets` (the name is
-checked, and only an optional integration's secret can be deleted). The rest are drawn and each answers with the command it needs:
+checked, and only an optional integration's secret can be deleted), and «ترقية إلى مسؤول» /
+«تخفيض», which run one `UPDATE` through `osler_core::roles` after the username has been held to
+the instance's own rule. The rest are drawn and each answers with the command it needs:
 
 | Control | Needs |
 | --- | --- |
-| «ترقية إلى مسؤول» / «تخفيض» | `setup_promote_admin` / `setup_demote_admin` |
 | «نشر مرحّل Gmail» | `update_worker_origin`, then `deploy_worker_cli` |
 
 ## Run & Publish

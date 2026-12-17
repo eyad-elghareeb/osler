@@ -58,11 +58,15 @@ pub struct Cloud {
     worker_msg: String,
     /// What the D1 migration apply said, under its own button.
     database_msg: String,
+    /// What a role change said, under the administrators card.
+    role_msg: String,
     /// What a secrets write or delete said, and which card it belongs under.
     secret_msg: String,
     secret_card: String,
     /// The secrets write/delete runs on its own thread: wrangler is slow.
     secrets: Pending,
+    /// The role change runs on its own thread for the same reason.
+    roles: Pending,
     /// The apply writes to the owner's database and can take minutes, so it runs
     /// on its own thread like the log capture.
     migrations: Pending,
@@ -97,13 +101,14 @@ impl Cloud {
         // repaint is asked for here rather than in the card: a card that is
         // scrolled out of view is not drawn, and then nothing would wake the
         // window to collect the answer.
-        if self.logs.running || self.migrations.running || self.secrets.running {
+        if self.logs.running || self.migrations.running || self.secrets.running || self.roles.running {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(250));
         }
         self.logs.poll(lang);
         self.poll_migrations(lang);
         self.poll_secrets(lang);
+        self.poll_roles(lang);
         ui.with_layout(column(lang), |ui| {
             ui.add(Label::new(i18n::t(lang, "services.title")).font(TextRole::Title));
             ui.add_space(6.0);
@@ -179,9 +184,17 @@ impl Cloud {
             // running text (0.8125rem). Drawn the other way round, the plain
             // sentence read as the first half of the description and the
             // technical name as the heading of a paragraph that was not there.
-            ui.add(Label::new(plain.clone()).font(TextRole::Title3).color(theme.text()));
+            ui.add(
+                Label::new(plain.clone())
+                    .font(TextRole::Title3)
+                    .color(theme.text()),
+            );
             ui.add_space(2.0);
-            ui.add(Label::new(title.clone()).text_size(12.0).color(theme.dim()));
+            ui.add(
+                Label::new(title.clone())
+                    .text_size(12.0)
+                    .color(theme.dim()),
+            );
             ui.add_space(6.0);
             ui.add(
                 Label::new(desc.clone())
@@ -366,6 +379,21 @@ impl Cloud {
                             pressed = Some("setup_demote_admin");
                         }
                     });
+                    if self.roles.running {
+                        ui.add(
+                            Label::new(i18n::t(lang, "services.admins.working"))
+                                .text_size(12.0)
+                                .color(theme.muted()),
+                        );
+                    }
+                    if !self.role_msg.is_empty() {
+                        ui.add_space(8.0);
+                        ui.add(
+                            Label::new(self.role_msg.clone())
+                                .text_size(12.5)
+                                .color(theme.text()),
+                        );
+                    }
                 }
                 "logs" => {
                     if self.logs.running {
@@ -426,6 +454,10 @@ impl Cloud {
         if let Some(command) = pressed {
             if command == "setup_check_health" {
                 self.check_health(lang);
+            } else if command == "setup_promote_admin" || command == "setup_demote_admin" {
+                self.change_role(lang, command == "setup_promote_admin");
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(300));
             } else if command == "setup_write_secrets" || command == "setup_delete_secrets" {
                 self.secret_action(lang, name, command == "setup_write_secrets");
                 ui.ctx()
@@ -485,6 +517,68 @@ impl Cloud {
                 self.worker_msg = sentence;
             }
         }
+    }
+
+    /// Promote or demote a registered user. One `UPDATE` against the instance's
+    /// database, so it runs on its own thread and the username is checked in the
+    /// core before wrangler is started.
+    fn change_role(&mut self, lang: Lang, promote: bool) {
+        self.note = None;
+        self.role_msg.clear();
+        let Some(root) = self.root.clone() else {
+            self.role_msg = i18n::t(lang, "services.worker.noProject").to_string();
+            return;
+        };
+        let username = self.admin_username.trim().to_string();
+        if !osler_core::roles::valid_username(&username) {
+            // The rule is the instance's own, so the refusal is the same one the
+            // core would give - said here without starting wrangler.
+            self.role_msg = i18n::t(lang, "services.admins.badName").to_string();
+            return;
+        }
+        let database = self.d1_name.trim().to_string();
+        let role = if promote { "admin" } else { "student" };
+        self.roles.start(move || {
+            osler_core::roles::set_role(&root, &database, &username, role)
+                .map(|updated| {
+                    serde_json::json!({ "username": updated.username, "role": updated.role })
+                })
+                .map_err(|e| e.english())
+        });
+    }
+
+    fn poll_roles(&mut self, lang: Lang) {
+        let Some(answer) = self.roles.take() else {
+            return;
+        };
+        self.role_msg = match answer {
+            Ok(value) => {
+                let username = value
+                    .get("username")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let role = value.get("role").and_then(Value::as_str).unwrap_or("");
+                let key = if role == "admin" {
+                    "services.admins.promoted"
+                } else {
+                    "services.admins.demoted"
+                };
+                i18n::t(lang, key).replace("{user}", &username)
+            }
+            Err(why) => {
+                let shown = if why.contains("No registered user named") {
+                    i18n::t(lang, "services.admins.noUser").to_string()
+                } else if why.contains("Worker directory not found") {
+                    i18n::t(lang, "services.worker.noWorkerDir").to_string()
+                } else if why.contains("Invalid D1 database name") {
+                    i18n::t(lang, "services.database.badName").to_string()
+                } else {
+                    why
+                };
+                i18n::t(lang, "services.admins.failed").replace("{why}", &shown)
+            }
+        };
     }
 
     /// The answer under a secrets card, if it belongs to that card.
@@ -961,8 +1055,17 @@ fn card(ui: &mut egui::Ui, lang: Lang, theme: Theme, add: impl FnOnce(&mut egui:
         .corner_radius(metrics::RADIUS)
         .inner_margin(egui::Margin::symmetric(pad, pad))
         .show(ui, |ui| {
-            ui.set_width((width - 2.0 * rhythm::CARD_PAD - 2.0).max(220.0));
-            ui.with_layout(column(lang), |ui| add(ui));
+            // The width every line in the card wraps at. A label wraps at the
+            // width its Ui offers, and inside a scroll area that width is not the
+            // card's unless it is set here: a long title was running past the
+            // card's edge instead of wrapping.
+            let inner = (width - 2.0 * rhythm::CARD_PAD - 2.0).max(220.0);
+            ui.set_width(inner);
+            ui.set_max_width(inner);
+            ui.with_layout(column(lang), |ui| {
+                ui.set_max_width(inner);
+                add(ui);
+            });
         });
 }
 

@@ -494,7 +494,7 @@ pub async fn setup_delete_secrets(
 /// every character outside this class at registration, so no real account is
 /// turned away by matching it exactly.
 fn valid_admin_username(user: &str) -> bool {
-    valid_username(user)
+    osler_core::roles::valid_username(user)
 }
 
 /// Promote a registered user to admin in the instance's D1 database.
@@ -534,48 +534,13 @@ async fn set_user_role(
     } else {
         root_or_err_pub(&state)?
     };
-    let dir = worker_dir(&root);
-    if !dir.is_dir() {
-        return Err(format!("Worker directory not found: {}", dir.display()));
-    }
-    let user = username.trim().to_string();
-    if !valid_admin_username(&user) {
-        return Err(
-            "Invalid username: use 3–32 letters, digits, dots, dashes or underscores (the same rule the instance uses at registration)."
-                .to_string(),
-        );
-    }
     let db = d1_name.unwrap_or_else(|| "osler-cloud".to_string());
-    if !valid_resource_name(&db) {
-        return Err("Invalid D1 database name".to_string());
-    }
-    let action = if role == "admin" { "promote" } else { "demote" };
-    let sql = format!(
-        "UPDATE users SET role = '{role}' WHERE username = '{}' COLLATE NOCASE RETURNING username;",
-        user.replace('\'', "''")
-    );
     tauri::async_runtime::spawn_blocking(move || {
-        let (code, out) = run_captured(
-            npx_command(
-                &["wrangler", "d1", "execute", &db, "--remote", "--command", &sql],
-                &dir,
-            ),
-            None,
-            120,
-        )?;
-        if code != 0 {
-            return Err(format!(
-                "Failed to {action} admin: {}",
-                out.lines().last().unwrap_or("unknown error")
-            ));
-        }
-        if !out.to_ascii_lowercase().contains(&user.to_ascii_lowercase()) {
-            return Err(format!(
-                "No registered user named '{}' was found. Register that username in the instance, then try again.",
-                user
-            ));
-        }
-        Ok(json!({ "updated": true, "username": user, "role": role }))
+        // The username rule, the database name and the statement are the core's,
+        // so the native window refuses the same shapes with the same sentences.
+        let updated = osler_core::roles::set_role(&root, &db, &username, role)
+            .map_err(|e| e.english())?;
+        Ok(json!({ "updated": true, "username": updated.username, "role": updated.role }))
     })
     .await
     .map_err(|e| e.to_string())?

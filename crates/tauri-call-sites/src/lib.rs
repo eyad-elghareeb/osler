@@ -127,6 +127,16 @@ pub fn run_deploy(provider: &str, root: &Path, cfg: &serde_json::Value) -> Resul
     osler_core::deploy::run(provider, root, cfg)
 }
 
+/// `setup.rs` — `setup_promote_admin` / `setup_demote_admin`.
+pub fn user_roles(root: &Path) -> Result<serde_json::Value, String> {
+    let _valid: bool = osler_core::roles::valid_username("admin");
+    let _sql: String = osler_core::roles::role_sql("admin", "admin");
+    let _args: Vec<String> = osler_core::roles::execute_args("site-db", "SELECT 1;");
+    let updated = osler_core::roles::set_role(root, "site-db", "admin", "admin")
+        .map_err(|e| e.english())?;
+    Ok(serde_json::json!({ "updated": true, "username": updated.username, "role": updated.role }))
+}
+
 /// `setup.rs` — `setup_write_secrets` / `setup_delete_secrets`.
 pub fn worker_secrets(root: &Path) -> Result<serde_json::Value, String> {
     let _put: Vec<String> = osler_core::secrets::put_args("GOOGLE_CLIENT_ID");

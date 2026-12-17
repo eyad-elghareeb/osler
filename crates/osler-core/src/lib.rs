@@ -42,6 +42,7 @@ pub mod migrations;
 pub mod platform;
 pub mod prereq;
 pub mod proc;
+pub mod roles;
 pub mod runner;
 pub mod secret_store;
 pub mod secrets;
