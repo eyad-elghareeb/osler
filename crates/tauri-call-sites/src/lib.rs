@@ -241,6 +241,59 @@ mod tests {
         );
     }
 
+    /// Every command the app registers must still exist in the source.
+    ///
+    /// This catches the other half of a bad edit: `main.rs` registering
+    /// `github::gh_create_pr` while the function had been overwritten by a
+    /// neighbouring one. That compiled nowhere until a runner saw it, and the
+    /// core-call mirror above could not see it either.
+    #[test]
+    fn every_registered_command_has_a_definition() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tauri-admin/src");
+        let main = std::fs::read_to_string(src.join("main.rs")).unwrap();
+        let start = main.find("generate_handler![").expect("a handler list");
+        let rest = &main[start..];
+        let end = rest.find(']').expect("the handler list ends");
+        let list = &rest["generate_handler![".len()..end];
+        // The list carries `//` comments between its entries; a comment is not a
+        // command, so the lines are stripped before anything is split.
+        let list: String = list
+            .lines()
+            .map(|line| match line.find("//") {
+                Some(idx) => &line[..idx],
+                None => line,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let mut missing = Vec::new();
+        let mut checked = 0;
+        for entry in list.split(',') {
+            let entry = entry.trim();
+            if entry.is_empty() || entry.contains(char::is_whitespace) {
+                continue;
+            }
+            let (module, function) = match entry.split_once("::") {
+                Some((m, f)) => (m.trim().to_string(), f.trim().to_string()),
+                None => ("commands".to_string(), entry.to_string()),
+            };
+            let file = src.join(format!("{module}.rs"));
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                missing.push(format!("{module}::{function} (no src/{module}.rs)"));
+                continue;
+            };
+            checked += 1;
+            if !text.contains(&format!("fn {function}(")) {
+                missing.push(format!("{module}::{function}"));
+            }
+        }
+        assert!(checked > 50, "the handler list should be long, saw {checked}");
+        assert!(
+            missing.is_empty(),
+            "registered commands with no definition: {missing:?}"
+        );
+    }
+
     /// The mistake that reached CI three times: the app calls the core without
     /// declaring it.
     #[test]
