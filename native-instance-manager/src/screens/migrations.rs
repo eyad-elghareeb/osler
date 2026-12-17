@@ -176,12 +176,10 @@ impl Migrations {
                         }).inner {
                             check_database = Some(db.name.clone());
                         }
-                        if secondary_button(ui, theme, i18n::t(lang, "migrations.backup")) {
-                            pressed = Some("d1_backup");
-                        }
-                        if primary_button(ui, theme, i18n::t(lang, "migrations.apply")) {
-                            pressed = Some("d1_apply_migrations");
-                        }
+                        ui.add_enabled_ui(false, |ui| {
+                            secondary_button(ui, theme, i18n::t(lang, "migrations.backup"));
+                            secondary_button(ui, theme, i18n::t(lang, "migrations.apply"));
+                        });
                     });
                     if let Some(check) = self.checks.get(&db.name) {
                         ui.add_space(8.0);
@@ -431,10 +429,6 @@ fn note_box(
         });
 }
 
-fn primary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
-    button(ui, theme, label, theme.primary(), theme.palette().primary_foreground)
-}
-
 fn secondary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
     button(ui, theme, label, theme.palette().surface_2, theme.text())
 }
@@ -446,21 +440,25 @@ fn button(
     fill: egui::Color32,
     ink: egui::Color32,
 ) -> bool {
+    let enabled = ui.is_enabled();
+    let ink = if enabled { ink } else { theme.dim() };
     let galley = crate::text::galley(ui, label.to_string(), egui::FontId::proportional(13.0), ink);
     let size = Vec2::new(galley.size().x + 28.0, galley.size().y + 16.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let fill = if response.hovered() {
-        fill.gamma_multiply(1.08)
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let (fill, stroke) = if !enabled {
+        (theme.surface(), egui::Stroke::new(1.0, theme.border()))
+    } else if response.hovered() {
+        (fill.gamma_multiply(1.08), egui::Stroke::NONE)
     } else {
-        fill
+        (fill, egui::Stroke::NONE)
     };
-    ui.painter()
-        .rect(rect, metrics::RADIUS_SM, fill, egui::Stroke::NONE, egui::StrokeKind::Inside);
+    ui.painter().rect(rect, metrics::RADIUS_SM, fill, stroke, egui::StrokeKind::Inside);
     let pos = rect.center() - galley.size() / 2.0;
     ui.painter().galley(pos, galley, ink);
     if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
         eprintln!(
-            "OSLER_RECT migrations-button label={label} px={:.0},{:.0} clicked={}",
+            "OSLER_RECT migrations-button label={label} px={:.0},{:.0} enabled={enabled} clicked={}",
             rect.center().x,
             rect.center().y,
             response.clicked()

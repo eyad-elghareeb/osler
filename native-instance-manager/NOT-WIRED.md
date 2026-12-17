@@ -113,7 +113,8 @@ this computer and skip the dry run and the preflight.
 The screen is built, both languages. Real: the databases the Worker declares, read from
 `cloudflare/worker/wrangler.toml`, and the migration files counted from the directories it names.
 «تحقق من الحالة» also reads the selected database's pending migrations through Wrangler.
-The following Cloudflare controls still answer with their command:
+Backup and Apply are visibly disabled until wired. The other Cloudflare controls still answer
+with their command:
 
 | Control | Needs |
 | --- | --- |
