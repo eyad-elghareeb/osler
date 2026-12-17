@@ -113,10 +113,10 @@ this computer and skip the dry run and the preflight.
 The screen is built, both languages. Real: the databases the Worker declares, read from
 `cloudflare/worker/wrangler.toml`, and the migration files counted from the directories it names.
 «تحقق من الحالة» also reads the selected database's pending migrations through Wrangler.
-Each database card shows the newest local SQL file by its file name, time and size, or
-reports that the directory is empty or unreadable. This reads metadata only, not SQL
-contents or whether the file can restore the database. The rest of the SQL restore
-list is not shown in native yet.
+Each database card shows the newest local SQL file and lists its saved files newest first,
+with file names, times and sizes. Empty and unreadable states are separate. This reads
+metadata only, not SQL contents or whether any file can restore the database. The
+Restore button stays visibly disabled for every saved SQL file.
 The restore card can read an existing local rehearsal record and the undo card reads up to
 five saved points, but neither can create a bookmark, run a rehearsal, or restore. Backup, Apply, and the rehearsal button stay visibly disabled until wired. The other
 Cloudflare controls below remain disabled. The R2 card reads the saved bucket and index counts

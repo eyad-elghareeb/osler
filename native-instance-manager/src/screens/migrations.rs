@@ -37,29 +37,39 @@ pub struct Database {
     pub dir: String,
     /// The migration files in that directory, newest last.
     pub files: Vec<String>,
-    latest_backup: LocalBackup,
+    local_backups: LocalBackups,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum LocalBackup {
-    Missing,
-    Unreadable,
-    OnDisk { name: String, stamp: u64, bytes: u64 },
+struct LocalBackup {
+    name: String,
+    stamp: u64,
+    bytes: u64,
 }
 
-impl LocalBackup {
+#[derive(Clone, Debug, PartialEq)]
+enum LocalBackups {
+    Listed(Vec<LocalBackup>),
+    Unreadable,
+}
+
+impl LocalBackups {
     fn read(root: &Path, database: &str) -> Self {
         let dir = osler_core::d1_backups::backup_dir(root);
         match osler_core::d1_backups::read_backups_for(&dir, database) {
-            Ok(backups) => match backups.into_iter().next() {
-                Some((stamp, path, bytes)) => Self::OnDisk {
-                    name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-                    stamp,
-                    bytes,
-                },
-                None => Self::Missing,
-            },
+            Ok(backups) => Self::Listed(backups.into_iter().map(|(stamp, path, bytes)| LocalBackup {
+                name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                stamp,
+                bytes,
+            }).collect()),
             Err(_) => Self::Unreadable,
+        }
+    }
+
+    fn latest(&self) -> Option<&LocalBackup> {
+        match self {
+            Self::Listed(backups) => backups.first(),
+            Self::Unreadable => None,
         }
     }
 }
@@ -99,7 +109,7 @@ impl Migrations {
         if root == self.root {
             if let Some(root) = root.as_ref() {
                 for database in &mut self.databases {
-                    database.latest_backup = LocalBackup::read(root, &database.name);
+                    database.local_backups = LocalBackups::read(root, &database.name);
                 }
             }
         }
@@ -208,7 +218,7 @@ impl Migrations {
                         crate::text::label_ltr(ui, newest.clone(), 11.0, theme.muted());
                     }
                     ui.add_space(10.0);
-                    paint_local_backup(ui, lang, theme, &db.latest_backup);
+                    paint_local_backup(ui, lang, theme, &db.local_backups);
                     ui.add_space(10.0);
                     row_ui(ui, lang, 34.0, |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -233,6 +243,7 @@ impl Migrations {
                             .text_size(11.0)
                             .color(theme.muted()),
                     );
+                    paint_backup_history(ui, lang, theme, &db.local_backups);
                 });
                 ui.add_space(rhythm::CARD_GAP);
             }
@@ -370,22 +381,45 @@ impl Migrations {
     }
 }
 
-fn paint_local_backup(ui: &mut egui::Ui, lang: Lang, theme: Theme, backup: &LocalBackup) {
-    let (key, ink) = match backup {
-        LocalBackup::Missing => ("migrations.localBackupMissing", theme.muted()),
-        LocalBackup::Unreadable => ("migrations.localBackupUnreadable", theme.warning()),
-        LocalBackup::OnDisk { .. } => ("migrations.localBackupFound", theme.text()),
+fn paint_local_backup(ui: &mut egui::Ui, lang: Lang, theme: Theme, backups: &LocalBackups) {
+    let (key, ink) = match backups {
+        LocalBackups::Unreadable => ("migrations.localBackupUnreadable", theme.warning()),
+        LocalBackups::Listed(entries) if entries.is_empty() => ("migrations.localBackupMissing", theme.muted()),
+        LocalBackups::Listed(_) => ("migrations.localBackupFound", theme.text()),
     };
     ui.add(Label::new(i18n::t(lang, key)).text_size(12.0).color(ink));
-    if let LocalBackup::OnDisk { name, stamp, bytes } = backup {
-        crate::text::label_ltr(ui, name.clone(), 11.0, theme.muted());
-        if *stamp == 0 {
-            ui.add(Label::new(i18n::t(lang, "migrations.undoUnknownDate")).text_size(11.0).color(theme.muted()));
-        } else {
-            crate::text::label_ltr(ui, osler_core::d1_bookmarks::format_epoch(*stamp), 11.0, theme.muted());
-        }
-        let size = i18n::t(lang, "migrations.localBackupSize").replace("{bytes}", &bytes.to_string());
-        ui.add(Label::new(size).text_size(11.0).color(theme.muted()));
+    if let Some(backup) = backups.latest() {
+        paint_backup_metadata(ui, lang, theme, backup);
+    }
+}
+
+fn paint_backup_metadata(ui: &mut egui::Ui, lang: Lang, theme: Theme, backup: &LocalBackup) {
+    crate::text::label_ltr(ui, backup.name.clone(), 11.0, theme.muted());
+    if backup.stamp == 0 {
+        ui.add(Label::new(i18n::t(lang, "migrations.undoUnknownDate")).text_size(11.0).color(theme.muted()));
+    } else {
+        crate::text::label_ltr(ui, osler_core::d1_bookmarks::format_epoch(backup.stamp), 11.0, theme.muted());
+    }
+    let size = i18n::t(lang, "migrations.localBackupSize").replace("{bytes}", &backup.bytes.to_string());
+    ui.add(Label::new(size).text_size(11.0).color(theme.muted()));
+}
+
+fn paint_backup_history(ui: &mut egui::Ui, lang: Lang, theme: Theme, backups: &LocalBackups) {
+    let LocalBackups::Listed(entries) = backups else { return };
+    if entries.is_empty() {
+        return;
+    }
+    ui.add_space(16.0);
+    ui.separator();
+    ui.add_space(12.0);
+    ui.add(Label::new(i18n::t(lang, "migrations.backupsTitle")).text_size(13.0).color(theme.text()));
+    ui.add(Label::new(i18n::t(lang, "migrations.localBackupRestoreUnavailable")).text_size(11.0).color(theme.muted()));
+    for backup in entries {
+        ui.add_space(6.0);
+        paint_backup_metadata(ui, lang, theme, backup);
+        ui.add_enabled_ui(false, |ui| {
+            secondary_button(ui, theme, i18n::t(lang, "migrations.restore"));
+        });
     }
 }
 
@@ -429,7 +463,7 @@ pub fn databases_in(root: &Path) -> Vec<Database> {
         .map(|t| Database {
             files: osler_core::d1::migration_files(root, &t),
             binding: t.binding,
-            latest_backup: LocalBackup::read(root, &t.database),
+            local_backups: LocalBackups::read(root, &t.database),
             name: t.database,
             dir: t.migrations_dir,
         })
@@ -518,7 +552,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("osler-native-backup-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let db = "school-cloud";
-        assert_eq!(LocalBackup::read(&root, db), LocalBackup::Missing);
+        assert_eq!(LocalBackups::read(&root, db), LocalBackups::Listed(Vec::new()));
         let dir = osler_core::d1_backups::backup_dir(&root);
         std::fs::create_dir_all(&dir).unwrap();
         let older = dir.join("school-cloud-100.sql");
@@ -527,13 +561,14 @@ mod tests {
         std::fs::write(&older, b"test").unwrap();
         std::fs::write(&latest, b"contents not read").unwrap();
         std::fs::write(&other_db, b"not this database").unwrap();
-        assert_eq!(LocalBackup::read(&root, db), LocalBackup::OnDisk {
-            name: "school-cloud-200.sql".into(), stamp: 200, bytes: 17,
-        });
+        assert_eq!(LocalBackups::read(&root, db), LocalBackups::Listed(vec![
+            LocalBackup { name: "school-cloud-200.sql".into(), stamp: 200, bytes: 17 },
+            LocalBackup { name: "school-cloud-100.sql".into(), stamp: 100, bytes: 4 },
+        ]));
         assert_eq!(std::fs::read(&latest).unwrap(), b"contents not read");
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::write(dir, b"not a directory").unwrap();
-        assert_eq!(LocalBackup::read(&root, db), LocalBackup::Unreadable);
+        assert_eq!(LocalBackups::read(&root, db), LocalBackups::Unreadable);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
