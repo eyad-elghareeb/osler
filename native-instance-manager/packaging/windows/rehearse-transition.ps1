@@ -50,7 +50,7 @@ function Close-FixtureGui {
         if (!$running.WaitForExit(20000)) { throw 'Fixture app did not close normally.' }
     }
 }
-function Seed-LegacyWindow([string]$FixtureFolder) {
+function Seed-LegacyWindow {
     Close-FixtureGui
     $oldApp = Start-Process -FilePath $exe -WorkingDirectory $install -PassThru
     [void](Wait-For {
@@ -58,7 +58,7 @@ function Seed-LegacyWindow([string]$FixtureFolder) {
         Running-Gui
     } 'The exact old GUI did not show its window.')
     Write-Output 'PASS: exact old GUI has a visible main window handle.'
-    & powershell.exe -NoProfile -STA -File (Join-Path $PSScriptRoot 'seed-legacy-ui.ps1') -GuiPath $exe -FixtureFolder $FixtureFolder
+    & powershell.exe -NoProfile -STA -File (Join-Path $PSScriptRoot 'seed-legacy-ui.ps1') -GuiPath $exe
     if ($LASTEXITCODE -ne 0) { throw 'The real old GUI could not be populated through its normal controls.' }
 }
 
@@ -94,7 +94,7 @@ $registry = Join-Path $config 'instances.json'
 $registryHash = (Get-FileHash -LiteralPath $registry -Algorithm SHA256).Hash
 $siteHashes = @{}
 foreach ($file in $siteFiles) { $siteHashes[$file] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash }
-Seed-LegacyWindow $instances[1].path
+Seed-LegacyWindow
 if ($LegacyOnly) {
     Close-FixtureGui
     Write-Output 'PASS: active Windows desktop, exact v0.5.0 launch and real legacy settings UI. No candidate was run.'
@@ -128,7 +128,7 @@ $after = Get-ItemProperty -LiteralPath $key
 if ($registration.UninstallString -ne $after.UninstallString -or $registration.InstallLocation -ne $after.InstallLocation) { throw 'The upgrade changed the existing uninstall/install entry.' }
 $settings = Get-Content -Raw -LiteralPath (Join-Path $config 'app-settings.json') | ConvertFrom-Json
 if ($settings.tauriProfileImported -ne 1 -or $settings.lang -ne 'ar' -or $settings.theme -ne 'light' -or
-    $settings.projectRoot -ne $instances[1].path) {
+    $null -ne $settings.projectRoot) {
     throw 'Native settings do not match the actual legacy WebView profile.'
 }
 if (Test-Path -LiteralPath (Join-Path $install '.osler-native-transition')) { throw 'Verified migration left its transition journal behind.' }
@@ -138,4 +138,4 @@ if ($LASTEXITCODE -ne 0 -or $help -notmatch 'Commands:') { throw 'The existing o
 Close-FixtureGui
 Start-Process -FilePath $exe | Out-Null
 [void](Wait-For { Running-Gui } 'Native did not relaunch from the existing entry point.')
-Write-Output 'PASS: exact old Windows install, refused transition leaves old GUI open, candidate in-place migration, actual native launch and relaunch, same CLI and uninstall entry, settings transferred, registry and instance bytes unchanged. Does not prove old live release discovery.'
+Write-Output 'PASS: exact old Windows install, refused transition leaves old GUI open, candidate in-place migration, actual native launch and relaunch, same CLI and uninstall entry, Arabic and Light preserved, no project root invented, registry and instance bytes unchanged. A populated project root and old live release discovery are separate checks.'

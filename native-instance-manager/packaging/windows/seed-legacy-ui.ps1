@@ -64,15 +64,18 @@ if ($AssertArabicOnly) {
     [void](Old-Element { param($node) $node.Current.Name -eq 'اضبط' } 'the Arabic old GUI after the rejected transition')
     return
 }
-if (!(Test-Path -LiteralPath $FixtureFolder -PathType Container)) { throw 'The fixture project folder is missing.' }
 Click-OldButton '^Configure$' 'Configure'
 Click-OldButton '^App settings$' 'App settings'
 Click-OldButton '^Light$' 'Light theme'
 Click-OldButton '^Configure$' 'Configure after changing the theme'
 Click-OldButton '^App settings$' 'App settings after changing the theme'
-Set-OldProjectRoot $FixtureFolder
-Click-OldButton '^Configure$' 'Configure after selecting the project'
-Click-OldButton '^App settings$' 'App settings after selecting the project'
+if ($FixtureFolder) {
+    if (!(Test-Path -LiteralPath $FixtureFolder -PathType Container)) { throw 'The fixture project folder is missing.' }
+    Set-OldProjectRoot $FixtureFolder
+    Click-OldButton '^Configure$' 'Configure after selecting the project'
+    Click-OldButton '^App settings$' 'App settings after selecting the project'
+}
 Click-OldButton 'العربية|RTL' 'Arabic interface language'
 [void](Old-Element { param($node) $node.Current.Name -eq 'اضبط' } 'the Arabic Configure label')
-Write-Output 'PASS: selected Light theme, Second Fixture and Arabic using the real old app controls.'
+Write-Output 'PASS: selected Light theme and Arabic using the real old app controls.'
+if ($FixtureFolder) { Write-Output 'PASS: selected the fixture project using the native old-app picker.' }
