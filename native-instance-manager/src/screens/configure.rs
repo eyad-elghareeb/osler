@@ -3033,7 +3033,7 @@ fn field(ui: &mut egui::Ui, lang: Lang, theme: Theme, label: &str, help: &str, v
 
 /// The input itself: `--surface-2`, a strong border, 6/12 padding, 13px text.
 /// Its width is the box, not the text: the box fills what it is given.
-fn input_box(ui: &mut egui::Ui, theme: Theme, value: &mut String, width: f32) {
+pub(crate) fn input_box(ui: &mut egui::Ui, theme: Theme, value: &mut String, width: f32) {
     let palette = theme.palette();
     if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
         let ppp = ui.ctx().pixels_per_point();
@@ -3098,7 +3098,7 @@ fn switch(ui: &mut egui::Ui, theme: Theme, on: &mut bool) -> bool {
 }
 
 /// The small label over a control inside a grid cell.
-fn cell_label(ui: &mut egui::Ui, lang: Lang, theme: Theme, key: &str) {
+pub(crate) fn cell_label(ui: &mut egui::Ui, lang: Lang, theme: Theme, key: &str) {
     ui.add(
         Label::new(i18n::t(lang, key))
             .text_size(13.0)
@@ -3111,7 +3111,7 @@ fn cell_label(ui: &mut egui::Ui, lang: Lang, theme: Theme, key: &str) {
 /// the current value at the start and a chevron at the end; open, it lists the
 /// options under the box. `open` holds the key of the dropdown that is open, so
 /// only one is ever open.
-fn select(
+pub(crate) fn select(
     ui: &mut egui::Ui,
     lang: Lang,
     theme: Theme,
@@ -3850,6 +3850,52 @@ fn parse_oklch(text: &str) -> Option<egui::Color32> {
     Some(crate::tokens::Oklch::new(lightness, chroma, hue).to_color32())
 }
 
+/// A checkbox and its sentence, on one line: the reference's
+/// `<input type=checkbox>` with its label. Returns true when it flipped.
+pub(crate) fn check_row(ui: &mut egui::Ui, theme: Theme, on: &mut bool, text: &str) -> bool {
+    let palette = theme.palette();
+    let (box_rect, response) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::click());
+    let fill = if *on { palette.primary } else { palette.surface_2 };
+    ui.painter().rect(
+        box_rect,
+        3.0,
+        fill,
+        Stroke::new(1.0, palette.border_strong),
+        StrokeKind::Inside,
+    );
+    if *on {
+        let galley = crate::text::galley(
+            ui,
+            "✓".to_string(),
+            egui::FontId::proportional(11.0),
+            palette.primary_foreground,
+        );
+        ui.painter().galley(
+            box_rect.center() - galley.size() / 2.0,
+            galley,
+            palette.primary_foreground,
+        );
+    }
+    ui.add_space(8.0);
+    ui.add(Label::new(text).text_size(13.0).color(theme.text()));
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+        let ppp = ui.ctx().pixels_per_point();
+        eprintln!(
+            "OSLER_RECT check px={:.0},{:.0} ppp={ppp}",
+            box_rect.center().x * ppp,
+            box_rect.center().y * ppp
+        );
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if response.clicked() {
+        *on = !*on;
+        return true;
+    }
+    false
+}
+
 /// A switch and its sentence, side by side: the switch at the start of the
 /// line, the words after it.
 fn switch_row(ui: &mut egui::Ui, lang: Lang, theme: Theme, key: &str, on: &mut bool) {
@@ -4116,7 +4162,7 @@ fn language_grid(ui: &mut egui::Ui, lang: Lang, theme: Theme) -> Option<Change> 
 }
 
 /// `.card`: the surface, a hairline border, and the stylesheet's padding.
-fn card<R>(
+pub(crate) fn card<R>(
     ui: &mut egui::Ui,
     lang: Lang,
     theme: Theme,
@@ -4135,7 +4181,7 @@ fn card<R>(
 }
 
 /// `.label`: 13px, 600, muted, and the body sits 6px under it.
-fn section_label(ui: &mut egui::Ui, lang: Lang, theme: Theme, key: &str) {
+pub(crate) fn section_label(ui: &mut egui::Ui, lang: Lang, theme: Theme, key: &str) {
     ui.add(
         Label::new(i18n::t(lang, key))
             .font(TextRole::Headline)
@@ -4166,7 +4212,7 @@ fn note(ui: &mut egui::Ui, _lang: Lang, theme: Theme, text: &str) {
 }
 
 /// `.btn` without `btn-primary`: 13px, 8/14 padding, --surface-2, strong border.
-fn secondary_button_for(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
+pub(crate) fn secondary_button_for(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
     let palette = theme.palette();
     let galley = crate::text::galley(
         ui,

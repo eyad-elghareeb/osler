@@ -9,6 +9,7 @@
 pub mod admin;
 pub mod configure;
 pub mod content;
+pub mod instance_gen;
 pub mod instances;
 pub mod prereq;
 pub mod updater;

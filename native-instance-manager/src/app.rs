@@ -51,6 +51,7 @@ pub struct App {
     updater: crate::screens::updater::Updater,
     prereq: crate::screens::prereq::Prereq,
     configure: crate::screens::configure::Configure,
+    generator: crate::screens::instance_gen::InstanceGen,
     booted: bool,
     /// The project picker's text while it is open. The window asks for a folder
     /// with `rfd`, the same native dialog the Tauri app gets, and this panel is
@@ -114,6 +115,7 @@ impl App {
             updater: crate::screens::updater::Updater::default(),
             prereq: crate::screens::prereq::Prereq::default(),
             configure: crate::screens::configure::Configure::default(),
+            generator: crate::screens::instance_gen::InstanceGen::default(),
             booted: false,
             picker: None,
         }
@@ -1145,6 +1147,7 @@ impl eframe::App for App {
         let updater = &mut self.updater;
         let prereq = &mut self.prereq;
         let configure = &mut self.configure;
+        let generator = &mut self.generator;
         ui.scope_builder(
             UiBuilder::new().max_rect(content_rect.shrink2(Vec2::new(28.0, 24.0))),
             |ui| match route {
@@ -1154,6 +1157,7 @@ impl eframe::App for App {
                 Route::InstanceUpdater => updater.ui(ui, lang, theme, ctx),
                 Route::Prereq => prereq.ui(ui, lang, theme, ctx),
                 Route::Configure => configure.ui(ui, lang, theme, ctx),
+                Route::Instance => generator.ui(ui, lang, theme, ctx),
                 other => screens::stub(ui, lang, other, theme),
             },
         );
