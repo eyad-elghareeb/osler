@@ -62,6 +62,33 @@ pub fn git_facts(root: &Path) -> Result<(String, String), String> {
     Ok((remote, branch))
 }
 
+/// `github.rs` — `gh_list_prs`: the request and the fields it maps.
+pub fn pull_list(token: &str, owner: &str, repo: &str, state: &str) -> Result<serde_json::Value, String> {
+    let pulls = osler_core::github::list_pulls(token, owner, repo, state)
+        .map_err(|e| e.english())?;
+    let compact: Vec<serde_json::Value> = pulls
+        .into_iter()
+        .map(|pr| {
+            serde_json::json!({
+                "number": pr.number,
+                "title": pr.title,
+                "state": pr.state,
+                "draft": pr.draft,
+                "htmlUrl": pr.html_url,
+                "user": pr.user,
+                "head": pr.head,
+                "headRepo": pr.head_repo,
+                "base": pr.base,
+                "baseRepo": pr.base_repo,
+                "mergeable": pr.mergeable,
+                "body": pr.body,
+                "updatedAt": pr.updated_at,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({ "prs": compact }))
+}
+
 /// `commands.rs` — `git_add`, `git_commit`, `git_push`, `git_pull`.
 pub fn git_writes(root: &Path, message: &str) -> Result<serde_json::Value, String> {
     let added = osler_core::git::add(root, &["-A".to_string()])?;

@@ -1079,31 +1079,32 @@ pub fn gh_list_prs(
 ) -> Result<Value, String> {
     let root = root_from_state(&state);
     let (token, _src) = require_token(root.as_deref())?;
-    let s = pr_state.unwrap_or_else(|| "open".to_string());
-    let url = format!(
-        "{}/repos/{}/{}/pulls?state={}&per_page=50",
-        GH_API_BASE, owner, repo, s
-    );
-    let resp = authed_get(&url, &token)?;
-    let v: Value = response_to_json(resp)?;
-    let arr = v.as_array().ok_or_else(|| "GitHub API did not return a pulls array".to_string())?;
-    let compact: Vec<Value> = arr
-        .iter()
+    // The request and the field mapping are osler-core's: the native window
+    // shows the same pull requests.
+    let pulls = osler_core::github::list_pulls(
+        &token,
+        &owner,
+        &repo,
+        &pr_state.unwrap_or_else(|| "open".to_string()),
+    )
+    .map_err(|e| e.english())?;
+    let compact: Vec<Value> = pulls
+        .into_iter()
         .map(|pr| {
             json!({
-                "number": pr.get("number").cloned().unwrap_or(json!(null)),
-                "title": pr.get("title").cloned().unwrap_or(json!("")),
-                "state": pr.get("state").cloned().unwrap_or(json!("")),
-                "draft": pr.get("draft").cloned().unwrap_or(json!(false)),
-                "htmlUrl": pr.get("html_url").cloned().unwrap_or(json!("")),
-                "user": pr.get("user").and_then(|u| u.get("login")).cloned().unwrap_or(json!("")),
-                "head": pr.get("head").and_then(|h| h.get("ref")).cloned().unwrap_or(json!("")),
-                "headRepo": pr.get("head").and_then(|h| h.get("repo")).and_then(|r| r.get("full_name")).cloned().unwrap_or(json!("")),
-                "base": pr.get("base").and_then(|b| b.get("ref")).cloned().unwrap_or(json!("")),
-                "baseRepo": pr.get("base").and_then(|b| b.get("repo")).and_then(|r| r.get("full_name")).cloned().unwrap_or(json!("")),
-                "mergeable": pr.get("mergeable").cloned().unwrap_or(json!(null)),
-                "body": pr.get("body").cloned().unwrap_or(json!("")),
-                "updatedAt": pr.get("updated_at").cloned().unwrap_or(json!("")),
+                "number": pr.number,
+                "title": pr.title,
+                "state": pr.state,
+                "draft": pr.draft,
+                "htmlUrl": pr.html_url,
+                "user": pr.user,
+                "head": pr.head,
+                "headRepo": pr.head_repo,
+                "base": pr.base,
+                "baseRepo": pr.base_repo,
+                "mergeable": pr.mergeable,
+                "body": pr.body,
+                "updatedAt": pr.updated_at,
             })
         })
         .collect();

@@ -273,6 +273,10 @@ pub enum ReposError {
     NotJson,
     /// GitHub answered with JSON that is not a repository array.
     NotAList,
+    /// GitHub answered with JSON that is not a pull-request array.
+    NotAPullList,
+    /// The caller's own input is not something GitHub will accept.
+    Invalid(String),
 }
 
 impl ReposError {
@@ -310,6 +314,10 @@ impl ReposError {
             ReposError::NotAList => {
                 "GitHub API did not return a repository array".to_string()
             }
+            ReposError::NotAPullList => {
+                "GitHub API did not return a pulls array".to_string()
+            }
+            ReposError::Invalid(why) => why.clone(),
         }
     }
 }
@@ -323,6 +331,139 @@ pub fn repos_failure_message(status: Option<u16>) -> String {
         Some(code) => ReposError::Status(code).english(),
         None => ReposError::Unreachable.english(),
     }
+}
+
+/// One pull request, as the list needs it.
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+pub struct Pull {
+    pub number: Value,
+    pub title: String,
+    pub state: String,
+    pub draft: bool,
+    pub html_url: String,
+    pub user: String,
+    pub head: String,
+    pub head_repo: String,
+    pub base: String,
+    pub base_repo: String,
+    pub mergeable: Value,
+    pub body: String,
+    pub updated_at: String,
+}
+
+/// Turn GitHub's pull array into the list both windows show. Separate from the
+/// request so a fixture is enough to test it.
+pub fn parse_pulls(value: &Value) -> Result<Vec<Pull>, ReposError> {
+    let arr = value.as_array().ok_or(ReposError::NotAPullList)?;
+    let text = |v: &Value, key: &str| -> String {
+        v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    };
+    let nested = |v: &Value, outer: &str, inner: &str| -> String {
+        v.get(outer)
+            .and_then(|o| o.get(inner))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    Ok(arr
+        .iter()
+        .map(|pr| Pull {
+            number: pr.get("number").cloned().unwrap_or(Value::Null),
+            title: text(pr, "title"),
+            state: text(pr, "state"),
+            draft: pr.get("draft").and_then(|d| d.as_bool()).unwrap_or(false),
+            html_url: text(pr, "html_url"),
+            user: nested(pr, "user", "login"),
+            head: nested(pr, "head", "ref"),
+            head_repo: pr
+                .get("head")
+                .and_then(|h| h.get("repo"))
+                .and_then(|r| r.get("full_name"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            base: nested(pr, "base", "ref"),
+            base_repo: pr
+                .get("base")
+                .and_then(|b| b.get("repo"))
+                .and_then(|r| r.get("full_name"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            mergeable: pr.get("mergeable").cloned().unwrap_or(Value::Null),
+            body: text(pr, "body"),
+            updated_at: text(pr, "updated_at"),
+        })
+        .collect())
+}
+
+/// `owner/repo` from a git remote URL: SSH, HTTPS, or a bare `owner/repo`. The
+/// native window has only the remote, so the parsing lives here rather than in
+/// one app.
+pub fn parse_owner_repo(remote_url: &str) -> Option<(String, String)> {
+    let url = remote_url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let path = if let Some(rest) = url.strip_prefix("git@") {
+        // git@github.com:owner/repo.git
+        rest.split_once(':').map(|(_, p)| p.to_string())?
+    } else if let Some(idx) = url.find("://") {
+        // https://github.com/owner/repo.git — drop scheme and host.
+        let after = &url[idx + 3..];
+        after.split_once('/').map(|(_, p)| p.to_string())?
+    } else {
+        url.to_string()
+    };
+    let path = path.trim_end_matches('/').trim_end_matches(".git");
+    let mut parts = path.split('/');
+    let owner = parts.next()?.trim();
+    let repo = parts.next()?.trim();
+    if owner.is_empty() || repo.is_empty() || parts.next().is_some() {
+        return None;
+    }
+    Some((owner.to_string(), repo.to_string()))
+}
+
+/// The address a pull list is read from.
+pub fn pulls_url(owner: &str, repo: &str, state: &str) -> String {
+    let state = match state {
+        "closed" | "all" => state,
+        _ => "open",
+    };
+    format!(
+        "{}/repos/{}/{}/pulls?state={}&per_page=50",
+        api_base(),
+        owner,
+        repo,
+        state
+    )
+}
+
+/// The pull requests on a repository in one state.
+pub fn list_pulls(
+    token: &str,
+    owner: &str,
+    repo: &str,
+    state: &str,
+) -> Result<Vec<Pull>, ReposError> {
+    let url = pulls_url(owner, repo, state);
+    let resp = agent()
+        .get(&url)
+        .set("Authorization", &format!("token {}", token))
+        .set("Accept", "application/vnd.github+json")
+        .set("X-GitHub-Api-Version", "2022-11-28")
+        .set("User-Agent", "osler-instance-manager")
+        .call()
+        .map_err(|error| match error {
+            ureq::Error::Status(401, _) => ReposError::Unauthorized,
+            ureq::Error::Status(403, _) => ReposError::Forbidden,
+            ureq::Error::Status(404, _) => ReposError::NotFound,
+            ureq::Error::Status(code, _) => ReposError::Status(code),
+            _ => ReposError::Unreachable,
+        })?;
+    let value: Value = resp.into_json().map_err(|_| ReposError::NotJson)?;
+    parse_pulls(&value)
 }
 
 /// The address the list is read from. GitHub caps `per_page` at 100 and rejects
@@ -554,5 +695,81 @@ mod repo_tests {
         assert!(repos_url(0).ends_with("per_page=1"), "{}", repos_url(0));
         assert!(repos_url(25).ends_with("per_page=25"), "{}", repos_url(25));
         assert!(repos_url(25).contains("/user/repos?sort=updated"));
+    }
+}
+
+#[cfg(test)]
+mod pull_tests {
+    use super::*;
+
+    #[test]
+    fn a_pull_array_becomes_the_list_both_windows_show() {
+        let value = json!([{
+            "number": 12,
+            "title": "Update from main",
+            "state": "open",
+            "draft": false,
+            "html_url": "https://github.com/o/r/pull/12",
+            "user": { "login": "eyad-elghareeb" },
+            "head": { "ref": "update/main", "repo": { "full_name": "o/r" } },
+            "base": { "ref": "main", "repo": { "full_name": "o/r" } },
+            "mergeable": true,
+            "body": "Merges upstream.",
+            "updated_at": "2026-12-17T09:00:00Z"
+        }]);
+        let pulls = parse_pulls(&value).unwrap();
+        assert_eq!(pulls.len(), 1);
+        assert_eq!(pulls[0].number, json!(12));
+        assert_eq!(pulls[0].head, "update/main");
+        assert_eq!(pulls[0].base, "main");
+        assert_eq!(pulls[0].user, "eyad-elghareeb");
+        assert_eq!(pulls[0].mergeable, json!(true));
+    }
+
+    #[test]
+    fn a_pull_that_omits_fields_still_produces_a_row() {
+        let pulls = parse_pulls(&json!([{ "number": 3 }])).unwrap();
+        assert_eq!(pulls[0].number, json!(3));
+        assert_eq!(pulls[0].title, "");
+        assert!(!pulls[0].draft);
+        assert_eq!(pulls[0].mergeable, Value::Null);
+        assert_eq!(pulls[0].head_repo, "");
+    }
+
+    #[test]
+    fn an_answer_that_is_not_a_pull_list_is_refused_in_words() {
+        let err = parse_pulls(&json!({ "message": "Not Found" })).unwrap_err();
+        assert_eq!(err, ReposError::NotAPullList);
+        assert!(err.english().contains("did not return a pulls array"));
+    }
+
+    #[test]
+    fn the_pull_address_carries_the_state_and_falls_back_to_open() {
+        assert!(pulls_url("o", "r", "closed").ends_with("pulls?state=closed&per_page=50"));
+        assert!(pulls_url("o", "r", "all").contains("state=all"));
+        assert!(pulls_url("o", "r", "nonsense").contains("state=open"));
+    }
+
+    #[test]
+    fn an_owner_and_repository_come_out_of_every_remote_shape() {
+        for url in [
+            "git@github.com:eyad-elghareeb/osler.git",
+            "https://github.com/eyad-elghareeb/osler.git",
+            "https://github.com/eyad-elghareeb/osler",
+            "eyad-elghareeb/osler",
+        ] {
+            assert_eq!(
+                parse_owner_repo(url),
+                Some(("eyad-elghareeb".to_string(), "osler".to_string())),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_remote_that_is_not_an_owner_and_a_repository_is_refused() {
+        for url in ["", "   ", "https://github.com/onlyowner", "a/b/c"] {
+            assert_eq!(parse_owner_repo(url), None, "{url}");
+        }
     }
 }

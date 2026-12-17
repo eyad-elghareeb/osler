@@ -93,6 +93,11 @@ pub struct RunPublish {
     /// What the last git action said when it failed. Git's own words, because
     /// "fatal: not a git repository" is the answer the owner needs.
     git_error: String,
+    /// The pull requests the GitHub tab last loaded: number, title, state, who
+    /// opened it, and the branch pair it would merge.
+    prs: Vec<(String, String, String, String, String)>,
+    prs_error: String,
+    prs_asked: bool,
 }
 
 impl Default for RunPublish {
@@ -123,6 +128,9 @@ impl Default for RunPublish {
             repos_error: String::new(),
             repos_asked: false,
             git_error: String::new(),
+            prs: Vec::new(),
+            prs_error: String::new(),
+            prs_asked: false,
         }
     }
 }
@@ -724,9 +732,54 @@ impl RunPublish {
             });
         }
 
+        // The pull requests, once they have been asked for.
+        if self.prs_asked {
+            ui.add_space(rhythm::CARD_GAP);
+            card(ui, lang, theme, |ui| {
+                ui.add(
+                    Label::new(i18n::t(lang, "github.prs.title"))
+                        .font(TextRole::Subheadline)
+                        .color(theme.text()),
+                );
+                ui.add_space(6.0);
+                if !self.prs_error.is_empty() {
+                    ui.add(
+                        Label::new(self.prs_error.clone())
+                            .text_size(12.0)
+                            .color(theme.muted()),
+                    );
+                } else if self.prs.is_empty() {
+                    ui.add(
+                        Label::new(i18n::t(lang, "github.prs.empty"))
+                            .text_size(12.0)
+                            .color(theme.muted()),
+                    );
+                } else {
+                    for (number, title, state, branches, user) in self.prs.iter().take(20) {
+                        // "#12 · Update from main" is a token plus a sentence:
+                        // the number is painted as one LTR run with the title.
+                        crate::text::label_ltr(
+                            ui,
+                            format!("#{number} · {title}"),
+                            13.0,
+                            theme.text(),
+                        );
+                        let line = if user.is_empty() {
+                            format!("{state} · {branches}")
+                        } else {
+                            format!("{state} · {branches} · {user}")
+                        };
+                        ui.add(Label::new(line).text_size(11.0).color(theme.muted()));
+                        ui.add_space(6.0);
+                    }
+                }
+            });
+        }
+
         if let Some(command) = pressed {
             match command {
                 "gh_list_user_repos" => self.load_repos(lang),
+                "gh_list_prs" => self.load_prs(lang),
                 _ => self.note = Some((command.to_string(), needs_sentence(lang))),
             }
         }
@@ -756,6 +809,58 @@ impl RunPublish {
         }
     }
 
+    /// Read the pull requests of the repository this project points at. The
+    /// repository comes from the remote, which is the only thing the project
+    /// itself knows.
+    fn load_prs(&mut self, lang: Lang) {
+        self.note = None;
+        self.prs_asked = true;
+        self.prs.clear();
+        self.prs_error.clear();
+        let remote = match self.root.as_deref() {
+            Some(root) => osler_core::git::remote(root).unwrap_or_default(),
+            None => String::new(),
+        };
+        let Some((owner, repo)) = osler_core::github::parse_owner_repo(&remote) else {
+            self.prs_error = i18n::t(lang, "github.prs.needsRemote").to_string();
+            return;
+        };
+        let Some(stored) = osler_core::github::read_stored_token(self.root.as_deref())
+            .filter(|s| !s.token.trim().is_empty())
+        else {
+            self.prs_error = i18n::t(lang, "github.repos.notSignedIn").to_string();
+            return;
+        };
+        match osler_core::github::list_pulls(&stored.token, &owner, &repo, "open") {
+            Ok(pulls) => {
+                self.prs = pulls
+                    .into_iter()
+                    .map(|p| {
+                        let state = if p.draft {
+                            i18n::t(lang, "github.prs.draft").to_string()
+                        } else if p.state == "closed" {
+                            i18n::t(lang, "github.prs.closed").to_string()
+                        } else {
+                            i18n::t(lang, "github.prs.open").to_string()
+                        };
+                        let number = match p.number.as_i64() {
+                            Some(n) => n.to_string(),
+                            None => "?".to_string(),
+                        };
+                        (
+                            number,
+                            p.title,
+                            state,
+                            format!("{} ← {}", p.base, p.head),
+                            p.user,
+                        )
+                    })
+                    .collect();
+            }
+            Err(e) => self.prs_error = self.repos_error_text(lang, &e),
+        }
+    }
+
     /// The refusal sentence in the window's language. The status stays in the
     /// brackets because it is the provider's, not ours.
     fn repos_error_text(&self, lang: Lang, e: &osler_core::github::ReposError) -> String {
@@ -769,6 +874,10 @@ impl RunPublish {
             R::Unreachable => i18n::t(lang, "github.repos.err.unreachable").to_string(),
             R::NotJson => i18n::t(lang, "github.repos.err.notJson").to_string(),
             R::NotAList => i18n::t(lang, "github.repos.err.notList").to_string(),
+            R::NotAPullList => i18n::t(lang, "github.prs.err.notList").to_string(),
+            // The core writes this one itself, and it is about the caller's own
+            // input rather than about GitHub, so it is shown as it came.
+            R::Invalid(why) => why.clone(),
         }
     }
 
