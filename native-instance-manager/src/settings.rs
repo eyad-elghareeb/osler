@@ -7,7 +7,7 @@
 // click on the Configure screen changes the window and is remembered for the
 // next start.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::i18n::Lang;
 use crate::theme::Theme;
@@ -20,6 +20,7 @@ pub const FILE: &str = "app-settings.json";
 pub struct Stored {
     pub lang: Option<Lang>,
     pub theme: Option<Theme>,
+    pub project_root: Option<PathBuf>,
 }
 
 pub fn path(ctx: &osler_core::Ctx) -> PathBuf {
@@ -27,9 +28,22 @@ pub fn path(ctx: &osler_core::Ctx) -> PathBuf {
 }
 
 pub fn load(ctx: &osler_core::Ctx) -> Stored {
-    let text = std::fs::read_to_string(path(ctx)).unwrap_or_default();
-    let value: serde_json::Value =
-        serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+    let value = load_value(&path(ctx)).unwrap_or_default();
+    decode(&value)
+}
+
+pub fn load_value(path: &Path) -> Result<serde_json::Value, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(serde_json::json!({})),
+        Err(error) => return Err(error.to_string()),
+    };
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if !value.is_object() { return Err("Invalid native settings document.".into()); }
+    Ok(value)
+}
+
+pub fn decode(value: &serde_json::Value) -> Stored {
     Stored {
         lang: match value.get("lang").and_then(|v| v.as_str()) {
             Some("ar") => Some(Lang::Ar),
@@ -41,7 +55,13 @@ pub fn load(ctx: &osler_core::Ctx) -> Stored {
             Some("dark") => Some(Theme::Dark),
             _ => None,
         },
+        project_root: value.get("projectRoot").and_then(serde_json::Value::as_str).map(PathBuf::from),
     }
+}
+
+pub fn remembered_text(ctx: &osler_core::Ctx, key: &str) -> Option<String> {
+    let value = load_value(&path(ctx)).ok()?;
+    value.get(key).and_then(serde_json::Value::as_str).map(str::to_owned)
 }
 
 /// Write one choice and keep the other one as it was.
@@ -63,4 +83,9 @@ pub fn save_lang(ctx: &osler_core::Ctx, lang: Lang) {
 
 pub fn save_theme(ctx: &osler_core::Ctx, theme: Theme) {
     save(ctx, "theme", if theme.is_dark() { "dark" } else { "light" });
+}
+
+/// Native keeps the selected root across launches without adding a registry entry.
+pub fn save_project_root(ctx: &osler_core::Ctx, root: &Path) {
+    if let Some(root) = root.to_str() { save(ctx, "projectRoot", root); }
 }

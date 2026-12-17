@@ -63,3 +63,13 @@ custom-protocol = ["tauri/custom-protocol"]
 # needs a keypair and OSLER_UPDATE_PUBKEY at build time. See
 # src/update_signature.rs for what he has to generate and where it goes.
 update-signing = []
+
+# Migration-only helper. The shipped v0.5.0 is immutable; its installer successor
+# runs this against a private copy of the legacy WebView storage, never the live
+# profile. Normal dev/release builds do not build or bundle the helper.
+profile-bridge = ["custom-protocol"]
+
+[[bin]]
+name = "osler-profile-bridge"
+path = "src/bin/osler-profile-bridge.rs"
+required-features = ["profile-bridge"]

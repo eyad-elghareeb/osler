@@ -31,7 +31,43 @@ mod text;
 mod theme;
 mod tokens;
 
-use std::sync::Arc;
+use std::{io::Write, path::{Path, PathBuf}, sync::Arc};
+use osler_core::Platform;
+
+pub(crate) const DESKTOP_VERSION: &str = match option_env!("OSLER_DESKTOP_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+pub(crate) struct TransitionProbe {
+    pub settings: Option<serde_json::Value>,
+    pub frames: u8,
+    marker: PathBuf,
+}
+
+impl TransitionProbe {
+    fn load(stage: &Path, platform: &platform::NativePlatform) -> Result<Self, String> {
+        let stage = stage.canonicalize().map_err(|e| e.to_string())?;
+        let marker = stage.join("native-probe.ready");
+        if !stage.is_dir() || marker.exists() { return Err("Invalid transition probe stage.".into()); }
+        let config = platform.config_dir();
+        let staged = stage.join("new-settings.json");
+        let settings = if staged.is_file() { settings::load_value(&staged)? } else { settings::load_value(&config.join(settings::FILE))? };
+        let registry_path = osler_core::instances::registry_file_in(&config);
+        match std::fs::read(&registry_path) {
+            Ok(bytes) => { let _: osler_core::instances::Registry = serde_json::from_slice(&bytes).map_err(|_| "Invalid existing instance registry.")?; }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.to_string()),
+        }
+        Ok(Self { settings: Some(settings), frames: 0, marker })
+    }
+
+    pub fn ready(&self) -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new().create_new(true).write(true).open(&self.marker)?;
+        writeln!(file, "native-ready:{DESKTOP_VERSION}")?;
+        file.sync_all()
+    }
+}
 
 /// `WIDTHxHEIGHT` from `OSLER_WINDOW_SIZE`, or the window's own 1440x900.
 fn window_size() -> [f32; 2] {
@@ -50,6 +86,17 @@ fn window_size() -> [f32; 2] {
 
 fn main() -> eframe::Result {
     let platform = Arc::new(platform::NativePlatform::new());
+    let mut args = std::env::args_os().skip(1);
+    let probe = match args.next() {
+        Some(flag) if flag == "--transition-probe" => {
+            let Some(stage) = args.next().filter(|_| args.next().is_none()) else { std::process::exit(2); };
+            match TransitionProbe::load(Path::new(&stage), &platform) {
+                Ok(probe) => Some(probe),
+                Err(_) => std::process::exit(3),
+            }
+        }
+        _ => None,
+    };
     let ctx = Arc::new(osler_core::Ctx::new(
         platform,
         osler_core::events::noop_sink(),
@@ -84,7 +131,7 @@ fn main() -> eframe::Result {
             look::install(&cc.egui_ctx);
             cc.egui_ctx
                 .all_styles_mut(|style| rendering.apply_to_visuals(&mut style.visuals));
-            Ok(Box::new(app::App::new(cc, ctx)))
+            Ok(Box::new(app::App::new(cc, ctx, probe)))
         }),
     )
 }

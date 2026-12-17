@@ -2557,8 +2557,10 @@ dependencies = [
 name = "osler-core"
 version = "0.1.0"
 dependencies = [
+ "keyring",
  "serde",
  "serde_json",
+ "sha2",
  "ureq",
 ]
 

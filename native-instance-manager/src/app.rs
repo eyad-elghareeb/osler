@@ -69,6 +69,7 @@ pub struct App {
     /// until the person answers. The result comes back here and is picked up on
     /// the next frame.
     folder_rx: Option<Receiver<Option<std::path::PathBuf>>>,
+    transition_probe: Option<crate::TransitionProbe>,
 }
 
 /// Which question the picker's answer belongs to.
@@ -88,14 +89,18 @@ const WINDOW_CONTROL_WIDTH: f32 = 46.0;
 const ICON_BUTTON: f32 = 36.0;
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, ctx: Arc<osler_core::Ctx>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, ctx: Arc<osler_core::Ctx>, transition_probe: Option<crate::TransitionProbe>) -> Self {
         // A render has to be able to ask for either theme without a click;
         // `OSLER_THEME` does for the theme what `OSLER_LANG` does for the
         // language. Anything else keeps the app's own default.
         // A remembered choice comes first, then the environment hook, then the
         // app's own default: a click on Configure survives a restart, and a
         // render can still ask for either theme or language without one.
-        let remembered = crate::settings::load(&ctx);
+        let remembered = transition_probe.as_ref().and_then(|probe| probe.settings.as_ref())
+            .map(crate::settings::decode).unwrap_or_else(|| crate::settings::load(&ctx));
+        if let Some(root) = remembered.project_root.filter(|path| osler_core::instances::is_instance_dir(path)) {
+            ctx.set_root(Some(root));
+        }
         let theme = match std::env::var("OSLER_THEME").as_deref() {
             Ok("light") => Theme::Light,
             Ok("dark") => Theme::Dark,
@@ -107,6 +112,7 @@ impl App {
             route: Route::Instances,
             picker_mode: PickerMode::Root,
             folder_rx: None,
+            transition_probe,
             lang: match std::env::var("OSLER_LANG").as_deref() {
                 Ok("ar") => Lang::Ar,
                 Ok("en") => Lang::En,
@@ -450,6 +456,7 @@ impl App {
     fn apply_folder(&mut self, path: std::path::PathBuf) {
         match self.picker_mode {
             PickerMode::Root => {
+                crate::settings::save_project_root(&self.ctx, &path);
                 self.ctx.set_root(Some(path));
                 self.instances.load(&self.ctx);
             }
@@ -1061,8 +1068,10 @@ impl eframe::App for App {
             // render is given, or the two windows show different pills. Same
             // shape as OSLER_LANG and OSLER_THEME: an environment hook, not a
             // setting the app reads on its own.
-            if let Ok(root) = std::env::var("OSLER_ROOT") {
-                self.ctx.set_root(Some(std::path::PathBuf::from(root)));
+            if self.transition_probe.is_none() {
+                if let Ok(root) = std::env::var("OSLER_ROOT") {
+                    self.ctx.set_root(Some(std::path::PathBuf::from(root)));
+                }
             }
             self.instances.load(&self.ctx);
             // Same shape as OSLER_ROOT: a render hook so a screenshot can show
@@ -1253,12 +1262,25 @@ impl eframe::App for App {
             self.generator.switch_project = false;
             let target = self.generator.target_dir().to_string();
             if !target.is_empty() {
-                self.ctx.set_root(Some(std::path::PathBuf::from(target)));
+                let root = std::path::PathBuf::from(target);
+                crate::settings::save_project_root(&self.ctx, &root);
+                self.ctx.set_root(Some(root));
             }
             self.route = Route::Dashboard;
         }
 
         self.picker_window(ui, full);
         self.toasts(ui, now);
+        if let Some(probe) = self.transition_probe.as_mut() {
+            probe.frames += 1;
+            if probe.frames >= 2 {
+                // A second frame confirms the renderer and actual main screen
+                // started. The supervising installer still checks process exit.
+                let _ = probe.ready();
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                ui.ctx().request_repaint();
+            }
+        }
     }
 }

@@ -1,0 +1,432 @@
+//! Installer-side controller. It deliberately refuses unsupported existing
+//! installations rather than installing another copy beside them.
+
+#[cfg(windows)]
+mod windows {
+    use osler_core::{
+        desktop_transition::{self, Outcome, Roots},
+        profile_bridge::TauriProfile,
+    };
+    use sha2::{Digest, Sha256};
+    use std::{
+        collections::BTreeSet,
+        env, fs,
+        io::Read,
+        os::windows::{
+            ffi::{OsStrExt, OsStringExt},
+            fs::MetadataExt,
+            process::CommandExt,
+        },
+        path::{Path, PathBuf},
+        process::{Child, Command},
+        time::{Duration, Instant},
+    };
+    use windows_sys::Win32::{
+        Foundation::{
+            CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, HWND,
+            INVALID_HANDLE_VALUE, LPARAM,
+        },
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+                TH32CS_SNAPPROCESS,
+            },
+            Registry::{
+                RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY,
+                RRF_SUBKEY_WOW6464KEY,
+            },
+            Threading::{
+                CreateMutexW, OpenProcess, QueryFullProcessImageNameW, CREATE_NO_WINDOW,
+                PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+        },
+        UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE},
+    };
+
+    const LEGACY_GUI: &str = "osler-admin.exe";
+    const OLD_SHA: &str = "013ee389b7c6f91f8ca48c0a611f9dbd0369fb0abc100f8dd043ff810917d639";
+    const UNINSTALL: &str =
+        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Osler Instance Manager";
+    const APP_ID: &str = "com.osler.admin";
+
+    struct Handle(windows_sys::Win32::Foundation::HANDLE);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        std::ffi::OsStr::new(s).encode_wide().chain([0]).collect()
+    }
+    fn last_error() -> String {
+        std::io::Error::last_os_error().to_string()
+    }
+
+    fn mutex() -> Result<Handle, String> {
+        let name = wide(r"Local\OslerInstanceManagerNativeTransition");
+        let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        let status = unsafe { GetLastError() };
+        if h.is_null() {
+            return Err("The installer could not coordinate the transition.".into());
+        }
+        let handle = Handle(h);
+        if status == ERROR_ALREADY_EXISTS {
+            return Err("Another transition installer is already running.".into());
+        }
+        Ok(handle)
+    }
+
+    fn reg(view: u32, name: &str) -> Result<Option<std::ffi::OsString>, String> {
+        let key = wide(UNINSTALL);
+        let field = wide(name);
+        let mut data = vec![0u16; 32768];
+        let mut len = (data.len() * 2) as u32;
+        let status = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                field.as_ptr(),
+                RRF_RT_REG_SZ | view,
+                std::ptr::null_mut(),
+                data.as_mut_ptr().cast(),
+                &mut len,
+            )
+        };
+        if status == ERROR_FILE_NOT_FOUND {
+            return Ok(None);
+        }
+        if status != 0 || len < 2 || len % 2 != 0 || len as usize / 2 > data.len() {
+            return Err("Windows install registration could not be read.".into());
+        }
+        let value = &data[..len as usize / 2 - 1];
+        if value.contains(&0) {
+            return Err("Windows install registration is invalid.".into());
+        }
+        Ok(Some(std::ffi::OsString::from_wide(value)))
+    }
+
+    fn registered_install() -> Result<PathBuf, String> {
+        let mut locations = BTreeSet::new();
+        for view in [RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY] {
+            let Some(location) = reg(view, "InstallLocation")? else {
+                continue;
+            };
+            let version = reg(view, "DisplayVersion")?;
+            let program = reg(view, "MainBinaryName")?;
+            if version.as_deref() != Some(std::ffi::OsStr::new("0.5.0"))
+                || program.as_deref() != Some(std::ffi::OsStr::new(LEGACY_GUI))
+            {
+                return Err("This bridge only supports the previously released v0.5.0 per-user Windows setup.".into());
+            }
+            // The Tauri NSIS template stores InstallLocation surrounded by quotes.
+            let text = location
+                .to_str()
+                .ok_or("The registered install path is not valid Unicode.")?;
+            let unquoted = text
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(text);
+            let path = PathBuf::from(unquoted);
+            if !path.is_absolute() || unquoted.contains('"') {
+                return Err("The registered install path is invalid.".into());
+            }
+            directory(&path)?;
+            locations.insert(path.canonicalize().map_err(|e| e.to_string())?);
+        }
+        if locations.len() != 1 {
+            return Err("Could not identify exactly one supported installed v0.5.0. No installation was changed.".into());
+        }
+        locations
+            .pop_first()
+            .ok_or_else(|| "No registered install.".into())
+    }
+
+    fn directory(path: &Path) -> Result<(), String> {
+        let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
+            return Err("A required directory is linked or unreadable.".into());
+        }
+        Ok(())
+    }
+
+    fn digest(path: &Path) -> Result<[u8; 32], String> {
+        let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        if !meta.is_file() || meta.file_attributes() & 0x400 != 0 {
+            return Err("A required installer file is linked or unreadable.".into());
+        }
+        let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+        let mut hash = Sha256::new();
+        let mut buf = [0; 64 * 1024];
+        loop {
+            let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buf[..n]);
+        }
+        Ok(hash.finalize().into())
+    }
+
+    fn expected(text: &str) -> Result<[u8; 32], String> {
+        if text.len() != 64 || !text.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err("This installer lacks valid package identities.".into());
+        }
+        let mut hash = [0u8; 32];
+        for (i, byte) in hash.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).map_err(|e| e.to_string())?;
+        }
+        Ok(hash)
+    }
+
+    fn same_exe(pid: u32, canonical: &Path) -> bool {
+        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if raw.is_null() {
+            return false;
+        }
+        let process = Handle(raw);
+        let mut data = vec![0u16; 32768];
+        let mut len = data.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(process.0, 0, data.as_mut_ptr(), &mut len) };
+        if ok == 0 || len as usize > data.len() {
+            return false;
+        }
+        let path = PathBuf::from(std::ffi::OsString::from_wide(&data[..len as usize]));
+        path.canonicalize().is_ok_and(|actual| actual == canonical)
+    }
+
+    fn pids(canonical: &Path) -> Result<BTreeSet<u32>, String> {
+        let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(last_error());
+        }
+        let snap = Handle(raw);
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut ids = BTreeSet::new();
+        let mut state = unsafe { Process32FirstW(snap.0, &mut entry) };
+        while state != 0 {
+            if same_exe(entry.th32ProcessID, canonical) {
+                ids.insert(entry.th32ProcessID);
+            }
+            state = unsafe { Process32NextW(snap.0, &mut entry) };
+        }
+        Ok(ids)
+    }
+
+    unsafe extern "system" fn close_window(window: HWND, state: LPARAM) -> i32 {
+        let ids = unsafe { &*(state as *const BTreeSet<u32>) };
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(window, &mut pid);
+        }
+        if ids.contains(&pid) {
+            unsafe {
+                PostMessageW(window, WM_CLOSE, 0, 0);
+            }
+        }
+        1
+    }
+
+    fn close_old(canonical: &Path) -> Result<bool, String> {
+        let ids = pids(canonical)?;
+        if ids.is_empty() {
+            return Ok(false);
+        }
+        unsafe {
+            EnumWindows(Some(close_window), (&ids as *const BTreeSet<u32>) as LPARAM);
+        }
+        let until = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < until {
+            if pids(canonical)?.is_empty() {
+                return Ok(true);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        Err("The current app is still open. No installation was changed.".into())
+    }
+
+    fn wait(child: &mut Child, time: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + time;
+        while Instant::now() < deadline {
+            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "A transition check stopped with exit {}.",
+                        status.code().unwrap_or(-1)
+                    ))
+                };
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        child.kill().map_err(|e| e.to_string())?;
+        child.wait().map_err(|e| e.to_string())?;
+        Err("The transition check timed out.".into())
+    }
+
+    fn copy_storage(local: &Path, stage: &Path) -> Result<bool, String> {
+        let source_dir = local.join(APP_ID);
+        if !source_dir.exists() {
+            return Ok(false);
+        }
+        let mut source = source_dir;
+        let mut dest = stage.join("webview-copy");
+        directory(&source)?;
+        fs::create_dir(&dest).map_err(|e| e.to_string())?;
+        for part in ["EBWebView", "Default", "Local Storage", "leveldb"] {
+            source = source.join(part);
+            dest = dest.join(part);
+            // No fallback to a new empty profile if this installation has an
+            // unrecognized WebView storage layout.
+            directory(&source)?;
+            fs::create_dir(&dest).map_err(|e| e.to_string())?;
+        }
+        if !source.join("CURRENT").is_file() {
+            return Err("The old WebView profile could not be validated.".into());
+        }
+        let mut total = 0u64;
+        for entry in fs::read_dir(&source).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let meta = fs::symlink_metadata(entry.path()).map_err(|e| e.to_string())?;
+            if !meta.is_file() || meta.file_attributes() & 0x400 != 0 {
+                return Err("The old WebView storage contains an unsupported path.".into());
+            }
+            total = total
+                .checked_add(meta.len())
+                .ok_or("The old profile is too large.")?;
+            if total > 128 * 1024 * 1024 {
+                return Err("The old profile is too large for automatic transfer.".into());
+            }
+            let target = dest.join(entry.file_name());
+            if target.exists() {
+                return Err("Duplicate WebView profile path.".into());
+            }
+            fs::copy(entry.path(), target).map_err(|e| e.to_string())?;
+        }
+        Ok(true)
+    }
+
+    fn probe(exe: &Path, scratch: &Path, expected_version: &str) -> Result<(), String> {
+        let ready = scratch.join("native-probe.ready");
+        if ready.exists() {
+            return Err("The candidate probe marker already exists.".into());
+        }
+        let mut child = Command::new(exe)
+            .arg("--transition-probe")
+            .arg(scratch)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        wait(&mut child, Duration::from_secs(35))?;
+        let actual = fs::read_to_string(&ready)
+            .map_err(|_| "The native window did not report a successful launch.")?;
+        if actual.trim() != format!("native-ready:{expected_version}") {
+            return Err("The window did not report the candidate version.".into());
+        }
+        fs::remove_file(&ready).map_err(|e| e.to_string())
+    }
+
+    pub fn run() -> Result<(), String> {
+        let _mutex = mutex()?;
+        let stage = env::current_exe()
+            .map_err(|e| e.to_string())?
+            .parent()
+            .ok_or("The packaged transition stage is missing.")?
+            .to_owned();
+        directory(&stage)?;
+        let candidate = stage.join("candidate.exe");
+        let bridge = stage.join("osler-profile-bridge.exe");
+        let old_hash = expected(OLD_SHA)?;
+        let new_hash = expected(
+            option_env!("OSLER_TRANSITION_GUI_SHA256")
+                .ok_or("The transition package has no candidate digest.")?,
+        )?;
+        let bridge_hash = expected(
+            option_env!("OSLER_TRANSITION_BRIDGE_SHA256")
+                .ok_or("The transition package has no profile reader digest.")?,
+        )?;
+        let version = option_env!("OSLER_TRANSITION_VERSION")
+            .ok_or("The transition package has no version.")?;
+        if digest(&candidate)? != new_hash || digest(&bridge)? != bridge_hash {
+            return Err("The transition package is incomplete or corrupt.".into());
+        }
+        let install = registered_install()?;
+        let registered_exe = install.join(LEGACY_GUI);
+        if digest(&registered_exe)? != old_hash {
+            return Err("The installed app does not match the supported v0.5.0 setup.".into());
+        }
+        let old = registered_exe.canonicalize().map_err(|e| e.to_string())?;
+        let local = directories::BaseDirs::new()
+            .ok_or("Could not locate the installing user's profile.")?;
+        let config = local.config_dir().join(APP_ID);
+        if !config.exists() {
+            fs::create_dir(&config).map_err(|e| e.to_string())?;
+        }
+        let roots = Roots::existing(&install, &config)?;
+        let had_old_window = close_old(&old)?;
+        let result = (|| {
+            let settings = if copy_storage(local.data_local_dir(), &stage)? {
+                let mut child = Command::new(&bridge)
+                    .arg(&stage)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .map_err(|e| e.to_string())?;
+                wait(&mut child, Duration::from_secs(30))?;
+                let exported = fs::read(stage.join("legacy-ui.json"))
+                    .map_err(|_| "No valid profile export was produced.")?;
+                let profile = TauriProfile::parse(&exported)?;
+                desktop_transition::stage_profile(&roots, &profile)?
+            } else {
+                None
+            };
+            match desktop_transition::transition(
+                &roots,
+                &candidate,
+                old_hash,
+                new_hash,
+                settings.as_ref(),
+                |exe, settings| {
+                    let smoke = stage.join("preflight-probe");
+                    fs::create_dir(&smoke).map_err(|e| e.to_string())?;
+                    if let Some(settings) = settings {
+                        fs::copy(settings, smoke.join("new-settings.json"))
+                            .map_err(|e| e.to_string())?;
+                    }
+                    probe(exe, &smoke, version)
+                },
+                |exe| probe(exe, &stage, version),
+            )? {
+                Outcome::Installed => {
+                    desktop_transition::cleanup(&roots)?;
+                    Command::new(&old).spawn().map_err(|e| format!("The native app was installed and verified, but could not be reopened: {e}"))?;
+                    Ok(())
+                }
+                Outcome::RolledBack(error) => {
+                    desktop_transition::cleanup(&roots)?;
+                    Err(format!(
+                        "The transition was undone. The existing app is intact. {error}"
+                    ))
+                }
+                Outcome::RecoveryNeeded(error) => Err(error),
+            }
+        })();
+        if result.is_err() && had_old_window && digest(&old).ok() == Some(old_hash) {
+            let _ = Command::new(&old).spawn();
+        }
+        result
+    }
+}
+
+fn main() {
+    #[cfg(windows)]
+    if let Err(error) = windows::run() {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+    #[cfg(not(windows))]
+    std::process::exit(2);
+}

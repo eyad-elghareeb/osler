@@ -1,5 +1,6 @@
 [package]
 name = "osler-instance-manager"
+default-run = "osler-instance-manager"
 version = "0.1.0"
 # fastframe's floor: edition 2024 crates in its tree, and egui 0.38.
 rust-version = "1.98"
@@ -48,3 +49,7 @@ egui_glow = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eaba
 emath = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
 epaint = { git = "https://github.com/crmne/egui", rev = "f10a3930533697a5eabac28981bf559acd6e1f4a" }
 winit = { git = "https://github.com/crmne/winit", rev = "87de1de06e4561e7a77a1f05ab337fbaac4adbb9" }
+
+[target.'cfg(windows)'.dependencies]
+sha2 = "0.10"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

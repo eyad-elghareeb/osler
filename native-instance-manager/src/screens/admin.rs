@@ -209,6 +209,9 @@ impl Admin {
 /// with. An instance that has not published a custom domain has none, so an
 /// empty value falls back to the address typed on this machine last time.
 fn initial_base(ctx: &osler_core::Ctx) -> String {
+    if let Some(saved) = stored(ctx).or_else(|| crate::settings::remembered_text(ctx, "adminConsoleBase")) {
+        return saved;
+    }
     if let Some(root) = ctx.root() {
         let config = root.join("public").join("osler.config.json");
         if let Ok(text) = std::fs::read_to_string(&config) {
@@ -226,7 +229,7 @@ fn initial_base(ctx: &osler_core::Ctx) -> String {
             }
         }
     }
-    stored(ctx).unwrap_or_default()
+    String::new()
 }
 
 fn stored(ctx: &osler_core::Ctx) -> Option<String> {

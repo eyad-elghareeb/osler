@@ -2155,7 +2155,9 @@ dependencies = [
  "osler-core",
  "rfd",
  "serde_json",
+ "sha2",
  "toml_edit",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
