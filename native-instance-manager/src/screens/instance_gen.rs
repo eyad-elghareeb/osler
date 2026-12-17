@@ -74,7 +74,8 @@ pub struct InstanceGen {
     r2_rx: Option<std::sync::mpsc::Receiver<Result<serde_json::Value, String>>>,
     /// Whether the names have been seeded from the site name this session.
     cloud_seeded: bool,
-    /// Step 4's terminal: the pipeline's own lines, empty until it runs.
+    /// Step 4's pipeline and the terminal it writes into.
+    pipeline: crate::pipeline::Pipeline,
     log: Vec<String>,
     /// The prerequisite probe's answer for step 1, and the thread still running.
     prereq: Option<osler_core::prereq::PrereqsReport>,
@@ -119,6 +120,7 @@ impl Default for InstanceGen {
             r2_result: None,
             r2_rx: None,
             cloud_seeded: false,
+            pipeline: crate::pipeline::Pipeline::default(),
             log: Vec::new(),
             prereq: None,
             prereq_rx: None,
@@ -175,6 +177,45 @@ impl InstanceGen {
                         .text_size(13.0)
                         .color(theme.muted()),
                 );
+                ui.add_space(14.0);
+                // One row per stage: its glyph, its name, and what it is doing.
+                for stage in crate::pipeline::Stage::ALL {
+                    let status = self.pipeline.status(stage);
+                    let (glyph, color) = match status {
+                        crate::pipeline::Status::Pending => ("○", theme.dim()),
+                        crate::pipeline::Status::Running => ("●", theme.accent()),
+                        crate::pipeline::Status::Done => ("✓", theme.success()),
+                        crate::pipeline::Status::Failed => ("✗", theme.danger()),
+                    };
+                    row_ui(ui, lang, 26.0, |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(16.0, 26.0),
+                            column(lang),
+                            |ui| {
+                                ui.set_min_width(16.0);
+                                ui.add(Label::new(glyph).text_size(12.5).color(color));
+                            },
+                        );
+                        ui.add(
+                            Label::new(i18n::t(lang, stage.key()))
+                                .text_size(12.5)
+                                .color(if status == crate::pipeline::Status::Pending {
+                                    theme.muted()
+                                } else {
+                                    theme.text()
+                                }),
+                        );
+                    });
+                }
+                if let Some(line) = self.pipeline.failure() {
+                    ui.add_space(4.0);
+                    ui.add(
+                        Label::new(line)
+                            .text_size(12.0)
+                            .color(theme.danger()),
+                    );
+                }
                 ui.add_space(14.0);
                 // `.terminal`: #0d1117 on #c9d1d9, mono, its own scroll box.
                 egui::Frame::NONE
