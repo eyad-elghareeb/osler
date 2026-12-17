@@ -967,103 +967,24 @@ pub fn gh_get_repo_info(
 ) -> Result<Value, String> {
     let root = root_from_state(&state);
     let (token, _src) = require_token(root.as_deref())?;
-    let url = format!("{}/repos/{}/{}", GH_API_BASE, owner, repo);
-    let resp = authed_get(&url, &token)?;
-    let r: Value = response_to_json(resp)?;
-    Ok(json!({
-        "id": r.get("id").cloned().unwrap_or(json!(null)),
-        "fullName": r.get("full_name").cloned().unwrap_or(json!("")),
-        "owner": r.get("owner").and_then(|o| o.get("login")).cloned().unwrap_or(json!("")),
-        "description": r.get("description").cloned().unwrap_or(json!("")),
-        "private": r.get("private").cloned().unwrap_or(json!(false)),
-        "fork": r.get("fork").cloned().unwrap_or(json!(false)),
-        "defaultBranch": r.get("default_branch").cloned().unwrap_or(json!("main")),
-        "htmlUrl": r.get("html_url").cloned().unwrap_or(json!("")),
-        "cloneUrl": r.get("clone_url").cloned().unwrap_or(json!("")),
-        "permissions": r.get("permissions").cloned().unwrap_or(json!({})),
-        "parent": r.get("parent").and_then(|p| p.get("full_name")).cloned().unwrap_or(json!(null)),
-    }))
-}
-
-/// Fork a repo: POST /repos/{owner}/{repo}/forks. Returns the fork's full
-/// info once GitHub has finished creating it (we poll GET /repos/{user}/{repo}
-/// a few times because forks are async).
-#[tauri::command]
-pub fn gh_fork_repo(
-    owner: String,
-    repo: String,
-    state: State<'_, ProjectRoot>,
-) -> Result<Value, String> {
-    let root = root_from_state(&state);
-    let (token, _src) = require_token(root.as_deref())?;
-    let url = format!("{}/repos/{}/{}", GH_API_BASE, owner, repo);
-    let _resp = authed_post(&format!("{}/forks", url), &token, &json!({}))?;
-    // GitHub forks are created async. Poll for up to ~30s.
-    let user_resp = authed_get(&format!("{}/user", GH_API_BASE), &token)?;
-    let user: Value = response_to_json(user_resp)?;
-    let user_login = user
-        .get("login")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "Could not resolve current user login".to_string())?;
-    let fork_url = format!("{}/repos/{}/{}", GH_API_BASE, user_login, repo);
-    for _ in 0..15 {
-        std::thread::sleep(std::time::Duration::from_millis(2000));
-        if let Ok(resp) = authed_get(&fork_url, &token) {
-            if resp.status() == 200 {
-                let r: Value = response_to_json(resp)?;
-                return Ok(json!({
-                    "forked": true,
-                    "fullName": r.get("full_name").cloned().unwrap_or(json!("")),
-                    "cloneUrl": r.get("clone_url").cloned().unwrap_or(json!("")),
-                    "htmlUrl": r.get("html_url").cloned().unwrap_or(json!("")),
-                    "defaultBranch": r.get("default_branch").cloned().unwrap_or(json!("main")),
-                }));
-            }
-        }
-    }
-    // Fork was queued but not yet ready. Tell the caller it's pending.
-    Ok(json!({
-        "forked": true,
-        "pending": true,
-        "fullName": format!("{}/{}", user_login, repo),
-        "message": "Fork is being created on GitHub. Check back in a few seconds.",
-    }))
-}
-
-/// Create a PR via POST /repos/{owner}/{repo}/pulls. `head` is the branch
-/// with the changes (e.g. "myuser:add-cardiology-quiz" for a cross-repo PR
-/// from a fork), `base` is the target branch on the upstream repo.
-#[tauri::command]
-pub fn gh_create_pr(
-    owner: String,
-    repo: String,
-    title: String,
-    head: String,
-    base: String,
-    body: Option<String>,
-    state: State<'_, ProjectRoot>,
-) -> Result<Value, String> {
-    let root = root_from_state(&state);
-    let (token, _src) = require_token(root.as_deref())?;
-    let url = format!("{}/repos/{}/{}", GH_API_BASE, owner, repo);
-    let mut payload = json!({
-        "title": title,
-        "head": head,
-        "base": base,
-    });
-    if let Some(b) = body {
-        if !b.is_empty() {
-            payload["body"] = json!(b);
-        }
-    }
-    let resp = authed_post(&format!("{}/pulls", url), &token, &payload)?;
-    let pr: Value = response_to_json(resp)?;
+    // The request, the refusals that need no network, and the shaping are
+    // osler-core's: the native window opens pull requests the same way.
+    let created = osler_core::github::create_pull(
+        &token,
+        &owner,
+        &repo,
+        &title,
+        &head,
+        &base,
+        body.as_deref(),
+    )
+    .map_err(|e| e.english())?;
     Ok(json!({
         "created": true,
-        "number": pr.get("number").cloned().unwrap_or(json!(null)),
-        "htmlUrl": pr.get("html_url").cloned().unwrap_or(json!("")),
-        "state": pr.get("state").cloned().unwrap_or(json!("open")),
-        "title": pr.get("title").cloned().unwrap_or(json!(title)),
+        "number": created.number,
+        "htmlUrl": created.html_url,
+        "state": created.state,
+        "title": created.title,
     }))
 }
 

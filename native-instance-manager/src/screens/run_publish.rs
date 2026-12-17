@@ -98,6 +98,10 @@ pub struct RunPublish {
     prs: Vec<(String, String, String, String, String)>,
     prs_error: String,
     prs_asked: bool,
+    /// The pull request form: a title and the two ends of the merge.
+    pr_title: String,
+    pr_head: String,
+    pr_base: String,
 }
 
 impl Default for RunPublish {
@@ -131,6 +135,9 @@ impl Default for RunPublish {
             prs: Vec::new(),
             prs_error: String::new(),
             prs_asked: false,
+            pr_title: String::new(),
+            pr_head: String::new(),
+            pr_base: String::new(),
         }
     }
 }
@@ -671,13 +678,24 @@ impl RunPublish {
         });
         ui.add_space(rhythm::CARD_GAP);
 
+        // Opening a pull request needs three answers, so the button has a form
+        // in front of it rather than sending a request with nothing in it.
         card(ui, lang, theme, |ui| {
+            text_field(ui, lang, theme, "github.pr.title", &mut self.pr_title);
+            text_field(ui, lang, theme, "github.pr.head", &mut self.pr_head);
+            text_field(ui, lang, theme, "github.pr.base", &mut self.pr_base);
             row_ui(ui, lang, 34.0, |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if secondary_button(ui, theme, i18n::t(lang, "github.createPr")) {
                     pressed = Some("gh_create_pr");
                 }
             });
+            ui.add_space(8.0);
+            ui.add(
+                Label::new(i18n::t(lang, "github.pr.note"))
+                    .text_size(11.0)
+                    .color(theme.muted()),
+            );
         });
 
         // The list itself, once it has been asked for: name, visibility and when
@@ -780,6 +798,7 @@ impl RunPublish {
             match command {
                 "gh_list_user_repos" => self.load_repos(lang),
                 "gh_list_prs" => self.load_prs(lang),
+                "gh_create_pr" => self.open_pr(lang),
                 _ => self.note = Some((command.to_string(), needs_sentence(lang))),
             }
         }
@@ -861,6 +880,63 @@ impl RunPublish {
         }
     }
 
+    /// Open a pull request on the repository this project points at, then
+    /// reload the list so the new one is on the screen it was created from.
+    fn open_pr(&mut self, lang: Lang) {
+        self.note = None;
+        let remote = match self.root.as_deref() {
+            Some(root) => osler_core::git::remote(root).unwrap_or_default(),
+            None => String::new(),
+        };
+        let Some((owner, repo)) = osler_core::github::parse_owner_repo(&remote) else {
+            self.prs_error = i18n::t(lang, "github.prs.needsRemote").to_string();
+            self.prs_asked = true;
+            return;
+        };
+        let Some(stored) = osler_core::github::read_stored_token(self.root.as_deref())
+            .filter(|s| !s.token.trim().is_empty())
+        else {
+            self.prs_error = i18n::t(lang, "github.repos.notSignedIn").to_string();
+            self.prs_asked = true;
+            return;
+        };
+        // The branch the project is on is the likely target, so it fills the
+        // field when the owner has not typed one.
+        let base = if self.pr_base.trim().is_empty() {
+            self.branch.clone()
+        } else {
+            self.pr_base.trim().to_string()
+        };
+        match osler_core::github::create_pull(
+            &stored.token,
+            &owner,
+            &repo,
+            &self.pr_title,
+            &self.pr_head,
+            &base,
+            None,
+        ) {
+            Ok(created) => {
+                let number = created
+                    .number
+                    .as_i64()
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "?".to_string());
+                self.prs_error = i18n::t(lang, "github.pr.created")
+                    .replace("{n}", &number)
+                    .replace("{title}", &created.title);
+                self.pr_title.clear();
+                self.pr_head.clear();
+                self.prs_asked = true;
+                self.load_prs(lang);
+            }
+            Err(e) => {
+                self.prs_error = self.repos_error_text(lang, &e);
+                self.prs_asked = true;
+            }
+        }
+    }
+
     /// The refusal sentence in the window's language. The status stays in the
     /// brackets because it is the provider's, not ours.
     fn repos_error_text(&self, lang: Lang, e: &osler_core::github::ReposError) -> String {
@@ -875,6 +951,8 @@ impl RunPublish {
             R::NotJson => i18n::t(lang, "github.repos.err.notJson").to_string(),
             R::NotAList => i18n::t(lang, "github.repos.err.notList").to_string(),
             R::NotAPullList => i18n::t(lang, "github.prs.err.notList").to_string(),
+            R::MissingTitle => i18n::t(lang, "github.pr.err.title").to_string(),
+            R::MissingBranches => i18n::t(lang, "github.pr.err.branches").to_string(),
             // The core writes this one itself, and it is about the caller's own
             // input rather than about GitHub, so it is shown as it came.
             R::Invalid(why) => why.clone(),

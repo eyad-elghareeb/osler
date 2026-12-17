@@ -62,6 +62,27 @@ pub fn git_facts(root: &Path) -> Result<(String, String), String> {
     Ok((remote, branch))
 }
 
+/// `github.rs` — `gh_create_pr`.
+pub fn open_pull(
+    token: &str,
+    owner: &str,
+    repo: &str,
+    title: &str,
+    head: &str,
+    base: &str,
+    body: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let created = osler_core::github::create_pull(token, owner, repo, title, head, base, body)
+        .map_err(|e| e.english())?;
+    Ok(serde_json::json!({
+        "created": true,
+        "number": created.number,
+        "htmlUrl": created.html_url,
+        "state": created.state,
+        "title": created.title,
+    }))
+}
+
 /// `github.rs` — `gh_list_prs`: the request and the fields it maps.
 pub fn pull_list(token: &str, owner: &str, repo: &str, state: &str) -> Result<serde_json::Value, String> {
     let pulls = osler_core::github::list_pulls(token, owner, repo, state)

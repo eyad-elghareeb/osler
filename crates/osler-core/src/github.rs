@@ -275,7 +275,11 @@ pub enum ReposError {
     NotAList,
     /// GitHub answered with JSON that is not a pull-request array.
     NotAPullList,
-    /// The caller's own input is not something GitHub will accept.
+    /// No title was given.
+    MissingTitle,
+    /// One end of the merge was not given.
+    MissingBranches,
+    /// GitHub's own refusal of the request it was sent, quoted as it came.
     Invalid(String),
 }
 
@@ -316,6 +320,10 @@ impl ReposError {
             }
             ReposError::NotAPullList => {
                 "GitHub API did not return a pulls array".to_string()
+            }
+            ReposError::MissingTitle => "A pull request needs a title.".to_string(),
+            ReposError::MissingBranches => {
+                "Choose the branch to merge from and the branch to merge into.".to_string()
             }
             ReposError::Invalid(why) => why.clone(),
         }
@@ -423,6 +431,110 @@ pub fn parse_owner_repo(remote_url: &str) -> Option<(String, String)> {
         return None;
     }
     Some((owner.to_string(), repo.to_string()))
+}
+
+/// A pull request that was created.
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
+pub struct CreatedPull {
+    pub number: Value,
+    pub html_url: String,
+    pub state: String,
+    pub title: String,
+}
+
+/// What a create sends, and the refusals that need no network.
+///
+/// A pull request with no title, or with one end missing, is not something
+/// GitHub will accept, so it is refused here with a sentence that says which
+/// field is empty rather than with GitHub's 422 afterwards.
+pub fn create_pull_payload(
+    title: &str,
+    head: &str,
+    base: &str,
+    body: Option<&str>,
+) -> Result<Value, ReposError> {
+    let title = title.trim();
+    let head = head.trim();
+    let base = base.trim();
+    if title.is_empty() {
+        return Err(ReposError::MissingTitle);
+    }
+    if head.is_empty() || base.is_empty() {
+        return Err(ReposError::MissingBranches);
+    }
+    let mut payload = json!({ "title": title, "head": head, "base": base });
+    if let Some(body) = body.map(str::trim).filter(|b| !b.is_empty()) {
+        payload["body"] = json!(body);
+    }
+    Ok(payload)
+}
+
+/// GitHub's answer to a create, shaped the way both windows show it.
+pub fn parse_created_pull(value: &Value, fallback_title: &str) -> CreatedPull {
+    CreatedPull {
+        number: value.get("number").cloned().unwrap_or(Value::Null),
+        html_url: value
+            .get("html_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        state: value
+            .get("state")
+            .and_then(|v| v.as_str())
+            .unwrap_or("open")
+            .to_string(),
+        title: value
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or(fallback_title)
+            .to_string(),
+    }
+}
+
+/// Open a pull request.
+pub fn create_pull(
+    token: &str,
+    owner: &str,
+    repo: &str,
+    title: &str,
+    head: &str,
+    base: &str,
+    body: Option<&str>,
+) -> Result<CreatedPull, ReposError> {
+    let payload = create_pull_payload(title, head, base, body)?;
+    let url = format!("{}/repos/{}/{}/pulls", api_base(), owner, repo);
+    let resp = agent()
+        .post(&url)
+        .set("Authorization", &format!("token {}", token))
+        .set("Accept", "application/vnd.github+json")
+        .set("X-GitHub-Api-Version", "2022-11-28")
+        .set("User-Agent", "osler-instance-manager")
+        .set("Content-Type", "application/json")
+        .send_string(&payload.to_string());
+    let resp = match resp {
+        Ok(r) => r,
+        // 422 is GitHub saying which field it disliked; its own sentence is
+        // more useful than ours, so it is passed through.
+        Err(ureq::Error::Status(422, response)) => {
+            let message = response
+                .into_json::<Value>()
+                .ok()
+                .and_then(|v| {
+                    v.get("message")
+                        .and_then(|m| m.as_str())
+                        .map(|m| m.to_string())
+                })
+                .unwrap_or_else(|| "GitHub refused the pull request (422).".to_string());
+            return Err(ReposError::Invalid(message));
+        }
+        Err(ureq::Error::Status(401, _)) => return Err(ReposError::Unauthorized),
+        Err(ureq::Error::Status(403, _)) => return Err(ReposError::Forbidden),
+        Err(ureq::Error::Status(404, _)) => return Err(ReposError::NotFound),
+        Err(ureq::Error::Status(code, _)) => return Err(ReposError::Status(code)),
+        Err(_) => return Err(ReposError::Unreachable),
+    };
+    let value: Value = resp.into_json().map_err(|_| ReposError::NotJson)?;
+    Ok(parse_created_pull(&value, title))
 }
 
 /// The address a pull list is read from.
@@ -771,5 +883,54 @@ mod pull_tests {
         for url in ["", "   ", "https://github.com/onlyowner", "a/b/c"] {
             assert_eq!(parse_owner_repo(url), None, "{url}");
         }
+    }
+}
+
+#[cfg(test)]
+mod create_pull_tests {
+    use super::*;
+
+    #[test]
+    fn the_payload_carries_the_three_refs_and_an_optional_body() {
+        let p = create_pull_payload("Update from main", "update/main", "main", None).unwrap();
+        assert_eq!(p, json!({ "title": "Update from main", "head": "update/main", "base": "main" }));
+
+        let with_body =
+            create_pull_payload("T", "h", "b", Some("  why it changed  ")).unwrap();
+        assert_eq!(with_body["body"], json!("why it changed"));
+
+        let blank_body = create_pull_payload("T", "h", "b", Some("   ")).unwrap();
+        assert!(blank_body.get("body").is_none(), "a blank body is not sent");
+    }
+
+    #[test]
+    fn an_empty_title_or_a_missing_branch_is_refused_before_the_request() {
+        let err = create_pull_payload("  ", "h", "b", None).unwrap_err();
+        assert_eq!(err, ReposError::MissingTitle);
+        let err = create_pull_payload("T", "", "b", None).unwrap_err();
+        assert!(err.english().contains("merge from"), "{}", err.english());
+        let err = create_pull_payload("T", "h", "  ", None).unwrap_err();
+        assert!(err.english().contains("merge into"), "{}", err.english());
+    }
+
+    #[test]
+    fn a_created_pull_is_shaped_the_way_both_windows_show_it() {
+        let created = parse_created_pull(
+            &json!({
+                "number": 21,
+                "html_url": "https://github.com/o/r/pull/21",
+                "state": "open",
+                "title": "Update from main"
+            }),
+            "fallback",
+        );
+        assert_eq!(created.number, json!(21));
+        assert_eq!(created.html_url, "https://github.com/o/r/pull/21");
+        assert_eq!(created.title, "Update from main");
+        // An answer with nothing in it still yields a usable row.
+        let bare = parse_created_pull(&json!({}), "fallback");
+        assert_eq!(bare.state, "open");
+        assert_eq!(bare.title, "fallback");
+        assert_eq!(bare.number, Value::Null);
     }
 }
