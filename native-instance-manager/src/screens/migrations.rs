@@ -49,6 +49,7 @@ pub struct Migrations {
     root: Option<PathBuf>,
     databases: Vec<Database>,
     checks: HashMap<String, Check>,
+    proof: Option<std::io::Result<Option<osler_core::restore_proof::Proof>>>,
     bucket: String,
     /// The last command a button named, and the sentence that goes with it.
     note: Option<String>,
@@ -60,6 +61,7 @@ impl Default for Migrations {
             root: None,
             databases: Vec::new(),
             checks: HashMap::new(),
+            proof: None,
             bucket: String::new(),
             note: None,
         }
@@ -72,6 +74,7 @@ impl Migrations {
         if root != self.root {
             self.root = root.clone();
             self.checks.clear();
+            self.proof = None;
             self.databases = root
                 .as_ref()
                 .map(|root| databases_in(root))
@@ -270,23 +273,35 @@ impl Migrations {
             });
             ui.add_space(rhythm::CARD_GAP);
 
-            // The proof: a restore is only offered once it has been shown to work.
+            // This preview reads the saved rehearsal only. Running a rehearsal
+            // creates a scratch database, which is not available here.
             card(ui, lang, theme, |ui| {
-                ui.add(
-                    Label::new(i18n::t(lang, "migrations.proofNeeded"))
-                        .text_size(12.0)
-                        .color(theme.text()),
-                );
+                ui.add(Label::new(i18n::t(lang, "migrations.proofTitle")).font(TextRole::Subheadline));
+                ui.add_space(6.0);
+                ui.add(Label::new(i18n::t(lang, "migrations.proofLocalOnly")).text_size(12.0).color(theme.muted()));
                 ui.add_space(10.0);
                 row_ui(ui, lang, 34.0, |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    if secondary_button(ui, theme, i18n::t(lang, "migrations.proofButton")) {
-                        pressed = Some("d1_restore_proof");
+                    if secondary_button(ui, theme, i18n::t(lang, "migrations.proofRead")) {
+                        self.proof = root.as_ref().map(|path| osler_core::restore_proof::read(path));
                     }
-                    if secondary_button(ui, theme, i18n::t(lang, "migrations.proofAsk")) {
-                        pressed = Some("d1_rehearse_restore");
-                    }
+                    ui.add_enabled_ui(false, |ui| {
+                        secondary_button(ui, theme, i18n::t(lang, "migrations.proofButton"));
+                    });
                 });
+                if let Some(proof) = &self.proof {
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |elapsed| elapsed.as_secs());
+                    let key = match proof {
+                        Ok(Some(record)) if record.is_fresh(now) => "migrations.proofLocalFresh",
+                        Ok(Some(record)) if record.ok && record.at > 0 && record.at <= now => "migrations.proofLocalExpired",
+                        Ok(Some(record)) if !record.ok => "migrations.proofLocalFailed",
+                        Ok(Some(_)) | Err(_) => "migrations.proofLocalUnreadable",
+                        Ok(None) => "migrations.proofLocalMissing",
+                    };
+                    ui.add_space(8.0);
+                    ui.add(Label::new(i18n::t(lang, key)).text_size(12.0).color(theme.text()));
+                }
             });
 
             if let Some(command) = pressed {

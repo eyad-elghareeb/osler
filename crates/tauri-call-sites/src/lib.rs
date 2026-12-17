@@ -26,6 +26,23 @@ pub use osler_core::d1::Target as D1Target;
 pub use osler_core::deploy::{DeployLine, DeployState};
 pub use osler_core::runner::LogLine;
 
+/// `d1.rs`: the saved restore-proof location, gate, and read shape.
+use osler_core::restore_proof::{proof_file, proof_is_fresh};
+
+pub fn restore_proof(root: &Path, now: u64) -> Result<serde_json::Value, String> {
+    let _ = (proof_file(root), proof_is_fresh("", now));
+    let proof = osler_core::restore_proof::read(root).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "fresh": proof.as_ref().is_some_and(|p| p.is_fresh(now)),
+        "recorded": proof.is_some(),
+        "ok": proof.as_ref().is_some_and(|p| p.ok),
+        "at": proof.as_ref().map_or(0, |p| p.at),
+        "scratch": proof.as_ref().map_or("", |p| p.scratch.as_str()),
+        "now": now,
+        "ttl": osler_core::restore_proof::PROOF_TTL_SECS,
+    }))
+}
+
 /// `upgrade.rs`: the upgrade plan reads the same migration list as both windows.
 pub fn upgrade_pending_migrations(output: &str) -> Vec<String> {
     osler_core::d1::parse_migration_list(output).0

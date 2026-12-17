@@ -7,6 +7,7 @@
 // pressing a button twice, so the backup is a precondition rather than a
 // suggestion.
 
+use osler_core::restore_proof::{proof_file, proof_is_fresh};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -119,33 +120,6 @@ pub fn staleness(restore_at: u64, newest_change: Option<u64>) -> Option<u64> {
 // proves the whole sequence on a scratch database it creates for the purpose
 // and deletes afterwards. Until that check has run recently, a restore is not
 // offered at all.
-
-/// How long a rehearsal counts as proof. Wrangler, the account's plan and the
-/// app's own command line can all change; a check from last month says nothing
-/// about today.
-pub const PROOF_TTL_SECS: u64 = 24 * 60 * 60;
-
-fn proof_file(root: &Path) -> PathBuf {
-    root.join(".osler-admin").join("d1-restore-proof.json")
-}
-
-/// Whether a recorded rehearsal still counts.
-///
-/// The record is deliberately narrow: it says a scratch database was created,
-/// restored to a bookmark and removed, and when. It is not a claim that any
-/// particular bookmark of the owner's is restorable.
-pub fn proof_is_fresh(text: &str, now: u64) -> bool {
-    let Ok(value) = serde_json::from_str::<Value>(text) else {
-        return false;
-    };
-    let ok = value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-    let at = value.get("at").and_then(|v| v.as_u64()).unwrap_or(0);
-    if !ok || at == 0 {
-        return false;
-    }
-    // A clock set backwards would otherwise keep a proof alive for good.
-    now >= at && now - at <= PROOF_TTL_SECS
-}
 
 /// Write down how a rehearsal went. A failed one is recorded too, so the window
 /// can say "the check failed" rather than "not checked".
@@ -860,17 +834,16 @@ pub async fn d1_restore_bookmark(
 #[tauri::command]
 pub async fn d1_restore_proof(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
-    let text = std::fs::read_to_string(proof_file(&root)).unwrap_or_default();
-    let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     let now = now_secs();
+    let proof = osler_core::restore_proof::read(&root).map_err(|e| e.to_string())?;
     Ok(json!({
-        "fresh": proof_is_fresh(&text, now),
-        "recorded": !text.trim().is_empty(),
-        "ok": value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
-        "at": value.get("at").and_then(|v| v.as_u64()).unwrap_or(0),
-        "scratch": value.get("scratch").and_then(|v| v.as_str()).unwrap_or(""),
+        "fresh": proof.as_ref().is_some_and(|p| p.is_fresh(now)),
+        "recorded": proof.is_some(),
+        "ok": proof.as_ref().is_some_and(|p| p.ok),
+        "at": proof.as_ref().map_or(0, |p| p.at),
+        "scratch": proof.as_ref().map_or("", |p| p.scratch.as_str()),
         "now": now,
-        "ttl": PROOF_TTL_SECS,
+        "ttl": osler_core::restore_proof::PROOF_TTL_SECS,
     }))
 }
 
@@ -1488,41 +1461,5 @@ mod undo_point_tests {
         assert_eq!(undo_points(&text, 3).len(), 3);
         assert_eq!(undo_points(&text, 0).len(), 1);
         assert_eq!(undo_points("", 5).len(), 0);
-    }
-}
-
-#[cfg(test)]
-mod restore_proof_tests {
-    use super::*;
-
-    const DAY: u64 = 24 * 60 * 60;
-
-    #[test]
-    fn a_check_from_today_counts_and_yesterdays_does_not() {
-        let now = 1_800_000_000u64;
-        let fresh = format!(r#"{{"at": {}, "ok": true, "scratch": "osler-restore-check-1"}}"#, now - 60);
-        assert!(proof_is_fresh(&fresh, now));
-        let old = format!(r#"{{"at": {}, "ok": true}}"#, now - DAY - 1);
-        assert!(!proof_is_fresh(&old, now));
-        // Exactly on the boundary still counts; one second later does not.
-        let edge = format!(r#"{{"at": {}, "ok": true}}"#, now - DAY);
-        assert!(proof_is_fresh(&edge, now));
-        assert!(!proof_is_fresh(&edge, now + 1));
-    }
-
-    #[test]
-    fn a_failed_or_unreadable_check_is_never_proof() {
-        let now = 1_800_000_000u64;
-        assert!(!proof_is_fresh(r#"{"at": 1799999999, "ok": false}"#, now));
-        assert!(!proof_is_fresh(r#"{"at": 1799999999}"#, now));
-        assert!(!proof_is_fresh("", now));
-        assert!(!proof_is_fresh("not json", now));
-    }
-
-    #[test]
-    fn a_clock_that_jumped_backwards_does_not_make_a_proof_eternal() {
-        let now = 1_800_000_000u64;
-        let future = format!(r#"{{"at": {}, "ok": true}}"#, now + 3600);
-        assert!(!proof_is_fresh(&future, now));
     }
 }

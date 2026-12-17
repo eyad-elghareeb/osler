@@ -113,8 +113,9 @@ this computer and skip the dry run and the preflight.
 The screen is built, both languages. Real: the databases the Worker declares, read from
 `cloudflare/worker/wrangler.toml`, and the migration files counted from the directories it names.
 «تحقق من الحالة» also reads the selected database's pending migrations through Wrangler.
-Backup and Apply are visibly disabled until wired. The other Cloudflare controls still answer
-with their command:
+The restore card can read an existing local rehearsal record, but cannot run a rehearsal or
+restore. Backup, Apply, and the rehearsal button stay visibly disabled until wired. The other
+Cloudflare controls still answer with their command:
 
 | Control | Needs |
 | --- | --- |
@@ -122,7 +123,7 @@ with their command:
 | «طبّق التغييرات المعلّقة» | `d1_apply_migrations` |
 | «ارجع إلى هذه النقطة» / «احفظ نقطة ترجع لها» | `d1_undo_points` / `d1_bookmark` |
 | «حفظ» / «انسخ الـ bucket» / «امسح النسخ الأقدم» (cloud copies) | `r2_backup_set_bucket` / `r2_backup_upload` / `r2_backup_prune` |
-| «اختبر إن الاسترجاع يعمل» / «اختبر إن الاسترجاع يعمل» (proof) | `d1_restore_proof` / `d1_rehearse_restore` |
+| «اختبر أن الاسترجاع يعمل» | `d1_rehearse_restore` |
 
 ## Not built at all
 
