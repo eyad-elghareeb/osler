@@ -142,13 +142,19 @@ impl Cloud {
         let desc = i18n::t(lang, &key("desc")).to_string();
         let mut pressed: Option<&'static str> = None;
         card(ui, lang, theme, |ui| {
-            ui.add(Label::new(plain.clone()).text_size(11.5).color(theme.dim()));
+            // The reference's three lines, with the reference's own weights: the
+            // plain sentence is the card's heading (1rem), the technical name is
+            // the small muted line under it (0.75rem), and the description is
+            // running text (0.8125rem). Drawn the other way round, the plain
+            // sentence read as the first half of the description and the
+            // technical name as the heading of a paragraph that was not there.
+            ui.add(Label::new(plain.clone()).font(TextRole::Title3).color(theme.text()));
             ui.add_space(2.0);
-            ui.add(Label::new(title.clone()).font(TextRole::Subheadline));
-            ui.add_space(4.0);
+            ui.add(Label::new(title.clone()).text_size(12.0).color(theme.dim()));
+            ui.add_space(6.0);
             ui.add(
                 Label::new(desc.clone())
-                    .font(TextRole::Subheadline)
+                    .text_size(13.0)
                     .color(theme.muted()),
             );
             ui.add_space(rhythm::FIELD_GAP);
