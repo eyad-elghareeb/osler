@@ -113,6 +113,10 @@ this computer and skip the dry run and the preflight.
 The screen is built, both languages. Real: the databases the Worker declares, read from
 `cloudflare/worker/wrangler.toml`, and the migration files counted from the directories it names.
 «تحقق من الحالة» also reads the selected database's pending migrations through Wrangler.
+Each database card shows the newest local SQL file by its file name, time and size, or
+reports that the directory is empty or unreadable. This reads metadata only, not SQL
+contents or whether the file can restore the database. The rest of the SQL restore
+list is not shown in native yet.
 The restore card can read an existing local rehearsal record and the undo card reads up to
 five saved points, but neither can create a bookmark, run a rehearsal, or restore. Backup, Apply, and the rehearsal button stay visibly disabled until wired. The other
 Cloudflare controls below remain disabled. The R2 card reads the saved bucket and index counts
@@ -121,6 +125,7 @@ only; it does not confirm any object currently exists in the bucket:
 | Control | Needs |
 | --- | --- |
 | «خُد نسخة احتياطية» | `d1_backup` |
+| Local SQL backup restore | `d1_restore` |
 | «طبّق التغييرات المعلّقة» | `d1_apply_migrations` |
 | «ارجع إلى هذه النقطة» / «احفظ نقطة ترجع لها» | `d1_restore_bookmark` / `d1_bookmark` |
 | «حفظ» / «انسخ الـ bucket» / «امسح النسخ الأقدم» (cloud copies) | `r2_backup_set_bucket` / `r2_backup_upload` / `r2_backup_prune` |

@@ -37,6 +37,31 @@ pub struct Database {
     pub dir: String,
     /// The migration files in that directory, newest last.
     pub files: Vec<String>,
+    latest_backup: LocalBackup,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum LocalBackup {
+    Missing,
+    Unreadable,
+    OnDisk { name: String, stamp: u64, bytes: u64 },
+}
+
+impl LocalBackup {
+    fn read(root: &Path, database: &str) -> Self {
+        let dir = osler_core::d1_backups::backup_dir(root);
+        match osler_core::d1_backups::read_backups_for(&dir, database) {
+            Ok(backups) => match backups.into_iter().next() {
+                Some((stamp, path, bytes)) => Self::OnDisk {
+                    name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                    stamp,
+                    bytes,
+                },
+                None => Self::Missing,
+            },
+            Err(_) => Self::Unreadable,
+        }
+    }
 }
 
 enum Check {
@@ -67,6 +92,19 @@ impl Default for Migrations {
 }
 
 impl Migrations {
+    // Refresh when re-opening the view after a backup made in the shipped app.
+    // For a new project, ui() will load fresh database cards before painting.
+    pub fn refresh_local_backups(&mut self, ctx: &Ctx) {
+        let root = ctx.root();
+        if root == self.root {
+            if let Some(root) = root.as_ref() {
+                for database in &mut self.databases {
+                    database.latest_backup = LocalBackup::read(root, &database.name);
+                }
+            }
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<Ctx>) {
         let root = ctx.root();
         if root != self.root {
@@ -169,6 +207,8 @@ impl Migrations {
                     if let Some(newest) = db.files.last() {
                         crate::text::label_ltr(ui, newest.clone(), 11.0, theme.muted());
                     }
+                    ui.add_space(10.0);
+                    paint_local_backup(ui, lang, theme, &db.latest_backup);
                     ui.add_space(10.0);
                     row_ui(ui, lang, 34.0, |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -330,6 +370,25 @@ impl Migrations {
     }
 }
 
+fn paint_local_backup(ui: &mut egui::Ui, lang: Lang, theme: Theme, backup: &LocalBackup) {
+    let (key, ink) = match backup {
+        LocalBackup::Missing => ("migrations.localBackupMissing", theme.muted()),
+        LocalBackup::Unreadable => ("migrations.localBackupUnreadable", theme.warning()),
+        LocalBackup::OnDisk { .. } => ("migrations.localBackupFound", theme.text()),
+    };
+    ui.add(Label::new(i18n::t(lang, key)).text_size(12.0).color(ink));
+    if let LocalBackup::OnDisk { name, stamp, bytes } = backup {
+        crate::text::label_ltr(ui, name.clone(), 11.0, theme.muted());
+        if *stamp == 0 {
+            ui.add(Label::new(i18n::t(lang, "migrations.undoUnknownDate")).text_size(11.0).color(theme.muted()));
+        } else {
+            crate::text::label_ltr(ui, osler_core::d1_bookmarks::format_epoch(*stamp), 11.0, theme.muted());
+        }
+        let size = i18n::t(lang, "migrations.localBackupSize").replace("{bytes}", &bytes.to_string());
+        ui.add(Label::new(size).text_size(11.0).color(theme.muted()));
+    }
+}
+
 fn paint_check(ui: &mut egui::Ui, lang: Lang, theme: Theme, check: &Check) {
     let (text, ink) = match check {
         Check::Waiting(_) => (i18n::t(lang, "migrations.checking").to_string(), theme.muted()),
@@ -370,6 +429,7 @@ pub fn databases_in(root: &Path) -> Vec<Database> {
         .map(|t| Database {
             files: osler_core::d1::migration_files(root, &t),
             binding: t.binding,
+            latest_backup: LocalBackup::read(root, &t.database),
             name: t.database,
             dir: t.migrations_dir,
         })
@@ -451,7 +511,29 @@ fn button(
 
 #[cfg(test)]
 mod tests {
-    // The wrangler.toml parsing and the migration-file listing are tested where
-    // they live now: crates/osler-core/src/d1.rs, seven tests including the
-    // commented-out shards and the two error sentences.
+    use super::*;
+
+    #[test]
+    fn existing_export_metadata_is_not_confused_with_empty_or_unreadable() {
+        let root = std::env::temp_dir().join(format!("osler-native-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let db = "school-cloud";
+        assert_eq!(LocalBackup::read(&root, db), LocalBackup::Missing);
+        let dir = osler_core::d1_backups::backup_dir(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        let older = dir.join("school-cloud-100.sql");
+        let latest = dir.join("school-cloud-200.sql");
+        let other_db = dir.join("school-cloud-2-500.sql");
+        std::fs::write(&older, b"test").unwrap();
+        std::fs::write(&latest, b"contents not read").unwrap();
+        std::fs::write(&other_db, b"not this database").unwrap();
+        assert_eq!(LocalBackup::read(&root, db), LocalBackup::OnDisk {
+            name: "school-cloud-200.sql".into(), stamp: 200, bytes: 17,
+        });
+        assert_eq!(std::fs::read(&latest).unwrap(), b"contents not read");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(dir, b"not a directory").unwrap();
+        assert_eq!(LocalBackup::read(&root, db), LocalBackup::Unreadable);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

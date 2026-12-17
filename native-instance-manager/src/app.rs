@@ -1147,6 +1147,8 @@ impl eframe::App for App {
             self.route = route;
             if route == Route::Instances {
                 self.instances.load(&self.ctx);
+            } else if route == Route::Migrations {
+                self.migrations.refresh_local_backups(&self.ctx);
             }
         }
 

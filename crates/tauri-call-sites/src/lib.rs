@@ -36,6 +36,17 @@ pub fn r2_status(root: &Path) -> std::io::Result<serde_json::Value> {
     Ok(serde_json::json!({"configured": !index.bucket.is_empty(), "bucket": index.bucket, "objects": objects}))
 }
 
+/// `d1.rs`: local SQL backup lookup and metadata used in migration and R2 views.
+pub use osler_core::d1_backups::{backup_stamp, find_backup};
+use osler_core::d1_backups::{backup_dir, backup_file_name, backup_is_usable, list_backups_for, read_backups_for};
+
+pub fn sql_backup_metadata(root: &Path, database: &str) -> std::io::Result<Vec<(u64, std::path::PathBuf, u64)>> {
+    let dir = backup_dir(root);
+    let name = backup_file_name(database, 0);
+    let _ = (backup_is_usable(&dir.join(&name)), list_backups_for(&dir, database));
+    read_backups_for(&dir, database)
+}
+
 /// `d1.rs`: shared bookmark history and UTC formatting for local undo points.
 pub use osler_core::d1_bookmarks::{format_epoch, looks_like_bookmark, BookmarkRecord};
 use osler_core::d1_bookmarks::bookmark_file;
