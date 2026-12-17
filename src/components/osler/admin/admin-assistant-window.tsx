@@ -90,6 +90,12 @@ export function AdminAssistantWindow() {
         "sm:inset-x-auto sm:bottom-4 sm:end-4 sm:h-[560px] sm:w-[420px] sm:rounded-2xl",
       )}
       role="dialog"
+      // Not modal, and said so: the assistant floats over the page so the admin
+      // can keep working while it is open, and nothing here traps focus or makes
+      // the page inert. On a phone it gains a backdrop that closes it on tap, but
+      // that is a dismiss target, not modality. scripts/audit-modal-a11y.mjs
+      // requires every role="dialog" to declare which it is.
+      aria-modal="false"
       aria-label={t("admin.assistant.title")}
     >
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
