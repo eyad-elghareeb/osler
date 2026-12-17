@@ -570,3 +570,19 @@ here is a mistake to be tidied away later without reading the reason first.
    opens on it.
 6. **The Dashboard's quick-actions card is not built yet.** Its four tiles (regenerate manifests,
    run build, commit and push, deploy) are all Tauri-side commands.
+7. **Run & Publish's preview panel is an open-in-browser action.** The reference draws the running
+   site in an iframe beside the log. A native window has no embedded browser, and embedding one
+   would put a webview back in the app this window exists to remove. The address field and a button
+   that opens it in the real browser do the same job, and the card says so in both languages.
+8. **The Cloudflare API token is never drawn.** The reference renders it in a password field on the
+   Deploy tab. Here the card says only whether a token is saved, because a field that renders a
+   stored secret is one screenshot away from a leak; the app writes the token, this window does not
+   need to show it.
+9. **Run & Publish's Stop is disabled unless something is running.** The reference's `stop_runner`
+   button is always enabled and silently does nothing when idle. A Stop that cannot stop teaches
+   the user the button is broken, so this one says it is unavailable.
+10. **Migrations reads the databases from the project, not from Cloudflare.** The reference asks
+    `d1_targets`. Until that command moves into `osler-core`, the cards are built from
+    `cloudflare/worker/wrangler.toml` and the migration files are counted on disk. The shape is the
+    project's own, so the page is honest about what exists; only the pending/applied state is
+    missing, and every button that would fetch it names the command it needs.
