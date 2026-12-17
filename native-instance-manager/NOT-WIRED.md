@@ -85,18 +85,22 @@ the command it needs:
 
 The screen is built, four tabs, both languages. What is real on it: the Build tab builds, starts
 and stops the project through the runner in `osler-core` (the same runner the Tauri app calls)
-and streams the log, the Git tab reads the project's `.git` (origin, branch,
-`git status --porcelain`) and stages, commits, pushes and pulls through the same
-functions the Tauri app calls, the GitHub tab loads the account's repository list,
-and the preview address opens in the browser. Everything else answers
-with its command:
+and streams the log; the Git tab reads the project's `.git` (origin, branch,
+`git status --porcelain`) and stages, commits, pushes and pulls through the same functions the
+Tauri app calls; the GitHub tab loads the account's repository list and pull-request list and
+opens a pull request; and the whole Deploy tab runs through the core - the connection test, the
+Pages deploy, the Worker deploy, the full-stack deploy, the GitHub Actions dispatch, deploy status
+and stop, plus saving the Cloudflare settings into the sealed store.
+
+What is still blocked:
 
 | Tab | Control | Needs |
 | --- | --- | --- |
-| Build | «ابنِ الموقع» / «شغّل الموقع» / «إيقاف» / «امسح السجل» | done: `osler_core::runner` (`run_build`, `run_start`, `stop_runner`, `runner_status` call through it) |
-| Git | «حدّث الحالة» / «أضف كل التغييرات» / «احفظ نسخة» / «أرسل إلى GitHub» / «هات أحدث نسخة» | done: `osler_core::git` (`git_status`, `git_add`, `git_commit`, `git_push`, `git_pull` call through it) |
-| GitHub | «سجّل الدخول» / «اخرج» / «المستودعات» / «طلبات الدمج» / «افتح طلب دمج» | `gh_sign_in`, `gh_sign_out`, `gh_list_user_repos`, `gh_list_prs`, `gh_create_pr` |
-| Deploy | «حفظ» / «اختبر الاتصال» / «انشر Pages» / «انشر الـ Worker» / «انشر المنظومة كاملة» / «شغّل النشر على GitHub Actions» / «حالة النشر» / «أوقف النشر» | `set_deploy_config`, `test_deploy_connection`, `deploy_pages_cli`, `deploy_worker_cli`, `deploy_cloudflare_full_stack`, `gh_dispatch_deploy`, `deploy_status`, `stop_runner` |
+| GitHub | «سجّل الدخول» / «اخرج» | `gh_sign_in`, `gh_sign_out`. The tab reads the saved sign-in state and the repository list, so the account is already there; what is missing is starting and ending that sign-in from this window |
+
+Not drawn yet, so not a row above: the Tauri app also deploys through the project's own npm
+scripts (`npm run deploy:pages` / `deploy:worker`, the `deploy_pages` and `deploy_worker`
+commands). The native Deploy tab calls the CLI paths instead; the script paths are the next batch.
 
 ## Migrations
 
@@ -116,7 +120,7 @@ Everything that reaches Cloudflare answers with its command:
 ## Not built at all
 
 Nothing is left as a stub: every one of the ten sidebar screens is built. What remains blocked is
-the commands above, and the shared-backend decision that moves them into `osler-core`.
+the commands above.
 
 ## How a Tauri-side change gets checked (read this before touching tauri-admin)
 
