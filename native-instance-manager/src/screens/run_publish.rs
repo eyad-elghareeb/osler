@@ -13,7 +13,7 @@
 // command that owns it, because those still live in the Tauri backend.
 // NOT-WIRED.md is that list.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{Sense, Vec2};
@@ -111,6 +111,9 @@ pub struct RunPublish {
     pr_form_error: String,
     /// What the Cloudflare connection test said, in the window's language.
     deploy_test: String,
+    /// What one of the two npm-script deploys said. Its own slot, because its
+    /// answer belongs under the card that holds those buttons.
+    script_msg: String,
     /// A URL the last action produced, painted as its own left-to-right run: a
     /// link is a token, not a word in a sentence, and an Arabic sentence would
     /// reorder it.
@@ -158,6 +161,7 @@ impl Default for RunPublish {
             pr_base: String::new(),
             pr_form_error: String::new(),
             deploy_test: String::new(),
+            script_msg: String::new(),
             deploy_link: String::new(),
             deploy_snapshot: None,
             deploy_asked: false,
@@ -1062,24 +1066,19 @@ impl RunPublish {
             text_field(ui, lang, theme, "deploy.worker", &mut self.worker_name);
             row_ui(ui, lang, 34.0, |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if primary_button(ui, theme, i18n::t(lang, "deploy.save")) {
+                // Save and Test are plain buttons and Deploy is the primary
+                // one, which is the reference's row: two primary buttons side
+                // by side would read as two equal actions.
+                if secondary_button(ui, theme, i18n::t(lang, "deploy.save")) {
                     pressed = Some("set_deploy_config");
                 }
                 if secondary_button(ui, theme, i18n::t(lang, "deploy.test")) {
                     pressed = Some("test_deploy_connection");
                 }
-            });
-            ui.add_space(10.0);
-            row_ui(ui, lang, 34.0, |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if secondary_button(ui, theme, i18n::t(lang, "deploy.pages")) {
-                    pressed = Some("deploy_pages_cli");
-                }
-                if secondary_button(ui, theme, i18n::t(lang, "deploy.workerBtn")) {
-                    pressed = Some("deploy_worker_cli");
-                }
-                if secondary_button(ui, theme, i18n::t(lang, "deploy.full")) {
-                    pressed = Some("deploy_cloudflare_full_stack");
+                // The reference's third button in this row: the provider deploy,
+                // which pushes the branch, then Pages, then the Worker.
+                if primary_button(ui, theme, i18n::t(lang, "deploy.deployNow")) {
+                    pressed = Some("deploy_now");
                 }
             });
             ui.add_space(8.0);
@@ -1109,11 +1108,46 @@ impl RunPublish {
                 &[
                     "set_deploy_config",
                     "test_deploy_connection",
-                    "deploy_pages_cli",
-                    "deploy_worker_cli",
-                    "deploy_cloudflare_full_stack",
+                    "deploy_now",
                 ],
             );
+        });
+        ui.add_space(rhythm::CARD_GAP);
+
+        // The project's own npm scripts. They run npm and wrangler on this
+        // machine, which is why the reference keeps them in their own card with
+        // the reason on it: they skip the dry run and the preflight.
+        card(ui, lang, theme, |ui| {
+            ui.add(
+                Label::new(i18n::t(lang, "deploy.localCli"))
+                    .font(TextRole::Subheadline)
+                    .color(theme.text()),
+            );
+            ui.add_space(6.0);
+            ui.add(
+                Label::new(i18n::t(lang, "deploy.localCliNote"))
+                    .text_size(12.0)
+                    .color(theme.muted()),
+            );
+            ui.add_space(10.0);
+            row_ui(ui, lang, 34.0, |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if secondary_button(ui, theme, i18n::t(lang, "deploy.pagesBtn")) {
+                    pressed = Some("deploy_pages_cli");
+                }
+                if secondary_button(ui, theme, i18n::t(lang, "deploy.workerBtn")) {
+                    pressed = Some("deploy_worker_cli");
+                }
+            });
+            if !self.script_msg.is_empty() {
+                ui.add_space(8.0);
+                ui.add(
+                    Label::new(self.script_msg.clone())
+                        .text_size(12.0)
+                        .color(theme.text()),
+                );
+            }
+            self.paint_note_for(ui, lang, theme, &["deploy_pages_cli", "deploy_worker_cli"]);
         });
         ui.add_space(rhythm::CARD_GAP);
 
@@ -1206,9 +1240,13 @@ impl RunPublish {
                 "test_deploy_connection" => self.test_cloudflare(lang),
                 "set_deploy_config" => self.save_deploy_settings(lang),
                 "deploy_status" => self.read_deploy_status(),
-                "deploy_pages_cli" => self.deploy_pages(lang),
-                "deploy_worker_cli" => self.deploy_worker(lang),
-                "deploy_cloudflare_full_stack" => self.deploy_full_stack(lang),
+                "deploy_now" => self.deploy_now(lang),
+                "deploy_pages_cli" => {
+                    self.deploy_script(lang, "cloudflare_pages_cli", "deploy.pagesScript.started")
+                }
+                "deploy_worker_cli" => {
+                    self.deploy_script(lang, "cloudflare_worker_cli", "deploy.workerScript.started")
+                }
                 "gh_dispatch_deploy" => self.dispatch_deploy(lang),
                 "stop_runner" => {
                     osler_core::deploy::cancel();
@@ -1222,54 +1260,6 @@ impl RunPublish {
         }
     }
 
-    /// Create a Pages deployment. This is the mutating call, so it reports what
-    /// Cloudflare said rather than guessing: the deployment's URL, or its
-    /// refusal in its own words.
-    fn deploy_pages(&mut self, lang: Lang) {
-        self.note = None;
-        self.deploy_test.clear();
-        self.deploy_link.clear();
-        let Some(root) = self.root.clone() else {
-            self.deploy_test = i18n::t(lang, "build.noProject").to_string();
-            return;
-        };
-        let cf = self.cloudflare_fields(&root);
-        let token = text_of(&cf, "api_token");
-        let account = if self.account_id.trim().is_empty() {
-            text_of(&cf, "account_id")
-        } else {
-            self.account_id.trim().to_string()
-        };
-        let project = if self.project_name.trim().is_empty() {
-            text_of(&cf, "project_name")
-        } else {
-            self.project_name.trim().to_string()
-        };
-        let configured_branch = text_of(&cf, "branch");
-        let branch = if configured_branch.is_empty() {
-            self.branch.clone()
-        } else {
-            configured_branch
-        };
-        if branch.is_empty() {
-            self.deploy_test = i18n::t(lang, "deploy.pages.noBranch").to_string();
-            return;
-        }
-        match osler_core::deploy::trigger_pages_deployment(&token, &account, &project, &branch) {
-            Ok(d) => {
-                self.deploy_test = i18n::t(lang, "deploy.pages.started").to_string();
-                self.deploy_link = d.url;
-                self.read_deploy_status();
-            }
-            Err(e) => {
-                self.deploy_test = i18n::t(lang, "deploy.pages.failed")
-                    .replace("{why}", &self.deploy_error_text(lang, &e))
-            }
-        }
-    }
-
-    /// Start the deploy workflow on GitHub Actions, as a dry run: it proves the
-    /// path works without publishing anything.
     fn dispatch_deploy(&mut self, lang: Lang) {
         self.note = None;
         self.deploy_test.clear();
@@ -1381,38 +1371,9 @@ impl RunPublish {
         }
     }
 
-    /// Deploy the Worker alone, through the Wrangler CLI.
-    fn deploy_worker(&mut self, lang: Lang) {
-        self.note = None;
-        self.deploy_test.clear();
-        self.deploy_link.clear();
-        let Some(root) = self.root.clone() else {
-            self.deploy_test = i18n::t(lang, "build.noProject").to_string();
-            return;
-        };
-        let cf = self.cloudflare_fields(&root);
-        let token = text_of(&cf, "api_token");
-        let account = if self.account_id.trim().is_empty() {
-            text_of(&cf, "account_id")
-        } else {
-            self.account_id.trim().to_string()
-        };
-        let dir = osler_core::deploy::worker_dir(&root);
-        match osler_core::deploy::worker_deploy(&token, &account, &dir) {
-            Ok(()) => {
-                self.deploy_test = i18n::t(lang, "deploy.worker.started").to_string();
-                self.read_deploy_status();
-            }
-            Err(e) => {
-                self.deploy_test = i18n::t(lang, "deploy.worker.failed")
-                    .replace("{why}", &self.deploy_error_text(lang, &e))
-            }
-        }
-    }
-
-    /// Deploy Pages and the Worker in one run, through the same sequence the
-    /// Tauri app uses: push the branch, then Pages, then the Worker.
-    fn deploy_full_stack(&mut self, lang: Lang) {
+    /// The provider deploy: push the branch, then Pages, then the Worker, in the
+    /// same order and through the same core function the Tauri app calls.
+    fn deploy_now(&mut self, lang: Lang) {
         self.note = None;
         self.deploy_test.clear();
         self.deploy_link.clear();
@@ -1435,6 +1396,34 @@ impl RunPublish {
             }
         }
         self.read_deploy_status();
+    }
+
+    /// One of the two deploys that run the project's own npm scripts. The
+    /// script name is the core's, chosen by provider, never text from a screen;
+    /// what this adds is the answer in this window's language.
+    fn deploy_script(&mut self, lang: Lang, provider: &'static str, started_key: &str) {
+        self.note = None;
+        self.script_msg.clear();
+        let Some(root) = self.root.clone() else {
+            self.script_msg = i18n::t(lang, "build.noProject").to_string();
+            return;
+        };
+        match osler_core::deploy::start_script_deploy(provider, &root) {
+            Ok(_) => {
+                self.script_msg = i18n::t(lang, started_key).to_string();
+                self.read_deploy_status();
+            }
+            Err(why) => {
+                // The one refusal the core writes about this machine rather than
+                // about Cloudflare, so it has its own sentence here.
+                let shown = if why.contains("No project found") {
+                    i18n::t(lang, "build.noProject").to_string()
+                } else {
+                    why
+                };
+                self.script_msg = i18n::t(lang, "deploy.script.failed").replace("{why}", &shown);
+            }
+        }
     }
 
     /// Read the shared deploy slot: what a deploy in either window is doing,
@@ -1536,7 +1525,7 @@ fn describe_command(command: &str, lang: Lang) -> String {
             i18n::t(lang, key),
             i18n::t(lang, "runPublish.needs")
         ),
-        None => i18n::t(lang, "runPublish.needs").to_string(),
+        None => needs_sentence(lang),
     }
 }
 

@@ -127,6 +127,31 @@ pub fn run_deploy(provider: &str, root: &Path, cfg: &serde_json::Value) -> Resul
     osler_core::deploy::run(provider, root, cfg)
 }
 
+/// `deploy.rs` — the two deploys that run the project's own npm scripts.
+pub fn script_deploy(provider: &str, root: &Path) -> Result<serde_json::Value, String> {
+    osler_core::deploy::start_script_deploy(provider, root)
+}
+
+/// `deploy.rs` — the full-stack deploy: the plan, its argument list, the start.
+pub fn full_stack_deploy(root: &Path) -> Result<serde_json::Value, String> {
+    let plan = osler_core::deploy::FullStackPlan {
+        origin: "https://site.example",
+        project: "site",
+        worker_name: "site-cloud",
+        d1: "site-db",
+        r2: "site-content",
+        worker_url: None,
+    };
+    let _args: Vec<String> = osler_core::deploy::full_stack_args(&plan);
+    let _plan: &osler_core::deploy::FullStackPlan = &plan;
+    osler_core::deploy::start_full_stack_deploy(root, &plan)
+}
+
+/// `deploy.rs` — `build_project` streams its npm output through the core.
+pub fn build_stream(root: &Path) -> Result<String, String> {
+    osler_core::deploy::stream_command("npm", &["run", "build"], root)
+}
+
 /// `deploy.rs` — the deploy state slot, its log, its status and its stop.
 pub fn deploy_slot_round_trip() -> serde_json::Value {
     osler_core::deploy::lock().reset("cloudflare_pages");

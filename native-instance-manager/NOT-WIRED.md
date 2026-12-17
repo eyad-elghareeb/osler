@@ -98,9 +98,9 @@ What is still blocked:
 | --- | --- | --- |
 | GitHub | «سجّل الدخول» / «اخرج» | `gh_sign_in`, `gh_sign_out`. The tab reads the saved sign-in state and the repository list, so the account is already there; what is missing is starting and ending that sign-in from this window |
 
-Not drawn yet, so not a row above: the Tauri app also deploys through the project's own npm
-scripts (`npm run deploy:pages` / `deploy:worker`, the `deploy_pages` and `deploy_worker`
-commands). The native Deploy tab calls the CLI paths instead; the script paths are the next batch.
+The project's own npm scripts are wired too: `npm run deploy:pages` and `npm run deploy:worker`
+sit in their own card on that tab, with the reference's note that they run npm and wrangler on
+this computer and skip the dry run and the preflight.
 
 ## Migrations
 

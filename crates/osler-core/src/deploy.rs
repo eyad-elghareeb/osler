@@ -648,6 +648,206 @@ pub fn worker_deploy(
     )))
 }
 
+/// The npm script a project deploys with, by the provider name the deploy slot
+/// reports for it.
+///
+/// The script name is fixed here and never comes from a screen: a caller names
+/// one of these two providers, and anything else is refused. That is what keeps
+/// a text field from becoming a command.
+pub fn script_plan(provider: &str) -> Option<(&'static str, &'static str)> {
+    match provider {
+        "cloudflare_pages_cli" => Some(("cloudflare_pages_cli", "deploy:pages")),
+        "cloudflare_worker_cli" => Some(("cloudflare_worker_cli", "deploy:worker")),
+        _ => None,
+    }
+}
+
+/// The character cmd.exe treats as syntax even inside quotes, if the argument
+/// has one. Windows runs `npm` through `cmd.exe` (it is a `.cmd` shim), so an
+/// argument carrying one of these would be re-parsed as a second command.
+fn shell_metacharacter(argument: &str) -> Option<char> {
+    argument
+        .chars()
+        .find(|c| matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '"' | '\r' | '\n'))
+}
+
+/// Run a command, streaming each line of its output into the deploy log.
+///
+/// `node` is never routed through `cmd.exe`: it is a real executable, and cmd
+/// re-parses the command line, so a project name containing `&` would run a
+/// second program. The full-stack deploy passes project, worker, D1, R2 and
+/// origin from the window straight into a `node` invocation.
+pub fn stream_command(cmd_name: &str, args: &[&str], cwd: &std::path::Path) -> Result<String, String> {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    log(
+        "info",
+        &format!("Executing: {} {} in {}", cmd_name, args.join(" "), cwd.display()),
+    );
+
+    let needs_shell = cfg!(target_os = "windows")
+        && !cmd_name.eq_ignore_ascii_case("node")
+        && !cmd_name.to_ascii_lowercase().ends_with(".exe");
+    if needs_shell {
+        for a in args {
+            if let Some(bad) = shell_metacharacter(a) {
+                return Err(format!(
+                    "Refusing to run `{}`: the argument {:?} contains {bad:?}, which the Windows shell would read as syntax",
+                    cmd_name, a
+                ));
+            }
+        }
+    }
+
+    let mut cmd = if needs_shell {
+        let mut c = Command::new("cmd");
+        c.args(["/C", cmd_name]);
+        for a in args {
+            c.arg(a);
+        }
+        c
+    } else {
+        let mut c = Command::new(cmd_name);
+        c.args(args);
+        c
+    };
+
+    cmd.current_dir(cwd);
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+    crate::prereq::apply_fresh_path(&mut cmd);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to start `{cmd_name}`: {e}"))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let t1 = std::thread::spawn(move || {
+        if let Some(out) = stdout {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                log("info", &line);
+            }
+        }
+    });
+    let t2 = std::thread::spawn(move || {
+        if let Some(err) = stderr {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                log("warn", &line);
+            }
+        }
+    });
+    let _ = t1.join();
+    let _ = t2.join();
+
+    let status = child.wait().map_err(|e| format!("Command error: {e}"))?;
+    if !status.success() {
+        return Err(format!("`{cmd_name}` exited with status {status}"));
+    }
+    Ok("Command completed successfully".into())
+}
+
+/// The inputs the full-stack deploy hands to the project's own
+/// `scripts/cloudflare-init.js`.
+///
+/// Five names and an optional address, in the order the script reads them. The
+/// address is appended only when it has something in it, so an empty field does
+/// not become a positional argument the script would read as a name.
+pub struct FullStackPlan<'a> {
+    pub origin: &'a str,
+    pub project: &'a str,
+    pub worker_name: &'a str,
+    pub d1: &'a str,
+    pub r2: &'a str,
+    pub worker_url: Option<&'a str>,
+}
+
+/// The argument list for the full-stack script, without running anything.
+pub fn full_stack_args(plan: &FullStackPlan) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "scripts/cloudflare-init.js".into(),
+        "--origin".into(),
+        plan.origin.into(),
+        "--project".into(),
+        plan.project.into(),
+        "--worker-name".into(),
+        plan.worker_name.into(),
+        "--d1".into(),
+        plan.d1.into(),
+        "--r2".into(),
+        plan.r2.into(),
+    ];
+    if let Some(url) = plan.worker_url {
+        if !url.trim().is_empty() {
+            args.push("--worker-url".into());
+            args.push(url.into());
+        }
+    }
+    args
+}
+
+/// Start the full-stack deploy: the project's own script, on its own thread,
+/// reporting through the deploy slot both windows read.
+pub fn start_full_stack_deploy(
+    root: &std::path::Path,
+    plan: &FullStackPlan,
+) -> Result<Value, String> {
+    let script = root.join("scripts").join("cloudflare-init.js");
+    if !script.is_file() {
+        return Err(format!(
+            "No project found at {}: there is no scripts/cloudflare-init.js to run",
+            root.display()
+        ));
+    }
+
+    lock().reset("cloudflare_full_stack");
+    let root = root.to_path_buf();
+    let args = full_stack_args(plan);
+    // Owned before the thread starts: the plan borrows the caller's strings, and
+    // a thread outlives the call that made it.
+    let banner = format!(
+        "Origin: {} | Project: {} | Worker: {} | D1: {} | R2: {}",
+        plan.origin, plan.project, plan.worker_name, plan.d1, plan.r2
+    );
+    std::thread::spawn(move || {
+        log("info", &banner);
+        let slices: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let outcome = stream_command("node", &slices, &root).map(|_| String::new());
+        lock().finish(outcome);
+    });
+
+    Ok(json!({ "started": true, "pipeline": "cloudflare_full_stack" }))
+}
+
+/// Start one of the two deploys that run the project's own npm scripts
+/// (`npm run deploy:pages`, `npm run deploy:worker`).
+///
+/// The work happens on its own thread and reports through the deploy slot, so
+/// both windows watch the same log and the same status. What comes back is only
+/// that it started, plus the command, which is what the Tauri app answers.
+pub fn start_script_deploy(provider: &str, root: &std::path::Path) -> Result<Value, String> {
+    let (name, script) = script_plan(provider)
+        .ok_or_else(|| format!("Unknown deploy provider: {provider}"))?;
+    if !root.join("package.json").is_file() {
+        return Err(format!(
+            "No project found at {}: there is no package.json to run `npm run {script}` from",
+            root.display()
+        ));
+    }
+
+    lock().reset(name);
+    let root = root.to_path_buf();
+    std::thread::spawn(move || {
+        log("info", &format!("Starting 'npm run {script}'…"));
+        let outcome = stream_command("npm", &["run", script], &root).map(|_| String::new());
+        lock().finish(outcome);
+    });
+
+    Ok(json!({ "started": true, "command": format!("npm run {script}") }))
+}
+
 /// `which`, without a dependency for it: an executable file on PATH.
 fn which(name: &str) -> Option<std::path::PathBuf> {
     let path = std::env::var_os("PATH")?;
@@ -1124,6 +1324,127 @@ mod config_tests {
         // ...and the token is only ever reported as present or not.
         assert_eq!(fields["token_set"], json!(false));
         assert!(fields.get("api_token").is_none(), "the token never leaves the store");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+
+    /// The two npm-script deploys, by the provider name the slot reports.
+    #[test]
+    fn the_script_plan_names_the_provider_and_its_script() {
+        assert_eq!(
+            script_plan("cloudflare_pages_cli"),
+            Some(("cloudflare_pages_cli", "deploy:pages"))
+        );
+        assert_eq!(
+            script_plan("cloudflare_worker_cli"),
+            Some(("cloudflare_worker_cli", "deploy:worker"))
+        );
+    }
+
+    /// A script name is not a provider name: nothing a screen holds can be
+    /// passed through as the thing to run.
+    #[test]
+    fn a_bare_script_name_is_not_a_provider() {
+        for name in ["deploy:pages", "deploy:worker", "npm run deploy:pages", "build", ""] {
+            assert!(script_plan(name).is_none(), "{name:?} must not resolve");
+        }
+    }
+
+    #[test]
+    fn an_unknown_provider_is_refused_before_anything_runs() {
+        let root = std::env::temp_dir().join("osler-script-unknown");
+        let why = start_script_deploy("deploy:pages", &root).unwrap_err();
+        assert!(why.contains("Unknown deploy provider"), "{why}");
+        assert!(why.contains("deploy:pages"), "{why}");
+    }
+
+    /// The refusal names the folder and the script it could not run, so the
+    /// window can say which project is missing rather than "deploy failed".
+    #[test]
+    fn a_folder_without_a_package_json_is_refused_by_name() {
+        let root = std::env::temp_dir().join("osler-script-no-package");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let why = start_script_deploy("cloudflare_pages_cli", &root).unwrap_err();
+        assert!(why.contains("No project found"), "{why}");
+        assert!(why.contains("package.json"), "{why}");
+        assert!(why.contains("npm run deploy:pages"), "{why}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Windows hands npm's arguments to cmd.exe, which reads these as syntax.
+    #[test]
+    fn the_windows_shell_characters_are_recognised() {
+        for bad in ["a&b", "a|b", "a<b", "a>b", "a^b", "a%b", "a\"b", "a\nb", "a\rb"] {
+            assert!(shell_metacharacter(bad).is_some(), "{bad:?}");
+        }
+        for fine in ["deploy:pages", "run", "--silent", "C:/work/site"] {
+            assert!(shell_metacharacter(fine).is_none(), "{fine:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod full_stack_tests {
+    use super::*;
+
+    fn plan<'a>(worker_url: Option<&'a str>) -> FullStackPlan<'a> {
+        FullStackPlan {
+            origin: "https://site.example",
+            project: "site",
+            worker_name: "site-cloud",
+            d1: "site-db",
+            r2: "site-content",
+            worker_url,
+        }
+    }
+
+    #[test]
+    fn the_script_is_given_each_name_under_its_own_flag() {
+        let args = full_stack_args(&plan(None));
+        assert_eq!(args[0], "scripts/cloudflare-init.js");
+        assert_eq!(
+            args[1..],
+            [
+                "--origin".to_string(),
+                "https://site.example".to_string(),
+                "--project".to_string(),
+                "site".to_string(),
+                "--worker-name".to_string(),
+                "site-cloud".to_string(),
+                "--d1".to_string(),
+                "site-db".to_string(),
+                "--r2".to_string(),
+                "site-content".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_empty_address_is_left_out_and_a_real_one_is_added() {
+        let none = full_stack_args(&plan(Some("   ")));
+        assert!(!none.iter().any(|a| a == "--worker-url"), "{none:?}");
+        let some = full_stack_args(&plan(Some("https://site.example")));
+        assert_eq!(
+            some[some.len() - 2..],
+            ["--worker-url".to_string(), "https://site.example".to_string()]
+        );
+    }
+
+    /// The refusal names the folder and the script, so the window can say which
+    /// project is missing the script rather than "deploy failed".
+    #[test]
+    fn a_folder_without_the_script_is_refused_by_name() {
+        let root = std::env::temp_dir().join("osler-full-stack-no-script");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let why = start_full_stack_deploy(&root, &plan(None)).unwrap_err();
+        assert!(why.contains("No project found"), "{why}");
+        assert!(why.contains("cloudflare-init.js"), "{why}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -303,7 +303,9 @@ Setup settings card: which of the four settings are set (`gh_deploy_setup_state`
 variable (`gh_set_repo_variable`), an environment variable (`gh_set_env_variable`), the
 Cloudflare token as an environment secret (`gh_set_env_secret`, sealed client side, never
 returned), scopes explanation.
-Local CLI buttons: Pages (`deploy_pages_cli`), Worker (`deploy_worker_cli`).
+Local CLI buttons: Pages (`deploy_pages_cli`, `npm run deploy:pages`), Worker (`deploy_worker_cli`,
+`npm run deploy:worker`), in their own card under the settings card, with the reference's note
+about what they need on this computer.
 
 ---
 

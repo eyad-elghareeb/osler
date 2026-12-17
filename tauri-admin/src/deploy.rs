@@ -523,85 +523,6 @@ pub(crate) fn cloudflare_credentials(root: &Path) -> Option<(String, String)> {
    Direct CLI deployment commands (npm run deploy:pages / deploy:worker / full-stack)
    ═══════════════════════════════════════════════════════════════════════ */
 
-fn run_streaming_cmd(cmd_name: &str, args: &[&str], cwd: &Path) -> Result<String, String> {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Command, Stdio};
-
-    log_info(format!("Executing: {} {} in {}", cmd_name, args.join(" "), cwd.display()));
-
-    // Windows: `npm` / `npx` are `.cmd` shims, so they need cmd.exe to resolve.
-    // `node` is a real executable and must NOT go through cmd.exe: cmd re-parses
-    // the command line, so a project name like `app & calc` runs `calc`, and a
-    // stray `&` truncates the command (deploy_full_stack passes project, worker,
-    // D1, R2 and origin straight from the admin UI into a `node` invocation).
-    let needs_shell = cfg!(target_os = "windows")
-        && !cmd_name.eq_ignore_ascii_case("node")
-        && !cmd_name.to_ascii_lowercase().ends_with(".exe");
-    if needs_shell {
-        // Arguments reach cmd.exe as one command line, where & | < > ^ % are
-        // metacharacters even inside quotes. Refuse dynamic ones instead of
-        // trying to escape them.
-        for a in args {
-            if a.chars().any(|c| matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '"' | '\r' | '\n')) {
-                return Err(format!(
-                    "Refusing to run `{}` with a shell metacharacter in argument {:?}",
-                    cmd_name, a
-                ));
-            }
-        }
-    }
-
-    let mut cmd = if needs_shell {
-        let mut c = Command::new("cmd");
-        c.args(["/C", cmd_name]);
-        for a in args {
-            c.arg(a);
-        }
-        c
-    } else {
-        let mut c = Command::new(cmd_name);
-        c.args(args);
-        c
-    };
-
-    cmd.current_dir(cwd);
-    cmd.stdout(Stdio::piped());
-    cmd.stderr(Stdio::piped());
-    crate::prereq::apply_fresh_path(&mut cmd);
-
-    let mut child = cmd.spawn().map_err(|e| format!("Failed to start command: {}", e))?;
-
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-
-    let t1 = std::thread::spawn(move || {
-        if let Some(out) = stdout {
-            let reader = BufReader::new(out);
-            for line in reader.lines().filter_map(|l| l.ok()) {
-                log_info(&line);
-            }
-        }
-    });
-
-    let t2 = std::thread::spawn(move || {
-        if let Some(err) = stderr {
-            let reader = BufReader::new(err);
-            for line in reader.lines().filter_map(|l| l.ok()) {
-                log_warn(&line);
-            }
-        }
-    });
-
-    let _ = t1.join();
-    let _ = t2.join();
-
-    let status = child.wait().map_err(|e| format!("Command error: {}", e))?;
-    if !status.success() {
-        return Err(format!("Command exited with status {}", status));
-    }
-    Ok("Command completed successfully".into())
-}
-
 /// Deploy static Next.js export to Cloudflare Pages via `npm run deploy:pages`.
 /// Build the instance's frontend (`npm run build`) into `out/`.
 ///
@@ -636,7 +557,7 @@ pub async fn build_project(
     let root_clone = root.clone();
     std::thread::spawn(move || {
         log_info("Building the frontend (npm run build)…");
-        let res = run_streaming_cmd("npm", &["run", "build"], &root_clone);
+        let res = osler_core::deploy::stream_command("npm", &["run", "build"], &root_clone);
         let mut g = match shared_deploy().lock() {
             Ok(g) => g,
             Err(p) => p.into_inner(),
@@ -662,95 +583,21 @@ pub async fn build_project(
     Ok(json!({ "started": true }))
 }
 
+/// Deploy static Next.js export to Cloudflare Pages via `npm run deploy:pages`.
+///
+/// The work, the log and the status are the core's, so the native window runs
+/// the same script and watches the same slot.
 #[tauri::command]
 pub async fn deploy_pages_cli(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
-
-    {
-        let mut g = match shared_deploy().lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        g.provider = "cloudflare_pages_cli".into();
-        g.running = true;
-        g.success = false;
-        g.started_at = now_millis();
-        g.ended_at = 0;
-        g.logs.clear();
-        g.result_url = String::new();
-        g.error = String::new();
-    }
-
-    let root_clone = root.clone();
-    std::thread::spawn(move || {
-        log_info("Starting 'npm run deploy:pages'…");
-        let res = run_streaming_cmd("npm", &["run", "deploy:pages"], &root_clone);
-        let mut g = match shared_deploy().lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        g.running = false;
-        g.ended_at = now_millis();
-        match res {
-            Ok(_) => {
-                g.success = true;
-                log_ok("Cloudflare Pages deployed successfully!");
-            }
-            Err(e) => {
-                g.success = false;
-                g.error = e.clone();
-                log_err(format!("Cloudflare Pages deploy failed: {}", e));
-            }
-        }
-    });
-
-    Ok(json!({ "started": true, "command": "npm run deploy:pages" }))
+    osler_core::deploy::start_script_deploy("cloudflare_pages_cli", &root)
 }
 
-/// Deploy backend Worker to Cloudflare Workers via `npm run deploy:worker`.
+/// Deploy the backend Worker via `npm run deploy:worker`.
 #[tauri::command]
 pub async fn deploy_worker_cli(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
-
-    {
-        let mut g = match shared_deploy().lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        g.provider = "cloudflare_worker_cli".into();
-        g.running = true;
-        g.success = false;
-        g.started_at = now_millis();
-        g.ended_at = 0;
-        g.logs.clear();
-        g.result_url = String::new();
-        g.error = String::new();
-    }
-
-    let root_clone = root.clone();
-    std::thread::spawn(move || {
-        log_info("Starting 'npm run deploy:worker'…");
-        let res = run_streaming_cmd("npm", &["run", "deploy:worker"], &root_clone);
-        let mut g = match shared_deploy().lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        g.running = false;
-        g.ended_at = now_millis();
-        match res {
-            Ok(_) => {
-                g.success = true;
-                log_ok("Cloudflare Worker deployed successfully!");
-            }
-            Err(e) => {
-                g.success = false;
-                g.error = e.clone();
-                log_err(format!("Cloudflare Worker deploy failed: {}", e));
-            }
-        }
-    });
-
-    Ok(json!({ "started": true, "command": "npm run deploy:worker" }))
+    osler_core::deploy::start_script_deploy("cloudflare_worker_cli", &root)
 }
 
 /// Deploy full Cloudflare stack (D1 database, R2 bucket, migrations, Worker, and Pages).
@@ -771,74 +618,22 @@ pub async fn deploy_cloudflare_full_stack(
         crate::commands::root_or_err_pub(&state)?
     };
 
-    {
-        let mut g = match shared_deploy().lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        g.provider = "cloudflare_full_stack".into();
-        g.running = true;
-        g.success = false;
-        g.started_at = now_millis();
-        g.ended_at = 0;
-        g.logs.clear();
-        g.result_url = String::new();
-        g.error = String::new();
-    }
-
+    // The slot is the core's to reset, in the same place the native window's
+    // button resets it: one writer, one log.
     let proj_name = project.unwrap_or_else(|| "osler".to_string());
     let worker_name = worker_name.unwrap_or_else(|| "osler-cloud".to_string());
     let d1_name = d1.unwrap_or_else(|| "osler-cloud".to_string());
     let r2_name = r2.unwrap_or_else(|| "osler-content".to_string());
 
-    let root_clone = root.clone();
-    std::thread::spawn(move || {
-        log_info("━━━ Cloudflare Full-Stack Deploy Started ━━━");
-        log_info(format!("Origin: {} | Project: {} | Worker: {} | D1: {} | R2: {}", origin, proj_name, worker_name, d1_name, r2_name));
-
-        let mut args: Vec<String> = vec![
-            "scripts/cloudflare-init.js".into(),
-            "--origin".into(),
-            origin,
-            "--project".into(),
-            proj_name,
-            "--worker-name".into(),
-            worker_name,
-            "--d1".into(),
-            d1_name,
-            "--r2".into(),
-            r2_name,
-        ];
-        if let Some(wu) = worker_url {
-            if !wu.trim().is_empty() {
-                args.push("--worker-url".into());
-                args.push(wu);
-            }
-        }
-
-        let arg_slices: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-        let res = run_streaming_cmd("node", &arg_slices, &root_clone);
-
-        let mut g = match shared_deploy().lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
-        g.running = false;
-        g.ended_at = now_millis();
-        match res {
-            Ok(_) => {
-                g.success = true;
-                log_ok("Cloudflare Full-Stack deployment completed successfully!");
-            }
-            Err(e) => {
-                g.success = false;
-                g.error = e.clone();
-                log_err(format!("Cloudflare Full-Stack deploy failed: {}", e));
-            }
-        }
-    });
-
-    Ok(json!({ "started": true, "pipeline": "cloudflare_full_stack" }))
+    let plan = osler_core::deploy::FullStackPlan {
+        origin: &origin,
+        project: &proj_name,
+        worker_name: &worker_name,
+        d1: &d1_name,
+        r2: &r2_name,
+        worker_url: worker_url.as_deref(),
+    };
+    osler_core::deploy::start_full_stack_deploy(&root, &plan)
 }
 
 #[cfg(test)]
