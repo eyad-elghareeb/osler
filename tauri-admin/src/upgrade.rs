@@ -233,7 +233,7 @@ fn gather(root: &Path, to_version: String, content_backup_bound: bool) -> Result
             &d1::worker_dir_pub(root),
         );
         if let Ok((_code, output)) = crate::setup::run_captured_pub(cmd, None, 120) {
-            let (p, _applied) = d1::parse_migration_list(&output);
+            let (p, _applied) = osler_core::d1::parse_migration_list(&output);
             for name in p {
                 if !pending.contains(&name) {
                     pending.push(name);

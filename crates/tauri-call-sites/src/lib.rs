@@ -26,6 +26,11 @@ pub use osler_core::d1::Target as D1Target;
 pub use osler_core::deploy::{DeployLine, DeployState};
 pub use osler_core::runner::LogLine;
 
+/// `upgrade.rs`: the upgrade plan reads the same migration list as both windows.
+pub fn upgrade_pending_migrations(output: &str) -> Vec<String> {
+    osler_core::d1::parse_migration_list(output).0
+}
+
 /// `d1.rs`: migration status response shape consumed by Tauri.
 pub fn migration_status(root: &Path, database: &str) -> Result<serde_json::Value, String> {
     let status = osler_core::d1::migration_status(root, database).map_err(|e| e.english())?;
