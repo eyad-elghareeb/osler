@@ -58,7 +58,8 @@ Not in this list: the settings tab's three cards read and write the app's own se
 GitHub core update: native checks the selected instance path and the chosen repository and
 branch, shows the exact reviewed commit, and discards a plan when the folder or source changes.
 The updater downloads only from the pinned commit and checks both the incoming and current
-file hashes. Paths redirected by links fail closed. Saved copies contain only files that
+file hashes. A plan cannot be moved to another folder, even if its framework files match.
+The separate Instances view also binds its review to the registered folder and repo/ref. Paths redirected by links fail closed. Saved copies contain only files that
 existed before they were replaced; this is not an automatic rollback.
 
 Native lists saved local patch snapshots and GitHub safety copies for the selected folder.

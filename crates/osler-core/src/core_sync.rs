@@ -54,9 +54,37 @@ pub struct CoreFileChange {
     pub bytes: usize,
 }
 
+/// Local identity captured before resolving the branch or reading file hashes.
+/// The digest is never sent to the updater endpoint or serialized in a plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewTarget {
+    path: PathBuf,
+    config_digest: [u8; 32],
+}
+
+impl ReviewTarget {
+    pub fn read(path: &Path) -> Result<Self, String> {
+        use sha2::{Digest, Sha256};
+        if path.as_os_str().is_empty() { return Err("Choose an Osler instance folder first.".into()); }
+        let path = path.canonicalize().map_err(|_| "That instance folder no longer exists.")?;
+        if guarded_path(&path, "package.json", false)?.is_none()
+            || guarded_path(&path, "public/osler.config.json", false)?.is_none()
+        {
+            return Err("This folder is not an Osler instance.".into());
+        }
+        let bytes = std::fs::read(path.join("public/osler.config.json"))
+            .map_err(|_| "Could not read the instance settings.")?;
+        Ok(Self { path, config_digest: Sha256::digest(bytes).into() })
+    }
+
+    pub fn path(&self) -> &Path { &self.path }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct CoreUpdatePlan {
+    #[serde(skip)]
+    target: Option<ReviewTarget>,
     pub repo: String,
     pub branch: String,
     /// Latest commit on the branch.
@@ -73,6 +101,12 @@ pub struct CoreUpdatePlan {
     pub changed_count: usize,
     pub added_count: usize,
     pub protected_paths: Vec<String>,
+}
+
+impl CoreUpdatePlan {
+    pub fn is_bound_to(&self, target: &ReviewTarget) -> bool {
+        self.target.as_ref() == Some(target)
+    }
 }
 
 /// The refusal a plan bigger than the free budget gets, or `None` when the plan
@@ -468,15 +502,14 @@ pub fn build_plan(root: &Path, repo: &str, branch: &str) -> CoreUpdatePlan {
         "Your secret keys (sign-in, Google, email, bot protection)".into(),
         "Your git history".into(),
     ];
-    let instance_commit = read_core_marker(root);
-    let token = crate::github::read_token_for_sync();
     let mut plan = CoreUpdatePlan {
+        target: None,
         repo: repo.to_string(),
         branch: branch.to_string(),
         latest_commit: String::new(),
         latest_date: String::new(),
         latest_message: String::new(),
-        instance_commit: instance_commit.clone(),
+        instance_commit: None,
         up_to_date: false,
         can_update: false,
         blocker: None,
@@ -485,6 +518,16 @@ pub fn build_plan(root: &Path, repo: &str, branch: &str) -> CoreUpdatePlan {
         added_count: 0,
         protected_paths: preserved,
     };
+
+    let target = match ReviewTarget::read(root) {
+        Ok(target) => target,
+        Err(error) => { plan.blocker = Some(error); return plan; }
+    };
+    let root = target.path();
+    let instance_commit = read_core_marker(root);
+    plan.instance_commit = instance_commit.clone();
+    plan.target = Some(target.clone());
+    let token = crate::github::read_token_for_sync();
 
     let (sha, date, message) = match fetch_latest_commit(repo, branch, token.as_deref()) {
         Ok(value) => value,
@@ -567,6 +610,14 @@ pub fn apply_plan(
     apply_with(root, plan, on_progress, |path, commit| fetch_file(&plan.repo, path, commit, token.as_deref()))
 }
 
+fn verify_review_target(root: &Path, plan: &CoreUpdatePlan) -> Result<ReviewTarget, String> {
+    let current = ReviewTarget::read(root)?;
+    if !plan.is_bound_to(&current) {
+        return Err("The instance folder or its settings changed since review. Check for updates again.".into());
+    }
+    Ok(current)
+}
+
 fn recheck_local(root: &Path, change: &CoreFileChange) -> Result<Option<Vec<u8>>, String> {
     let path = root.join(&change.path);
     let old = if guarded_path(root, &change.path, false)?.is_some() {
@@ -587,8 +638,8 @@ fn apply_with(
     on_progress: &mut dyn FnMut(usize, usize, &str),
     mut fetch: impl FnMut(&str, &str) -> Result<Vec<u8>, String>,
 ) -> Result<ApplyReport, String> {
-    let root = root.canonicalize().map_err(|_| "That instance folder no longer exists.")?;
-    if !crate::instances::is_instance_dir(&root) { return Err("This folder is not an Osler instance.".into()); }
+    let target = verify_review_target(root, plan)?;
+    let root = target.path().to_path_buf();
     let mut report = ApplyReport { success: true, commit: plan.latest_commit.clone(), ..Default::default() };
     if plan.changed.is_empty() { return Ok(report); }
     if !is_pinned_commit(&plan.latest_commit) || !plan.can_update || plan.blocker.is_some() {
@@ -610,6 +661,7 @@ fn apply_with(
             return Err(format!("{} changed since review. Check for updates again.", change.path));
         }
     }
+    verify_review_target(&root, plan)?;
     guarded_path(&root, ".osler-backup", true)?;
     guarded_path(&root, ".osler-core.json", false)?;
     let backup_base = root.join(".osler-backup");
@@ -629,6 +681,7 @@ fn apply_with(
             if raw_blob_sha(&root, &bytes)? != change.remote_sha {
                 return Err(format!("{} was not the reviewed file returned by GitHub.", change.path));
             }
+            verify_review_target(&root, plan)?;
             let old = recheck_local(&root, change)?;
             if let Some(original) = old.as_ref() {
                 let backup_path = format!(".osler-backup/{backup_id}/{}", change.path);
@@ -668,7 +721,7 @@ fn apply_with(
     report.success = report.failures.is_empty();
     let written = report.updated + report.added;
     if should_record_marker(written, report.success) {
-        match write_core_marker(&root, &plan.latest_commit, &plan.latest_date, written) {
+        match verify_review_target(&root, plan).and_then(|_| write_core_marker(&root, &plan.latest_commit, &plan.latest_date, written)) {
             Ok(()) => report.marker_written = true,
             Err(error) => {
                 report.success = false;
@@ -826,6 +879,7 @@ mod tests {
 
     fn empty_plan(blocker: Option<&str>, up_to_date: bool, changed: usize) -> CoreUpdatePlan {
         CoreUpdatePlan {
+            target: None,
             repo: DEFAULT_REPO.into(),
             branch: DEFAULT_BRANCH.into(),
             latest_commit: "abc".into(),
@@ -865,6 +919,7 @@ mod tests {
         }
         fn plan(&self, changes: Vec<CoreFileChange>) -> CoreUpdatePlan {
             let mut plan = empty_plan(None, false, changes.len());
+            plan.target = Some(ReviewTarget::read(&self.0).unwrap());
             plan.latest_commit = COMMIT.into();
             plan.changed = changes;
             plan
@@ -886,6 +941,23 @@ mod tests {
         assert!(result.unwrap_err().contains("changed since review"));
         assert_eq!(std::fs::read(path).unwrap(), b"owner edited");
         assert!(!fixture.0.join(".osler-backup").exists());
+    }
+
+    #[test]
+    fn plan_never_writes_a_second_folder_or_changed_settings_even_with_matching_files() {
+        let first = Fixture::new("review-original");
+        let second = Fixture::new("review-other");
+        for root in [&first.0, &second.0] { std::fs::write(root.join("src/fixture.ts"), b"same").unwrap(); }
+        let plan = first.plan(vec![first.change("src/fixture.ts", b"updated")]);
+        let mut progress = |_: usize, _: usize, _: &str| {};
+        let mut no_download = |_: &str, _: &str| panic!("stale plan tried a download");
+        assert!(apply_with(&second.0, &plan, &mut progress, &mut no_download).unwrap_err().contains("changed since review"));
+        std::fs::write(first.0.join("public/osler.config.json"), b"{\"new\":true}").unwrap();
+        assert!(apply_with(&first.0, &plan, &mut progress, &mut no_download).unwrap_err().contains("changed since review"));
+        for root in [&first.0, &second.0] {
+            assert_eq!(std::fs::read(root.join("src/fixture.ts")).unwrap(), b"same");
+            assert!(!root.join(".osler-backup").exists());
+        }
     }
 
     #[test]

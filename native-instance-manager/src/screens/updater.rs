@@ -28,27 +28,14 @@ mod rhythm {
     pub const LINE: f32 = 18.0;
 }
 
-#[derive(PartialEq, Eq)]
-struct BoundTarget {
-    path: PathBuf,
-    config: Vec<u8>,
-}
-
-impl BoundTarget {
-    fn read(field: &str) -> Option<Self> {
-        let field = field.trim();
-        if field.is_empty() { return None; }
-        let path = Path::new(field).canonicalize().ok()?;
-        if !osler_core::instances::is_instance_dir(&path) { return None; }
-        let config = std::fs::read(path.join("public/osler.config.json")).ok()?;
-        Some(Self { path, config })
-    }
+fn read_target(field: &str) -> Option<core_sync::ReviewTarget> {
+    core_sync::ReviewTarget::read(Path::new(field.trim())).ok()
 }
 
 type BackupResult = Result<Vec<BackupEntry>, String>;
 
 struct BoundPlan {
-    target: BoundTarget,
+    target: core_sync::ReviewTarget,
     diff: CoreUpdatePlan,
 }
 
@@ -398,7 +385,7 @@ impl Updater {
 
     fn plan_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &osler_core::Ctx) {
         let Some(bound) = self.plan.as_ref() else { return };
-        let target = bound.target.path.to_string_lossy().into_owned();
+        let target = bound.target.path().to_string_lossy().into_owned();
         let plan = bound.diff.clone();
         let mut apply = false;
         let mut close = false;
@@ -549,18 +536,18 @@ impl Updater {
         if self.plan_rx.is_some() || self.apply_rx.is_some() { return; }
         self.plan = None;
         self.confirm = false;
-        let Some(target) = BoundTarget::read(&self.target) else {
+        let Some(target) = read_target(&self.target) else {
             self.notice = Some((i18n::t(lang, "updater.chooseInstance").to_string(), true));
             return;
         };
-        let (repo, branch) = match self.source(ctx, &target.path) {
+        let (repo, branch) = match self.source(ctx, target.path()) {
             Ok(source) => source,
             Err(error) => { self.notice = Some((error, true)); return; }
         };
         let (tx, rx) = std::sync::mpsc::channel();
         self.notice = Some((i18n::t(lang, "updater.checking").to_string(), false));
         std::thread::spawn(move || {
-            let diff = core_sync::build_plan(&target.path, &repo, &branch);
+            let diff = core_sync::build_plan(target.path(), &repo, &branch);
             let _ = tx.send(BoundPlan { target, diff });
         });
         self.plan_rx = Some(rx);
@@ -579,14 +566,14 @@ impl Updater {
     }
 
     fn still_reviewed(&self, ctx: &osler_core::Ctx, bound: &BoundPlan) -> bool {
-        BoundTarget::read(&self.target).as_ref() == Some(&bound.target)
-            && self.source(ctx, &bound.target.path).is_ok_and(|(repo, branch)| repo == bound.diff.repo && branch == bound.diff.branch)
+        read_target(&self.target).as_ref() == Some(&bound.target)
+            && self.source(ctx, bound.target.path()).is_ok_and(|(repo, branch)| repo == bound.diff.repo && branch == bound.diff.branch)
     }
 
     fn start_apply(&mut self, ctx: &osler_core::Ctx, lang: Lang) {
         if self.apply_rx.is_some() { return; }
         let Some(bound) = self.plan.take() else { return; };
-        if !self.still_reviewed(ctx, &bound) {
+        if !self.still_reviewed(ctx, &bound) || !bound.diff.is_bound_to(&bound.target) {
             self.invalidate_plan(lang);
             return;
         }
@@ -595,12 +582,12 @@ impl Updater {
         self.notice = Some((i18n::t(lang, "updater.applying").to_string(), false));
         std::thread::spawn(move || {
             let mut progress = |_: usize, _: usize, _: &str| {};
-            let result = if BoundTarget::read(&bound.target.path.to_string_lossy()).as_ref() == Some(&bound.target) {
-                core_sync::apply_plan(&bound.target.path, &bound.diff, &mut progress)
+            let result = if core_sync::ReviewTarget::read(bound.target.path()).ok().as_ref() == Some(&bound.target) {
+                core_sync::apply_plan(bound.target.path(), &bound.diff, &mut progress)
             } else {
                 Err(changed)
             };
-            let _ = tx.send((bound.target.path, result));
+            let _ = tx.send((bound.target.path().to_path_buf(), result));
         });
         self.apply_rx = Some(rx);
     }
@@ -695,12 +682,12 @@ mod reviewed_target_tests {
             std::fs::write(root.join("public/osler.config.json"), b"{}").unwrap();
         }
         let first = one.to_string_lossy();
-        let reviewed = BoundTarget::read(&first).unwrap();
-        assert!(BoundTarget::read(&first).as_ref() == Some(&reviewed));
-        assert!(BoundTarget::read(&two.to_string_lossy()).as_ref() != Some(&reviewed));
+        let reviewed = read_target(&first).unwrap();
+        assert!(read_target(&first).as_ref() == Some(&reviewed));
+        assert!(read_target(&two.to_string_lossy()).as_ref() != Some(&reviewed));
         std::fs::write(one.join("public/osler.config.json"), br#"{"edited":true}"#).unwrap();
-        assert!(BoundTarget::read(&first).as_ref() != Some(&reviewed));
-        assert!(BoundTarget::read(&scratch.to_string_lossy()).is_none());
+        assert!(read_target(&first).as_ref() != Some(&reviewed));
+        assert!(read_target(&scratch.to_string_lossy()).is_none());
         std::fs::remove_dir_all(scratch).unwrap();
     }
 }

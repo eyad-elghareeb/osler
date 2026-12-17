@@ -4,10 +4,8 @@
 // `instances.json` the Tauri app reads, in the same app config folder. Open,
 // Add folder, New instance, Remove and the project pill all act.
 //
-// What this screen does not have yet, and does not claim to: the upstream
-// badge, the local update plan, and the GitHub update dispatch. Each needs a
-// job runner or a network call, and each is a row in PARITY.md waiting its
-// turn. The two buttons that need them are drawn but inert.
+// Local updates are reviewed against one registered folder and one GitHub commit.
+// Repository workflow dispatch is a separate operation.
 //
 // Every row is laid out with the direction of the language, not the direction
 // of the window's default: in Arabic the first widget of a row sits on the
@@ -23,6 +21,7 @@ use crate::i18n::{self, Lang};
 use crate::screens::{data_label, row_ui};
 use crate::theme::Theme;
 use crate::tokens::metrics;
+use osler_core::core_sync::{self, CoreUpdatePlan, ReviewTarget};
 use osler_core::instances::{self, InstanceRow};
 
 /// The vertical rhythm of this screen.
@@ -78,6 +77,20 @@ pub enum ListAction {
     OpenDashboard,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct UpdateSource {
+    path: String,
+    repo: String,
+    branch: String,
+}
+
+#[derive(Clone)]
+struct LocalReview {
+    source: UpdateSource,
+    target: ReviewTarget,
+    plan: CoreUpdatePlan,
+}
+
 pub struct Instances {
     pub rows: Vec<InstanceRow>,
     /// What the two fields in each row's card hold while it is being edited,
@@ -96,10 +109,10 @@ pub struct Instances {
     /// arrow has to open it.
     pub advanced_open: bool,
     /// A plan from GitHub waiting to be confirmed, with the instance it is for.
-    pending_plan: Option<(String, osler_core::core_sync::CoreUpdatePlan)>,
+    pending_plan: Option<LocalReview>,
     /// The three calls that talk to GitHub run on their own threads, because
     /// this crate is synchronous and the window must keep drawing.
-    plan_rx: Option<std::sync::mpsc::Receiver<osler_core::core_sync::CoreUpdatePlan>>,
+    plan_rx: Option<std::sync::mpsc::Receiver<LocalReview>>,
     apply_rx: Option<
         std::sync::mpsc::Receiver<Result<osler_core::core_sync::ApplyReport, String>>,
     >,
@@ -107,7 +120,7 @@ pub struct Instances {
     /// One line under the toolbar: what the last run did, or why it could not.
     notice: Option<(String, bool)>,
     /// Update on GitHub asks once before it starts a run, the way Remove does.
-    confirm_github: bool,
+    confirm_github: Option<(UpdateSource, ReviewTarget)>,
     /// Which call is in flight, for the line that says so.
     busy: Option<String>,
     /// The language of the last frame, so a finished background call writes its
@@ -146,7 +159,7 @@ impl Default for Instances {
             apply_rx: None,
             dispatch_rx: None,
             notice: None,
-            confirm_github: false,
+            confirm_github: None,
             busy: None,
             lang: Lang::En,
             default_root: None,
@@ -195,6 +208,10 @@ impl Instances {
     fn body(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<osler_core::Ctx>) {
         self.lang = lang;
         self.poll_updates(&ctx);
+        if self.pending_plan.as_ref().is_some_and(|review| !self.still_linked(&review.source)) {
+            self.pending_plan = None;
+            self.notice = Some((i18n::t(lang, "updater.targetChanged").into(), true));
+        }
         // egui only repaints when something asks it to. A call running on its
         // own thread is exactly that something, so the frame loop keeps going
         // until the answer lands and the screen can show it.
@@ -293,33 +310,26 @@ impl Instances {
             }
             if has_rows {
                 ui.add_space(8.0);
-                let github_label = if self.confirm_github {
+                let github_label = if self.confirm_github.is_some() {
                     i18n::t(lang, "common.confirm")
                 } else {
                     i18n::t(lang, "instances.updateOnGithub")
                 };
                 if action_button(ui, theme, github_label, Btn::Primary) {
-                    if self.confirm_github {
-                        self.confirm_github = false;
-                        self.start_dispatch(&ctx, lang);
-                    } else if let Some((path, repo, branch)) = self.linked_target() {
-                        let name = self
-                            .rows
-                            .iter()
-                            .find(|row| row.path == path)
-                            .map(|row| row.name.clone())
-                            .unwrap_or_default();
-                        let text = i18n::t_args(
-                            lang,
-                            "instances.updateOnGithubConfirm",
-                            &[("repo", &repo), ("name", &name)],
-                        );
-                        let _ = branch;
-                        self.confirm_github = true;
-                        self.notice = Some((text, false));
+                    if let Some((source, target)) = self.confirm_github.take() {
+                        self.start_dispatch(&ctx, source, target, lang);
+                    } else if let Some(source) = self.linked_target() {
+                        match ReviewTarget::read(std::path::Path::new(&source.path)) {
+                            Ok(target) => {
+                                let text = i18n::t(lang, "instances.reviewDispatch").to_string();
+                                self.pending_plan = None;
+                                self.confirm_github = Some((source, target));
+                                self.notice = Some((text, false));
+                            }
+                            Err(error) => self.notice = Some((error, true)),
+                        }
                     } else {
-                        self.notice =
-                            Some((i18n::t(lang, "instances.updateOnGithubNeedsRepo").to_string(), true));
+                        self.notice = Some((i18n::t(lang, "instances.updateOnGithubNeedsRepo").into(), true));
                     }
                 }
                 // `<details><summary>` sits on this same row in the reference,
@@ -360,7 +370,7 @@ impl Instances {
             if action_button(
                 ui,
                 theme,
-                i18n::t(lang, "instances.updateFromMain"),
+                i18n::t(lang, "instances.checkLocalUpdate"),
                 Btn::Secondary,
             ) {
                 self.start_plan(&ctx, lang);
@@ -376,10 +386,21 @@ impl Instances {
             );
         }
 
-        // The plan card the Tauri screen draws above the list: what main has,
-        // and the one button that writes it. Nothing is written until it is
-        // pressed, and the card closes on its own once the run is over.
-        if let Some((path, plan)) = self.pending_plan.clone() {
+        if let Some((source, target)) = &self.confirm_github {
+            let closed = ui.with_layout(crate::screens::column(lang), |ui| {
+                crate::text::label_ltr(ui, format!("{} @ {}", source.repo, source.branch), 12.0, theme.text());
+                crate::text::label_ltr(ui, target.path().display().to_string(), 12.0, theme.muted());
+                action_button(ui, theme, i18n::t(lang, "instances.planClose"), Btn::Ghost)
+            }).inner;
+            if closed {
+                self.confirm_github = None;
+                self.notice = None;
+            }
+        }
+
+        // Display the same target and commit that the apply job receives.
+        if let Some(review) = self.pending_plan.clone() {
+            let plan = &review.plan;
             ui.add_space(12.0);
             let mut apply = false;
             let mut close = false;
@@ -392,70 +413,57 @@ impl Instances {
                     metrics::CARD_PAD_Y as i8,
                 ))
                 .show(ui, |ui| {
-                    ui.set_width(ui.available_width() - 2.0);
-                    ui.add(Label::new(i18n::t(lang, "instances.planTitle")).font(TextRole::Headline));
-                    ui.add_space(4.0);
-                    ui.add(
-                        Label::new(i18n::t_args(
-                            lang,
-                            "instances.planSource",
-                            &[("repo", &plan.repo), ("branch", &plan.branch)],
-                        ))
-                        .font(TextRole::Subheadline)
-                        .color(theme.muted()),
-                    );
-                    ui.add_space(8.0);
-                    let name = self
-                        .rows
-                        .iter()
-                        .find(|row| row.path == path)
-                        .map(|row| row.name.clone())
-                        .unwrap_or_else(|| path.clone());
-                    let state = match osler_core::core_sync::plan_state(&plan) {
-                        "blocked" => plan.blocker.clone().unwrap_or_default(),
-                        "current" => i18n::t(lang, "instances.stateCurrent").to_string(),
-                        _ => i18n::t_args(
-                            lang,
-                            "instances.stateBehind",
-                            &[
-                                (
-                                    "changed",
-                                    &i18n::count(lang, plan.changed_count as u64, "common.noun.file"),
-                                ),
-                                (
-                                    "added",
-                                    &i18n::count(lang, plan.added_count as u64, "common.noun.file"),
-                                ),
-                            ],
-                        ),
-                    };
-                    row_ui(ui, lang, 24.0, |ui| {
-                        ui.add(Label::new(name).font(TextRole::Body));
+                    ui.with_layout(crate::screens::column(lang), |ui| {
+                        ui.set_width(ui.available_width() - 2.0);
+                        ui.add(Label::new(i18n::t(lang, "instances.planTitle")).font(TextRole::Headline));
+                        ui.add_space(4.0);
+                        crate::text::label_ltr(ui, review.target.path().display().to_string(), 12.0, theme.text());
+                        crate::text::label_ltr(ui, format!("{} @ {}", plan.repo, plan.branch), 12.0, theme.text());
+                        crate::text::label_ltr(ui, plan.latest_commit.clone(), 11.0, theme.muted());
                         ui.add_space(8.0);
-                        ui.add(Label::new(state).color(theme.muted()));
-                    });
-                    ui.add_space(10.0);
-                    row_ui(ui, lang, 28.0, |ui| {
-                        let apply_label =
-                            i18n::t_args(
+                        let name = self
+                            .rows
+                            .iter()
+                            .find(|row| row.path == review.source.path)
+                            .map(|row| row.name.clone())
+                            .unwrap_or_else(|| review.source.path.clone());
+                        let state = match osler_core::core_sync::plan_state(plan) {
+                            "blocked" => plan.blocker.clone().unwrap_or_default(),
+                            "current" => i18n::t(lang, "instances.stateCurrent").to_string(),
+                            _ => i18n::t_args(
                                 lang,
-                                "instances.updateThese",
-                                &[("count", &i18n::count(lang, 1, "common.noun.instance"))],
-                            );
-                        if plan.can_update
-                            && action_button(ui, theme, &apply_label, Btn::Primary)
-                        {
-                            apply = true;
-                        }
-                        ui.add_space(8.0);
-                        if action_button(
-                            ui,
-                            theme,
-                            i18n::t(lang, "instances.planClose"),
-                            Btn::Ghost,
-                        ) {
-                            close = true;
-                        }
+                                "instances.stateBehind",
+                                &[
+                                    (
+                                        "changed",
+                                        &i18n::count(lang, plan.changed_count as u64, "common.noun.file"),
+                                    ),
+                                    (
+                                        "added",
+                                        &i18n::count(lang, plan.added_count as u64, "common.noun.file"),
+                                    ),
+                                ],
+                            ),
+                        };
+                        ui.add(Label::new(name).font(TextRole::Body));
+                        ui.add(Label::new(state).color(theme.muted()));
+                        ui.add(Label::new(i18n::t(lang, "instances.updateConfirm")).text_size(12.0).color(theme.muted()));
+                        ui.add_space(10.0);
+                        row_ui(ui, lang, 28.0, |ui| {
+                            let apply_label = i18n::t(lang, "instances.updateThese");
+                            if plan.can_update && action_button(ui, theme, apply_label, Btn::Primary) {
+                                apply = true;
+                            }
+                            ui.add_space(8.0);
+                            if action_button(
+                                ui,
+                                theme,
+                                i18n::t(lang, "instances.planClose"),
+                                Btn::Ghost,
+                            ) {
+                                close = true;
+                            }
+                        });
                     });
                 });
             if apply {
@@ -956,6 +964,13 @@ fn action_button(ui: &mut egui::Ui, theme: Theme, label: &str, kind: Btn) -> boo
         ui.scope_id().with(("btn", label)),
         egui::Sense::click(),
     );
+    if std::env::var_os("OSLER_DEBUG_RECTS").is_some()
+        && [Lang::En, Lang::Ar].iter().any(|lang| label == i18n::t(*lang, "instances.updateThese"))
+    {
+        let ppp = ui.ctx().pixels_per_point();
+        let center = response.rect.center();
+        eprintln!("OSLER_RECT instance-apply px={:.0},{:.0}", center.x * ppp, center.y * ppp);
+    }
     response.clicked()
 }
 
@@ -983,108 +998,94 @@ fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
 impl Instances {
     /// The first instance that has a repository: the same target the toolbar
     /// uses, because that is the one the person just read in the list.
-    fn linked_target(&self) -> Option<(String, String, String)> {
-        self.rows
-            .iter()
-            .find(|row| !row.repo.is_empty())
-            .map(|row| {
-                let branch = if row.branch.is_empty() {
-                    "main".to_string()
-                } else {
-                    row.branch.clone()
-                };
-                (row.path.clone(), row.repo.clone(), branch)
-            })
+    fn linked_target(&self) -> Option<UpdateSource> {
+        Self::linked_target_in(&self.rows)
+    }
+
+    fn linked_target_in(rows: &[InstanceRow]) -> Option<UpdateSource> {
+        rows.iter().find(|row| !row.repo.is_empty()).map(|row| UpdateSource {
+            path: row.path.clone(),
+            repo: row.repo.clone(),
+            branch: if row.branch.is_empty() { core_sync::DEFAULT_BRANCH.into() } else { row.branch.clone() },
+        })
+    }
+
+    fn still_linked(&self, source: &UpdateSource) -> bool {
+        self.linked_target().as_ref() == Some(source)
     }
 
     /// Ask GitHub what an update would do. Read-only: nothing is written.
-    pub fn start_plan(&mut self, ctx: &osler_core::Ctx, lang: Lang) {
-        if self.plan_rx.is_some() {
-            return;
-        }
-        let Some((path, repo, branch)) = self.linked_target() else {
-            self.notice = Some((i18n::t(lang, "instances.updateOnGithubNeedsRepo").to_string(), true));
+    pub fn start_plan(&mut self, _ctx: &osler_core::Ctx, lang: Lang) {
+        if self.plan_rx.is_some() || self.apply_rx.is_some() { return; }
+        self.confirm_github = None;
+        self.pending_plan = None;
+        let Some(source) = self.linked_target() else {
+            self.notice = Some((i18n::t(lang, "instances.updateOnGithubNeedsRepo").into(), true));
             return;
         };
-        if osler_core::core_sync::parse_repo(&repo).is_err() {
-            self.notice = Some((i18n::t(lang, "instances.updateOnGithubNeedsRepo").to_string(), true));
+        if core_sync::parse_repo(&source.repo).is_err() {
+            self.notice = Some((i18n::t(lang, "instances.updateOnGithubNeedsRepo").into(), true));
             return;
         }
-        let _ = ctx;
+        let target = match ReviewTarget::read(std::path::Path::new(&source.path)) {
+            Ok(target) => target,
+            Err(error) => { self.notice = Some((error, true)); return; }
+        };
         let (tx, rx) = std::sync::mpsc::channel();
-        self.busy = Some(i18n::t(lang, "common.loading").to_string());
+        self.busy = Some(i18n::t(lang, "common.loading").into());
         self.notice = None;
         std::thread::spawn(move || {
-            let plan = osler_core::core_sync::build_plan(
-                std::path::Path::new(&path),
-                &repo,
-                &branch,
-            );
-            let _ = tx.send(plan);
+            let plan = core_sync::build_plan(target.path(), &source.repo, &source.branch);
+            let _ = tx.send(LocalReview { source, target, plan });
         });
         self.plan_rx = Some(rx);
     }
 
-    /// Write the plan that is on screen. The confirm sentence is the one the
-    /// Tauri app shows, because the run touches files in the folder.
+    fn verify_linked_target(&self, ctx: &osler_core::Ctx, source: &UpdateSource, target: &ReviewTarget) -> bool {
+        self.still_linked(source)
+            && Self::linked_target_in(&instances::list(ctx)).as_ref() == Some(source)
+            && ReviewTarget::read(std::path::Path::new(&source.path)).ok().as_ref() == Some(target)
+    }
+
+    /// Write only the displayed plan after the user's button click.
     fn start_apply(&mut self, ctx: &osler_core::Ctx, lang: Lang) {
-        if self.apply_rx.is_some() {
+        if self.apply_rx.is_some() { return; }
+        let Some(review) = self.pending_plan.take() else { return; };
+        if !self.verify_linked_target(ctx, &review.source, &review.target) || !review.plan.is_bound_to(&review.target) {
+            self.notice = Some((i18n::t(lang, "updater.targetChanged").into(), true));
             return;
         }
-        let Some((path, plan)) = self.pending_plan.clone() else {
-            return;
-        };
-        let _ = ctx;
         let (tx, rx) = std::sync::mpsc::channel();
-        self.busy = Some(i18n::t(lang, "common.loading").to_string());
-        self.notice = Some((i18n::t(lang, "instances.updateConfirm").to_string(), false));
+        self.busy = Some(i18n::t(lang, "common.loading").into());
+        self.notice = None;
         std::thread::spawn(move || {
             let mut progress = |_: usize, _: usize, _: &str| {};
-            let result = osler_core::core_sync::apply_plan(
-                std::path::Path::new(&path),
-                &plan,
-                &mut progress,
-            );
+            let result = core_sync::apply_plan(review.target.path(), &review.plan, &mut progress);
             let _ = tx.send(result);
         });
         self.apply_rx = Some(rx);
     }
 
-    /// Start the same run on GitHub, as a pull request. Needs the saved token.
-    fn start_dispatch(&mut self, ctx: &osler_core::Ctx, lang: Lang) {
-        if self.dispatch_rx.is_some() {
+    /// Dispatch only the repository and ref displayed in the separate review.
+    fn start_dispatch(&mut self, ctx: &osler_core::Ctx, source: UpdateSource, target: ReviewTarget, lang: Lang) {
+        if self.dispatch_rx.is_some() { return; }
+        if !self.verify_linked_target(ctx, &source, &target) {
+            self.notice = Some((i18n::t(lang, "instances.dispatchTargetChanged").into(), true));
             return;
         }
-        let Some((path, repo, branch)) = self.linked_target() else {
-            self.notice = Some((i18n::t(lang, "instances.updateOnGithubNeedsRepo").to_string(), true));
+        let Ok(repo_label) = core_sync::parse_repo(&source.repo) else {
+            self.notice = Some((i18n::t(lang, "instances.updateOnGithubNeedsRepo").into(), true));
             return;
         };
-        let parts: Vec<String> = repo.split('/').map(|part| part.to_string()).collect();
-        if parts.len() != 2 {
-            self.notice = Some((i18n::t(lang, "instances.updateOnGithubNeedsRepo").to_string(), true));
-            return;
-        }
-        let _ = ctx;
-        let root = std::path::PathBuf::from(&path);
-        let (owner, name) = (parts[0].clone(), parts[1].clone());
         let (tx, rx) = std::sync::mpsc::channel();
-        self.busy = Some(i18n::t(lang, "common.loading").to_string());
+        self.busy = Some(i18n::t(lang, "common.loading").into());
         self.notice = None;
-        let repo_label = repo.clone();
-        let branch_for_call = branch.clone();
         std::thread::spawn(move || {
+            let (owner, name) = repo_label.split_once('/').expect("validated by parse_repo");
             let result = osler_core::github::gh_dispatch_update(
-                Some(root.as_path()),
-                &owner,
-                &name,
-                &branch_for_call,
-                None,
-                Some(&branch_for_call),
+                Some(target.path()), owner, name, &source.branch, None, Some(&source.branch),
             );
-            let _ = tx.send(match result {
-                Ok(_) => Ok(repo_label),
-                Err(error) => Err(error),
-            });
+            let _ = tx.send(result.map(|_| repo_label));
         });
         self.dispatch_rx = Some(rx);
     }
@@ -1095,32 +1096,20 @@ impl Instances {
 
         if let Some(rx) = &self.plan_rx {
             match rx.try_recv() {
-                Ok(plan) => {
+                Ok(review) => {
                     self.plan_rx = None;
                     self.busy = None;
-                    if let Some(blocker) = plan.blocker.clone() {
+                    if !self.verify_linked_target(ctx, &review.source, &review.target) {
+                        self.notice = Some((i18n::t(self.lang, "updater.targetChanged").into(), true));
+                    } else if let Some(blocker) = review.plan.blocker.clone() {
                         self.notice = Some((blocker, true));
-                    } else if !plan.can_update {
-                        self.notice = Some((
-                            format!(
-                                "{} {}",
-                                i18n::t(self.lang_hint(), "instances.stateCurrent"),
-                                plan.latest_message
-                            ),
-                            false,
-                        ));
+                    } else if !review.plan.is_bound_to(&review.target) {
+                        self.notice = Some((i18n::t(self.lang, "updater.targetChanged").into(), true));
+                    } else if !review.plan.can_update {
+                        self.notice = Some((format!("{} {}", i18n::t(self.lang, "instances.stateCurrent"), review.plan.latest_message), false));
                     } else {
-                        let path = self
-                            .linked_target()
-                            .map(|(path, _, _)| path)
-                            .unwrap_or_default();
-                        self.pending_plan = Some((path, plan));
+                        self.pending_plan = Some(review);
                         self.notice = None;
-                        // A render hook: the confirm is one click away and a
-                        // screenshot of what it does should not need one.
-                        if std::env::var("OSLER_APPLY").is_ok() {
-                            self.start_apply(ctx, self.lang);
-                        }
                     }
                 }
                 Err(TryRecvError::Empty) => {}
