@@ -933,7 +933,8 @@ pub fn gh_list_user_repos(
     let (token, _src) = require_token(root.as_deref())?;
     // The request and the shaping are osler-core's now: the native window asks
     // the same question, and two copies of the field mapping drift.
-    let repos = osler_core::github::list_user_repos(&token, per_page.unwrap_or(50))?;
+    let repos = osler_core::github::list_user_repos(&token, per_page.unwrap_or(50))
+        .map_err(|e| e.english())?;
     let compact: Vec<Value> = repos
         .into_iter()
         .map(|r| {

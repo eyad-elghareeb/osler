@@ -96,13 +96,36 @@ pub fn run_timed(
     }
 }
 
+/// A failed git command, in pieces.
+///
+/// The wrapper sentence around it is ours, so each window writes it in its own
+/// language; git's own words stay English inside the brackets, because that is
+/// the tool talking. Keeping the pieces apart is what makes that possible.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    /// "push", "pull", "commit" — the verb the window names the action by.
+    pub verb: String,
+    /// Git's exit status, as git prints it.
+    pub status: String,
+    /// Git's reason, not its hint.
+    pub detail: String,
+}
+
+impl Failure {
+    /// The sentence the Tauri app shows, unchanged from what it showed before
+    /// the wrapper was split out.
+    pub fn english(&self) -> String {
+        format!("Git {} failed ({}): {}", self.verb, self.status, self.detail)
+    }
+}
+
 /// Turn a failed git exit into something the owner can act on.
 ///
 /// Git puts the reason on stderr, and the last line is often a hint rather than
 /// the reason: a refused push ends with `git push --set-upstream origin master`,
 /// which tells the owner nothing about why it failed. So a `fatal:` or `error:`
 /// line wins, and the last non-empty line is only the fallback.
-pub fn failure(verb: &str, out: &std::process::Output) -> String {
+pub fn describe_failure(verb: &str, out: &std::process::Output) -> Failure {
     let stderr = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let lines: Vec<&str> = stderr
@@ -118,7 +141,16 @@ pub fn failure(verb: &str, out: &std::process::Output) -> String {
         .or_else(|| lines.last())
         .copied()
         .unwrap_or("no reason was reported");
-    format!("Git {} failed ({}): {}", verb, out.status, detail)
+    Failure {
+        verb: verb.to_string(),
+        status: out.status.to_string(),
+        detail: detail.to_string(),
+    }
+}
+
+/// The English sentence, for the Tauri app.
+pub fn failure(verb: &str, out: &std::process::Output) -> String {
+    describe_failure(verb, out).english()
 }
 
 /// Stage exactly these paths. Returns how many were asked for, which is what
@@ -158,21 +190,27 @@ pub fn commit(root: &Path, message: &str) -> Result<String, String> {
 /// (auth, non-fast-forward, protected branch) and must be reported as one: git
 /// writes the reason to stderr, and reporting success would tell the owner
 /// their content shipped when nothing left the machine.
-pub fn push(root: &Path) -> Result<String, String> {
-    let out = run_timed(root, &["push"], 60)
-        .map_err(|e| format!("Git push timed out or failed: {e}"))?;
+pub fn push(root: &Path) -> Result<String, Failure> {
+    let out = run_timed(root, &["push"], 60).map_err(|e| Failure {
+        verb: "push".to_string(),
+        status: "no exit".to_string(),
+        detail: format!("git did not finish: {e}"),
+    })?;
     if !out.status.success() {
-        return Err(failure("push", &out));
+        return Err(describe_failure("push", &out));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
 /// Pull the current branch. Same rule: a non-zero exit is a failure.
-pub fn pull(root: &Path) -> Result<String, String> {
-    let out = run_timed(root, &["pull"], 60)
-        .map_err(|e| format!("Git pull timed out or failed: {e}"))?;
+pub fn pull(root: &Path) -> Result<String, Failure> {
+    let out = run_timed(root, &["pull"], 60).map_err(|e| Failure {
+        verb: "pull".to_string(),
+        status: "no exit".to_string(),
+        detail: format!("git did not finish: {e}"),
+    })?;
     if !out.status.success() {
-        return Err(failure("pull", &out));
+        return Err(describe_failure("pull", &out));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
@@ -418,14 +456,17 @@ mod tests {
         git_ok(&dir, &["add", "-A"]);
         git_ok(&dir, &["commit", "-q", "-m", "first"]);
         let err = push(&dir).unwrap_err();
-        assert!(err.starts_with("Git push failed"), "{err}");
+        assert_eq!(err.verb, "push");
+        assert!(err.english().starts_with("Git push failed"), "{}", err.english());
         assert!(
-            err.contains("fatal:") || err.contains("error:"),
-            "git's own reason should be quoted: {err}"
+            err.detail.starts_with("fatal:") || err.detail.starts_with("error:"),
+            "git's own reason should be quoted: {}",
+            err.detail
         );
         assert!(
-            !err.contains("git push --set-upstream"),
-            "the hint is not the reason: {err}"
+            !err.detail.contains("git push --set-upstream"),
+            "the hint is not the reason: {}",
+            err.detail
         );
     }
 
@@ -452,8 +493,11 @@ mod tests {
             stdout: b"".to_vec(),
             stderr: b"fatal: '/tmp/x.git' does not appear to be a git repository\nTo https://example/x\n  git push --set-upstream origin master\n".to_vec(),
         };
-        let msg = failure("push", &out);
+        let described = describe_failure("push", &out);
+        let msg = described.english();
         assert!(msg.starts_with("Git push failed"), "{msg}");
+        assert_eq!(described.verb, "push");
+        assert!(described.detail.contains("does not appear"), "{}", described.detail);
         assert!(
             msg.contains("does not appear to be a git repository"),
             "the reason, not the hint: {msg}"
@@ -464,6 +508,7 @@ mod tests {
     fn a_pull_in_a_folder_that_is_not_a_repository_says_so() {
         let dir = temp_dir("pull-fail");
         let err = pull(&dir).unwrap_err();
-        assert!(err.starts_with("Git pull failed"), "{err}");
+        assert_eq!(err.verb, "pull");
+        assert!(err.english().starts_with("Git pull failed"), "{}", err.english());
     }
 }

@@ -66,8 +66,8 @@ pub fn git_facts(root: &Path) -> Result<(String, String), String> {
 pub fn git_writes(root: &Path, message: &str) -> Result<serde_json::Value, String> {
     let added = osler_core::git::add(root, &["-A".to_string()])?;
     let committed = osler_core::git::commit(root, message)?;
-    let pushed = osler_core::git::push(root)?;
-    let pulled = osler_core::git::pull(root)?;
+    let pushed = osler_core::git::push(root).map_err(|f| f.english())?;
+    let pulled = osler_core::git::pull(root).map_err(|f| f.english())?;
     Ok(serde_json::json!({
         "added": added,
         "committed": true,
@@ -81,7 +81,8 @@ pub fn git_writes(root: &Path, message: &str) -> Result<serde_json::Value, Strin
 
 /// `github.rs` — `gh_list_user_repos`: the request and the fields it maps.
 pub fn user_repos(token: &str, per_page: u64) -> Result<serde_json::Value, String> {
-    let repos = osler_core::github::list_user_repos(token, per_page)?;
+    let repos =
+        osler_core::github::list_user_repos(token, per_page).map_err(|e| e.english())?;
     let compact: Vec<serde_json::Value> = repos
         .into_iter()
         .map(|r| {

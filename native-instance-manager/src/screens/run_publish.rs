@@ -561,20 +561,20 @@ impl RunPublish {
         }
         if let Some(command) = pressed {
             match command {
-                "git_add" => self.git_action(lang, |root| {
+                "git_add" => self.git_action(lang, "git.fail.add", |root| {
                     osler_core::git::add(root, &["-A".to_string()]).map(|_| ())
                 }),
                 "git_commit" => {
                     let msg = self.commit_msg.clone();
-                    self.git_action(lang, move |root| {
+                    self.git_action(lang, "git.fail.commit", move |root| {
                         osler_core::git::commit(root, &msg).map(|_| ())
                     })
                 }
-                "git_push" => self.git_action(lang, |root| {
-                    osler_core::git::push(root).map(|_| ())
+                "git_push" => self.git_action(lang, "git.fail.push", |root| {
+                    osler_core::git::push(root).map(|_| ()).map_err(|f| f.detail)
                 }),
-                "git_pull" => self.git_action(lang, |root| {
-                    osler_core::git::pull(root).map(|_| ())
+                "git_pull" => self.git_action(lang, "git.fail.pull", |root| {
+                    osler_core::git::pull(root).map(|_| ()).map_err(|f| f.detail)
                 }),
                 _ => self.note = Some((command.to_string(), needs_sentence(lang))),
             }
@@ -585,12 +585,13 @@ impl RunPublish {
     /// the screen shows what the action did rather than what it hoped.
     fn git_action(
         &mut self,
-        _lang: Lang,
+        lang: Lang,
+        failure_key: &str,
         action: impl FnOnce(&std::path::Path) -> Result<(), String>,
     ) {
         self.note = None;
         let Some(root) = self.root.clone() else {
-            self.git_error = i18n::t(Lang::En, "build.noProject").to_string();
+            self.git_error = i18n::t(lang, "build.noProject").to_string();
             return;
         };
         match action(&root) {
@@ -598,7 +599,11 @@ impl RunPublish {
                 self.git_error.clear();
                 self.reload();
             }
-            Err(e) => self.git_error = e,
+            // The wrapper sentence is ours, in the window's language; git's own
+            // words stay as they came, in the brackets.
+            Err(detail) => {
+                self.git_error = i18n::t(lang, failure_key).replace("{detail}", &detail)
+            }
         }
     }
 
@@ -747,7 +752,23 @@ impl RunPublish {
                     .map(|r| (r.full_name, r.private, short_date(&r.updated_at), r.description))
                     .collect();
             }
-            Err(e) => self.repos_error = e,
+            Err(e) => self.repos_error = self.repos_error_text(lang, &e),
+        }
+    }
+
+    /// The refusal sentence in the window's language. The status stays in the
+    /// brackets because it is the provider's, not ours.
+    fn repos_error_text(&self, lang: Lang, e: &osler_core::github::ReposError) -> String {
+        use osler_core::github::ReposError as R;
+        match e {
+            R::Unauthorized => i18n::t(lang, "github.repos.err.401").to_string(),
+            R::Forbidden => i18n::t(lang, "github.repos.err.403").to_string(),
+            R::NotFound => i18n::t(lang, "github.repos.err.404").to_string(),
+            R::Status(code) => i18n::t(lang, "github.repos.err.other")
+                .replace("{code}", &code.to_string()),
+            R::Unreachable => i18n::t(lang, "github.repos.err.unreachable").to_string(),
+            R::NotJson => i18n::t(lang, "github.repos.err.notJson").to_string(),
+            R::NotAList => i18n::t(lang, "github.repos.err.notList").to_string(),
         }
     }
 

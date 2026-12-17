@@ -587,14 +587,14 @@ pub fn git_push(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     // A non-zero exit is a FAILED push (auth, non-fast-forward, protected
     // branch): the core refuses to report success when nothing left the
     // machine, and quotes git's reason rather than its hint.
-    let output = osler_core::git::push(&root)?;
+    let output = osler_core::git::push(&root).map_err(|f| f.english())?;
     Ok(json!({ "pushed": true, "output": output }))
 }
 
 #[tauri::command]
 pub fn git_pull(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = root_or_err(&state)?;
-    let output = osler_core::git::pull(&root)?;
+    let output = osler_core::git::pull(&root).map_err(|f| f.english())?;
     Ok(json!({ "pulled": true, "output": output }))
 }
 

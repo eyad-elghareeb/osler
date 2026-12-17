@@ -224,10 +224,8 @@ pub fn api_base() -> String {
 /// Turn GitHub's repository array into the list the windows show. Kept separate
 /// from the request so it can be tested against a fixture, which is the only way
 /// to test it without a token and a network.
-pub fn parse_repos(value: &Value) -> Result<Vec<Repo>, String> {
-    let arr = value.as_array().ok_or_else(|| {
-        "GitHub API did not return a repository array".to_string()
-    })?;
+pub fn parse_repos(value: &Value) -> Result<Vec<Repo>, ReposError> {
+    let arr = value.as_array().ok_or(ReposError::NotAList)?;
     let text = |r: &Value, key: &str| -> String {
         r.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
     };
@@ -260,20 +258,70 @@ pub fn parse_repos(value: &Value) -> Result<Vec<Repo>, String> {
         .collect())
 }
 
-/// The sentence a refused request produces. GitHub's own status is not a
-/// sentence a person can act on, so each case says what to do next.
+/// Why the repository list could not be read. The sentence around it is ours,
+/// so each window writes it in its own language; the status is kept because it
+/// belongs in the sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReposError {
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    Status(u16),
+    /// Nothing answered: no network, DNS, a proxy refusing.
+    Unreachable,
+    /// GitHub answered with something that is not JSON.
+    NotJson,
+    /// GitHub answered with JSON that is not a repository array.
+    NotAList,
+}
+
+impl ReposError {
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            ReposError::Unauthorized => Some(401),
+            ReposError::Forbidden => Some(403),
+            ReposError::NotFound => Some(404),
+            ReposError::Status(code) => Some(*code),
+            _ => None,
+        }
+    }
+
+    /// The sentence the Tauri app shows. Each case says what to do next, because
+    /// a bare status code is not something a person can act on.
+    pub fn english(&self) -> String {
+        match self {
+            ReposError::Unauthorized => {
+                "GitHub refused the saved token (401). Sign in again, then reload the list."
+                    .to_string()
+            }
+            ReposError::Forbidden => {
+                "GitHub accepted the token but refused the request (403). The token may be \
+                 missing the scopes it needs, or the account is rate limited for now."
+                    .to_string()
+            }
+            ReposError::NotFound => {
+                "GitHub has no repositories at that address (404).".to_string()
+            }
+            ReposError::Status(code) => format!("GitHub refused the request ({code})."),
+            ReposError::Unreachable => {
+                "Could not reach GitHub. Check the connection, then reload the list.".to_string()
+            }
+            ReposError::NotJson => "GitHub answered with something that is not JSON.".to_string(),
+            ReposError::NotAList => {
+                "GitHub API did not return a repository array".to_string()
+            }
+        }
+    }
+}
+
+/// The sentence a refused request produces, from its status alone.
 pub fn repos_failure_message(status: Option<u16>) -> String {
     match status {
-        Some(401) => "GitHub refused the saved token (401). Sign in again, then reload the list."
-            .to_string(),
-        Some(403) => {
-            "GitHub accepted the token but refused the request (403). The token may be missing the \
-             scopes it needs, or the account is rate limited for now."
-                .to_string()
-        }
-        Some(404) => "GitHub has no repositories at that address (404).".to_string(),
-        Some(code) => format!("GitHub refused the request ({code})."),
-        None => "Could not reach GitHub. Check the connection, then reload the list.".to_string(),
+        Some(401) => ReposError::Unauthorized.english(),
+        Some(403) => ReposError::Forbidden.english(),
+        Some(404) => ReposError::NotFound.english(),
+        Some(code) => ReposError::Status(code).english(),
+        None => ReposError::Unreachable.english(),
     }
 }
 
@@ -289,7 +337,7 @@ pub fn repos_url(per_page: u64) -> String {
 }
 
 /// The repositories the saved token can see, most recently updated first.
-pub fn list_user_repos(token: &str, per_page: u64) -> Result<Vec<Repo>, String> {
+pub fn list_user_repos(token: &str, per_page: u64) -> Result<Vec<Repo>, ReposError> {
     let url = repos_url(per_page);
     let resp = agent()
         .get(&url)
@@ -299,12 +347,13 @@ pub fn list_user_repos(token: &str, per_page: u64) -> Result<Vec<Repo>, String> 
         .set("User-Agent", "osler-instance-manager")
         .call()
         .map_err(|error| match error {
-            ureq::Error::Status(code, _) => repos_failure_message(Some(code)),
-            _ => repos_failure_message(None),
+            ureq::Error::Status(401, _) => ReposError::Unauthorized,
+            ureq::Error::Status(403, _) => ReposError::Forbidden,
+            ureq::Error::Status(404, _) => ReposError::NotFound,
+            ureq::Error::Status(code, _) => ReposError::Status(code),
+            _ => ReposError::Unreachable,
         })?;
-    let value: Value = resp
-        .into_json()
-        .map_err(|_| "GitHub answered with something that is not JSON.".to_string())?;
+    let value: Value = resp.into_json().map_err(|_| ReposError::NotJson)?;
     parse_repos(&value)
 }
 
@@ -482,15 +531,19 @@ mod repo_tests {
     #[test]
     fn an_answer_that_is_not_a_list_is_refused_in_words() {
         let err = parse_repos(&json!({ "message": "Bad credentials" })).unwrap_err();
-        assert!(err.contains("did not return a repository array"), "{err}");
+        assert_eq!(err, ReposError::NotAList);
+        assert!(err.english().contains("did not return a repository array"));
     }
 
     #[test]
-    fn each_refusal_says_what_to_do_next() {
+    fn each_refusal_says_what_to_do_next_and_keeps_its_status() {
+        assert_eq!(ReposError::Unauthorized.status(), Some(401));
         assert!(repos_failure_message(Some(401)).contains("Sign in again"));
         assert!(repos_failure_message(Some(403)).contains("scopes"));
         assert!(repos_failure_message(Some(500)).contains("500"));
         assert!(repos_failure_message(None).contains("Could not reach GitHub"));
+        assert_eq!(ReposError::Status(502).status(), Some(502));
+        assert_eq!(ReposError::Unreachable.status(), None);
     }
 
     #[test]
