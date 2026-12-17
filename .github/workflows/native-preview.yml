@@ -1,0 +1,93 @@
+name: Native Instance Manager Preview
+
+# A Windows build of native-instance-manager, for trying on a PC.
+#
+# This workflow touches nothing else: not main, not tauri-admin, not the
+# admin-v* release. It builds the native app from the branch it runs on, zips
+# the one file it needs, and puts the zip on a moving prerelease called
+# native-preview, which anyone can download from the Releases page without a
+# token because the repository is public.
+#
+# The tag is fixed on purpose. Re-running the workflow replaces the asset on the
+# same release with --clobber, so the download link a person already has keeps
+# working and always points at the newest build of this branch.
+
+on:
+  push:
+    branches:
+      - native-instance-manager-preview
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: native-preview
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      PREVIEW_TAG: native-preview
+      ZIP: osler-instance-manager-native-windows.zip
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: native-instance-manager
+
+      # The build runs from inside native-instance-manager on purpose: cargo
+      # reads .cargo/config.toml from the working directory upwards, not from
+      # the manifest's folder, and that file is what sets FASTFRAME_EGUI_BIDI=1
+      # for fastframe-ui's build script. Build from the repository root and the
+      # binary compiles without the right-to-left support, which is not a build
+      # error - it is a window that draws Arabic in the wrong order.
+      - name: Build
+        working-directory: native-instance-manager
+        run: cargo build --release --locked
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item native-instance-manager/target/release/osler-instance-manager.exe out/
+          @'
+          Osler Instance Manager - native preview
+
+          1. Unpack this folder anywhere you like. The .exe is one file: the
+             fonts and icons are inside it, so nothing has to sit beside it.
+          2. It is not signed. Windows SmartScreen will say "Windows protected
+             your PC" the first time: choose More info, then Run anyway.
+          3. It reads the instance list your Tauri app already has, from
+             %APPDATA%\com.osler.admin\instances.json, so the instances should
+             be there when it opens. Pick a project root for the Configure tabs,
+             the same way the Tauri window asks for one.
+          4. Run and Publish and Migrations are not built yet. They are in the
+             sidebar and say so when opened. Every button that needs a command
+             from the Tauri backend names that command instead of running it.
+          '@ | Set-Content -Encoding utf8 out/README.txt
+          Compress-Archive -Path out/* -DestinationPath "$env:ZIP" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-windows
+          path: osler-instance-manager-native-windows.zip
+          if-no-files-found: error
+
+      - name: Publish the preview release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! gh release view "$PREVIEW_TAG" >/dev/null 2>&1; then
+            gh release create "$PREVIEW_TAG" \
+              --prerelease \
+              --title "Native Instance Manager - preview" \
+              --notes "A Windows build of the native Osler Instance Manager, rebuilt from the native-instance-manager-preview branch. Unpack the zip and run osler-instance-manager.exe. It is unsigned, so SmartScreen asks once: More info, then Run anyway. This is a preview: Run and Publish and Migrations are not built yet, and a button that needs a command from the Tauri backend names the command instead of running it."
+          fi
+          gh release upload "$PREVIEW_TAG" "$ZIP" --clobber

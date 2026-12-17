@@ -1,0 +1,535 @@
+// screens/dashboard.rs — the project's front page.
+//
+// Four numbers about what the project holds, then the two questions the owner
+// actually asks: is the site up, and are the credentials that deploy it still
+// accepted. Everything here reads. No button on this page changes anything.
+//
+// The numbers come from the project on disk, through the same walk the Tauri
+// window does (`list_files` in `tauri-admin/src/commands.rs`): the files under
+// `public/osler-content`, skipping dotfiles and each pack's own manifest, and
+// the leaf folders that are the packs. The branch and the remote are git's own
+// answer for the same root.
+//
+// The two checks are not here yet: `health_check` and `credential_health` are
+// Tauri-side commands with no equivalent in `osler-core`, so the buttons say so
+// instead of pretending to answer.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use egui::{Sense, Vec2};
+use fastframe_ui::{Label, TextRole};
+
+use crate::i18n::{self, Lang};
+use crate::screens::{column, row_ui};
+use crate::theme::Theme;
+use crate::tokens::metrics;
+use osler_core::Ctx;
+
+/// The vertical rhythm, on the same 8pt grid as the other screens.
+mod rhythm {
+    pub const HEADER_TO_BANNER: f32 = 16.0;
+    pub const BANNER_TO_GRID: f32 = 16.0;
+    pub const GRID_TO_HEALTH: f32 = 24.0;
+    pub const CARD_GAP: f32 = 16.0;
+    pub const CARD_PAD: f32 = 20.0;
+    pub const TILE_GAP: f32 = 16.0;
+    pub const TILE_PAD: f32 = 16.0;
+    pub const TILE_HEIGHT: f32 = 92.0;
+}
+
+/// What the four tiles say, read once per project root.
+#[derive(Clone, Default)]
+struct Stats {
+    files: u64,
+    packs: u64,
+    branch: String,
+    remote: String,
+}
+
+#[derive(Default)]
+pub struct Dashboard {
+    root: Option<PathBuf>,
+    stats: Stats,
+    /// `false` when the root has no `public/osler.config.json`: the banner the
+    /// reference shows to send someone to the wizard.
+    config_exists: bool,
+    health_note: Option<String>,
+    cred_note: Option<String>,
+    /// What the page asked for, carried out once it has been drawn.
+    pub action: Option<Action>,
+}
+
+/// What the page asks the window to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// `dashboard.runWizard`: the project has no config, so the wizard is the
+    /// next thing to do.
+    OpenWizard,
+}
+
+impl Dashboard {
+    pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<Ctx>) {
+        // The root can change under the page (Instances → Open, or the picker in
+        // the topbar), so the numbers are read again whenever it does.
+        let root = ctx.root();
+        if root != self.root {
+            self.root = root.clone();
+            match &root {
+                Some(path) => {
+                    self.stats = read_stats(path);
+                    self.config_exists = path.join("public/osler.config.json").is_file();
+                }
+                None => {
+                    self.stats = Stats::default();
+                    self.config_exists = false;
+                }
+            }
+            self.health_note = None;
+            self.cred_note = None;
+        }
+
+        ui.with_layout(column(lang), |ui| {
+            self.header(ui, lang, theme);
+
+            let Some(_root) = root else {
+                self.empty_state(ui, lang, theme);
+                return;
+            };
+
+            if !self.config_exists {
+                ui.add_space(rhythm::HEADER_TO_BANNER);
+                if self.config_banner(ui, lang, theme) {
+                    self.action = Some(Action::OpenWizard);
+                }
+            }
+
+            ui.add_space(if self.config_exists {
+                rhythm::HEADER_TO_BANNER
+            } else {
+                rhythm::BANNER_TO_GRID
+            });
+            self.stat_grid(ui, lang, theme);
+
+            ui.add_space(rhythm::GRID_TO_HEALTH);
+            self.health_card(ui, lang, theme);
+            ui.add_space(rhythm::CARD_GAP);
+            self.cred_card(ui, lang, theme);
+            ui.add_space(rhythm::CARD_GAP);
+            self.repo_card(ui, lang, theme);
+        });
+    }
+
+    fn header(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        ui.add(Label::new(i18n::t(lang, "dashboard.title")).font(TextRole::Title));
+        ui.add_space(6.0);
+        ui.add(
+            Label::new(i18n::t(lang, "dashboard.subtitle"))
+                .font(TextRole::Subheadline)
+                .color(theme.muted()),
+        );
+    }
+
+    /// The reference's empty state: a folder, a sentence and a second sentence,
+    /// centred in a dashed box. Nothing to click, because with no project there
+    /// is nothing this page can show.
+    fn empty_state(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        ui.add_space(rhythm::HEADER_TO_BANNER);
+        let width = ui.available_width();
+        egui::Frame::NONE
+            .fill(theme.surface())
+            .stroke(egui::Stroke::new(1.0, theme.border()))
+            .corner_radius(metrics::RADIUS)
+            .inner_margin(egui::Margin::symmetric(24, 40))
+            .show(ui, |ui| {
+                ui.set_width((width - 50.0).max(200.0));
+                ui.with_layout(column(lang), |ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::hover());
+                    crate::icons::paint(ui, "folder", rect.center(), 24.0, theme.muted());
+                    ui.add_space(10.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "dashboard.noProject"))
+                            .font(TextRole::Subheadline)
+                            .color(theme.text()),
+                    );
+                    ui.add_space(4.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "dashboard.noProjectDesc"))
+                            .font(TextRole::Subheadline)
+                            .color(theme.muted()),
+                    );
+                });
+            });
+    }
+
+    /// `configMissing` is the one banner that appears on this page: a project
+    /// with no `osler.config.json` has never been set up, and the wizard is the
+    /// thing that sets it up.
+    fn config_banner(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme) -> bool {
+        let mut clicked = false;
+        let width = ui.available_width();
+        egui::Frame::NONE
+            .fill(theme.primary_dim())
+            .stroke(egui::Stroke::new(1.0, theme.primary()))
+            .corner_radius(metrics::RADIUS)
+            .inner_margin(egui::Margin::symmetric(16, 12))
+            .show(ui, |ui| {
+                ui.set_width((width - 34.0).max(200.0));
+                row_ui(ui, lang, 40.0, |ui| {
+                    ui.vertical(|ui| {
+                        ui.add(
+                            Label::new(i18n::t(lang, "dashboard.configMissing"))
+                                .font(TextRole::Subheadline)
+                                .color(theme.primary()),
+                        );
+                        ui.add_space(2.0);
+                        ui.add(
+                            Label::new(i18n::t(lang, "dashboard.configMissingDesc"))
+                                .font(TextRole::Subheadline)
+                                .color(theme.muted()),
+                        );
+                    });
+                    ui.add_space(12.0);
+                    clicked = primary_button(ui, theme, i18n::t(lang, "dashboard.runWizard"));
+                });
+            });
+        clicked
+    }
+
+    fn stat_grid(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        let gap = rhythm::TILE_GAP;
+        let width = ui.available_width();
+        let tile = ((width - gap * 3.0) / 4.0).max(120.0);
+        let tiles = [
+            (
+                "dashboard.stat.files",
+                self.stats.files.to_string(),
+            ),
+            (
+                "dashboard.stat.packs",
+                self.stats.packs.to_string(),
+            ),
+            (
+                "dashboard.stat.branch",
+                if self.stats.branch.is_empty() {
+                    "—".to_string()
+                } else {
+                    self.stats.branch.clone()
+                },
+            ),
+            (
+                "dashboard.stat.remote",
+                if self.stats.remote.is_empty() {
+                    "—".to_string()
+                } else {
+                    self.stats.remote.clone()
+                },
+            ),
+        ];
+        row_ui(ui, lang, rhythm::TILE_HEIGHT, |ui| {
+            for (index, (key, value)) in tiles.iter().enumerate() {
+                if index > 0 {
+                    ui.add_space(gap);
+                }
+                stat_tile(ui, lang, theme, i18n::t(lang, key), value, tile);
+            }
+        });
+    }
+
+    fn health_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        let note = self.health_note.clone();
+        let mut clicked = false;
+        card(ui, lang, theme, |ui| {
+            ui.add(
+                Label::new(i18n::t(lang, "health.title"))
+                    .font(TextRole::Subheadline)
+                    .color(theme.text()),
+            );
+            ui.add_space(4.0);
+            ui.add(
+                Label::new(i18n::t(lang, "health.desc"))
+                    .font(TextRole::Subheadline)
+                    .color(theme.muted()),
+            );
+            ui.add_space(10.0);
+            clicked = primary_button(ui, theme, i18n::t(lang, "health.check"));
+            if let Some(note) = &note {
+                ui.add_space(10.0);
+                ui.add(
+                    Label::new(note.clone())
+                        .font(TextRole::Subheadline)
+                        .color(theme.warning()),
+                );
+            }
+        });
+        if clicked {
+            self.health_note = Some(not_built(lang));
+        }
+    }
+
+    fn cred_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        let note = self.cred_note.clone();
+        let mut clicked = false;
+        card(ui, lang, theme, |ui| {
+            ui.add(
+                Label::new(i18n::t(lang, "cred.title"))
+                    .font(TextRole::Subheadline)
+                    .color(theme.text()),
+            );
+            ui.add_space(4.0);
+            ui.add(
+                Label::new(i18n::t(lang, "cred.desc"))
+                    .font(TextRole::Subheadline)
+                    .color(theme.muted()),
+            );
+            ui.add_space(10.0);
+            clicked = secondary_button(ui, theme, i18n::t(lang, "cred.check"));
+            if let Some(note) = &note {
+                ui.add_space(10.0);
+                ui.add(
+                    Label::new(note.clone())
+                        .font(TextRole::Subheadline)
+                        .color(theme.warning()),
+                );
+            }
+        });
+        if clicked {
+            self.cred_note = Some(not_built(lang));
+        }
+    }
+
+    /// The repository line the reference keeps on every dashboard: the project's
+    /// own link, always visible, so nobody has to go looking for it.
+    fn repo_card(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        card(ui, lang, theme, |ui| {
+            ui.add(
+                Label::new(i18n::t(lang, "dashboard.github"))
+                    .font(TextRole::Subheadline)
+                    .color(theme.text()),
+            );
+            ui.add_space(4.0);
+            ui.add(
+                Label::new(i18n::t(lang, "dashboard.githubDesc"))
+                    .font(TextRole::Subheadline)
+                    .color(theme.muted()),
+            );
+            ui.add_space(8.0);
+            ui.add(
+                crate::screens::data_label(REPO_URL, lang)
+                    .font(TextRole::Subheadline)
+                    .color(theme.primary()),
+            );
+        });
+    }
+}
+
+/// The repository the reference hard-codes in its dashboard card.
+const REPO_URL: &str = "github.com/eyad-elghareeb/osler";
+
+/// What both check buttons say while the checks themselves live in the Tauri
+/// backend. Said as the truth, not as an apology: the button was pressed, and
+/// this is the answer.
+fn not_built(lang: Lang) -> String {
+    match lang {
+        Lang::En => "This check is not wired here yet: it lives in the Tauri backend and has no equivalent in osler-core. Nothing was asked, and nothing changed.".to_string(),
+        Lang::Ar => "هذا الفحص غير موصول هنا بعد: يعيش في خلفية Tauri ولا مقابل له في osler-core. لم يُسأل شيء، ولم يتغيّر شيء.".to_string(),
+    }
+}
+
+/// A card at the reference's padding: `1.25rem` inside, 10px corners, one
+/// hairline border, and the page's own width so the border cannot run past it.
+fn card(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    add: impl FnOnce(&mut egui::Ui),
+) {
+    let width = ui.available_width();
+    let pad = rhythm::CARD_PAD as i8;
+    egui::Frame::NONE
+        .fill(theme.surface())
+        .stroke(egui::Stroke::new(1.0, theme.border()))
+        .corner_radius(metrics::RADIUS)
+        .inner_margin(egui::Margin::symmetric(pad, pad))
+        .show(ui, |ui| {
+            ui.set_width((width - 2.0 * rhythm::CARD_PAD - 2.0).max(200.0));
+            ui.with_layout(column(lang), |ui| add(ui));
+        });
+}
+
+/// One stat tile: the label small and muted above, the value large below, which
+/// is `stat-tile-label` and `stat-tile-value` in the stylesheet.
+fn stat_tile(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    label: &str,
+    value: &str,
+    width: f32,
+) {
+    let (rect, _) = ui.allocate_exact_size(
+        Vec2::new(width, rhythm::TILE_HEIGHT),
+        Sense::hover(),
+    );
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS,
+        theme.surface(),
+        egui::Stroke::new(1.0, theme.border()),
+        egui::StrokeKind::Inside,
+    );
+    let pad = rhythm::TILE_PAD;
+    let inner = egui::Rect::from_min_max(
+        rect.min + Vec2::new(pad, pad),
+        rect.max - Vec2::new(pad, pad),
+    );
+    let galley_label = crate::text::galley(
+        ui,
+        label.to_string(),
+        egui::FontId::proportional(12.0),
+        theme.muted(),
+    );
+    let galley_value = crate::text::galley(
+        ui,
+        value.to_string(),
+        egui::FontId::proportional(22.0),
+        theme.text(),
+    );
+    let label_pos = if lang.rtl() {
+        egui::pos2(inner.right() - galley_label.size().x, inner.top())
+    } else {
+        egui::pos2(inner.left(), inner.top())
+    };
+    let value_pos = if lang.rtl() {
+        egui::pos2(
+            inner.right() - galley_value.size().x,
+            inner.bottom() - galley_value.size().y,
+        )
+    } else {
+        egui::pos2(inner.left(), inner.bottom() - galley_value.size().y)
+    };
+    ui.painter().galley(label_pos, galley_label, theme.muted());
+    ui.painter().galley(value_pos, galley_value, theme.text());
+}
+
+fn primary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
+    button(ui, theme, label, theme.primary(), theme.palette().primary_foreground)
+}
+
+fn secondary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
+    button(
+        ui,
+        theme,
+        label,
+        theme.palette().surface_2,
+        theme.text(),
+    )
+}
+
+/// A button whose width follows its label, which is what `.btn` does in the
+/// page: padding, not a fixed size.
+fn button(
+    ui: &mut egui::Ui,
+    theme: Theme,
+    label: &str,
+    fill: egui::Color32,
+    ink: egui::Color32,
+) -> bool {
+    let galley = crate::text::galley(
+        ui,
+        label.to_string(),
+        egui::FontId::proportional(13.0),
+        ink,
+    );
+    let size = Vec2::new(galley.size().x + 28.0, galley.size().y + 16.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let hovered = response.hovered();
+    let fill = if hovered {
+        fill.gamma_multiply(1.08)
+    } else {
+        fill
+    };
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS_SM,
+        fill,
+        egui::Stroke::NONE,
+        egui::StrokeKind::Inside,
+    );
+    let pos = rect.center() - galley.size() / 2.0;
+    ui.painter().galley(pos, galley, ink);
+    if response.clicked() {
+        response.on_hover_text(label);
+        return true;
+    }
+    response.on_hover_text(label);
+    false
+}
+
+/// The counts the reference's `list_files` walk produces: every file under
+/// `public/osler-content` except dotfiles and each pack's own `manifest.json`,
+/// and every leaf folder, which is a pack.
+fn read_stats(root: &Path) -> Stats {
+    let base = root.join("public/osler-content");
+    let (files, packs) = if base.is_dir() {
+        walk(&base, 0)
+    } else {
+        (0, 0)
+    };
+    Stats {
+        files,
+        packs,
+        branch: git(root, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        remote: git(root, &["remote", "get-url", "origin"])
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(".git")
+            .to_string(),
+    }
+}
+
+/// (files, packs) in one pass, matching `walk_dir` in the Tauri commands for
+/// the file count. A pack is a folder that holds files and no folders, which is
+/// what a pack folder under `public/osler-content/<type>/` is. The reference's
+/// own `countPacks` counts files instead, because it tests a key `list_files`
+/// has never returned; this tile says what the label means.
+fn walk(dir: &Path, depth: usize) -> (u64, u64) {
+    let mut files = 0;
+    let mut packs = 0;
+    let mut has_folder = false;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name == "manifest.json" {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() {
+            has_folder = true;
+            let (child_files, child_packs) = walk(&entry.path(), depth + 1);
+            files += child_files;
+            packs += child_packs;
+        } else if meta.is_file() {
+            files += 1;
+        }
+    }
+    if depth > 0 && !has_folder && files > 0 {
+        packs += 1;
+    }
+    (files, packs)
+}
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let output = Command::new("git").arg("-C").arg(root).args(args).output();
+    match output {
+        Ok(output) if output.status.success() => {
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        }
+        _ => String::new(),
+    }
+}

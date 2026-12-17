@@ -32,6 +32,28 @@ use crate::prereq::apply_fresh_path;
 pub const DEFAULT_REPO: &str = "eyad-elghareeb/osler";
 pub const DEFAULT_BRANCH: &str = "main";
 
+/// How many files one update may plan for when no GitHub token is saved.
+///
+/// Every changed file is its own contents request, and GitHub allows 60 of
+/// those an hour without a token (5,000 with one). A plan bigger than this
+/// cannot finish inside the hour, so it would stop part-way and leave the
+/// instance half-updated. The commit and tree requests the plan itself made
+/// come out of the same budget, which is why this is below 60.
+pub const UNAUTHENTICATED_FILE_BUDGET: usize = 50;
+
+/// The refusal a plan bigger than the free budget gets, or `None` when the plan
+/// fits or a token is saved. Refusing before the first write is the honest
+/// answer: the alternative is a half-applied instance that looks done.
+pub fn unauthenticated_budget_blocker(files: usize, has_token: bool) -> Option<String> {
+    if has_token || files <= UNAUTHENTICATED_FILE_BUDGET {
+        return None;
+    }
+    Some(format!(
+        "This update needs {} files and GitHub allows 60 file downloads an hour without a token, so it would stop part-way. Sign in to GitHub (Run & Publish, then GitHub) and run the update again.",
+        files
+    ))
+}
+
 /// Core framework files an update may touch. Everything else in the instance
 /// (content, config, secrets, instance's own history) is off limits.
 pub fn is_core_path(rel: &str) -> bool {
@@ -438,7 +460,22 @@ pub fn build_plan(root: &Path, repo: &str, branch: &str) -> CoreUpdatePlan {
     plan.changed_count = modified;
     plan.added_count = added;
     plan.can_update = modified + added > 0;
+    if let Some(why) = unauthenticated_budget_blocker(plan.changed.len(), token.is_some()) {
+        plan.blocker = Some(why);
+        plan.can_update = false;
+    }
     plan
+}
+
+/// Whether this apply may record the commit it was aiming at.
+///
+/// The marker is what stops the next plan from listing any work, so it may only
+/// be written when every file in the plan landed. A part-applied run leaves it
+/// where it was: the next plan diffs the files again and retries exactly the
+/// ones that are still different, instead of stamping the branch tip onto a
+/// half-updated instance and calling it current for good.
+pub fn should_record_marker(written: usize, complete: bool) -> bool {
+    written > 0 && complete
 }
 
 /// Apply a planned update: back up every file that will change, download only
@@ -481,7 +518,20 @@ pub fn apply_plan(
         let bytes = match fetch_file(&plan.repo, &change.path, &plan.branch, token.as_deref()) {
             Ok(b) => b,
             Err(e) => {
+                let stop = is_rate_limited(&e);
                 failures.push(e);
+                if stop {
+                    // Asking the rest cannot succeed and would spend whatever
+                    // is left of the hour's allowance, so the remainder of the
+                    // plan is reported as not attempted.
+                    for rest in &plan.changed[index + 1..] {
+                        failures.push(format!(
+                            "{} (not attempted: GitHub's hourly limit was reached)",
+                            rest.path
+                        ));
+                    }
+                    break;
+                }
                 continue;
             }
         };
@@ -507,7 +557,7 @@ pub fn apply_plan(
         }
     }
 
-    if !written.is_empty() {
+    if should_record_marker(written.len(), failures.is_empty()) {
         write_core_marker(root, &plan.latest_commit, &plan.latest_date, written.len())?;
     }
 
@@ -521,6 +571,14 @@ pub fn apply_plan(
         "commit": plan.latest_commit,
         "updatedFiles": written,
     }))
+}
+
+/// The opening of a download error that means GitHub's hourly limit, not the
+/// file, is the problem. `apply_plan` stops at the first one.
+pub const RATE_LIMIT_PREFIX: &str = "GitHub's hourly limit: ";
+
+pub fn is_rate_limited(error: &str) -> bool {
+    error.starts_with(RATE_LIMIT_PREFIX)
 }
 
 /// Fetch one file's bytes from the repository at `ref`.
@@ -545,6 +603,12 @@ pub fn fetch_file(repo: &str, path: &str, git_ref: &str, token: Option<&str>) ->
         git_ref
     );
     let (status, body) = gh_get(&url, token)?;
+    if status == 403 || status == 429 {
+        return Err(format!(
+            "{}could not download {} (GitHub answered {}). Sign in to GitHub (Run & Publish, then GitHub) to raise the hourly limit.",
+            RATE_LIMIT_PREFIX, path, status
+        ));
+    }
     if !(200..300).contains(&status) {
         return Err(format!("Could not download {} ({}).", path, status));
     }
@@ -659,6 +723,37 @@ fn resolve_instance_root(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plan_too_big_for_the_free_hourly_budget_is_refused_before_it_starts() {
+        assert!(unauthenticated_budget_blocker(0, false).is_none());
+        assert!(unauthenticated_budget_blocker(UNAUTHENTICATED_FILE_BUDGET, false).is_none());
+        let refusal = unauthenticated_budget_blocker(UNAUTHENTICATED_FILE_BUDGET + 1, false)
+            .expect("refused");
+        assert!(refusal.contains("60 file downloads an hour"));
+        // A token removes the ceiling.
+        assert!(unauthenticated_budget_blocker(5000, true).is_none());
+    }
+
+    #[test]
+    fn a_download_error_says_when_the_limit_is_the_reason() {
+        let limited = format!(
+            "{}could not download src/x.ts (GitHub answered 403).",
+            RATE_LIMIT_PREFIX
+        );
+        assert!(is_rate_limited(&limited));
+        assert!(!is_rate_limited("Could not download src/x.ts (404)."));
+    }
+
+    #[test]
+    fn the_applied_commit_is_only_recorded_when_every_file_landed() {
+        assert!(!should_record_marker(0, true), "nothing written, nothing to record");
+        assert!(
+            !should_record_marker(52, false),
+            "a part-applied run must leave the marker where it was"
+        );
+        assert!(should_record_marker(52, true));
+    }
 
     #[test]
     fn repo_parsing_accepts_the_shapes_users_actually_paste() {

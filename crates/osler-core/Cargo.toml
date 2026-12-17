@@ -1,0 +1,23 @@
+[package]
+name = "osler-core"
+version = "0.1.0"
+# Same toolchain floor as the desktop app, so one machine can build both.
+rust-version = "1.77"
+edition = "2021"
+description = "The logic both Osler desktop apps share: instances, config, git, GitHub, Cloudflare, D1, updates."
+license = "MIT"
+authors = ["Osler Team"]
+repository = "https://github.com/eyad-elghareeb/osler"
+# Internal: consumed by path from tauri-admin/ and native-instance-manager/.
+publish = false
+
+# Its own workspace root. There is no workspace at the repository root on
+# purpose: tauri-admin/ has its own Cargo.lock and its releases are cut from
+# that folder, so a root workspace would move the lockfile and change what the
+# release pipeline builds. See native-instance-manager/CRATE-SPLIT.md.
+[workspace]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }

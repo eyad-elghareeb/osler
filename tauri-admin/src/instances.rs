@@ -390,10 +390,15 @@ pub async fn instances_upstream_status(app: AppHandle) -> Value {
 /// What an update run would do to one instance, in one word. A blocked
 /// instance is never written to, and that check comes before anything else so
 /// a missing credential cannot look like "nothing to do".
+///
+/// A file the instance does not have yet counts as work exactly like a changed
+/// one. Counting only modified files made an instance that is missing files
+/// read as "current", and the run skips anything that is not "behind" - so the
+/// files it was missing would never arrive.
 pub fn plan_state(plan: &crate::core_sync::CoreUpdatePlan) -> &'static str {
     if plan.blocker.is_some() {
         "blocked"
-    } else if plan.up_to_date || plan.changed_count == 0 {
+    } else if plan.up_to_date || (plan.changed_count == 0 && plan.added_count == 0) {
         "current"
     } else {
         "behind"
@@ -490,15 +495,29 @@ pub async fn instances_update_all(
             }
             let mut noop = |_: usize, _: usize, _: &str| {};
             match crate::core_sync::apply_plan(&root, &plan, &mut noop) {
-                Ok(res) => out.push(json!({
-                    "path": entry.path,
-                    "name": entry.name,
-                    "state": "updated",
-                    "updated": res.get("updated").cloned().unwrap_or(json!(0)),
-                    "added": res.get("added").cloned().unwrap_or(json!(0)),
-                    "failed": res.get("failed").cloned().unwrap_or(json!(0)),
-                    "commit": plan.latest_commit,
-                })),
+                Ok(res) => {
+                    // A run that wrote some files and failed the rest is not
+                    // "updated": the instance is part-way. Saying so here is
+                    // what makes the toast count it as a failure instead of
+                    // reporting a clean update over a half-applied one.
+                    let complete = res.get("success").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let failed = res.get("failed").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let (state, error) = if complete {
+                        ("updated", Value::Null)
+                    } else {
+                        ("failed", json!(partial_failure_sentence(failed, &res)))
+                    };
+                    out.push(json!({
+                        "path": entry.path,
+                        "name": entry.name,
+                        "state": state,
+                        "error": error,
+                        "updated": res.get("updated").cloned().unwrap_or(json!(0)),
+                        "added": res.get("added").cloned().unwrap_or(json!(0)),
+                        "failed": failed,
+                        "commit": plan.latest_commit,
+                    }));
+                }
                 Err(e) => out.push(json!({
                     "path": entry.path,
                     "name": entry.name,
@@ -514,6 +533,29 @@ pub async fn instances_update_all(
     .await
     .map_err(|e| e.to_string())?;
     Ok(json!({ "repo": repo, "branch": branch, "results": results }))
+}
+
+/// The sentence a part-applied run shows in its row.
+///
+/// "failed" on its own gives the owner nothing to act on, so the row names how
+/// many files did not land and the first reason. The marker was not moved, so
+/// running the update again finishes the job rather than starting over.
+pub fn partial_failure_sentence(failed: u64, result: &Value) -> String {
+    let first = result
+        .get("failures")
+        .and_then(|f| f.as_array())
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let head = format!(
+        "{} files could not be downloaded, so the update stopped part-way and nothing was recorded as applied. Run it again to finish.",
+        failed
+    );
+    if first.is_empty() {
+        head
+    } else {
+        format!("{} First: {}", head, first)
+    }
 }
 
 /// The folder a new instance would be created in, for the dialog to show.
@@ -622,6 +664,40 @@ mod instance_tests {
         assert_eq!(plan_state(&empty_plan(None, true, 0)), "current");
         assert_eq!(plan_state(&empty_plan(None, false, 0)), "current");
         assert_eq!(plan_state(&empty_plan(None, false, 3)), "behind");
+    }
+
+    #[test]
+    fn an_instance_that_is_only_missing_files_is_behind() {
+        // The bug this covers: a plan whose only work is files the instance
+        // does not have yet used to read as "current", and the run skips
+        // anything that is not "behind", so those files never arrived.
+        let mut missing_only = empty_plan(None, false, 0);
+        missing_only.added_count = 4;
+        assert_eq!(plan_state(&missing_only), "behind");
+
+        let mut nothing_to_do = empty_plan(None, false, 0);
+        nothing_to_do.added_count = 0;
+        assert_eq!(plan_state(&nothing_to_do), "current");
+
+        let mut both = empty_plan(None, false, 2);
+        both.added_count = 4;
+        assert_eq!(plan_state(&both), "behind");
+    }
+
+    #[test]
+    fn a_part_applied_run_says_how_many_files_did_not_land() {
+        let result = json!({
+            "success": false,
+            "failed": 2,
+            "failures": ["src/a.ts (GitHub's hourly limit: refused)", "src/b.ts (not attempted)"],
+        });
+        let sentence = partial_failure_sentence(2, &result);
+        assert!(sentence.contains("2 files could not be downloaded"), "{}", sentence);
+        assert!(sentence.contains("src/a.ts"), "{}", sentence);
+        // With no failure list it still says something useful.
+        let bare = partial_failure_sentence(3, &json!({ "success": false, "failed": 3 }));
+        assert!(bare.contains("3 files could not be downloaded"), "{}", bare);
+        assert!(!bare.contains("First:"), "{}", bare);
     }
 
     #[test]
