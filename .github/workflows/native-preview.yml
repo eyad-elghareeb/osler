@@ -52,26 +52,23 @@ jobs:
 
           1. Unpack this folder anywhere you like. The .exe is one file: the
              fonts and icons are inside it, so nothing has to sit beside it.
-          2. It is not signed. Windows SmartScreen will say "Windows protected
-             your PC" the first time: choose More info, then Run anyway.
+          2. This is an unsigned Windows preview. Verify the executable's
+             SHA-256 from the handoff before running; Windows may show a
+             SmartScreen warning. Use a disposable instance, not production.
           3. It reads the instance list your Tauri app already has, from
-             %APPDATA%\com.osler.admin\instances.json, so the instances should
-             be there when it opens. Pick a project root for the Configure tabs,
-             the same way the Tauri window asks for one.
-          4. Cloud services: Worker health and logs, local Worker URL save,
-             origin save and Worker redeploy, D1 migration apply, Google and
-             Turnstile secret controls, and administrator role changes.
-             The mutating controls were tested with fixtures and refusals,
-             not against a live account. Try them on a disposable instance.
-             The Gmail relay button is a local check. Deploying or disabling
-             email and setting up Resend still need the shipped Tauri app.
-          5. Run & Publish includes Build, Git, repository and pull-request
-             actions, and Cloudflare deploys (including local npm scripts).
-             GitHub Actions dispatch is dry-run only in this preview.
+             %APPDATA%\com.osler.admin\instances.json. Pick a project root for
+             the Configure tabs, the same way the Tauri window asks for one.
+          4. Apply D1 migrations is disabled in Cloud Services. Open Migrations
+             and choose Check status to read pending migrations without applying
+             them. The local SQL backup list, undo points, saved rehearsal
+             result, and R2 index are records, not proof a restore will work.
+             Backup, Apply, Restore and rehearsal are not wired in Migrations.
+          5. Other Cloud Services and deploy controls can make real changes if
+             credentials are available. The Gmail relay button only checks local
+             settings. Do not use this preview to deploy to a live instance.
           6. Still open: GitHub sign-in/out from this window, the Dashboard
-             health checks, the Migrations tab's Cloudflare controls,
-             Instance Generator's later steps, and the v1.1 upgrade path.
-             See native-instance-manager/NOT-WIRED.md for details.
+             health checks, Instance Generator's later steps, and the v1.1
+             upgrade path. See native-instance-manager/NOT-WIRED.md.
           '@ | Set-Content -Encoding utf8 out/README.txt
           Compress-Archive -Path out/* -DestinationPath "$env:ZIP" -Force
 
