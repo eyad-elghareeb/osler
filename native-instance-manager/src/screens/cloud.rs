@@ -537,6 +537,10 @@ impl Cloud {
                 message(ui, "d1Guard.checkedTarget", theme.text());
                 crate::text::label_ltr(ui, format!("{} ({})", db.name, db.binding), 13.0, theme.text());
                 crate::text::label_ltr(ui, db.id.clone(), 11.0, theme.muted());
+                if let Some(account) = &db.account {
+                    message(ui, "d1Guard.account", theme.muted());
+                    crate::text::label_ltr(ui, account.clone(), 11.0, theme.muted());
+                }
                 ui.add_space(8.0);
                 if review.pending().next().is_none() {
                     message(ui, "migrations.noPending", theme.text());

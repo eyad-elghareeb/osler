@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const TRACKER_SELECT: &str =
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'd1_migrations'";
 const APPLIED_SELECT: &str = "SELECT name FROM d1_migrations ORDER BY id";
+const PINNED_WRANGLER: &str = "4.157.0";
 const MAX_MIGRATION_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_PLAN_BYTES: usize = 64 * 1024 * 1024;
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -34,6 +35,8 @@ pub enum Refusal {
     InvalidProject,
     UnsupportedConfig,
     MissingDatabaseId,
+    MissingAccountId,
+    UnsupportedWrangler,
     Changed,
     UnknownIdentity,
     IdentityMismatch,
@@ -313,8 +316,114 @@ fn confirm_identity(
     Ok(())
 }
 
-pub fn review(root: &Path, target: Candidate) -> Result<Review, Refusal> {
-    review_with(root, target, &mut crate::proc::npx)
+fn pinned_entry(dir: &Path) -> Result<PathBuf, Refusal> {
+    let package = dir.join("node_modules").join("wrangler");
+    let metadata =
+        fs::read(package.join("package.json")).map_err(|_| Refusal::UnsupportedWrangler)?;
+    let json: serde_json::Value =
+        serde_json::from_slice(&metadata).map_err(|_| Refusal::UnsupportedWrangler)?;
+    if json.get("name").and_then(|v| v.as_str()) != Some("wrangler")
+        || json.get("version").and_then(|v| v.as_str()) != Some(PINNED_WRANGLER)
+    {
+        return Err(Refusal::UnsupportedWrangler);
+    }
+    let cli = package.join("bin").join("wrangler.js");
+    if !cli.is_file() {
+        return Err(Refusal::UnsupportedWrangler);
+    }
+    Ok(cli)
+}
+
+fn pinned_command(
+    path: &Path,
+    account: Option<&str>,
+    args: &[&str],
+    dir: &Path,
+    timeout: u64,
+) -> Result<(i32, String), String> {
+    let path = path.to_str().ok_or("Wrangler's path is not valid UTF-8")?;
+    let Some(("wrangler", argv)) = args.split_first().map(|(program, rest)| (*program, rest))
+    else {
+        return Err("Unexpected command".into());
+    };
+    let all = std::iter::once(path)
+        .chain(argv.iter().copied())
+        .collect::<Vec<_>>();
+    let mut command = crate::proc::platform_command("node", &all, dir);
+    if let Some(account) = account {
+        command.env("CLOUDFLARE_ACCOUNT_ID", account);
+    }
+    // This workflow only supports public-cloud instances. Do not inherit an
+    // alternate host or compliance region and send a user's credential there.
+    command.env(
+        "CLOUDFLARE_API_BASE_URL",
+        "https://api.cloudflare.com/client/v4",
+    );
+    command.env_remove("CF_API_BASE_URL");
+    command.env("CLOUDFLARE_COMPLIANCE_REGION", "public");
+    command.env("WRANGLER_API_ENVIRONMENT", "production");
+    command.env("WRANGLER_SEND_METRICS", "false");
+    command.env("WRANGLER_SEND_ERROR_REPORTS", "false");
+    command.env_remove("NODE_OPTIONS");
+    crate::proc::run_captured(&mut command, None, timeout)
+}
+
+fn single_account(out: &str) -> Option<String> {
+    let parsed = json_object(out)?;
+    if parsed.get("loggedIn").and_then(|v| v.as_bool()) != Some(true) {
+        return None;
+    }
+    let [account] = parsed.get("accounts")?.as_array()?.as_slice() else {
+        return None;
+    };
+    account
+        .get("id")?
+        .as_str()
+        .filter(|id| hex_with_len(id, 32))
+        .map(str::to_owned)
+}
+
+fn supported_environment() -> bool {
+    !std::env::var("WRANGLER_API_ENVIRONMENT").is_ok_and(|value| value != "production")
+        && !std::env::var("CLOUDFLARE_COMPLIANCE_REGION").is_ok_and(|value| value != "public")
+        && !["CLOUDFLARE_API_BASE_URL", "CF_API_BASE_URL"]
+            .iter()
+            .any(|name| {
+                std::env::var(name).is_ok_and(|value| {
+                    value.trim_end_matches('/') != "https://api.cloudflare.com/client/v4"
+                })
+            })
+}
+
+pub fn review(root: &Path, mut target: Candidate) -> Result<Review, Refusal> {
+    if !supported_environment() {
+        return Err(Refusal::UnsupportedConfig);
+    }
+    let absolute = root.canonicalize().map_err(|_| Refusal::InvalidProject)?;
+    let dir = worker(&absolute)?;
+    check_config(&dir, &target)?;
+    let cli = pinned_entry(&dir)?;
+    if target.account.is_none() {
+        target.account = std::env::var("CLOUDFLARE_ACCOUNT_ID").ok();
+    }
+    if target.account.is_none() {
+        let (code, out) = pinned_command(
+            &cli,
+            None,
+            &["wrangler", "whoami", "--json", "--config", "wrangler.toml"],
+            &dir,
+            90,
+        )
+        .map_err(|_| Refusal::MissingAccountId)?;
+        if code != 0 {
+            return Err(Refusal::MissingAccountId);
+        }
+        target.account = single_account(&out);
+    }
+    let account = target.account.clone().ok_or(Refusal::MissingAccountId)?;
+    review_with(&absolute, target, &mut |args, dir, timeout| {
+        pinned_command(&cli, Some(&account), args, dir, timeout)
+    })
 }
 
 fn review_with(
@@ -322,6 +431,9 @@ fn review_with(
     target: Candidate,
     run: &mut impl FnMut(&[&str], &Path, u64) -> Result<(i32, String), String>,
 ) -> Result<Review, Refusal> {
+    if target.account.is_none() {
+        return Err(Refusal::MissingAccountId);
+    }
     if !valid_token(&target.binding)
         || !crate::migrations::valid_database_name(&target.name)
         || target.name.starts_with('-')
@@ -475,7 +587,21 @@ fn save_bookmark(root: &Path, target: &Candidate, bookmark: &str) -> std::io::Re
 /// Call only after the user explicitly accepts this exact review. Consume it
 /// so the same UI acceptance cannot be used to issue a second migration.
 pub fn apply_confirmed(review: Review) -> Outcome {
-    apply_with(review, &mut crate::proc::npx)
+    if !supported_environment() {
+        return Outcome::Refused(Refusal::UnsupportedConfig);
+    }
+    let Ok(dir) = worker(&review.root) else {
+        return Outcome::Refused(Refusal::InvalidProject);
+    };
+    let Ok(cli) = pinned_entry(&dir) else {
+        return Outcome::Refused(Refusal::UnsupportedWrangler);
+    };
+    let Some(account) = review.target.account.clone() else {
+        return Outcome::Refused(Refusal::MissingAccountId);
+    };
+    apply_with(review, &mut |args, dir, timeout| {
+        pinned_command(&cli, Some(&account), args, dir, timeout)
+    })
 }
 
 fn apply_with(
@@ -566,6 +692,7 @@ mod tests {
     use super::*;
 
     const ID: &str = "01234567-0123-0123-0123-0123456789ab";
+    const ACCOUNT: &str = "0123456789abcdef0123456789abcdef";
     const BOOKMARK: &str = "0000000a-00000000-0000-0000-000000000000";
     const MIGRATION: &str = "0012_example.sql";
 
@@ -589,7 +716,7 @@ mod tests {
                 name: "school-db".into(),
                 binding: "DB".into(),
                 id: ID.into(),
-                account: None,
+                account: Some(ACCOUNT.into()),
                 migration_dir: "migrations".into(),
                 config_hash: config_hash(config.as_bytes()),
             };
@@ -619,6 +746,15 @@ mod tests {
             0,
             serde_json::json!({"uuid": id, "name":"school-db"}).to_string(),
         )
+    }
+
+    #[test]
+    fn account_discovery_cannot_choose_from_multiple_accounts() {
+        let good = serde_json::json!({"loggedIn":true,"accounts":[{"id":ACCOUNT}]}).to_string();
+        assert_eq!(single_account(&good).as_deref(), Some(ACCOUNT));
+        let many = serde_json::json!({"loggedIn":true,"accounts":[{"id":ACCOUNT},{"id":"abcdef0123456789abcdef0123456789"}]}).to_string();
+        assert!(single_account(&many).is_none());
+        assert!(single_account(r#"{"loggedIn":false,"accounts":[]}"#).is_none());
     }
 
     #[test]

@@ -58,8 +58,9 @@ jobs:
           3. It reads the instance list your Tauri app already has, from
              %APPDATA%\com.osler.admin\instances.json. Pick a project root for
              the Configure tabs, the same way the Tauri window asks for one.
-          4. Cloud Services D1 Apply now reviews the database identity and
-             pending files first. Only a separate confirmation can apply them,
+          4. Cloud Services D1 Apply reviews the account, database identity
+             and pending files first. Install the Worker's locked Wrangler
+             dependencies for this check. Only a separate confirmation can apply them,
              after another check and a fresh saved Time Travel bookmark.
              This changes the live database; a bookmark does not verify a
              restore. Use Migrations > Check status to read without applying.

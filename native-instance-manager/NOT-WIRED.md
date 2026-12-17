@@ -83,11 +83,14 @@ checked, and only an optional integration's secret can be deleted), and «ترق
 the instance's own rule.
 
 The native Cloud Services D1 card first checks the configured database ID and reads its
-migration history through fixed SELECTs. Applying requires a separate explicit confirmation,
+migration history through fixed SELECTs. It uses Worker-installed Wrangler 4.157.0, and
+pins the Cloudflare account for both review and dispatch (explicit `account_id`, the account
+setting in the environment, or one unambiguous account from Wrangler). Applying requires a separate explicit confirmation,
 rechecks the identity and plan, and refuses if a fresh Time Travel bookmark cannot be saved.
 The apply uses only the reviewed SQL files and verifies the migration journal afterward.
 A stored bookmark or scratch rehearsal is not proof this database can be restored. A failed
-or unverified dispatch may have applied some files. The shipped Tauri shortcut is unchanged.
+or unverified dispatch may have applied some files. The shipped Tauri shortcut is unchanged. Run `python3 native-instance-manager/tests/wrangler-d1-loopback.py`
+from the repository after installing Worker dependencies to test the actual CLI against a fake local API.
 
 The Email card checks the HTTPS origin and the two local Worker config files. It does not
 use credentials or deploy. Actual Gmail relay deployment now lives in `osler_core::email_relay`,

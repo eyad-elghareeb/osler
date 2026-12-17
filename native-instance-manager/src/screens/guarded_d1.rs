@@ -19,6 +19,12 @@ fn candidate(source: &str, selection: &str) -> Result<Candidate, Refusal> {
     let doc = source
         .parse::<DocumentMut>()
         .map_err(|_| Refusal::UnsupportedConfig)?;
+    if doc
+        .get("compliance_region")
+        .is_some_and(|item| item.as_str() != Some("public"))
+    {
+        return Err(Refusal::UnsupportedConfig);
+    }
     let targets = doc
         .get("d1_databases")
         .and_then(|item| item.as_array_of_tables())
@@ -79,6 +85,8 @@ pub fn reason(error: &Refusal) -> &'static str {
         Refusal::InvalidProject => "d1Guard.badProject",
         Refusal::UnsupportedConfig => "d1Guard.unsupported",
         Refusal::MissingDatabaseId => "d1Guard.needId",
+        Refusal::MissingAccountId => "d1Guard.needAccount",
+        Refusal::UnsupportedWrangler => "d1Guard.needWrangler",
         Refusal::Changed => "d1Guard.changed",
         Refusal::UnknownIdentity => "d1Guard.unknownIdentity",
         Refusal::IdentityMismatch => "d1Guard.wrongIdentity",
