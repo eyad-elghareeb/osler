@@ -12,6 +12,7 @@ pub mod configure;
 pub mod content;
 pub mod dashboard;
 pub mod instance_gen;
+pub mod migrations;
 pub mod instances;
 pub mod prereq;
 pub mod run_publish;

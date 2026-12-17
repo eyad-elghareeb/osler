@@ -56,6 +56,7 @@ pub struct App {
     wizard: crate::screens::wizard::Wizard,
     cloud: crate::screens::cloud::Cloud,
     run_publish: crate::screens::run_publish::RunPublish,
+    migrations: crate::screens::migrations::Migrations,
     booted: bool,
     /// The project picker's text while it is open. The window asks for a folder
     /// with `rfd`, the same native dialog the Tauri app gets, and this panel is
@@ -124,6 +125,7 @@ impl App {
             wizard: crate::screens::wizard::Wizard::default(),
             cloud: crate::screens::cloud::Cloud::default(),
             run_publish: crate::screens::run_publish::RunPublish::default(),
+            migrations: crate::screens::migrations::Migrations::default(),
             booted: false,
             picker: None,
         }
@@ -1162,6 +1164,7 @@ impl eframe::App for App {
         let wizard = &mut self.wizard;
         let cloud = &mut self.cloud;
         let run_publish = &mut self.run_publish;
+        let migrations = &mut self.migrations;
         ui.scope_builder(
             UiBuilder::new().max_rect(content_rect.shrink2(Vec2::new(28.0, 24.0))),
             |ui| match route {
@@ -1176,6 +1179,7 @@ impl eframe::App for App {
                 Route::Wizard => wizard.ui(ui, lang, theme, ctx),
                 Route::CloudServices => cloud.ui(ui, lang, theme, ctx),
                 Route::RunPublish => run_publish.ui(ui, lang, theme, ctx),
+                Route::Migrations => migrations.ui(ui, lang, theme, ctx),
                 other => screens::stub(ui, lang, other, theme),
             },
         );

@@ -81,12 +81,35 @@ the command it needs:
 | «ترقية إلى مسؤول» / «تخفيض» | `setup_promote_admin` / `setup_demote_admin` |
 | «نشر مرحّل Gmail» | `update_worker_origin`, then `deploy_worker_cli` |
 
+## Run & Publish
+
+The screen is built, four tabs, both languages. What is real on it: the Git tab reads the
+project's `.git` (origin, branch, `git status --porcelain`) and the preview address opens in the
+browser. Everything else answers with its command:
+
+| Tab | Control | Needs |
+| --- | --- | --- |
+| Build | «ابنِ الموقع» / «شغّل الموقع» / «إيقاف» / «امسح السجل» | `run_build`, `run_start`, `stop_runner`, `runner_status` |
+| Git | «حدّث الحالة» / «أضف كل التغييرات» / «احفظ نسخة» / «أرسل إلى GitHub» / «هات أحدث نسخة» | `git_status`, `git_add`, `git_commit`, `git_push`, `git_pull` |
+| GitHub | «سجّل الدخول» / «اخرج» / «المستودعات» / «طلبات الدمج» / «افتح طلب دمج» | `gh_sign_in`, `gh_sign_out`, `gh_list_user_repos`, `gh_list_prs`, `gh_create_pr` |
+| Deploy | «حفظ» / «اختبر الاتصال» / «انشر Pages» / «انشر الـ Worker» / «انشر المنظومة كاملة» / «شغّل النشر على GitHub Actions» / «حالة النشر» / «أوقف النشر» | `set_deploy_config`, `test_deploy_connection`, `deploy_pages_cli`, `deploy_worker_cli`, `deploy_cloudflare_full_stack`, `gh_dispatch_deploy`, `deploy_status`, `stop_runner` |
+
+## Migrations
+
+The screen is built, both languages. Real: the databases the Worker declares, read from
+`cloudflare/worker/wrangler.toml`, and the migration files counted from the directories it names.
+Everything that reaches Cloudflare answers with its command:
+
+| Control | Needs |
+| --- | --- |
+| «تحقق من الحالة» | `d1_migration_status` |
+| «خُد نسخة احتياطية» | `d1_backup` |
+| «طبّق التغييرات المعلّقة» | `d1_apply_migrations` |
+| «ارجع إلى هذه النقطة» / «احفظ نقطة ترجع لها» | `d1_undo_points` / `d1_bookmark` |
+| «حفظ» / «انسخ الـ bucket» / «امسح النسخ الأقدم» (cloud copies) | `r2_backup_set_bucket` / `r2_backup_upload` / `r2_backup_prune` |
+| «اختبر إن الاسترجاع يعمل» / «اختبر إن الاسترجاع يعمل» (proof) | `d1_restore_proof` / `d1_rehearse_restore` |
+
 ## Not built at all
 
-These screens are stubs that say so, in both languages. Each one is a set of commands from
-`PARITY.md` section 14 that nothing in the native window calls yet.
-
-| Screen | What it needs |
-| --- | --- |
-| Run & Publish | four tabs: build, git, GitHub, deploy |
-| Migrations | D1 migration list, apply, rollback, backups, bookmarks, R2 copies |
+Nothing is left as a stub: every one of the ten sidebar screens is built. What remains blocked is
+the commands above, and the shared-backend decision that moves them into `osler-core`.
