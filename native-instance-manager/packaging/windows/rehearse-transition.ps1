@@ -91,7 +91,7 @@ function Show-TransitionError {
 }
 function Show-ProcessTree([int]$Id, [string]$Indent) {
     foreach ($child in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$Id" -ErrorAction SilentlyContinue)) {
-        Write-Output ("{0}child id={1} name='{2}'" -f $Indent, $child.ProcessId, $child.Name)
+        Write-Output ("{0}child id={1} name='{2}' cmd='{3}'" -f $Indent, $child.ProcessId, $child.Name, $child.CommandLine)
         Show-ProcessTree -Id $child.ProcessId -Indent ($Indent + '  ')
     }
 }
@@ -110,7 +110,7 @@ function Show-OslerWindowState([string]$Label) {
     if (!$any) { Write-Output '  no osler-admin process is running' }
     foreach ($line in Get-TopLevelWindowDump) { Write-Output ('  window ' + $line) }
 }
-function Seed-LegacyWindow([switch]$ProbePicker) {
+function Seed-LegacyWindow([switch]$ProbePicker, [string]$ProbeFolder) {
     Stop-FixtureGui
     $oldApp = Start-Process -FilePath $exe -WorkingDirectory $install -PassThru
     [void](Wait-For {
@@ -119,7 +119,7 @@ function Seed-LegacyWindow([switch]$ProbePicker) {
     } 'The exact old GUI did not show its window.')
     Write-Output 'PASS: exact old GUI has a visible main window handle.'
     $seed = @('-NoProfile', '-STA', '-File', (Join-Path $PSScriptRoot 'seed-legacy-ui.ps1'), '-GuiPath', $exe)
-    if ($ProbePicker) { $seed += '-ProbeProjectPicker' }
+    if ($ProbePicker) { $seed += @('-ProbeProjectPicker', '-FixtureFolder', $ProbeFolder) }
     & powershell.exe @seed
     if ($LASTEXITCODE -ne 0) { throw 'The real old GUI could not be populated through its normal controls.' }
 }
@@ -169,7 +169,7 @@ if ($LegacyProbe) {
     Show-OslerWindowState 'legacy probe: app seeded and still open'
     Measure-OldAppClose 'after the fixture drove the real controls'
     Stop-FixtureGui
-    Seed-LegacyWindow -ProbePicker
+    Seed-LegacyWindow -ProbePicker -ProbeFolder (Join-Path $work 'Second Fixture')
     Stop-FixtureGui
     Write-Output 'DIAGNOSTIC: legacy probe finished. Nothing here proves a migration, a project root or a native setting.'
     return

@@ -40,12 +40,18 @@ function Click-OldButton([string]$Pattern, [string]$Purpose) {
 }
 function Set-OldProjectRoot([string]$Folder) {
     Click-OldButton '^Change project root$|^تغيير جذر المشروع$' 'Change project root'
-    $dialogTitle = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Select the Osler project folder')
+    # The picker's own title follows the app's language, so match either.
     $dialog = Wait-For {
-        [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Children, $dialogTitle)
-    } 'The real Windows folder picker did not open.'
-    $editId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, '1148')
-    $editType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)
+        $kids = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)
+        foreach ($k in $kids) {
+            try {
+                if ($k.Current.ClassName -eq '#32770' -and $k.Current.Name -match 'Select the Osler project folder|اختر مجلد مشروع أوسلر') { return $k }
+            } catch [Windows.Automation.ElementNotAvailableException] { }
+        }
+        $null
+    } 'The real Windows folder picker did not open.' 40
+    $editId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationIdProperty], '1148')
+    $editType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.ControlTypeProperty], [Windows.Automation.ControlType]::Edit)
     $editCondition = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@($editId, $editType))
     $edit = $dialog.FindFirst([Windows.Automation.TreeScope]::Descendants, $editCondition)
     if (!$edit) {
@@ -54,9 +60,19 @@ function Set-OldProjectRoot([string]$Folder) {
     }
     if (!$edit) { throw 'Could not identify the native folder picker edit field.' }
     $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Folder)
-    $select = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Select Folder')
-    $button = $dialog.FindFirst([Windows.Automation.TreeScope]::Descendants, $select)
-    if (!$button) { throw 'Could not find Select Folder in the actual picker.' }
+    # The confirm button is the dialog's default button; its label is localized,
+    # so take it by id first and only then by either wording.
+    $buttonType = [Windows.Automation.PropertyCondition]::new([Windows.Automation.ControlTypeProperty], [Windows.Automation.ControlType]::Button)
+    $buttonId = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationIdProperty], '1')
+    $button = $dialog.FindFirst([Windows.Automation.TreeScope]::Descendants, ([Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@($buttonType, $buttonId))))
+    if (!$button) {
+        foreach ($label in @('Select Folder', 'تحديد المجلد', 'اختيار مجلد')) {
+            $byName = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $label)
+            $button = $dialog.FindFirst([Windows.Automation.TreeScope]::Descendants, ([Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]]@($byName, $buttonType))))
+            if ($button) { break }
+        }
+    }
+    if (!$button) { throw 'Could not find the folder picker confirm button.' }
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     [void](Old-Element { param($node) $node.Current.Name -eq 'Second Fixture' } 'the selected Second Fixture project')
 }
@@ -71,38 +87,15 @@ Click-OldButton '^Light$|^فاتحة$' 'Light theme'
 Click-OldButton '^Configure$|^اضبط$' 'Configure after changing the theme'
 Click-OldButton '^App settings$|^إعدادات التطبيق$' 'App settings after changing the theme'
 if ($ProbeProjectPicker) {
+    if (!$FixtureFolder) { throw 'The picker probe needs -FixtureFolder to select.' }
+    if (!(Test-Path -LiteralPath $FixtureFolder -PathType Container)) { throw 'The fixture project folder is missing.' }
     $before = @{}
     foreach ($line in Get-TopLevelWindowDump) { $before[$line] = $true }
-    Click-OldButton '^Change project root$|^تغيير جذر المشروع$' 'Change project root'
-    Write-Output 'PROBE: clicked Change project root on the real old App settings page; watching every top-level window for 60s.'
-    $seen = @{}
-    $deadline = [DateTime]::UtcNow.AddSeconds(60)
-    do {
-        foreach ($line in Get-TopLevelWindowDump) {
-            if (!$before.ContainsKey($line) -and !$seen.ContainsKey($line)) {
-                $seen[$line] = $true
-                Write-Output ('PROBE NEW WINDOW pid|class|visible|title = ' + $line)
-            }
-        }
-        Start-Sleep -Milliseconds 500
-    } while ([DateTime]::UtcNow -lt $deadline)
-    if ($current = Running-Gui) {
-        try {
-            $root = [Windows.Automation.AutomationElement]::FromHandle($current.MainWindowHandle)
-            $items = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
-            foreach ($item in $items) {
-                try {
-                    $name = $item.Current.Name
-                    if ($name -and ($name -match '(?i)error|fail|could not|denied|refus|تعذر|خطأ')) {
-                        Write-Output ('PROBE APP TEXT: ' + $name)
-                    }
-                } catch [Windows.Automation.ElementNotAvailableException] { }
-            }
-        } catch [Windows.Automation.ElementNotAvailableException] { }
-    } else {
-        Write-Output 'PROBE APP TEXT: the old GUI no longer has a window handle.'
+    Set-OldProjectRoot $FixtureFolder
+    foreach ($line in Get-TopLevelWindowDump) {
+        if (!$before.ContainsKey($line)) { Write-Output ('PROBE NEW WINDOW pid|class|visible|title = ' + $line) }
     }
-    Write-Output ('PROBE: {0} new top-level window(s) appeared in 60s.' -f $seen.Count)
+    Write-Output 'PASS: the old app selected the fixture project through its own folder picker.'
     return
 }
 if ($FixtureFolder) {
