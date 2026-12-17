@@ -10,6 +10,7 @@ param(
     [Parameter(Mandatory=$true)][switch]$DisposableWindowsVm
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'window-dump.ps1')
 if (!$DisposableWindowsVm -or !$IsWindows) { throw 'Use a disposable Windows VM with an interactive desktop and PowerShell 7.' }
 if (![Environment]::UserInteractive) { throw 'An interactive Windows desktop is required to verify both GUI launches.' }
 & (Join-Path $PSScriptRoot "test-input-desktop.ps1")
@@ -51,6 +52,20 @@ function Close-FixtureGui {
         [void]$running.CloseMainWindow()
         if (!$running.WaitForExit(20000)) { throw 'Fixture app did not close normally.' }
     }
+}
+function Show-OslerWindowState([string]$Label) {
+    Write-Output "STATE ($Label): the old app's processes and every top-level window on this desktop"
+    $any = $false
+    foreach ($p in @(Get-Process -Name 'osler-admin' -ErrorAction SilentlyContinue)) {
+        $any = $true
+        $path = '<unavailable>'
+        $started = '<unavailable>'
+        try { $path = $p.Path } catch { }
+        try { $started = $p.StartTime } catch { }
+        Write-Output ("  process id={0} path='{1}' window=0x{2:x} title='{3}' started={4}" -f $p.Id, $path, [int64]$p.MainWindowHandle, $p.MainWindowTitle, $started)
+    }
+    if (!$any) { Write-Output '  no osler-admin process is running' }
+    foreach ($line in Get-TopLevelWindowDump) { Write-Output ('  window ' + $line) }
 }
 function Seed-LegacyWindow([switch]$ProbePicker) {
     Close-FixtureGui
@@ -124,7 +139,13 @@ if ((Invoke-Setup $candidate) -eq 0) { throw 'Transition accepted an unsupported
 Check-Sha $nativeSettings $invalidHash
 Check-Sha $exe $legacyExeHash
 Check-Sha $registry $registryHash
-[void](Wait-For { Running-Gui } 'The rejected transition did not leave the old app launchable.')
+Show-OslerWindowState 'right after the refused candidate installer exited'
+try {
+    [void](Wait-For { Running-Gui } 'The rejected transition did not leave the old app launchable.' 90)
+} catch {
+    Show-OslerWindowState 'after waiting for the relaunched old app'
+    throw
+}
 & powershell.exe -NoProfile -STA -File (Join-Path $PSScriptRoot 'seed-legacy-ui.ps1') -GuiPath $exe -AssertArabicOnly
 if ($LASTEXITCODE -ne 0) { throw 'The rejected transition did not reopen the Arabic legacy GUI.' }
 Remove-Item -LiteralPath $nativeSettings
