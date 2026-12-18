@@ -201,6 +201,12 @@ export function questionTableStatements(tableName: string): string[] {
       source_bank TEXT,
       source_platform TEXT,
       source_imported_at INTEGER,
+      -- The source's own ids for this question, when it has more than one: a
+      -- bundle carries the row id, an original id and a content hash, and
+      -- keeping them is what lets a re-import recognise the same question from
+      -- a re-packaged bundle.
+      source_original_id TEXT,
+      source_content_hash TEXT,
       -- Sets: the parent question, the set variant, and the position parsed
       -- from the "Item N of M" marker (0 when the bank does not use one).
       -- Written by the importer and read by nothing yet: no screen groups a
@@ -565,10 +571,10 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
     await bankDb
       .prepare(
         `INSERT INTO ${row.table_name}
-          (id, source_id, source_bank, source_platform, source_imported_at, parent_q_id, question_type, item_index,
+          (id, source_id, source_bank, source_platform, source_imported_at, source_original_id, source_content_hash, parent_q_id, question_type, item_index,
            stem, options, correct, multiple, min_select, max_select, scoring, explanation, tags, difficulty, chapter, exhibits,
            ppl_taken, corr_taken, source_pass_rate, source_difficulty, choice_stats, status, created_at, updated_at, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         questionId,
@@ -576,6 +582,8 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
         loaded.sourceBank,
         body?.source?.platform ?? null,
         nowMs,
+        q.originalId ?? null,
+        q.contentHash ?? null,
         q.parentQId ?? null,
         Number(q.questionType ?? 0),
         Number(q.itemIndex ?? 0),

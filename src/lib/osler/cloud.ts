@@ -2683,3 +2683,62 @@ export function startCloudSync(session: CloudSession): () => void {
   };
   return stopSync;
 }
+
+/* ── D1 question banks (student) ───────────────────────────────────────────
+ *
+ * The student side of a bank: which banks are open, the published questions in
+ * one, and grading. Nothing here decides anything - the server grades, returns
+ * the verdict, the source's published pass rate (labelled as the source's) and
+ * this student's own tally for the bank in hand. Per-bank stats are the
+ * product decision, so no call here asks for a cross-bank figure.
+ */
+
+export interface D1Bank {
+  id: string;
+  slug: string;
+  name: string;
+  questions: number;
+}
+
+export interface D1Question {
+  id: string;
+  stem: string;
+  options: string[];
+  chapter: string | null;
+  difficulty: string | null;
+  parentQId: string | null;
+  questionType: number;
+  itemIndex: number;
+}
+
+export interface D1AnswerResult {
+  correct: boolean;
+  correctAnswers: number[];
+  explanation: string | null;
+  /** The source bank's own published numbers, never this student's. */
+  source: { passRate: number; sample: number | null } | null;
+  /** This student's tally for this bank only. */
+  bankStats: { answered: number; correct: number };
+}
+
+export async function listD1Banks(): Promise<{ banks: D1Bank[] }> {
+  return requestWithAuthRetry<{ banks: D1Bank[] }>("/v1/question-banks");
+}
+
+export async function listD1Questions(
+  bankId: string,
+  opts: { page?: number; limit?: number } = {},
+): Promise<{ bank: { id: string; name: string; slug: string }; questions: D1Question[]; total: number; page: number; limit: number }> {
+  const params = new URLSearchParams();
+  if (opts.page) params.set("page", String(opts.page));
+  if (opts.limit) params.set("limit", String(opts.limit));
+  const qs = params.toString();
+  return requestWithAuthRetry(`/v1/question-banks/${encodeURIComponent(bankId)}/questions${qs ? `?${qs}` : ""}`);
+}
+
+export async function answerD1Question(bankId: string, questionId: string, chosen: number[]): Promise<D1AnswerResult> {
+  return requestWithAuthRetry<D1AnswerResult>(`/v1/question-banks/${encodeURIComponent(bankId)}/answer`, {
+    method: "POST",
+    body: JSON.stringify({ questionId, chosen }),
+  });
+}
