@@ -541,6 +541,26 @@ export interface QuestionBankSummary {
   bindingAvailable?: boolean;
 }
 
+/** A backfill source: a pack already on the instance, or the questions a PDF
+ *  import review accepted. */
+export type BackfillRequest =
+  | { source: { kind: "pack"; key: string; platform?: string } }
+  | { source: { kind: "questions"; label?: string; platform?: string; questions: unknown[] } };
+
+export interface BackfillPreview {
+  insert: number;
+  skipped: number;
+  failed: number;
+  skippedByReason: Record<string, number>;
+  failedByReason: Record<string, number>;
+  signature: string;
+  sourceBank: string;
+  target: { id: string; name: string; tableName: string; currentCount: number };
+  sample: { id: string | null; stem: string }[];
+  skippedSample: { id: string | null; reason: string }[];
+  failedSample: { id: string | null; reason: string }[];
+}
+
 export const adminApi = {
   // Identity
   me:              ()                            => req<AdminIdentity>("/v1/admin/me"),
@@ -553,6 +573,12 @@ export const adminApi = {
                                                     req<{ bank: QuestionBankSummary }>("/v1/admin/question-banks", "POST", input),
   updateQuestionBank: (id: string, patch: { status?: QuestionBankSummary["status"]; name?: string }) =>
                                                     req<{ bank: QuestionBankSummary }>(`/v1/admin/question-banks/${encodeURIComponent(id)}`, "PATCH", patch),
+  // Backfill: the preview and the apply are the same plan server-side; the
+  // apply must send back the signature it was shown.
+  questionBankBackfillPreview: (id: string, body: BackfillRequest) =>
+                                                    req<{ preview: BackfillPreview }>(`/v1/admin/question-banks/${encodeURIComponent(id)}/backfill/preview`, "POST", body),
+  questionBankBackfillApply: (id: string, body: BackfillRequest & { signature: string }) =>
+                                                    req<{ applied: { inserted: number; skipped: number; failed: number; signature: string } }>(`/v1/admin/question-banks/${encodeURIComponent(id)}/backfill/apply`, "POST", body),
 
   // Stats (admin only)
   stats:           ()                            => req<AdminStats>("/v1/admin/stats"),
