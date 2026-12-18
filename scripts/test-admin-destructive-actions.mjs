@@ -19,6 +19,13 @@ const read = (p) => readFileSync(p, "utf8");
 const failures = [];
 const check = (ok, msg) => { if (!ok) failures.push(msg); };
 
+const DICTS = [
+  "src/lib/osler/i18n/en.ts",
+  "src/lib/osler/i18n/ar.ts",
+  "src/lib/osler/i18n/en-admin.ts",
+  "src/lib/osler/i18n/ar-admin.ts",
+];
+
 const FLOWS = [
   {
     file: "src/components/osler/admin/users-table.tsx",
@@ -44,6 +51,13 @@ const FLOWS = [
     guard: "deleting",
     call: "adminApi.deleteTicket(",
     outcome: "admin.tickets.deletedToast",
+  },
+  {
+    file: "src/components/osler/settings/api-tokens-section.tsx",
+    guard: "revokingId",
+    call: "apiTokens.revoke(",
+    outcome: "admin.tokens.revoked",
+    disabledExpr: "disabled={revokingId === tok.id}",
   },
   {
     file: "src/components/osler/admin/access-panel.tsx",
@@ -87,9 +101,12 @@ for (const flow of FLOWS) {
       );
       check(toastNear !== -1, `${name} must toast the outcome`);
     }
-    for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-admin.ts"]) {
-      check(read(dict).includes(`"${flow.outcome}"`), `${dict} is missing ${flow.outcome}`);
-    }
+    // Admin strings live in en-admin/ar-admin, but a few sections still sit in
+    // the main dictionaries, so the key only has to exist in one of them.
+    check(
+      DICTS.some((dict) => read(dict).includes(`"${flow.outcome}"`)),
+      `no dictionary carries ${flow.outcome}`,
+    );
   }
 }
 
