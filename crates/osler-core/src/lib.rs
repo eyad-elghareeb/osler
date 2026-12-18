@@ -49,6 +49,7 @@ pub mod patch_backups;
 pub mod local_patch;
 pub mod platform;
 pub mod prereq;
+pub mod local_storage;
 pub mod profile_bridge;
 pub mod proc;
 pub mod r2_index;

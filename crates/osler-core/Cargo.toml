@@ -22,6 +22,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 sha2 = "0.10"
+# Reads the old admin window's Local Storage database directly, offline: a pure
+# Rust LevelDB with the snappy compressor Chromium writes with.
+rusty-leveldb = "4"
 
 # Windows keeps standing credentials in the Credential Manager (DPAPI-encrypted
 # per user) rather than in a plaintext file — see src/secret_store.rs. Both

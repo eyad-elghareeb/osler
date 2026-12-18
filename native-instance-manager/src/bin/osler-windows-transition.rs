@@ -453,6 +453,76 @@ mod windows {
         }
     }
 
+    /// The saved preferences, read straight from the copy of the old Local
+    /// Storage database: no window, no browser, nothing to wait for.
+    fn read_saved_preferences(
+        stage: &Path,
+    ) -> Result<osler_core::profile_bridge::TauriProfile, osler_core::local_storage::ReadError> {
+        let dir = stage
+            .join("webview-copy")
+            .join("EBWebView")
+            .join("Default")
+            .join("Local Storage")
+            .join("leveldb");
+        let preferences = osler_core::local_storage::read_preferences(&dir)?;
+        let mut profile = serde_json::Map::new();
+        profile.insert("format".into(), "osler-tauri-profile".into());
+        profile.insert("version".into(), 1.into());
+        for (key, field) in [
+            ("osler-admin-lang", "lang"),
+            ("osler-admin-theme", "theme"),
+            ("osler-admin-project-root", "projectRoot"),
+            ("osler-admin-console-base", "adminConsoleBase"),
+            ("osler-actions-repo", "actionsRepo"),
+            ("osler-actions-ref", "actionsRef"),
+            ("osler-actions-instance", "actionsInstance"),
+            ("osler-admin-migrate-repo", "migrateRepo"),
+            ("osler-admin-migrate-ref", "migrateRef"),
+        ] {
+            if let Some(value) = preferences.get(key) {
+                profile.insert(field.into(), value.clone().into());
+            }
+        }
+        let json = serde_json::Value::Object(profile).to_string();
+        osler_core::profile_bridge::TauriProfile::parse(json.as_bytes())
+            .map_err(|why| osler_core::local_storage::ReadError::Unreadable(why.to_string()))
+    }
+
+    /// The fallback for an installation with no Local Storage database to read:
+    /// the small window that reads the same preferences through the browser.
+    fn read_preferences_with_the_window(
+        stage: &Path,
+        bridge: &Path,
+        config: &Path,
+        roots: &osler_core::desktop_transition::Roots,
+    ) -> Result<Option<osler_core::desktop_transition::SettingsStage>, String> {
+        // The bridge runs without a window, so its own words are the only way to
+        // tell a slow start from a broken one.
+        let log = config.join("profile-bridge.log");
+        let out = fs::File::create(&log).map_err(|e| e.to_string())?;
+        let err = out.try_clone().map_err(|e| e.to_string())?;
+        let mut child = Command::new(bridge)
+            .arg(stage)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(Stdio::from(out))
+            .stderr(Stdio::from(err))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        if let Err(error) = wait(&mut child, Duration::from_secs(75)) {
+            let said = fs::read_to_string(&log).unwrap_or_default();
+            let said = said.trim();
+            return Err(if said.is_empty() {
+                error
+            } else {
+                format!("{error} {said}")
+            });
+        }
+        let exported = fs::read(stage.join("legacy-ui.json"))
+            .map_err(|_| "No valid profile export was produced.")?;
+        let profile = TauriProfile::parse(&exported)?;
+        desktop_transition::stage_profile(roots, &profile)
+    }
+
     fn wait(child: &mut Child, time: Duration) -> Result<(), String> {
         let deadline = Instant::now() + time;
         while Instant::now() < deadline {
@@ -581,31 +651,13 @@ mod windows {
         };
         let result = (|| {
             let settings = if copy_storage(local.data_local_dir(), &stage)? {
-                // The bridge runs without a window, so its own words are the only
-                // way to tell a slow start from a broken one.
-                let log = config.join("profile-bridge.log");
-                let out = fs::File::create(&log).map_err(|e| e.to_string())?;
-                let err = out.try_clone().map_err(|e| e.to_string())?;
-                let mut child = Command::new(&bridge)
-                    .arg(&stage)
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .stdout(Stdio::from(out))
-                    .stderr(Stdio::from(err))
-                    .spawn()
-                    .map_err(|e| e.to_string())?;
-                if let Err(error) = wait(&mut child, Duration::from_secs(75)) {
-                    let said = fs::read_to_string(&log).unwrap_or_default();
-                    let said = said.trim();
-                    return Err(if said.is_empty() {
-                        error
-                    } else {
-                        format!("{error} {said}")
-                    });
+                match read_saved_preferences(&stage) {
+                    Ok(profile) => desktop_transition::stage_profile(&roots, &profile)?,
+                    Err(osler_core::local_storage::ReadError::Missing) => {
+                        read_preferences_with_the_window(&stage, &bridge, &config, &roots)?
+                    }
+                    Err(error) => return Err(error.to_string()),
                 }
-                let exported = fs::read(stage.join("legacy-ui.json"))
-                    .map_err(|_| "No valid profile export was produced.")?;
-                let profile = TauriProfile::parse(&exported)?;
-                desktop_transition::stage_profile(&roots, &profile)?
             } else {
                 None
             };
