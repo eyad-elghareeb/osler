@@ -13,6 +13,8 @@ import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, fil
 import type { AnyContent, EngineType, ContentTreeNode, ProgressResolution } from "@/lib/osler/types";
 import { RetakeResolutionDialog } from "@/components/osler/qbank/retake-resolution-dialog";
 import { storage, sessions, quizSettings as quizSettingsStore, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
+import { decideResume } from "@/lib/osler/qbank/resume";
+import { useToast } from "@/hooks/use-toast";
 import { buildArticleDisplayTree, listAllArticles, loadArticleTree } from "@/lib/osler/articles";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -223,6 +225,7 @@ export function QBankStudio({
   const [, force] = React.useReducer((x) => x + 1, 0);
   const pendingQuestionLimitRef = React.useRef(0);
   const { t } = useI18n();
+  const { toast } = useToast();
   const { openLightbox } = useLightbox();
 
   // ── Per-question timing (pause-adjusted, idle-aware) ────────────────
@@ -595,15 +598,15 @@ export function QBankStudio({
   // restore effect and the in-progress Resume actions in Tracker/Home).
   const resumeActiveSession = React.useCallback((saved?: SessionData | null) => {
     const candidate = saved ?? (sessions.getActive() as SessionData | null);
-    if (
-      candidate &&
-      candidate.sessionId &&
-      !candidate.completedAt &&
-      !candidate.isReview &&
-      Array.isArray(candidate.questions) &&
-      candidate.questions.length > 0 &&
-      Date.now() - (candidate.startedAt ?? 0) < 7 * 24 * 60 * 60 * 1000
-    ) {
+    // A timed session with no stored deadline cannot resume as timed: the
+    // runner would count elapsed time with no expiry, which is an untimed exam
+    // wearing a timed exam's label. Resume the attempt - the answers are real -
+    // and say the clock is gone, rather than inventing a deadline.
+    const decision = decideResume(candidate as SessionData | null);
+    if (decision.resume && candidate) {
+      if (decision.timerLost) {
+        toast({ title: t("qbank.session.timerLost") });
+      }
       restoreBlockedRef.current = true;
       keepProgressOnExitRef.current = false;
       // Clear the dismissed flag — the user is back in the quiz, so if they

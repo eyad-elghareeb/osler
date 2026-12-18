@@ -748,6 +748,7 @@ export const ar = {
     "qbank.session.backToHub": "العودة إلى بنك الأسئلة",
     "qbank.session.tutorMode": "وضع المعلم",
     "qbank.session.timedMode": "وضع موقوت",
+    "qbank.session.timerLost": "هذه الجلسة الموقوتة بلا موعد نهائي محفوظ، لذا تُستأنف دون مؤقّت. إجاباتك محفوظة.",
     "qbank.session.timeRemaining": "الوقت المتبقي",
     "qbank.session.elapsed": "الوقت المنقضي",
     "qbank.session.pause": "إيقاف مؤقت",

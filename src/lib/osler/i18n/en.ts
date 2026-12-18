@@ -748,6 +748,7 @@ export const en = {
     "qbank.session.backToHub": "Back to Q-Bank",
     "qbank.session.tutorMode": "Tutor mode",
     "qbank.session.timedMode": "Timed mode",
+    "qbank.session.timerLost": "This timed session has no stored deadline, so it resumes without a clock. Your answers are kept.",
     "qbank.session.timeRemaining": "Time remaining",
     "qbank.session.elapsed": "Elapsed",
     "qbank.session.pause": "Pause",
