@@ -586,7 +586,7 @@ mod windows {
                     .creation_flags(CREATE_NO_WINDOW)
                     .spawn()
                     .map_err(|e| e.to_string())?;
-                wait(&mut child, Duration::from_secs(30))?;
+                wait(&mut child, Duration::from_secs(75))?;
                 let exported = fs::read(stage.join("legacy-ui.json"))
                     .map_err(|_| "No valid profile export was produced.")?;
                 let profile = TauriProfile::parse(&exported)?;

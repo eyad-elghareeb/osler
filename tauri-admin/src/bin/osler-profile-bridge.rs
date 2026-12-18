@@ -52,9 +52,11 @@ mod windows {
         if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 || destination.exists() {
             return 2;
         }
-        // Hard stop if the expected local IPC never succeeds.
+        // Hard stop if the expected local IPC never succeeds. A cold browser
+        // start on a fresh machine measured longer than 25 seconds, which failed
+        // the update for no reason the owner could act on.
         std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_secs(25));
+            std::thread::sleep(Duration::from_secs(60));
             std::process::exit(5);
         });
         let run = tauri::Builder::default()
