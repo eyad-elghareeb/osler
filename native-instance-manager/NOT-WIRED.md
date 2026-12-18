@@ -17,7 +17,7 @@ Two rules that keep this list honest:
 | Control | Needs |
 | --- | --- |
 | «نفّذ الترقية» (`upgrade.run`) | the run itself: back up every database, copy the content bucket, snapshot the files it replaces, copy the new files, apply the pending migrations, record the version, then read it back. The order and every refusal are already shared (`osler_core::upgrade`); the commands that carry them out are still in `tauri-admin/src/upgrade.rs` |
-| the plan's pending migrations and changed-file count | `wrangler` migration status and a core-update diff: this window gathers the recorded version, the declared databases and whether `CONTENT_BACKUP` is bound, and nothing else, so a plan here always reports no pending work |
+| the plan's pending migrations and changed-file count | `wrangler` migration status and a core-update diff. This window gathers the recorded version, the declared databases and whether `CONTENT_BACKUP` is bound, and nothing else, so its plan says the work is unknown here rather than that there is none (`Unknowns` in `osler_core::upgrade`, with a test for exactly that) |
 
 ## Instance Generator — step 3, Cloudflare
 

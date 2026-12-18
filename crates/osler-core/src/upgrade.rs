@@ -68,7 +68,27 @@ fn step(id: &str, title: &str, detail: impl Into<String>) -> UpgradeStep {
 /// Refusals are sentences a person can act on. They are collected rather than
 /// returned one at a time, so an admin sees all of them at once instead of
 
+/// The inputs a caller could not gather. A plan built without them cannot tell
+/// "there is no work" from "this window cannot see the work", and those are
+/// different things to tell an admin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unknowns {
+    pub pending_migrations: bool,
+    pub files_changed: bool,
+}
+
 pub fn plan_upgrade(input: &UpgradeInput) -> UpgradePlan {
+    build(input, true)
+}
+
+/// The same plan, for a caller that could not gather every input. The difference
+/// is one sentence: where the full planner would say there is nothing to do, this
+/// one says the work is unknown here.
+pub fn plan_upgrade_with_unknowns(input: &UpgradeInput, unknowns: Unknowns) -> UpgradePlan {
+    build(input, !(unknowns.pending_migrations || unknowns.files_changed))
+}
+
+fn build(input: &UpgradeInput, work_known: bool) -> UpgradePlan {
     let mut refusals: Vec<String> = Vec::new();
 
     let to_version = input.to_version.trim().to_string();
@@ -113,7 +133,12 @@ pub fn plan_upgrade(input: &UpgradeInput) -> UpgradePlan {
     }
 
     let nothing_to_do = input.pending_migrations.is_empty() && input.files_changed == 0;
-    if nothing_to_do {
+    if !work_known {
+        refusals.push(
+            "This window cannot see which migrations are pending or how many files a core update would change, so it cannot tell whether there is work to do. That is unknown here, not none."
+                .to_string(),
+        );
+    } else if nothing_to_do {
         refusals.push(format!(
             "Nothing to do: no files would change and no migrations are pending for {}.",
             if input.databases.is_empty() {
@@ -301,5 +326,25 @@ mod upgrade_tests {
         assert!(!plan.can_run);
         // Target, recorded version, content bucket, no databases, nothing to do.
         assert!(plan.refusals.len() >= 5, "{:?}", plan.refusals);
+    }
+
+    #[test]
+    fn a_plan_that_could_not_see_the_work_says_unknown_rather_than_none() {
+        let mut input = base();
+        input.pending_migrations.clear();
+        input.files_changed = 0;
+        // With every input known, this is the "nothing to do" case.
+        let known = plan_upgrade(&input);
+        assert!(!known.can_run);
+        assert!(known.refusals.iter().any(|r| r.starts_with("Nothing to do:")));
+
+        // With two of them unknown, the same input must not claim there is no work.
+        let unknown = plan_upgrade_with_unknowns(
+            &input,
+            Unknowns { pending_migrations: true, files_changed: true },
+        );
+        assert!(!unknown.can_run);
+        assert!(unknown.refusals.iter().any(|r| r.contains("That is unknown here, not none.")));
+        assert!(!unknown.refusals.iter().any(|r| r.starts_with("Nothing to do:")));
     }
 }

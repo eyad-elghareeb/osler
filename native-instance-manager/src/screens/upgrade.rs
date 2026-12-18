@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 
-use osler_core::upgrade::{plan_upgrade, UpgradeInput, UpgradePlan};
+use osler_core::upgrade::{plan_upgrade_with_unknowns, Unknowns, UpgradeInput, UpgradePlan};
 use osler_core::upgrade_probe::{self, RecordedVersion};
 
 use egui::Vec2;
@@ -76,6 +76,7 @@ impl Upgrade {
         let mut to_version = self.to_version.clone();
         let mut content_confirmed = self.content_confirmed;
         let mut check = false;
+        let can_run = self.plan.as_ref().is_some_and(|plan| plan.can_run) && self.content_confirmed;
 
         ui.with_layout(column(lang), |ui| {
             ui.add_space(24.0);
@@ -150,13 +151,12 @@ impl Upgrade {
                         check = true;
                     }
                     ui.add_space(8.0);
-                    // Drawn, and not available: the run's commands are still in
-                    // the Tauri backend. NOT-WIRED.md carries the row.
-                    let _ = crate::screens::content::primary_button_for(
-                        ui,
-                        theme,
-                        i18n::t(lang, "upgrade.run"),
-                    );
+                    // Drawn, and unavailable. The page disables it until the plan
+                    // can run and the content backup is confirmed; here it stays
+                    // unavailable because the run's own commands are still in the
+                    // Tauri backend (NOT-WIRED.md). A button that looks pressable
+                    // and does nothing is worse than one that says it cannot.
+                    run_button(ui, theme, i18n::t(lang, "upgrade.run"), can_run);
                 });
             });
 
@@ -191,7 +191,7 @@ impl Upgrade {
         let Some(rx) = self.gathering.take() else { return };
         match rx.try_recv() {
             Ok(facts) => {
-                self.plan = Some(plan_upgrade(&UpgradeInput {
+                self.plan = Some(plan_upgrade_with_unknowns(&UpgradeInput {
                     from_version: facts.from_version,
                     to_version: self.to_version.trim().to_string(),
                     databases: facts.databases,
@@ -201,7 +201,7 @@ impl Upgrade {
                     files_changed: 0,
                     content_backup_bound: facts.content_backup_bound,
                     flagged_migrations: Vec::new(),
-                }));
+                }, Unknowns { pending_migrations: true, files_changed: true }));
             }
             Err(mpsc::TryRecvError::Empty) => self.gathering = Some(rx),
             Err(mpsc::TryRecvError::Disconnected) => {}
@@ -318,3 +318,29 @@ fn card(ui: &mut egui::Ui, lang: Lang, theme: Theme, add: impl FnOnce(&mut egui:
 
 #[allow(dead_code)]
 fn _unused(_: Vec2) {}
+
+/// The primary button, or the same shape in the "cannot be pressed" colours.
+/// `content::primary_button_for` always draws a live button, so an unavailable
+/// one is drawn here rather than left looking pressable.
+fn run_button(ui: &mut egui::Ui, theme: Theme, label: &str, enabled: bool) -> bool {
+    if enabled {
+        return crate::screens::content::primary_button_for(ui, theme, label);
+    }
+    // The page disables the button and the browser dims the same fill, so the
+    // shape stays the primary one and only its strength drops.
+    let palette = theme.palette();
+    let fill = palette.primary.gamma_multiply(0.45);
+    let ink = palette.primary_foreground.gamma_multiply(0.55);
+    let galley = crate::text::galley(ui, label.to_string(), egui::FontId::proportional(13.0), ink);
+    let size = Vec2::new(galley.size().x + 28.0, galley.size().y + 16.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS,
+        fill,
+        egui::Stroke::new(1.0, fill),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ink);
+    false
+}
