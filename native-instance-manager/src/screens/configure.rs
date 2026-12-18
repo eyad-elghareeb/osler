@@ -1418,7 +1418,7 @@ impl Configure {
             card(ui, lang, theme, |ui| {
                 ui.add(
                     Label::new(i18n::t(lang, "config.title"))
-                        .font(TextRole::Headline)
+                        .text_size(18.0)
                         .color(theme.muted()),
                 );
             });
@@ -1429,7 +1429,7 @@ impl Configure {
         // is the window's, this one is the editor's.
         ui.add(
             Label::new(i18n::t(lang, "config.title"))
-                .font(TextRole::Title2)
+                .text_size(20.0)
                 .color(theme.text()),
         );
         ui.add_space(4.0);
@@ -1459,7 +1459,7 @@ impl Configure {
             InnerTab::Site => {
                 let save = false;
                 card(ui, lang, theme, |ui| {
-                    ui.add(Label::new(i18n::t(lang, "config.tab.site")).font(TextRole::Headline));
+                    ui.add(Label::new(i18n::t(lang, "config.tab.site")).text_size(18.0));
                     ui.add_space(10.0);
                     let keys = [
                         ("config.site.name", "config.site.nameHelp"),
@@ -1488,7 +1488,7 @@ impl Configure {
                     card(ui, lang, theme, |ui| {
                         ui.add(
                             Label::new(i18n::t(lang, "config.tab.engines"))
-                                .font(TextRole::Headline),
+                                .text_size(18.0),
                         );
                         ui.add_space(8.0);
                         ui.add(
@@ -1516,7 +1516,7 @@ impl Configure {
                     card(ui, lang, theme, |ui| {
                         ui.add(
                             Label::new(i18n::t(lang, "config.tab.cloud"))
-                                .font(TextRole::Headline),
+                                .text_size(18.0),
                         );
                         ui.add_space(8.0);
                         ui.add(
@@ -1593,7 +1593,7 @@ impl Configure {
                     card(ui, lang, theme, |ui| {
                         ui.add(
                             Label::new(i18n::t(lang, "config.tab.email"))
-                                .font(TextRole::Headline),
+                                .text_size(18.0),
                         );
                         ui.add_space(8.0);
                         ui.add(
@@ -1622,7 +1622,7 @@ impl Configure {
                     card(ui, lang, theme, |ui| {
                         ui.add(
                             Label::new(i18n::t(lang, "config.tab.raw"))
-                                .font(TextRole::Headline),
+                                .text_size(18.0),
                         );
                         ui.add_space(8.0);
                         ui.add(
@@ -1688,7 +1688,7 @@ impl Configure {
                     card(ui, lang, theme, |ui| {
                         ui.add(
                             Label::new(i18n::t(lang, "config.tab.curriculum"))
-                                .font(TextRole::Headline),
+                                .text_size(18.0),
                         );
                         ui.add_space(8.0);
                         ui.add(
@@ -1794,7 +1794,7 @@ impl Configure {
                     card(ui, lang, theme, |ui| {
                         ui.add(
                             Label::new(i18n::t(lang, "config.tab.themes"))
-                                .font(TextRole::Headline),
+                                .text_size(18.0),
                         );
                         ui.add_space(12.0);
 
@@ -1875,7 +1875,7 @@ impl Configure {
                     card(ui, lang, theme, |ui| {
                         ui.add(
                             Label::new(i18n::t(lang, "config.tab.defaults"))
-                                .font(TextRole::Headline),
+                                .text_size(18.0),
                         );
                         ui.add_space(12.0);
 

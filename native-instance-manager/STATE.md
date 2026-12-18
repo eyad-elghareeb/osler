@@ -47,7 +47,7 @@ screen, language and theme.
 | --- | --- |
 | Instances, English dark | One difference found and fixed: the sidebar footer was missing the GitHub row the page has above the version, and the version was a hardcoded string instead of the crate's own. Both rows now land on the reference's own lines (836-849 and 866-873), measured on the pixels. Remaining difference: the language toggle's "A" is a slightly different glyph at this size. |
 | Instances, Arabic light | The same footer fix, mirrored: the label sits right and the icon to its right, as the page does in Arabic. |
-| Configure, English dark | The three gaps are fixed and compared again: the editor's own "Configuration Editor" heading and subtitle above its tabs, the setup strip ("The setup wizard has not been finished...", "Settings file version 1", "Finish setup"), and the fields inside their card. The strip's Finish setup asks the window for the wizard. Remaining differences: the reference's strip has no visible dot because the page's stylesheet never defines `--warning`, so `background: var(--warning)` renders nothing; this window draws the dot in the palette's accent, which is a deliberate difference and the one thing here that is not a pixel match. The card's own heading and help text are a point smaller in the window than in the reference. |
+| Configure, English dark | The three gaps are fixed and compared again: the editor's own "Configuration Editor" heading and subtitle above its tabs, the setup strip ("The setup wizard has not been finished...", "Settings file version 1", "Finish setup"), and the fields inside their card. The strip's Finish setup asks the window for the wizard. Remaining differences: the strip's dot, which is the one deliberate difference (below); and the card's rows sit a little further apart, so the window shows one field more before the fold than the reference does. |
 | Sidebar, every screen | The reference sidebar has eleven rows, including "Upgrade" between Instance Updater and Configure. The native sidebar had ten. Being built now: the planner is in `crates/osler-core/src/upgrade.rs` (moved out of the Tauri backend, seven tests, the same order and the same refusals), the screen itself is next. |
 | Upgrade, English dark | Unfinished, not done: it cannot run an upgrade yet. Drawn and compared. The heading, subtitle, the form card with the version field and its hint, the content-backup checkbox with its hint, and both buttons inside the card all match the reference's layout. Check the plan runs the shared planner: on the fixture it produces the plan card with "From no recorded version to v1.1.0", the four honest refusals, and the steps in order. Differences: the checkbox is the window's own, not the browser's, so its box is drawn slightly heavier. Run the upgrade is drawn unavailable, in the page's disabled colours, because its commands are still in the Tauri backend; NOT-WIRED.md carries that row and the two inputs the plan cannot see. Until both are wired this screen is not 1:1, whatever it looks like. |
 | Content, Dashboard, Wizard, Instance, Instance Updater, Admin, Cloud Services, Run and Publish, Migrations, Prerequisites | Rendered; references not yet taken. The harness can now take them (`ROUTES="configure content ..." ./harness/run.sh`), so no capture from the owner's machine is needed. |
@@ -60,6 +60,15 @@ screen, language and theme.
 | The controls in `NOT-WIRED.md`. | 189 lines of drawn controls whose commands still live in the Tauri backend. |
 | The full visual audit. | Screen-by-screen comparison against the Tauri reference renders, on the Linux fixture. |
 | A first-install native installer. | Only the transition installer exists, so there is nothing that puts the native app on a machine with no Osler. |
+
+## Deliberate differences from the reference
+
+Places where the window does not match the Tauri app's rendering on purpose. Each one needs a
+reason that survives the next person who notices the mismatch and reaches for "fix".
+
+| Where | Difference | Why |
+| --- | --- | --- |
+| Configure, the setup strip's dot | The reference draws no dot; this window draws one in the palette's accent. | The page writes `background: var(--warning)` and its stylesheet never defines `--warning`, so its dot has never rendered. An amber dot is what tells an admin at a glance that the settings still hold their starting values, so it stays. Matching the reference here would mean reproducing a bug. |
 
 ## The version the app reports
 
