@@ -75,6 +75,7 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, clearExamAssetAccessCache, type ExamRouteCtx } from "./exams";
 import { ensureExamSchema, examDb } from "./exams";
 import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
+import { markSearchDirty, refreshCategory, refreshDirtyCategories, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
 import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionIntentAuditDetail, completeAccountDeletion, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
@@ -4459,6 +4460,12 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
     httpMetadata: { contentType: "application/json" },
   });
   await propagateContentVersion(env, updatedManifest.version);
+  // Any manifest change is a content change, and this is the one place every
+  // publish, unpublish, rename, delete, adopt and backfill passes through. The
+  // search index is marked stale with a single row write and rebuilt out of
+  // band (hourly cron, or an admin asking for it) so a slow or failing index can
+  // never slow down or fail a publish. Deliberately not awaited for its result.
+  await markSearchDirty(env, [category], now()).catch(() => {});
   // Manifest put + version read/write: count the write-side ops so callers
   // sharing this ledger keep an honest wall.
   if (ledger) ledger.used += 3;
@@ -7594,6 +7601,36 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     return json({ error: "Not found" }, 404, origin, log);
   }
 
+  /* ── Search index (admin only): /v1/admin/search* ──
+   * The index rebuilds itself on the hourly cron from the dirty flag a publish
+   * sets. This is the "now" button: it rebuilds one category (or every
+   * searchable one) and answers with what actually landed, so an admin can tell
+   * "indexed 412 questions" apart from "it quietly did nothing". */
+  if (path.startsWith("/v1/admin/search")) {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (request.method === "GET" && path === "/v1/admin/search/status") {
+      return json(await searchStatus(env.DB), 200, origin, { ...log, cacheControl: "no-store" });
+    }
+    if (request.method === "POST" && path === "/v1/admin/search/reindex") {
+      const body = await readJson(request).catch(() => ({} as any));
+      const requested = typeof body?.category === "string" ? body.category.trim() : "";
+      const categories = requested ? [requested] : [...SEARCH_CATEGORIES];
+      const results: Array<Record<string, unknown>> = [];
+      for (const category of categories) {
+        if (!(SEARCH_CATEGORIES as readonly string[]).includes(category)) {
+          results.push({ category, error: "not_searchable" });
+          continue;
+        }
+        results.push({ ...(await refreshCategory(env, category)) });
+      }
+      const documents = results.reduce((n, r) => n + Number(r.documents ?? 0), 0);
+      const failed = results.filter((r) => r.error).length;
+      await auditLog(env, session!.user.id, "search_reindex", requested || null, { documents, categories, failed }, log);
+      return json({ ok: failed === 0, results, documents }, 200, origin, log);
+    }
+    return json({ error: "Not found" }, 404, origin, log);
+  }
+
   /* ── Exam mode (admin only): /v1/admin/exams* ── */
   if (path.startsWith("/v1/admin/exams")) {
     const examCtx: ExamRouteCtx = {
@@ -10719,6 +10756,16 @@ export default {
       ctx.waitUntil(backfillStoredSessionQuality(env));
       return;
     }
+    // Rebuild any category a publish has marked stale. Bounded by the same
+    // bulk-op ledger as every other sweep: it stops with headroom left and the
+    // category stays dirty for the next run, so it converges instead of dying
+    // on the subrequest cap.
+    ctx.waitUntil(
+      refreshDirtyCategories(env).then((results) => {
+        const failed = results.filter((r) => r.error);
+        if (failed.length) console.error("search index refresh incomplete", failed);
+      }).catch((e) => console.error("search index refresh failed", e)),
+    );
     ctx.waitUntil(cleanupStale(env));
     ctx.waitUntil(reconcileAccountDeletions(env));
     ctx.waitUntil(processScheduledContent(env));
@@ -10777,6 +10824,34 @@ export default {
       // ── Public health check ──
       if (request.method === "GET" && url.pathname === "/v1/health") {
         return json({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true" }, 200, origin, { requestId: log.requestId, cacheControl: "public, max-age=60" });
+      }
+
+      // ── Content search (students only) ──────────────────────────────────
+      // Full-text search over published content. Authorized exactly like the
+      // content files themselves — search must never become a way around the
+      // content gate, so it asks `contentAccessGranted` (guest credential or
+      // session) before it touches the index, and it can only ever return text
+      // that is already published and readable by the same caller.
+      if (request.method === "GET" && url.pathname === "/v1/search") {
+        if (!(await contentAccessGranted(request, env, ctx, url))) return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
+        // Its own bucket: a search fires per keystroke burst, and charging it to
+        // `content` would let typing starve the manifest fetches behind it.
+        if (!rateLimit(clientIp(request), "content:search")) {
+          return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
+        const rawQuery = (url.searchParams.get("q") ?? "").slice(0, 200);
+        const rawLimit = Number.parseInt(url.searchParams.get("limit") ?? "", 10);
+        const rawOffset = Number.parseInt(url.searchParams.get("offset") ?? "", 10);
+        const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, rawLimit)) : 20;
+        const offset = Number.isFinite(rawOffset) ? Math.min(500, Math.max(0, rawOffset)) : 0;
+        const outcome = await searchContent(env.DB, { query: rawQuery, limit, offset });
+        if (!outcome.ok) {
+          // A failed search is never an empty page. `code` is what the panel
+          // branches on, so "could not search" can never render as "no results"
+          // — the exact defect this feature replaces.
+          return json({ error: "Search is unavailable right now", code: "search_unavailable", detail: outcome.error }, 503, origin, log);
+        }
+        return json({ query: rawQuery, ...outcome.page }, 200, origin, { ...log, cacheControl: "no-store" });
       }
 
       // ── Published-content edit events ──

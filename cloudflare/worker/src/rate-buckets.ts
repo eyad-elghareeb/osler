@@ -60,6 +60,13 @@ export const RATE_LIMIT_MAX = {
   // on a client timer and would otherwise compete with the manifest/asset
   // fetches that actually paint the page.
   "content:edits": 600,
+  // Content search. Typing in the search panel fires a request per debounce
+  // window, and a lecture hall shares one egress IP, so this cannot share the
+  // 240/min `content` budget without a room of students starving their own
+  // manifest fetches. Sized like edits: a generous per-IP ceiling that still
+  // stops a hammering loop. The query itself is capped and the index read is a
+  // single FTS match, so the cost per request is small and bounded.
+  "content:search": 600,
   // Media Range requests (video seeking). Deliberately separate from
   // `content` and far more generous: one lecture issues dozens of ranges
   // (initial probe + one per seek + re-probes after every stall), and an
