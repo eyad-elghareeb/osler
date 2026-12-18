@@ -7334,7 +7334,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       request, env, url, origin, log,
       isAdmin: isAdmin(session),
       userId: session?.user?.id ?? null,
-      json, readJson, auditLog, now,
+      json, readJson, auditLog, now, r2Get,
       newId: () => id(),
     };
     const bankResponse = await handleQuestionBankRoutes(bankCtx);

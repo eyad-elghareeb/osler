@@ -19,6 +19,8 @@
  *    table name at read time.
  */
 
+import { planBackfill, planSummary, fingerprintQuestion, type ExistingQuestion, type SourceQuestion } from "./question-bank-backfill";
+
 export interface QuestionBankRow {
   id: string;
   slug: string;
@@ -42,6 +44,8 @@ export interface QuestionBankCtx {
   userId: string | null;
   json: (payload: unknown, status?: number, origin?: string, log?: any) => Response;
   readJson: (req: Request) => Promise<any>;
+  /** Reads a content object from R2, for a pack backfill. */
+  r2Get: (env: any, key: string) => Promise<string | null>;
   auditLog: (
     env: any,
     userId: string,
@@ -342,6 +346,186 @@ async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
   return ctx.json({ bank: publicBank({ ...row, status: nextStatus, name: nextName, updated_at: ctx.now() }) }, 200, ctx.origin, ctx.log);
 }
 
+/** Every identity a bank already holds, for duplicate detection. Read in pages
+ *  so a large bank does not hit a statement limit. */
+async function existingQuestions(db: D1Database, tableName: string): Promise<ExistingQuestion[]> {
+  if (!QUESTION_BANK_TABLE_PATTERN.test(tableName)) return [];
+  const out: ExistingQuestion[] = [];
+  const page = 500;
+  try {
+    for (let offset = 0; ; offset += page) {
+      const rows = await db
+        .prepare(`SELECT source_id, stem, options FROM ${tableName} ORDER BY rowid LIMIT ? OFFSET ?`)
+        .bind(page, offset)
+        .all<{ source_id: string | null; stem: string; options: string }>();
+      const batch = rows.results ?? [];
+      for (const r of batch) {
+        let options: string[] = [];
+        try {
+          const parsed = JSON.parse(r.options);
+          if (Array.isArray(parsed)) options = parsed.map(String);
+        } catch {
+          options = [];
+        }
+        out.push({ sourceId: r.source_id ?? null, fingerprint: fingerprintQuestion({ stem: r.stem, options }) });
+      }
+      if (batch.length < page) break;
+    }
+  } catch {
+    // A missing table means the bank holds nothing yet: nothing to dedupe.
+    return out;
+  }
+  return out;
+}
+
+/** The source questions a request asks to backfill from.
+ *  - `pack`: a content pack already on the instance, read from R2.
+ *  - `questions`: questions handed in the body (the PDF import review's
+ *    accepted set), which is how a review reaches a bank without the worker
+ *    needing to know where the review was stored. */
+async function loadSourceQuestions(ctx: QuestionBankCtx, body: any): Promise<{ questions: SourceQuestion[]; sourceBank: string } | { error: string; code: string }> {
+  const source = body?.source ?? {};
+  if (source.kind === "questions") {
+    if (!Array.isArray(source.questions)) return { error: "source.questions must be an array", code: "invalid_source" };
+    return { questions: source.questions as SourceQuestion[], sourceBank: String(source.label ?? "pdf-import") };
+  }
+  if (source.kind === "pack") {
+    const key = typeof source.key === "string" ? source.key : "";
+    if (!key) return { error: "source.key is required for a pack backfill", code: "invalid_source" };
+    const raw = await ctx.r2Get(ctx.env, key);
+    if (raw == null) return { error: `No pack at ${key}`, code: "source_missing" };
+    let pack: any;
+    try {
+      pack = JSON.parse(raw);
+    } catch {
+      return { error: `The pack at ${key} is not valid JSON`, code: "source_invalid" };
+    }
+    const list = Array.isArray(pack?.questions) ? pack.questions : [];
+    const questions: SourceQuestion[] = list.map((q: any) => ({
+      id: q?.id != null ? String(q.id) : null,
+      stem: String(q?.question ?? q?.stem ?? ""),
+      options: Array.isArray(q?.options) ? q.options.map(String) : [],
+      correct: Array.isArray(q?.correct) ? q.correct.map(Number) : q?.correct != null ? [Number(q.correct)] : [],
+      explanation: q?.explanation ?? null,
+      tags: Array.isArray(q?.tags) ? q.tags.map(String) : null,
+      difficulty: q?.difficulty ?? null,
+      chapter: q?.chapter ?? null,
+      status: "draft",
+    }));
+    return { questions, sourceBank: String(pack?.title ?? key) };
+  }
+  return { error: "source.kind must be pack or questions", code: "invalid_source" };
+}
+
+/** POST /v1/admin/question-banks/:id/backfill/preview
+ *  POST /v1/admin/question-banks/:id/backfill/apply */
+async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promise<Response> {
+  const db = questionBankDb(ctx.env, "DB");
+  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  const row = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
+  if (!row) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  const bankDb = questionBankDb(ctx.env, row.db_binding);
+  if (!bankDb) {
+    return ctx.json({ error: `This instance has no usable binding named "${row.db_binding}"`, code: "unknown_binding" }, 400, ctx.origin, ctx.log);
+  }
+  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as any;
+  const loaded = await loadSourceQuestions(ctx, body);
+  if ("error" in loaded) return ctx.json({ error: loaded.error, code: loaded.code }, 400, ctx.origin, ctx.log);
+
+  const existing = await existingQuestions(bankDb, row.table_name);
+  const plan = planBackfill(loaded.questions, existing);
+  const summary = planSummary(plan);
+
+  if (!apply) {
+    return ctx.json(
+      {
+        preview: {
+          ...summary,
+          signature: plan.signature,
+          sourceBank: loaded.sourceBank,
+          target: { id: row.id, name: row.name, tableName: row.table_name, currentCount: existing.length },
+          // A sample of the questions themselves, so the admin sees what would
+          // land rather than only a count.
+          sample: plan.toInsert.slice(0, 100).map((q) => ({ id: q.id ?? null, stem: q.stem.slice(0, 200) })),
+          skippedSample: plan.skipped.slice(0, 100).map((s) => ({ id: s.question.id ?? null, reason: s.reason })),
+          failedSample: plan.failed.slice(0, 100).map((f) => ({ id: f.question.id ?? null, reason: f.reason })),
+        },
+      },
+      200,
+      ctx.origin,
+      ctx.log,
+    );
+  }
+
+  // Apply writes exactly what the preview described: the client sends back the
+  // signature it was shown, and a plan that no longer matches is refused
+  // rather than written.
+  const shown = typeof body?.signature === "string" ? body.signature : null;
+  if (!shown) return ctx.json({ error: "A backfill apply must send the signature from its preview", code: "signature_required" }, 400, ctx.origin, ctx.log);
+  if (shown !== plan.signature) {
+    return ctx.json(
+      { error: "The bank changed since the preview; review it again", code: "plan_changed", preview: { ...summary, signature: plan.signature } },
+      409,
+      ctx.origin,
+      ctx.log,
+    );
+  }
+
+  const nowMs = ctx.now();
+  let inserted = 0;
+  for (const q of plan.toInsert) {
+    const questionId = `q-${crypto.randomUUID()}`;
+    await bankDb
+      .prepare(
+        `INSERT INTO ${row.table_name}
+          (id, source_id, source_bank, source_platform, source_imported_at, parent_q_id, question_type, item_index,
+           stem, options, correct, multiple, min_select, max_select, scoring, explanation, tags, difficulty, chapter, exhibits,
+           ppl_taken, corr_taken, source_pass_rate, source_difficulty, choice_stats, status, created_at, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        questionId,
+        q.id ?? null,
+        loaded.sourceBank,
+        body?.source?.platform ?? null,
+        nowMs,
+        q.parentQId ?? null,
+        Number(q.questionType ?? 0),
+        Number(q.itemIndex ?? 0),
+        q.stem,
+        JSON.stringify(q.options ?? []),
+        JSON.stringify(q.correct ?? []),
+        (q.correct ?? []).length > 1 ? 1 : 0,
+        null,
+        null,
+        null,
+        q.explanation ?? null,
+        q.tags ? JSON.stringify(q.tags) : null,
+        q.difficulty ?? null,
+        q.chapter ?? null,
+        null,
+        q.pplTaken ?? null,
+        q.corrTaken ?? null,
+        q.sourcePassRate ?? null,
+        q.sourceDifficulty ?? null,
+        q.choiceStats ? JSON.stringify(q.choiceStats) : null,
+        q.status ?? "draft",
+        nowMs,
+        nowMs,
+        ctx.userId,
+      )
+      .run();
+    inserted += 1;
+  }
+  await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_backfill", row.id, {
+    source: loaded.sourceBank,
+    inserted,
+    skipped: plan.skipped.length,
+    failed: plan.failed.length,
+  }, ctx.log);
+  return ctx.json({ applied: { inserted, skipped: plan.skipped.length, failed: plan.failed.length, signature: plan.signature } }, 200, ctx.origin, ctx.log);
+}
+
 /**
  * Admin routes for the registry. Returns null for anything it does not own, so
  * the caller can fall through.
@@ -354,5 +538,7 @@ export async function handleQuestionBankRoutes(ctx: QuestionBankCtx): Promise<Re
   if (path === "/v1/admin/question-banks" && ctx.request.method === "POST") return createBank(ctx);
   const one = path.match(/^\/v1\/admin\/question-banks\/([A-Za-z0-9_-]{1,64})$/);
   if (one && ctx.request.method === "PATCH") return updateBank(ctx, one[1]);
+  const backfillMatch = path.match(/^\/v1\/admin\/question-banks\/([A-Za-z0-9_-]{1,64})\/backfill\/(preview|apply)$/);
+  if (backfillMatch && ctx.request.method === "POST") return backfill(ctx, backfillMatch[1], backfillMatch[2] === "apply");
   return ctx.json({ error: "Not found" }, 404, ctx.origin, ctx.log);
 }
