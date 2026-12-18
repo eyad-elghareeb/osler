@@ -76,12 +76,14 @@ export function parseEpubHighlights(raw: string | null): EpubHighlight[] {
   }
 }
 
-export async function loadEpubHighlights(fileKey: string): Promise<EpubHighlight[]> {
-  if (!fileKey) return [];
+export async function loadEpubHighlights(fileKey: string): Promise<{ items: EpubHighlight[]; failed: boolean }> {
+  if (!fileKey) return { items: [], failed: false };
   try {
-    return parseEpubHighlights(await settings.get(highlightsKey(fileKey)));
+    return { items: parseEpubHighlights(await settings.get(highlightsKey(fileKey))), failed: false };
   } catch {
-    return [];
+    // A store that did not answer is not a book with no highlights. The
+    // reader says so rather than presenting an unmarked page as the truth.
+    return { items: [], failed: true };
   }
 }
 

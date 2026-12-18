@@ -19,6 +19,7 @@ import {
 import {
   loadCategoryTree,
   flattenTree,
+  isFolderNotPublished,
   loadContentByUid,
   loadNodeByUid,
   ENGINE_META,
@@ -110,6 +111,11 @@ export function SessionHistoryView() {
   }, []);
 
   const [packs, setPacks] = React.useState<PackSessionsState | null>(null);
+  // A quiz manifest that could not be loaded left `packs` null, so this page
+  // sat on its spinner forever. It says the tree failed and offers the read
+  // again; a 404 (category not published here) is an empty tree, not a failure.
+  const [packsFailed, setPacksFailed] = React.useState(false);
+  const [treeAttempt, setTreeAttempt] = React.useState(0);
   // Cross-engine activity — the sessions store is QBank-only, so videos,
   // flashcard reviews, and article reads get their own lightweight section
   // below instead of being forced into the pack tree above.
@@ -119,6 +125,7 @@ export function SessionHistoryView() {
   const [activityTick, setActivityTick] = React.useState(0);
   React.useEffect(() => {
     let cancelled = false;
+    setPacksFailed(false);
     loadCategoryTree("quiz")
       .then((tree) => {
         if (cancelled) return;
@@ -134,12 +141,18 @@ export function SessionHistoryView() {
         setPacks({ packByUid: map, leafUids: uids, tree });
       })
       .catch((err) => {
+        if (cancelled) return;
+        if (isFolderNotPublished(err)) {
+          setPacks({ packByUid: new Map(), leafUids: new Set(), tree: [] });
+          return;
+        }
         console.error("[session-history] Failed to load pack tree:", err);
+        setPacksFailed(true);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [treeAttempt]);
 
   // Cross-engine joins — metadata only, no leaf content fetched.
   React.useEffect(() => {
@@ -495,6 +508,24 @@ export function SessionHistoryView() {
   );
 
   if (!packs) {
+    if (packsFailed) {
+      return (
+        <div className="osler-page">
+          <div className="osler-page__inner">
+            <EmptyState
+              icon={History}
+              title={t("qbank.history.treeFailed")}
+              description={t("qbank.history.treeFailedDesc")}
+              actions={
+                <Button size="sm" onClick={() => setTreeAttempt((n) => n + 1)}>
+                  {t("common.retry")}
+                </Button>
+              }
+            />
+          </div>
+        </div>
+      );
+    }
     return <LoadingState label={t("qbank.history.loading")} />;
   }
 
@@ -543,7 +574,13 @@ export function SessionHistoryView() {
         {/* Tree-grouped history */}
         <div>
           <SectionHeading icon={History}>{t("qbank.history.byFile")}</SectionHeading>
-          {totalSessions === 0 ? (
+          {totalSessions === 0 && storage.hydrationFailed() ? (
+            <EmptyState
+              icon={History}
+              title={t("qbank.history.sessionsUnreadable")}
+              description={t("qbank.history.sessionsUnreadableDesc")}
+            />
+          ) : totalSessions === 0 ? (
             <EmptyState
               icon={History}
               title={t("qbank.history.noSessions")}

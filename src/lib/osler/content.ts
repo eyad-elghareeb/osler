@@ -237,6 +237,17 @@ export function contentVersionForUid(uid: string): string | null {
   return contentVersionByUid.get(uid) ?? null;
 }
 
+/** A category manifest that could not be loaded, carrying the HTTP status when
+ *  there was one. 404 is the ordinary "this category is not published on this
+ *  instance"; anything else is a real failure the screens must report. */
+export interface ManifestLoadError extends Error {
+  status?: number;
+}
+
+export function isFolderNotPublished(error: unknown): boolean {
+  return (error as ManifestLoadError | null | undefined)?.status === 404;
+}
+
 export async function loadManifestTree(folder: string): Promise<ContentTreeNode[]> {
   await loadConfig();
   const cachedSync = manifestTreeSyncCache.get(folder);
@@ -247,7 +258,11 @@ export async function loadManifestTree(folder: string): Promise<ContentTreeNode[
 
   const promise = (async () => {
     const res = await fetchWithLocalFallback(manifestUrl(folder), localManifestUrl(folder));
-    if (!res.ok) throw new Error(`Failed to load ${folder}/manifest.json: ${res.status}`);
+    if (!res.ok) {
+      const error = new Error(`Failed to load ${folder}/manifest.json: ${res.status}`) as ManifestLoadError;
+      error.status = res.status;
+      throw error;
+    }
     const manifest = (await res.json()) as CategoryManifest;
     const items = unwrapCategoryDuplicateRoots(manifest.items, folder);
     manifestTreeSyncCache.set(folder, items);
@@ -593,9 +608,14 @@ function buildContent(node: ContentTreeNode, data: Record<string, unknown[]>, ef
  * JSON, so they are excluded. No content files are fetched — hub views can
  * paint entries from the manifest alone (titles, itemCount, lang).
  */
-export async function loadCategoryTrees(): Promise<Record<string, ContentTreeNode[]>> {
+export async function loadCategoryTrees(): Promise<{
+  trees: Record<string, ContentTreeNode[]>;
+  /** Folders that failed for a reason other than "not published here". */
+  failedFolders: string[];
+}> {
   await loadConfig();
   const trees: Record<string, ContentTreeNode[]> = {};
+  const failed = new Set<string>();
   await Promise.all(
     enabledEngines()
       .filter((type) => type !== "library")
@@ -606,12 +626,16 @@ export async function loadCategoryTrees(): Promise<Record<string, ContentTreeNod
           // Multi-type folders share the memoized request; independent
           // manifests load concurrently so a hub reaches usable data sooner.
           trees[type] = await loadManifestTree(folder);
-        } catch {
-          // ignore missing manifests
+        } catch (error) {
+          // A 404 means the category is not published on this instance, which
+          // is an answer. Anything else - offline, a 500, a manifest that will
+          // not parse - means a whole section is missing from the screen, and
+          // the caller has to be able to say so.
+          if (!isFolderNotPublished(error)) failed.add(folder);
         }
       }),
   );
-  return trees;
+  return { trees, failedFolders: [...failed].sort() };
 }
 
 /**
@@ -623,16 +647,19 @@ export async function loadCategoryTrees(): Promise<Record<string, ContentTreeNod
 export async function loadContentForTypes(types: EngineType[]): Promise<{
   items: Array<{ node: ContentTreeNode; content: AnyContent | null }>;
   trees: Record<string, ContentTreeNode[]>;
+  /** Folders that failed for a reason other than "not published here". */
+  failedFolders: string[];
 }> {
   await loadConfig();
-  const trees = await loadCategoryTrees();
+  const { trees, failedFolders: treeFailures } = await loadCategoryTrees();
+  const failed = new Set<string>(treeFailures);
   const allLeaves: ContentTreeNode[] = [];
   const folders = new Set(types.map(categoryFolder).filter(Boolean) as string[]);
   for (const folder of folders) {
     try {
       allLeaves.push(...flattenTree(await loadManifestTree(folder)));
-    } catch {
-      // ignore missing manifests
+    } catch (error) {
+      if (!isFolderNotPublished(error)) failed.add(folder);
     }
   }
 
@@ -647,7 +674,7 @@ export async function loadContentForTypes(types: EngineType[]): Promise<{
       }
     })
   );
-  return { items, trees };
+  return { items, trees, failedFolders: [...failed].sort() };
 }
 
 /**

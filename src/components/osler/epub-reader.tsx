@@ -872,6 +872,17 @@ function stripBlockedSectionNodes(contents: Contents): void {
         />
       </div>
 
+      {/* A book whose highlights could not be read is not a clean book. One
+          line, in the reader's own chrome, rather than an unmarked page. */}
+      {highlights.loadFailed ? (
+        <p
+          role="status"
+          className="shrink-0 border-b border-border bg-warning-soft px-3 py-1 text-2xs text-warning sm:px-4"
+        >
+          {t("library.epub.highlightsFailed")}
+        </p>
+      ) : null}
+
       {/* Standalone chrome (QBank article modal): title + chapters in one bar */}
       {chrome === "standalone" && (
         <div className="flex items-center gap-2 px-3 sm:px-4 h-12 shrink-0 border-b border-border bg-card/60 backdrop-blur-md">

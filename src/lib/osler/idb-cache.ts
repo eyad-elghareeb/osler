@@ -316,6 +316,15 @@ function trackWrite(p: Promise<void>): Promise<void> {
   return p;
 }
 
+/** True when the last hydration attempt could not read IndexedDB at all. The
+ *  caches are then empty because nothing was read, not because nothing is
+ *  stored - the difference every screen that shows "nothing here yet" needs. */
+let cacheHydrationFailed = false;
+
+export function isCacheHydrationFailed(): boolean {
+  return cacheHydrationFailed;
+}
+
 export async function hydrateCache(): Promise<void> {
   if (cacheHydrated) return;
   try {
@@ -351,6 +360,7 @@ export async function hydrateCache(): Promise<void> {
     cacheHydrated = true;
   } catch (e) {
     console.warn("Failed to hydrate IndexedDB cache:", e);
+    cacheHydrationFailed = true;
   } finally {
     // Notes have their own cache; mark hydration done regardless of IDB success
     // so synchronous readers can re-render with whatever we have.
