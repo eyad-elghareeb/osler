@@ -99,7 +99,9 @@ export function CramView() {
         }
         if (cancelled) return;
         setData({ items: built, packs, failedPacks, failedFolders: failedFolders.length });
-        setState(built.length ? "ready" : "empty");
+        // Nothing to list because a folder failed is not "nothing to cram":
+        // the render of this state is what caught it.
+        setState(built.length ? "ready" : failedFolders.length > 0 ? "failed" : "empty");
       } catch {
         // Not "nothing to cram": the read itself failed, and a student who
         // has been working through these packs must not be told the list is

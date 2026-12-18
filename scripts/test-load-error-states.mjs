@@ -660,6 +660,13 @@ check(
   "cram must check the failure before the empty state",
 );
 check(/setAttempt\(\(n\) => n \+ 1\)/.test(cram), "the cram retry must re-run the load");
+// Rendering the partial state is what found this: with nothing to list and a
+// folder failed, cram still chose "empty" and told the student there was
+// nothing to cram.
+check(
+  /setState\(built\.length \? "ready" : failedFolders\.length > 0 \? "failed" : "empty"\)/.test(cram),
+  "a folder failure with nothing to list must not read as an empty cram list",
+);
 
 // Global search: a failed index load rendered "No results for <query>", which
 // reads as "this app does not have that topic".
