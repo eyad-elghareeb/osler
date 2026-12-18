@@ -2529,6 +2529,7 @@ export const en = {
       "Restore from a .osler-backup file. The contents are merged into your local data; newer records win.",
     "sync.file.importButton": "Select Backup File",
     "sync.file.reading": "Reading file\u2026",
+    "sync.file.successAnnotationsOmitted": "Backup downloaded, but your ink annotations ({count}) were too large to include. They still sync through your account.",
     "sync.file.success": "Backup downloaded successfully",
     "sync.file.imported": "Restored from backup: {name}",
     "sync.file.exportFailed": "Export failed: {error}",

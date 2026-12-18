@@ -1743,6 +1743,24 @@ export const storage = {
     if (trackerMap && typeof trackerMap === "object" && !Array.isArray(trackerMap)) {
       await tracker.merge(trackerMap as Record<string, unknown>);
     }
+
+    // 8. Library bookmarks — grow-only union, the same rule the cloud merge
+    // uses, so a restore can add but never remove a bookmark.
+    const bookmarkState = data["osler_bookmarks"];
+    if (bookmarkState && typeof bookmarkState === "object" && !Array.isArray(bookmarkState)) {
+      if (articleBookmarks.merge(bookmarkState as Record<string, BookmarkEntry>)) {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("osler-bookmarks-changed"));
+        }
+      }
+    }
+
+    // 9. Ink annotations — newest `updatedAt` wins per record, tombstones
+    // included, so a page erased on the other device is not resurrected here.
+    const annotationRecords = data["osler_annotations"];
+    if (annotationRecords && typeof annotationRecords === "object" && !Array.isArray(annotationRecords)) {
+      await annotationsStore.mergeRecords(annotationRecords as Record<string, Annotation>);
+    }
   },
 
   /**

@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+/**
+ * Every synced kind must travel in a device-move backup - `npm run audit:backup-coverage`.
+ *
+ * There are two ways data leaves a device: the cloud (a kind per entry in
+ * `SYNC_KINDS`) and the transfer payload a student downloads or beams to a new
+ * phone (`buildExportPayload` in `src/lib/osler/sync/sync-helpers.ts`, restored
+ * by `storage.importData`). The two drifted: bookmarks and ink annotations were
+ * cloud-only, so moving devices with a backup file silently dropped a reader's
+ * handwriting and their bookmarked articles - the payload's own copy called
+ * itself a backup, and nothing said those two were missing.
+ *
+ * The rule this enforces: every kind in SYNC_KINDS is either carried by the
+ * transfer payload or named below with the reason it is not. A new kind lands
+ * in the payload, or it lands here with a justification.
+ */
+import { readFileSync } from "node:fs";
+
+const failures = [];
+const read = (p) => readFileSync(p, "utf8");
+const check = (ok, msg) => { if (!ok) failures.push(msg); };
+
+/** Kinds deliberately absent from the transfer payload. */
+const EXEMPT = {
+  // Session-bound: written drafts and qbank highlights ride inside the
+  // `sessions` records that the payload already carries.
+  qbank: "rides inside the synced sessions records",
+  sessions: "carried as one osler_sessions_<id> key per session",
+  settings: "device preferences; a new device re-asks them rather than inheriting a phone's layout",
+  videos: "carried as osler_video_watch",
+  videoProgress: "carried as osler_video_progress",
+  tracker: "carried as osler_tracker_records",
+};
+
+const storage = read("src/lib/osler/storage.ts");
+const helpers = read("src/lib/osler/sync/sync-helpers.ts");
+
+const kindsMatch = storage.match(/export const SYNC_KINDS = \[([\s\S]*?)\] as const;/);
+check(!!kindsMatch, "SYNC_KINDS not found in src/lib/osler/storage.ts");
+const kinds = kindsMatch ? [...kindsMatch[1].matchAll(/"([\w-]+)"/g)].map((m) => m[1]) : [];
+check(kinds.length > 5, `expected the full kind list, parsed ${kinds.length}`);
+
+/** The payload key each carried kind writes (exported) and reads (imported). */
+const CARRIED = {
+  qbank: "osler_raw_progress",
+  flashcards: "osler_flashcard_reviews",
+  notes: "osler_notes",
+  articleHighlights: "osler_article_highlights_",
+  bookmarks: "osler_bookmarks",
+  achievements: "osler_achievements",
+  annotations: "osler_annotations",
+  tracker: "osler_tracker_records",
+  videos: "osler_video_watch",
+  videoProgress: "osler_video_progress",
+  sessions: "osler_sessions_",
+};
+
+for (const kind of kinds) {
+  if (CARRIED[kind]) {
+    check(
+      helpers.includes(`"${CARRIED[kind]}`) || helpers.includes(`\`${CARRIED[kind]}`),
+      `kind "${kind}" is exported by neither the payload nor EXEMPT`,
+    );
+    continue;
+  }
+  check(
+    Object.prototype.hasOwnProperty.call(EXEMPT, kind),
+    `kind "${kind}" is not carried by buildExportPayload and is not in EXEMPT`,
+  );
+}
+
+// The two that used to be cloud-only: exported, restored, and the restore path
+// must use the same merge rules the cloud path uses (union for bookmarks,
+// newest-updatedAt-wins with tombstones for annotations).
+check(/data\["osler_bookmarks"\] = bookmarks/.test(helpers), "the payload must carry bookmarks");
+check(/data\["osler_annotations"\] = annotationRecords/.test(helpers), "the payload must carry annotations");
+check(
+  /const bookmarkState = data\["osler_bookmarks"\]/.test(storage) && /articleBookmarks\.merge\(bookmarkState/.test(storage),
+  "importData must union-merge osler_bookmarks",
+);
+check(
+  /const annotationRecords = data\["osler_annotations"\]/.test(storage) && /annotationsStore\.mergeRecords\(annotationRecords/.test(storage),
+  "importData must merge osler_annotations",
+);
+
+// Ink over the payload cap must be reported, not silently dropped.
+check(
+  /osler_annotations_omitted/.test(helpers),
+  "an oversized annotation block must leave a marker in the payload",
+);
+check(
+  /sync\.file\.successAnnotationsOmitted/.test(read("src/components/osler/sync/file-sync-panel.tsx")),
+  "the export screen must say when ink was left out of the backup",
+);
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"sync.file.successAnnotationsOmitted"'), `${dict} is missing sync.file.successAnnotationsOmitted`);
+}
+
+if (failures.length) {
+  console.error(`FAIL - ${failures.length} backup-coverage problem(s):`);
+  for (const f of failures) console.error(`  - ${f}`);
+  process.exit(1);
+}
+console.log(`OK  - all ${kinds.length} synced kinds travel in a backup or are exempt with a reason`);

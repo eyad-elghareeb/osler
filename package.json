@@ -26,7 +26,7 @@
     "dev:worker": "npm run dev --prefix cloudflare/worker",
     "dev:full": "concurrently -n fe,worker -c cyan,yellow \"npm run dev\" \"npm run dev:worker\"",
     "build:sw": "node scripts/build-sw.js --prod",
-    "build": "node scripts/fix-safari-lookbehind.mjs && node scripts/test-flashcard-note-text.mjs && node scripts/test-cloud-session-store.mjs && node scripts/test-ai-cloud-sync.mjs && node scripts/test-ai-instance-client.mjs && node scripts/test-menu-nav.mjs && node scripts/test-editor-autosave-flush.mjs && node scripts/test-load-error-states.mjs && node scripts/test-settings-sections.mjs && node scripts/audit-date-locale.mjs && node scripts/audit-local-storage.mjs && node scripts/test-article-bookmarks.mjs && node scripts/test-video-playback.mjs && node scripts/test-modal-focus.mjs && node scripts/build-sw.js --prod && node scripts/generate-social-images.js && next build",
+    "build": "node scripts/fix-safari-lookbehind.mjs && node scripts/test-flashcard-note-text.mjs && node scripts/test-cloud-session-store.mjs && node scripts/test-ai-cloud-sync.mjs && node scripts/test-ai-instance-client.mjs && node scripts/test-menu-nav.mjs && node scripts/test-editor-autosave-flush.mjs && node scripts/test-load-error-states.mjs && node scripts/test-settings-sections.mjs && node scripts/audit-date-locale.mjs && node scripts/audit-local-storage.mjs && node scripts/audit-backup-coverage.mjs && node scripts/test-article-bookmarks.mjs && node scripts/test-video-playback.mjs && node scripts/test-modal-focus.mjs && node scripts/build-sw.js --prod && node scripts/generate-social-images.js && next build",
     "start": "npx serve out -p 3000",
     "preview:pages": "npx wrangler pages dev out --port 3000",
     "deploy:pages": "node scripts/deploy-pages.mjs",
@@ -104,7 +104,7 @@
     "check:instances": "node scripts/check-instance-parity.mjs",
     "generate-manifests": "node scripts/generate-content-manifests.js",
     "generate-social-images": "node scripts/generate-social-images.js",
-    "db:push": "echo 'Osler does not use Prisma — skipping db:push'",
+    "db:push": "echo 'Osler does not use Prisma \u2014 skipping db:push'",
     "smoke:pdf-import": "esbuild scripts/pdf-import-smoke.ts --bundle --platform=node --format=cjs --outfile=out/.pdf-import-smoke.cjs --log-level=error && node out/.pdf-import-smoke.cjs",
     "smoke:pdf": "esbuild scripts/pdf-smoke.ts --bundle --platform=node --format=cjs --outfile=out/.pdf-smoke.cjs --log-level=error && node out/.pdf-smoke.cjs",
     "smoke:pdf:advanced": "esbuild scripts/pdf-advanced-smoke.ts --bundle --platform=node --format=cjs --outfile=out/.pdf-advanced-smoke.cjs --log-level=error && node out/.pdf-advanced-smoke.cjs",
@@ -204,7 +204,8 @@
     "test:ai-instance": "node scripts/test-ai-instance-client.mjs",
     "test:admin-assistant-nav": "node scripts/test-admin-assistant-nav.mjs",
     "test:routes": "node scripts/e2e/routes.mjs",
-    "audit:local-storage": "node scripts/audit-local-storage.mjs"
+    "audit:local-storage": "node scripts/audit-local-storage.mjs",
+    "audit:backup-coverage": "node scripts/audit-backup-coverage.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

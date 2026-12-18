@@ -27,7 +27,15 @@ export function FileSyncPanel() {
       const wire = SyncProtocol.encode(payload);
       FileSync.downloadBackup(wire);
       haptic("success");
-      setFileResult({ success: true, message: t("sync.file.success") });
+      // Ink too large to travel is a partial backup, and the message says so
+      // instead of reporting a plain success over it.
+      const omitted = payload.data["osler_annotations_omitted"] as { count?: number } | undefined;
+      setFileResult({
+        success: true,
+        message: omitted
+          ? t("sync.file.successAnnotationsOmitted", { count: omitted.count ?? 0 })
+          : t("sync.file.success"),
+      });
     } catch (e) {
       haptic("error");
       setFileResult({ success: false, message: t("sync.file.exportFailed", { error: (e as Error).message }) });

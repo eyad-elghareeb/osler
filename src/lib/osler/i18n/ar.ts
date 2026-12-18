@@ -2524,6 +2524,7 @@ export const ar = {
       "استعد من ملف ‎.osler-backup‎. تُدمج المحتويات في بياناتك المحلية، وتُفضَّل السجلات الأحدث.",
     "sync.file.importButton": "اختيار ملف النسخ الاحتياطي",
     "sync.file.reading": "جارٍ قراءة الملف…",
+    "sync.file.successAnnotationsOmitted": "تم تنزيل النسخة الاحتياطية، لكن التعليقات المرسومة ({count}) أكبر من أن تُضمَّن. ما زالت تُزامَن عبر حسابك.",
     "sync.file.success": "تم تنزيل النسخ الاحتياطي بنجاح",
     "sync.file.imported": "تمت الاستعادة من النسخ الاحتياطي: {name}",
     "sync.file.exportFailed": "فشل التصدير: {error}",

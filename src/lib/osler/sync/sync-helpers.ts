@@ -1,7 +1,16 @@
 import { readLocal } from "@/lib/osler/local";
 import { storage, videoProgress, videoWatch } from "@/lib/osler/storage";
+import { annotationsStore } from "@/lib/osler/annotations-store";
+import { readBookmarkState } from "@/lib/osler/article-bookmarks";
 import type { SyncPayload } from "./sync-protocol";
 import { assertSaneTimestamps } from "./p2p-guard";
+
+/** Cap on the ink-annotation block of a transfer payload. The sealed P2P
+ *  envelope refuses anything over 5 MB and a QR hand-off is far smaller, so a
+ *  library with very heavy ink ships a marker instead of a payload that cannot
+ *  be sent at all. The marker travels in the payload so the export screen can
+ *  say the annotations were left out rather than implying a complete backup. */
+export const ANNOTATIONS_PAYLOAD_MAX_BYTES = 1024 * 1024;
 
 export async function buildExportPayload(): Promise<SyncPayload> {
   await storage.ensureCacheHydrated();
@@ -69,6 +78,29 @@ export async function buildExportPayload(): Promise<SyncPayload> {
   const trackerRecords = (await import("@/lib/osler/storage")).tracker.records();
   if (Object.keys(trackerRecords).length > 0) {
     data["osler_tracker_records"] = trackerRecords;
+  }
+
+  // Library bookmarks (article path → { a, d } grow-only counters). Synced to
+  // the cloud as their own kind, and carried here so a device move by file,
+  // QR or P2P does not silently drop them.
+  const bookmarks = readBookmarkState();
+  if (Object.keys(bookmarks).length > 0) {
+    data["osler_bookmarks"] = bookmarks;
+  }
+
+  // Ink annotations drawn on PDFs and articles. Same reasoning: the cloud
+  // carries this kind, so a transfer that skipped it lost real work (a page of
+  // handwriting is expensive to redo). Bounded, see the cap above.
+  await annotationsStore.ready();
+  const annotationRecords = annotationsStore.exportRecords();
+  const annotationCount = Object.keys(annotationRecords).length;
+  if (annotationCount > 0) {
+    const encoded = JSON.stringify(annotationRecords);
+    if (encoded.length <= ANNOTATIONS_PAYLOAD_MAX_BYTES) {
+      data["osler_annotations"] = annotationRecords;
+    } else {
+      data["osler_annotations_omitted"] = { count: annotationCount, bytes: encoded.length };
+    }
   }
 
   return {
