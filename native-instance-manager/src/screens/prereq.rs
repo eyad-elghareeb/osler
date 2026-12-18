@@ -39,8 +39,11 @@ enum InstallEvent {
 
 pub struct Prereq {
     report: Option<PrereqsReport>,
+    /// What the app can do about each tool on this computer, worked out with
+    /// the report so no button is drawn where the install cannot run.
+    plans: Vec<prereq::InstallPlan>,
     error: Option<String>,
-    check_rx: Option<Receiver<Result<PrereqsReport, String>>>,
+    check_rx: Option<Receiver<Result<(PrereqsReport, Vec<prereq::InstallPlan>), String>>>,
     install_rx: Option<Receiver<InstallEvent>>,
     /// The auto-install pass runs once per session.
     auto_ran: bool,
@@ -61,6 +64,7 @@ impl Default for Prereq {
     fn default() -> Self {
         Self {
             report: None,
+            plans: Vec::new(),
             error: None,
             check_rx: None,
             install_rx: None,
@@ -140,8 +144,15 @@ impl Prereq {
             if index > 0 {
                 ui.add_space(12.0);
             }
-            if item_row(ui, lang, theme, item, self.installing.as_deref()) {
+            let plan = self.plan_for(&item.name).cloned();
+            let manual = !item.satisfied && plan.as_ref().is_some_and(|plan| !plan.automatic);
+            if item_row(ui, lang, theme, item, manual, self.installing.as_deref()) {
                 fix = Some(item.name.clone());
+            }
+            if manual {
+                if let Some(plan) = &plan {
+                    manual_step(ui, lang, theme, item, plan);
+                }
             }
         }
         if let Some(name) = fix {
@@ -156,12 +167,18 @@ impl Prereq {
         self.error = None;
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(prereq::check_prerequisites_sync_public());
+            let sent = prereq::check_prerequisites_sync_public().map(|report| {
+                let plans = prereq::install_plans(&report.items);
+                (report, plans)
+            });
+            let _ = tx.send(sent);
         });
         self.check_rx = Some(rx);
     }
 
-    /// Install every missing tool the app can install, then check again. Once.
+    /// Install every missing tool the app can install on this computer, then
+    /// check again. Once. A tool this computer has to install by hand is named
+    /// in the same panel instead of being attempted and failing.
     fn maybe_auto_install(&mut self, lang: Lang) {
         if self.auto_ran {
             return;
@@ -169,18 +186,43 @@ impl Prereq {
         let Some(report) = self.report.clone() else {
             return;
         };
-        let missing: Vec<String> = report
-            .items
-            .iter()
-            .filter(|item| !item.satisfied && item.fixable && AUTO_INSTALLABLE.contains(&item.name.as_str()))
-            .map(|item| item.name.clone())
-            .collect();
-        if missing.is_empty() {
+        let mut automatic: Vec<String> = Vec::new();
+        let mut by_hand: Vec<String> = Vec::new();
+        for item in &report.items {
+            if item.satisfied || !item.fixable || !AUTO_INSTALLABLE.contains(&item.name.as_str()) {
+                continue;
+            }
+            match self.plan_for(&item.name) {
+                Some(plan) if plan.automatic => automatic.push(item.name.clone()),
+                _ => by_hand.push(item.name.clone()),
+            }
+        }
+        if automatic.is_empty() && by_hand.is_empty() {
             return;
         }
         self.auto_ran = true;
         self.manual = false;
-        self.start_install_many(missing, lang);
+        for name in by_hand {
+            let label = self
+                .report
+                .as_ref()
+                .and_then(|report| report.items.iter().find(|item| item.name == name))
+                .map(|item| label_for(lang, &item.name, &item.label))
+                .unwrap_or(name);
+            self.auto_lines.push((
+                i18n::t_args(lang, "prereq.autoSkipped", &[("name", &label)]).to_string(),
+                false,
+            ));
+        }
+        if !automatic.is_empty() {
+            self.start_install_many(automatic, lang);
+        }
+    }
+
+    /// What the app can do about one tool here, from the plan that came with
+    /// the report.
+    fn plan_for(&self, name: &str) -> Option<&prereq::InstallPlan> {
+        self.plans.iter().find(|plan| plan.name == name)
     }
 
     fn start_install(&mut self, name: String, lang: Lang) {
@@ -258,9 +300,10 @@ impl Prereq {
         use std::sync::mpsc::TryRecvError;
         if let Some(rx) = &self.check_rx {
             match rx.try_recv() {
-                Ok(Ok(report)) => {
+                Ok(Ok((report, plans))) => {
                     self.check_rx = None;
                     self.report = Some(report);
+                    self.plans = plans;
                     self.maybe_auto_install(lang);
                 }
                 Ok(Err(error)) => {
@@ -452,6 +495,7 @@ fn item_row(
     lang: Lang,
     theme: Theme,
     item: &PrereqStatus,
+    manual: bool,
     installing: Option<&str>,
 ) -> bool {
     let mut pressed = false;
@@ -496,7 +540,7 @@ fn item_row(
 
                     // The row's text block, and then, at the far end, the
                     // version and the button.
-                    let tail = if !item.satisfied && item.fixable {
+                    let tail = if !item.satisfied && item.fixable && !manual {
                         20.0 + 8.0 + measure_button(ui, action_label(lang, item))
                     } else {
                         0.0
@@ -521,7 +565,7 @@ fn item_row(
                         theme.text(),
                     );
                     let detail = crate::text::galley(ui, 
-                        detail_for(lang, item),
+                        detail_for(lang, item, manual),
                         egui::FontId::proportional(12.0),
                         theme.muted(),
                     );
@@ -571,7 +615,7 @@ fn item_row(
                         version_color,
                     );
 
-                    if !item.satisfied && item.fixable {
+                    if !item.satisfied && item.fixable && !manual {
                         ui.add_space(8.0);
                         let label = if installing == Some(item.name.as_str()) {
                             i18n::t(lang, "common.loading")
@@ -605,11 +649,23 @@ fn measure_button(ui: &egui::Ui, label: &str) -> f32 {
 /// "Unauthenticated", and that row is Arabic like the rest of the screen; a
 /// tool's version is the version, whatever the language.
 fn version_text(lang: Lang, item: &PrereqStatus) -> String {
-    if lang.rtl() && !item.satisfied && item.version == "Unauthenticated" {
-        i18n::t(lang, "prereq.notSignedIn").to_string()
-    } else {
-        item.version.clone()
+    // The page prints the number the tool reports and nothing else: no leading
+    // "v" ("22.24.0", not "v22.24.0"), and no label on the Cloudflare row, which
+    // the page leaves bare. A later review comparing the two should not have to
+    // work out which of these is drift.
+    let _ = lang;
+    if item.name == "cloudflare_auth" {
+        return String::new();
     }
+    plain_version(&item.version)
+}
+
+/// The number a tool reports, as the page prints it: no leading "v", and no
+/// "git version " preamble, because the page shows the number alone.
+pub(crate) fn plain_version(version: &str) -> String {
+    let trimmed = version.trim();
+    let trimmed = trimmed.strip_prefix("git version ").unwrap_or(trimmed);
+    trimmed.trim_start_matches('v').to_string()
 }
 
 /// The row's own action. A missing tool is installed; the login row has
@@ -622,8 +678,53 @@ fn action_label(lang: Lang, item: &PrereqStatus) -> &'static str {
     }
 }
 
-pub(crate) fn detail_for(lang: Lang, item: &PrereqStatus) -> String {
-    let version = item.version.clone();
+/// Why the app cannot install this tool here, and the exact step that does.
+///
+/// A row with no button would leave the person guessing, and a button that runs
+/// into a permission error halfway is worse than one that was never drawn, so
+/// this line carries the sentence and the command instead. The command is
+/// painted left to right whatever the screen's language, because it is a token,
+/// not a sentence.
+fn manual_step(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    item: &PrereqStatus,
+    plan: &prereq::InstallPlan,
+) {
+    let key = match plan.reason {
+        Some(reason) => format!("prereq.manual.{}", reason.key()),
+        None => String::new(),
+    };
+    let label = label_for(lang, &item.name, &item.label);
+    ui.add_space(6.0);
+    // `row_ui` follows the language, so the indent is on the leading edge in
+    // Arabic as well as English and the step lines up under the row's text.
+    row_ui(ui, lang, 34.0, |ui| {
+        ui.add_space(44.0);
+        ui.vertical(|ui| {
+            if !key.is_empty() {
+                ui.add(
+                    Label::new(i18n::t_args(lang, &key, &[("name", &label)]))
+                        .text_size(11.5)
+                        .color(theme.muted()),
+                );
+            }
+            if !plan.command.is_empty() {
+                let line = if plan.url.is_empty() {
+                    plan.command.clone()
+                } else {
+                    format!("{}    {}", plan.command, plan.url)
+                };
+                crate::text::label_ltr(ui, line, 11.5, theme.dim());
+            }
+        });
+    });
+    ui.add_space(6.0);
+}
+
+pub(crate) fn detail_for(lang: Lang, item: &PrereqStatus, manual: bool) -> String {
+    let version = plain_version(&item.version);
     match item.name.as_str() {
         "node" => {
             if !item.installed {
@@ -644,6 +745,10 @@ pub(crate) fn detail_for(lang: Lang, item: &PrereqStatus) -> String {
         "wrangler" => {
             if item.installed {
                 i18n::t_args(lang, "prereq.detail.wranglerOk", &[("version", &version)])
+            } else if manual {
+                // The sentence the app would otherwise be promising a one-click
+                // install for. On this computer it is the person's own step.
+                i18n::t(lang, "prereq.detail.wranglerMissingManual").to_string()
             } else {
                 i18n::t(lang, "prereq.detail.wranglerMissing").to_string()
             }
@@ -652,6 +757,8 @@ pub(crate) fn detail_for(lang: Lang, item: &PrereqStatus) -> String {
             lang,
             if item.satisfied {
                 "prereq.detail.cfOk"
+            } else if manual {
+                "prereq.detail.cfMissingManual"
             } else {
                 "prereq.detail.cfMissing"
             },

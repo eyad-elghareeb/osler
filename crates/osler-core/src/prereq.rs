@@ -366,44 +366,331 @@ fn cf_error() -> PrereqStatus {
         satisfied: false, details: "Check panicked".into(), fixable: true }
 }
 
-/// Automated installation or login trigger for a prerequisite.
+/// Which desktop this build runs on, as far as the installers care. Windows is
+/// the only one where the app can put Node.js and Git on the machine itself:
+/// the other platforms install them through a package manager that needs the
+/// person's password.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    Windows,
+    MacOs,
+    Linux,
+    Other,
+}
+
+impl Host {
+    pub fn current() -> Host {
+        if cfg!(target_os = "windows") {
+            Host::Windows
+        } else if cfg!(target_os = "macos") {
+            Host::MacOs
+        } else if cfg!(target_os = "linux") {
+            Host::Linux
+        } else {
+            Host::Other
+        }
+    }
+}
+
+/// Why the app cannot install a tool itself, where it cannot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ManualReason {
+    /// Node.js and Git go on through winget, which only Windows has.
+    Platform,
+    /// Wrangler is an npm package, and npm arrives with Node.js.
+    NeedsNode,
+    /// npm's global folder belongs to an administrator on this computer.
+    NpmPrefix,
+    /// The Cloudflare login runs through the Wrangler CLI.
+    NeedsWrangler,
+}
+
+impl ManualReason {
+    /// The name the screens look their sentence up by.
+    pub fn key(self) -> &'static str {
+        match self {
+            ManualReason::Platform => "platform",
+            ManualReason::NeedsNode => "needsNode",
+            ManualReason::NpmPrefix => "npmPrefix",
+            ManualReason::NeedsWrangler => "needsWrangler",
+        }
+    }
+}
+
+/// What the app can do about one tool on this computer, worked out before any
+/// button is drawn.
+///
+/// The installers are not the same on every desktop: winget is Windows only,
+/// and a global npm install needs a folder the person may not own. A button
+/// that finds that out after the click is worse than a sentence that says it
+/// before, so the screens ask this first and only offer a button where
+/// `automatic` is true.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InstallPlan {
+    pub name: String,
+    /// The app runs the install itself.
+    pub automatic: bool,
+    /// The command the app runs, or the one the person runs instead.
+    pub command: String,
+    /// A page to download the tool from, where there is one.
+    pub url: String,
+    /// Why the app cannot do it, when it cannot.
+    pub reason: Option<ManualReason>,
+}
+
+impl InstallPlan {
+    fn automatic(name: &str, command: &str, url: &str) -> InstallPlan {
+        InstallPlan {
+            name: name.into(),
+            automatic: true,
+            command: command.into(),
+            url: url.into(),
+            reason: None,
+        }
+    }
+
+    fn manual(name: &str, reason: ManualReason, command: &str, url: &str) -> InstallPlan {
+        InstallPlan {
+            name: name.into(),
+            automatic: false,
+            command: command.into(),
+            url: url.into(),
+            reason: Some(reason),
+        }
+    }
+}
+
+const NODE_URL: &str = "https://nodejs.org/en/download";
+const GIT_URL: &str = "https://git-scm.com/downloads";
+const WRANGLER_URL: &str =
+    "https://developers.cloudflare.com/workers/wrangler/install-and-update/";
+
+/// The decision itself, with the machine's facts passed in, so every
+/// platform's answer can be tested from any platform.
+///
+/// `npm` and `wrangler` say whether those programs are on PATH; `npm_writable`
+/// says whether this account can write into npm's global folder.
+pub fn plan_for(
+    name: &str,
+    host: Host,
+    npm: bool,
+    npm_writable: bool,
+    wrangler: bool,
+) -> InstallPlan {
+    match name {
+        "node" => match host {
+            Host::Windows => InstallPlan::automatic(
+                "node",
+                "winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements",
+                NODE_URL,
+            ),
+            _ => {
+                let command = match host {
+                    Host::MacOs => "brew install node@22",
+                    Host::Linux => "sudo apt install nodejs npm",
+                    _ => "",
+                };
+                InstallPlan::manual("node", ManualReason::Platform, command, NODE_URL)
+            }
+        },
+        "git" => match host {
+            Host::Windows => InstallPlan::automatic(
+                "git",
+                "winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements",
+                GIT_URL,
+            ),
+            Host::MacOs => InstallPlan::manual(
+                "git",
+                ManualReason::Platform,
+                "xcode-select --install",
+                "https://git-scm.com/download/mac",
+            ),
+            Host::Linux => InstallPlan::manual(
+                "git",
+                ManualReason::Platform,
+                "sudo apt install git",
+                "https://git-scm.com/download/linux",
+            ),
+            Host::Other => InstallPlan::manual("git", ManualReason::Platform, "", GIT_URL),
+        },
+        "wrangler" => {
+            if !npm {
+                InstallPlan::manual(
+                    "wrangler",
+                    ManualReason::NeedsNode,
+                    "npm install -g wrangler",
+                    WRANGLER_URL,
+                )
+            } else if !npm_writable {
+                let command = if host == Host::Windows {
+                    "npm install -g wrangler"
+                } else {
+                    "sudo npm install -g wrangler"
+                };
+                InstallPlan::manual("wrangler", ManualReason::NpmPrefix, command, WRANGLER_URL)
+            } else {
+                InstallPlan::automatic("wrangler", "npm install -g wrangler", WRANGLER_URL)
+            }
+        }
+        "cloudflare_auth" => {
+            if wrangler {
+                InstallPlan::automatic("cloudflare_auth", "wrangler login", "")
+            } else {
+                InstallPlan::manual(
+                    "cloudflare_auth",
+                    ManualReason::NeedsWrangler,
+                    "npm install -g wrangler",
+                    WRANGLER_URL,
+                )
+            }
+        }
+        other => InstallPlan {
+            name: other.into(),
+            automatic: false,
+            command: String::new(),
+            url: String::new(),
+            reason: None,
+        },
+    }
+}
+
+/// Is this program on PATH? A file check, not a spawn: the screens ask this
+/// every time they draw a row.
+pub fn which(program: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path).any(|dir| {
+        !dir.as_os_str().is_empty() && candidates(program).iter().any(|name| dir.join(name).is_file())
+    })
+}
+
+fn candidates(program: &str) -> Vec<String> {
+    #[cfg(target_os = "windows")]
+    {
+        vec![
+            format!("{program}.exe"),
+            format!("{program}.cmd"),
+            format!("{program}.bat"),
+            program.to_string(),
+        ]
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        vec![program.to_string()]
+    }
+}
+
+/// Can this account write into npm's global folder? `npm install -g` writes
+/// there, and a distribution's Node owns that folder as root, which is the
+/// failure this check catches before the click instead of after it.
+fn npm_global_writable() -> bool {
+    let Some(prefix) = run_cmd("npm", &["config", "get", "prefix"]) else {
+        return false;
+    };
+    let prefix = prefix.lines().last().unwrap_or("").trim().to_string();
+    if prefix.is_empty() {
+        return false;
+    }
+    let dir = if cfg!(target_os = "windows") {
+        std::path::PathBuf::from(prefix)
+    } else {
+        std::path::Path::new(&prefix).join("lib").join("node_modules")
+    };
+    if !dir.is_dir() {
+        return false;
+    }
+    let probe = dir.join(".osler-write-probe");
+    match std::fs::write(&probe, b"") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// The plan for this computer, with its facts read from PATH and npm.
+pub fn install_plan(name: &str) -> InstallPlan {
+    let npm = if matches!(name, "wrangler" | "cloudflare_auth") {
+        which("npm")
+    } else {
+        false
+    };
+    let npm_writable = if name == "wrangler" && npm {
+        npm_global_writable()
+    } else {
+        false
+    };
+    let wrangler = if name == "cloudflare_auth" {
+        // The same two places the probe looks: a global binary, then a
+        // project-local one through npx. A plan that disagreed with the row
+        // above it would say "Wrangler is not installed" under a row that
+        // reads "Wrangler detected".
+        which("wrangler") || wrangler_via_npx()
+    } else {
+        false
+    };
+    plan_for(name, Host::current(), npm, npm_writable, wrangler)
+}
+
+/// Is Wrangler reachable the way the probe reaches it: a global binary, or a
+/// project-local one that `npx --no-install` can run without downloading it?
+fn wrangler_via_npx() -> bool {
+    run_cmd_shell_status(&["npx", "--no-install", "wrangler", "--version"])
+        .map(|(ok, _)| ok)
+        .unwrap_or(false)
+}
+
+/// The same for a whole report, so a screen asks once per check rather than
+/// once per frame. The report already says whether Wrangler was found, so that
+/// fact comes from it rather than from a second look.
+pub fn install_plans(items: &[PrereqStatus]) -> Vec<InstallPlan> {
+    let host = Host::current();
+    let npm = which("npm");
+    let npm_writable = npm && npm_global_writable();
+    let wrangler = items
+        .iter()
+        .find(|item| item.name == "wrangler")
+        .map(|item| item.installed)
+        .unwrap_or_else(|| which("wrangler") || wrangler_via_npx());
+    items
+        .iter()
+        .map(|item| plan_for(&item.name, host, npm, npm_writable, wrangler))
+        .collect()
+}
+
+/// The sentence a caller gets when it asks the app to install something the
+/// plan says it cannot: the same truth the screen shows, in case a call
+/// arrives from somewhere that does not check first.
+fn refusal(plan: &InstallPlan) -> String {
+    let mut text = format!(
+        "This app cannot install {} on this computer itself.",
+        plan.name
+    );
+    if !plan.command.is_empty() {
+        text.push_str(&format!(" Run `{}`, then click Check again.", plan.command));
+    }
+    if !plan.url.is_empty() {
+        text.push_str(&format!(" Download: {}", plan.url));
+    }
+    text
+}
+
+/// Automated installation or login trigger for a prerequisite. Refuses, with
+/// the manual step, wherever the plan says this computer cannot be served.
 pub fn install_prerequisite(name: &str) -> Result<Value, String> {
     install_prerequisite_sync(name)
 }
 
 fn install_prerequisite_sync(name: &str) -> Result<Value, String> {
+    let plan = install_plan(name);
+    if !plan.automatic {
+        return Err(refusal(&plan));
+    }
     match name {
-        "node" => {
-            // One-click LTS install. Windows: winget (no admin console flash).
-            // macOS/Linux: direct the user — package managers vary too much
-            // to auto-run safely, so return actionable guidance instead.
-            #[cfg(target_os = "windows")]
-            {
-                let out = run_cmd("winget", &["install", "-e", "--id", "OpenJS.NodeJS.LTS", "--accept-source-agreements", "--accept-package-agreements"]);
-                match out {
-                    Some(o) => Ok(json!({ "success": true, "message": format!("Node.js LTS install started: {}", o.lines().last().unwrap_or("")) })),
-                    None => Err("winget could not install Node.js LTS. Install it from https://nodejs.org then click Check Again.".into()),
-                }
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                Err("Install Node.js 20.9+ from https://nodejs.org (or `brew install node@22`), then click Check Again.".into())
-            }
-        }
-        "git" => {
-            #[cfg(target_os = "windows")]
-            {
-                let out = run_cmd("winget", &["install", "-e", "--id", "Git.Git", "--accept-source-agreements", "--accept-package-agreements"]);
-                match out {
-                    Some(o) => Ok(json!({ "success": true, "message": format!("Git install started: {}", o.lines().last().unwrap_or("")) })),
-                    None => Err("winget could not install Git. Install it from https://git-scm.com then click Check Again.".into()),
-                }
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                Err("Install Git from https://git-scm.com (or `brew install git` / `sudo apt install git`), then click Check Again.".into())
-            }
-        }
+        "node" => winget_tool("node"),
+        "git" => winget_tool("git"),
         "wrangler" => {
             let res = run_cmd_shell(&["npm", "install", "-g", "wrangler"]);
             match res {
@@ -411,22 +698,37 @@ fn install_prerequisite_sync(name: &str) -> Result<Value, String> {
                     "success": true,
                     "message": format!("Wrangler CLI installed: {}", out.lines().last().unwrap_or(""))
                 })),
-                None => Err("Failed to install Wrangler CLI via npm".into()),
+                None => Err("npm could not install Wrangler. Run `sudo npm install -g wrangler` yourself, then click Check again.".into()),
             }
         }
-        "cloudflare_auth" => {            // Open browser-based OAuth login without blocking or showing a window
+        "cloudflare_auth" => {
+            // Open browser-based OAuth login without blocking or showing a window.
+            let login = if which("wrangler") { "wrangler" } else { "npx" };
+            let args: Vec<&str> = if login == "wrangler" {
+                vec!["login"]
+            } else {
+                vec!["--yes", "wrangler", "login"]
+            };
             #[cfg(target_os = "windows")]
             {
-                let _ = Command::new("cmd")
-                    .args(["/C", "start", "", "cmd", "/C", "npx wrangler login"])
-                    .creation_flags(NO_WINDOW)
-                    .spawn();
+                let mut cmd = Command::new("cmd");
+                cmd.arg("/C")
+                    .arg("start")
+                    .arg("")
+                    .arg("cmd")
+                    .arg("/C")
+                    .arg(login)
+                    .args(&args)
+                    .creation_flags(NO_WINDOW);
+                apply_fresh_path(&mut cmd);
+                let _ = cmd.spawn();
             }
             #[cfg(not(target_os = "windows"))]
             {
-                let _ = std::process::Command::new("sh")
-                    .args(["-c", "npx wrangler login"])
-                    .spawn();
+                let mut cmd = std::process::Command::new(login);
+                cmd.args(&args);
+                apply_fresh_path(&mut cmd);
+                let _ = cmd.spawn();
             }
             Ok(json!({
                 "success": true,
@@ -435,6 +737,39 @@ fn install_prerequisite_sync(name: &str) -> Result<Value, String> {
         }
         _ => Err(format!("No automated installer for: {}", name)),
     }
+}
+
+/// `winget install` for the two tools it carries. Windows only: on the other
+/// desktops the plan never says automatic, so this is not reached there.
+#[cfg(target_os = "windows")]
+fn winget_tool(name: &str) -> Result<Value, String> {
+    let (id, label) = match name {
+        "node" => ("OpenJS.NodeJS.LTS", "Node.js LTS"),
+        _ => ("Git.Git", "Git"),
+    };
+    let out = run_cmd(
+        "winget",
+        &[
+            "install",
+            "-e",
+            "--id",
+            id,
+            "--accept-source-agreements",
+            "--accept-package-agreements",
+        ],
+    );
+    match out {
+        Some(o) => Ok(json!({ "success": true, "message": format!("{} install started: {}", label, o.lines().last().unwrap_or("")) })),
+        None => Err(format!("winget could not install {}. Install it from the download page, then click Check again.", label)),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn winget_tool(name: &str) -> Result<Value, String> {
+    Err(format!(
+        "winget is a Windows tool, so {} has to be installed another way here.",
+        name
+    ))
 }
 
 /// Verify the logged-in Cloudflare account can reach R2 (`r2 bucket list`).
@@ -484,6 +819,101 @@ fn r2_verdict(ok: bool, out: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows is the only desktop where the app installs Node.js and Git
+    /// itself, because winget is the only installer that needs nothing from
+    /// the person.
+    #[test]
+    fn node_and_git_are_automatic_on_windows_only() {
+        let node = plan_for("node", Host::Windows, false, false, false);
+        assert!(node.automatic);
+        assert!(node.command.contains("OpenJS.NodeJS.LTS"));
+        let git = plan_for("git", Host::Windows, false, false, false);
+        assert!(git.automatic);
+        assert!(git.command.contains("Git.Git"));
+
+        for host in [Host::MacOs, Host::Linux, Host::Other] {
+            let node = plan_for("node", host, true, true, true);
+            assert!(!node.automatic, "node on {host:?}");
+            assert_eq!(node.reason, Some(ManualReason::Platform));
+            assert_eq!(node.url, NODE_URL);
+            let git = plan_for("git", host, true, true, true);
+            assert!(!git.automatic, "git on {host:?}");
+            assert_eq!(git.reason, Some(ManualReason::Platform));
+            assert!(!git.url.is_empty());
+        }
+        // The commands are the ones those platforms actually use.
+        assert_eq!(plan_for("git", Host::MacOs, false, false, false).command, "xcode-select --install");
+        assert_eq!(plan_for("git", Host::Linux, false, false, false).command, "sudo apt install git");
+        assert_eq!(plan_for("node", Host::Linux, false, false, false).command, "sudo apt install nodejs npm");
+    }
+
+    /// Wrangler needs npm, and npm needs a folder this account can write to.
+    #[test]
+    fn wrangler_follows_npm_and_its_folder() {
+        let no_npm = plan_for("wrangler", Host::Linux, false, false, false);
+        assert!(!no_npm.automatic);
+        assert_eq!(no_npm.reason, Some(ManualReason::NeedsNode));
+        assert_eq!(no_npm.command, "npm install -g wrangler");
+
+        let locked = plan_for("wrangler", Host::Linux, true, false, false);
+        assert!(!locked.automatic);
+        assert_eq!(locked.reason, Some(ManualReason::NpmPrefix));
+        assert_eq!(locked.command, "sudo npm install -g wrangler");
+        // Windows has no sudo; its npm folder is the account's own anyway.
+        assert_eq!(
+            plan_for("wrangler", Host::Windows, true, false, false).command,
+            "npm install -g wrangler"
+        );
+
+        let open = plan_for("wrangler", Host::Linux, true, true, false);
+        assert!(open.automatic);
+        assert_eq!(open.command, "npm install -g wrangler");
+        assert!(open.reason.is_none());
+    }
+
+    /// The Cloudflare login runs through Wrangler, so it waits for Wrangler.
+    #[test]
+    fn login_needs_wrangler_first() {
+        let none = plan_for("cloudflare_auth", Host::Linux, true, true, false);
+        assert!(!none.automatic);
+        assert_eq!(none.reason, Some(ManualReason::NeedsWrangler));
+        let ready = plan_for("cloudflare_auth", Host::Linux, true, true, true);
+        assert!(ready.automatic);
+        assert_eq!(ready.command, "wrangler login");
+    }
+
+    /// A caller that does not ask first still gets the truth rather than a
+    /// half-finished install.
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn installing_a_manual_tool_refuses_with_the_step() {
+        let error = install_prerequisite("node").unwrap_err();
+        assert!(error.contains("cannot install node"), "{error}");
+        assert!(error.contains("nodejs.org"), "{error}");
+        let error = install_prerequisite("git").unwrap_err();
+        assert!(error.contains("cannot install git"), "{error}");
+    }
+
+    /// This machine's own answer, printed so the Linux evidence can be read
+    /// from the test output rather than assumed.
+    #[test]
+    fn this_machine_gets_a_plan_for_every_tool() {
+        for name in ["node", "git", "wrangler", "cloudflare_auth"] {
+            let plan = install_plan(name);
+            println!(
+                "{name}: automatic={} command={:?} url={:?} reason={:?}",
+                plan.automatic,
+                plan.command,
+                plan.url,
+                plan.reason.map(|r| r.key())
+            );
+            assert_eq!(plan.name, name);
+            if !plan.automatic {
+                assert!(plan.reason.is_some(), "{name} is manual with no reason");
+            }
+        }
+    }
     #[cfg(target_os = "windows")]
     use std::path::Path;
 

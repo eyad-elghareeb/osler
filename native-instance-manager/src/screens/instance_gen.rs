@@ -38,10 +38,14 @@ const THEME_PRESETS: [(&str, &str); 2] = [("dark", "Dark"), ("light", "Light")];
 
 /// What the Cloudflare row can start: a sign-in, or a free account in the
 /// browser. Both are the page's own two buttons.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum PrereqAction {
     Login,
     SignUp,
+    /// Install one tool from its own row.
+    Install(String),
+    /// Open a tool's download page.
+    Download(String),
 }
 
 pub struct InstanceGen {
@@ -103,7 +107,14 @@ pub struct InstanceGen {
     run_rx: Option<std::sync::mpsc::Receiver<(crate::pipeline::Stage, Result<(), String>)>>,
     /// The prerequisite probe's answer for step 1, and the thread still running.
     prereq: Option<osler_core::prereq::PrereqsReport>,
-    prereq_rx: Option<std::sync::mpsc::Receiver<Result<osler_core::prereq::PrereqsReport, String>>>,
+    /// What the app can do about each tool on this computer. Worked out with
+    /// the report, so a row only carries a button the install can honour.
+    prereq_plans: Vec<osler_core::prereq::InstallPlan>,
+    prereq_rx: Option<
+        std::sync::mpsc::Receiver<
+            Result<(osler_core::prereq::PrereqsReport, Vec<osler_core::prereq::InstallPlan>), String>,
+        >,
+    >,
     prereq_error: Option<String>,
     /// The "install everything" pass: one line per tool, and whether it is good news.
     install_rx: Option<std::sync::mpsc::Receiver<(String, bool)>>,
@@ -155,6 +166,7 @@ impl Default for InstanceGen {
             admin_email: String::new(),
             admin_password: String::new(),
             prereq: None,
+            prereq_plans: Vec::new(),
             prereq_rx: None,
             prereq_error: None,
             install_rx: None,
@@ -1107,7 +1119,11 @@ impl InstanceGen {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(osler_core::prereq::check_prerequisites_sync_public());
+            let sent = osler_core::prereq::check_prerequisites_sync_public().map(|report| {
+                let plans = osler_core::prereq::install_plans(&report.items);
+                (report, plans)
+            });
+            let _ = tx.send(sent);
         });
         self.prereq_rx = Some(rx);
     }
@@ -1115,10 +1131,11 @@ impl InstanceGen {
     fn poll_prereq(&mut self) {
         if let Some(rx) = &self.prereq_rx {
             match rx.try_recv() {
-                Ok(Ok(report)) => {
+                Ok(Ok((report, plans))) => {
                     self.prereq_rx = None;
                     self.prereq_error = None;
                     self.prereq = Some(report);
+                    self.prereq_plans = plans;
                 }
                 Ok(Err(error)) => {
                     self.prereq_rx = None;
@@ -1142,22 +1159,79 @@ impl InstanceGen {
 
     /// Put every missing tool on the machine in one pass, in dependency order,
     /// then check again. The Cloudflare login is not here: it needs a person.
+    ///
+    /// A tool this computer has to install by hand is listed with its row's own
+    /// step instead of being attempted: one pass that stops at the first
+    /// unsupported item would leave the rest of the list undone.
     fn install_all(&mut self, lang: Lang) {
         if self.install_rx.is_some() {
             return;
         }
-        let mut wanted: Vec<(String, String)> = Vec::new();
+        let mut wanted: Vec<String> = Vec::new();
+        let mut skipped: Vec<(String, String)> = Vec::new();
         if let Some(report) = &self.prereq {
             for item in &report.items {
-                if !item.satisfied && AUTO_INSTALLABLE.contains(&item.name.as_str()) {
-                    wanted.push((item.name.clone(), item.label.clone()));
+                if item.satisfied || !AUTO_INSTALLABLE.contains(&item.name.as_str()) {
+                    continue;
+                }
+                let automatic = self
+                    .prereq_plans
+                    .iter()
+                    .find(|plan| plan.name == item.name)
+                    .is_some_and(|plan| plan.automatic);
+                let label = crate::screens::prereq::label_for(lang, &item.name, &item.label);
+                if automatic {
+                    wanted.push(item.name.clone());
+                } else {
+                    skipped.push((item.name.clone(), label));
                 }
             }
         }
         self.install_lines.clear();
+        for (_, label) in &skipped {
+            // Information, not a failure: the row it points at carries the
+            // step, so this line is muted rather than red.
+            self.install_lines.push((
+                i18n::t_args(lang, "prereq.autoSkipped", &[("name", label)]).to_string(),
+                true,
+            ));
+        }
         if wanted.is_empty() {
             return;
         }
+        let wanted: Vec<(String, String)> = wanted
+            .into_iter()
+            .map(|name| {
+                let label = self
+                    .prereq
+                    .as_ref()
+                    .and_then(|report| report.items.iter().find(|item| item.name == name))
+                    .map(|item| crate::screens::prereq::label_for(lang, &item.name, &item.label))
+                    .unwrap_or_else(|| name.clone());
+                (name, label)
+            })
+            .collect();
+        self.start_install(wanted, lang);
+    }
+
+    /// Install one tool from its own row. The row only draws this button where
+    /// the plan says the app can do it here.
+    fn install_one(&mut self, name: String, lang: Lang) {
+        if self.install_rx.is_some() {
+            return;
+        }
+        let label = self
+            .prereq
+            .as_ref()
+            .and_then(|report| report.items.iter().find(|item| item.name == name))
+            .map(|item| crate::screens::prereq::label_for(lang, &item.name, &item.label))
+            .unwrap_or_else(|| name.clone());
+        self.install_lines.clear();
+        self.start_install(vec![(name, label)], lang);
+    }
+
+    /// The install pass itself, off the UI thread, one line per tool.
+    fn start_install(&mut self, wanted: Vec<(String, String)>, lang: Lang) {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for (name, label) in wanted {
@@ -1358,6 +1432,10 @@ impl InstanceGen {
                         PrereqAction::SignUp => {
                             let _ = ctx.platform().open_url("https://dash.cloudflare.com/sign-up");
                         }
+                        PrereqAction::Install(name) => self.install_one(name, lang),
+                        PrereqAction::Download(url) => {
+                            let _ = ctx.platform().open_url(&url);
+                        }
                     }
                 }
                 if recheck {
@@ -1386,9 +1464,16 @@ impl InstanceGen {
         let mut action = None;
         let name = item.name.as_str();
         let label = crate::screens::prereq::label_for(lang, name, &item.label);
-        let details = crate::screens::prereq::detail_for(lang, item);
         let satisfied = item.satisfied;
-        let version = item.version.as_str();
+        let plan = self.prereq_plans.iter().find(|plan| plan.name == name);
+        // A tool this computer cannot install itself gets the step instead of a
+        // button: the click would only reach a permission error halfway.
+        let manual = !satisfied && plan.is_some_and(|plan| !plan.automatic);
+        let details = crate::screens::prereq::detail_for(lang, item, manual);
+        let row_h = if manual { 88.0 } else { 58.0 };
+        // Same number the page prints: no leading "v", no "git version ".
+        let version = crate::screens::prereq::plain_version(&item.version);
+        let version = version.as_str();
         egui::Frame::NONE
             .fill(theme.background())
             .corner_radius(metrics::RADIUS_SM)
@@ -1396,16 +1481,25 @@ impl InstanceGen {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width() - 2.0);
                 let width = ui.available_width();
-                let actions = if name == "cloudflare_auth" && !satisfied { 240.0 } else { 0.0 };
+                let actions = if !satisfied {
+                    match (name, manual) {
+                        ("cloudflare_auth", true) => 170.0,
+                        ("cloudflare_auth", false) => 240.0,
+                        (_, true) => 130.0,
+                        (_, false) => 240.0,
+                    }
+                } else {
+                    0.0
+                };
                 let text_width = (width - 150.0 - actions).max(120.0);
-                row_ui(ui, lang, 58.0, |ui| {
+                row_ui(ui, lang, row_h, |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     ui.allocate_ui_with_layout(
-                        Vec2::new(22.0, 58.0),
+                        Vec2::new(22.0, row_h),
                         column(lang),
                         |ui| {
                             ui.set_min_width(22.0);
-                            ui.add_space(18.0);
+                            ui.add_space(if manual { 33.0 } else { 18.0 });
                             ui.add(
                                 Label::new(if satisfied { "✓" } else { "✗" })
                                     .text_size(13.0)
@@ -1418,16 +1512,20 @@ impl InstanceGen {
                         },
                     );
                     ui.allocate_ui_with_layout(
-                        Vec2::new(text_width, 58.0),
+                        Vec2::new(text_width, row_h),
                         column(lang),
                         |ui| {
                             ui.set_min_width(text_width);
                             ui.add_space(4.0);
-                            ui.add(Label::new(label).text_size(13.5).color(theme.text()));
+                            ui.add(Label::new(label.clone()).text_size(13.5).color(theme.text()));
                             ui.add(Label::new(details).text_size(12.0).color(theme.muted()));
                             let why = match name {
                                 "node" => Some("instance.prereqs.why.node"),
                                 "git" => Some("instance.prereqs.why.git"),
+                                // "Installed automatically - click Fix" would
+                                // contradict the manual step printed right
+                                // under it on a computer that cannot do that.
+                                "wrangler" if manual => Some("instance.prereqs.why.wranglerManual"),
                                 "wrangler" => Some("instance.prereqs.why.wrangler"),
                                 "cloudflare_auth" => Some("instance.prereqs.why.cf"),
                                 _ => None,
@@ -1439,15 +1537,38 @@ impl InstanceGen {
                                         .color(theme.dim()),
                                 );
                             }
+                            if manual {
+                                if let Some(plan) = plan {
+                                    if let Some(reason) = plan.reason {
+                                        ui.add(
+                                            Label::new(i18n::t_args(
+                                                lang,
+                                                &format!("prereq.manual.{}", reason.key()),
+                                                &[("name", &label)],
+                                            ))
+                                            .text_size(11.5)
+                                            .color(theme.muted()),
+                                        );
+                                    }
+                                    if !plan.command.is_empty() {
+                                        let line = if plan.url.is_empty() {
+                                            plan.command.clone()
+                                        } else {
+                                            format!("{}    {}", plan.command, plan.url)
+                                        };
+                                        crate::text::label_ltr(ui, line, 11.5, theme.dim());
+                                    }
+                                }
+                            }
                         },
                     );
                     if !version.is_empty() && name != "cloudflare_auth" {
                         ui.allocate_ui_with_layout(
-                            Vec2::new(100.0, 58.0),
+                            Vec2::new(100.0, row_h),
                             column(lang),
                             |ui| {
                                 ui.set_min_width(100.0);
-                                ui.add_space(20.0);
+                                ui.add_space(if manual { 35.0 } else { 20.0 });
                                 ui.add(
                                     Label::new(version).text_size(11.5).color(theme.muted()),
                                 );
@@ -1456,21 +1577,24 @@ impl InstanceGen {
                     }
                     // The page gives the Cloudflare row two ways out: sign in
                     // (which starts the login) and a free account in the
-                    // browser. Both are here rather than only the first.
+                    // browser. Both are here rather than only the first, and the
+                    // login only where Wrangler is there to run it.
                     if name == "cloudflare_auth" && !satisfied {
                         ui.allocate_ui_with_layout(
-                            Vec2::new(240.0, 58.0),
+                            Vec2::new(actions, row_h),
                             column(lang),
                             |ui| {
-                                ui.set_min_width(240.0);
-                                ui.add_space(14.0);
+                                ui.set_min_width(actions);
+                                ui.add_space(if manual { 33.0 } else { 14.0 });
                                 row_ui(ui, lang, 30.0, |ui| {
                                     ui.spacing_mut().item_spacing.x = 8.0;
-                                    if crate::screens::content::primary_button_for(
-                                        ui,
-                                        theme,
-                                        i18n::t(lang, "instance.prereqs.login"),
-                                    ) {
+                                    if !manual
+                                        && crate::screens::content::primary_button_for(
+                                            ui,
+                                            theme,
+                                            i18n::t(lang, "instance.prereqs.login"),
+                                        )
+                                    {
                                         action = Some(PrereqAction::Login);
                                     }
                                     if secondary_button_for(
@@ -1479,6 +1603,40 @@ impl InstanceGen {
                                         i18n::t(lang, "instance.prereqs.createAccount"),
                                     ) {
                                         action = Some(PrereqAction::SignUp);
+                                    }
+                                });
+                            },
+                        );
+                    } else if !satisfied {
+                        // The page's own pair for a tool: install it here, or
+                        // take the download. Where the app cannot install it on
+                        // this computer, the download is the whole row.
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(actions, row_h),
+                            column(lang),
+                            |ui| {
+                                ui.set_min_width(actions);
+                                ui.add_space(if manual { 33.0 } else { 14.0 });
+                                row_ui(ui, lang, 30.0, |ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    if !manual
+                                        && crate::screens::content::primary_button_for(
+                                            ui,
+                                            theme,
+                                            i18n::t(lang, "instance.prereqs.autoInstall"),
+                                        )
+                                    {
+                                        action = Some(PrereqAction::Install(name.to_string()));
+                                    }
+                                    let url = plan.map(|plan| plan.url.clone()).unwrap_or_default();
+                                    if !url.is_empty()
+                                        && secondary_button_for(
+                                            ui,
+                                            theme,
+                                            i18n::t(lang, "instance.prereqs.download"),
+                                        )
+                                    {
+                                        action = Some(PrereqAction::Download(url));
                                     }
                                 });
                             },
