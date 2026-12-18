@@ -282,6 +282,19 @@ if ($second -ne 0) {
     Write-Output ('The candidate installer exited with ' + $second + ' instead of finishing the transition.')
     Show-TransitionError
     Show-OslerWindowState 'after the candidate installer exited without finishing'
+    # A transition that fails has to leave what he had. Check that here rather
+    # than only reporting that the installer failed.
+    Check-Sha $exe $legacyExeHash
+    Check-Sha $cli $cliHash
+    Check-Sha $uninstaller $uninstallHash
+    Check-Sha $registry $registryHash
+    foreach ($file in $siteFiles) { Check-Sha $file $siteHashes[$file] }
+    Stop-FixtureGui
+    $relaunch = Start-Process -FilePath $exe -WorkingDirectory $install -PassThru -Environment (Fixture-Environment)
+    [void](Wait-For { Running-Gui } 'The failed transition did not leave the old app launchable.')
+    & powershell.exe -NoProfile -STA -File (Join-Path $PSScriptRoot 'seed-legacy-ui.ps1') -GuiPath $exe -AssertArabicOnly
+    if ($LASTEXITCODE -ne 0) { throw 'The failed transition left an old GUI that is not the one that was there.' }
+    Write-Output 'PASS: the failed transition left the old executable, CLI, uninstaller, registry and instance bytes as they were, and the old app opens with its Arabic settings.'
     throw 'Candidate did not finish the offline transition.'
 }
 Check-Sha $exe $NativeExeSha256
