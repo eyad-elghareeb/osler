@@ -195,6 +195,37 @@ export async function syncPublishedState(
   return { deletedPacks };
 }
 
+/**
+ * Bring the publication record in step with a category's manifest as it sits in
+ * R2 right now.
+ *
+ * The admin publish flow hands its new tree to `syncPublishedState` directly.
+ * A DIRECT R2 write (an operator uploading or deleting manifest bytes over the
+ * multipart/upload routes) does not pass through that flow, so this reads the
+ * manifest back and reconciles: without it, a withdrawal made that way would be
+ * invisible to the query-time publication check until the hourly refresh, which
+ * is exactly the window this whole change exists to close.
+ */
+export async function resyncFromManifest(env: any, category: string): Promise<{ deletedPacks: number }> {
+  const db = env?.DB as D1Database | undefined;
+  if (!db) return { deletedPacks: 0 };
+  if (!(SEARCH_CATEGORIES as readonly string[]).includes(category)) return { deletedPacks: 0 };
+  try {
+    const read = await readObject(env, `content-manifests/${category}/manifest.json`);
+    if (read.status === "error") return { deletedPacks: 0 };
+    if (read.status === "missing") {
+      // The manifest was deleted: nothing in this category is published.
+      return await syncPublishedState(env, category, [], null, Date.now());
+    }
+    const manifest = JSON.parse(read.text);
+    const uids = manifestPacks(manifest, category).map((p) => p.uid);
+    const version = typeof manifest?.version === "number" || typeof manifest?.version === "string" ? String(manifest.version) : null;
+    return await syncPublishedState(env, category, uids, version, Date.now());
+  } catch {
+    return { deletedPacks: 0 };
+  }
+}
+
 /** Mark a category stale without a manifest in hand (the cron's own path, and
  *  tests). Kept separate from `syncPublishedState` so a caller that has no tree
  *  cannot accidentally claim a pack list it did not read. */

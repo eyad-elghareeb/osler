@@ -228,6 +228,12 @@ ok(/raw\.status === "missing"[\s\S]{0,900}deletePackDocs/.test(workerSearch), "a
 ok(/previous\?\.indexed_at \?\? null, Number\(count\?\.n \?\? 0\), "partial"/.test(workerSearch), "a partial refresh keeps the last complete index time and says it was partial");
 ok(/catch \(error\) \{[\s\S]{0,400}deletePackDocs\(db, category, packUid\)/.test(workerSearch), "a pack that fails halfway is removed, not left half-indexed");
 
+// A manifest written as raw bytes never passes through the publish flow, so it
+// has its own hook. Without it, an operator withdrawal would be invisible to the
+// query-time check until the hourly refresh.
+ok(/resyncFromManifest\(env, manifestCategory\)/.test(workerIndex), "a direct manifest write re-syncs the publication record");
+ok(/export async function resyncFromManifest/.test(workerSearch), "resyncFromManifest exists and reads the manifest itself");
+
 // The migration must keep the pieces the code depends on.
 ok(/CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5/.test(migration), "the migration creates the FTS5 table");
 ok(/search_vocab USING fts5vocab/.test(migration), "the migration exposes the index vocabulary for typo candidates");

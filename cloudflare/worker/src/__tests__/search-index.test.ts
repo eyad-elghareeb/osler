@@ -6,6 +6,7 @@ import {
   extractPackDocuments,
   makeSnippet,
   markSearchDirty,
+  resyncFromManifest,
   syncPublishedState,
   refreshCategory,
   refreshDirtyCategories,
@@ -382,6 +383,31 @@ describe("withdrawal takes effect immediately, without waiting for the cron", ()
     expect(outcome.page.items).toEqual([]); // and the old pack is still served
     const stillThere = await searchContent(env, { query: "culprit artery" });
     expect(stillThere.ok && stillThere.page.total).toBe(1);
+  });
+});
+
+describe("a manifest written outside the publish flow", () => {
+  it("reconciles from the bytes on disk, so an operator withdrawal still takes effect", async () => {
+    await publish([STEM_PACK]);
+    await refreshCategory(env, CATEGORY);
+    // An operator drops the pack by uploading a manifest that no longer lists
+    // it. Nothing calls syncPublishedState; resyncFromManifest is the hook.
+    await env.CONTENT.put(MANIFEST_KEY, manifestFor([]));
+    clearPublishedCache();
+    const result = await resyncFromManifest(env, CATEGORY);
+    expect(result.deletedPacks).toBe(1);
+    const outcome = await searchContent(env, { query: "culprit artery" });
+    expect(outcome.ok && outcome.page.total).toBe(0);
+  });
+
+  it("treats a deleted manifest as nothing published", async () => {
+    await publish([STEM_PACK]);
+    await refreshCategory(env, CATEGORY);
+    await env.CONTENT.delete(MANIFEST_KEY);
+    clearPublishedCache();
+    await resyncFromManifest(env, CATEGORY);
+    const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM search_docs").first<{ n: number }>();
+    expect(Number(rows?.n)).toBe(0);
   });
 });
 

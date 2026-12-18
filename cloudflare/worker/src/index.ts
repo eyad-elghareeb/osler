@@ -75,7 +75,7 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, clearExamAssetAccessCache, type ExamRouteCtx } from "./exams";
 import { ensureExamSchema, examDb } from "./exams";
 import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
-import { syncPublishedState, refreshCategory, refreshDirtyCategories, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
+import { syncPublishedState, resyncFromManifest, refreshCategory, refreshDirtyCategories, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
 import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionIntentAuditDetail, completeAccountDeletion, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
@@ -7549,6 +7549,18 @@ async function repointPublishedKeys(
 async function propagateContentWrite(env: Env, key: string): Promise<void> {
   const { regenCategory, bump } = manifestPropagationForKey(key);
   if (!regenCategory && !bump) return;
+  // A manifest written or deleted as raw bytes (operator/rclone upload) changes
+  // what is published without passing through the admin publish flow, so the
+  // search index would not hear about a withdrawal made that way. Reconcile from
+  // the manifest itself; best-effort, like everything else in here.
+  const manifestCategory = /^content-manifests\/([^/]+)\/manifest\.json$/.exec(key)?.[1];
+  if (manifestCategory && manifestCategory in CATEGORY_TYPE_MAP) {
+    try {
+      await resyncFromManifest(env, manifestCategory);
+    } catch (e) {
+      console.error("search publication resync failed:", key, e);
+    }
+  }
   try {
     if (regenCategory && (regenCategory in CATEGORY_TYPE_MAP)) {
       const manifest = await regenerateManifestForCategory(env, regenCategory);
