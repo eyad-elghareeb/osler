@@ -24,6 +24,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { dateLocale } from "@/lib/osler/i18n";
+import { questionCountKey } from "@/lib/osler/qbank/question-count";
 
 type LoadState =
   | { kind: "loading" }
@@ -146,6 +147,9 @@ export function QuestionBanksPanel() {
                     {bank.slug} · {bank.dbBinding} · {bank.tableName}
                   </p>
                 </div>
+                <span className="whitespace-nowrap text-2xs tabular-nums text-muted-foreground">
+                  {t(questionCountKey(bank.questionCount ?? 0, lang), { n: String(bank.questionCount ?? 0) })}
+                </span>
                 <span className="rounded border border-border px-1.5 py-px text-2xs uppercase tracking-wide text-muted-foreground">
                   {t(`admin.banks.status.${bank.status}`)}
                 </span>

@@ -535,6 +535,10 @@ export interface QuestionBankSummary {
   status: "draft" | "open" | "closed";
   createdAt: number;
   updatedAt: number;
+  /** Questions in the bank's own table. A missing table reads as 0. */
+  questionCount?: number;
+  /** False when the bank's binding is not deployed on this instance. */
+  bindingAvailable?: boolean;
 }
 
 export const adminApi = {

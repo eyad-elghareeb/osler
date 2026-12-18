@@ -10,6 +10,11 @@
  */
 
 export const enAdmin = {
+    "admin.banks.questionCount.zero": "No questions",
+    "admin.banks.questionCount.one": "1 question",
+    "admin.banks.questionCount.two": "2 questions",
+    "admin.banks.questionCount.few": "{n} questions",
+    "admin.banks.questionCount.many": "{n} questions",
     "admin.banks.cancel": "Cancel",
     "admin.banks.railHint": "Tables, not files",
     "admin.banks.title": "Question banks",

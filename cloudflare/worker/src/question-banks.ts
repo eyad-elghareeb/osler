@@ -100,6 +100,57 @@ export async function ensureQuestionBankSchema(db: D1Database): Promise<void> {
     .run();
 }
 
+/**
+ * The bank's own question table.
+ *
+ * Created with the registry row, not lazily: a bank that exists but has no
+ * table is a row pointing at nothing, and every read path would have to guess
+ * whether the emptiness is "no questions yet" or "the table was never made".
+ * The name has already passed QUESTION_BANK_TABLE_PATTERN when it is stored;
+ * it is re-checked here so no other caller can reach this function with a name
+ * from a request.
+ */
+export function questionTableStatements(tableName: string): string[] {
+  if (!QUESTION_BANK_TABLE_PATTERN.test(tableName)) {
+    throw new Error(`Refusing to build SQL for an invalid table name: ${tableName}`);
+  }
+  return [
+    `CREATE TABLE IF NOT EXISTS ${tableName} (
+      id TEXT PRIMARY KEY,
+      passage_id TEXT,
+      stem TEXT NOT NULL,
+      options TEXT NOT NULL,
+      correct TEXT NOT NULL,
+      multiple INTEGER NOT NULL DEFAULT 0,
+      min_select INTEGER,
+      max_select INTEGER,
+      scoring TEXT,
+      explanation TEXT,
+      tags TEXT,
+      difficulty TEXT,
+      chapter TEXT,
+      exhibits TEXT,
+      status TEXT NOT NULL DEFAULT 'draft',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      updated_by TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS ${tableName}_status ON ${tableName}(status, updated_at DESC)`,
+  ];
+}
+
+/** How many questions a bank holds. A missing table reads as 0, because a bank
+ *  whose table was dropped by hand should show as empty, not break the list. */
+async function questionCount(db: D1Database, tableName: string): Promise<number> {
+  if (!QUESTION_BANK_TABLE_PATTERN.test(tableName)) return 0;
+  try {
+    const row = await db.prepare(`SELECT COUNT(*) AS n FROM ${tableName}`).first<{ n: number }>();
+    return Number(row?.n ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
 function publicBank(row: QuestionBankRow): Record<string, unknown> {
   return {
     id: row.id,
@@ -198,8 +249,27 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
     )
     .bind(row.id, row.slug, row.name, row.db_binding, row.table_name, row.media_prefix, row.status, row.created_at, row.updated_at, row.created_by)
     .run();
+  // The table is created with the row, in this order, and the row is removed if
+  // the table cannot be made: a registry row that points at no table is worse
+  // than a refused create, because it looks like a working empty bank.
+  try {
+    for (const statement of questionTableStatements(tableName)) {
+      await db.prepare(statement).run();
+    }
+  } catch (err) {
+    await db.prepare("DELETE FROM question_banks WHERE id = ?").bind(row.id).run().catch(() => {});
+    return ctx.json(
+      {
+        error: `The bank's table could not be created: ${err instanceof Error ? err.message : String(err)}`,
+        code: "table_create_failed",
+      },
+      500,
+      ctx.origin,
+      ctx.log,
+    );
+  }
   await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_create", row.id, { slug, tableName, dbBinding }, ctx.log);
-  return ctx.json({ bank: publicBank(row) }, 201, ctx.origin, ctx.log);
+  return ctx.json({ bank: { ...publicBank(row), questionCount: 0 } }, 201, ctx.origin, ctx.log);
 }
 
 /** GET /v1/admin/question-banks — every registry row, newest first. */
@@ -210,15 +280,17 @@ async function listBanks(ctx: QuestionBankCtx): Promise<Response> {
   const rows = await db
     .prepare("SELECT * FROM question_banks ORDER BY created_at DESC")
     .all<QuestionBankRow>();
-  return ctx.json(
-    {
-      banks: (rows.results ?? []).map(publicBank),
-      availableBindings: bindings,
-    },
-    200,
-    ctx.origin,
-    ctx.log,
+  const banks = await Promise.all(
+    (rows.results ?? []).map(async (row) => {
+      // Each bank is counted in its own database: the row says which binding,
+      // and a bank whose binding is missing counts 0 rather than taking the
+      // whole list down with it.
+      const bankDb = questionBankDb(ctx.env, row.db_binding);
+      const count = bankDb ? await questionCount(bankDb, row.table_name) : 0;
+      return { ...publicBank(row), questionCount: count, bindingAvailable: bankDb != null };
+    }),
   );
+  return ctx.json({ banks, availableBindings: bindings }, 200, ctx.origin, ctx.log);
 }
 
 /** PATCH /v1/admin/question-banks/:id — status and name only, for now. */

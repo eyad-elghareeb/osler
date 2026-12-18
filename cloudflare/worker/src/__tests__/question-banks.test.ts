@@ -1,6 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { handleQuestionBankRoutes, ensureQuestionBankSchema, availableD1Bindings } from "../question-banks";
+import { handleQuestionBankRoutes, ensureQuestionBankSchema, availableD1Bindings, questionTableStatements } from "../question-banks";
 
 /* The registry is the only thing that says where a bank's questions live, so
  * these cases pin the two rules that keep it safe: a binding a row names must
@@ -115,6 +115,41 @@ describe("question-bank registry", () => {
     const bad = await route("PATCH", `/v1/admin/question-banks/${bank.id}`, { status: "published" });
     expect(bad?.status).toBe(400);
     expect((await bad!.json<any>()).code).toBe("invalid_status");
+  });
+
+  it("creates the bank's own question table with the registry row", async () => {
+    const slug = `tbl-${suffix.slice(0, 8)}`;
+    const created = await route("POST", "/v1/admin/question-banks", { slug, name: "Tabled", tableName: `bank_${slug.replace(/-/g, "_")}` });
+    expect(created?.status).toBe(201);
+    const { bank } = await created!.json<any>();
+    expect(bank.questionCount).toBe(0);
+    // The table exists and takes a question: a registry row is never a row
+    // pointing at nothing.
+    await env.DB.prepare(
+      `INSERT INTO ${bank.tableName} (id, stem, options, correct, created_at, updated_at) VALUES ('q1', 'Stem', '["A","B"]', '[1]', 1, 1)`,
+    ).run();
+    const listed = await route("GET", "/v1/admin/question-banks");
+    const { banks } = await listed!.json<any>();
+    expect(banks.find((b: any) => b.id === bank.id).questionCount).toBe(1);
+    await env.DB.prepare(`DROP TABLE ${bank.tableName}`).run();
+  });
+
+  it("reports 0 for a bank whose table is missing, without failing the list", async () => {
+    const slug = `gone-${suffix.slice(0, 8)}`;
+    const created = await route("POST", "/v1/admin/question-banks", { slug, name: "Gone", tableName: `bank_${slug.replace(/-/g, "_")}` });
+    const { bank } = await created!.json<any>();
+    // Someone dropped the table by hand, or a restore lost it.
+    await env.DB.prepare(`DROP TABLE ${bank.tableName}`).run();
+    const listed = await route("GET", "/v1/admin/question-banks");
+    expect(listed?.status).toBe(200);
+    const { banks } = await listed!.json<any>();
+    expect(banks.find((b: any) => b.id === bank.id).questionCount).toBe(0);
+  });
+
+  it("refuses to build SQL for a table name that did not pass validation", () => {
+    expect(() => questionTableStatements("questions")).toThrow(/invalid table name/i);
+    expect(() => questionTableStatements("bank_ok; DROP TABLE x")).toThrow(/invalid table name/i);
+    expect(questionTableStatements("bank_ok")).toHaveLength(2);
   });
 
   it("is admin only", async () => {

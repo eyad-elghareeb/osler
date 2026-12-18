@@ -10,6 +10,11 @@
  */
 
 export const arAdmin = {
+    "admin.banks.questionCount.zero": "لا أسئلة",
+    "admin.banks.questionCount.one": "سؤال واحد",
+    "admin.banks.questionCount.two": "سؤالان",
+    "admin.banks.questionCount.few": "{n} أسئلة",
+    "admin.banks.questionCount.many": "{n} سؤالًا",
     "admin.banks.cancel": "إلغاء",
     "admin.banks.railHint": "جداول، لا ملفات",
     "admin.banks.title": "بنوك الأسئلة",
@@ -27,8 +32,8 @@ export const arAdmin = {
     "admin.banks.updateFailed": "تعذّر تحديث البنك",
     "admin.banks.opened": "{name} مفتوح للطلاب",
     "admin.banks.closed": "{name} مغلق أمام الطلاب",
-    "admin.banks.open": "افتح للطلاب",
-    "admin.banks.close": "أغلق أمام الطلاب",
+    "admin.banks.open": "اعرض للطلاب",
+    "admin.banks.close": "أغلق للطلاب",
     "admin.banks.status.draft": "مسودة",
     "admin.banks.status.open": "مفتوح",
     "admin.banks.status.closed": "مغلق",
