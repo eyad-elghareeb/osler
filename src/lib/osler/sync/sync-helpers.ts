@@ -80,6 +80,16 @@ export async function buildExportPayload(): Promise<SyncPayload> {
     data["osler_tracker_records"] = trackerRecords;
   }
 
+  // Settings: quiz settings, the daily goal, epub reading positions and epub
+  // highlights all live in this store, so leaving it out lost a student's real
+  // work on a device move, not just a phone's layout. Restore fills only the
+  // keys the target device has no value for (see importData), so it cannot
+  // overwrite a choice made there.
+  const syncedSettings = storage.exportSyncedSettings();
+  if (Object.keys(syncedSettings).length > 0) {
+    data["osler_settings"] = syncedSettings;
+  }
+
   // Library bookmarks (article path → { a, d } grow-only counters). Synced to
   // the cloud as their own kind, and carried here so a device move by file,
   // QR or P2P does not silently drop them.

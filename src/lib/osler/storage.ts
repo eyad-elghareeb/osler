@@ -1358,14 +1358,7 @@ export const storage = {
       snapshot.achievements = { records: achievements.getAll() as unknown as Record<string, unknown> };
     }
     if (shouldExport("settings")) {
-      const settingsRecords: Record<string, unknown> = {};
-      for (const [k, v] of memoryCache) {
-        if (k.startsWith("settings:")) {
-          const key = k.replace("settings:", "");
-          if (isSyncedSettingsKey(key)) settingsRecords[key] = v;
-        }
-      }
-      snapshot.settings = { records: settingsRecords };
+      snapshot.settings = { records: storage.exportSyncedSettings() as unknown as Record<string, unknown> };
     }
     if (shouldExport("annotations")) {
       snapshot.annotations = { records: annotationsStore.exportRecords() as unknown as Record<string, unknown> };
@@ -1544,6 +1537,23 @@ export const storage = {
         }
       }
     }
+  },
+
+  /**
+   * Every settings record that is safe to carry to another device, i.e. the
+   * same set the cloud syncs. This store holds more than layout preferences:
+   * quiz settings, the daily goal, epub reading positions and epub highlights
+   * all live here, which is why a transfer that skipped settings lost real
+   * work and not just a phone's layout.
+   */
+  exportSyncedSettings(): Record<string, unknown> {
+    const records: Record<string, unknown> = {};
+    for (const [k, v] of memoryCache) {
+      if (!k.startsWith("settings:")) continue;
+      const key = k.replace("settings:", "");
+      if (isSyncedSettingsKey(key)) records[key] = v;
+    }
+    return records;
   },
 
   /** Serialize all article highlights (articleId -> HighlightItem[]) for backup/sync. */
@@ -1742,6 +1752,25 @@ export const storage = {
     const trackerMap = data["osler_tracker_records"];
     if (trackerMap && typeof trackerMap === "object" && !Array.isArray(trackerMap)) {
       await tracker.merge(trackerMap as Record<string, unknown>);
+    }
+
+    // 7b. Settings — fill only the keys this device has no value for. A new
+    // phone then gets the student's quiz settings, daily goal, epub positions
+    // and epub highlights without inheriting another device's layout choices
+    // (video speed, finger drawing) or overwriting a value set here.
+    const settingsRecords = data["osler_settings"];
+    if (settingsRecords && typeof settingsRecords === "object" && !Array.isArray(settingsRecords)) {
+      const missing: Array<{ key: string; value: unknown }> = [];
+      for (const [key, incoming] of Object.entries(settingsRecords)) {
+        if (!isSafeImportKey(key) || !isSyncedSettingsKey(key)) continue;
+        if (getCached<unknown>("settings", key) !== undefined) continue;
+        missing.push({ key, value: incoming });
+      }
+      if (missing.length > 0) {
+        await idbPutBatch("settings", missing);
+        for (const { key, value } of missing) setCached("settings", key, value);
+        dispatchChange("osler-settings-changed");
+      }
     }
 
     // 8. Library bookmarks — grow-only union, the same rule the cloud merge

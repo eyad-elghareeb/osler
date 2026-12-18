@@ -26,10 +26,10 @@ const EXEMPT = {
   // `sessions` records that the payload already carries.
   qbank: "rides inside the synced sessions records",
   sessions: "carried as one osler_sessions_<id> key per session",
-  settings: "device preferences; a new device re-asks them rather than inheriting a phone's layout",
   videos: "carried as osler_video_watch",
   videoProgress: "carried as osler_video_progress",
   tracker: "carried as osler_tracker_records",
+  settings: "carried as osler_settings; the restore fills only keys this device has no value for",
 };
 
 const storage = read("src/lib/osler/storage.ts");
@@ -50,6 +50,7 @@ const CARRIED = {
   achievements: "osler_achievements",
   annotations: "osler_annotations",
   tracker: "osler_tracker_records",
+  settings: "osler_settings",
   videos: "osler_video_watch",
   videoProgress: "osler_video_progress",
   sessions: "osler_sessions_",
@@ -68,6 +69,18 @@ for (const kind of kinds) {
     `kind "${kind}" is not carried by buildExportPayload and is not in EXEMPT`,
   );
 }
+
+// Settings carry epub positions and highlights, so they are restored, but only
+// into keys the device has no value for.
+check(/data\["osler_settings"\] = syncedSettings/.test(helpers), "the payload must carry settings");
+check(
+  /const settingsRecords = data\["osler_settings"\]/.test(storage),
+  "importData must read osler_settings",
+);
+check(
+  /if \(getCached<unknown>\("settings", key\) !== undefined\) continue;/.test(storage),
+  "the settings restore must not overwrite a value this device already has",
+);
 
 // The two that used to be cloud-only: exported, restored, and the restore path
 // must use the same merge rules the cloud path uses (union for bookmarks,
