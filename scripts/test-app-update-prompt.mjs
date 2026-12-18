@@ -16,6 +16,12 @@
  * of this repo's frontend guards.
  */
 import { readFileSync } from "node:fs";
+import { runNpx } from "./lib/npx.mjs";
+import { createRequire } from "node:module";
+
+const OUT = "out/.app-update-tracker.cjs";
+runNpx(["esbuild", "src/lib/osler/app-update-tracker.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"]);
+const { createAppUpdateTracker } = createRequire(import.meta.url)(`../${OUT}`);
 
 const failures = [];
 const check = (ok, msg) => { if (!ok) failures.push(msg); };
@@ -32,8 +38,8 @@ check(/SW_BUILD/.test(sw) && /__OSLER_SW_BUILD_ID__/.test(sw), "the worker must 
 // 2. The provider compares ids and fires only on a change from a known id.
 check(/ctrl\.postMessage\(\{ type: "GET_SW_BUILD" \}\)/.test(provider), "the provider must ask for the build id");
 check(
-  /if \(swBuildRef\.current && swBuildRef\.current !== id\) \{\s*window\.dispatchEvent\(new CustomEvent\(APP_UPDATE_EVENT\)\)/.test(provider),
-  "the provider must fire APP_UPDATE_EVENT only when a previous build id differs",
+  /if \(updateTrackerRef\.current\?\.noteBuild\(id\)\) \{\s*window\.dispatchEvent\(new CustomEvent\(APP_UPDATE_EVENT\)\)/.test(provider),
+  "the provider must fire APP_UPDATE_EVENT through the tracker, which ignores the cold-load id",
 );
 check(
   /navigator\.serviceWorker\.addEventListener\("controllerchange", querySwBuild\)/.test(provider),
@@ -58,6 +64,37 @@ const DICTS = ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts", "src/lib/
 for (const key of ["app.updateAvailableTitle", "app.updateAvailableBody", "app.reload"]) {
   check(DICTS.some((src) => src.includes(`"${key}"`)), `no dictionary carries ${key}`);
 }
+
+// 5. The prompt is repeated once, and only once, per build id.
+//    Rules: a cold-load id is what we run (no prompt); a different id prompts;
+//    the tab becoming visible re-shows it once; a second visibility change
+//    does not; a newer id prompts again; and a reload starts from nothing.
+{
+  const t = createAppUpdateTracker();
+  check(t.noteBuild("build-a") === false, "the first build id on a cold load must not prompt");
+  check(t.noteVisible() === false, "nothing is re-shown before a deploy is detected");
+  check(t.noteBuild("build-b") === true, "a changed build id must prompt");
+  check(t.noteBuild("build-b") === false, "the same build id must not prompt twice");
+  check(t.noteVisible() === true, "becoming visible must re-show the missed prompt once");
+  check(t.noteVisible() === false, "a second visibility change must not nag for the same build");
+  check(t.noteBuild("build-b") === false, "a repeat report of the same build must stay quiet after the re-show");
+  check(t.noteBuild("build-c") === true, "a newer build id must prompt again");
+  check(t.noteVisible() === true, "the newer build gets its own single re-show");
+  check(t.noteVisible() === false, "and only one");
+
+  // A reload is a fresh tracker: the id it sees first is what it is running.
+  const afterReload = createAppUpdateTracker();
+  check(afterReload.noteBuild("build-c") === false, "after a reload the current build must not prompt");
+  check(afterReload.noteVisible() === false, "after a reload there is nothing to re-show");
+}
+
+// 6. The provider is wired to it.
+check(/createAppUpdateTracker\(\)/.test(provider), "the provider must own the update tracker");
+check(/updateTrackerRef\.current\?\.noteBuild\(id\)/.test(provider), "a build id must go through the tracker");
+check(
+  /if \(updateTrackerRef\.current\?\.noteVisible\(\)\) \{\s*window\.dispatchEvent\(new CustomEvent\(APP_UPDATE_EVENT\)\)/.test(provider),
+  "becoming visible must re-show the prompt through the tracker",
+);
 
 if (failures.length) {
   console.error(`FAIL - ${failures.length} app-update prompt problem(s):`);
