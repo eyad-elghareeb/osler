@@ -12,13 +12,32 @@ import source from "../index.ts?raw";
  * wrong today, it is that someone later adds `verifyMediaToken` to a route where
  * a URL-borne token is not good enough.
  */
+/**
+ * The body of `async function <name>(`, from its declaration to the closing
+ * brace that sits in column 0.
+ *
+ * These guards used to slice a fixed character count from the declaration,
+ * which stopped covering the function the moment it grew: a longer gate was
+ * cut in half, so the guard failed for a reason that had nothing to do with the
+ * credential ladder it exists to protect. Measuring the function itself keeps
+ * the guard pointed at the thing it is about, however much the gate grows.
+ */
+function functionBody(name: string): string {
+  const start = source.indexOf(`async function ${name}(`);
+  if (start === -1) throw new Error(`index.ts has no async function ${name}`);
+  // Nested blocks close with an indented brace; only the function's own end is
+  // flush left, which is what the file's style guarantees.
+  const end = source.indexOf("\n}\n", start);
+  if (end === -1) throw new Error(`could not find the end of ${name} in index.ts`);
+  return source.slice(start, end + 3);
+}
+
 describe("media token scope", () => {
   it("is accepted in exactly one place: the content access gate", () => {
     const calls = source.match(/verifyMediaToken\(/g) ?? [];
     // One call site (inside contentAccessGranted) plus the import line.
     expect(calls.length).toBe(1);
-    const gate = source.slice(source.indexOf("async function contentAccessGranted"), source.indexOf("async function contentAccessGranted") + 1200);
-    expect(gate).toContain("verifyMediaToken(");
+    expect(functionBody("contentAccessGranted")).toContain("verifyMediaToken(");
   });
 
   it("is minted by exactly one route", () => {
@@ -30,8 +49,7 @@ describe("media token scope", () => {
   it("never authorizes the edit feed's siblings: the gate is the only entry", () => {
     // contentAccessGranted itself must keep the credential ladder in the order
     // that keeps the cheap checks first: guest, media, session.
-    const start = source.indexOf("async function contentAccessGranted");
-    const body = source.slice(start, start + 1400);
+    const body = functionBody("contentAccessGranted");
     const guest = body.indexOf("verifyGuestToken(");
     const media = body.indexOf("verifyMediaToken(");
     const session = body.indexOf("requireUser(");
