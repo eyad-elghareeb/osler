@@ -42,6 +42,27 @@ This is the difference between a useful audit and a plausible-looking one. A
 sentence invented by a template that reads like judgment is the failure mode to
 avoid, because it invites trust it has not earned.
 
+## Hard rule: this never reads a live instance
+
+The audit runs off a **local copy** of the pack data. Reaching an instance is not a
+default, a convenience flag, or something a script may do because it happens to be
+read-only: it takes `--api` **and** `--allow-live`, and `--allow-live` is only ever
+passed when a person has explicitly said so for that run. Without both, the harness
+refuses and tells you to export the packs instead.
+
+This is a rule, not a preference. Content reads look harmless — they are GETs on
+published files — but they are still traffic against someone's instance, they show
+up in its logs and its quota, and nobody asked for them. The same rule applies to
+every later stage: the diagnosis pass reads aggregate statistics from the panel's own
+export, never from a live query the audit makes itself.
+
+Exporting the packs (one time, by whoever owns the instance, or by a person who says
+yes) is enough for every check in this document:
+
+```
+node scripts/audit/qbank-decisions-audit.mjs --dir ~/audit-data/family --provider gemini
+```
+
 ## Where it belongs in Osler
 
 Ordered by how much a wrong answer costs today.
@@ -308,32 +329,40 @@ duplicates inside one pack (`family-lec02-q003` and `q006` are the same stem wit
 different punctuation), and the 17 chapter mismatches are the same shape of bug as
 the "chapters end at 47, pack has 48" one from today.
 
-The model pass is running against the live bank now, paced to the API's metered
-budget (see Cost). First 608 items (33% of the bank, packs 01–16), real model
-answers, $0.065 billed:
+The model pass is finished: all 52 packs, 1,858 items with a model answer (every
+one of the 1,861 ids is covered; three rows were rewritten by a retry), 1.98M input
+tokens, **$0.198 billed**, run off a local copy of the packs.
 
-| what | count | share of 608 |
+| what | count | share |
 | --- | --- | --- |
-| items the model flagged | 152 | 25.0% |
-| items the deterministic checks flagged | 54 | 8.9% |
-| flagged by both | 29 | 4.8% |
-| model-only | 123 | 20.2% |
-| checks-only | 25 | 4.1% |
+| items the model flagged | 413 | 22.2% |
+| items the deterministic checks flagged | 135 | 7.3% |
+| flagged by both | 72 | 3.9% |
+| model-only | 341 | 18.4% |
+| checks-only | 63 | 3.4% |
 
-By check: answer key 29 (of which 19 are "model prefers a different option", 10 are
-"keeps the key but unsure"), wrong lecture 24, lecture unsure 11, near-duplicate 88,
-unfair item 35.
+By check: answer key 27 (model prefers a different option by a margin of at least
+0.25), wrong lecture 39 plus 21 unsure, near-duplicate 294 (150 of them at 0.9 or
+above), unfair item 78 (13 at 0.9 or above), same wording 90, no explanation 51,
+duplicate option 2.
 
-Two things the first third already shows:
+What the run shows:
 
 - **The anaphylaxis item is caught for the right reason.** `fam-retained-famprac-q024`:
-  the model puts 0.90 on "None of the above" and 0.09 on the keyed "1 mg IM
-  epinephrine". No option is correct, and the model says so.
-- **The answer-key threshold is too loose.** Of 29 answer-key flags, 10 are "keeps
-  the key but only at 0.4x". Those are not wrong keys, they are items where the
-  model is unimpressed by the options — noise in a report an admin has to read. The
-  defensible flag is when the model prefers a different option (19 of 29). The
-  threshold should be tightened to that before the number goes in front of anyone.
+  0.90 on "None of the above" against 0.09 on the keyed "1 mg IM epinephrine". No
+  option is correct and the model says so.
+- **The margin rule removed the noise.** Under the old cut-off, 10 of 29 answer-key
+  flags were "keeps the key but only at 0.4". With the margin rule the count is 27
+  and every one names a different option.
+- **The tag check is useless, measured.** All 39 misfiled-lecture flags have tags
+  that name the pack's own lecture — the tag check passes on every one and the model
+  contradicts it. Of the 28 that named a likely home, the tags name that home in 5;
+  the other 11 said no lecture in the course covers the item.
+- **Duplicates are the biggest single finding**: 294 model flags, 150 at 0.9 or
+  above, against 90 by trigram alone. The high-probability ones checked by hand are
+  the same question filed twice (`family-lec15-q024` "Babies born to hepatitis
+  B–positive mothers should receive:" against `family-lec15-q030` "A baby delivered
+  to a Hepatitis B carrier mother should receive:").
 
 ## Cost
 

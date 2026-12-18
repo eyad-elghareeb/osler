@@ -2,8 +2,9 @@
 /**
  * Question-bank audit with Gemini Decision 2 (Decisions API).
  *
- * Read-only: it fetches published packs over the public content API (or reads
- * a local directory) and never writes to an instance.
+ * Runs off a LOCAL copy of the pack data by default and never writes anywhere.
+ * Pointing it at a live instance takes --api plus --allow-live, so it cannot
+ * happen by accident: export the packs first (see docs/gemini-decision-audit.md).
  *
  * Per question it asks the model four closed questions in ONE request, because
  * the Decisions API bills shared input once per request and returns zero output
@@ -44,8 +45,7 @@ const STOPWORDS = new Set([
 
 /** Flag thresholds. Calibrated guesses, not measured - see docs/gemini-decision-audit.md. */
 export const THRESHOLDS = {
-  answerKeyWrong: 0.6, // P(marked option) below this = key likely wrong
-  answerKeyAlt: 0.7, // a different option above this = model prefers another answer
+  answerKeyMargin: 0.25, // model's top option must beat the keyed option by this much
   lectureMisfit: 0.35, // P(belongs to this lecture) below this = flag
   lectureUnsure: 0.6, // between misfit and this = review, not flag
   duplicate: 0.65, // P(same question as a sibling) at or above this = flag
@@ -619,21 +619,24 @@ export async function runHome({ packs, provider, statePath, concurrency = 4, cat
   if (!misfits.length) return { calls: 0, tokens: 0, items: 0 };
   let calls = 0;
   let tokens = 0;
+  const { appendFile } = await import("node:fs/promises");
   const rows = await mapLimit(misfits, concurrency, async (row) => {
     const pack = packsByPath.get(row.packPath);
     const item = itemize(pack).find((i) => i.id === row.id);
     if (!item) return null;
     const catalog = { ...catalogFor(pack), packChapters: [] };
+    let out;
     try {
       const res = await provider(buildHomeRequest(item, catalog), `${item.id}#home`);
       calls++;
       tokens += res?.usage?.total_input_tokens || 0;
-      return { id: row.id, home: res?.answers?.lecture_home || null, homeUsage: res?.usage?.total_input_tokens || 0 };
+      out = { id: row.id, home: res?.answers?.lecture_home || null, homeUsage: res?.usage?.total_input_tokens || 0 };
     } catch (err) {
-      return { id: row.id, homeError: String(err.message || err) };
+      out = { id: row.id, homeError: String(err.message || err) };
     }
+    await appendFile(statePath, JSON.stringify(out) + "\n");
+    return out;
   });
-  await appendLines(statePath, rows.filter(Boolean));
   log(`stage 2: ${misfits.length} misfits, ${calls} calls, ${tokens} tokens`);
   return { calls, tokens, items: misfits.length };
 }
@@ -672,18 +675,22 @@ export function judge(row) {
   const keyed = row.correct[0];
   const keyLetter = keyed != null ? LETTERS[keyed] : null;
 
+  // Answer key: only when the model prefers a DIFFERENT option by a stated
+  // margin over the keyed one. "Keeps the key but is only 0.4 sure" is a hard
+  // question, not a defect, and mixing the two teaches a reader to distrust
+  // the list.
   if (m.answerKey && keyLetter) {
     const p = m.answerKey.pKeyed ?? 0;
     const top = m.answerKey.top;
-    if (p < THRESHOLDS.answerKeyWrong || (top !== keyLetter && (m.answerKey.pTop ?? 0) >= THRESHOLDS.answerKeyAlt)) {
-      const runnerUp = Object.entries(m.answerKey.probs || {})
-        .filter(([k]) => k !== top)
-        .sort((a, b) => b[1] - a[1])[0];
-      const reason =
-        top === keyLetter
-          ? `model keeps the key (${keyLetter}) but only at ${fmt(p)}${runnerUp ? `, ${runnerUp[0]} gets ${fmt(runnerUp[1])}` : ""}`
-          : `model's best answer is ${top} (${fmt(m.answerKey.pTop)}); key says ${keyLetter} (${fmt(p)})`;
-      flags.push({ source: "model", code: "answer-key", probability: 1 - p, reason });
+    const margin = (m.answerKey.pTop ?? 0) - p;
+    if (top && top !== keyLetter && margin >= THRESHOLDS.answerKeyMargin) {
+      flags.push({
+        source: "model",
+        code: "answer-key",
+        probability: m.answerKey.pTop,
+        margin,
+        reason: `model prefers ${top} (${fmt(m.answerKey.pTop)}) over the keyed ${keyLetter} (${fmt(p)}), margin ${fmt(margin)}`,
+      });
     }
   }
   if (m.lectureFit != null && m.lectureFit < THRESHOLDS.lectureUnsure) {
@@ -874,6 +881,46 @@ export function renderMarkdown({ rows, packs, usage, providerName, estimate, sta
     L.push("");
   }
 
+  // Tags versus the model's lecture judgement. Today's misfiled questions had
+  // tags that matched the pack, so "does the tag name this lecture" is useless;
+  // the number that matters is how often the model disagrees with a confident tag.
+  const lectureTitles = packs.map((p) => ({ key: `L${String(packs.indexOf(p) + 1).padStart(2, "0")}`, title: lectureNameOf(p) }));
+  const titleOf = (key) => lectureTitles.find((l) => l.key === key)?.title || key;
+  const misfits = rows.filter((r) => r.flags.some((f) => f.code === "lecture-misfit"));
+  if (misfits.length) {
+    const names = (text, title) => {
+      const words = String(title).toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter((w) => w.length > 3);
+      const blob = String(text).toLowerCase();
+      return words.length > 0 && words.some((w) => blob.includes(w));
+    };
+    let tagAgreesWithPack = 0;
+    let tagNamesHome = 0;
+    let taggedOtherwise = 0;
+    let homeKnown = 0;
+    for (const r of misfits) {
+      const tagBlob = (r.tags || []).join(" | ") + " " + (r.packTitle || "");
+      if (names(tagBlob, r.lecture)) tagAgreesWithPack++;
+      else taggedOtherwise++;
+      if (r.home?.choice && r.home.choice !== "L00") {
+        homeKnown++;
+        if (names(tagBlob, titleOf(r.home.choice))) tagNamesHome++;
+      }
+    }
+    L.push("## Tags versus the model on misfiled items");
+    L.push("");
+    L.push(`- items flagged as filed under the wrong lecture: ${misfits.length}`);
+    L.push(`- of those, the tags name the pack's own lecture (the tag check passes, the model disagrees with it): ${tagAgreesWithPack}`);
+    L.push(`- of those, the tags name some other lecture: ${taggedOtherwise}`);
+    L.push(`- with a named likely home: ${homeKnown}; the tags name that home lecture in ${tagNamesHome} of them`);
+    L.push("");
+  }
+
+  const keptKey = rows.filter((r) => r.model?.answerKey && r.correct?.[0] != null && r.model.answerKey.top === LETTERS[r.correct[0]] && (r.model.answerKey.pKeyed ?? 1) < THRESHOLDS.answerKeyWrong);
+  if (keptKey.length) {
+    L.push(`> ${keptKey.length} items had the model keeping the keyed answer but at low confidence. Those are hard questions, not defects, and are deliberately not flagged.`);
+    L.push("");
+  }
+
   const chapterIssues = packs.map((p) => ({ path: p.path, gaps: chapterGaps(p) })).filter((p) => p.gaps.length);
   if (chapterIssues.length) {
     L.push("## Chapter ranges");
@@ -934,6 +981,19 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const api = args.api;
   const dir = args.dir;
+
+  // HARD RULE: this harness runs off a local copy of the pack data. Reaching a
+  // live instance needs BOTH --api and --allow-live, so a live call can never
+  // happen by default or by a typo, and a person has to have said so.
+  if (api && args["allow-live"] !== "true") {
+    throw new Error(
+      "refusing to read a live instance: pass --allow-live only when a person has explicitly allowed it, " +
+        "otherwise export the packs to a directory and use --dir",
+    );
+  }
+  if (!dir && !api) {
+    throw new Error("no source: pass --dir <local pack directory> (preferred) or --api with --allow-live");
+  }
   const course = args.course || "Family";
   const group = args.group || "Per Lecture";
   const limit = args.limit ? Number(args.limit) : 0;
