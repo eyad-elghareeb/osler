@@ -19,7 +19,7 @@
  *    table name at read time.
  */
 
-import { planBackfill, planSummary, fingerprintQuestion, type ExistingQuestion, type SourceQuestion } from "./question-bank-backfill";
+import { planBackfill, planSummary, fingerprintQuestion, validateQuestion, type ExistingQuestion, type SourceQuestion } from "./question-bank-backfill";
 
 export interface QuestionBankRow {
   id: string;
@@ -526,6 +526,164 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
   return ctx.json({ applied: { inserted, skipped: plan.skipped.length, failed: plan.failed.length, signature: plan.signature } }, 200, ctx.origin, ctx.log);
 }
 
+/** One row of a bank's question table, in the shape the editor speaks. */
+function publicQuestion(row: any): Record<string, unknown> {
+  const parse = (v: unknown, fallback: unknown) => {
+    if (typeof v !== "string" || !v) return fallback;
+    try {
+      return JSON.parse(v);
+    } catch {
+      return fallback;
+    }
+  };
+  return {
+    id: row.id,
+    stem: row.stem,
+    options: parse(row.options, []),
+    correct: parse(row.correct, []),
+    explanation: row.explanation,
+    tags: parse(row.tags, []),
+    difficulty: row.difficulty,
+    chapter: row.chapter,
+    status: row.status,
+    parentQId: row.parent_q_id,
+    questionType: row.question_type,
+    itemIndex: row.item_index,
+    sourceId: row.source_id,
+    sourceBank: row.source_bank,
+    sourcePassRate: row.source_pass_rate,
+    sourceDifficulty: row.source_difficulty,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** GET/POST /v1/admin/question-banks/:id/questions, PATCH …/:questionId */
+async function questions(ctx: QuestionBankCtx, id: string, questionId: string | null): Promise<Response> {
+  const db = questionBankDb(ctx.env, "DB");
+  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
+  if (!bank) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  const bankDb = questionBankDb(ctx.env, bank.db_binding);
+  if (!bankDb) return ctx.json({ error: `This instance has no usable binding named "${bank.db_binding}"`, code: "unknown_binding" }, 400, ctx.origin, ctx.log);
+  const table = bank.table_name;
+  if (!QUESTION_BANK_TABLE_PATTERN.test(table)) return ctx.json({ error: "This bank's table name is not usable", code: "invalid_table" }, 500, ctx.origin, ctx.log);
+
+  if (ctx.request.method === "GET" && !questionId) {
+    const page = Math.max(1, Number(ctx.url.searchParams.get("page") ?? 1) || 1);
+    const limit = Math.min(100, Math.max(1, Number(ctx.url.searchParams.get("limit") ?? 25) || 25));
+    const q = (ctx.url.searchParams.get("q") ?? "").trim();
+    const status = (ctx.url.searchParams.get("status") ?? "").trim();
+    const where: string[] = [];
+    const binds: unknown[] = [];
+    if (q) {
+      where.push("stem LIKE ?");
+      binds.push(`%${q}%`);
+    }
+    if (status && QUESTION_BANK_STATUSES.includes(status as any)) {
+      where.push("status = ?");
+      binds.push(status);
+    }
+    const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    try {
+      const total = await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${table} ${clause}`).bind(...binds).first<{ n: number }>();
+      const rows = await bankDb
+        .prepare(`SELECT * FROM ${table} ${clause} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+        .bind(...binds, limit, (page - 1) * limit)
+        .all<any>();
+      return ctx.json({ questions: (rows.results ?? []).map(publicQuestion), total: Number(total?.n ?? 0), page, limit }, 200, ctx.origin, ctx.log);
+    } catch {
+      // A bank whose table is missing holds nothing; that is an empty list, not
+      // a failed request.
+      return ctx.json({ questions: [], total: 0, page, limit }, 200, ctx.origin, ctx.log);
+    }
+  }
+
+  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as any;
+  const candidate: SourceQuestion = {
+    id: questionId ?? null,
+    stem: String(body.stem ?? ""),
+    options: Array.isArray(body.options) ? body.options.map(String) : [],
+    correct: Array.isArray(body.correct) ? body.correct.map(Number) : [],
+    explanation: body.explanation ?? null,
+    tags: Array.isArray(body.tags) ? body.tags.map(String) : null,
+    difficulty: body.difficulty ?? null,
+    chapter: body.chapter ?? null,
+    parentQId: body.parentQId ?? null,
+    questionType: body.questionType ?? 0,
+    itemIndex: body.itemIndex ?? 0,
+    status: body.status ?? "draft",
+  };
+
+  if (ctx.request.method === "POST") {
+    // The same rules the backfill uses, so the editor cannot store a row the
+    // importer would have rejected.
+    const invalid = validateQuestion(candidate);
+    if (invalid) return ctx.json({ error: "This question cannot be saved as it stands", code: invalid }, 400, ctx.origin, ctx.log);
+    const nowMs = ctx.now();
+    const rowId = `q-${crypto.randomUUID()}`;
+    await bankDb
+      .prepare(
+        `INSERT INTO ${table} (id, stem, options, correct, multiple, explanation, tags, difficulty, chapter, parent_q_id, question_type, item_index, status, created_at, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        rowId,
+        candidate.stem,
+        JSON.stringify(candidate.options),
+        JSON.stringify(candidate.correct),
+        candidate.correct.length > 1 ? 1 : 0,
+        candidate.explanation ?? null,
+        candidate.tags ? JSON.stringify(candidate.tags) : null,
+        candidate.difficulty ?? null,
+        candidate.chapter ?? null,
+        candidate.parentQId ?? null,
+        Number(candidate.questionType ?? 0),
+        Number(candidate.itemIndex ?? 0),
+        candidate.status ?? "draft",
+        nowMs,
+        nowMs,
+        ctx.userId,
+      )
+      .run();
+    await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_question_create", rowId, { bankId: bank.id }, ctx.log);
+    return ctx.json({ question: { ...candidate, id: rowId } }, 201, ctx.origin, ctx.log);
+  }
+
+  if (ctx.request.method === "PATCH" && questionId) {
+    const existing = await bankDb.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(questionId).first<any>();
+    if (!existing) return ctx.json({ error: "Question not found" }, 404, ctx.origin, ctx.log);
+    const invalid = validateQuestion(candidate);
+    if (invalid) return ctx.json({ error: "This question cannot be saved as it stands", code: invalid }, 400, ctx.origin, ctx.log);
+    // A source's numbers belong to the source: an edit never rewrites them.
+    await bankDb
+      .prepare(
+        `UPDATE ${table} SET stem = ?, options = ?, correct = ?, multiple = ?, explanation = ?, tags = ?, difficulty = ?, chapter = ?, parent_q_id = ?, question_type = ?, item_index = ?, status = ?, updated_at = ?, updated_by = ? WHERE id = ?`,
+      )
+      .bind(
+        candidate.stem,
+        JSON.stringify(candidate.options),
+        JSON.stringify(candidate.correct),
+        candidate.correct.length > 1 ? 1 : 0,
+        candidate.explanation ?? null,
+        candidate.tags ? JSON.stringify(candidate.tags) : null,
+        candidate.difficulty ?? null,
+        candidate.chapter ?? null,
+        candidate.parentQId ?? null,
+        Number(candidate.questionType ?? 0),
+        Number(candidate.itemIndex ?? 0),
+        candidate.status ?? "draft",
+        ctx.now(),
+        ctx.userId,
+        questionId,
+      )
+      .run();
+    await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_question_update", questionId, { bankId: bank.id }, ctx.log);
+    return ctx.json({ question: { ...candidate, id: questionId } }, 200, ctx.origin, ctx.log);
+  }
+
+  return ctx.json({ error: "Not found" }, 404, ctx.origin, ctx.log);
+}
+
 /**
  * Admin routes for the registry. Returns null for anything it does not own, so
  * the caller can fall through.
@@ -538,6 +696,8 @@ export async function handleQuestionBankRoutes(ctx: QuestionBankCtx): Promise<Re
   if (path === "/v1/admin/question-banks" && ctx.request.method === "POST") return createBank(ctx);
   const one = path.match(/^\/v1\/admin\/question-banks\/([A-Za-z0-9_-]{1,64})$/);
   if (one && ctx.request.method === "PATCH") return updateBank(ctx, one[1]);
+  const questionsMatch = path.match(/^\/v1\/admin\/question-banks\/([A-Za-z0-9_-]{1,64})\/questions(?:\/([A-Za-z0-9_-]{1,64}))?$/);
+  if (questionsMatch) return questions(ctx, questionsMatch[1], questionsMatch[2] ?? null);
   const backfillMatch = path.match(/^\/v1\/admin\/question-banks\/([A-Za-z0-9_-]{1,64})\/backfill\/(preview|apply)$/);
   if (backfillMatch && ctx.request.method === "POST") return backfill(ctx, backfillMatch[1], backfillMatch[2] === "apply");
   return ctx.json({ error: "Not found" }, 404, ctx.origin, ctx.log);

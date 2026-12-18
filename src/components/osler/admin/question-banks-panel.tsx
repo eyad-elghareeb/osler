@@ -26,6 +26,7 @@ import { haptic } from "@/lib/osler/native";
 import { dateLocale } from "@/lib/osler/i18n";
 import { questionCountKey } from "@/lib/osler/qbank/question-count";
 import { QuestionBankBackfillDialog } from "@/components/osler/admin/question-bank-backfill-dialog";
+import { QuestionBankQuestionsDialog } from "@/components/osler/admin/question-bank-questions-dialog";
 
 type LoadState =
   | { kind: "loading" }
@@ -39,6 +40,7 @@ export function QuestionBanksPanel() {
   const [creating, setCreating] = React.useState(false);
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [backfillFor, setBackfillFor] = React.useState<QuestionBankSummary | null>(null);
+  const [questionsFor, setQuestionsFor] = React.useState<QuestionBankSummary | null>(null);
 
   const load = React.useCallback(async () => {
     setState({ kind: "loading" });
@@ -160,6 +162,9 @@ export function QuestionBanksPanel() {
                     date: new Date(bank.updatedAt).toLocaleDateString(dateLocale(lang)),
                   })}
                 </span>
+                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setQuestionsFor(bank)}>
+                  {t("admin.banks.questions.open")}
+                </Button>
                 <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setBackfillFor(bank)}>
                   {t("admin.banks.backfill.open")}
                 </Button>
@@ -177,6 +182,17 @@ export function QuestionBanksPanel() {
           ))}
         </ul>
       )}
+
+      <QuestionBankQuestionsDialog
+        bank={questionsFor}
+        open={questionsFor != null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setQuestionsFor(null);
+            void load();
+          }
+        }}
+      />
 
       <QuestionBankBackfillDialog
         bank={backfillFor}

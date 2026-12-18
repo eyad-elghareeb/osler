@@ -189,6 +189,52 @@ describe("question-bank registry", () => {
     expect(questionTableStatements("bank_ok")).toHaveLength(4);
   });
 
+  it("stores a question through the same rules the backfill uses", async () => {
+    const slug = `ed-${suffix.slice(0, 8)}`;
+    const created = await route("POST", "/v1/admin/question-banks", { slug, name: "Editable", tableName: `bank_${slug.replace(/-/g, "_")}` });
+    const { bank } = await created!.json<any>();
+
+    // A row the backfill would reject cannot be stored here either.
+    const rejected = await route("POST", `/v1/admin/question-banks/${bank.id}/questions`, { stem: "Stem", options: ["A", "B"], correct: [5] });
+    expect(rejected?.status).toBe(400);
+    expect((await rejected!.json<any>()).code).toBe("answer_out_of_range");
+
+    const ok = await route("POST", `/v1/admin/question-banks/${bank.id}/questions`, {
+      stem: "Which enzyme is inhibited?",
+      options: ["A", "B", "C"],
+      correct: [1],
+      explanation: "Because.",
+      tags: ["cardio"],
+      status: "published",
+    });
+    expect(ok?.status).toBe(201);
+    const { question } = await ok!.json<any>();
+
+    const list = await route("GET", `/v1/admin/question-banks/${bank.id}/questions?q=enzyme`);
+    expect(list?.status).toBe(200);
+    const listed = await list!.json<any>();
+    expect(listed.total).toBe(1);
+    expect(listed.questions[0].correct).toEqual([1]);
+    expect(listed.questions[0].status).toBe("published");
+
+    // An edit keeps the row's identity and its source numbers untouched.
+    await env.DB.prepare(`UPDATE ${bank.tableName} SET source_pass_rate = 61, ppl_taken = 900 WHERE id = ?`).bind(question.id).run();
+    const patched = await route("PATCH", `/v1/admin/question-banks/${bank.id}/questions/${question.id}`, {
+      stem: "Which enzyme is inhibited (edited)?",
+      options: ["A", "B", "C"],
+      correct: [2],
+      status: "draft",
+    });
+    expect(patched?.status).toBe(200);
+    const after = await env.DB.prepare(`SELECT stem, correct, status, source_pass_rate, ppl_taken FROM ${bank.tableName} WHERE id = ?`).bind(question.id).first<any>();
+    expect(after.stem).toContain("edited");
+    expect(after.correct).toBe("[2]");
+    expect(after.status).toBe("draft");
+    expect(after.source_pass_rate).toBe(61);
+    expect(after.ppl_taken).toBe(900);
+    await env.DB.prepare(`DROP TABLE ${bank.tableName}`).run();
+  });
+
   it("is admin only", async () => {
     const res = await route("GET", "/v1/admin/question-banks", undefined, false);
     expect(res?.status).toBe(403);

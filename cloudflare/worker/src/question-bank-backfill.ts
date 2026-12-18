@@ -73,7 +73,9 @@ export function fingerprintQuestion(q: Pick<SourceQuestion, "stem" | "options">)
   return `${norm(q.stem)} || ${options}`;
 }
 
-function failureReason(q: SourceQuestion): FailReason | null {
+/** The rules a question must pass to be stored, shared by the backfill planner
+ *  and the editor so an edit cannot write a row the backfill would reject. */
+export function validateQuestion(q: SourceQuestion): FailReason | null {
   if (!String(q.stem ?? "").trim()) return "empty_stem";
   if (!Array.isArray(q.options) || q.options.length === 0) return "no_options";
   if (!Array.isArray(q.correct) || q.correct.length === 0) return "no_correct_answer";
@@ -103,7 +105,7 @@ export function planBackfill(source: SourceQuestion[], existing: ExistingQuestio
   const failed: BackfillPlan["failed"] = [];
 
   for (const q of source) {
-    const reason = failureReason(q);
+    const reason = validateQuestion(q);
     if (reason) {
       failed.push({ question: q, reason });
       continue;
