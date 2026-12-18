@@ -54,6 +54,7 @@ pub mod profile_bridge;
 pub mod proc;
 pub mod r2_index;
 pub mod restore_proof;
+pub mod upgrade;
 pub mod upgrade_probe;
 pub mod roles;
 pub mod runner;
