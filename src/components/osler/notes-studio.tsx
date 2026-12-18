@@ -32,6 +32,7 @@ import {
   NotebookPen,
   Pencil,
   Plus,
+  RefreshCw,
   Tag,
   Trash2,
 } from "lucide-react";
@@ -141,11 +142,21 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   const [folders, setFolders] = React.useState<NoteFolderRecord[]>([]);
   const [loaded, setLoaded] = React.useState(false);
 
+  // A read that failed is not a slow read. Without this the studio sat on its
+  // spinner forever, which told the student their notes were still coming.
+  const [loadFailed, setLoadFailed] = React.useState(false);
+
   const refresh = React.useCallback(async () => {
-    const [list, folderList] = await Promise.all([notesStore.list(), noteFolders.list()]);
-    setAllNotes(list);
-    setFolders(folderList);
-    setLoaded(true);
+    try {
+      const [list, folderList] = await Promise.all([notesStore.list(), noteFolders.list()]);
+      setAllNotes(list);
+      setFolders(folderList);
+      setLoadFailed(false);
+      setLoaded(true);
+    } catch {
+      setLoadFailed(true);
+      setLoaded(true);
+    }
   }, []);
 
   React.useEffect(() => {
@@ -634,6 +645,26 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
       <div className="osler-page">
         <div className="osler-page__inner">
           <LoadingState size="lg" />
+        </div>
+      </div>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="osler-page">
+        <div className="osler-page__inner">
+          <EmptyState
+            icon={NotebookPen}
+            title={t("notes.page.loadFailed.title")}
+            description={t("notes.page.loadFailed.body")}
+            actions={
+              <Button size="sm" onClick={() => { setLoaded(false); void refresh(); }}>
+                <RefreshCw className="size-3.5 me-1" />
+                {t("common.retry")}
+              </Button>
+            }
+          />
         </div>
       </div>
     );

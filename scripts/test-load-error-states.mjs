@@ -640,6 +640,78 @@ for (const file of [...listAdminTsx(), ...listAdminTsx("src/components/osler/set
   );
 }
 
+// --- student surfaces ----------------------------------------------------
+// The same class, swept through the screens a student reads. Each of these
+// folded a failed read into something that looked like an answer: "nothing to
+// cram", "no results for X", "you're all caught up", and - in the notes studio
+// - a spinner that never ended.
+
+// Cram: a failed read of progress + packs rendered as "No questions to cram
+// yet", which says the student has nothing rather than that we could not look.
+const cram = read("src/components/osler/cram/cram-view.tsx");
+check(!/catch\s*\{[\s\S]{0,200}setState\("empty"\)/.test(cram), "cram must not fold a failed load into its empty state");
+check(/setState\("failed"\)/.test(cram), "cram must record the failure");
+check(
+  cram.indexOf('state === "failed"') !== -1 &&
+    cram.indexOf('state === "failed"') < cram.indexOf('state === "empty"'),
+  "cram must check the failure before the empty state",
+);
+check(/setAttempt\(\(n\) => n \+ 1\)/.test(cram), "the cram retry must re-run the load");
+
+// Global search: a failed index load rendered "No results for <query>", which
+// reads as "this app does not have that topic".
+const search = read("src/components/osler/global-search-panel.tsx");
+check(/setIndexFailed\(true\)/.test(search), "search must record a failed index load");
+check(
+  search.indexOf("indexFailed ?") !== -1 && search.indexOf("indexFailed ?") < search.indexOf('t("search.noResults"'),
+  "search must check the index failure before the no-results text",
+);
+
+// Notifications: a store that could not be read rendered "You're all caught
+// up". The reader now gets the failure separately from the list the writers use.
+const notifStore = read("src/lib/osler/notifications.ts");
+check(/failed: true/.test(notifStore), "the notification store must report an unreadable store");
+check(/export async function readNotificationsState/.test(notifStore), "the notification reader must expose the failure");
+const notifHook = read("src/hooks/use-notifications.ts");
+check(/readNotificationsState/.test(notifHook), "the notification hook must read the failure flag");
+check(/readFailed/.test(notifHook), "the notification hook must expose the failure");
+const notifPanel = read("src/components/osler/notifications-panel.tsx");
+check(
+  notifPanel.indexOf("readFailed ?") !== -1 && notifPanel.indexOf("readFailed ?") < notifPanel.indexOf('t("notif.empty")'),
+  "the notification panel must check the failure before the empty state",
+);
+check(/onClick=\{\(\) => reload\(\)\}/.test(notifPanel), "the notification retry must re-read the store");
+
+// Notes studio: refresh() had no catch, so a failed read left `loaded` false
+// and the studio spun forever. It now says the notes could not be read.
+const notesStudio = read("src/components/osler/notes-studio.tsx");
+check(/setLoadFailed\(true\)/.test(notesStudio), "the notes studio must record a failed read");
+check(
+  notesStudio.indexOf("if (loadFailed)") !== -1 &&
+    notesStudio.indexOf("if (loadFailed)") < notesStudio.indexOf('t("qbank.notes.empty.title")'),
+  "the notes studio must check the failure before the empty notebook",
+);
+check(/setLoaded\(false\); void refresh\(\)/.test(notesStudio), "the notes retry must re-run the load");
+
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  const text = read(dict);
+  for (const key of [
+    "cram.loadFailed",
+    "cram.loadFailedHint",
+    "cram.retry",
+    "search.indexFailed",
+    "search.indexFailedHint",
+    "notif.readFailed",
+    "notif.readFailedDesc",
+    "notif.retry",
+    "notes.page.loadFailed.title",
+    "notes.page.loadFailed.body",
+  ]) {
+    check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
+  }
+}
+
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} load-state problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);

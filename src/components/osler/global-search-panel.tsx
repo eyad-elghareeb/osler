@@ -88,6 +88,10 @@ export function GlobalSearchPanel({
   const [kindFilter, setKindFilter] = React.useState<SearchKind | null>(null);
   const [index, setIndex] = React.useState<SearchResult[] | null>(null);
   const [loading, setLoading] = React.useState(false);
+  // The index failed to load. Without this the panel said "no results for X"
+  // to a student whose content is fine and whose search index is not, which
+  // reads as "this app does not have that topic".
+  const [indexFailed, setIndexFailed] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const listRef = React.useRef<HTMLDivElement | null>(null);
   const [activeIdx, setActiveIdx] = React.useState(0);
@@ -139,6 +143,7 @@ export function GlobalSearchPanel({
       })
       .catch(() => {
         if (cancelled) return;
+        setIndexFailed(true);
         setLoading(false);
       });
     return () => { cancelled = true; };
@@ -379,6 +384,11 @@ export function GlobalSearchPanel({
                 })}
               </div>
             </div>
+          </div>
+        ) : indexFailed ? (
+          <div role="alert" className="px-3 py-8 text-center text-sm">
+            <p className="font-medium text-destructive">{t("search.indexFailed")}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{t("search.indexFailedHint")}</p>
           </div>
         ) : flat.length === 0 ? (
           <div className="px-3 py-8 text-center text-sm text-muted-foreground">

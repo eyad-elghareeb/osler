@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { BookOpenCheck, ChevronDown, Loader2 } from "lucide-react";
+import { BookOpenCheck, ChevronDown, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { EmptyState } from "@/components/osler/ui-primitives";
 import { loadContentForTypes } from "@/lib/osler/content";
@@ -53,7 +54,10 @@ function questionsFrom(content: unknown): CramSourceQuestion[] {
 
 export function CramView() {
   const { t } = useI18n();
-  const [state, setState] = React.useState<"loading" | "ready" | "empty">("loading");
+  const [state, setState] = React.useState<"loading" | "ready" | "empty" | "failed">("loading");
+  // Bumped by the retry button. The load reads the store and the packs, so a
+  // retry has to re-run it rather than re-render what failed.
+  const [attempt, setAttempt] = React.useState(0);
   const [data, setData] = React.useState<CramLoad>({ items: [], packs: 0, failedPacks: 0 });
   const [mode, setMode] = React.useState<CramGroupMode>("topic");
   const [cursor, setCursor] = React.useState(0);
@@ -61,6 +65,7 @@ export function CramView() {
 
   React.useEffect(() => {
     let cancelled = false;
+    setState("loading");
     void (async () => {
       try {
         // Progress first: the "what I got wrong" grouping is the reason most
@@ -93,13 +98,16 @@ export function CramView() {
         setData({ items: built, packs, failedPacks });
         setState(built.length ? "ready" : "empty");
       } catch {
-        if (!cancelled) setState("empty");
+        // Not "nothing to cram": the read itself failed, and a student who
+        // has been working through these packs must not be told the list is
+        // empty. Say it failed and offer the retry.
+        if (!cancelled) setState("failed");
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
   const groups = React.useMemo(() => groupCramItems(data.items, mode), [data.items, mode]);
   const flat = React.useMemo(() => flattenCramGroups(groups), [groups]);
@@ -147,6 +155,20 @@ export function CramView() {
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
         {t("cram.loading")}
       </div>
+    );
+  }
+
+  if (state === "failed") {
+    return (
+      <Card role="alert" className="mx-4 mt-4 flex flex-row items-center justify-between gap-3 px-3 py-2">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">{t("cram.loadFailed")}</p>
+          <p className="text-xs text-muted-foreground">{t("cram.loadFailedHint")}</p>
+        </div>
+        <Button size="sm" variant="outline" className="h-7 shrink-0 gap-1.5 text-xs" onClick={() => setAttempt((n) => n + 1)}>
+          <RefreshCw className="size-3" /> {t("cram.retry")}
+        </Button>
+      </Card>
     );
   }
 

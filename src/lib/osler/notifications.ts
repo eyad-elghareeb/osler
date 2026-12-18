@@ -188,16 +188,39 @@ interface NotificationsMeta {
   dismissedIds: string[];
 }
 
-async function readItems(): Promise<OslerNotification[]> {
+/**
+ * The stored notifications, and whether the store could be read at all.
+ *
+ * A store that could not be read and a store that holds nothing both come back
+ * as an empty list - that is what the writers need, because a mutator must not
+ * refuse to work over a read it can retry. `failed` is what the reader needs:
+ * the panel must not tell a student "you're all caught up" when the question
+ * was never answered.
+ */
+async function readItemsState(): Promise<{ items: OslerNotification[]; failed: boolean }> {
   readCloudSession();
   try {
     const raw = await getAccountScopedSetting(STORE_KEY);
-    if (!raw) return [];
+    if (!raw) return { items: [], failed: false };
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return { items: Array.isArray(parsed) ? parsed : [], failed: false };
   } catch {
-    return [];
+    return { items: [], failed: true };
   }
+}
+
+async function readItems(): Promise<OslerNotification[]> {
+  return (await readItemsState()).items;
+}
+
+/** For the notification center, which has to say "could not read" rather than
+ *  "nothing new". Sorted and dismissed-filtered like `listNotifications`. */
+export async function readNotificationsState(): Promise<{ items: OslerNotification[]; failed: boolean }> {
+  const { items, failed } = await readItemsState();
+  const meta = await readMeta();
+  const dismissedSet = new Set(meta.dismissedIds);
+  const visible = dismissedSet.size > 0 ? items.filter((n) => !dismissedSet.has(n.id)) : items;
+  return { items: [...visible].sort((a, b) => b.createdAt - a.createdAt), failed };
 }
 
 async function writeItems(items: OslerNotification[]): Promise<void> {
