@@ -19,6 +19,29 @@ Two consequences that shape everything below:
 2. **No caching, no batch.** Each request is billed in full, so a per-item request
    must be small and carry only what the questions need.
 
+### The reporting rule, for everything built on this model
+
+The model returns numbers. It never returns words, and it never writes a sentence
+that ends up in front of a person. So:
+
+- **Every human-readable line is written by our code**, from the answers and the
+  item it was asked about. It says what the model answered and how sure it was, in
+  our words: "model's best answer is C (0.82); key says B (0.11)".
+- **A report must not read as if the model wrote it.** No first-person phrasing, no
+  "the model notes that…", no quoted justification attributed to the model. If a
+  line was not computed by us from a probability, it does not go in the report.
+- **A flag is a probability crossing a threshold, not a verdict.** The report says
+  which threshold and what the probability was, so a reader can disagree with the
+  cut-off instead of having to trust it.
+- **Nothing is shown as an explanation unless a person wrote it.** Where a human
+  reason exists (the admin's own note, the parser's warning), it is quoted as
+  theirs; where it does not, the report shows the probability and the item, and
+  says there is no explanation.
+
+This is the difference between a useful audit and a plausible-looking one. A
+sentence invented by a template that reads like judgment is the failure mode to
+avoid, because it invites trust it has not earned.
+
 ## Where it belongs in Osler
 
 Ordered by how much a wrong answer costs today.
@@ -72,7 +95,9 @@ gives the same review screen two medical gates for the price of the input:
   parse dropped" (the commonest real failure of a PDF parse)
 
 Run over `buildQuizReview()`'s rows before import, that turns "412 imported, 9
-weird" into "412 importable, 3 held with the reason". The import dialog
+weird" into "412 importable, 3 held", where each hold shows the probability and
+the composed line from our code — the parser's own warning is the only place a
+sentence appears that a program did not compose here. The import dialog
 (`content-studio/pdf-import-dialog.tsx`) already has a per-row state for this.
 
 ### 4. Support-ticket routing
@@ -194,8 +219,10 @@ already has it per option, so it needs a read, not a schema change.
   text, empty explanation, empty stem, trigram duplicates (the same measure as
   `duplicates.ts`), tag/title mismatch, and chapter ranges that do not match the
   question count.
-- Writes `report.md` (per pack, per item, with probability and a composed reason)
-  and `results.json`.
+- Writes `report.md` (per pack, per item: the flag, its probability, and a reason
+  line composed in code from the answers) and `results.json`. Nothing in the
+  report is model text; the report header says so, and the `provider` field names
+  whether any model ran at all.
 
 Run against the live bank today (`--provider skip`, so the model columns are
 absent, not empty):
@@ -268,6 +295,10 @@ Not needed for the audit script, needed before any of this appears in the admin 
    labelled examples, and that adding or removing sibling questions shifts
    numbers slightly. The first real run should hand-label ~100 items (today's three
    tickets are a start) and set the cut-offs from that.
-5. **Where it runs.** Content QA should run server-side (a script or a Worker
+5. **What the screen says.** Any admin surface built on this shows the
+   probability, the threshold and the composed line, and never renders a model
+   answer as a sentence in the model's voice. The rule above is a UI rule as much
+   as a report rule.
+6. **Where it runs.** Content QA should run server-side (a script or a Worker
    cron), not in the browser: it needs the whole bank, not one open pack, and it
    must not depend on a student's key.
