@@ -165,6 +165,27 @@ impl Migrations {
             }
         }
 
+        // A render fixture: a plan that was never read from a database, so the
+        // confirmation can be looked at without one. It is inert - confirming it
+        // runs the same gated path, which then refuses for want of a real
+        // target - and it exists only while the variable is set.
+        if std::env::var_os("OSLER_MIGRATIONS_DRAW_FIXTURE").is_some()
+            && self.checks.is_empty()
+            && self.confirming.is_none()
+        {
+            if let Some(root) = root.as_ref() {
+                if let Some(database) = self.databases.first().map(|db| db.name.clone()) {
+                    let review = osler_core::d1_guard::qa_review_for_local_render(
+                        root,
+                        &database,
+                        &["0012_example.sql", "0013_another.sql"],
+                    );
+                    self.checks.insert(database.clone(), Check::Finished(Ok(review)));
+                    self.confirming = Some(database);
+                }
+            }
+        }
+
         for state in self.applies.values_mut() {
             if let ApplyState::Running(rx) = state {
                 match rx.try_recv() {

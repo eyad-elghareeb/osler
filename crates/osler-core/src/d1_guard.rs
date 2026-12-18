@@ -586,6 +586,34 @@ fn save_bookmark(root: &Path, target: &Candidate, bookmark: &str) -> std::io::Re
 
 /// Call only after the user explicitly accepts this exact review. Consume it
 /// so the same UI acceptance cannot be used to issue a second migration.
+/// A review built only so the native window's confirmation can be drawn in a
+/// render. It reads no database and dispatches nothing: the rehearsal it reports
+/// comes from the instance's own saved proof, so a fixture can show either side
+/// of the gate. Not part of any real flow.
+#[doc(hidden)]
+pub fn qa_review_for_local_render(root: &Path, database: &str, pending: &[&str]) -> Review {
+    Review {
+        root: root.to_path_buf(),
+        target: Candidate {
+            name: database.to_owned(),
+            binding: "DB".to_owned(),
+            id: "01234567-0123-0123-0123-0123456789ab".to_owned(),
+            account: Some("0123456789abcdef0123456789abcdef".to_owned()),
+            migration_dir: root.join("cloudflare").join("worker").join("migrations"),
+            config_hash: [0; 32],
+        },
+        pending: pending
+            .iter()
+            .map(|name| SqlFile {
+                name: (*name).to_owned(),
+                bytes: format!("-- {name}\n").into_bytes(),
+            })
+            .collect(),
+        applied: Vec::new(),
+        rehearsal: rehearsal(root),
+    }
+}
+
 pub fn apply_confirmed(review: Review) -> Outcome {
     if !supported_environment() {
         return Outcome::Refused(Refusal::UnsupportedConfig);
