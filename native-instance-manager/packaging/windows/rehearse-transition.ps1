@@ -44,6 +44,34 @@ function Invoke-Setup([string]$File) {
     if (!$p.WaitForExit(200000)) { throw 'Installer did not finish. Save VM state and evidence; do not claim success.' }
     $p.ExitCode
 }
+# The native window draws with OpenGL, and a hosted Windows runner has no
+# OpenGL 2.0 at all, so the window cannot start there. This puts Mesa's software
+# renderer (llvmpipe) into this disposable runner's System32 for the length of the
+# run. Fixture only: nothing in the product changes, and a run that uses it is a
+# migration proof on a software renderer, not on a real graphics stack.
+function Install-SoftwareOpenGl {
+    $url = 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z'
+    $archiveSha = '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1'
+    $work = Join-Path ([IO.Path]::GetTempPath()) 'osler-mesa'
+    [IO.Directory]::CreateDirectory($work) | Out-Null
+    $archive = Join-Path $work 'mesa.7z'
+    if (!(Test-Path -LiteralPath $archive)) {
+        Invoke-WebRequest -Uri $url -OutFile $archive
+    }
+    Check-Sha $archive $archiveSha
+    $sevenZip = Join-Path ${env:ProgramFiles} '7-Zip\7z.exe'
+    if (!(Test-Path -LiteralPath $sevenZip)) { throw 'The disposable runner has no 7-Zip to unpack the software renderer.' }
+    & $sevenZip e -y $archive 'x64/opengl32.dll' 'x64/libgallium_wgl.dll' "-o$work" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not unpack the software renderer.' }
+    foreach ($dll in @('opengl32.dll', 'libgallium_wgl.dll')) {
+        $source = Join-Path $work $dll
+        if (!(Test-Path -LiteralPath $source)) { throw "The software renderer archive has no $dll." }
+        $target = Join-Path $env:SystemRoot ('System32\' + $dll)
+        Copy-Item -LiteralPath $source -Destination $target -Force
+        Write-Output ('PASS: software OpenGL ' + $dll + ' in this disposable runner, sha256 ' + (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash)
+    }
+    Write-Output 'NOTE: this run renders the native window with Mesa llvmpipe, a software renderer, not a real GPU.'
+}
 function Running-Gui {
     Get-Process -Name 'osler-admin' -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq $exe -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 }
@@ -188,6 +216,7 @@ function Seed-LegacyWindow([switch]$ProbePicker, [string]$ProbeFolder) {
     if ($LASTEXITCODE -ne 0) { throw 'The real old GUI could not be populated through its normal controls.' }
 }
 
+if (!$LegacyOnly -and !$LegacyProbe) { Install-SoftwareOpenGl }
 Invoke-WebRequest -Uri $publishedUrl -OutFile $published
 Check-Sha $published $legacySetupHash
 if ((Invoke-Setup $published) -ne 0) { throw 'The published legacy setup did not install.' }
