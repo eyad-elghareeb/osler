@@ -62,7 +62,7 @@ import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, clearExamAssetAccessCache, type ExamRouteCtx } from "./exams";
 import { ensureExamSchema, examDb } from "./exams";
-import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
+import { handleQuestionBankRoutes, handleQuestionBankStudentRoutes, type QuestionBankCtx } from "./question-banks";
 import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionIntentAuditDetail, completeAccountDeletion, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
@@ -12314,6 +12314,21 @@ export default {
         if (!rateLimit(ip, "realtime")) return json({ error: "Too many requests" }, 429, origin, log);
         const { ticket, expiresAt } = await mintRealtimeTicket(env, session.sessionId, session.user.id);
         return json({ ticket, expiresAt, ttlMs: REALTIME_TICKET_TTL_MS }, 200, origin, log);
+      }
+
+      // ── Question banks: student routes (/v1/question-banks*) ──
+      // Open banks, their published questions, and grading. The admin
+      // registry lives under /v1/admin/question-banks and is not reachable
+      // from here.
+      if (url.pathname.startsWith("/v1/question-banks")) {
+        const bankStudentCtx: QuestionBankCtx = {
+          request, env, url, origin, log,
+          isAdmin: isAdmin(session),
+          userId: session?.user?.id ?? null,
+          json, readJson, auditLog, now, r2Get,
+          newId: () => id(),
+        };
+        return (await handleQuestionBankStudentRoutes(bankStudentCtx)) ?? json({ error: "Not found" }, 404, origin, log);
       }
 
       // ── Exam mode: student routes (/v1/exams*) ──
