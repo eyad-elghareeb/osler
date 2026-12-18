@@ -9,6 +9,16 @@ mod windows {
 
     struct Destination(PathBuf);
 
+    fn note(stage: &Path, line: &str) {
+        let _ = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(stage.join("bridge-status.txt"))
+            .and_then(|mut file| {
+                writeln!(file, "{line}").and_then(|_| file.sync_all())
+            });
+    }
+
     #[tauri::command]
     fn profile_read(
         app: tauri::AppHandle,
@@ -43,6 +53,7 @@ mod windows {
         let Ok(stage) = stage.canonicalize() else {
             return 2;
         };
+        note(&stage, "started");
         let copy = stage.join("webview-copy");
         let destination = stage.join("legacy-ui.json");
         let Ok(meta) = fs::symlink_metadata(&copy) else {
@@ -55,10 +66,13 @@ mod windows {
         // Hard stop if the expected local IPC never succeeds. A cold browser
         // start on a fresh machine measured longer than 25 seconds, which failed
         // the update for no reason the owner could act on.
-        std::thread::spawn(|| {
+        let timeout_stage = stage.clone();
+        std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(60));
+            note(&timeout_stage, "timeout: no call from the page");
             std::process::exit(5);
         });
+        let status_dir = stage.clone();
         let run = tauri::Builder::default()
             .manage(Destination(destination))
             .invoke_handler(tauri::generate_handler![profile_read, profile_failed])
@@ -76,6 +90,7 @@ mod windows {
                         && url.port().is_none()
                 })
                 .build()?;
+                note(&status_dir, "window built");
                 Ok(())
             })
             .run(tauri::generate_context!("tauri.profile-bridge.conf.json"));
