@@ -117,6 +117,34 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   }
 }
 
+// The client's SYNC_KINDS is a hand-copied mirror of the worker's list. A kind
+// on one side only either loses the write (client pushes what the worker
+// rejects) or never restores (worker stores what the client never merges), and
+// nothing else in the repo compares them.
+const worker = read("cloudflare/worker/src/sync-docs.ts");
+const workerMatch = worker.match(/export const SYNC_KINDS = \[([\s\S]*?)\] as const;/);
+check(!!workerMatch, "SYNC_KINDS not found in cloudflare/worker/src/sync-docs.ts");
+const workerKinds = workerMatch ? [...workerMatch[1].matchAll(/"([\w-]+)"/g)].map((m) => m[1]) : [];
+for (const kind of kinds) {
+  check(workerKinds.includes(kind), `the worker does not accept kind "${kind}", so pushing it loses the write`);
+}
+for (const kind of workerKinds) {
+  check(kinds.includes(kind), `the worker accepts kind "${kind}" but the client never pushes or merges it`);
+}
+
+// Every kind must be exported into the cloud snapshot and merged back out of
+// it; an accepted-but-unmerged kind restores nothing on a new device.
+const mergeStart = storage.indexOf("async mergeCloudSnapshot(");
+const mergeBody = mergeStart === -1 ? "" : storage.slice(mergeStart, storage.indexOf("\n  },", mergeStart));
+check(!!mergeBody, "mergeCloudSnapshot not found");
+for (const kind of kinds) {
+  check(storage.includes(`shouldExport("${kind}")`), `exportSnapshot never exports kind "${kind}"`);
+  check(
+    mergeBody.includes(`snapshot.${kind}`) || mergeBody.includes(`"${kind}"`),
+    `mergeCloudSnapshot never merges kind "${kind}"`,
+  );
+}
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} backup-coverage problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);
