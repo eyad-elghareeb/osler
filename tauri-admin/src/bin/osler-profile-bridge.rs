@@ -4,7 +4,12 @@
 
 #[cfg(windows)]
 mod windows {
-    use std::{env, fs, io::Write, path::PathBuf, time::Duration};
+    use std::{
+        env, fs,
+        io::Write,
+        path::{Path, PathBuf},
+        time::Duration,
+    };
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
     struct Destination(PathBuf);
