@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 
 const OUT = "out/.notes-merge.cjs";
 runNpx(["esbuild", "src/lib/osler/notes-merge.ts", "--bundle", "--platform=node", "--format=cjs", `--outfile=${OUT}`, "--log-level=error"]);
-const { mergeNotesWithConflicts } = createRequire(import.meta.url)(`../${OUT}`);
+const { mergeNotesWithConflicts, isExternalNoteChange } = createRequire(import.meta.url)(`../${OUT}`);
 
 const failures = [];
 const check = (ok, msg) => { if (!ok) failures.push(msg); };
@@ -75,6 +75,38 @@ check(
 );
 check(!/mergeItemArraysById\(current, incoming, \(n\) => n\.updatedAt\)/.test(storage), "no notes path may still merge by newest-wins alone");
 check(/conflictOf\?: string;/.test(storage), "the note record must carry the marker the UI reads");
+
+// ── the open editor: when the stored note moved underneath it ──────────────
+{
+  const open = { id: "n1", title: "t", body: "what I am typing", updatedAt: 1_000 };
+  const newer = { id: "n1", title: "t", body: "what the other device wrote", updatedAt: 2_000 };
+  check(isExternalNoteChange(open, newer) === true, "a newer stored body must count as an external change");
+  check(isExternalNoteChange(open, { ...newer, body: open.body }) === false, "a newer stamp with the same text is not a change");
+  check(isExternalNoteChange(open, { ...newer, updatedAt: 500 }) === false, "an older stored copy is not a change");
+  check(isExternalNoteChange(open, { ...newer, id: "other" }) === false, "another note is not this note changing");
+  check(isExternalNoteChange(open, { ...newer, deletedAt: 2_500 }) === false, "a deleted note is handled by the delete path, not as a text change");
+  check(isExternalNoteChange(open, null) === false, "no stored copy is not a change");
+  check(isExternalNoteChange(null, newer) === false, "no open note is not a change");
+}
+
+// ── the editor is wired to hold, not to overwrite ──────────────────────────
+const shared = readFileSync("src/components/osler/notes/shared.tsx", "utf8");
+check(/const \[externalChange, setExternalChange\]/.test(shared), "the draft hook must track an external change");
+check(/if \(externalChange\) return;\n      if \(saveTimerRef\.current\) clearTimeout/.test(shared), "autosave must not be scheduled while a newer copy waits");
+check(/if \(externalChange\) return;\n    if \(!saveTimerRef\.current\) return;/.test(shared), "flushing on the way out must not overwrite it either");
+check(/notesStore\.subscribe\(\(\) => void check\(\)\)/.test(shared), "the hook must notice the stored note changing");
+check(/conflictOf: mine\.id/.test(shared), "keeping the student's text must mark it as a conflicted copy");
+check(/role="status"/.test(shared) && /notes\.conflict\.loadNewer/.test(shared) && /notes\.conflict\.keepMine/.test(shared), "the editor must offer both choices in a live region");
+for (const surface of ["src/components/osler/notes-panel.tsx", "src/components/osler/notes-studio.tsx"]) {
+  const src = readFileSync(surface, "utf8");
+  check(/conflict=\{/.test(src), `${surface} must pass the conflict state to the editor`);
+  check(/keepMineAsCopy/.test(src), `${surface} must offer keeping the student's text`);
+}
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  for (const key of ["notes.conflict.title", "notes.conflict.body", "notes.conflict.loadNewer", "notes.conflict.keepMine"]) {
+    check(readFileSync(dict, "utf8").includes(`"${key}"`), `${dict} is missing ${key}`);
+  }
+}
 
 if (failures.length) {
   console.error(`FAIL - ${failures.length} notes conflict problem(s):`);

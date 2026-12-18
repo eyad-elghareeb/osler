@@ -87,3 +87,23 @@ export function mergeNotesWithConflicts<T extends MergeableNote>(
 
   return { merged: Array.from(byId.values()), conflicts };
 }
+
+/**
+ * Did the stored note move underneath the editor?
+ *
+ * `open` is the version the editor loaded (its `updatedAt` moves when the
+ * editor saves, which is not news). It is an external change only when storage
+ * now holds something NEWER than the editor's version whose text actually
+ * differs - a newer timestamp with the same text is the editor's own save
+ * coming back, or a metadata-only touch.
+ */
+export function isExternalNoteChange(
+  open: MergeableNote | null | undefined,
+  stored: MergeableNote | null | undefined,
+): boolean {
+  if (!open || !stored) return false;
+  if (open.id !== stored.id) return false;
+  if (stored.deletedAt != null) return false;
+  if ((stored.updatedAt ?? 0) <= (open.updatedAt ?? 0)) return false;
+  return stored.body !== open.body || stored.title !== open.title;
+}

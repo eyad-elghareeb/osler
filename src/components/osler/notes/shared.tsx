@@ -42,7 +42,9 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
 import { notes as notesStore, type NoteRecord, type NoteFolderRecord } from "@/lib/osler/storage";
+import { isExternalNoteChange } from "@/lib/osler/notes-merge";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "../i18n-provider";
 import { MilkdownEditor } from "@/components/osler/lazy-tools";
@@ -259,6 +261,15 @@ export function folderIndex(folders: NoteFolderRecord[], notes: NoteRecord[]) {
 export function useNoteDraft() {
   const [activeNote, setActiveNote] = React.useState<NoteRecord | null>(null);
   const [saving, setSaving] = React.useState(false);
+  /**
+   * The stored version of the open note when it changed underneath this editor
+   * (a pull from another device, or the merge keeping a newer body). While this
+   * is set the editor stops autosaving: writing the text on screen over a newer
+   * copy would replace words the student has not seen, and swapping the text
+   * under them mid-sentence is worse. They choose: load the newer version, or
+   * keep what they wrote as its own note.
+   */
+  const [externalChange, setExternalChange] = React.useState<NoteRecord | null>(null);
   // A rejected write used to leave the editor on its green "Saved" check (the
   // spinner cleared only on the success path), so a note that never reached
   // IndexedDB looked saved. The editor reads this instead of guessing.
@@ -273,6 +284,9 @@ export function useNoteDraft() {
       const next: NoteRecord = { ...activeNote, ...patch };
       setActiveNote(next);
       activeNoteRef.current = next;
+      // A newer stored copy is waiting for a decision: keep the typing in the
+      // editor, write nothing over it (see externalChange above).
+      if (externalChange) return;
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       setSaving(true);
       saveTimerRef.current = setTimeout(async () => {
@@ -286,10 +300,13 @@ export function useNoteDraft() {
         }
       }, 400);
     },
-    [activeNote]
+    [activeNote, externalChange]
   );
 
   const flushSave = React.useCallback(() => {
+    // Nothing may be written while a newer stored copy is unresolved, not even
+    // on the way out: the student's text is kept in the editor until they pick.
+    if (externalChange) return;
     if (!saveTimerRef.current) return;
     clearTimeout(saveTimerRef.current);
     saveTimerRef.current = null;
@@ -319,7 +336,73 @@ export function useNoteDraft() {
     }
   }, []);
 
-  return { activeNote, setActiveNote, saving, saveFailed, updateActive, flushSave, retrySave };
+  // Watch the stored note behind the editor. A pull, a merge or another tab
+  // can replace it while the student is typing; this is the only place that
+  // sees it happen.
+  React.useEffect(() => {
+    const id = activeNote?.id;
+    if (!id) {
+      setExternalChange(null);
+      return;
+    }
+    const check = async () => {
+      const stored = await notesStore.get(id).catch(() => null);
+      const open = activeNoteRef.current;
+      if (!open || open.id !== id) return;
+      // Compare against the version this editor loaded, not the typing: the
+      // editor's own debounced save moves updatedAt too, and that is not news.
+      if (!stored || !isExternalNoteChange(open, stored)) return;
+      setExternalChange((prev) => (prev && prev.updatedAt >= stored.updatedAt ? prev : stored));
+    };
+    void check();
+    const unsub = notesStore.subscribe(() => void check());
+    return unsub;
+  }, [activeNote?.id]);
+
+  /** Take the newer stored version, dropping the text on screen. */
+  const loadExternalChange = React.useCallback(() => {
+    const stored = externalChange;
+    if (!stored) return;
+    setActiveNote(stored);
+    activeNoteRef.current = stored;
+    setExternalChange(null);
+    setSaveFailed(false);
+  }, [externalChange]);
+
+  /**
+   * Keep what was written: it becomes its own note pointing at the original,
+   * and the newer stored version becomes the open note. Nothing is discarded
+   * and nothing is overwritten.
+   */
+  const keepMineAsCopy = React.useCallback(async () => {
+    const stored = externalChange;
+    const mine = activeNoteRef.current;
+    if (!stored || !mine) return;
+    const copy: NoteRecord = {
+      ...mine,
+      id: `${mine.id}::conflict::${stored.updatedAt}`,
+      conflictOf: mine.id,
+      updatedAt: stored.updatedAt,
+    };
+    await notesStore.save(copy).catch(() => {});
+    setActiveNote(stored);
+    activeNoteRef.current = stored;
+    setExternalChange(null);
+    setSaveFailed(false);
+  }, [externalChange]);
+
+  return {
+    activeNote,
+    setActiveNote,
+    saving,
+    saveFailed,
+    updateActive,
+    flushSave,
+    retrySave,
+    externalChange,
+    loadExternalChange,
+    keepMineAsCopy,
+  };
 }
 
 /* ── Selection bar / move picker ────────────────────────────────────── */
@@ -669,6 +752,7 @@ export function EditorView({
   folders,
   wide,
   maximized,
+  conflict,
 }: {
   note: NoteRecord | null;
   onUpdate: (patch: Partial<NoteRecord>) => void;
@@ -679,12 +763,35 @@ export function EditorView({
   folders: NoteFolderRecord[];
   wide?: boolean;
   maximized?: boolean;
+  /** Set when the stored note moved underneath this editor: autosave is held
+   *  until the student picks one of these (see useNoteDraft). */
+  conflict?: { onLoadNewer: () => void; onKeepMine: () => void };
 }) {
   const { t } = useI18n();
   if (!note) return null;
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
+      {conflict && (
+        <div
+          role="status"
+          className={cn(
+            "shrink-0 border-b border-warning/40 bg-warning/10 text-xs",
+            wide ? "px-5 py-3" : "px-4 py-2.5",
+          )}
+        >
+          <p className="font-semibold text-warning">{t("notes.conflict.title")}</p>
+          <p className="mt-0.5 text-muted-foreground">{t("notes.conflict.body")}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={conflict.onLoadNewer}>
+              {t("notes.conflict.loadNewer")}
+            </Button>
+            <Button size="sm" variant="outline" className="h-7 text-xs" onClick={conflict.onKeepMine}>
+              {t("notes.conflict.keepMine")}
+            </Button>
+          </div>
+        </div>
+      )}
       {/* Title input + folder + tags */}
       <div className={cn("border-b border-border space-y-2.5 shrink-0", wide ? "px-5 py-4" : "px-4 py-3")}>
         <input
