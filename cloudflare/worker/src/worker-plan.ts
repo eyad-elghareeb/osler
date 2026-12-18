@@ -15,12 +15,15 @@
 
 import { readConfigForRequest } from "./caching";
 import { ACCESS_OPEN, parseAccessSettings, type AccessSettings } from "./access";
-import { EMPTY_COHORTS, parseCohortSettings, type CohortSettings } from "./tenant";
+import { EMPTY_COHORTS, allowedOriginSet, parseCohortSettings, type CohortSettings } from "./tenant";
 
 export interface PlanEnv {
   CONTENT?: R2Bucket;
   CONFIG_CACHE?: KVNamespace;
   BULK_OP_BUDGET?: string | number;
+  /** The deployment's primary origin. The allowed-origin set is built around
+   *  it, so it has to be visible to the cached read. */
+  ALLOWED_ORIGIN?: string;
 }
 
 export const FREE_SAFE_BUDGET = 40;
@@ -28,7 +31,7 @@ export const PAID_BUDGET = 900;
 export const MAX_BUDGET = 900;
 const PLAN_TTL_MS = 60_000;
 
-let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; cohorts: CohortSettings; at: number } | null = null;
+let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; cohorts: CohortSettings; origins: Set<string>; at: number } | null = null;
 
 /** Refresh the cached plan flag from admin config. Call once per request
  *  (await it early in the fetch handler); the TTL keeps it to one read/minute
@@ -37,7 +40,7 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
   const now = Date.now();
   if (planMemory && now - planMemory.at < PLAN_TTL_MS) return;
   try {
-    const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown } }>(env);
+    const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown; origins?: unknown } }>(env);
     // readWorkerConfig returns null on ANY read failure. Keep the last known
     // plan in that case instead of silently dropping a paid instance to the
     // 40-op free ledger for a minute.
@@ -54,6 +57,10 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
       // needed on the first line of every request, and it must never cost a
       // second R2 read on the hot path.
       cohorts: parseCohortSettings(cfg?.worker?.cohorts),
+      // The origins this deployment answers to: the primary one plus any
+      // configured cohort hosts. Built here so the five places that compare an
+      // origin share one set and one config read.
+      origins: allowedOriginSet(env.ALLOWED_ORIGIN, cfg?.worker?.origins),
       at: now,
     };
   } catch {
@@ -73,6 +80,13 @@ export function accessSettings(): AccessSettings {
  *  cohort, which is the behaviour the instance has always had. */
 export function cohortSettings(): CohortSettings {
   return planMemory?.cohorts ?? EMPTY_COHORTS;
+}
+
+/** The origins this deployment answers to, exact-match only. Before the first
+ *  successful read — and after a failed one — this is the primary origin
+ *  alone, which is the single-origin behaviour every instance has had. */
+export function allowedOrigins(): Set<string> {
+  return planMemory?.origins ?? new Set<string>();
 }
 
 export function isPaidPlan(): boolean {
@@ -104,6 +118,6 @@ export function invalidateWorkerPlan(): void {
 }
 
 /** Test seam: set the cached plan and guest epoch without a config read. */
-export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN, cohorts: CohortSettings = EMPTY_COHORTS): void {
-  planMemory = { paid, guestEpoch, access, cohorts, at: Date.now() };
+export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN, cohorts: CohortSettings = EMPTY_COHORTS, origins: Set<string> = new Set<string>()): void {
+  planMemory = { paid, guestEpoch, access, cohorts, origins, at: Date.now() };
 }

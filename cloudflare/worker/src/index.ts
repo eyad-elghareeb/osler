@@ -122,8 +122,8 @@ import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
-import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, cohortSettings } from "./worker-plan";
-import { DEFAULT_COHORT, cohortClaimMatches, cohortForHost, studentCohortAllowed, withCohort } from "./tenant";
+import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, cohortSettings, allowedOrigins } from "./worker-plan";
+import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, hostSetOf, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import {
   accessPreview,
   claimInviteUse,
@@ -1196,10 +1196,26 @@ function cors(origin: string): Record<string, string> {
 
 // ─── Q5: CORS hardening ──────────────────────────────────────────────────────
 
+/**
+ * The origins a request may come from.
+ *
+ * Normally the deployment's configured set: its primary origin plus any cohort
+ * hosts. Before the cached config read has landed in this isolate — and after a
+ * failed one — the set is the primary origin alone, which is exactly the
+ * single-origin behaviour every instance has had, so no request takes a
+ * different branch while the config is still loading.
+ */
+function requestOrigins(env: Env): Set<string> {
+  const allowed = allowedOrigins();
+  if (allowed.size) return allowed;
+  return allowedOriginSet(env.ALLOWED_ORIGIN, []);
+}
+
 function requestOrigin(request: Request, env: Env): string {
-  const origin = request.headers.get("origin") || "";
-  if (!origin || origin === env.ALLOWED_ORIGIN) return origin || env.ALLOWED_ORIGIN || "";
-  return "";
+  // One rule for every origin check in this file: exact membership of the
+  // deployment's own set, no Origin keeps the primary origin, anything else is
+  // refused. See admittedOrigin in tenant.ts.
+  return admittedOrigin(request.headers.get("origin"), requestOrigins(env), env.ALLOWED_ORIGIN || "");
 }
 
 /**
@@ -1452,9 +1468,19 @@ async function verifyTurnstile(token: string | undefined, env: Env, expectedActi
     const result = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: fb });
     if (!result.ok) return false;
     const payload = await result.json() as { success?: boolean; action?: unknown; hostname?: unknown };
-    let expectedHost: string | null = null;
-    try { expectedHost = new URL(env.ALLOWED_ORIGIN).hostname; } catch { /* broken origin config: skip host check */ }
-    return turnstileResponseValid(payload, expectedAction, expectedHost);
+    // The challenge must have been solved on one of THIS deployment's hosts.
+    // A cohort's subdomain is a legitimate host; anything else — including a
+    // host that merely contains a listed name — is not, so the check is set
+    // membership rather than a suffix comparison. With no configured origins
+    // the set is the primary origin alone, which is the check it has always
+    // been.
+    const hosts = hostSetOf(requestOrigins(env));
+    const solvedOn = typeof payload.hostname === "string" ? payload.hostname.toLowerCase() : "";
+    // Same rule as before, one hostname per cohort instead of one in total:
+    // a payload that names a host has to name one of ours, and a payload that
+    // names none is left to the checks that already handle it.
+    if (solvedOn && hosts.size && !hosts.has(solvedOn)) return false;
+    return turnstileResponseValid(payload, expectedAction, null);
   } catch {
     return false;
   }
@@ -11492,7 +11518,7 @@ export default {
         // with no way back — when returnTo is valid, send them home with an
         // error flag instead. Only an unusable returnTo keeps the JSON.
         const startFail = (status: number, error: string): Response => {
-          if (validatedReturnTo && validatedReturnTo.origin === env.ALLOWED_ORIGIN) {
+          if (validatedReturnTo && originAllowed(validatedReturnTo.origin, requestOrigins(env))) {
             const rt = returnTo.replace(/\/$/, "");
             return Response.redirect(`${rt}${rt.includes("?") ? "&" : "/?"}cloudAuthError=google`, 302);
           }
@@ -11504,7 +11530,11 @@ export default {
         // taking down login/sync/audit for the whole instance.
         if (!rateLimit(ip, "auth:google:start")) return startFail(429, "Too many attempts");
         if (!validatedReturnTo) return json({ error: "Invalid return URL" }, 400, origin, log);
-        if (validatedReturnTo.origin !== env.ALLOWED_ORIGIN) return json({ error: "Invalid return URL" }, 400, origin, log);
+        // The return URL has to be one of this deployment's own origins. A
+        // cohort host is one of them now; anything else is refused, so the
+        // callback can never bounce a signed-in student to a host we do not
+        // serve — which is the one way a session could leave the deployment.
+        if (!originAllowed(validatedReturnTo.origin, requestOrigins(env))) return json({ error: "Invalid return URL" }, 400, origin, log);
         // Invite-only mode: the code rides the OAuth state. Validated here so a
         // bad code never costs a round trip to Google, and parked as the invite
         // id so the callback that creates the account can spend the use. The
@@ -11547,7 +11577,7 @@ export default {
             const rtBase = rt.replace(/\/$/, "");
             return Response.redirect(`${rtBase}${rtHasQuery ? "&" : "/?"}cloudAuthError=${code}`, 302);
           }
-          return Response.redirect(`${env.ALLOWED_ORIGIN.replace(/\/$/, "")}/login?cloudAuthError=${code}`, 302);
+          return Response.redirect(`${(origin || env.ALLOWED_ORIGIN).replace(/\/$/, "")}/login?cloudAuthError=${code}`, 302);
         };
         try {
           // Google sends ?error=access_denied when the user cancels consent.
@@ -12152,7 +12182,7 @@ export default {
         const STATIC_OG_TYPES = new Set(["quiz", "bank", "flashcard", "osce", "library", "video", "written"]);
         if ((url.searchParams.get("format") || "").toLowerCase() === "png") {
           const staticType = STATIC_OG_TYPES.has(type) ? type : "quiz";
-          const staticOrigin = env.ALLOWED_ORIGIN || "";
+          const staticOrigin = origin || env.ALLOWED_ORIGIN || "";
           const location = `${staticOrigin}/assets/og/${staticType}.png`;
           return new Response(null, {
             status: 302,

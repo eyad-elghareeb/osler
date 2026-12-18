@@ -212,3 +212,98 @@ export function cohortCacheKeyPath(pathAndQuery: string, cohort: string, default
   const path = pathAndQuery.startsWith("/") ? pathAndQuery : `/${pathAndQuery}`;
   return `/c/${id}${path}`;
 }
+
+/* ──────────────────────────── origins ──────────────────────────────────── */
+
+/**
+ * The origins this deployment answers to.
+ *
+ * One instance can now be reached on more than one hostname — a cohort's own
+ * subdomain — and the Worker compares origins in five places: CORS, the OAuth
+ * return URL, the Google error redirect, the Turnstile hostname and the static
+ * OG image redirect. Each of those used to compare against one exact string.
+ *
+ * They compare against this set instead, and the comparison is exact string
+ * equality on a normalized origin. Not a prefix, not a suffix, not a
+ * `startsWith`: `https://d2027.example.com.evil.test` and
+ * `https://xd2027.example.com` are different origins from
+ * `https://d2027.example.com`, and the one place a sloppy match hands out
+ * another cohort's session is exactly here.
+ *
+ * The set is closed. An origin that is not in it is refused, never admitted by
+ * falling back to a default — the only exception is the deployment's own
+ * primary origin, which is what the set is built around.
+ */
+export function normalizeOrigin(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const raw = value.trim();
+  if (!raw) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const local = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".localhost");
+  // The session bearer and the refresh token ride on every request, so a
+  // public origin has to be https. Loopback keeps http so `wrangler dev` works.
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && local)) return null;
+  // An origin is scheme + host + port. A path, query or fragment means the
+  // operator pasted a URL, and silently accepting it would make the comparison
+  // depend on how it was typed.
+  if (parsed.pathname !== "/" || parsed.search || parsed.hash) return null;
+  return parsed.origin;
+}
+
+/** The allowed set: the deployment's primary origin plus any configured ones.
+ *  Unusable entries are dropped rather than widened into something that
+ *  matches more than they meant. */
+export function allowedOriginSet(primary: unknown, extra: unknown = []): Set<string> {
+  const set = new Set<string>();
+  const first = normalizeOrigin(primary);
+  if (first) set.add(first);
+  if (Array.isArray(extra)) {
+    for (const entry of extra) {
+      const origin = normalizeOrigin(entry);
+      if (origin) set.add(origin);
+    }
+  }
+  return set;
+}
+
+/** Exact membership. An empty set admits nothing: fail closed. */
+export function originAllowed(origin: string, allowed: Set<string>): boolean {
+  if (!origin || !allowed.size) return false;
+  return allowed.has(origin);
+}
+
+/** The hostnames behind a set of origins, for checks that are host-shaped
+ *  (Turnstile reports the hostname a challenge was solved on, not an origin). */
+export function hostSetOf(allowed: Set<string>): Set<string> {
+  const hosts = new Set<string>();
+  for (const origin of allowed) {
+    try {
+      hosts.add(new URL(origin).hostname.toLowerCase());
+    } catch {
+      // normalizeOrigin already rejected these; nothing to add.
+    }
+  }
+  return hosts;
+}
+
+/**
+ * The origin a request is answered as, or "" when it must be refused.
+ *
+ * This is the one decision every origin check in the Worker funnels through,
+ * so it lives here rather than in the handler: a browser origin is admitted
+ * only by exact membership of the deployment's set, a request with no Origin
+ * header keeps the primary origin it has always been answered as (server to
+ * server: curl, a health check, a cron poke — there is no browser session to
+ * protect), and everything else is refused rather than defaulted.
+ */
+export function admittedOrigin(originHeader: string | null, allowed: Set<string>, primary: string): string {
+  const origin = (originHeader || "").trim();
+  if (!origin) return primary || "";
+  return originAllowed(origin, allowed) ? origin : "";
+}

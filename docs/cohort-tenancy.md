@@ -72,22 +72,55 @@ purpose; only the publish paths and the index are cohort-scoped.
 
 ## Subdomains
 
-- **DNS and routing.** One wildcard DNS record and one Worker route,
-  `*.example.com/*`, send every cohort to the same Worker, so adding a cohort is
-  a config row and not a deploy.
-- **TLS.** Cloudflare's Universal SSL covers the root and first-level
-  subdomains: `d2027.example.com` is covered, `2027.med.example.com` is not and
-  needs Total TLS or an advanced certificate.
-- **Cookies.** Osler sets none — sessions live in per-tab storage and guest
-  credentials in `localStorage` — so there is no cookie-domain work. The cost is
-  that there is no shared sign-in either: the same student on two cohorts signs
-  in twice.
-- **Turnstile.** One widget covers every cohort: adding `example.com` to a
-  widget's hostnames authorizes its subdomains.
-- **Sign-in.** The Worker allows exactly one origin today, and the Google
-  callback is derived from `WORKER_URL`. Serving cohorts on their own subdomains
-  therefore needs an origin allowlist and one canonical auth host — that is the
-  next slice, not this one.
+A cohort can be served on its own hostname. The Worker answers on any origin in
+its allowed set, and the set is configuration:
+
+```json
+{
+  "worker": {
+    "cohorts": { "default": "default", "hosts": { "d2027.example.com": "2027" } },
+    "origins": ["https://osler.example.com", "https://d2027.example.com"]
+  }
+}
+```
+
+`ALLOWED_ORIGIN` stays the deployment's primary origin and is always allowed.
+`worker.origins` adds the rest. An entry that is not a bare origin — a path, a
+query, plain http, or a host with no scheme — is dropped rather than
+normalized into something wider, and the comparison is exact string equality,
+never a prefix or suffix: `https://d2027.example.com.evil.test` and
+`https://xd2027.example.com` are different origins. An origin outside the set
+is refused, not defaulted.
+
+The five places that compare an origin all read that one set: CORS, the OAuth
+return URL, the Google error redirect, the Turnstile hostname and the static OG
+image redirect. A request with no `Origin` header (curl, a health check, a cron
+poke) keeps the primary origin, exactly as before, because there is no browser
+session to protect.
+
+**One canonical auth host.** Google redirects to `<WORKER_URL>/v1/auth/google/callback`,
+which is the Worker's own hostname, never a cohort's. The cohort a student came
+from rides the OAuth state as the return URL, which is validated against the
+same allowed set at `/start` and used by the callback to send them back to the
+host they started on. A return URL outside the set is refused there, so a
+callback can never bounce a signed-in student to a host the deployment does not
+serve.
+
+The MCP OAuth redirect check is deliberately left on the canonical host alone:
+widening an OAuth redirect allowlist is not something to do on the way past.
+
+What still needs a real domain, and cannot be proved from the repository:
+
+- a wildcard DNS record and one Worker route, `*.example.com/*`, reaching this
+  Worker on a subdomain — so adding a cohort is a config row, not a deploy;
+- a certificate for the cohort host. Universal SSL covers the root and
+  first-level subdomains (`d2027.example.com` yes, `2027.med.example.com` no);
+- a browser completing Google sign-in from a cohort host and landing back on it,
+  and a Turnstile challenge solved there. One widget covers every cohort:
+  adding `example.com` to a widget's hostnames authorizes its subdomains;
+- cookies. Osler sets none — sessions live in per-tab storage and guest
+  credentials in `localStorage` — so there is no cookie-domain work, and also no
+  shared sign-in: the same student on two cohorts signs in twice.
 
 ## Migrations
 
@@ -106,6 +139,7 @@ npm run db:migrate --prefix cloudflare/worker
 
 ```bash
 npm run test:cohort-tenancy
+npm run test:cohort-origins
 npm run test:search-cohorts
 ```
 
@@ -122,6 +156,13 @@ still never see each other's stem, that a rebuild for one cohort leaves the
 other's state row exactly where it was, that a withdrawal deletes only its own
 cohort's rows, and that the default cohort's keys and state are what they were
 before cohorts existed.
+
+`scripts/test-cohort-origins.mjs` drives the origin rule with real `Request`
+objects and the same resolution the fetch handler performs: each configured
+host resolves to its own cohort, an unlisted host and every lookalike is
+refused, the single-origin deployment admits exactly its primary origin and
+still resolves to the default cohort, and a config entry with a path, a query,
+plain http or no scheme is dropped.
 
 ## Not built yet
 
