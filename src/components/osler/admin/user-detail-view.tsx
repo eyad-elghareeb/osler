@@ -173,7 +173,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
   }
 
   async function confirmDelete() {
-    if (!user) return;
+    if (!user || deleting) return;
     haptic("warning");
     setDeleting(true);
     try {

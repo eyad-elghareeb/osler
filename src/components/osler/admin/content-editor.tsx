@@ -214,6 +214,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const [saving, setSaving] = React.useState(false);
   const [lastSavedAt, setLastSavedAt] = React.useState<number | null>(null);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
   const [publishOpen, setPublishOpen] = React.useState(false);
   /** Live-divergence refusal from the last publish attempt (409): the live
    *  student file changed since the last publish, so the dialog asks before
@@ -1543,8 +1544,11 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   }
 
   async function deleteContent() {
-    if (!id || !canEdit) return;
+    // One delete per click: the second request would 404 and report a failure
+    // over a delete that already worked.
+    if (!id || !canEdit || deleting) return;
     haptic("warning");
+    setDeleting(true);
     try {
       // Snapshot the hybrid key before deletion so we can rebuild that
       // category's manifest after the object (and its student-facing copy)
@@ -1553,7 +1557,10 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       await adminApi.deleteContent(id);
       if (pubKey) autoRebuildForCategory(pubKey);
       goBackToStudio();
-    } catch (err) {          toast({ title: t("admin.toast.deleteFailed"), description: errText(err), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.deleteFailed"), description: errText(err), variant: "destructive" });
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -2538,6 +2545,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={deleteContent}
+              disabled={deleting}
               className={buttonVariants({ variant: "destructive" })}
             >
               {t("admin.content.deleteButton", { title: obj?.title ?? t("admin.content.untitled") })}

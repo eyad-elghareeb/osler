@@ -456,6 +456,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
   };
 
   const deleteTicket = async () => {
+    if (deleting) return;
     setDeleting(true);
     try {
       await adminApi.deleteTicket(ticket.id);

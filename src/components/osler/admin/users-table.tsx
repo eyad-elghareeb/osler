@@ -160,6 +160,7 @@ export function UsersTable() {
   // would falsely imply nobody is registered.
   const [failed, setFailed] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [roleTarget, setRoleTarget] = useState<{ user: AdminUser; role: Role } | null>(null);
   const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
   const [newPassword, setNewPassword] = useState("");
@@ -239,17 +240,22 @@ export function UsersTable() {
   }
 
   async function confirmDelete() {
-    if (!deleteTarget) return;
+    // One delete per click: a second one hits a user that is already gone and
+    // reports "failed to delete" over a delete that worked.
+    if (!deleteTarget || deleting) return;
     haptic("warning");
+    setDeleting(true);
     try {
       await adminApi.deleteUser(deleteTarget.id);
       setUsers((prev) => prev.filter((u) => u.id !== deleteTarget.id));
       setTotal((n) => n - 1);
-      toast({ title: t("admin.users.deleteUser") });
+      // The outcome, not the button label that was just pressed.
+      toast({ title: t("admin.users.deleted") });
+      setDeleteTarget(null);
     } catch (err) {
       toast({ title: t("admin.toast.failedDeleteUser"), description: errText(err), variant: "destructive" });
     } finally {
-      setDeleteTarget(null);
+      setDeleting(false);
     }
   }
 
@@ -611,7 +617,11 @@ export function UsersTable() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDelete} className={buttonVariants({ variant: "destructive" })}>
+            <AlertDialogAction
+              onClick={confirmDelete}
+              disabled={deleting}
+              className={buttonVariants({ variant: "destructive" })}
+            >
               {t("admin.users.deleteUser")}
             </AlertDialogAction>
           </AlertDialogFooter>

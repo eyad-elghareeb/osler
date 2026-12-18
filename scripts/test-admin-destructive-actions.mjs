@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+/**
+ * Destructive admin actions: one request per click, and a toast that reports
+ * the outcome - `npm run audit:admin-destructive`.
+ *
+ * A confirm button that is not disabled while its request is in flight fires
+ * twice: the second DELETE hits a row that is already gone, comes back 404 and
+ * shows "failed to delete" over a delete that worked. The other half is the
+ * message: a success toast that repeats the button's own label ("Delete user")
+ * reads as if nothing happened.
+ *
+ * Table-driven on purpose. Each entry names the file, the in-flight state it
+ * sets, the call it guards and, where the flow reports success, the outcome
+ * key - so a new destructive flow has to be added here rather than slipped in.
+ */
+import { readFileSync } from "node:fs";
+
+const read = (p) => readFileSync(p, "utf8");
+const failures = [];
+const check = (ok, msg) => { if (!ok) failures.push(msg); };
+
+const FLOWS = [
+  {
+    file: "src/components/osler/admin/users-table.tsx",
+    guard: "deleting",
+    call: "adminApi.deleteUser(",
+    outcome: "admin.users.deleted",
+    buttonLabel: "admin.users.deleteUser",
+  },
+  {
+    file: "src/components/osler/admin/user-detail-view.tsx",
+    guard: "deleting",
+    call: "adminApi.deleteUser(",
+    outcome: "admin.users.deleted",
+    buttonLabel: "admin.users.deleteUser",
+  },
+  {
+    file: "src/components/osler/admin/content-editor.tsx",
+    guard: "deleting",
+    call: "adminApi.deleteContent(",
+  },
+  {
+    file: "src/components/osler/admin/support-tickets-table.tsx",
+    guard: "deleting",
+    call: "adminApi.deleteTicket(",
+    outcome: "admin.tickets.deletedToast",
+  },
+  {
+    file: "src/components/osler/admin/access-panel.tsx",
+    guard: "busy",
+    call: "adminApi.revokeInvite(",
+    // One button per invite row: each disables while its own revoke runs.
+    disabledExpr: "disabled={busy === invite.id}",
+  },
+];
+
+for (const flow of FLOWS) {
+  const src = read(flow.file);
+  const name = flow.file.split("/").pop();
+  check(src.includes(flow.call), `${name} no longer calls ${flow.call} - update this guard`);
+  // The in-flight state exists, is set before the request and cleared after it.
+  check(new RegExp(`const \\[${flow.guard}, set`).test(src), `${name} must keep its "${flow.guard}" in-flight state`);
+  const at = src.indexOf(flow.call);
+  const before = src.slice(Math.max(0, at - 1200), at);
+  // The state may hold a row id (one button per row) rather than a boolean.
+  check(
+    new RegExp(`set${flow.guard[0].toUpperCase()}${flow.guard.slice(1)}\\(`).test(before),
+    `${name} must set "${flow.guard}" before it fires ${flow.call}`,
+  );
+  check(
+    new RegExp(`if \\([^)]*\\b${flow.guard}\\b[^)]*\\) return;`).test(before),
+    `${name} must bail when "${flow.guard}" is already true (double submit)`,
+  );
+  // The control the user presses is disabled while it runs.
+  const disabledExpr = flow.disabledExpr ?? `disabled=\\{${flow.guard}\\}`;
+  check(
+    src.includes(disabledExpr) || new RegExp(disabledExpr).test(src),
+    `${name} must disable the confirm control while "${flow.guard}" is true`,
+  );
+  if (flow.outcome) {
+    check(src.includes(flow.outcome), `${name} must report the outcome (${flow.outcome}), not the button label`);
+    if (flow.buttonLabel) {
+      const toastNear = src.indexOf(flow.outcome);
+      check(
+        !new RegExp(`toast\\(\\{ title: t\\("${flow.buttonLabel}"\\)`).test(src),
+        `${name} must not toast the button label as if it were the result`,
+      );
+      check(toastNear !== -1, `${name} must toast the outcome`);
+    }
+    for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-admin.ts"]) {
+      check(read(dict).includes(`"${flow.outcome}"`), `${dict} is missing ${flow.outcome}`);
+    }
+  }
+}
+
+if (failures.length) {
+  console.error(`FAIL - ${failures.length} destructive-action problem(s):`);
+  for (const f of failures) console.error(`  - ${f}`);
+  process.exit(1);
+}
+console.log(`OK  - ${FLOWS.length} destructive admin flows guard against double submit and report the outcome`);
