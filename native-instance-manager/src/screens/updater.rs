@@ -803,6 +803,17 @@ impl Updater {
             match rx.try_recv() {
                 Ok(plan) => {
                     self.plan_rx = None;
+                    // A proof run needs to know what the plan decided, not just
+                    // that a button was drawn.
+                    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+                        eprintln!(
+                            "OSLER_PLAN can_update={} changed={} added={} blocker={:?}",
+                            plan.diff.can_update,
+                            plan.diff.changed_count,
+                            plan.diff.added_count,
+                            plan.diff.blocker
+                        );
+                    }
                     if !self.still_reviewed(ctx, &plan) {
                         self.invalidate_plan(self.lang);
                     } else if let Some(blocker) = plan.diff.blocker.clone() {
@@ -820,6 +831,12 @@ impl Updater {
         if let Some(rx) = &self.apply_rx {
             match rx.try_recv() {
                 Ok((target, Ok(report))) => {
+                    if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+                        eprintln!(
+                            "OSLER_APPLY success={} updated={} added={} failed={} backup={:?} failures={:?}",
+                            report.success, report.updated, report.added, report.failed, report.backup_dir, report.failures
+                        );
+                    }
                     self.apply_rx = None;
                     self.backups = None;
                     self.backups_rx = None;
