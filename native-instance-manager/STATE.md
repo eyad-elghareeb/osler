@@ -11,7 +11,8 @@ orphaned files, and a failed transition leaves him with what he had.
 
 | Claim | Evidence |
 | --- | --- |
-| The transition refuses a machine with nothing installed, and creates no install folder, registry entry or settings. | Run 50265893203, PASS line "with nothing installed the transition refused (exit 1) and created no install, no registry entry and no settings". |
+| The transition refuses a machine with nothing installed, and creates no install folder, registry entry or settings. | Run 50271120029, PASS "with nothing installed the transition refused (exit 1) and created no install, no registry entry and no settings". |
+| The transition refuses an Osler version it was not built for and leaves the installed bytes alone. | Run 50271120029, PASS "a 0.6.0 registration was refused (exit 1) and the installed v0.5.0 bytes were unchanged". |
 | The legacy preferences are read from the copied Local Storage database, offline, with no browser. | Run 50207755933: the transition read the profile and refused the invalid settings fixture. Reader: `crates/osler-core/src/local_storage.rs`, ten tests including a crafted wrong-origin entry; 249 core tests pass. |
 | Only the legacy origin can supply a setting. | `local_storage` test `another_origin_cannot_supply_a_setting`: a foreign origin and a lookalike origin with the same key names are ignored. |
 | Ambiguous or unreadable preferences refuse rather than default. | `local_storage` tests for disagreeing encodings, unknown encoding marker, undecodable UTF-16, whitespace-only values. |
