@@ -524,9 +524,31 @@ async function loopBoundedRun<T>(
 
 // ── Public API surface ───────────────────────────────────────────────────────
 
+/** A D1-backed question bank, as the registry stores it. */
+export interface QuestionBankSummary {
+  id: string;
+  slug: string;
+  name: string;
+  dbBinding: string;
+  tableName: string;
+  mediaPrefix: string | null;
+  status: "draft" | "open" | "closed";
+  createdAt: number;
+  updatedAt: number;
+}
+
 export const adminApi = {
   // Identity
   me:              ()                            => req<AdminIdentity>("/v1/admin/me"),
+
+  // Question banks (D1 registry). The list also returns the D1 bindings this
+  // Worker actually has, so the create form can only offer ones that exist -
+  // a row naming a binding the Worker does not have is refused by the API.
+  questionBanks:   ()                            => req<{ banks: QuestionBankSummary[]; availableBindings: string[] }>("/v1/admin/question-banks"),
+  createQuestionBank: (input: { slug: string; name: string; tableName: string; dbBinding?: string }) =>
+                                                    req<{ bank: QuestionBankSummary }>("/v1/admin/question-banks", "POST", input),
+  updateQuestionBank: (id: string, patch: { status?: QuestionBankSummary["status"]; name?: string }) =>
+                                                    req<{ bank: QuestionBankSummary }>(`/v1/admin/question-banks/${encodeURIComponent(id)}`, "PATCH", patch),
 
   // Stats (admin only)
   stats:           ()                            => req<AdminStats>("/v1/admin/stats"),

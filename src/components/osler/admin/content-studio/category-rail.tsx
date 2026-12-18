@@ -18,7 +18,7 @@
  */
 
 import * as React from "react";
-import { LayoutGrid, FileText, Folder, Pin, PinOff, X } from "lucide-react";
+import { Database, LayoutGrid, FileText, Folder, Pin, PinOff, X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
@@ -53,12 +53,18 @@ interface CategoryRailProps {
   pinnedFolders?: string[];
   onOpenFolder?: (folder: string) => void;
   onUnpinFolder?: (folder: string) => void;
+  /** Opens the D1 question-bank registry. Rendered as its own entry above the
+   *  categories: a bank is not a folder, so it takes no drop target and offers
+   *  no folder actions. */
+  onOpenBanks?: () => void;
+  banksActive?: boolean;
 }
 
 export function CategoryRail({
   activeFolder, onSelect, counts, totalCount, onDropFiles, className,
   pinned = [], recent = [], onOpenItem, onOpenItemFolder, onTogglePin, onRemoveRecent,
   pinnedFolders = [], onOpenFolder, onUnpinFolder,
+  onOpenBanks, banksActive = false,
 }: CategoryRailProps) {
   const { t } = useI18n();
 
@@ -140,6 +146,31 @@ export function CategoryRail({
         count={totalCount}
         accent="slate"
       />
+
+      <div className="my-1 h-px bg-border/60" />
+
+      {onOpenBanks && (
+        <button
+          type="button"
+          onClick={onOpenBanks}
+          aria-pressed={banksActive}
+          className={cn(
+            "group flex w-full items-center gap-2 rounded-md border border-primary/30 bg-primary/5 p-2 text-start transition-colors hover:bg-primary/10",
+            banksActive && "bg-primary/15 ring-1 ring-inset ring-primary/40",
+          )}
+        >
+          <span className="grid size-7 shrink-0 place-items-center rounded bg-primary/15 text-primary">
+            <Database className="size-3.5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5">
+              <span className="truncate text-2xs font-semibold">{t("admin.banks.title")}</span>
+              <span className="rounded border border-primary/40 bg-primary/10 px-1 text-[9px] font-bold uppercase leading-4 text-primary">D1</span>
+            </span>
+            <span className="block truncate text-[10px] text-muted-foreground">{t("admin.banks.railHint")}</span>
+          </span>
+        </button>
+      )}
 
       <div className="my-1 h-px bg-border/60" />
 
