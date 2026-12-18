@@ -225,8 +225,11 @@ impl Updater {
                         ui.add_enabled_ui(!self.local.busy(), |ui| {
                             self.github_card(ui, lang, theme, &ctx)
                         });
-                        ui.add_space(rhythm::CARD_GAP);
-                        self.local.ui(ui, lang, theme, &self.target, self.apply_rx.is_some());
+                        // The page has no local-source card: its own note says
+                        // that path only works in a developer checkout and fails
+                        // on a shipped installer, and the GitHub card replaced it.
+                        // The comparison is still driven by `self.local` for the
+                        // check, so nothing that reads it changes.
                     });
                 });
         });
@@ -679,6 +682,26 @@ impl Updater {
                         .font(TextRole::Subheadline)
                         .color(theme.muted()),
                     );
+                    ui.add_space(8.0);
+                    // The page's green strip: what the update will not touch.
+                    egui::Frame::NONE
+                        .fill(theme.success().gamma_multiply(0.12))
+                        .stroke(egui::Stroke::new(1.0, theme.success().gamma_multiply(0.35)))
+                        .corner_radius(metrics::RADIUS_SM)
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width() - 2.0);
+                            ui.add(
+                                Label::new(i18n::t(lang, "updater.protectedTitle"))
+                                    .font(TextRole::Subheadline)
+                                    .color(theme.success()),
+                            );
+                            ui.add(
+                                Label::new(i18n::t(lang, "updater.protectedBody"))
+                                    .text_size(11.0)
+                                    .color(theme.muted()),
+                            );
+                        });
                     ui.add_space(8.0);
                     for change in plan.changed.iter().take(12) {
                         let status = if change.status == "added" {

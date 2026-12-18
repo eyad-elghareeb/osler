@@ -36,6 +36,14 @@ const AUTO_INSTALLABLE: [&str; 3] = ["node", "git", "wrangler"];
 /// The theme presets the reference offers in step 2.
 const THEME_PRESETS: [(&str, &str); 2] = [("dark", "Dark"), ("light", "Light")];
 
+/// What the Cloudflare row can start: a sign-in, or a free account in the
+/// browser. Both are the page's own two buttons.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrereqAction {
+    Login,
+    SignUp,
+}
+
 pub struct InstanceGen {
     step: u8,
     target_dir: String,
@@ -1184,10 +1192,50 @@ impl InstanceGen {
         self.install_rx = Some(rx);
     }
 
+    /// Start the Cloudflare sign-in. It is the same call the page's Log in
+    /// button makes (`install_prerequisite` with the account tool), run off the
+    /// UI thread because it opens a browser and waits for a person.
+    fn start_login(&mut self, lang: Lang) {
+        if self.install_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let label = i18n::t(lang, "instance.prereqs.why.cf").to_string();
+        std::thread::spawn(move || {
+            let _ = tx.send((
+                i18n::t_args(lang, "prereq.autoInstalling", &[("name", &label)]).to_string(),
+                true,
+            ));
+            match osler_core::prereq::install_prerequisite("cloudflare_auth") {
+                Ok(value) => {
+                    let message = value
+                        .get("message")
+                        .and_then(|m| m.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let _ = tx.send((
+                        i18n::t_args(lang, "prereq.autoDone", &[("name", &label)]).to_string(),
+                        true,
+                    ));
+                    if !message.is_empty() {
+                        let _ = tx.send((message, true));
+                    }
+                }
+                Err(error) => {
+                    let _ = tx.send((
+                        i18n::t_args(lang, "toast.error", &[("msg", &error)]).to_string(),
+                        false,
+                    ));
+                }
+            }
+        });
+        self.install_rx = Some(rx);
+    }
+
     /// Step 1: the four tools this computer needs, each with its own badge, the
     /// reference's one-line reason, and its version. Missing tools do not stop
     /// the person: the banner says publishing waits, and Next still goes on.
-    fn prereq_step(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+    fn prereq_step(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &Arc<osler_core::Ctx>) {
         if self.prereq.is_none() && self.prereq_rx.is_none() && self.prereq_error.is_none() {
             self.start_prereq_check();
         }
@@ -1235,6 +1283,7 @@ impl InstanceGen {
                     ui.add_space(12.0);
                 }
 
+                let mut cloudflare_action: Option<PrereqAction> = None;
                 match (&self.prereq, &self.prereq_error) {
                     (_, Some(error)) => {
                         let message = i18n::t_args(
@@ -1255,7 +1304,9 @@ impl InstanceGen {
                     (Some(report), None) => {
                         let items = report.items.clone();
                         for item in items {
-                            self.prereq_row(ui, lang, theme, &item);
+                            if let Some(pressed) = self.prereq_row(ui, lang, theme, &item) {
+                                cloudflare_action = Some(pressed);
+                            }
                             ui.add_space(8.0);
                         }
                     }
@@ -1273,28 +1324,42 @@ impl InstanceGen {
                 let mut recheck = false;
                 let mut install = false;
                 let mut next = false;
+                // Three cells, so the row reads left / middle / right whatever
+                // the labels measure in either language, and the forward button
+                // cannot be pushed off the card.
+                let avail = ui.available_width();
+                let recheck_label = i18n::t(lang, "instance.prereqs.recheck");
+                let install_label = i18n::t(lang, "instance.prereqs.installAll");
+                let forward = i18n::t(lang, "common.next");
                 row_ui(ui, lang, 36.0, |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if secondary_button_for(ui, theme, i18n::t(lang, "instance.prereqs.recheck")) {
-                        recheck = true;
-                    }
-                    if secondary_button_for(ui, theme, i18n::t(lang, "instance.prereqs.installAll")) {
-                        install = true;
-                    }
-                    // The reference puts the forward button on the far end of the
-                    // row, away from the two that act on this step.
-                    let forward = i18n::t(lang, "common.next");
-                    let galley = crate::text::galley(
-                        ui,
-                        forward.to_string(),
-                        egui::FontId::proportional(13.0),
-                        theme.text(),
-                    );
-                    ui.add_space((ui.available_width() - galley.size().x - 30.0).max(0.0));
-                    if crate::screens::content::primary_button_for(ui, theme, forward) {
-                        next = true;
-                    }
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let left = egui::Layout::left_to_right(egui::Align::Center);
+                    let middle = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
+                    let right = egui::Layout::right_to_left(egui::Align::Center);
+                    ui.allocate_ui_with_layout(Vec2::new(avail * 0.33, 36.0), left, |ui| {
+                        if secondary_button_for(ui, theme, recheck_label) {
+                            recheck = true;
+                        }
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(avail * 0.34, 36.0), middle, |ui| {
+                        if secondary_button_for(ui, theme, install_label) {
+                            install = true;
+                        }
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(avail * 0.33 - 4.0, 36.0), right, |ui| {
+                        if crate::screens::content::primary_button_for(ui, theme, forward) {
+                            next = true;
+                        }
+                    });
                 });
+                if let Some(action) = cloudflare_action {
+                    match action {
+                        PrereqAction::Login => self.start_login(lang),
+                        PrereqAction::SignUp => {
+                            let _ = ctx.platform().open_url("https://dash.cloudflare.com/sign-up");
+                        }
+                    }
+                }
                 if recheck {
                     self.start_prereq_check();
                 }
@@ -1317,7 +1382,8 @@ impl InstanceGen {
         lang: Lang,
         theme: Theme,
         item: &osler_core::prereq::PrereqStatus,
-    ) {
+    ) -> Option<PrereqAction> {
+        let mut action = None;
         let name = item.name.as_str();
         let label = crate::screens::prereq::label_for(lang, name, &item.label);
         let details = crate::screens::prereq::detail_for(lang, item);
@@ -1330,7 +1396,8 @@ impl InstanceGen {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width() - 2.0);
                 let width = ui.available_width();
-                let text_width = (width - 150.0).max(120.0);
+                let actions = if name == "cloudflare_auth" && !satisfied { 240.0 } else { 0.0 };
+                let text_width = (width - 150.0 - actions).max(120.0);
                 row_ui(ui, lang, 58.0, |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     ui.allocate_ui_with_layout(
@@ -1374,7 +1441,7 @@ impl InstanceGen {
                             }
                         },
                     );
-                    if !version.is_empty() {
+                    if !version.is_empty() && name != "cloudflare_auth" {
                         ui.allocate_ui_with_layout(
                             Vec2::new(100.0, 58.0),
                             column(lang),
@@ -1387,8 +1454,39 @@ impl InstanceGen {
                             },
                         );
                     }
+                    // The page gives the Cloudflare row two ways out: sign in
+                    // (which starts the login) and a free account in the
+                    // browser. Both are here rather than only the first.
+                    if name == "cloudflare_auth" && !satisfied {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(240.0, 58.0),
+                            column(lang),
+                            |ui| {
+                                ui.set_min_width(240.0);
+                                ui.add_space(14.0);
+                                row_ui(ui, lang, 30.0, |ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    if crate::screens::content::primary_button_for(
+                                        ui,
+                                        theme,
+                                        i18n::t(lang, "instance.prereqs.login"),
+                                    ) {
+                                        action = Some(PrereqAction::Login);
+                                    }
+                                    if secondary_button_for(
+                                        ui,
+                                        theme,
+                                        i18n::t(lang, "instance.prereqs.createAccount"),
+                                    ) {
+                                        action = Some(PrereqAction::SignUp);
+                                    }
+                                });
+                            },
+                        );
+                    }
                 });
             });
+        action
     }
 
     /// Ask the desktop for the target folder, off the UI thread: `pick_folder`
@@ -1462,7 +1560,7 @@ impl InstanceGen {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.with_layout(column(lang), |ui| match self.step {
-                        1 => self.prereq_step(ui, lang, theme),
+                        1 => self.prereq_step(ui, lang, theme, &ctx),
                         2 => self.identity_step(ui, lang, theme),
                         3 => self.cloud_step(ui, lang, theme, &ctx),
                         4 => self.deploy_step(ui, lang, theme),
