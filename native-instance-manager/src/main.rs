@@ -147,3 +147,30 @@ mod bidi_probe {
         );
     }
 }
+
+#[cfg(test)]
+mod version_tests {
+    use super::DESKTOP_VERSION;
+
+    fn parts(version: &str) -> (u32, u32, u32) {
+        let mut it = version.split('.');
+        let parse = |s: Option<&str>| s.and_then(|s| s.parse::<u32>().ok());
+        match (parse(it.next()), parse(it.next()), parse(it.next()), it.next()) {
+            (Some(a), Some(b), Some(c), None) => (a, b, c),
+            _ => panic!("{version} is not a plain X.Y.Z version"),
+        }
+    }
+
+    #[test]
+    fn the_window_reports_a_plain_release_version() {
+        parts(DESKTOP_VERSION);
+    }
+
+    #[test]
+    fn the_version_is_newer_than_the_install_it_replaces() {
+        // The transition installer refuses a version at or below the v0.5.0 it
+        // upgrades, so the app must never report one: the footer, About and the
+        // update check all read this one number.
+        assert!(parts(DESKTOP_VERSION) > (0, 5, 0), "{DESKTOP_VERSION} is not newer than 0.5.0");
+    }
+}

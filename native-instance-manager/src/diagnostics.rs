@@ -69,7 +69,7 @@ pub fn text(ctx: &osler_core::Ctx, lang: Lang, theme: Theme) -> String {
     out.push_str("=====================================\n\n");
 
     out.push_str("[app]\n");
-    out.push_str(&format!("  version: {}\n", env!("CARGO_PKG_VERSION")));
+    out.push_str(&format!("  version: {}\n", crate::DESKTOP_VERSION));
     out.push_str(&format!(
         "  platform: {} {}\n",
         std::env::consts::OS,

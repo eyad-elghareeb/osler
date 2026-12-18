@@ -47,7 +47,9 @@ screen, language and theme.
 | --- | --- |
 | Instances, English dark | One difference found and fixed: the sidebar footer was missing the GitHub row the page has above the version, and the version was a hardcoded string instead of the crate's own. Both rows now land on the reference's own lines (836-849 and 866-873), measured on the pixels. Remaining difference: the language toggle's "A" is a slightly different glyph at this size. |
 | Instances, Arabic light | The same footer fix, mirrored: the label sits right and the icon to its right, as the page does in Arabic. |
-| Content, Dashboard, Configure, Wizard, Instance, Instance Updater, Admin, Cloud Services, Run and Publish, Migrations, Prerequisites | Rendered and stored; not yet compared against a Tauri capture. There is no reference render for these screens in the repository, so each needs its own capture from the old app before it can be called a match. |
+| Configure, English dark | Three differences found, none fixed yet. The reference draws a "Configuration Editor" heading and its subtitle above the tabs; the native screen goes straight to the tabs. The reference wraps the fields in a card; the native fields sit flush on the page. The reference carries a banner over the fields ("The setup wizard has not been finished...", the settings file version, and a "Finish setup" button); the native screen has none of it. |
+| Sidebar, every screen | The reference sidebar has eleven rows, including "Upgrade" between Instance Updater and Configure. The native sidebar has ten: there is no Upgrade screen. |
+| Content, Dashboard, Wizard, Instance, Instance Updater, Admin, Cloud Services, Run and Publish, Migrations, Prerequisites | Rendered; references not yet taken. The harness can now take them (`ROUTES="configure content ..." ./harness/run.sh`), so no capture from the owner's machine is needed. |
 
 ## Not built, so not verifiable
 
@@ -57,6 +59,14 @@ screen, language and theme.
 | The controls in `NOT-WIRED.md`. | 189 lines of drawn controls whose commands still live in the Tauri backend. |
 | The full visual audit. | Screen-by-screen comparison against the Tauri reference renders, on the Linux fixture. |
 | A first-install native installer. | Only the transition installer exists, so there is nothing that puts the native app on a machine with no Osler. |
+
+## The version the app reports
+
+One number, `DESKTOP_VERSION` in `main.rs`: the release version, overridable at build time with
+`OSLER_DESKTOP_VERSION` (which `build-transition.ps1` sets). The footer, About, the diagnostics file
+and the update comparison all read it. The crate version is that release version, and two tests hold
+the rule: it must be a plain X.Y.Z, and it must be newer than the 0.5.0 the transition replaces,
+because the installer refuses anything at or below it.
 
 ## What would change the answer
 

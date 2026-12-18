@@ -1028,7 +1028,7 @@ impl App {
         ui.painter().text(
             egui::pos2(version_anchor, footer_rect.min.y + 67.0),
             version_align,
-            concat!("v", env!("CARGO_PKG_VERSION")),
+            format!("v{}", crate::DESKTOP_VERSION),
             egui::FontId::monospace(11.0),
             theme.dim(),
         );

@@ -928,7 +928,7 @@ impl Configure {
         let running = i18n::t_args(
             lang,
             "settings.about.running",
-            &[("version", env!("CARGO_PKG_VERSION"))],
+            &[("version", crate::DESKTOP_VERSION)],
         );
         let result_line = match &self.update_result {
             Some(UpdateOutcome::Newest(version)) => Some(i18n::t_args(
@@ -1108,7 +1108,7 @@ fn check_release() -> UpdateOutcome {
     }
     match best {
         Some((_, outcome)) => {
-            let current = env!("CARGO_PKG_VERSION");
+            let current = crate::DESKTOP_VERSION;
             match &outcome {
                 UpdateOutcome::Newer { latest, .. } if !is_newer(latest, current) => {
                     UpdateOutcome::Newest(current.to_string())

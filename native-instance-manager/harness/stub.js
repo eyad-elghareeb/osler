@@ -35,7 +35,8 @@
     instances_list: instances,
     instances_default_root: { path: "/home/sandbox/Osler Instances" },
     config_exists: true,
-    project_state: { root: "/tmp/osler-demo-instance" },
+    read_config: { site: { name: "Demo" } },
+    project_state: { root: "/tmp/osler-demo-instance", hasConfig: true },
     version: "0.1.0",
     "plugin:window|is_maximized": false
   };
@@ -47,13 +48,16 @@
   // Navigate once, then leave it alone: the nav rows carry `transition: all
   // 0.15s`, so navigating repeatedly right up to the screenshot catches a row
   // mid-fade and paints a second item as if it were selected.
+  // Which screen to compare is the caller's choice: `?route=configure` renders
+  // Configure, and the default stays the Instances one.
+  var wanted = params.get("route") || "instances";
   var tries = 0;
   var done = false;
   function showInstances() {
     if (done) return;
     var admin = window.OslerAdmin;
-    if (admin && admin.navigate && document.querySelector('[data-route="instances"]')) {
-      admin.navigate("instances");
+    if (admin && admin.navigate && document.querySelector('[data-route="' + wanted + '"]')) {
+      admin.navigate(wanted);
       done = true;
       return;
     }
@@ -66,7 +70,7 @@
   window.addEventListener("unhandledrejection", function (e) {
     log.push("rejection: " + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
   });
-  setTimeout(function () {
+  if (params.get("log") === "1") setTimeout(function () {
     var pre = document.createElement("pre");
     pre.id = "__stub_log";
     var root = document.getElementById("view-root") || document.getElementById("view");

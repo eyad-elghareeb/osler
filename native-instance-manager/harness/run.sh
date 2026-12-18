@@ -17,13 +17,24 @@ html = html.replace("<head>", '<head>\n  <script src="harness-stub.js"></script>
 open(path, "w").write(html)
 PY
 mkdir -p "$out"
-for lang in en ar; do
-  for theme in dark light; do
-    google-chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars \
-      --window-size="$size" --virtual-time-budget=5000 \
-      --screenshot="$out/reference-$lang-$theme.png" \
-      "file://$ref/index.html?lang=$lang&theme=$theme" >/dev/null 2>&1
-    echo "$out/reference-$lang-$theme.png"
+# The Instances screen keeps the name the earlier references had; every other
+# screen carries its own, so a comparison can name the screen it is comparing.
+shot() {
+  local route="$1" lang="$2" theme="$3" name
+  if [ "$route" = "instances" ]; then name="reference-$lang-$theme.png"
+  else name="reference-$route-$lang-$theme.png"; fi
+  google-chrome --headless=new --disable-gpu --no-sandbox --hide-scrollbars \
+    --window-size="$size" --virtual-time-budget=5000 \
+    --screenshot="$out/$name" \
+    "file://$ref/index.html?lang=$lang&theme=$theme&route=$route" >/dev/null 2>&1
+  echo "$out/$name"
+}
+routes="${ROUTES:-instances}"
+for route in $routes; do
+  for lang in en ar; do
+    for theme in dark light; do
+      shot "$route" "$lang" "$theme"
+    done
   done
 done
 rm -rf "$ref"
