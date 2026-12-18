@@ -192,10 +192,13 @@ export function AnalyticsQuestionQualityPanel() {
                       type="button"
                       onClick={() => setExpanded(isOpen ? null : item.itemId)}
                       aria-expanded={isOpen}
-                      className="flex w-full items-center gap-3 px-3 py-2.5 text-start transition-colors hover:bg-muted/50"
+                      className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-start transition-colors hover:bg-muted/50"
                     >
                       <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
-                      <code className="min-w-0 flex-1 truncate font-mono text-xs">{item.itemId}</code>
+                      {/* Full-width on a phone: the badges and numbers beside it
+                          would otherwise squeeze the id to nothing, and the id
+                          is the one thing the row exists to name. */}
+                      <code className="min-w-0 basis-full truncate font-mono text-xs sm:basis-0 sm:flex-1">{item.itemId}</code>
                       {item.severity && (
                         <span className={cn("shrink-0 rounded border px-1.5 py-0.5 text-2xs", SEVERITY_TONE[item.severity])}>
                           {t(`admin.analytics.qq.severity.${item.severity}` as const)}
@@ -223,6 +226,13 @@ export function AnalyticsQuestionQualityPanel() {
                           </span>
                           <span>{t("admin.analytics.qq.col.p90")}: {seconds(item.p90Ms)}</span>
                           <span>{t("admin.analytics.qq.col.mean")}: {seconds(item.meanMs)}</span>
+                          <span className="inline-flex items-center gap-1">
+                            {t("admin.analytics.qq.timingSource")}:{" "}
+                            {item.timingSource === "ae" ? t("admin.analytics.qq.sourceAe") : t("admin.analytics.qq.sourceD1")}
+                          </span>
+                          {item.answers24h != null && (
+                            <span>{t("admin.analytics.qq.answers24h")}: {formatNumber(item.answers24h)}</span>
+                          )}
                         </div>
 
                         <div className="space-y-1.5">
@@ -247,7 +257,7 @@ export function AnalyticsQuestionQualityPanel() {
                                 <span className="w-24 shrink-0 font-mono text-2xs text-muted-foreground">
                                   {t("admin.analytics.qq.option", { n: String(o.index + 1) })}
                                 </span>
-                                <MetricBar value={o.share} max={1} color="primary" label={`${o.index + 1}`} />
+                                <MetricBar value={o.share} max={1} color="primary" label={`${o.index + 1}`} className="min-w-16 flex-1" />
                                 <span className="w-10 shrink-0 text-end font-mono text-2xs tabular-nums">{pct(o.share)}</span>
                                 <span className="w-20 shrink-0 text-end font-mono text-2xs tabular-nums text-muted-foreground">
                                   {t("admin.analytics.qq.upper")}: {pct(o.upperShare)}
