@@ -50,8 +50,8 @@ export const THRESHOLDS = {
   lectureUnsure: 0.6, // between misfit and this = review, not flag
   duplicate: 0.65, // P(same question as a sibling) at or above this = flag
   defect: 0.75, // P(unfair item) at or above this = flag
-  siblingPool: 8, // lexical prefilter: how many siblings go into the request
-  stemChars: 220, // per sibling stem, keeps the shared input small
+  siblingPool: 6, // lexical prefilter: how many siblings go into the request
+  stemChars: 140, // per sibling stem, keeps the shared input small
 };
 
 /* ── Loading ─────────────────────────────────────────────────────────── */
@@ -301,7 +301,7 @@ export function buildRequest(item, pool, catalog) {
     optionLines,
     "\n\nMARKED ANSWER: ",
     keyLine,
-    item.explanation ? `\n\nEXPLANATION ON FILE: ${clip(item.explanation, 600)}` : "\n\nEXPLANATION ON FILE: (none)",
+    item.explanation ? `\n\nEXPLANATION ON FILE: ${clip(item.explanation, 300)}` : "\n\nEXPLANATION ON FILE: (none)",
     siblingLines ? `\n\nOTHER QUESTIONS FILED IN THIS LECTURE:\n${siblingLines}` : "",
   ].join("");
 
@@ -380,27 +380,137 @@ export function buildHomeRequest(item, catalog) {
   };
 }
 
+/** Stage 3 (analytics): diagnose an item against its measured response data.
+ *
+ * The payload is aggregates only - per-option share, top-30% share, attempts,
+ * skip and flag rates, median and p90 time. No student identifiers, no
+ * per-student rows, nothing a person wrote. The model does not measure
+ * difficulty here; it says why the measured numbers look the way they do.
+ */
+export function buildDiagnosisRequest(item, stats, catalog) {
+  const optionLines = item.options
+    .map((o, i) => {
+      const L = LETTERS[i];
+      const share = stats.share?.[L];
+      const top = stats.topShare?.[L];
+      return `${L}. ${clip(o, 160)}${share == null ? "" : `  [chosen ${Math.round(share * 100)}% overall${top == null ? "" : `, ${Math.round(top * 100)}% of top 30%`}]`}`;
+    })
+    .join("\n");
+
+  const input = [
+    "COURSE: ", catalog.course,
+    "\nLECTURE: ", item.lecture,
+    "\n\nQUESTION: ", item.stem,
+    "\n\nOPTIONS (with measured response share):\n", optionLines,
+    "\n\nMARKED ANSWER: ", item.correct.map((c) => `${LETTERS[c]}. ${item.options[c] ?? ""}`).join(" ; ") || "(none)",
+    item.explanation ? `\n\nEXPLANATION ON FILE: ${clip(item.explanation, 300)}` : "",
+    "\n\nMEASURED RESPONSE DATA:",
+    `\nattempts: ${stats.attempts}`,
+    stats.pCorrect == null ? "" : `\nshare answering correctly: ${Math.round(stats.pCorrect * 100)}%`,
+    stats.skipRate == null ? "" : `\nskip rate: ${Math.round(stats.skipRate * 100)}%`,
+    stats.flagRate == null ? "" : `\nreport/flag rate: ${Math.round(stats.flagRate * 100)}%`,
+    stats.medianMs == null ? "" : `\nmedian response time: ${Math.round(stats.medianMs / 1000)}s`,
+    stats.p90Ms == null ? "" : `\np90 response time: ${Math.round(stats.p90Ms / 1000)}s`,
+    stats.discrimination == null ? "" : `\ndiscrimination (top 30% minus bottom 30% correct): ${stats.discrimination.toFixed(2)}`,
+  ].join("");
+
+  return {
+    model: MODEL,
+    input,
+    questions: {
+      diagnosis: {
+        type: "choice",
+        instructions:
+          "Given the measured response data, why is this item behaving the way it does? Choose the single best explanation. The numbers are the measurement; do not restate or re-estimate difficulty.",
+        criteria: {
+          key_wrong: "The keyed answer is wrong.",
+          ambiguous: "The stem is ambiguous, or two options are defensible.",
+          distractor_better: "A distractor is genuinely more correct than the keyed answer.",
+          not_taught: "The item asks something the lecture does not teach.",
+          sound_hard: "The item is sound; it is simply hard.",
+          sound_easy: "The item is sound but too easy - padding that teaches nothing.",
+          thin_data: "Too few responses to tell.",
+        },
+      },
+    },
+  };
+}
+
 /* ── Providers ───────────────────────────────────────────────────────── */
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Real provider: POST {base}/v1beta/decisions. Retries 429/5xx with backoff. */
-export function geminiProvider({ apiKey, base = "https://generativelanguage.googleapis.com", log = () => {} }) {
+/**
+ * Token-bucket paced to the API's metered input-token budget.
+ *
+ * The free tier meters input tokens per minute for this model (50k/min at the
+ * time of writing), not requests, so a whole-bank pass has to be paced rather
+ * than fanned out. Every request waits until its estimated tokens fit in the
+ * trailing 60-second window.
+ */
+export class TokenPacer {
+  constructor({ budgetPerMinute = 45_000, log = () => {} } = {}) {
+    this.budget = budgetPerMinute;
+    this.log = log;
+    this.window = [];
+  }
+  prune(now) {
+    const cut = now - 60_000;
+    while (this.window.length && this.window[0].at < cut) this.window.shift();
+  }
+  used(now) {
+    this.prune(now);
+    return this.window.reduce((n, e) => n + e.tokens, 0);
+  }
+  async waitFor(tokens) {
+    for (;;) {
+      const now = Date.now();
+      const used = this.used(now);
+      if (used + tokens <= this.budget) {
+        const entry = { at: now, tokens };
+        this.window.push(entry);
+        return entry;
+      }
+      const oldest = this.window[0];
+      const wait = Math.max(250, 60_000 - (now - oldest.at) + 50);
+      await sleep(Math.min(wait, 15_000));
+    }
+  }
+  /** Replace a reservation with what the API actually billed. */
+  settle(entry, actual) {
+    if (entry && Number.isFinite(actual)) entry.tokens = actual;
+  }
+}
+
+/** Real provider: POST {base}/v1beta/decisions, paced, honours Retry-After. */
+export function geminiProvider({ apiKey, base = "https://generativelanguage.googleapis.com", pacer, log = () => {} }) {
   return async function decide(body) {
-    const url = `${base}${ENDPOINT}`;
+    const estimate = estimateTokens(body);
     let lastErr;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      if (attempt) await sleep(500 * 2 ** attempt);
-      const res = await fetch(url, {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const entry = pacer ? await pacer.waitFor(estimate) : null;
+      const res = await fetch(`${base}${ENDPOINT}`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify(body),
       });
-      if (res.ok) return res.json();
+      if (res.ok) {
+        const json = await res.json();
+        if (pacer) pacer.settle(entry, json?.usage?.total_input_tokens);
+        return json;
+      }
       const text = await res.text();
+      if (res.status === 429) {
+        const retryAfter = Number(res.headers.get("retry-after") || 0);
+        const wait = retryAfter ? retryAfter * 1000 + 500 : 30_000;
+        log(`429 rate limited, waiting ${Math.round(wait / 1000)}s`);
+        await sleep(wait);
+        lastErr = new Error(`decisions 429: ${clip(text, 300)}`);
+        continue;
+      }
       lastErr = new Error(`decisions ${res.status}: ${clip(text, 400)}`);
-      if (res.status !== 429 && res.status < 500) break;
-      log(`retry ${attempt + 1} after ${res.status}`);
+      if (res.status < 500) break;
+      await sleep(1000 * 2 ** attempt);
     }
     throw lastErr;
   };
@@ -409,10 +519,30 @@ export function geminiProvider({ apiKey, base = "https://generativelanguage.goog
 /** Replay provider: canned answers keyed by item id, for plumbing tests. */
 export function replayProvider(answers) {
   return async function decide(body, itemId) {
-    const canned = answers[itemId];
-    if (!canned) return { answers: {}, usage: { total_input_tokens: 0 } };
-    return canned;
+    return answers[itemId] || { answers: {}, usage: { total_input_tokens: 0 } };
   };
+}
+
+/* ── State (resumable JSONL) ─────────────────────────────────────────── */
+
+async function readState(path) {
+  const rows = new Map();
+  let raw = "";
+  try {
+    raw = await readFile(path, "utf8");
+  } catch {
+    return rows;
+  }
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line);
+      rows.set(row.id, { ...rows.get(row.id), ...row });
+    } catch {
+      /* a torn last line from a killed run: ignore it */
+    }
+  }
+  return rows;
 }
 
 /* ── Running ─────────────────────────────────────────────────────────── */
@@ -420,104 +550,119 @@ export function replayProvider(answers) {
 async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
   let next = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i], i);
-    }
-  });
-  await Promise.all(workers);
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i], i);
+      }
+    }),
+  );
   return out;
 }
 
-export async function audit({ packs, provider, providerName, catalogFor, concurrency = 4, log = () => {} }) {
-  const results = [];
-  let tokens = 0;
+/** Phase 1: four questions per item, one request each, appended as they land. */
+export async function runMain({ packs, provider, providerName, statePath, concurrency = 4, catalogFor, log = () => {} }) {
+  const state = await readState(statePath);
   let calls = 0;
-  let stage2Tokens = 0;
-
+  let tokens = 0;
   for (const pack of packs) {
     const items = itemize(pack);
     const catalog = { ...catalogFor(pack), packChapters: (pack.body.chapters || []).map((c) => `${c.title} (${c.start}-${c.end})`) };
-    const gaps = chapterGaps(pack);
-
-    const rows = await mapLimit(items, concurrency, async (item) => {
+    const todo = items.filter((i) => !state.get(i.id)?.model);
+    if (!todo.length) {
+      log(`${pack.path}: already done`);
+      continue;
+    }
+    const { appendFile } = await import("node:fs/promises");
+    const rows = await mapLimit(todo, concurrency, async (item) => {
       const pool = siblingPool(item, items);
-      const pre = preChecks(item, items);
-      const row = { ...pickItem(item), pre, flags: [], model: null };
+      const row = {
+        ...pickItem(item),
+        packPath: pack.path,
+        packTitle: pack.body.title || pack.title,
+        lectureNumber: item.lectureNumber,
+        pre: preChecks(item, items),
+      };
       if (providerName === "skip") return row;
-      const body = buildRequest(item, pool, catalog);
       try {
-        const res = await provider(body, item.id);
+        const res = await provider(buildRequest(item, pool, catalog), item.id);
         calls++;
         tokens += res?.usage?.total_input_tokens || 0;
         row.model = summarise(res, item, pool);
+        row.usage = res?.usage?.total_input_tokens || 0;
       } catch (err) {
         row.error = String(err.message || err);
       }
+      // Append as each item lands: a killed run loses at most the in-flight items.
+      await appendFile(statePath, JSON.stringify(row) + "\n");
       return row;
     });
-
-    // Stage 2 only for items the model says are misfiled.
-    const misfits = rows.filter((r) => r.model && r.model.lectureFit != null && r.model.lectureFit < THRESHOLDS.lectureMisfit);
-    if (providerName !== "skip" && misfits.length) {
-      await mapLimit(misfits, concurrency, async (row) => {
-        const item = items.find((i) => i.id === row.id);
-        try {
-          const res = await provider(buildHomeRequest(item, catalog), `${item.id}#home`);
-          calls++;
-          stage2Tokens += res?.usage?.total_input_tokens || 0;
-          row.model.home = res?.answers?.lecture_home || null;
-        } catch (err) {
-          row.error = String(err.message || err);
-        }
-      });
-    }
-
-    for (const r of rows) r.flags = judge(r);
-    results.push({ pack: { path: pack.path, title: pack.body.title || pack.title, items: items.length }, chapterGaps: gaps, rows });
-    log(`${pack.path}: ${items.length} items`);
+    for (const r of rows) state.set(r.id, { ...state.get(r.id), ...r });
+    log(`${pack.path}: ${rows.length}/${items.length} items, ${calls} calls, ${tokens} tokens`);
   }
-  return { results, usage: { calls, inputTokens: tokens, stage2InputTokens: stage2Tokens } };
+  return { calls, tokens };
 }
 
-const pickItem = (i) => ({
-  id: i.id,
-  position: i.position,
-  lecture: i.lecture,
-  chapter: i.chapter,
-  stem: i.stem,
-  options: i.options,
-  correct: i.correct,
-  kind: i.kind,
-});
-
-function summarise(res, item, pool) {
-  const a = res?.answers || {};
-  const keyed = item.correct[0];
-  const keyLetter = keyed != null ? LETTERS[keyed] : null;
-  const out = {
-    lectureFit: a.lecture_fit?.noul ?? null,
-    defect: a.stem_defect?.noul ?? null,
-    answerKey: a.answer_key
-      ? {
-          top: a.answer_key.choice,
-          pTop: a.answer_key.probabilities?.[a.answer_key.choice] ?? a.answer_key.confidence ?? null,
-          pKeyed: keyLetter ? a.answer_key.probabilities?.[keyLetter] ?? null : null,
-          probs: a.answer_key.probabilities || {},
-        }
-      : null,
-    duplicate: a.duplicate_of
-      ? {
-          top: a.duplicate_of.choice,
-          pTop: a.duplicate_of.probabilities?.[a.duplicate_of.choice] ?? a.duplicate_of.confidence ?? null,
-          probs: a.duplicate_of.probabilities || {},
-        }
-      : null,
-    poolIds: pool.map((p) => p.id),
-  };
-  return out;
+async function appendLines(path, rows) {
+  const { appendFile } = await import("node:fs/promises");
+  await appendFile(path, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
 }
+
+/** Phase 2: name the likely lecture home for items the model says are misfiled. */
+export async function runHome({ packs, provider, statePath, concurrency = 4, catalogFor, log = () => {} }) {
+  const state = await readState(statePath);
+  const packsByPath = new Map(packs.map((p) => [p.path, p]));
+  const misfits = [...state.values()].filter(
+    (r) => r.model && r.model.lectureFit != null && r.model.lectureFit < THRESHOLDS.lectureMisfit && !r.home,
+  );
+  if (!misfits.length) return { calls: 0, tokens: 0, items: 0 };
+  let calls = 0;
+  let tokens = 0;
+  const rows = await mapLimit(misfits, concurrency, async (row) => {
+    const pack = packsByPath.get(row.packPath);
+    const item = itemize(pack).find((i) => i.id === row.id);
+    if (!item) return null;
+    const catalog = { ...catalogFor(pack), packChapters: [] };
+    try {
+      const res = await provider(buildHomeRequest(item, catalog), `${item.id}#home`);
+      calls++;
+      tokens += res?.usage?.total_input_tokens || 0;
+      return { id: row.id, home: res?.answers?.lecture_home || null, homeUsage: res?.usage?.total_input_tokens || 0 };
+    } catch (err) {
+      return { id: row.id, homeError: String(err.message || err) };
+    }
+  });
+  await appendLines(statePath, rows.filter(Boolean));
+  log(`stage 2: ${misfits.length} misfits, ${calls} calls, ${tokens} tokens`);
+  return { calls, tokens, items: misfits.length };
+}
+
+/** Phase 3: diagnosis for items whose statistics already look wrong. */
+export async function runDiagnose({ packs, stats, provider, statePath, concurrency = 4, catalogFor, log = () => {} }) {
+  const byId = new Map();
+  for (const pack of packs) for (const item of itemize(pack)) byId.set(item.id, { item, pack });
+  const entries = Object.entries(stats).filter(([id, s]) => byId.has(id) && s);
+  let calls = 0;
+  let tokens = 0;
+  const rows = await mapLimit(entries, concurrency, async ([id, s]) => {
+    const { item, pack } = byId.get(id);
+    const catalog = { ...catalogFor(pack), packChapters: [] };
+    try {
+      const res = await provider(buildDiagnosisRequest(item, s, catalog), `${id}#diagnose`);
+      calls++;
+      tokens += res?.usage?.total_input_tokens || 0;
+      return { id, diagnosis: res?.answers?.diagnosis || null, diagnosisUsage: res?.usage?.total_input_tokens || 0 };
+    } catch (err) {
+      return { id, diagnosisError: String(err.message || err) };
+    }
+  });
+  await appendLines(statePath, rows.filter(Boolean));
+  log(`diagnose: ${entries.length} items, ${calls} calls, ${tokens} tokens`);
+  return { calls, tokens, items: entries.length };
+}
+
+/* ── Judging + report ────────────────────────────────────────────────── */
 
 /** Turn model answers + pre-checks into flat, readable flags. */
 export function judge(row) {
@@ -553,12 +698,7 @@ export function judge(row) {
     });
   }
   if (m.duplicate && m.duplicate.top && m.duplicate.top !== "none" && (m.duplicate.pTop ?? 0) >= THRESHOLDS.duplicate) {
-    flags.push({
-      source: "model",
-      code: "near-duplicate",
-      probability: m.duplicate.pTop,
-      reason: `same question as ${m.duplicate.top} (${fmt(m.duplicate.pTop)})`,
-    });
+    flags.push({ source: "model", code: "near-duplicate", probability: m.duplicate.pTop, reason: `same question as ${m.duplicate.top} (${fmt(m.duplicate.pTop)})` });
   }
   if (m.defect != null && m.defect >= THRESHOLDS.defect) {
     flags.push({ source: "model", code: "item-defect", probability: m.defect, reason: `P(unfair or unanswerable as written) = ${fmt(m.defect)}` });
@@ -568,10 +708,47 @@ export function judge(row) {
 
 const fmt = (p) => (p == null ? "n/a" : Number(p).toFixed(2));
 
+const pickItem = (i) => ({
+  id: i.id,
+  position: i.position,
+  lecture: i.lecture,
+  chapter: i.chapter,
+  stem: i.stem,
+  options: i.options,
+  correct: i.correct,
+  kind: i.kind,
+});
+
+function summarise(res, item, pool) {
+  const a = res?.answers || {};
+  const keyed = item.correct[0];
+  const keyLetter = keyed != null ? LETTERS[keyed] : null;
+  return {
+    lectureFit: a.lecture_fit?.noul ?? null,
+    defect: a.stem_defect?.noul ?? null,
+    answerKey: a.answer_key
+      ? {
+          top: a.answer_key.choice,
+          pTop: a.answer_key.probabilities?.[a.answer_key.choice] ?? a.answer_key.confidence ?? null,
+          pKeyed: keyLetter ? a.answer_key.probabilities?.[keyLetter] ?? null : null,
+          probs: a.answer_key.probabilities || {},
+        }
+      : null,
+    duplicate: a.duplicate_of
+      ? {
+          top: a.duplicate_of.choice,
+          pTop: a.duplicate_of.probabilities?.[a.duplicate_of.choice] ?? a.duplicate_of.confidence ?? null,
+          probs: a.duplicate_of.probabilities || {},
+        }
+      : null,
+    poolIds: pool.map((p) => p.id),
+  };
+}
+
 /* ── Cost model ──────────────────────────────────────────────────────── */
 
-/** Rough token count. The Decisions API reports exact usage per response;
- *  this is for the pre-run estimate only (chars/4, English medical prose). */
+/** Rough token count for pacing and the pre-run estimate. Responses report the
+ *  exact usage; this is only for planning. */
 export const estimateTokens = (body) => Math.ceil(JSON.stringify(body).length / 4);
 
 export function estimateRun(packs, catalogFor) {
@@ -606,70 +783,134 @@ const CODE_LABEL = {
   "tag-mismatch": "tag mismatch",
 };
 
-export function renderMarkdown({ results, usage, providerName, estimate, startedAt }) {
-  const rows = results.flatMap((p) => p.rows);
+const pct = (n, d) => (d ? `${((n / d) * 100).toFixed(1)}%` : "n/a");
+
+/** Model-vs-checks agreement: the part that says whether the model earns its keep. */
+function agreement(rows) {
+  const modelFlagged = rows.filter((r) => r.flags.some((f) => f.source === "model"));
+  const checkFlagged = rows.filter((r) => r.flags.some((f) => f.source === "check"));
+  const both = rows.filter((r) => r.flags.some((f) => f.source === "model") && r.flags.some((f) => f.source === "check"));
+  const modelOnly = modelFlagged.filter((r) => !r.flags.some((f) => f.source === "check"));
+  const checkOnly = checkFlagged.filter((r) => !r.flags.some((f) => f.source === "model"));
+  return { modelFlagged, checkFlagged, both, modelOnly, checkOnly };
+}
+
+/** Histogram of a 0..1 model probability, bucketed at 0.1. */
+function hist(values) {
+  const buckets = Array.from({ length: 10 }, () => 0);
+  for (const v of values) if (v != null) buckets[Math.min(9, Math.floor(v * 10))]++;
+  return buckets;
+}
+
+export function renderMarkdown({ rows, packs, usage, providerName, estimate, startedAt, costUsd }) {
   const flagged = rows.filter((r) => r.flags.length);
   const byCode = {};
   for (const r of rows) for (const f of r.flags) byCode[f.code] = (byCode[f.code] || 0) + 1;
+  const agg = agreement(rows);
 
   const L = [];
   L.push("# Question bank audit — Family Medicine, Per Lecture");
   L.push("");
   L.push(`Run ${startedAt} · model \`${MODEL}\` · provider \`${providerName}\` · read-only`);
+  L.push("");
+  L.push("Every line below was composed in code from the model's probabilities and the item it was");
+  L.push("asked about. The model returns numbers, not sentences: there is no model-authored text here.");
+  L.push("");
   if (providerName === "skip") {
+    L.push("> **No model pass.** Only the deterministic checks ran. The model columns are absent, not empty.");
     L.push("");
-    L.push("> **No model pass.** Only the deterministic checks ran. The columns the model would fill are absent, not empty.");
   }
   if (providerName === "replay") {
+    L.push("> **Replayed fixture answers, not model output.** Pipeline test; do not read it as findings.");
     L.push("");
-    L.push("> **Replayed fixture answers, not model output.** This run exercises the pipeline; do not read it as findings.");
   }
-  L.push("");
+
   L.push("## Totals");
   L.push("");
-  L.push(`- packs: ${results.length}`);
+  L.push(`- packs: ${packs.length}`);
   L.push(`- items: ${rows.length}`);
-  L.push(`- items with at least one flag: ${flagged.length} (${((flagged.length / Math.max(rows.length, 1)) * 100).toFixed(1)}%)`);
-  L.push(`- model calls: ${usage.calls} · input tokens billed: ${usage.inputTokens + usage.stage2InputTokens}`);
-  if (estimate) L.push(`- estimated whole-run cost at $0.10/1M input tokens: $${estimate.usd.toFixed(2)} (${estimate.tokens} tokens over ${estimate.items} items)`);
+  L.push(`- items with at least one flag: ${flagged.length} (${pct(flagged.length, rows.length)})`);
+  L.push(`- items flagged by the model: ${agg.modelFlagged.length} (${pct(agg.modelFlagged.length, rows.length)})`);
+  L.push(`- items flagged by deterministic checks only: ${agg.checkOnly.length}`);
+  L.push(`- items flagged by both: ${agg.both.length}`);
+  L.push(`- model calls: ${usage.calls} · input tokens: ${usage.inputTokens}`);
+  if (estimate) L.push(`- planned from the real prompt shape: ${estimate.tokens} tokens over ${estimate.items} items`);
+  if (costUsd != null) L.push(`- cost at $0.10/1M input tokens: $${costUsd.toFixed(3)}`);
   L.push("");
   L.push("| flag | count |");
   L.push("| --- | --- |");
   for (const [code, n] of Object.entries(byCode).sort((a, b) => b[1] - a[1])) L.push(`| ${CODE_LABEL[code] || code} | ${n} |`);
   L.push("");
 
-  const chapterIssues = results.filter((p) => p.chapterGaps.length);
+  // Model probabilities, so a reader can see where the thresholds sit.
+  const keys = rows.map((r) => r.model?.answerKey?.pKeyed).filter((v) => v != null);
+  const fits = rows.map((r) => r.model?.lectureFit).filter((v) => v != null);
+  const dups = rows.map((r) => r.model?.duplicate?.top && r.model.duplicate.top !== "none" ? r.model.duplicate.pTop : null).filter((v) => v != null);
+  const defects = rows.map((r) => r.model?.defect).filter((v) => v != null);
+  if (keys.length) {
+    L.push("## Where the probabilities landed");
+    L.push("");
+    L.push("Buckets are 0.0–0.9 then 1.0. `P(key)` is the probability on the marked answer; a value below");
+    L.push(`${THRESHOLDS.answerKeyWrong} is the answer-key flag. \`P(lecture)\` below ${THRESHOLDS.lectureMisfit} is the misfit flag.`);
+    L.push("");
+    L.push("| bucket | P(key) | P(lecture fit) | P(same as sibling) | P(unfair item) |");
+    L.push("| --- | --- | --- | --- | --- |");
+    const h = [hist(keys), hist(fits), hist(dups), hist(defects)];
+    for (let b = 0; b < 10; b++) L.push(`| ${b / 10}–${b / 10 + 0.1} | ${h[0][b]} | ${h[1][b]} | ${h[2][b]} | ${h[3][b]} |`);
+    L.push("");
+  }
+
+  if (agg.modelOnly.length) {
+    L.push("## Model flags with no deterministic signal");
+    L.push("");
+    L.push("These are the items only a judgment over the content could have found. If this list is");
+    L.push("mostly noise, the model is not earning its cost; if it is mostly real, it is.");
+    L.push("");
+    for (const r of agg.modelOnly.slice(0, 60)) {
+      const f = r.flags.filter((x) => x.source === "model")[0];
+      L.push(`- ${r.packTitle} · #${r.position} · ${r.id} — ${CODE_LABEL[f.code] || f.code} (${f.probability == null ? "-" : fmt(f.probability)}): ${f.reason} — "${clip(r.stem, 90)}"`);
+    }
+    if (agg.modelOnly.length > 60) L.push(`- … and ${agg.modelOnly.length - 60} more (see results.json)`);
+    L.push("");
+  }
+
+  const chapterIssues = packs.map((p) => ({ path: p.path, gaps: chapterGaps(p) })).filter((p) => p.gaps.length);
   if (chapterIssues.length) {
     L.push("## Chapter ranges");
     L.push("");
-    for (const p of chapterIssues) for (const g of p.chapterGaps) L.push(`- ${p.pack.path} — ${g}`);
+    for (const p of chapterIssues) for (const g of p.gaps) L.push(`- ${p.path} — ${g}`);
     L.push("");
   }
 
   L.push("## Per pack");
-  for (const p of results) {
-    const hits = p.rows.filter((r) => r.flags.length);
+  const byPack = new Map();
+  for (const r of rows) {
+    if (!byPack.has(r.packPath)) byPack.set(r.packPath, []);
+    byPack.get(r.packPath).push(r);
+  }
+  for (const pack of packs) {
+    const list = (byPack.get(pack.path) || []).sort((a, b) => String(a.position).localeCompare(String(b.position), "en", { numeric: true }));
+    const hits = list.filter((r) => r.flags.length);
     if (!hits.length) continue;
     L.push("");
-    L.push(`### ${p.pack.title}`);
+    L.push(`### ${pack.body.title || pack.title}`);
     L.push("");
-    L.push(`\`${p.pack.path}\` · ${p.pack.items} items · ${hits.length} flagged`);
+    L.push(`\`${pack.path}\` · ${list.length} items · ${hits.length} flagged`);
     L.push("");
     L.push("| # | id | flag | p | why |");
     L.push("| --- | --- | --- | --- | --- |");
     for (const r of hits) {
       for (const f of r.flags) {
-        const stem = clip(r.stem, 70).replace(/\|/g, "\\|");
-        L.push(`| ${r.position} | ${r.id} | ${CODE_LABEL[f.code] || f.code} | ${f.probability == null ? "-" : fmt(f.probability)} | ${f.reason.replace(/\|/g, "\\|")} — "${stem}" |`);
+        L.push(`| ${r.position} | ${r.id} | ${CODE_LABEL[f.code] || f.code} | ${f.probability == null ? "-" : fmt(f.probability)} | ${f.reason.replace(/\|/g, "\\|")} — "${clip(r.stem, 70).replace(/\|/g, "\\|")}" |`);
       }
     }
   }
 
-  const errors = rows.filter((r) => r.error);
+  const errors = rows.filter((r) => r.error || r.homeError);
   if (errors.length) {
     L.push("");
     L.push("## Errors");
-    for (const e of errors.slice(0, 40)) L.push(`- ${e.id}: ${e.error}`);
+    for (const e of errors.slice(0, 40)) L.push(`- ${e.id}: ${e.error || e.homeError}`);
   }
   L.push("");
   return L.join("\n");
@@ -678,7 +919,7 @@ export function renderMarkdown({ results, usage, providerName, estimate, started
 /* ── CLI ─────────────────────────────────────────────────────────────── */
 
 function parseArgs(argv) {
-  const out = { provider: "skip", concurrency: 4, out: "/tmp/qbank-audit" };
+  const out = { provider: "skip", concurrency: 4, out: "/tmp/qbank-audit", phase: "all" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith("--")) continue;
@@ -697,40 +938,67 @@ async function main() {
   const group = args.group || "Per Lecture";
   const limit = args.limit ? Number(args.limit) : 0;
   const providerName = args.provider;
+  const phase = args.phase;
 
-  const packs = dir ? await loadFromDir({ dir, limit }) : await loadFromApi({ api, course, group, limit });
+  let packs = dir ? await loadFromDir({ dir, limit }) : await loadFromApi({ api, course, group, limit });
   if (!packs.length) throw new Error("no packs loaded");
-
-  const catalogFor = (pack) => ({
-    course,
-    lectures: packs.map((p, i) => ({
-      key: `L${String(i + 1).padStart(2, "0")}`,
-      title: lectureNameOf(p),
-    })),
-  });
-
-  const estimate = estimateRun(packs, catalogFor);
-  console.log(`packs ${packs.length} · items ${estimate.items} · est. ${estimate.tokens} tokens · est. $${estimate.usd.toFixed(2)}`);
-
-  let provider = async () => ({ answers: {} });
-  if (providerName === "gemini") {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) throw new Error("GEMINI_API_KEY is not set; use --provider skip or --provider replay");
-    provider = geminiProvider({ apiKey, base: process.env.GEMINI_BASE || "https://generativelanguage.googleapis.com", log: console.log });
-  } else if (providerName === "replay") {
-    const file = args.replay || new URL("./fixtures/decisions-replay.json", import.meta.url);
-    const answers = JSON.parse(await readFile(file, "utf8"));
-    provider = replayProvider(answers);
+  const allPacks = packs;
+  if (args["pack-from"] || args["pack-to"]) {
+    const from = Number(args["pack-from"] || 1);
+    const to = Number(args["pack-to"] || packs.length);
+    packs = packs.slice(from - 1, to);
   }
 
-  const startedAt = new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC";
-  const run = await audit({ packs, provider, providerName, catalogFor, concurrency: Number(args.concurrency), log: (m) => console.log(m) });
-
   await mkdir(args.out, { recursive: true });
-  const md = renderMarkdown({ ...run, providerName, estimate, startedAt });
-  await writeFile(join(args.out, "report.md"), md);
-  await writeFile(join(args.out, "results.json"), JSON.stringify({ providerName, estimate, usage: run.usage, results: run.results }, null, 1));
-  console.log(`wrote ${join(args.out, "report.md")} and results.json`);
+  const statePath = args.state || join(args.out, "state.jsonl");
+  const catalogFor = (pack) => ({
+    course,
+    lectures: allPacks.map((p, i) => ({ key: `L${String(i + 1).padStart(2, "0")}`, title: lectureNameOf(p) })),
+  });
+
+  let provider = async () => ({ answers: {} });
+  let pacer = null;
+  if (phase === "report") {
+    // Report-only rebuilds from the saved state; no key needed.
+  } else if (providerName === "gemini") {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) throw new Error("GEMINI_API_KEY is not set; use --provider skip or --provider replay");
+    pacer = new TokenPacer({ budgetPerMinute: Number(args["tokens-per-minute"] || 45_000), log: console.log });
+    provider = geminiProvider({ apiKey, base: process.env.GEMINI_BASE || "https://generativelanguage.googleapis.com", pacer, log: console.log });
+  } else if (providerName === "replay") {
+    const file = args.replay || new URL("./fixtures/decisions-replay.json", import.meta.url);
+    provider = replayProvider(JSON.parse(await readFile(file, "utf8")));
+  }
+
+  const usage = { calls: 0, inputTokens: 0 };
+  if (phase === "all" || phase === "main") {
+    const r = await runMain({ packs, provider, providerName, statePath, concurrency: Number(args.concurrency), catalogFor, log: (m) => console.log(m) });
+    usage.calls += r.calls;
+    usage.inputTokens += r.tokens;
+  }
+  if (phase === "all" || phase === "home") {
+    const r = await runHome({ packs: allPacks, provider, statePath, concurrency: Number(args.concurrency), catalogFor, log: (m) => console.log(m) });
+    usage.calls += r.calls;
+    usage.inputTokens += r.tokens;
+  }
+  if (phase === "diagnose") {
+    const stats = JSON.parse(await readFile(args.stats, "utf8"));
+    const r = await runDiagnose({ packs: allPacks, stats, provider, statePath, concurrency: Number(args.concurrency), catalogFor, log: (m) => console.log(m) });
+    usage.calls += r.calls;
+    usage.inputTokens += r.tokens;
+  }
+  if (phase === "all" || phase === "report") {
+    const state = await readState(statePath);
+    const rows = [...state.values()].filter((r) => r.packPath && allPacks.some((p) => p.path === r.packPath));
+    for (const r of rows) r.flags = judge(r);
+    const billed = rows.reduce((n, r) => n + (r.usage || 0) + (r.homeUsage || 0), 0);
+    const estimate = estimateRun(allPacks, catalogFor);
+    const startedAt = new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC";
+    const md = renderMarkdown({ rows, packs: allPacks, usage: { calls: usage.calls, inputTokens: billed || usage.inputTokens }, providerName, estimate, startedAt, costUsd: (billed || 0) / 10_000_000 });
+    await writeFile(join(args.out, "report.md"), md);
+    await writeFile(join(args.out, "results.json"), JSON.stringify({ providerName, estimate, usage: { ...usage, billed }, rows }, null, 1));
+    console.log(`report: ${rows.length} items, ${billed} billed tokens, $${((billed || 0) / 10_000_000).toFixed(3)}`);
+  }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

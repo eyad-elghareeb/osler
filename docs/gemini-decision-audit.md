@@ -157,51 +157,118 @@ is 52 inputs per item for a judgment trigrams already make cheaply.
 - **Deciding to delete.** Every flag this produces should open a human decision,
   not perform one.
 
-## Analytics — which judgments are worth a model call
+## Analytics — the diagnosis, not the measurement
 
-Osler already records per-question choice counts (`question-stats-aggregate.ts`,
-`groupChoiceRows`, dense per-option arrays with a minimum sample), per-student
-attempt records (`QuestionRecord` in `metrics.ts`, aggregated by topic and by
-difficulty), exam attempts, and AE analytics events (`ae-analytics.ts`). The
-question is which *judgments* over that data are worth a model call.
+Osler already measures difficulty: per-question choice counts
+(`cloudflare/worker/src/question-stats-aggregate.ts`, dense per-option arrays with
+a minimum sample), per-student attempts (`src/lib/osler/metrics.ts`), skip and flag
+behaviour, and timing. A p-value computed from real responses is the truth about
+how hard an item is. **The model cannot measure that.** It has never seen the
+students, and asking it to predict difficulty from the text produces a number with
+no ground truth that nobody can act on or audit.
 
-**Worth it — "is this question too hard, or is it broken?"**
-A p-value alone cannot separate "obscure fact, 22% correct" from "two defensible
-answers, 22% correct". The split is cheap to make: compute the numbers in code
-(share correct, distractor concentration, point-biserial against the rest of the
-pack), then send only the questions that sit in the bad zone to the Decisions API
-with the item text and the observed distribution as input:
-- `noul` "does this item have a defect that makes it unfair as written"
-- `choice` over "obscure but fair / broken key / ambiguous stem / two defensible
-  answers / fine"
-That is a few hundred items a term, not a bank. This is the analytics use I would
-build first, and it is the one that would have caught the anaphylaxis question
-before a student did.
+What it can do is read the item *together with the measured numbers* and say why
+the numbers look the way they do. That is a diagnosis, and the diagnosis is the
+product.
 
-**Worth it — "does this bank's measured difficulty disagree with the numbers it
-was imported with?"**
-Not a model question at all: it is a join between the source metadata and the
-measured distribution, and the *output* is a flag. The model's only role is the
-same adjudication as above once the disagreement is found. Do the comparison in
-SQL.
+### The primary analytics use: why is this item behaving this way?
 
-**Noise — "does this student's pattern mean the pack is misfiled?"**
-A pack's identity is a property of the content, not of one student's answers. One
-student's odd pattern is a student signal (they guessed, they skipped, they were
-rushed). The pack-level question is already covered by check 2 above, run over the
-content. Skip this one.
+One request per item. Shared input carries the item and the aggregate response
+data the panel already computes; one `choice` question returns a diagnosis from a
+closed list.
 
-**Noise — "is a pack's drop in use a content problem or a term ending?"**
-That is a calendar join plus a trend line, not a judgment: the term boundary is
-known, and if it is not, the model cannot know it either. Build the term calendar
-into the analytics query instead.
+**Payload, exactly this and nothing else** (so it can be audited line by line):
 
-**Inputs it would need, all of which exist today:** `question-stats-aggregate`
-choice counts at admin sample size, `QuestionRecord` accuracy per question,
-`difficulty` (1–5) per question and pack, exam attempt counts per pack per week,
-and the pack roster from the qbank manifest. The one thing missing is a
-per-question *distractor* summary (which wrong option attracts) — `ChoiceCounts.c`
-already has it per option, so it needs a read, not a schema change.
+- the stem, the options, which option is keyed, the explanation if there is one
+- the pack and lecture title it claims to belong to
+- per-option share of responses, overall and within the top 30% of scorers
+- attempt count, skip rate, flag rate, median and p90 response time
+- nothing else: no student ids, no usernames, no emails, no per-student rows, no
+  timestamps, no session or device data, no free-text a student wrote
+
+**The question** — `choice` over these options, each with a short description:
+
+| key | diagnosis |
+| --- | --- |
+| `key_wrong` | the keyed answer is wrong |
+| `ambiguous` | the stem is ambiguous, or two options are defensible |
+| `distractor_better` | a distractor is genuinely more correct than the key |
+| `not_taught` | the item asks something the lecture does not teach |
+| `sound_hard` | the item is sound, it is simply hard |
+| `sound_easy` | the item is sound but too easy — padding |
+| `thin_data` | the data is too thin to say |
+
+A second `score` question ("how much does the response pattern support this
+diagnosis", 3 levels) is not worth a second request; `confidence` on the choice
+already carries it.
+
+**The pre-filter decides who gets a request.** Not every item: send the ones whose
+statistics already look wrong —
+
+- p-value far from the pack median, in either direction
+- a distractor taking more responses than the key
+- low discrimination (top-30% and bottom-30% answering alike)
+- high skip or flag rate
+- enough attempts to be real, or so few that the item is new
+
+The panel computes all of these already; the pre-filter is arithmetic, free, and
+runs on every item. In a bank of 1,861 that is a few hundred requests a term, not
+1,861.
+
+**The three outcomes, and what each one is for:**
+
+1. **Statistics say hard, diagnosis says broken** (key wrong, ambiguous, distractor
+   better, not taught) — a defect to fix. This is the class that produced the
+   anaphylaxis question.
+2. **Statistics say easy, diagnosis says sound but padding** — the item costs
+   students time and teaches nothing. Worth retiring, and nobody notices it
+   otherwise, because a high p-value looks like success.
+3. **Agreement** — the item is hard because it is hard, or easy because it is easy.
+   Leave it alone. Agreement is the majority case and the report should say so
+   quietly rather than listing it.
+
+The measured number stays the truth; the diagnosis is only a reason to look. The
+report says "measured 22% correct, model diagnosis: key wrong (0.81)" and never
+"model says this item is hard".
+
+### The difficulty-estimate idea: drop it as a product, keep one narrow case
+
+Estimating a band (easy / moderate / hard) from the content alone, and comparing it
+to the measured p-value, was the earlier version of this. The diagnosis above
+subsumes it: every case where the estimate and the measurement disagree is already
+one of the diagnoses (broken, not taught, padding), and stated as a band it adds a
+number nobody can check. In a panel it would become a second difficulty column
+that disagrees with the real one, which is worse than not having it.
+
+The one case it still covers is an item with no usable data yet — newly imported,
+or a handful of attempts. There is no measurement to diagnose, so a content-implied
+band is the only signal available, and it must be labelled as a prediction with no
+ground truth, shown to the admin who is reviewing the import, and never mixed into
+the difficulty column. That is a pre-publication advisory, not analytics.
+
+### What would calibrate it
+
+- **Band thresholds and diagnosis cut-offs**: the items where the measured number
+  and the diagnosis already agree are the training signal. Take a few hundred
+  answered items with clean statistics, hand-check the diagnosis on a sample, and
+  set the cut-offs from that. Until then every threshold in this design is a guess
+  and the report should say so.
+- **The misfiling case** (`lecture_fit`) has labelled examples already: today's
+  three tickets — two questions that belong to lecture 03, and one that belongs to
+  no lecture in the course. Those three plus a sample of clearly-correct items are
+  enough to set the lecture threshold before running the whole bank.
+- **Recall on the answer key** can be measured directly: plant the known-wrong keys
+  (the anaphylaxis one among them) in a sample and check the probability the model
+  puts on the keyed option.
+
+### Inputs it needs, all of which exist
+
+`ChoiceCounts.c` per option and `t` totals from `question-stats-aggregate.ts`;
+`QuestionRecord` accuracy and timing from `metrics.ts`; `difficulty` (1–5) per item
+and pack; exam attempt counts; the pack roster from the qbank manifest. The one
+thing missing is a top-30%/bottom-30% split per item — `ChoiceCounts` has the
+per-option totals but not by scorer band, so that split needs a read (or a column)
+before the diagnosis payload is complete.
 
 ## The first slice, built and run
 
@@ -241,21 +308,32 @@ duplicates inside one pack (`family-lec02-q003` and `q006` are the same stem wit
 different punctuation), and the 17 chapter mismatches are the same shape of bug as
 the "chapters end at 47, pack has 48" one from today.
 
-The model pass is not run yet: **there is no Gemini API key anywhere I can reach**
-— not in the repo, not in the environment, not in the vault (the vault holds the
-GitHub token, Notion, the Osler admin/MCP tokens and the instance login, no AI
-key). The harness runs end to end against a replay fixture
-(`scripts/audit/fixtures/decisions-replay.json`) to prove the request building,
-parsing, thresholds, stage 2 and report rendering; that fixture is labelled as
-canned output in the report header and is not a finding.
+The model pass is running against the live bank now, paced to the API's metered
+budget (see Cost). First 608 items (33% of the bank, packs 01–16), real model
+answers, $0.065 billed:
 
-To run the real pass:
+| what | count | share of 608 |
+| --- | --- | --- |
+| items the model flagged | 152 | 25.0% |
+| items the deterministic checks flagged | 54 | 8.9% |
+| flagged by both | 29 | 4.8% |
+| model-only | 123 | 20.2% |
+| checks-only | 25 | 4.1% |
 
-```
-GEMINI_API_KEY=... node scripts/audit/qbank-decisions-audit.mjs \
-  --api https://osler-cloud.eyad-elghareeb.workers.dev \
-  --course Family --group "Per Lecture" --provider gemini --out /tmp/family-audit
-```
+By check: answer key 29 (of which 19 are "model prefers a different option", 10 are
+"keeps the key but unsure"), wrong lecture 24, lecture unsure 11, near-duplicate 88,
+unfair item 35.
+
+Two things the first third already shows:
+
+- **The anaphylaxis item is caught for the right reason.** `fam-retained-famprac-q024`:
+  the model puts 0.90 on "None of the above" and 0.09 on the keyed "1 mg IM
+  epinephrine". No option is correct, and the model says so.
+- **The answer-key threshold is too loose.** Of 29 answer-key flags, 10 are "keeps
+  the key but only at 0.4x". Those are not wrong keys, they are items where the
+  model is unimpressed by the options — noise in a report an admin has to read. The
+  defensible flag is when the model prefers a different option (19 of 29). The
+  threshold should be tightened to that before the number goes in front of anyone.
 
 ## Cost
 
