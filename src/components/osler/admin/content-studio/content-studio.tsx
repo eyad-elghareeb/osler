@@ -68,6 +68,12 @@ import {
   type UploadProgress, isDraftsFolder, stripKeyspace, studioFolderForKey } from "./types";
 import { buildUnifiedTree, countLeaves, keepR2Item } from "./unified-tree";
 import { CategoryRail } from "./category-rail";
+import { QuestionBanksPanel } from "@/components/osler/admin/question-banks-panel";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { FileExplorer, type ContextMenuActions } from "./file-explorer";
 import { DetailPanel } from "./detail-panel";
 import { ExplorerToolbar, type StatusFilter } from "./explorer-toolbar";
@@ -313,6 +319,9 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
    *  deep link (e.g. the exams dialog's "Create an exam pack" CTA). */
   const [createType, setCreateType] = React.useState<ContentType | undefined>(undefined);
   const [uploadOpen, setUploadOpen] = React.useState(false);
+  /** The D1 question-bank registry. A bank is not a folder, so it opens its own
+   *  surface from the rail rather than a tree. */
+  const [banksOpen, setBanksOpen] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
   const [pdfImportOpen, setPdfImportOpen] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
@@ -1367,6 +1376,8 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   counts={counts}
                   totalCount={counts.__total ?? 0}
                   onDropFiles={handleDropFiles}
+                  onOpenBanks={() => setBanksOpen(true)}
+                  banksActive={banksOpen}
                   {...railShortcuts}
                   onOpenItemFolder={(item) => goToItemFolder(item)}
                   pinnedFolders={adminSettings.pinnedFolders ?? []}
@@ -1563,6 +1574,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                 counts={counts}
                 totalCount={counts.__total ?? 0}
                 onDropFiles={handleDropFiles}
+                onOpenBanks={() => {
+                  setMobileRailOpen(false);
+                  setBanksOpen(true);
+                }}
+                banksActive={banksOpen}
                 {...railShortcuts}
                 pinnedFolders={adminSettings.pinnedFolders ?? []}
                 onOpenFolder={(folder) => {
@@ -1596,6 +1612,17 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
           </div>
         </SheetContent>
       </Sheet>
+
+      {/* D1 question banks: its own surface, opened from the rail. No tree, no
+          drop target - a bank is a table, not a folder. */}
+      <Dialog open={banksOpen} onOpenChange={setBanksOpen}>
+        <DialogContent className="max-w-3xl p-0">
+          <DialogTitle className="sr-only">{t("admin.banks.title")}</DialogTitle>
+          <div className="max-h-[80vh] overflow-y-auto">
+            <QuestionBanksPanel />
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Dialogs ──────────────────────────────────────────────────────── */}
       <CreateContentDialog

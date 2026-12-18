@@ -78,6 +78,14 @@ export interface BackupPreview {
   notesCount: number;
   achievementsCount: number;
   articleHighlightsCount: number;
+  /** Bookmarked library articles (grow-only set). */
+  bookmarksCount: number;
+  /** Ink annotation records. */
+  annotationsCount: number;
+  /** Set when the sender's ink was too large to include: how many records were
+   *  left behind. The card says so before the merge, so nobody reads a partial
+   *  backup as a complete one. */
+  annotationsOmitted: number | null;
 }
 
 export async function previewBackupFile(file: File): Promise<BackupPreview> {
@@ -94,6 +102,9 @@ export async function previewBackupFile(file: File): Promise<BackupPreview> {
   let notesCount = 0;
   let achievementsCount = 0;
   let articleHighlightsCount = 0;
+  let bookmarksCount = 0;
+  let annotationsCount = 0;
+  let annotationsOmitted: number | null = null;
   for (const key of Object.keys(data)) {
     if (key === "osler_raw_progress") {
       progressCount = Object.keys((data[key] as Record<string, unknown>) ?? {}).length;
@@ -109,6 +120,14 @@ export async function previewBackupFile(file: File): Promise<BackupPreview> {
       achievementsCount = Object.keys((data[key] as Record<string, unknown>) ?? {}).length;
     } else if (key.startsWith("osler_article_highlights_")) {
       articleHighlightsCount++;
+    } else if (key === "osler_bookmarks") {
+      bookmarksCount = Object.keys((data[key] as Record<string, unknown>) ?? {}).length;
+    } else if (key === "osler_annotations") {
+      annotationsCount = Object.keys((data[key] as Record<string, unknown>) ?? {}).length;
+    } else if (key === "osler_annotations_omitted") {
+      const marker = data[key] as { count?: unknown } | null;
+      const n = Number(marker?.count);
+      annotationsOmitted = Number.isFinite(n) && n > 0 ? n : 0;
     }
   }
   return {
@@ -121,6 +140,9 @@ export async function previewBackupFile(file: File): Promise<BackupPreview> {
     notesCount,
     achievementsCount,
     articleHighlightsCount,
+    bookmarksCount,
+    annotationsCount,
+    annotationsOmitted,
   };
 }
 

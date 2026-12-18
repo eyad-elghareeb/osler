@@ -1,6 +1,17 @@
 "use client";
 
 import * as React from "react";
+import {
+  EMPTY_CONTENT_CACHE_STATE,
+  createPrecacheWatchdog,
+  markPrecacheFailed,
+  reduceContentCacheMessage,
+  type ContentCacheState,
+  type DownloadState,
+  type PrecacheProgress,
+} from "@/lib/osler/content-cache-state";
+
+export type { DownloadState, PrecacheProgress };
 
 /**
  * useContentCache — React hook for the per-pack content cache.
@@ -20,26 +31,6 @@ import * as React from "react";
  * a list of URLs to cache (the manifest + data files for that pack).
  */
 
-export type DownloadState =
-  | "unknown"       // haven't checked yet
-  | "not-cached"    // checked, not in cache
-  | "downloading"   // precache in flight
-  | "cached"        // all URLs in cache
-  | "partial"       // some URLs in cache
-  | "error";        // last precache attempt failed
-
-export interface PrecacheProgress {
-  done: number;
-  total: number;
-}
-
-interface PrecacheResult {
-  url: string;
-  ok: boolean;
-  status?: number;
-  error?: string;
-}
-
 function swAvailable(): boolean {
   return (
     typeof window !== "undefined" &&
@@ -49,8 +40,18 @@ function swAvailable(): boolean {
 }
 
 export function useContentCache() {
-  const [states, setStates] = React.useState<Record<string, DownloadState>>({});
-  const [progress, setProgress] = React.useState<Record<string, PrecacheProgress>>({});
+  const [cacheState, setCacheState] = React.useState<ContentCacheState>(EMPTY_CONTENT_CACHE_STATE);
+  const { states, progress } = cacheState;
+  // A worker killed mid-pack never answers. Silence marks the attempt failed
+  // and re-enables the button; it never marks anything downloaded, and a late
+  // result from the worker still wins.
+  const watchdogRef = React.useRef<ReturnType<typeof createPrecacheWatchdog> | null>(null);
+  if (watchdogRef.current === null) {
+    watchdogRef.current = createPrecacheWatchdog({
+      onSilent: (packId) => setCacheState((prev) => markPrecacheFailed(prev, packId)),
+    });
+  }
+  React.useEffect(() => () => watchdogRef.current?.dispose(), []);
   // Reactive SW readiness: `navigator.serviceWorker.controller` is null until
   // the worker activates and claims this client (cold PWA starts, post-deploy
   // updates), and a render-time snapshot would stick on "unavailable" forever.
@@ -63,42 +64,13 @@ export function useContentCache() {
     const handler = (event: MessageEvent) => {
       const { data } = event;
       if (!data || !data.type) return;
-
-      switch (data.type) {
-        case "CONTENT_CACHE_STATUS": {
-          const state: DownloadState = data.allCached
-            ? "cached"
-            : data.urls.every((r: { cached: boolean }) => r.cached === false)
-              ? "not-cached"
-              : "partial";
-          setStates((prev) => ({ ...prev, [data.packId]: state }));
-          break;
-        }
-        case "PRECACHE_PROGRESS": {
-          setProgress((prev) => ({
-            ...prev,
-            [data.packId]: { done: data.done, total: data.total },
-          }));
-          break;
-        }
-        case "PRECACHE_RESULT": {
-          const allOk = data.results.every((r: PrecacheResult) => r.ok);
-          setStates((prev) => ({
-            ...prev,
-            [data.packId]: allOk ? "cached" : "error",
-          }));
-          setProgress((prev) => {
-            const next = { ...prev };
-            delete next[data.packId];
-            return next;
-          });
-          break;
-        }
-        case "CONTENT_REMOVED": {
-          setStates((prev) => ({ ...prev, [data.packId]: "not-cached" }));
-          break;
-        }
+      // The worker is alive: restart the silence clock, and stop watching once
+      // it has answered.
+      if (data.packId) {
+        if (data.type === "PRECACHE_PROGRESS") watchdogRef.current?.noteProgress(data.packId);
+        else if (data.type === "PRECACHE_RESULT") watchdogRef.current?.done(data.packId);
       }
+      setCacheState((prev) => reduceContentCacheMessage(prev, data));
     };
 
     navigator.serviceWorker.addEventListener("message", handler);
@@ -137,14 +109,14 @@ export function useContentCache() {
   const precache = React.useCallback((packId: string, urls: string[]) => {
     if (!swAvailable() || urls.length === 0) {
       // No SW — mark as error so the UI can show a message
-      setStates((prev) => ({ ...prev, [packId]: "error" }));
+      setCacheState((prev) => ({ ...prev, states: { ...prev.states, [packId]: "error" } }));
       return;
     }
-    setStates((prev) => ({ ...prev, [packId]: "downloading" }));
-    setProgress((prev) => ({
-      ...prev,
-      [packId]: { done: 0, total: urls.length },
+    setCacheState((prev) => ({
+      states: { ...prev.states, [packId]: "downloading" },
+      progress: { ...prev.progress, [packId]: { done: 0, total: urls.length } },
     }));
+    watchdogRef.current?.arm(packId);
     navigator.serviceWorker.controller!.postMessage({
       type: "PRECACHE_CONTENT",
       packId,
@@ -154,7 +126,8 @@ export function useContentCache() {
 
   const remove = React.useCallback((packId: string, urls: string[]) => {
     if (!swAvailable() || urls.length === 0) return;
-    setStates((prev) => ({ ...prev, [packId]: "not-cached" }));
+    watchdogRef.current?.done(packId);
+    setCacheState((prev) => ({ ...prev, states: { ...prev.states, [packId]: "not-cached" } }));
     navigator.serviceWorker.controller!.postMessage({
       type: "REMOVE_CONTENT",
       packId,

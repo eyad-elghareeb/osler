@@ -61,6 +61,7 @@ export function ApiTokensSection() {
   const [expiry, setExpiry] = React.useState("90");
   const [scope, setScope] = React.useState<"admin" | "content_admin" | "student">("content_admin");
   const [creating, setCreating] = React.useState(false);
+  const [revokingId, setRevokingId] = React.useState<string | null>(null);
   const [createdToken, setCreatedToken] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState<string | null>(null);
   // A clipboard write can be refused (no permission, an insecure origin, a
@@ -124,13 +125,19 @@ export function ApiTokensSection() {
   };
 
   const revoke = async (id: string) => {
+    // One revoke per click: a second request hits a token that is already
+    // revoked and reports a failure over a revoke that worked.
+    if (revokingId === id) return;
     haptic("warning");
+    setRevokingId(id);
     try {
       await apiTokens.revoke(id);
       toast({ title: t("admin.tokens.revoked") });
       await refresh();
     } catch (e: any) {
       toast({ title: t("admin.tokens.revokeError"), description: e?.message, variant: "destructive" });
+    } finally {
+      setRevokingId(null);
     }
   };
 
@@ -327,7 +334,13 @@ export function ApiTokensSection() {
                         </AlertDialogHeader>
                         <AlertDialogFooter>
                           <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-                          <AlertDialogAction onClick={() => revoke(tok.id)} className={cn(buttonVariants({ variant: "destructive" }))}>{t("admin.tokens.revoke")}</AlertDialogAction>
+                          <AlertDialogAction
+                            onClick={() => revoke(tok.id)}
+                            disabled={revokingId === tok.id}
+                            className={cn(buttonVariants({ variant: "destructive" }))}
+                          >
+                            {t("admin.tokens.revoke")}
+                          </AlertDialogAction>
                         </AlertDialogFooter>
                       </AlertDialogContent>
                     </AlertDialog>

@@ -202,7 +202,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   }, []);
 
   // ── Editor draft (shared hook: debounced save + flush on exit) ────
-  const { activeNote, setActiveNote, saving, updateActive, flushSave } = useNoteDraft();
+  const { activeNote, setActiveNote, saving, updateActive, flushSave, externalChange, loadExternalChange, keepMineAsCopy } = useNoteDraft();
   const [view, setView] = React.useState<"grid" | "editor">("grid");
   const [tagInput, setTagInput] = React.useState("");
   const [confirmDeleteNote, setConfirmDeleteNote] = React.useState(false);
@@ -698,6 +698,11 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
           </div>
           <EditorView
             note={activeNote}
+            conflict={
+              externalChange
+                ? { onLoadNewer: loadExternalChange, onKeepMine: () => void keepMineAsCopy() }
+                : undefined
+            }
             onUpdate={(patch) => updateActive(patch)}
             onAddTag={() => {
               const tag = tagInput.trim();

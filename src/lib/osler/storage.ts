@@ -45,6 +45,7 @@ import {
 } from "./srs";
 import { ARTICLE_BOOKMARKS_KEY, articleBookmarks, readBookmarkState } from "./article-bookmarks";
 import { annotationsStore } from "./annotations-store";
+import { mergeNotesWithConflicts } from "./notes-merge";
 import type { Annotation } from "./annotations";
 import { VIDEO_WATCH_EVENT, videoWatch } from "./video-watch";
 import type { VideoWatchEntry } from "./video-watch";
@@ -162,6 +163,24 @@ export function isSyncedSettingsKey(key: string): boolean {
   if (key.startsWith("osler-notifications-v1::account:")) return key === accountScopedKey("osler-notifications-v1");
   if (key.startsWith("osler-notifications-meta-v1::account:")) return key === accountScopedKey("osler-notifications-meta-v1");
   return true;
+}
+
+/**
+ * Settings keys that hold a student's work rather than a device's layout.
+ *
+ * The settings store mixes both: video speed and finger-drawing are choices
+ * about this phone, while epub reading positions, epub highlights, quiz
+ * settings and the daily goal are things the student made. The account-switch
+ * prompt has to count the second kind, because "keep the cloud copy" wipes the
+ * device and a column that says nothing about them invites losing them.
+ */
+export function isWorkBearingSettingsKey(key: string): boolean {
+  return (
+    key.startsWith("epub-progress:") ||
+    key.startsWith("epub-highlights:") ||
+    key === QUIZ_SETTINGS_KEY ||
+    key === DAILY_GOAL_SETTINGS_KEY
+  );
 }
 
 /** Hard limits on imported sync/backup payloads. A single oversized record
@@ -1298,7 +1317,28 @@ export const storage = {
       if (!isSafeImportKey(key)) return false;
       const local = getCached<FlashcardReviewRecord>("flashcardReviews", key);
       return !!incoming && (!local || incoming.lastReviewed > local.lastReviewed);
-    }).map(([key, value]) => ({ key, value }));
+    }).map(([key, value]) => {
+      // The newer review owns the schedule; the counters only ever grow. Two
+      // devices that each reviewed this card produced two records, and taking
+      // the winner's count outright made the deck's "reviews" go backwards.
+      // Max keeps the higher count without inventing a review neither device
+      // recorded (which a sum would). Must match mergeFlashcardReviews in the
+      // worker's sync-docs.ts, or the two ends disagree.
+      const local = getCached<FlashcardReviewRecord>("flashcardReviews", key);
+      if (!local) return { key, value };
+      const higher = (a: unknown, b: unknown): number | undefined =>
+        a == null && b == null ? undefined : Math.max(Number(a) || 0, Number(b) || 0);
+      const reviewCount = higher(value.reviewCount, local.reviewCount);
+      const correctCount = higher(value.correctCount, local.correctCount);
+      return {
+        key,
+        value: {
+          ...value,
+          ...(reviewCount !== undefined ? { reviewCount } : {}),
+          ...(correctCount !== undefined ? { correctCount } : {}),
+        } as FlashcardReviewRecord,
+      };
+    });
     if (flashcardEntries.length) {
       await idbPutBatch("flashcardReviews", flashcardEntries);
       flashcardEntries.forEach((entry) => setCached("flashcardReviews", entry.key, entry.value));
@@ -1358,14 +1398,7 @@ export const storage = {
       snapshot.achievements = { records: achievements.getAll() as unknown as Record<string, unknown> };
     }
     if (shouldExport("settings")) {
-      const settingsRecords: Record<string, unknown> = {};
-      for (const [k, v] of memoryCache) {
-        if (k.startsWith("settings:")) {
-          const key = k.replace("settings:", "");
-          if (isSyncedSettingsKey(key)) settingsRecords[key] = v;
-        }
-      }
-      snapshot.settings = { records: settingsRecords };
+      snapshot.settings = { records: storage.exportSyncedSettings() as unknown as Record<string, unknown> };
     }
     if (shouldExport("annotations")) {
       snapshot.annotations = { records: annotationsStore.exportRecords() as unknown as Record<string, unknown> };
@@ -1414,7 +1447,9 @@ export const storage = {
       const current = notesCache ?? await ensureNotesCache();
       const incoming = Object.values(noteRecords).filter((n): n is NoteRecord =>
         !!n && typeof n === "object" && typeof n.id === "string");
-      const merged = mergeItemArraysById(current, incoming, (n) => n.updatedAt);
+      // Newest body wins the note; the losing text is kept beside it as a
+      // conflicted copy rather than discarded (see notes-merge.ts).
+      const { merged } = mergeNotesWithConflicts(current, incoming);
       if (merged.length !== current.length || merged.some((n, i) => n !== current[i])) {
         for (const note of merged) await idbPutNote(note);
         notesCache = merged;
@@ -1493,6 +1528,13 @@ export const storage = {
     }
 
     // settings: key/value map (string or JSON object), last writer wins per key (union).
+    // NOTE (deliberate asymmetry, not a bug): the cloud merge overwrites local
+    // settings with the cloud copy, while a backup restore only fills keys this
+    // device has no value for (see importData). So signing in can change a
+    // device's layout choices and restoring a file cannot. That is
+    // long-standing settings-sync behaviour and changing how signing in treats
+    // a device's layout is a product decision, not hardening: raised with the
+    // owner on 2026-12-18, deliberately left as is until he rules on it.
     const settingsRecords = snapshot.settings?.records;
     if (settingsRecords && typeof settingsRecords === "object") {
       let settingsChanged = false;
@@ -1544,6 +1586,23 @@ export const storage = {
         }
       }
     }
+  },
+
+  /**
+   * Every settings record that is safe to carry to another device, i.e. the
+   * same set the cloud syncs. This store holds more than layout preferences:
+   * quiz settings, the daily goal, epub reading positions and epub highlights
+   * all live here, which is why a transfer that skipped settings lost real
+   * work and not just a phone's layout.
+   */
+  exportSyncedSettings(): Record<string, unknown> {
+    const records: Record<string, unknown> = {};
+    for (const [k, v] of memoryCache) {
+      if (!k.startsWith("settings:")) continue;
+      const key = k.replace("settings:", "");
+      if (isSyncedSettingsKey(key)) records[key] = v;
+    }
+    return records;
   },
 
   /** Serialize all article highlights (articleId -> HighlightItem[]) for backup/sync. */
@@ -1673,7 +1732,7 @@ export const storage = {
     if (Array.isArray(notesArr) && notesArr.length > 0) {
       const current = notesCache ?? await ensureNotesCache();
       const incoming = notesArr.filter((n): n is NoteRecord => !!n && typeof n === "object" && typeof n.id === "string");
-      const merged = mergeItemArraysById(current, incoming, (n) => n.updatedAt);
+      const { merged } = mergeNotesWithConflicts(current, incoming);
       if (merged.length !== current.length || merged.some((n, i) => n !== current[i])) {
         for (const note of merged) await idbPutNote(note);
         notesCache = merged;
@@ -1743,6 +1802,43 @@ export const storage = {
     if (trackerMap && typeof trackerMap === "object" && !Array.isArray(trackerMap)) {
       await tracker.merge(trackerMap as Record<string, unknown>);
     }
+
+    // 7b. Settings — fill only the keys this device has no value for. A new
+    // phone then gets the student's quiz settings, daily goal, epub positions
+    // and epub highlights without inheriting another device's layout choices
+    // (video speed, finger drawing) or overwriting a value set here.
+    const settingsRecords = data["osler_settings"];
+    if (settingsRecords && typeof settingsRecords === "object" && !Array.isArray(settingsRecords)) {
+      const missing: Array<{ key: string; value: unknown }> = [];
+      for (const [key, incoming] of Object.entries(settingsRecords)) {
+        if (!isSafeImportKey(key) || !isSyncedSettingsKey(key)) continue;
+        if (getCached<unknown>("settings", key) !== undefined) continue;
+        missing.push({ key, value: incoming });
+      }
+      if (missing.length > 0) {
+        await idbPutBatch("settings", missing);
+        for (const { key, value } of missing) setCached("settings", key, value);
+        dispatchChange("osler-settings-changed");
+      }
+    }
+
+    // 8. Library bookmarks — grow-only union, the same rule the cloud merge
+    // uses, so a restore can add but never remove a bookmark.
+    const bookmarkState = data["osler_bookmarks"];
+    if (bookmarkState && typeof bookmarkState === "object" && !Array.isArray(bookmarkState)) {
+      if (articleBookmarks.merge(bookmarkState as Record<string, BookmarkEntry>)) {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("osler-bookmarks-changed"));
+        }
+      }
+    }
+
+    // 9. Ink annotations — newest `updatedAt` wins per record, tombstones
+    // included, so a page erased on the other device is not resurrected here.
+    const annotationRecords = data["osler_annotations"];
+    if (annotationRecords && typeof annotationRecords === "object" && !Array.isArray(annotationRecords)) {
+      await annotationsStore.mergeRecords(annotationRecords as Record<string, Annotation>);
+    }
   },
 
   /**
@@ -1753,7 +1849,10 @@ export const storage = {
    * P2P and cloud paths, so they can never surprise-merge — they're excluded
    * from the conflict heuristic, as are video resume positions.)
    */
-  getLocalDataSummary(): DataSummary {
+  async getLocalDataSummary(): Promise<DataSummary> {
+    // Ink lives in its own store with its own cache, so it has to be warm
+    // before the count means anything.
+    await annotationsStore.ready().catch(() => {});
     let qbank = 0;
     let qbankLatest = 0;
     let flashcards = 0;
@@ -1804,6 +1903,39 @@ export const storage = {
       notes++;
       if ((n.updatedAt ?? 0) > notesLatest) notesLatest = n.updatedAt ?? 0;
     }
+    // Ink, bookmarks and the tracker: the kinds that were invisible here.
+    const annotationRecords = annotationsStore.exportRecords();
+    let annotations = 0;
+    let annotationsLatest = 0;
+    for (const a of Object.values(annotationRecords)) {
+      if (!a || a.deletedAt) continue;
+      annotations++;
+      if ((a.updatedAt ?? 0) > annotationsLatest) annotationsLatest = a.updatedAt ?? 0;
+    }
+    const bookmarkState = readBookmarkState();
+    let bookmarks = 0;
+    let bookmarksLatest = 0;
+    for (const entry of Object.values(bookmarkState)) {
+      if (!entry || (entry.a ?? 0) <= (entry.d ?? 0)) continue;
+      bookmarks++;
+      if ((entry.a ?? 0) > bookmarksLatest) bookmarksLatest = entry.a ?? 0;
+    }
+    const trackerRecords = tracker.records() as Record<string, { updatedAt?: number; deletedAt?: number }>;
+    let trackerCount = 0;
+    let trackerLatest = 0;
+    for (const rec of Object.values(trackerRecords)) {
+      if (!rec || rec.deletedAt) continue;
+      trackerCount++;
+      if ((rec.updatedAt ?? 0) > trackerLatest) trackerLatest = rec.updatedAt ?? 0;
+    }
+    let settingsCount = 0;
+    for (const [k, v] of memoryCache) {
+      if (!k.startsWith("settings:")) continue;
+      const key = k.replace("settings:", "");
+      if (!isWorkBearingSettingsKey(key)) continue;
+      if (typeof v === "string" && v.length === 0) continue;
+      settingsCount++;
+    }
     return {
       qbank: { count: qbank, latestTimestamp: qbankLatest },
       flashcards: { count: flashcards, latestTimestamp: flashcardsLatest },
@@ -1811,6 +1943,10 @@ export const storage = {
       notes: { count: notes, latestTimestamp: notesLatest },
       articleHighlights: { count: articleHighlights, latestTimestamp: articleHighlightsLatest },
       achievements: { count: achievements, latestTimestamp: 0 },
+      annotations: { count: annotations, latestTimestamp: annotationsLatest },
+      bookmarks: { count: bookmarks, latestTimestamp: bookmarksLatest },
+      tracker: { count: trackerCount, latestTimestamp: trackerLatest },
+      settings: { count: settingsCount, latestTimestamp: 0 },
     };
   },
 
@@ -1838,9 +1974,23 @@ export interface DataSummary {
   notes: DataSummaryKind;
   articleHighlights: DataSummaryKind;
   achievements: DataSummaryKind;
+  /** Also the student's work, and also wiped by "keep the cloud copy": ink on
+   *  PDFs, bookmarked articles and the study tracker. They were missing here,
+   *  so a device whose only work was ink looked empty: no prompt appeared, and
+   *  the dialog that offers to keep local work never mentioned them. */
+  annotations: DataSummaryKind;
+  bookmarks: DataSummaryKind;
+  tracker: DataSummaryKind;
+  /** Reading positions, epub highlights, quiz settings and the daily goal,
+   *  counted from the settings store (see isWorkBearingSettingsKey). */
+  settings: DataSummaryKind;
 }
 
 export const EMPTY_DATA_SUMMARY: DataSummary = {
+  annotations: { count: 0, latestTimestamp: 0 },
+  bookmarks: { count: 0, latestTimestamp: 0 },
+  tracker: { count: 0, latestTimestamp: 0 },
+  settings: { count: 0, latestTimestamp: 0 },
   qbank: { count: 0, latestTimestamp: 0 },
   flashcards: { count: 0, latestTimestamp: 0 },
   sessions: { count: 0, latestTimestamp: 0 },
@@ -2408,6 +2558,9 @@ export interface NoteRecord {
   updatedAt: number;
   /** Tombstone from notes.delete — content dropped; ranked by `updatedAt`. */
   deletedAt?: number;
+  /** Set on a conflicted copy: the id of the note whose older text this holds
+   *  (see notes-merge.ts). Absent on ordinary notes. */
+  conflictOf?: string;
 }
 
 /* ── Note folders (nested, IndexedDB-backed, local-only) ──────────── */

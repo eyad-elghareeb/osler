@@ -1,6 +1,7 @@
 "use client";
 
 import { readLocal } from "@/lib/osler/local";
+import { createAppUpdateTracker } from "@/lib/osler/app-update-tracker";
 import * as React from "react";
 
 import { startBackgroundPrecaching, initBackgroundSyncListeners } from "@/lib/osler/precache";
@@ -50,8 +51,11 @@ async function requestPersistentStorage(): Promise<void> {
 }
 
 export function SerwistProvider({ children }: { children: React.ReactNode }) {
-  // Last seen SW build id — a change means a deploy activated mid-session.
-  const swBuildRef = React.useRef<string | null>(null);
+  // Decides when to say "a deploy landed": once when the build changes, and
+  // once more the next time the tab is visible, because a 30-second toast is
+  // easy to miss and nothing else would tell the student they are on old code.
+  const updateTrackerRef = React.useRef<ReturnType<typeof createAppUpdateTracker> | null>(null);
+  if (updateTrackerRef.current === null) updateTrackerRef.current = createAppUpdateTracker();
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -84,7 +88,13 @@ export function SerwistProvider({ children }: { children: React.ReactNode }) {
       void registration?.update().catch(() => {});
     };
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") update();
+      if (document.visibilityState !== "visible") return;
+      // Second chance for the one prompt a student may have missed. The
+      // tracker allows it once per build id, so switching tabs does not nag.
+      if (updateTrackerRef.current?.noteVisible()) {
+        window.dispatchEvent(new CustomEvent(APP_UPDATE_EVENT));
+      }
+      update();
     };
 
     // Ask the controlling worker for its build id; when a newer build
@@ -99,10 +109,9 @@ export function SerwistProvider({ children }: { children: React.ReactNode }) {
           navigator.serviceWorker.removeEventListener("message", onMsg);
           const id = (e.data as { buildId?: unknown }).buildId;
           if (typeof id !== "string" || !id) return;
-          if (swBuildRef.current && swBuildRef.current !== id) {
+          if (updateTrackerRef.current?.noteBuild(id)) {
             window.dispatchEvent(new CustomEvent(APP_UPDATE_EVENT));
           }
-          swBuildRef.current = id;
         };
         navigator.serviceWorker.addEventListener("message", onMsg);
         ctrl.postMessage({ type: "GET_SW_BUILD" });

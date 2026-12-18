@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useToast } from "@/hooks/use-toast";
 import { AnimatePresence, m as Motion } from "framer-motion";
 import { BookOpen, Loader2, RotateCcw } from "lucide-react";
 import type { Contents, Location, Rendition } from "epubjs";
@@ -19,6 +20,9 @@ import {
   buildThemeRules,
   epubHighlightStyles,
   epubProgressKey,
+  parseSavedEpubPosition,
+  shouldResumePosition,
+  type SavedEpubPosition,
   fetchEpubArchive,
   openEpubBook,
   preloadEpubEngine,
@@ -171,12 +175,9 @@ function waitForStage(host: HTMLElement, timeoutMs: number): Promise<boolean> {
 }
 
 /** Reads the saved position for a book (`null` = fresh start). */
-async function readSavedCfi(fileKey: string): Promise<string | null> {
+async function readSavedPosition(fileKey: string): Promise<SavedEpubPosition | null> {
   try {
-    const raw = await settings.get(`epub-progress:${fileKey}`);
-    if (typeof raw !== "string" || !raw) return null;
-    const rec = JSON.parse(raw) as { cfi?: string };
-    return typeof rec?.cfi === "string" ? rec.cfi : null;
+    return parseSavedEpubPosition(await settings.get(`epub-progress:${fileKey}`));
   } catch {
     return null;
   }
@@ -215,6 +216,7 @@ export const EpubReader = React.memo(function EpubReader({
   controlsRef,
 }: EpubReaderProps) {
   const { t } = useI18n();
+  const { toast } = useToast();
   const { openLightbox } = useLightbox();
   const highlights = useEpubHighlights({ fileKey });
 
@@ -239,6 +241,11 @@ export const EpubReader = React.memo(function EpubReader({
   const appliedRef = React.useRef<Set<string>>(new Set());
   const spineRef = React.useRef(0);
   const pendingCfiRef = React.useRef("");
+  // Section the pending CFI was taken in: a republished book can leave the CFI
+  // resolvable but pointing at a chapter the student never read, so the
+  // position is only resumed when its section still exists (see
+  // lib/osler/epub/position.ts).
+  const pendingHrefRef = React.useRef("");
   const savedCfiRef = React.useRef("");
   const savedAtRef = React.useRef(0);
 
@@ -286,7 +293,10 @@ export const EpubReader = React.memo(function EpubReader({
       if (!force && now - savedAtRef.current < EPUB_PROGRESS_WRITE_INTERVAL_MS) return;
       savedCfiRef.current = cfi;
       savedAtRef.current = now;
-      void settings.set(epubProgressKey(fileKey), JSON.stringify({ cfi, updatedAt: now })).catch(() => {});
+      const href = pendingHrefRef.current;
+      void settings
+        .set(epubProgressKey(fileKey), JSON.stringify({ cfi, ...(href ? { href } : {}), updatedAt: now }))
+        .catch(() => {});
     },
     [fileKey],
   );
@@ -301,6 +311,7 @@ export const EpubReader = React.memo(function EpubReader({
       }
       const index = typeof start?.index === "number" ? start.index : 0;
       const href = typeof start?.href === "string" ? start.href : "";
+      if (href) pendingHrefRef.current = href;
       const total = spineRef.current;
       const percent = total > 0 ? Math.min(100, Math.round(((index + 1) / total) * 100)) : 0;
       const atStart = !!loc?.atStart;
@@ -546,10 +557,31 @@ function stripBlockedSectionNodes(contents: Contents): void {
         });
         rendition.on("relocated", onRelocated);
 
-        const saved = await readSavedCfi(fileKey);
+        const saved = await readSavedPosition(fileKey);
         if (cancelled) return;
-        savedCfiRef.current = saved ?? "";
-        await displayInitial(rendition, saved);
+        // A republished book keeps the file key, so a saved position can
+        // outlive the book it was taken in. Resume only when its section is
+        // still there; otherwise the CFI would land the student in a chapter
+        // they never read.
+        const hasSection = (href: string) => {
+          try {
+            return !!opened.book.spine.get(href);
+          } catch {
+            return false;
+          }
+        };
+        const resume = shouldResumePosition(saved, hasSection);
+        if (saved && !resume) {
+          // Clear it: keeping it would mean asking the same unusable question
+          // on every open. Say why, because the student last read somewhere
+          // else and would otherwise just find themselves at the start.
+          void settings.set(epubProgressKey(fileKey), "").catch(() => {});
+          toast({ title: tRef.current("library.epub.positionReset") });
+        }
+        const startCfi = resume && saved ? saved.cfi : null;
+        savedCfiRef.current = startCfi ?? "";
+        if (resume && saved?.href) pendingHrefRef.current = saved.href;
+        await displayInitial(rendition, startCfi);
         if (cancelled) return;
         setStatus("ready");
         observeStage(stage, rendition);

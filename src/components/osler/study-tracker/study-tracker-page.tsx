@@ -11,6 +11,7 @@ import * as React from "react";
 import { m as Motion } from "framer-motion";
 import { GraduationCap, ListPlus, MoreHorizontal, Pencil, Plus, SquareKanban, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { useToast } from "@/hooks/use-toast";
 import { toast } from "@/hooks/use-toast";
 import { haptic, withViewTransition } from "@/lib/osler/native";
 import { loadConfig } from "@/lib/osler/config";
@@ -75,7 +76,16 @@ type GroupChoice = TrackerGroupBy;
 
 export function StudyTrackerPage() {
   const { t } = useI18n();
-  const { boards, items, hydrated } = useTracker();
+  const { toast } = useToast();
+  const { boards, items, hydrated, rehomed, clearRehomed } = useTracker();
+  // Cards that came back from a board deleted on another device: say it once
+  // rather than have them quietly appear in a board the student did not choose.
+  React.useEffect(() => {
+    if (rehomed > 0) {
+      toast({ title: t("studyTracker.rehomed", { n: rehomed }) });
+      clearRehomed();
+    }
+  }, [rehomed, clearRehomed, t, toast]);
 
   const [activeBoardId, setActiveBoardId] = React.useState<string | null>(() =>
     typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("board"),

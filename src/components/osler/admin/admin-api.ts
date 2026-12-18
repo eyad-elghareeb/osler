@@ -524,9 +524,112 @@ async function loopBoundedRun<T>(
 
 // ── Public API surface ───────────────────────────────────────────────────────
 
+/** A D1-backed question bank, as the registry stores it. */
+export interface QuestionBankSummary {
+  id: string;
+  slug: string;
+  name: string;
+  dbBinding: string;
+  tableName: string;
+  mediaPrefix: string | null;
+  status: "draft" | "open" | "closed";
+  createdAt: number;
+  updatedAt: number;
+  /** Questions in the bank's own table. A missing table reads as 0. */
+  questionCount?: number;
+  /** False when the bank's binding is not deployed on this instance. */
+  bindingAvailable?: boolean;
+}
+
+/** A backfill source: a pack already on the instance, or the questions a PDF
+ *  import review accepted. */
+export type BackfillRequest =
+  | { source: { kind: "pack"; key: string; platform?: string } }
+  | { source: { kind: "questions"; label?: string; platform?: string; questions: unknown[] } };
+
+export interface BackfillPreview {
+  insert: number;
+  skipped: number;
+  failed: number;
+  skippedByReason: Record<string, number>;
+  failedByReason: Record<string, number>;
+  signature: string;
+  sourceBank: string;
+  target: { id: string; name: string; tableName: string; currentCount: number };
+  sample: { id: string | null; stem: string }[];
+  skippedSample: { id: string | null; reason: string }[];
+  failedSample: { id: string | null; reason: string }[];
+}
+
+/** A question as the editor speaks it. The source fields are read-only: an
+ *  edit never rewrites the numbers the source bank published. */
+export interface BankQuestion {
+  id: string;
+  stem: string;
+  options: string[];
+  correct: number[];
+  explanation: string | null;
+  tags: string[];
+  difficulty: string | null;
+  chapter: string | null;
+  status: "draft" | "published" | string;
+  parentQId: string | null;
+  questionType: number;
+  itemIndex: number;
+  sourceId: string | null;
+  sourceBank: string | null;
+  sourcePassRate: number | null;
+  sourceDifficulty: number | null;
+  updatedAt: number;
+}
+
+export type BankQuestionInput = {
+  stem: string;
+  options: string[];
+  correct: number[];
+  explanation?: string | null;
+  tags?: string[];
+  difficulty?: string | null;
+  chapter?: string | null;
+  status?: string;
+  parentQId?: string | null;
+  questionType?: number;
+  itemIndex?: number;
+};
+
 export const adminApi = {
   // Identity
   me:              ()                            => req<AdminIdentity>("/v1/admin/me"),
+
+  // Question banks (D1 registry). The list also returns the D1 bindings this
+  // Worker actually has, so the create form can only offer ones that exist -
+  // a row naming a binding the Worker does not have is refused by the API.
+  questionBanks:   ()                            => req<{ banks: QuestionBankSummary[]; availableBindings: string[] }>("/v1/admin/question-banks"),
+  createQuestionBank: (input: { slug: string; name: string; tableName: string; dbBinding?: string }) =>
+                                                    req<{ bank: QuestionBankSummary }>("/v1/admin/question-banks", "POST", input),
+  updateQuestionBank: (id: string, patch: { status?: QuestionBankSummary["status"]; name?: string }) =>
+                                                    req<{ bank: QuestionBankSummary }>(`/v1/admin/question-banks/${encodeURIComponent(id)}`, "PATCH", patch),
+  // Backfill: the preview and the apply are the same plan server-side; the
+  // apply must send back the signature it was shown.
+  questionBankBackfillPreview: (id: string, body: BackfillRequest) =>
+                                                    req<{ preview: BackfillPreview }>(`/v1/admin/question-banks/${encodeURIComponent(id)}/backfill/preview`, "POST", body),
+  questionBankQuestions: (id: string, opts: { page?: number; limit?: number; q?: string; status?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.page) params.set("page", String(opts.page));
+    if (opts.limit) params.set("limit", String(opts.limit));
+    if (opts.q) params.set("q", opts.q);
+    if (opts.status) params.set("status", opts.status);
+    const qs = params.toString();
+    return req<{ questions: BankQuestion[]; total: number; page: number; limit: number }>(
+      `/v1/admin/question-banks/${encodeURIComponent(id)}/questions${qs ? `?${qs}` : ""}`,
+    );
+  },
+  questionBankCreateQuestion: (id: string, body: BankQuestionInput) =>
+                                                    req<{ question: BankQuestion }>(`/v1/admin/question-banks/${encodeURIComponent(id)}/questions`, "POST", body),
+  questionBankUpdateQuestion: (id: string, questionId: string, body: BankQuestionInput) =>
+                                                    req<{ question: BankQuestion }>(`/v1/admin/question-banks/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}`, "PATCH", body),
+  questionBankBackfillApply: (id: string, body: BackfillRequest & { signature: string }) =>
+                                                    req<{ applied: { inserted: number; skipped: number; failed: number; signature: string } }>(`/v1/admin/question-banks/${encodeURIComponent(id)}/backfill/apply`, "POST", body),
 
   // Stats (admin only)
   stats:           ()                            => req<AdminStats>("/v1/admin/stats"),

@@ -307,6 +307,8 @@ export function useContentActions({
   /** Synchronous mirror of the above, so the re-entrancy check cannot be
    *  bypassed by two clicks landing before React re-renders. */
   const publishingStagedRef = React.useRef(false);
+  /** One unpublish at a time (see unpublish below). */
+  const unpublishingRef = React.useRef(false);
   /** A confirm-dialog mutation (delete / path submit) is in flight — used to
    *  disable the dialog's submit button and prevent double-submits. */
   const [mutating, setMutating] = React.useState(false);
@@ -1662,6 +1664,11 @@ export function useContentActions({
   async function unpublish(node: ContentTreeNode) {
     if (!capabilities.publishDirect) return;
     if (!node.cloudObject) return;
+    // One unpublish per click: a second request finds nothing published and
+    // reports a failure over an unpublish that worked, on the action that takes
+    // an item away from students.
+    if (unpublishingRef.current) return;
+    unpublishingRef.current = true;
     try {
       await adminApi.unpublish(node.cloudObject.id);
       toast({ title: t("admin.toast.unpublished") });
@@ -1670,6 +1677,8 @@ export function useContentActions({
       onMutated();
     } catch (err: any) {
       toast({ title: t("admin.toast.unpublishFailed", { error: String(err?.message ?? err) }), variant: "destructive" });
+    } finally {
+      unpublishingRef.current = false;
     }
   }
 

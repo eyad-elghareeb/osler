@@ -279,7 +279,7 @@ export function NotesPanel({
 
   // Debounced save for the active note (draft state lives in the shared hook;
   // flushSave persists a pending edit when leaving the editor).
-  const { activeNote, setActiveNote, saving, saveFailed, updateActive, flushSave, retrySave } = useNoteDraft();
+  const { activeNote, setActiveNote, saving, saveFailed, updateActive, flushSave, retrySave, externalChange, loadExternalChange, keepMineAsCopy } = useNoteDraft();
 
   const backToList = React.useCallback(() => {
     flushSave();
@@ -648,6 +648,11 @@ export function NotesPanel({
       ) : (
         <EditorView
           note={activeNote}
+          conflict={
+            externalChange
+              ? { onLoadNewer: loadExternalChange, onKeepMine: () => void keepMineAsCopy() }
+              : undefined
+          }
           onUpdate={updateActive}
           onAddTag={handleAddTag}
           onRemoveTag={handleRemoveTag}

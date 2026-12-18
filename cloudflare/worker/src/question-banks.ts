@@ -1,0 +1,704 @@
+/**
+ * The D1 question-bank registry.
+ *
+ * A bank is a table (or a small set of tables) inside a database this Worker
+ * already has a binding for. This module owns the registry rows and the rules
+ * around them; it does not touch question content yet.
+ *
+ * Two rules carry the safety of the whole feature:
+ *
+ * 1. **A binding is not something a row can create.** Cloudflare needs a
+ *    binding declared in configuration and deployed before a Worker can reach a
+ *    database. A row naming a binding this Worker does not have is refused with
+ *    a 400 that says which bindings exist - never a fallback to the core
+ *    database, because a silent fallback would write one bank's questions into
+ *    another bank's tables.
+ * 2. **A table name is not free text.** It comes from an admin, and it reaches
+ *    SQL, so it is validated against a strict pattern on write and only ever
+ *    resolved server-side from the stored row. Nothing in a request supplies a
+ *    table name at read time.
+ */
+
+import { planBackfill, planSummary, fingerprintQuestion, validateQuestion, type ExistingQuestion, type SourceQuestion } from "./question-bank-backfill";
+
+export interface QuestionBankRow {
+  id: string;
+  slug: string;
+  name: string;
+  db_binding: string;
+  table_name: string;
+  media_prefix: string | null;
+  status: string;
+  created_at: number;
+  updated_at: number;
+  created_by: string | null;
+}
+
+export interface QuestionBankCtx {
+  request: Request;
+  env: any;
+  url: URL;
+  origin: string;
+  log: any;
+  isAdmin: boolean;
+  userId: string | null;
+  json: (payload: unknown, status?: number, origin?: string, log?: any) => Response;
+  readJson: (req: Request) => Promise<any>;
+  /** Reads a content object from R2, for a pack backfill. */
+  r2Get: (env: any, key: string) => Promise<string | null>;
+  auditLog: (
+    env: any,
+    userId: string,
+    action: string,
+    targetId: string | null,
+    detail: Record<string, unknown> | null,
+    log?: any,
+  ) => Promise<unknown>;
+  now: () => number;
+  newId: () => string;
+}
+
+/** Table names a bank may own. Deliberately narrow: the name reaches SQL. */
+export const QUESTION_BANK_TABLE_PATTERN = /^bank_[a-z0-9_]{1,40}$/;
+/** Slugs are the stable, human-typed handle for a bank. */
+export const QUESTION_BANK_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,40}$/;
+export const QUESTION_BANK_STATUSES = ["draft", "open", "closed"] as const;
+
+/**
+ * The D1 bindings this Worker actually has, read from the environment rather
+ * than a list in code: a binding that is not deployed cannot be used, and a
+ * list in code would drift from the configuration.
+ */
+export function availableD1Bindings(env: any): string[] {
+  const out: string[] = [];
+  for (const [key, value] of Object.entries(env ?? {})) {
+    const candidate = value as { prepare?: unknown } | null;
+    if (candidate && typeof candidate === "object" && typeof candidate.prepare === "function") out.push(key);
+  }
+  return out.sort();
+}
+
+export function questionBankDb(env: any, binding: string): D1Database | null {
+  const candidate = (env ?? {})[binding] as D1Database | undefined;
+  if (!candidate || typeof (candidate as { prepare?: unknown }).prepare !== "function") return null;
+  return candidate;
+}
+
+/** Test seam: the schema is created by migrations in production. */
+export async function ensureQuestionBankSchema(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS question_banks (
+        id TEXT PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        db_binding TEXT NOT NULL DEFAULT 'DB',
+        table_name TEXT NOT NULL,
+        media_prefix TEXT,
+        status TEXT NOT NULL DEFAULT 'draft',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        created_by TEXT
+      )`,
+    )
+    .run();
+}
+
+/**
+ * The bank's own question table.
+ *
+ * Created with the registry row, not lazily: a bank that exists but has no
+ * table is a row pointing at nothing, and every read path would have to guess
+ * whether the emptiness is "no questions yet" or "the table was never made".
+ * The name has already passed QUESTION_BANK_TABLE_PATTERN when it is stored;
+ * it is re-checked here so no other caller can reach this function with a name
+ * from a request.
+ */
+export function questionTableStatements(tableName: string): string[] {
+  if (!QUESTION_BANK_TABLE_PATTERN.test(tableName)) {
+    throw new Error(`Refusing to build SQL for an invalid table name: ${tableName}`);
+  }
+  return [
+    `CREATE TABLE IF NOT EXISTS ${tableName} (
+      id TEXT PRIMARY KEY,
+      -- Where this question came from, when it came from elsewhere. Our id
+      -- stays opaque and device-mergeable; the source's id and bank name ride
+      -- along so a re-import is idempotent. Null for a question written here.
+      source_id TEXT,
+      source_bank TEXT,
+      source_platform TEXT,
+      source_imported_at INTEGER,
+      -- Sets: the parent question, the set variant, and the position parsed
+      -- from the "Item N of M" marker (0 when the bank does not use one).
+      parent_q_id TEXT,
+      question_type INTEGER NOT NULL DEFAULT 0,
+      item_index INTEGER NOT NULL DEFAULT 0,
+      stem TEXT NOT NULL,
+      options TEXT NOT NULL,
+      correct TEXT NOT NULL,
+      multiple INTEGER NOT NULL DEFAULT 0,
+      min_select INTEGER,
+      max_select INTEGER,
+      scoring TEXT,
+      explanation TEXT,
+      tags TEXT,
+      difficulty TEXT,
+      chapter TEXT,
+      exhibits TEXT,
+      -- The source's own numbers, taken as-is: how many people answered it,
+      -- how many got it right, the pass rate the source presents, and the
+      -- source's difficulty value. For an imported question these ARE the
+      -- displayed difficulty and pass rate - never recomputed from our
+      -- attempts, never overwritten by them. Our attempt records exist for
+      -- student progress and are a different fact, labelled differently.
+      -- Null when the source does not carry them.
+      ppl_taken REAL,
+      corr_taken REAL,
+      source_pass_rate REAL,
+      source_difficulty REAL,
+      -- Per-choice uptake from the source, as a JSON map of option index to
+      -- percent. Nullable on purpose: the banks this format comes from store
+      -- it as zero almost everywhere, so absent is the normal case and is
+      -- never filled in with a guess.
+      choice_stats TEXT,
+      status TEXT NOT NULL DEFAULT 'draft',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      updated_by TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS ${tableName}_status ON ${tableName}(status, updated_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS ${tableName}_source ON ${tableName}(source_bank, source_id)`,
+    `CREATE INDEX IF NOT EXISTS ${tableName}_parent ON ${tableName}(parent_q_id, item_index)`,
+  ];
+}
+
+/** How many questions a bank holds. A missing table reads as 0, because a bank
+ *  whose table was dropped by hand should show as empty, not break the list. */
+async function questionCount(db: D1Database, tableName: string): Promise<number> {
+  if (!QUESTION_BANK_TABLE_PATTERN.test(tableName)) return 0;
+  try {
+    const row = await db.prepare(`SELECT COUNT(*) AS n FROM ${tableName}`).first<{ n: number }>();
+    return Number(row?.n ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+function publicBank(row: QuestionBankRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    dbBinding: row.db_binding,
+    tableName: row.table_name,
+    mediaPrefix: row.media_prefix,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+interface CreateBody {
+  slug?: unknown;
+  name?: unknown;
+  dbBinding?: unknown;
+  tableName?: unknown;
+  mediaPrefix?: unknown;
+}
+
+/**
+ * POST /v1/admin/question-banks
+ *
+ * Refusals are specific on purpose: an admin who typed a binding the Worker
+ * does not have needs to know which ones exist, not that "something was
+ * invalid".
+ */
+async function createBank(ctx: QuestionBankCtx): Promise<Response> {
+  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as CreateBody;
+  const slug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const dbBinding = typeof body.dbBinding === "string" && body.dbBinding.trim() ? body.dbBinding.trim() : "DB";
+  // Not lower-cased on the way in: an admin who typed a name with capitals
+  // gets told the name is wrong, not silently given a different table.
+  const tableName = typeof body.tableName === "string" ? body.tableName.trim() : "";
+  const mediaPrefix = typeof body.mediaPrefix === "string" && body.mediaPrefix.trim() ? body.mediaPrefix.trim() : null;
+
+  if (!QUESTION_BANK_SLUG_PATTERN.test(slug)) {
+    return ctx.json({ error: "Slug must be 2-41 characters: lowercase letters, digits and dashes", code: "invalid_slug" }, 400, ctx.origin, ctx.log);
+  }
+  if (name.length < 2 || name.length > 120) {
+    return ctx.json({ error: "Name must be 2-120 characters", code: "invalid_name" }, 400, ctx.origin, ctx.log);
+  }
+  if (!QUESTION_BANK_TABLE_PATTERN.test(tableName)) {
+    return ctx.json(
+      { error: "Table name must start with bank_ and use lowercase letters, digits and underscores", code: "invalid_table" },
+      400,
+      ctx.origin,
+      ctx.log,
+    );
+  }
+  const bindings = availableD1Bindings(ctx.env);
+  if (!bindings.includes(dbBinding)) {
+    // Loud, and never a fallback: a silent default would put this bank's
+    // questions in another bank's tables.
+    return ctx.json(
+      {
+        error: `This instance has no D1 binding named "${dbBinding}". Available: ${bindings.join(", ") || "none"}. A new database must be provisioned and bound before a bank can point at it.`,
+        code: "unknown_binding",
+        availableBindings: bindings,
+      },
+      400,
+      ctx.origin,
+      ctx.log,
+    );
+  }
+  const db = questionBankDb(ctx.env, dbBinding);
+  if (!db) {
+    return ctx.json({ error: `The binding "${dbBinding}" is not usable on this instance`, code: "unusable_binding" }, 400, ctx.origin, ctx.log);
+  }
+
+  const existing = await db.prepare("SELECT id FROM question_banks WHERE slug = ?").bind(slug).first<{ id: string }>();
+  if (existing) {
+    return ctx.json({ error: `A bank with the slug "${slug}" already exists`, code: "slug_taken" }, 409, ctx.origin, ctx.log);
+  }
+
+  const nowMs = ctx.now();
+  const row: QuestionBankRow = {
+    id: ctx.newId(),
+    slug,
+    name,
+    db_binding: dbBinding,
+    table_name: tableName,
+    media_prefix: mediaPrefix,
+    status: "draft",
+    created_at: nowMs,
+    updated_at: nowMs,
+    created_by: ctx.userId,
+  };
+  await db
+    .prepare(
+      `INSERT INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(row.id, row.slug, row.name, row.db_binding, row.table_name, row.media_prefix, row.status, row.created_at, row.updated_at, row.created_by)
+    .run();
+  // The table is created with the row, in this order, and the row is removed if
+  // the table cannot be made: a registry row that points at no table is worse
+  // than a refused create, because it looks like a working empty bank.
+  try {
+    for (const statement of questionTableStatements(tableName)) {
+      await db.prepare(statement).run();
+    }
+  } catch (err) {
+    await db.prepare("DELETE FROM question_banks WHERE id = ?").bind(row.id).run().catch(() => {});
+    return ctx.json(
+      {
+        error: `The bank's table could not be created: ${err instanceof Error ? err.message : String(err)}`,
+        code: "table_create_failed",
+      },
+      500,
+      ctx.origin,
+      ctx.log,
+    );
+  }
+  await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_create", row.id, { slug, tableName, dbBinding }, ctx.log);
+  return ctx.json({ bank: { ...publicBank(row), questionCount: 0 } }, 201, ctx.origin, ctx.log);
+}
+
+/** GET /v1/admin/question-banks — every registry row, newest first. */
+async function listBanks(ctx: QuestionBankCtx): Promise<Response> {
+  const bindings = availableD1Bindings(ctx.env);
+  const db = questionBankDb(ctx.env, bindings.includes("DB") ? "DB" : (bindings[0] ?? "DB"));
+  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  const rows = await db
+    .prepare("SELECT * FROM question_banks ORDER BY created_at DESC")
+    .all<QuestionBankRow>();
+  const banks = await Promise.all(
+    (rows.results ?? []).map(async (row) => {
+      // Each bank is counted in its own database: the row says which binding,
+      // and a bank whose binding is missing counts 0 rather than taking the
+      // whole list down with it.
+      const bankDb = questionBankDb(ctx.env, row.db_binding);
+      const count = bankDb ? await questionCount(bankDb, row.table_name) : 0;
+      return { ...publicBank(row), questionCount: count, bindingAvailable: bankDb != null };
+    }),
+  );
+  return ctx.json({ banks, availableBindings: bindings }, 200, ctx.origin, ctx.log);
+}
+
+/** PATCH /v1/admin/question-banks/:id — status and name only, for now. */
+async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
+  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as { status?: unknown; name?: unknown };
+  const db = questionBankDb(ctx.env, "DB");
+  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  const row = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
+  if (!row) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  const nextStatus = typeof body.status === "string" ? body.status : row.status;
+  if (!QUESTION_BANK_STATUSES.includes(nextStatus as (typeof QUESTION_BANK_STATUSES)[number])) {
+    return ctx.json({ error: "Status must be draft, open or closed", code: "invalid_status" }, 400, ctx.origin, ctx.log);
+  }
+  const nextName = typeof body.name === "string" && body.name.trim() ? body.name.trim() : row.name;
+  await db
+    .prepare("UPDATE question_banks SET status = ?, name = ?, updated_at = ? WHERE id = ?")
+    .bind(nextStatus, nextName, ctx.now(), id)
+    .run();
+  await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_update", id, { status: nextStatus }, ctx.log);
+  return ctx.json({ bank: publicBank({ ...row, status: nextStatus, name: nextName, updated_at: ctx.now() }) }, 200, ctx.origin, ctx.log);
+}
+
+/** Every identity a bank already holds, for duplicate detection. Read in pages
+ *  so a large bank does not hit a statement limit. */
+async function existingQuestions(db: D1Database, tableName: string): Promise<ExistingQuestion[]> {
+  if (!QUESTION_BANK_TABLE_PATTERN.test(tableName)) return [];
+  const out: ExistingQuestion[] = [];
+  const page = 500;
+  try {
+    for (let offset = 0; ; offset += page) {
+      const rows = await db
+        .prepare(`SELECT source_id, stem, options FROM ${tableName} ORDER BY rowid LIMIT ? OFFSET ?`)
+        .bind(page, offset)
+        .all<{ source_id: string | null; stem: string; options: string }>();
+      const batch = rows.results ?? [];
+      for (const r of batch) {
+        let options: string[] = [];
+        try {
+          const parsed = JSON.parse(r.options);
+          if (Array.isArray(parsed)) options = parsed.map(String);
+        } catch {
+          options = [];
+        }
+        out.push({ sourceId: r.source_id ?? null, fingerprint: fingerprintQuestion({ stem: r.stem, options }) });
+      }
+      if (batch.length < page) break;
+    }
+  } catch {
+    // A missing table means the bank holds nothing yet: nothing to dedupe.
+    return out;
+  }
+  return out;
+}
+
+/** The source questions a request asks to backfill from.
+ *  - `pack`: a content pack already on the instance, read from R2.
+ *  - `questions`: questions handed in the body (the PDF import review's
+ *    accepted set), which is how a review reaches a bank without the worker
+ *    needing to know where the review was stored. */
+async function loadSourceQuestions(ctx: QuestionBankCtx, body: any): Promise<{ questions: SourceQuestion[]; sourceBank: string } | { error: string; code: string }> {
+  const source = body?.source ?? {};
+  if (source.kind === "questions") {
+    if (!Array.isArray(source.questions)) return { error: "source.questions must be an array", code: "invalid_source" };
+    return { questions: source.questions as SourceQuestion[], sourceBank: String(source.label ?? "pdf-import") };
+  }
+  if (source.kind === "pack") {
+    const key = typeof source.key === "string" ? source.key : "";
+    if (!key) return { error: "source.key is required for a pack backfill", code: "invalid_source" };
+    const raw = await ctx.r2Get(ctx.env, key);
+    if (raw == null) return { error: `No pack at ${key}`, code: "source_missing" };
+    let pack: any;
+    try {
+      pack = JSON.parse(raw);
+    } catch {
+      return { error: `The pack at ${key} is not valid JSON`, code: "source_invalid" };
+    }
+    const list = Array.isArray(pack?.questions) ? pack.questions : [];
+    const questions: SourceQuestion[] = list.map((q: any) => ({
+      id: q?.id != null ? String(q.id) : null,
+      stem: String(q?.question ?? q?.stem ?? ""),
+      options: Array.isArray(q?.options) ? q.options.map(String) : [],
+      correct: Array.isArray(q?.correct) ? q.correct.map(Number) : q?.correct != null ? [Number(q.correct)] : [],
+      explanation: q?.explanation ?? null,
+      tags: Array.isArray(q?.tags) ? q.tags.map(String) : null,
+      difficulty: q?.difficulty ?? null,
+      chapter: q?.chapter ?? null,
+      status: "draft",
+    }));
+    return { questions, sourceBank: String(pack?.title ?? key) };
+  }
+  return { error: "source.kind must be pack or questions", code: "invalid_source" };
+}
+
+/** POST /v1/admin/question-banks/:id/backfill/preview
+ *  POST /v1/admin/question-banks/:id/backfill/apply */
+async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promise<Response> {
+  const db = questionBankDb(ctx.env, "DB");
+  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  const row = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
+  if (!row) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  const bankDb = questionBankDb(ctx.env, row.db_binding);
+  if (!bankDb) {
+    return ctx.json({ error: `This instance has no usable binding named "${row.db_binding}"`, code: "unknown_binding" }, 400, ctx.origin, ctx.log);
+  }
+  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as any;
+  const loaded = await loadSourceQuestions(ctx, body);
+  if ("error" in loaded) return ctx.json({ error: loaded.error, code: loaded.code }, 400, ctx.origin, ctx.log);
+
+  const existing = await existingQuestions(bankDb, row.table_name);
+  const plan = planBackfill(loaded.questions, existing);
+  const summary = planSummary(plan);
+
+  if (!apply) {
+    return ctx.json(
+      {
+        preview: {
+          ...summary,
+          signature: plan.signature,
+          sourceBank: loaded.sourceBank,
+          target: { id: row.id, name: row.name, tableName: row.table_name, currentCount: existing.length },
+          // A sample of the questions themselves, so the admin sees what would
+          // land rather than only a count.
+          sample: plan.toInsert.slice(0, 100).map((q) => ({ id: q.id ?? null, stem: q.stem.slice(0, 200) })),
+          skippedSample: plan.skipped.slice(0, 100).map((s) => ({ id: s.question.id ?? null, reason: s.reason })),
+          failedSample: plan.failed.slice(0, 100).map((f) => ({ id: f.question.id ?? null, reason: f.reason })),
+        },
+      },
+      200,
+      ctx.origin,
+      ctx.log,
+    );
+  }
+
+  // Apply writes exactly what the preview described: the client sends back the
+  // signature it was shown, and a plan that no longer matches is refused
+  // rather than written.
+  const shown = typeof body?.signature === "string" ? body.signature : null;
+  if (!shown) return ctx.json({ error: "A backfill apply must send the signature from its preview", code: "signature_required" }, 400, ctx.origin, ctx.log);
+  if (shown !== plan.signature) {
+    return ctx.json(
+      { error: "The bank changed since the preview; review it again", code: "plan_changed", preview: { ...summary, signature: plan.signature } },
+      409,
+      ctx.origin,
+      ctx.log,
+    );
+  }
+
+  const nowMs = ctx.now();
+  let inserted = 0;
+  for (const q of plan.toInsert) {
+    const questionId = `q-${crypto.randomUUID()}`;
+    await bankDb
+      .prepare(
+        `INSERT INTO ${row.table_name}
+          (id, source_id, source_bank, source_platform, source_imported_at, parent_q_id, question_type, item_index,
+           stem, options, correct, multiple, min_select, max_select, scoring, explanation, tags, difficulty, chapter, exhibits,
+           ppl_taken, corr_taken, source_pass_rate, source_difficulty, choice_stats, status, created_at, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        questionId,
+        q.id ?? null,
+        loaded.sourceBank,
+        body?.source?.platform ?? null,
+        nowMs,
+        q.parentQId ?? null,
+        Number(q.questionType ?? 0),
+        Number(q.itemIndex ?? 0),
+        q.stem,
+        JSON.stringify(q.options ?? []),
+        JSON.stringify(q.correct ?? []),
+        (q.correct ?? []).length > 1 ? 1 : 0,
+        null,
+        null,
+        null,
+        q.explanation ?? null,
+        q.tags ? JSON.stringify(q.tags) : null,
+        q.difficulty ?? null,
+        q.chapter ?? null,
+        null,
+        q.pplTaken ?? null,
+        q.corrTaken ?? null,
+        q.sourcePassRate ?? null,
+        q.sourceDifficulty ?? null,
+        q.choiceStats ? JSON.stringify(q.choiceStats) : null,
+        q.status ?? "draft",
+        nowMs,
+        nowMs,
+        ctx.userId,
+      )
+      .run();
+    inserted += 1;
+  }
+  await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_backfill", row.id, {
+    source: loaded.sourceBank,
+    inserted,
+    skipped: plan.skipped.length,
+    failed: plan.failed.length,
+  }, ctx.log);
+  return ctx.json({ applied: { inserted, skipped: plan.skipped.length, failed: plan.failed.length, signature: plan.signature } }, 200, ctx.origin, ctx.log);
+}
+
+/** One row of a bank's question table, in the shape the editor speaks. */
+function publicQuestion(row: any): Record<string, unknown> {
+  const parse = (v: unknown, fallback: unknown) => {
+    if (typeof v !== "string" || !v) return fallback;
+    try {
+      return JSON.parse(v);
+    } catch {
+      return fallback;
+    }
+  };
+  return {
+    id: row.id,
+    stem: row.stem,
+    options: parse(row.options, []),
+    correct: parse(row.correct, []),
+    explanation: row.explanation,
+    tags: parse(row.tags, []),
+    difficulty: row.difficulty,
+    chapter: row.chapter,
+    status: row.status,
+    parentQId: row.parent_q_id,
+    questionType: row.question_type,
+    itemIndex: row.item_index,
+    sourceId: row.source_id,
+    sourceBank: row.source_bank,
+    sourcePassRate: row.source_pass_rate,
+    sourceDifficulty: row.source_difficulty,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** GET/POST /v1/admin/question-banks/:id/questions, PATCH …/:questionId */
+async function questions(ctx: QuestionBankCtx, id: string, questionId: string | null): Promise<Response> {
+  const db = questionBankDb(ctx.env, "DB");
+  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
+  if (!bank) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  const bankDb = questionBankDb(ctx.env, bank.db_binding);
+  if (!bankDb) return ctx.json({ error: `This instance has no usable binding named "${bank.db_binding}"`, code: "unknown_binding" }, 400, ctx.origin, ctx.log);
+  const table = bank.table_name;
+  if (!QUESTION_BANK_TABLE_PATTERN.test(table)) return ctx.json({ error: "This bank's table name is not usable", code: "invalid_table" }, 500, ctx.origin, ctx.log);
+
+  if (ctx.request.method === "GET" && !questionId) {
+    const page = Math.max(1, Number(ctx.url.searchParams.get("page") ?? 1) || 1);
+    const limit = Math.min(100, Math.max(1, Number(ctx.url.searchParams.get("limit") ?? 25) || 25));
+    const q = (ctx.url.searchParams.get("q") ?? "").trim();
+    const status = (ctx.url.searchParams.get("status") ?? "").trim();
+    const where: string[] = [];
+    const binds: unknown[] = [];
+    if (q) {
+      where.push("stem LIKE ?");
+      binds.push(`%${q}%`);
+    }
+    if (status && QUESTION_BANK_STATUSES.includes(status as any)) {
+      where.push("status = ?");
+      binds.push(status);
+    }
+    const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    try {
+      const total = await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${table} ${clause}`).bind(...binds).first<{ n: number }>();
+      const rows = await bankDb
+        .prepare(`SELECT * FROM ${table} ${clause} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+        .bind(...binds, limit, (page - 1) * limit)
+        .all<any>();
+      return ctx.json({ questions: (rows.results ?? []).map(publicQuestion), total: Number(total?.n ?? 0), page, limit }, 200, ctx.origin, ctx.log);
+    } catch {
+      // A bank whose table is missing holds nothing; that is an empty list, not
+      // a failed request.
+      return ctx.json({ questions: [], total: 0, page, limit }, 200, ctx.origin, ctx.log);
+    }
+  }
+
+  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as any;
+  const candidate: SourceQuestion = {
+    id: questionId ?? null,
+    stem: String(body.stem ?? ""),
+    options: Array.isArray(body.options) ? body.options.map(String) : [],
+    correct: Array.isArray(body.correct) ? body.correct.map(Number) : [],
+    explanation: body.explanation ?? null,
+    tags: Array.isArray(body.tags) ? body.tags.map(String) : null,
+    difficulty: body.difficulty ?? null,
+    chapter: body.chapter ?? null,
+    parentQId: body.parentQId ?? null,
+    questionType: body.questionType ?? 0,
+    itemIndex: body.itemIndex ?? 0,
+    status: body.status ?? "draft",
+  };
+
+  if (ctx.request.method === "POST") {
+    // The same rules the backfill uses, so the editor cannot store a row the
+    // importer would have rejected.
+    const invalid = validateQuestion(candidate);
+    if (invalid) return ctx.json({ error: "This question cannot be saved as it stands", code: invalid }, 400, ctx.origin, ctx.log);
+    const nowMs = ctx.now();
+    const rowId = `q-${crypto.randomUUID()}`;
+    await bankDb
+      .prepare(
+        `INSERT INTO ${table} (id, stem, options, correct, multiple, explanation, tags, difficulty, chapter, parent_q_id, question_type, item_index, status, created_at, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        rowId,
+        candidate.stem,
+        JSON.stringify(candidate.options),
+        JSON.stringify(candidate.correct),
+        candidate.correct.length > 1 ? 1 : 0,
+        candidate.explanation ?? null,
+        candidate.tags ? JSON.stringify(candidate.tags) : null,
+        candidate.difficulty ?? null,
+        candidate.chapter ?? null,
+        candidate.parentQId ?? null,
+        Number(candidate.questionType ?? 0),
+        Number(candidate.itemIndex ?? 0),
+        candidate.status ?? "draft",
+        nowMs,
+        nowMs,
+        ctx.userId,
+      )
+      .run();
+    await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_question_create", rowId, { bankId: bank.id }, ctx.log);
+    return ctx.json({ question: { ...candidate, id: rowId } }, 201, ctx.origin, ctx.log);
+  }
+
+  if (ctx.request.method === "PATCH" && questionId) {
+    const existing = await bankDb.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(questionId).first<any>();
+    if (!existing) return ctx.json({ error: "Question not found" }, 404, ctx.origin, ctx.log);
+    const invalid = validateQuestion(candidate);
+    if (invalid) return ctx.json({ error: "This question cannot be saved as it stands", code: invalid }, 400, ctx.origin, ctx.log);
+    // A source's numbers belong to the source: an edit never rewrites them.
+    await bankDb
+      .prepare(
+        `UPDATE ${table} SET stem = ?, options = ?, correct = ?, multiple = ?, explanation = ?, tags = ?, difficulty = ?, chapter = ?, parent_q_id = ?, question_type = ?, item_index = ?, status = ?, updated_at = ?, updated_by = ? WHERE id = ?`,
+      )
+      .bind(
+        candidate.stem,
+        JSON.stringify(candidate.options),
+        JSON.stringify(candidate.correct),
+        candidate.correct.length > 1 ? 1 : 0,
+        candidate.explanation ?? null,
+        candidate.tags ? JSON.stringify(candidate.tags) : null,
+        candidate.difficulty ?? null,
+        candidate.chapter ?? null,
+        candidate.parentQId ?? null,
+        Number(candidate.questionType ?? 0),
+        Number(candidate.itemIndex ?? 0),
+        candidate.status ?? "draft",
+        ctx.now(),
+        ctx.userId,
+        questionId,
+      )
+      .run();
+    await ctx.auditLog(ctx.env, ctx.userId ?? "", "question_bank_question_update", questionId, { bankId: bank.id }, ctx.log);
+    return ctx.json({ question: { ...candidate, id: questionId } }, 200, ctx.origin, ctx.log);
+  }
+
+  return ctx.json({ error: "Not found" }, 404, ctx.origin, ctx.log);
+}
+
+/**
+ * Admin routes for the registry. Returns null for anything it does not own, so
+ * the caller can fall through.
+ */
+export async function handleQuestionBankRoutes(ctx: QuestionBankCtx): Promise<Response | null> {
+  const path = ctx.url.pathname;
+  if (!path.startsWith("/v1/admin/question-banks")) return null;
+  if (!ctx.isAdmin) return ctx.json({ error: "Forbidden" }, 403, ctx.origin, ctx.log);
+  if (path === "/v1/admin/question-banks" && ctx.request.method === "GET") return listBanks(ctx);
+  if (path === "/v1/admin/question-banks" && ctx.request.method === "POST") return createBank(ctx);
+  const one = path.match(/^\/v1\/admin\/question-banks\/([A-Za-z0-9_-]{1,64})$/);
+  if (one && ctx.request.method === "PATCH") return updateBank(ctx, one[1]);
+  const questionsMatch = path.match(/^\/v1\/admin\/question-banks\/([A-Za-z0-9_-]{1,64})\/questions(?:\/([A-Za-z0-9_-]{1,64}))?$/);
+  if (questionsMatch) return questions(ctx, questionsMatch[1], questionsMatch[2] ?? null);
+  const backfillMatch = path.match(/^\/v1\/admin\/question-banks\/([A-Za-z0-9_-]{1,64})\/backfill\/(preview|apply)$/);
+  if (backfillMatch && ctx.request.method === "POST") return backfill(ctx, backfillMatch[1], backfillMatch[2] === "apply");
+  return ctx.json({ error: "Not found" }, 404, ctx.origin, ctx.log);
+}

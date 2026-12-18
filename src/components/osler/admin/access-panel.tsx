@@ -168,6 +168,9 @@ export function AccessPanel() {
   }, [cohortId, maxUses, expiresInDays, note, load, toast]);
 
   const revoke = React.useCallback(async (id: string) => {
+    // The row's own button disables while its revoke runs; this covers a second
+    // click that slipped in before React re-rendered.
+    if (busy === id) return;
     setBusy(id);
     try {
       await adminApi.revokeInvite(id);
@@ -179,7 +182,7 @@ export function AccessPanel() {
     } finally {
       setBusy(null);
     }
-  }, [load, toast]);
+  }, [busy, load, toast]);
 
   const decide = React.useCallback(async (id: string, decision: "approve" | "deny") => {
     setBusy(id);

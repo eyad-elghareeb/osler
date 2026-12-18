@@ -574,6 +574,10 @@ export async function fetchRemoteDataSummary(session: CloudSession): Promise<Dat
       notes: pick("notes"),
       articleHighlights: pick("articleHighlights"),
       achievements: pick("achievements"),
+      annotations: pick("annotations"),
+      bookmarks: pick("bookmarks"),
+      tracker: pick("tracker"),
+      settings: pick("settings"),
     };
   } catch {
     return null;

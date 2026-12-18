@@ -74,6 +74,7 @@ import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, clearExamAssetAccessCache, type ExamRouteCtx } from "./exams";
 import { ensureExamSchema, examDb } from "./exams";
+import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
 import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionIntentAuditDetail, completeAccountDeletion, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
@@ -7575,6 +7576,22 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     // No cache: the point of asking is to see the instance as it is now.
     return json(await instanceHealth(env), 200, origin, { ...log, cacheControl: "no-store" });
+  }
+
+  /* ── Question banks (admin only): /v1/admin/question-banks* ──
+   * The D1 question-bank registry. Mounted before the generic admin handler so
+   * its own namespace is not swallowed. */
+  if (path.startsWith("/v1/admin/question-banks")) {
+    const bankCtx: QuestionBankCtx = {
+      request, env, url, origin, log,
+      isAdmin: isAdmin(session),
+      userId: session?.user?.id ?? null,
+      json, readJson, auditLog, now, r2Get,
+      newId: () => id(),
+    };
+    const bankResponse = await handleQuestionBankRoutes(bankCtx);
+    if (bankResponse) return bankResponse;
+    return json({ error: "Not found" }, 404, origin, log);
   }
 
   /* ── Exam mode (admin only): /v1/admin/exams* ── */
