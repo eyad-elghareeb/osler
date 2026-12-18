@@ -10,7 +10,8 @@
  */
 
 export const enAdmin = {
-    "admin.banks.railHint": "Tables in this instance's database, not files",
+    "admin.banks.cancel": "Cancel",
+    "admin.banks.railHint": "Tables, not files",
     "admin.banks.title": "Question banks",
     "admin.banks.subtitle": "D1-backed banks on this instance. A bank is a table inside a database the instance already has a binding for.",
     "admin.banks.new": "New bank",

@@ -139,8 +139,8 @@ export function QuestionBanksPanel() {
         <ul className="space-y-2">
           {state.banks.map((bank) => (
             <li key={bank.id}>
-              <Card className="flex flex-wrap items-center gap-3 p-3">
-                <div className="min-w-0 flex-1">
+              <Card className="flex flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3 py-2.5">
+                <div className="min-w-0 flex-1 basis-48">
                   <p className="truncate text-sm font-semibold">{bank.name}</p>
                   <p className="truncate text-2xs text-muted-foreground" dir="ltr">
                     {bank.slug} · {bank.dbBinding} · {bank.tableName}
@@ -264,7 +264,7 @@ function NewBankForm({
           {creating ? <Loader2 className="size-3.5 animate-spin" /> : t("admin.banks.create")}
         </Button>
         <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setOpen(false)} disabled={creating}>
-          {t("common.cancel")}
+          {t("admin.banks.cancel")}
         </Button>
       </div>
     </Card>

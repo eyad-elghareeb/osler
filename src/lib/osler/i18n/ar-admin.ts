@@ -10,7 +10,8 @@
  */
 
 export const arAdmin = {
-    "admin.banks.railHint": "جداول في قاعدة بيانات هذه النسخة، وليست ملفات",
+    "admin.banks.cancel": "إلغاء",
+    "admin.banks.railHint": "جداول، لا ملفات",
     "admin.banks.title": "بنوك الأسئلة",
     "admin.banks.subtitle": "بنوك مخزّنة في D1 على هذه النسخة. البنك جدول داخل قاعدة بيانات تملك النسخة رابطًا لها بالفعل.",
     "admin.banks.new": "بنك جديد",

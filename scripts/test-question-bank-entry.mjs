@@ -65,6 +65,7 @@ for (const key of [
   "admin.banks.retry",
   "admin.banks.status.open",
   "admin.banks.railHint",
+  "admin.banks.cancel",
 ]) {
   check(DICTS.some((d) => d.includes(`"${key}"`)), `no admin dictionary carries ${key}`);
 }
