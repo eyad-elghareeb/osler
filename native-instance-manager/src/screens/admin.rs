@@ -289,13 +289,11 @@ fn empty_state(ui: &mut egui::Ui, lang: Lang, theme: Theme) {
     ui.add_space(48.0);
 }
 
-/// `.view-header`: the screen's icon, its title at 24px bold, and the one
-/// sentence under it.
+/// `.view-header`: the title at 24px bold and the one sentence under it. The
+/// page draws no icon on this header, unlike Content and Migrations, so neither
+/// does the window.
 fn header(ui: &mut egui::Ui, lang: Lang, theme: Theme, rtl: bool) {
     row_ui(ui, lang, 30.0, |ui| {
-        let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-        crate::icons::paint(ui, "admin", icon_rect.center(), 20.0, theme.text());
-        ui.add_space(2.0);
         let (text_rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
         let galley = crate::text::galley(ui, 

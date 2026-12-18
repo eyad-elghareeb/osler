@@ -109,10 +109,8 @@ impl Updater {
         let rtl = lang.rtl();
         ui.with_layout(crate::screens::column(lang), |ui| {
             ui.add_space(24.0);
+            // The page's header here carries no icon, so neither does the window.
             row_ui(ui, lang, 30.0, |ui| {
-                let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                crate::icons::paint(ui, "instance-updater", icon_rect.center(), 20.0, theme.text());
-                ui.add_space(2.0);
                 let (text_rect, _) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
                 let galley = crate::text::galley(ui, 
