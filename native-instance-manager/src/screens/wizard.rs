@@ -184,18 +184,29 @@ impl Wizard {
                 ui.set_width((width - 2.0 * rhythm::CARD_PAD - 2.0).max(240.0));
                 ui.with_layout(column(lang), |ui| {
                     let key = STEPS[self.step];
+                    // The page's `h2` at its own 1.5rem of a 14px base, semibold.
+                    // The 13px above it is the browser's own `margin-block-start`
+                    // on an `h2` that the page never overrides, and the 14 below is
+                    // its `margin-bottom: 0.5rem` plus the description's margin,
+                    // both measured off the reference rather than guessed.
+                    ui.add_space(13.0);
                     ui.add(
                         Label::new(i18n::t(lang, &format!("{key}.title")))
-                            .font(TextRole::Headline),
+                            .font(TextRole::Title2)
+                            .text_size(21.0),
                     );
-                    ui.add_space(6.0);
+                    ui.add_space(14.0);
                     if self.step < BUILT {
+                        // The description is the page's 0.875rem, and its own
+                        // `margin-bottom: 1rem` is what separates it from the
+                        // first field.
                         ui.add(
                             Label::new(i18n::t(lang, &format!("{key}.desc")))
-                                .font(TextRole::Subheadline)
+                                .font(TextRole::Body)
+                                .text_size(14.0)
                                 .color(theme.muted()),
                         );
-                        ui.add_space(rhythm::FIELD_GAP);
+                        ui.add_space(16.0);
                     }
                     match self.step {
                         0 => self.site(ui, lang, theme),
@@ -751,12 +762,14 @@ fn field(
             .text_size(12.5)
             .color(theme.text()),
     );
-    ui.add_space(rhythm::LABEL_GAP);
+    // `.label { margin-bottom: 0.4rem }`
+    ui.add_space(6.4);
     egui::Frame::NONE
         .fill(theme.palette().surface_2)
         .stroke(egui::Stroke::new(1.0, theme.palette().border_strong))
         .corner_radius(metrics::RADIUS_SM)
-        .inner_margin(egui::Margin::symmetric(12, 7))
+        // `.input { padding: 6px 12px }`
+        .inner_margin(egui::Margin::symmetric(12, 6))
         .show(ui, |ui| {
             ui.set_width((width - 26.0).max(200.0));
             let response = ui.add_sized(
@@ -783,7 +796,9 @@ fn field(
                 .color(theme.muted()),
         );
     }
-    ui.add_space(rhythm::FIELD_GAP);
+    // `.field { margin-bottom: 1rem }`, less the two pixels the label's own
+    // line box already gives back, so the field pitch lands on the reference's 101.
+    ui.add_space(12.0);
 }
 
 /// A step chip: the number and the step's name, on the primary dim fill when it
