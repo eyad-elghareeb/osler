@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 
 use osler_core::d1_guard::{Outcome, Refusal, Review};
-use osler_core::upgrade_probe::{self, ProbeError, RecordedVersion};
 
 use egui::{Sense, Vec2};
 use fastframe_ui::{Label, TextRole};
@@ -80,11 +79,6 @@ enum Check {
     Finished(Result<Review, Refusal>),
 }
 
-enum VersionCheck {
-    Waiting(mpsc::Receiver<Result<RecordedVersion, ProbeError>>),
-    Finished(Result<RecordedVersion, ProbeError>),
-}
-
 /// The acting half of one database card: the confirmed apply, and what came
 /// back. It holds no review of its own - the review it consumed is the one the
 /// Check button produced, so a plan cannot be confirmed without being reviewed.
@@ -120,7 +114,9 @@ pub struct Migrations {
     proof: Option<std::io::Result<Option<osler_core::restore_proof::Proof>>>,
     undo: Option<std::io::Result<Vec<osler_core::d1_bookmarks::BookmarkRecord>>>,
     cloud_index: Option<std::io::Result<osler_core::r2_index::R2Index>>,
-    version_check: Option<VersionCheck>,
+    /// The bucket name being typed, and what came back from saving it.
+    bucket: String,
+    bucket_saved: Option<Result<String, String>>,
 }
 
 impl Default for Migrations {
@@ -136,7 +132,8 @@ impl Default for Migrations {
             proof: None,
             undo: None,
             cloud_index: None,
-            version_check: None,
+            bucket: String::new(),
+            bucket_saved: None,
         }
     }
 }
@@ -167,7 +164,6 @@ impl Migrations {
             self.proof = None;
             self.undo = None;
             self.cloud_index = None;
-            self.version_check = None;
             self.databases = root
                 .as_ref()
                 .map(|root| databases_in(root))
@@ -252,16 +248,6 @@ impl Migrations {
             }
         }
 
-        if let Some(VersionCheck::Waiting(rx)) = self.version_check.as_ref() {
-            match rx.try_recv() {
-                Ok(result) => self.version_check = Some(VersionCheck::Finished(result)),
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.version_check = Some(VersionCheck::Finished(Err(ProbeError::Command(String::new()))));
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-
         // The page is taller than the window: the cards do not fit at once.
         // The scroll area inherits the screen's direction and would stack its
         // children sideways in Arabic, so everything lives in one column inside it.
@@ -269,6 +255,8 @@ impl Migrations {
             .auto_shrink([false, false])
             .show(ui, |ui| {
         ui.with_layout(column(lang), |ui| {
+            let mut rescan = false;
+            let mut save_bucket = false;
             ui.add(Label::new(i18n::t(lang, "migrations.title")).font(TextRole::Title));
             ui.add_space(6.0);
             ui.add(
@@ -276,6 +264,10 @@ impl Migrations {
                     .font(TextRole::Subheadline)
                     .color(theme.muted()),
             );
+            ui.add_space(10.0);
+            if secondary_button(ui, theme, i18n::t(lang, "migrations.refresh")) {
+                rescan = true;
+            }
             ui.add_space(10.0);
             note_box(
                 ui,
@@ -286,6 +278,143 @@ impl Migrations {
                 theme.text(),
             );
             ui.add_space(rhythm::HEADER_TO_CARD);
+
+            // Read saved points without asking Cloudflare to create or restore one.
+            card(ui, lang, theme, |ui| {
+                ui.add(Label::new(i18n::t(lang, "migrations.undoTitle")).font(TextRole::Subheadline).color(theme.text()));
+                ui.add_space(6.0);
+                ui.add(Label::new(i18n::t(lang, "migrations.undoLocalOnly")).text_size(12.0).color(theme.muted()));
+                ui.add_space(10.0);
+                row_ui(ui, lang, 34.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if secondary_button(ui, theme, i18n::t(lang, "migrations.undoRead")) {
+                        self.undo = root.as_ref().map(|path| osler_core::d1_bookmarks::read_undo_points(path, 5));
+                    }
+                });
+                if let Some(result) = self.undo.as_ref() {
+                    ui.add_space(8.0);
+                    match result {
+                        Ok(points) if points.is_empty() => {
+                            ui.add(Label::new(i18n::t(lang, "migrations.undoEmpty")).text_size(12.0).color(theme.muted()));
+                        }
+                        Ok(points) => {
+                            for point in points {
+                                ui.separator();
+                                let when = if point.at == 0 {
+                                    i18n::t(lang, "migrations.undoUnknownDate").to_string()
+                                } else {
+                                    osler_core::d1_bookmarks::format_epoch(point.at)
+                                };
+                                crate::text::label_ltr(ui, format!("{}  ·  {when}", point.database), 12.0, theme.text());
+                                let label = match point.label.as_str() {
+                                    "apply" => "migrations.point.apply",
+                                    "restore" => "migrations.point.restore",
+                                    "manual" => "migrations.point.manual",
+                                    "workflow" => "migrations.point.workflow",
+                                    _ => "migrations.putBackUnlabelled",
+                                };
+                                ui.add(Label::new(i18n::t(lang, label)).text_size(11.0).color(theme.muted()));
+                                ui.add_enabled_ui(false, |ui| {
+                                    secondary_button(ui, theme, i18n::t(lang, "migrations.putBack"));
+                                });
+                            }
+                        }
+                        Err(_) => {
+                            ui.add(Label::new(i18n::t(lang, "migrations.undoUnreadable")).text_size(12.0).color(theme.warning()));
+                        }
+                    }
+                }
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(6.0);
+                ui.add(Label::new(i18n::t(lang, "migrations.proofLocalOnly")).text_size(12.0).color(theme.muted()));
+                ui.add_space(10.0);
+                row_ui(ui, lang, 34.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if secondary_button(ui, theme, i18n::t(lang, "migrations.proofRead")) {
+                        self.proof = root.as_ref().map(|path| osler_core::restore_proof::read(path));
+                    }
+                    ui.add_enabled_ui(false, |ui| {
+                        secondary_button(ui, theme, i18n::t(lang, "migrations.proofButton"));
+                    });
+                });
+                if let Some(proof) = &self.proof {
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |elapsed| elapsed.as_secs());
+                    let key = match proof {
+                        Ok(Some(record)) if record.is_fresh(now) => "migrations.proofLocalFresh",
+                        Ok(Some(record)) if record.ok && record.at > 0 && record.at <= now => "migrations.proofLocalExpired",
+                        Ok(Some(record)) if !record.ok => "migrations.proofLocalFailed",
+                        Ok(Some(_)) | Err(_) => "migrations.proofLocalUnreadable",
+                        Ok(None) => "migrations.proofLocalMissing",
+                    };
+                    ui.add_space(8.0);
+                    ui.add(Label::new(i18n::t(lang, key)).text_size(12.0).color(theme.text()));
+                }
+            });
+            ui.add_space(rhythm::CARD_GAP);
+
+            // The file is an index of previous operations, not a bucket listing.
+            card(ui, lang, theme, |ui| {
+                ui.add(Label::new(i18n::t(lang, "migrations.cloudTitle")).font(TextRole::Subheadline).color(theme.text()));
+                ui.add_space(6.0);
+                ui.add(Label::new(i18n::t(lang, "migrations.cloudLocalOnly")).text_size(12.0).color(theme.muted()));
+                ui.add_space(10.0);
+                row_ui(ui, lang, 30.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.add(Label::new(i18n::t(lang, "migrations.cloudBucketLabel")).text_size(12.0).color(theme.text()));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.bucket)
+                            .hint_text(i18n::t(lang, "migrations.cloudBucketPlaceholder"))
+                            .desired_width(320.0),
+                    );
+                    if secondary_button(ui, theme, i18n::t(lang, "migrations.cloudSave")) {
+                        save_bucket = true;
+                    }
+                });
+                if let Some(result) = &self.bucket_saved {
+                    ui.add_space(6.0);
+                    match result {
+                        Ok(name) if name.is_empty() => {
+                            ui.add(Label::new(i18n::t(lang, "migrations.cloudBucketCleared")).text_size(12.0).color(theme.text()));
+                        }
+                        Ok(name) => {
+                            ui.add(Label::new(i18n::t(lang, "migrations.cloudBucketSet").replace("{bucket}", name)).text_size(12.0).color(theme.text()));
+                        }
+                        Err(why) => {
+                            ui.add(Label::new(why.clone()).text_size(12.0).color(theme.warning()));
+                        }
+                    }
+                }
+                ui.add_space(10.0);
+                if secondary_button(ui, theme, i18n::t(lang, "migrations.cloudRead")) {
+                    self.cloud_index = root.as_ref().map(|path| osler_core::r2_index::read_index(path));
+                    if let Some(Ok(index)) = &self.cloud_index {
+                        self.bucket = index.bucket.clone();
+                    }
+                }
+                if let Some(result) = self.cloud_index.as_ref() {
+                    ui.add_space(8.0);
+                    let text = match result {
+                        Ok(index) if index.bucket.is_empty() => i18n::t(lang, "migrations.cloudNoLocalBucket").to_string(),
+                        Ok(index) => {
+                            crate::text::label_ltr(ui, index.bucket.clone(), 12.0, theme.text());
+                            i18n::t(lang, "migrations.cloudIndexed").replace("{count}", &index.objects.len().to_string())
+                        }
+                        Err(_) => i18n::t(lang, "migrations.cloudLocalUnreadable").to_string(),
+                    };
+                    ui.add(Label::new(text).text_size(12.0).color(theme.text()));
+                }
+                ui.add_space(8.0);
+                row_ui(ui, lang, 34.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.add_enabled_ui(false, |ui| {
+                        secondary_button(ui, theme, i18n::t(lang, "migrations.cloudUpload"));
+                        secondary_button(ui, theme, i18n::t(lang, "migrations.cloudPrune"));
+                    });
+                });
+            });
+            ui.add_space(rhythm::CARD_GAP);
 
             if self.databases.is_empty() {
                 card(ui, lang, theme, |ui| {
@@ -461,6 +590,24 @@ impl Migrations {
             if cancel_apply {
                 self.confirming = None;
             }
+            if save_bucket {
+                self.bucket_saved = root
+                    .as_ref()
+                    .map(|path| osler_core::r2_index::set_bucket(path, &self.bucket).map(|index| index.bucket));
+                if let Some(Ok(index)) = &self.cloud_index {
+                    let _ = index;
+                }
+            }
+            if rescan {
+                if let Some(root) = root.as_ref() {
+                    self.databases = databases_in(root);
+                    for database in &mut self.databases {
+                        database.local_backups = LocalBackups::read(root, &database.name);
+                    }
+                    self.checks.clear();
+                    self.confirming = None;
+                }
+            }
             if let Some(database) = point_database {
                 if let Some(root) = root.as_ref() {
                     if let Ok(targets) = osler_core::d1::targets(root) {
@@ -537,166 +684,6 @@ impl Migrations {
                 });
                 ui.ctx().request_repaint();
             }
-
-            card(ui, lang, theme, |ui| {
-                ui.add(Label::new(i18n::t(lang, "migrations.versionTitle")).font(TextRole::Subheadline).color(theme.text()));
-                ui.add_space(6.0);
-                ui.add(Label::new(i18n::t(lang, "migrations.versionReadOnly")).text_size(12.0).color(theme.muted()));
-                ui.add_space(10.0);
-                let waiting = matches!(self.version_check, Some(VersionCheck::Waiting(_)));
-                let pressed = ui.add_enabled_ui(root.is_some() && !waiting, |ui| {
-                    secondary_button(ui, theme, i18n::t(lang, "migrations.versionCheck"))
-                }).inner;
-                if pressed {
-                    if let Some(root) = root.clone() {
-                        let (tx, rx) = mpsc::channel();
-                        self.version_check = Some(VersionCheck::Waiting(rx));
-                        let context = ui.ctx().clone();
-                        std::thread::spawn(move || {
-                            let _ = tx.send(upgrade_probe::read_recorded_version(&root));
-                            context.request_repaint();
-                        });
-                        ui.ctx().request_repaint();
-                    }
-                }
-                if let Some(check) = &self.version_check {
-                    ui.add_space(8.0);
-                    match check {
-                        VersionCheck::Waiting(_) => {
-                            ui.add(Label::new(i18n::t(lang, "migrations.checking")).text_size(12.0).color(theme.muted()));
-                        }
-                        VersionCheck::Finished(Ok(RecordedVersion::Recorded(version))) => {
-                            crate::text::label_ltr(ui, version.clone(), 12.0, theme.text());
-                        }
-                        VersionCheck::Finished(Ok(RecordedVersion::NotRecorded)) => {
-                            ui.add(Label::new(i18n::t(lang, "migrations.versionNotRecorded")).text_size(12.0).color(theme.muted()));
-                        }
-                        VersionCheck::Finished(Err(error)) => {
-                            let key = match error {
-                                ProbeError::Project(_) | ProbeError::MissingMainBinding | ProbeError::AmbiguousMainBinding | ProbeError::InvalidDatabaseName
-                                    => "migrations.versionUnknownDatabase",
-                                ProbeError::Command(_) | ProbeError::Failed(_) | ProbeError::Unrecognized
-                                    => "migrations.versionUnknown",
-                            };
-                            ui.add(Label::new(i18n::t(lang, key)).text_size(12.0).color(theme.warning()));
-                        }
-                    }
-                }
-            });
-            ui.add_space(rhythm::CARD_GAP);
-
-            // Read saved points without asking Cloudflare to create or restore one.
-            card(ui, lang, theme, |ui| {
-                ui.add(Label::new(i18n::t(lang, "migrations.undoTitle")).font(TextRole::Subheadline).color(theme.text()));
-                ui.add_space(6.0);
-                ui.add(Label::new(i18n::t(lang, "migrations.undoLocalOnly")).text_size(12.0).color(theme.muted()));
-                ui.add_space(10.0);
-                row_ui(ui, lang, 34.0, |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if secondary_button(ui, theme, i18n::t(lang, "migrations.undoRead")) {
-                        self.undo = root.as_ref().map(|path| osler_core::d1_bookmarks::read_undo_points(path, 5));
-                    }
-                });
-                if let Some(result) = self.undo.as_ref() {
-                    ui.add_space(8.0);
-                    match result {
-                        Ok(points) if points.is_empty() => {
-                            ui.add(Label::new(i18n::t(lang, "migrations.undoEmpty")).text_size(12.0).color(theme.muted()));
-                        }
-                        Ok(points) => {
-                            for point in points {
-                                ui.separator();
-                                let when = if point.at == 0 {
-                                    i18n::t(lang, "migrations.undoUnknownDate").to_string()
-                                } else {
-                                    osler_core::d1_bookmarks::format_epoch(point.at)
-                                };
-                                crate::text::label_ltr(ui, format!("{}  ·  {when}", point.database), 12.0, theme.text());
-                                let label = match point.label.as_str() {
-                                    "apply" => "migrations.point.apply",
-                                    "restore" => "migrations.point.restore",
-                                    "manual" => "migrations.point.manual",
-                                    "workflow" => "migrations.point.workflow",
-                                    _ => "migrations.putBackUnlabelled",
-                                };
-                                ui.add(Label::new(i18n::t(lang, label)).text_size(11.0).color(theme.muted()));
-                                ui.add_enabled_ui(false, |ui| {
-                                    secondary_button(ui, theme, i18n::t(lang, "migrations.putBack"));
-                                });
-                            }
-                        }
-                        Err(_) => {
-                            ui.add(Label::new(i18n::t(lang, "migrations.undoUnreadable")).text_size(12.0).color(theme.warning()));
-                        }
-                    }
-                }
-            });
-            ui.add_space(rhythm::CARD_GAP);
-
-            // The file is an index of previous operations, not a bucket listing.
-            card(ui, lang, theme, |ui| {
-                ui.add(Label::new(i18n::t(lang, "migrations.cloudTitle")).font(TextRole::Subheadline).color(theme.text()));
-                ui.add_space(6.0);
-                ui.add(Label::new(i18n::t(lang, "migrations.cloudLocalOnly")).text_size(12.0).color(theme.muted()));
-                ui.add_space(10.0);
-                if secondary_button(ui, theme, i18n::t(lang, "migrations.cloudRead")) {
-                    self.cloud_index = root.as_ref().map(|path| osler_core::r2_index::read_index(path));
-                }
-                if let Some(result) = self.cloud_index.as_ref() {
-                    ui.add_space(8.0);
-                    let text = match result {
-                        Ok(index) if index.bucket.is_empty() => i18n::t(lang, "migrations.cloudNoLocalBucket").to_string(),
-                        Ok(index) => {
-                            crate::text::label_ltr(ui, index.bucket.clone(), 12.0, theme.text());
-                            i18n::t(lang, "migrations.cloudIndexed").replace("{count}", &index.objects.len().to_string())
-                        }
-                        Err(_) => i18n::t(lang, "migrations.cloudLocalUnreadable").to_string(),
-                    };
-                    ui.add(Label::new(text).text_size(12.0).color(theme.text()));
-                }
-                ui.add_space(8.0);
-                row_ui(ui, lang, 34.0, |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.add_enabled_ui(false, |ui| {
-                        secondary_button(ui, theme, i18n::t(lang, "migrations.cloudSave"));
-                        secondary_button(ui, theme, i18n::t(lang, "migrations.cloudUpload"));
-                        secondary_button(ui, theme, i18n::t(lang, "migrations.cloudPrune"));
-                    });
-                });
-            });
-            ui.add_space(rhythm::CARD_GAP);
-
-            // This preview reads the saved rehearsal only. Running a rehearsal
-            // creates a scratch database, which is not available here.
-            card(ui, lang, theme, |ui| {
-                ui.add(Label::new(i18n::t(lang, "migrations.proofTitle")).font(TextRole::Subheadline));
-                ui.add_space(6.0);
-                ui.add(Label::new(i18n::t(lang, "migrations.proofLocalOnly")).text_size(12.0).color(theme.muted()));
-                ui.add_space(10.0);
-                row_ui(ui, lang, 34.0, |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if secondary_button(ui, theme, i18n::t(lang, "migrations.proofRead")) {
-                        self.proof = root.as_ref().map(|path| osler_core::restore_proof::read(path));
-                    }
-                    ui.add_enabled_ui(false, |ui| {
-                        secondary_button(ui, theme, i18n::t(lang, "migrations.proofButton"));
-                    });
-                });
-                if let Some(proof) = &self.proof {
-                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |elapsed| elapsed.as_secs());
-                    let key = match proof {
-                        Ok(Some(record)) if record.is_fresh(now) => "migrations.proofLocalFresh",
-                        Ok(Some(record)) if record.ok && record.at > 0 && record.at <= now => "migrations.proofLocalExpired",
-                        Ok(Some(record)) if !record.ok => "migrations.proofLocalFailed",
-                        Ok(Some(_)) | Err(_) => "migrations.proofLocalUnreadable",
-                        Ok(None) => "migrations.proofLocalMissing",
-                    };
-                    ui.add_space(8.0);
-                    ui.add(Label::new(i18n::t(lang, key)).text_size(12.0).color(theme.text()));
-                }
-            });
-
 
         });
             });
