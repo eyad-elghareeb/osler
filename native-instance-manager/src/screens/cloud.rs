@@ -218,7 +218,22 @@ impl Cloud {
             ui.add_space(rhythm::FIELD_GAP);
             match name {
                 "health" => {
-                    text_field(ui, lang, theme, "services.health.workerUrl", &mut self.worker_url);
+                    text_field_with_hint(
+                        ui,
+                        lang,
+                        theme,
+                        "services.health.workerUrl",
+                        &mut self.worker_url,
+                        Some("https://your-worker.workers.dev"),
+                    );
+                    // The page's hint under the field, in its own words.
+                    ui.add_space(6.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "services.health.workerUrlHelp"))
+                            .text_size(11.5)
+                            .color(theme.muted()),
+                    );
+                    ui.add_space(rhythm::FIELD_GAP);
                     if primary_button(ui, theme, i18n::t(lang, "services.health.check")) {
                         pressed = Some("setup_check_health");
                     }
@@ -233,7 +248,14 @@ impl Cloud {
                     }
                 }
                 "worker" => {
-                    text_field(ui, lang, theme, "services.worker.apiUrl", &mut self.worker_url);
+                    text_field_with_hint(
+                        ui,
+                        lang,
+                        theme,
+                        "services.worker.apiUrl",
+                        &mut self.worker_url,
+                        Some("https://your-worker.workers.dev"),
+                    );
                     if secondary_button(ui, theme, i18n::t(lang, "services.worker.save")) {
                         pressed = Some("write_config");
                     }
@@ -1174,6 +1196,19 @@ fn card(ui: &mut egui::Ui, lang: Lang, theme: Theme, add: impl FnOnce(&mut egui:
 /// The reference's `.field`: the label, the input, and nothing else. A password
 /// field is drawn as dots by egui without any extra work here.
 fn text_field(ui: &mut egui::Ui, lang: Lang, theme: Theme, label_key: &str, value: &mut String) {
+    text_field_with_hint(ui, lang, theme, label_key, value, None);
+}
+
+/// The page's `field(label, value, placeholder, ...)`: the same box, with the
+/// placeholder the reference shows before anything is typed.
+fn text_field_with_hint(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    label_key: &str,
+    value: &mut String,
+    hint: Option<&str>,
+) {
     let width = ui.available_width();
     ui.add(
         Label::new(i18n::t(lang, label_key))
@@ -1185,13 +1220,17 @@ fn text_field(ui: &mut egui::Ui, lang: Lang, theme: Theme, label_key: &str, valu
         .fill(theme.palette().surface_2)
         .stroke(egui::Stroke::new(1.0, theme.palette().border_strong))
         .corner_radius(metrics::RADIUS_SM)
-        .inner_margin(egui::Margin::symmetric(12, 7))
+        .inner_margin(egui::Margin::symmetric(12, 6))
         .show(ui, |ui| {
             ui.set_width((width - 26.0).max(200.0));
+            let mut edit = egui::TextEdit::singleline(value)
+                .password(matches!(label_key, "instance.google.clientSecret" | "services.turnstile.secret"));
+            if let Some(hint) = hint {
+                edit = edit.hint_text(hint);
+            }
             let response = ui.add_sized(
                 [(width - 26.0).max(200.0), 18.0],
-                egui::TextEdit::singleline(value)
-                    .password(matches!(label_key, "instance.google.clientSecret" | "services.turnstile.secret"))
+                edit
                     .frame(egui::Frame::NONE)
                     .text_color(theme.text())
                     .font(egui::FontId::proportional(13.0)),
