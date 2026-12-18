@@ -119,10 +119,13 @@ impl Content {
                 Label::new(i18n::t_args(
                     lang,
                     "content.summary",
+                    // The sentence carries its own nouns ("{packs} packs"), so the
+                    // slots take the numbers. Passing a counted noun here produced
+                    // "0 packs packs".
                     &[
-                        ("packs", &i18n::count(lang, packs as u64, "content.noun.pack")),
-                        ("items", &i18n::count(lang, items as u64, "content.noun.item")),
-                        ("types", &i18n::count(lang, types as u64, "content.noun.type")),
+                        ("packs", &packs.to_string()),
+                        ("items", &items.to_string()),
+                        ("types", &types.to_string()),
                     ],
                 ))
                 .font(TextRole::Subheadline)
@@ -353,15 +356,13 @@ impl Content {
                     Label::new(i18n::t_args(
                         lang,
                         "content.typeTotals",
+                        // The page passes numbers here too: its sentence supplies
+                        // the nouns, so a counted noun would double them.
                         &[
-                            ("packs", &i18n::count(lang, packs.len() as u64, "content.noun.pack")),
+                            ("packs", &packs.len().to_string()),
                             (
                                 "items",
-                                &i18n::count(
-                                    lang,
-                                    kind.get("items").and_then(Value::as_u64).unwrap_or(0),
-                                    "content.noun.item",
-                                ),
+                                &kind.get("items").and_then(Value::as_u64).unwrap_or(0).to_string(),
                             ),
                         ],
                     ))
