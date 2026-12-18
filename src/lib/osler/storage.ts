@@ -1486,6 +1486,13 @@ export const storage = {
     }
 
     // settings: key/value map (string or JSON object), last writer wins per key (union).
+    // NOTE (deliberate asymmetry, not a bug): the cloud merge overwrites local
+    // settings with the cloud copy, while a backup restore only fills keys this
+    // device has no value for (see importData). So signing in can change a
+    // device's layout choices and restoring a file cannot. That is
+    // long-standing settings-sync behaviour and changing how signing in treats
+    // a device's layout is a product decision, not hardening: raised with the
+    // owner on 2026-12-18, deliberately left as is until he rules on it.
     const settingsRecords = snapshot.settings?.records;
     if (settingsRecords && typeof settingsRecords === "object") {
       let settingsChanged = false;
