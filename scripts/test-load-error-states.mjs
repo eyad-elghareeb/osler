@@ -251,8 +251,11 @@ for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-adm
 // so the failure keeps null.
 const learn = read("src/components/osler/learn.tsx");
 check(!/loadCategoryTreeByFolder\("pdf"\)\.catch\(\(\) => \[\]/.test(learn), "a failed PDF shelf must not be folded into an empty tree");
-check(/loadCategoryTreeByFolder\("pdf"\)\.catch\(\(\) => null\)/.test(learn), "a failed PDF shelf must stay unknown");
-check(/pdfs: pdfTree \?/.test(learn), "the PDF count must only be summed from a tree that loaded");
+check(
+  /entry\.status === "fulfilled" \? entry\.value : null/.test(learn),
+  "a category that failed must stay unknown rather than summing to 0",
+);
+check(/pdfs: pdfTree && libraryTree \?/.test(learn), "the PDF count must only be summed from a tree that loaded");
 
 
 // --- the exam hub: a failed pull is not "No exams yet" --------------------
@@ -706,6 +709,88 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
     "notif.retry",
     "notes.page.loadFailed.title",
     "notes.page.loadFailed.body",
+  ]) {
+    check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
+  }
+}
+
+
+// --- content folders: one section missing is not a shorter library --------
+// `loadContentForTypes` ignored every manifest that failed, so a whole category
+// disappeared from cram, learn and the hubs with nothing said. The loader now
+// separates "not published here" (404, an answer) from "could not be read".
+const content = read("src/lib/osler/content.ts");
+check(/export function isFolderNotPublished/.test(content), "the loader must expose the not-published distinction");
+check(/error\.status = res\.status/.test(content), "the manifest error must carry its HTTP status");
+check(/if \(!isFolderNotPublished\(error\)\) failed\.add\(folder\)/.test(content), "a 404 must not count as a failed folder");
+check(/failedFolders: \[\.\.\.failed\]\.sort\(\)/.test(content), "loadContentForTypes must report the failed folders");
+check(/return \{ trees, failedFolders: \[\.\.\.failed\]\.sort\(\) \}/.test(content), "loadCategoryTrees must report the failed folders");
+
+const cramLine = read("src/components/osler/cram/cram-view.tsx");
+check(/failedFolders\.length/.test(cramLine), "cram must show the partial-sections line");
+check(/content\.sectionsFailed/.test(cramLine), "cram must use the shared line, not its own copy");
+
+const learnPage = read("src/components/osler/learn.tsx");
+check(/Promise\.allSettled/.test(learnPage), "learn must settle each category on its own");
+check(/setSectionsFailed/.test(learnPage), "learn must record a real folder failure");
+check(/content\.sectionsFailed/.test(learnPage), "learn must show the same line");
+
+const hub = read("src/components/osler/qbank/home-view.tsx");
+check(/isFolderNotPublished\(err\)/.test(hub), "the qbank hub must treat a 404 as not published");
+
+const history = read("src/components/osler/session-history.tsx");
+check(/isFolderNotPublished\(err\)/.test(history), "session history must treat a 404 as not published");
+check(/qbank\.history\.treeFailed/.test(history), "session history must say the pack tree failed");
+check(/setTreeAttempt\(\(n\) => n \+ 1\)/.test(history), "the session-history retry must re-run the tree load");
+
+// --- epub highlights: an unmarked page is not a clean book ----------------
+const epubHighlights = read("src/lib/osler/epub/highlights.ts");
+check(/failed: true/.test(epubHighlights), "the highlight reader must report a failed read");
+const epubHook = read("src/hooks/use-epub-highlights.ts");
+check(/loadFailed/.test(epubHook), "the highlight hook must expose the failure");
+const epubReader = read("src/components/osler/epub-reader.tsx");
+check(/highlights\.loadFailed/.test(epubReader), "the reader must render the highlight failure");
+check(/library\.epub\.highlightsFailed/.test(epubReader), "the reader must name the failure");
+
+// --- the store: a failed hydration is not an empty store ------------------
+const idb = read("src/lib/osler/idb-cache.ts");
+check(/isCacheHydrationFailed/.test(idb), "the idb cache must record a failed hydration");
+const storageFile = read("src/lib/osler/storage.ts");
+check(/hydrationFailed\(\): boolean/.test(storageFile), "storage must expose the failed hydration");
+
+const trackerStore = read("src/lib/osler/tracker/store.ts");
+check(/readFailed: boolean/.test(trackerStore), "the tracker store must expose a failed read");
+check(/retryRead/.test(trackerStore), "the tracker store must offer a re-read");
+const trackerPage = read("src/components/osler/study-tracker/study-tracker-page.tsx");
+check(
+  trackerPage.indexOf("readFailed ?") !== -1 &&
+    trackerPage.indexOf("readFailed ?") < trackerPage.indexOf('t("studyTracker.empty.title")'),
+  "the tracker page must check the failure before the empty boards state",
+);
+
+check(/storage\.hydrationFailed\(\)/.test(history), "session history must check a failed store before its empty state");
+check(
+  history.indexOf("storage.hydrationFailed()") < history.indexOf('t("qbank.history.noSessions")'),
+  "the sessions failure must be checked before the empty history",
+);
+
+// --- a rejected settings write is not a saved setting ---------------------
+const createTab = read("src/components/osler/qbank/create-test-tab.tsx");
+check(!/quizSettings\.save\(\{ progressResolution \}\)\.catch\(\(\) => \{\}\)/.test(createTab), "a rejected settings write must not be swallowed");
+check(/qbank\.create\.settingsSaveFailed/.test(createTab), "a rejected settings write must say so");
+
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  const text = read(dict);
+  for (const key of [
+    "content.sectionsFailed",
+    "qbank.history.treeFailed",
+    "qbank.history.treeFailedDesc",
+    "qbank.history.sessionsUnreadable",
+    "qbank.history.sessionsUnreadableDesc",
+    "library.epub.highlightsFailed",
+    "studyTracker.readFailed.title",
+    "studyTracker.readFailed.desc",
+    "qbank.create.settingsSaveFailed",
   ]) {
     check(text.includes(`"${key}"`), `${dict} is missing ${key}`);
   }

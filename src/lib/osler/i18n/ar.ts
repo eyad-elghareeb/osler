@@ -187,6 +187,8 @@ export const ar = {
     "studyTracker.continueSave": "حفظ",
     "studyTracker.continueCancel": "إلغاء",
 
+    "studyTracker.readFailed.title": "تعذّرت قراءة لوحاتك.",
+    "studyTracker.readFailed.desc": "لم يستجب مخزن هذا الجهاز، فهذا ليس متتبعًا فارغًا.",
     "studyTracker.empty.title": "لا لوحات بعد",
     "studyTracker.empty.desc": "أنشئ لوحة لتبدأ التخطيط لمواضيع دراستك.",
     "studyTracker.empty.create": "إنشاء لوحة",
@@ -468,6 +470,9 @@ export const ar = {
     "nbme.siIntervals": "المجالات المرجعية الدولية",
     "nbme.labTest": "التحليل",
     "nbme.labRange": "المجال المرجعي",
+    "content.sectionsFailed": "تعذّر تحميل بعض الأقسام. القائمة أدناه غير مكتملة.",
+    "qbank.history.treeFailed": "تعذّر تحميل حزم الأسئلة.",
+    "qbank.history.treeFailedDesc": "لم تُحمّل قائمة الحزم، فهذا ليس سجلًا فارغًا.",
     "cram.loading": "جارٍ تحميل الأسئلة…",
     "cram.empty": "لا توجد أسئلة للمراجعة السريعة بعد",
     "cram.loadFailed": "تعذّر تحميل أسئلة المراجعة السريعة.",
@@ -1329,6 +1334,8 @@ export const ar = {
     "qbank.history.loading": "جارٍ تحميل السجل…",
     "qbank.history.back": "العودة إلى المتتبع",
     "qbank.history.byFile": "حسب الملف",
+    "qbank.history.sessionsUnreadable": "تعذّرت قراءة جلساتك المحفوظة.",
+    "qbank.history.sessionsUnreadableDesc": "لم يستجب مخزن هذا الجهاز، فهذا ليس سجلًا فارغًا.",
     "qbank.history.noSessions": "لا توجد جلسات محفوظة بعد",
     "qbank.history.noSessionsDesc": "الجلسات التي تكملها في استوديو بنك الأسئلة ستُجمّع هنا حسب ملفها المصدر.",
     "qbank.history.sessionsForPack": "جلسات {title}",
@@ -1367,6 +1374,7 @@ export const ar = {
     "qbank.review.dismissed": "محذوف",
 
     /* ── Create Test additions ───────────────────────────────────────── */
+    "qbank.create.settingsSaveFailed": "لم يُحفظ ذلك الإعداد",
     "qbank.create.sources": "حزم المصدر",
     "qbank.create.clearSelection": "إلغاء التحديد",
     "qbank.create.sourceHint": "اختر حزمة أو أكثر من أي مجلد. يمكن دمج حزم الاختيار والبنوك والمقالي والمختلط بحرية.",
@@ -1817,6 +1825,7 @@ export const ar = {
     "library.epub.chapter": "الفصل {n} من {total}",
     "library.epub.prev": "السابق",
     "library.epub.next": "التالي",
+    "library.epub.highlightsFailed": "تعذّرت قراءة تظليلات هذا الكتاب. قد تكون بعض العلامات ناقصة.",
     "library.epub.progress": "تمت قراءة {n}%",
     "library.epub.loading": "جارٍ فتح الكتاب…",
     "library.epub.opening": "جارٍ تحضير كتابك…",

@@ -32,6 +32,11 @@ export interface TrackerState {
   /** Alive items flat — callers group/sort per view. */
   items: TrackerItem[];
   hydrated: boolean;
+  /** Hydration could not read the store, so an empty board list is "we could
+   *  not look" rather than "you have no boards". */
+  readFailed: boolean;
+  /** Re-read after a failed hydration (the retry button). */
+  retryRead: () => void;
   /** Cards re-homed out of a deleted board this session (0 = nothing moved). */
   rehomed: number;
   clearRehomed: () => void;
@@ -570,6 +575,7 @@ export async function importLectureEntries(
 export function useTracker(): TrackerState {
   const [records, setRecords] = useState<Map<string, TrackerRecord>>(() => readRecords());
   const [hydrated, setHydrated] = useState(storage.isHydrated());
+  const [readFailed, setReadFailed] = useState(() => storage.isHydrated() && storage.hydrationFailed());
   /** Cards this session moved out of a board that no longer exists. */
   const [rehomed, setRehomed] = useState(0);
 
@@ -577,6 +583,7 @@ export function useTracker(): TrackerState {
     const offHydrated = storage.onHydrated(() => {
       setRecords(readRecords());
       setHydrated(true);
+      setReadFailed(storage.hydrationFailed());
       // Seed once after hydration so the first visit never renders dead air.
       void ensureSeedBoard();
       // A board deleted on another device can strand the cards this device
@@ -591,6 +598,7 @@ export function useTracker(): TrackerState {
     if (storage.isHydrated()) {
       setRecords(readRecords());
       setHydrated(true);
+      setReadFailed(storage.hydrationFailed());
       void ensureSeedBoard();
     }
     return () => {
@@ -599,10 +607,20 @@ export function useTracker(): TrackerState {
     };
   }, []);
 
+  const retryRead = () => {
+    void storage.ensureCacheHydrated().then(() => {
+      setRecords(readRecords());
+      setHydrated(true);
+      setReadFailed(storage.hydrationFailed());
+    });
+  };
+
   return {
     boards: liveBoards(records),
     items: liveItems(records),
     hydrated,
+    readFailed,
+    retryRead,
     rehomed,
     clearRehomed: () => setRehomed(0),
   };

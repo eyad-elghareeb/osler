@@ -16,7 +16,7 @@ import {
 import { useI18n } from "./i18n-provider";
 import type { OslerView } from "./app-shell";
 import { cn } from "@/lib/utils";
-import { flattenTree, getEngineMeta, loadCategoryTree, loadCategoryTreeByFolder, getCachedCategoryTree } from "@/lib/osler/content";
+import { flattenTree, getEngineMeta, isFolderNotPublished, loadCategoryTree, loadCategoryTreeByFolder, getCachedCategoryTree } from "@/lib/osler/content";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { storage } from "@/lib/osler/storage";
 import { notes as notesStore } from "@/lib/osler/storage";
@@ -149,25 +149,38 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
     };
   });
 
+  // One category failing used to blank every count on this page, because the
+  // five loads were one Promise.all. Each is settled on its own now: a folder
+  // that is not published shows "—" for its own card, and a folder that really
+  // failed adds the one line at the top instead of hiding behind a dash.
+  const [sectionsFailed, setSectionsFailed] = React.useState(false);
+
   const loadCounts = React.useCallback(() => {
-    Promise.all([
+    Promise.allSettled([
       loadCategoryTree("library"),
       loadCategoryTree("flashcard"),
       loadCategoryTree("osce"),
       loadCategoryTree("video"),
-      // A failed PDF shelf is not "no PDFs": the card renders null as "—".
-      loadCategoryTreeByFolder("pdf").catch(() => null),
+      loadCategoryTreeByFolder("pdf"),
     ])
-      .then(([libraryTree, flashcardTree, osceTree, videoTree, pdfTree]) => {
-        const sumCounts = (nodes: ContentTreeNode[]) =>
-          flattenTree(nodes).reduce(
-            (total, node) => total + (node.itemCount ?? node.questionCount ?? node.files?.length ?? 0),
-            0,
-          );
+      .then((settled) => {
+        const [libraryTree, flashcardTree, osceTree, videoTree, pdfTree] = settled.map((entry) =>
+          entry.status === "fulfilled" ? entry.value : null,
+        );
+        setSectionsFailed(
+          settled.some((entry) => entry.status === "rejected" && !isFolderNotPublished(entry.reason)),
+        );
+        const sumCounts = (nodes: ContentTreeNode[] | null) =>
+          nodes
+            ? flattenTree(nodes).reduce(
+                (total, node) => total + (node.itemCount ?? node.questionCount ?? node.files?.length ?? 0),
+                0,
+              )
+            : null;
 
         setCounts({
           library: sumCounts(libraryTree),
-          pdfs: pdfTree ? sumPdfs(pdfShelfTree(pdfTree, libraryTree)) : null,
+          pdfs: pdfTree && libraryTree ? sumPdfs(pdfShelfTree(pdfTree, libraryTree)) : null,
           flashcards: sumCounts(flashcardTree),
           osce: sumCounts(osceTree),
           videos: sumCounts(videoTree),
@@ -254,6 +267,12 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
             subtitle={t("learn.subtitle")}
           />
         </Motion.div>
+
+        {sectionsFailed ? (
+          <p role="status" className="text-xs text-warning">
+            {t("content.sectionsFailed")}
+          </p>
+        ) : null}
 
         {/* Simple 2×2 grid (1 col on mobile, 2 cols on md+) */}
         <Motion.div

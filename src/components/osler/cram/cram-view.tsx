@@ -37,6 +37,9 @@ interface CramLoad {
   items: CramItem[];
   packs: number;
   failedPacks: number;
+  /** Whole sections whose manifest did not load. Counted, not named: a
+   *  student does not need folder names, only to know the list is partial. */
+  failedFolders: number;
 }
 
 /** Questions out of whatever shape a pack carries. Only the `questions` array
@@ -58,7 +61,7 @@ export function CramView() {
   // Bumped by the retry button. The load reads the store and the packs, so a
   // retry has to re-run it rather than re-render what failed.
   const [attempt, setAttempt] = React.useState(0);
-  const [data, setData] = React.useState<CramLoad>({ items: [], packs: 0, failedPacks: 0 });
+  const [data, setData] = React.useState<CramLoad>({ items: [], packs: 0, failedPacks: 0, failedFolders: 0 });
   const [mode, setMode] = React.useState<CramGroupMode>("topic");
   const [cursor, setCursor] = React.useState(0);
   const rowRefs = React.useRef<Map<string, HTMLElement>>(new Map());
@@ -75,7 +78,7 @@ export function CramView() {
           if (record.deletedAt) continue;
           if (!record.correct) missed.add(`${record.uid}:${record.qid}`);
         }
-        const { items: loaded } = await loadContentForTypes(["quiz", "bank"]);
+        const { items: loaded, failedFolders } = await loadContentForTypes(["quiz", "bank"]);
         if (cancelled) return;
         const built: CramItem[] = [];
         let packs = 0;
@@ -95,7 +98,7 @@ export function CramView() {
           }
         }
         if (cancelled) return;
-        setData({ items: built, packs, failedPacks });
+        setData({ items: built, packs, failedPacks, failedFolders: failedFolders.length });
         setState(built.length ? "ready" : "empty");
       } catch {
         // Not "nothing to cram": the read itself failed, and a student who
@@ -193,6 +196,9 @@ export function CramView() {
           <p className="text-xs text-muted-foreground">{t("cram.hint")}</p>
           {data.failedPacks > 0 ? (
             <p className="text-xs text-warning">{t("cram.failedPacks", { n: data.failedPacks })}</p>
+          ) : null}
+          {data.failedFolders > 0 ? (
+            <p className="text-xs text-warning">{t("content.sectionsFailed")}</p>
           ) : null}
         </div>
         <div className="flex gap-1 rounded-md border border-border p-0.5">

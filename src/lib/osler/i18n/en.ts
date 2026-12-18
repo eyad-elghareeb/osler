@@ -187,6 +187,8 @@ export const en = {
     "studyTracker.continueSave": "Save",
     "studyTracker.continueCancel": "Cancel",
 
+    "studyTracker.readFailed.title": "Couldn't read your boards.",
+    "studyTracker.readFailed.desc": "This device's store didn't answer, so this is not an empty tracker.",
     "studyTracker.empty.title": "No boards yet",
     "studyTracker.empty.desc": "Create a board to start planning your study topics.",
     "studyTracker.empty.create": "Create a board",
@@ -468,6 +470,9 @@ export const en = {
     "nbme.siIntervals": "SI Reference Intervals",
     "nbme.labTest": "Test",
     "nbme.labRange": "Reference range",
+    "content.sectionsFailed": "Some sections could not be loaded. The list below is partial.",
+    "qbank.history.treeFailed": "Couldn't load your question packs.",
+    "qbank.history.treeFailedDesc": "The pack list didn't load, so this is not an empty history.",
     "cram.loading": "Loading questions…",
     "cram.empty": "No questions to cram yet",
     "cram.loadFailed": "Couldn't load the questions to cram.",
@@ -1329,6 +1334,8 @@ export const en = {
     "qbank.history.loading": "Loading history…",
     "qbank.history.back": "Back to tracker",
     "qbank.history.byFile": "By file",
+    "qbank.history.sessionsUnreadable": "Couldn't read your saved sessions.",
+    "qbank.history.sessionsUnreadableDesc": "This device's store didn't answer, so this is not an empty history.",
     "qbank.history.noSessions": "No saved sessions yet",
     "qbank.history.noSessionsDesc": "Sessions you complete in the Q-Bank Studio will be grouped here by their source file.",
     "qbank.history.sessionsForPack": "Sessions for {title}",
@@ -1367,6 +1374,7 @@ export const en = {
     "qbank.review.dismissed": "Dismissed",
 
     /* ── Create Test additions ───────────────────────────────────────── */
+    "qbank.create.settingsSaveFailed": "That setting wasn't saved",
     "qbank.create.sources": "Source packs",
     "qbank.create.clearSelection": "Clear selection",
     "qbank.create.sourceHint": "Pick one or more packs from any folder. Quiz, bank, written, and mixed packs can be freely combined.",
@@ -1817,6 +1825,7 @@ export const en = {
     "library.epub.chapter": "Chapter {n} of {total}",
     "library.epub.prev": "Previous",
     "library.epub.next": "Next",
+    "library.epub.highlightsFailed": "Couldn't read this book's highlights. Marks may be missing from the page.",
     "library.epub.progress": "{n}% read",
     "library.epub.loading": "Opening book…",
     "library.epub.opening": "Preparing your book…",
