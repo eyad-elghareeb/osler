@@ -130,6 +130,27 @@ for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-adm
   check(read(dict).includes('"admin.content.deleteManifestFailed"'), `${dict} is missing admin.content.deleteManifestFailed`);
 }
 
+// Unpublish takes an item away from students; a second click on a row that is
+// already unpublished reports a failure over an unpublish that worked. Its
+// trigger is a menu item rather than a dialog, so it guards with a ref.
+const actions = read("src/components/osler/admin/content-studio/use-content-actions.ts");
+check(
+  /const unpublishingRef = React\.useRef\(false\)/.test(actions),
+  "the unpublish guard ref must exist",
+);
+const unpublishBody = actions.slice(
+  actions.indexOf("async function unpublish("),
+  actions.indexOf("async function regenerateManifests("),
+);
+check(
+  /if \(unpublishingRef\.current\) return;/.test(unpublishBody),
+  "unpublish must bail when one is already in flight",
+);
+check(
+  /unpublishingRef\.current = true;/.test(unpublishBody) && /unpublishingRef\.current = false;/.test(unpublishBody),
+  "unpublish must set and clear its in-flight flag",
+);
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} destructive-action problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);
