@@ -162,7 +162,9 @@ impl Migrations {
             self.points.clear();
             self.confirming = None;
             self.proof = None;
-            self.undo = None;
+            self.undo = root
+                .as_ref()
+                .map(|path| osler_core::d1_bookmarks::read_undo_points(path, 5));
             self.cloud_index = None;
             self.databases = root
                 .as_ref()
