@@ -1223,7 +1223,12 @@ impl eframe::App for App {
                 Route::InstanceUpdater => updater.ui(ui, lang, theme, ctx),
                 Route::Upgrade => self.upgrade.ui(ui, lang, theme, ctx),
                 Route::Prereq => prereq.ui(ui, lang, theme, ctx),
-                Route::Configure => configure.ui(ui, lang, theme, ctx),
+                Route::Configure => {
+                    configure.ui(ui, lang, theme, ctx);
+                    if configure.take_open_wizard() {
+                        self.route = Route::Wizard;
+                    }
+                }
                 Route::Instance => generator.ui(ui, lang, theme, ctx),
                 Route::Dashboard => dashboard.ui(ui, lang, theme, ctx),
                 Route::Wizard => wizard.ui(ui, lang, theme, ctx),

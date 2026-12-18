@@ -1392,4 +1392,8 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("upgrade.status.ok", "done", "تم"),
     ("upgrade.status.failed", "failed", "فشل"),
     ("upgrade.status.skipped", "skipped", "تم تجاوزه"),
+    ("config.wizard.done", "Setup wizard completed", "اكتمل معالج الإعداد"),
+    ("config.wizard.pendingPlain", "The setup wizard has not been finished, so some settings still hold their starting values.", "لم يكتمل معالج الإعداد بعد، فبعض الإعدادات لا تزال على قيمها الأولى."),
+    ("config.wizard.schema", "Settings file version {version}", "إصدار ملف الإعدادات {version}"),
+    ("config.wizard.finish", "Finish setup", "أكمل الإعداد"),
 ];

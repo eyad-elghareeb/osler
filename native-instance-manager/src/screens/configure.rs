@@ -86,6 +86,8 @@ pub struct Configure {
     diagnostics_result: Option<Result<String, String>>,
     /// The config editor's own bar, and the file it edits.
     config: ConfigEditor,
+    /// The setup strip's button asks for the wizard; the window owns the route.
+    open_wizard: bool,
     /// The GitHub release lookup, on its own thread for the same reason.
     update: Option<Receiver<UpdateOutcome>>,
     update_result: Option<UpdateOutcome>,
@@ -649,6 +651,7 @@ impl Default for Configure {
             change: None,
             toast: None,
             config: ConfigEditor::default(),
+            open_wizard: false,
             diagnostics: None,
             diagnostics_result: None,
             update: None,
@@ -658,6 +661,12 @@ impl Default for Configure {
 }
 
 impl Configure {
+    /// True once, when the setup strip's button was pressed: the window owns the
+    /// route, so the screen asks rather than navigates.
+    pub fn take_open_wizard(&mut self) -> bool {
+        std::mem::take(&mut self.open_wizard)
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<osler_core::Ctx>) {
         ui.with_layout(column(lang), |ui| {
             header(ui, lang, theme);
@@ -1318,6 +1327,72 @@ impl Configure {
         }
     }
 
+    /// `.config-wizard-strip`: a dot, what the wizard still owes the file, the
+    /// file's own version, and the way to finish it. An admin who cannot see
+    /// that settings are still at their starting values will trust them.
+    fn setup_strip(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+        let done = self
+            .config
+            .file
+            .pointer("/wizard/completedAt")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|at| !at.is_empty());
+        let schema = self
+            .config
+            .file
+            .get("schemaVersion")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(1);
+        let palette = theme.palette();
+        let width = ui.available_width();
+        egui::Frame::NONE
+            .fill(palette.surface_2)
+            .stroke(egui::Stroke::new(1.0, palette.border))
+            .corner_radius(metrics::RADIUS_SM)
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.set_width((width - 26.0).max(220.0));
+                row_ui(ui, lang, 20.0, |ui| {
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
+                    ui.painter().circle_filled(
+                        dot.center(),
+                        4.0,
+                        if done { palette.success } else { palette.accent },
+                    );
+                    ui.add_space(8.0);
+                    ui.add(
+                        Label::new(if done {
+                            i18n::t(lang, "config.wizard.done")
+                        } else {
+                            i18n::t(lang, "config.wizard.pendingPlain")
+                        })
+                        .text_size(12.0)
+                        .color(theme.muted()),
+                    );
+                    ui.add_space(8.0);
+                    ui.add(
+                        Label::new(i18n::t_args(
+                            lang,
+                            "config.wizard.schema",
+                            &[("version", &schema.to_string())],
+                        ))
+                        .text_size(12.0)
+                        .color(theme.muted()),
+                    );
+                    if !done {
+                        ui.add_space(12.0);
+                        if crate::screens::content::button_for(
+                            ui,
+                            theme,
+                            i18n::t(lang, "config.wizard.finish"),
+                        ) {
+                            self.open_wizard = true;
+                        }
+                    }
+                });
+            });
+    }
+
     /// The config editor: its own bar of eight tabs, and the first tab built.
     fn config_tab(
         &mut self,
@@ -1350,6 +1425,21 @@ impl Configure {
             return;
         }
 
+        // The page's editor carries its own title above its own tabs: "Configure"
+        // is the window's, this one is the editor's.
+        ui.add(
+            Label::new(i18n::t(lang, "config.title"))
+                .font(TextRole::Title2)
+                .color(theme.text()),
+        );
+        ui.add_space(4.0);
+        ui.add(
+            Label::new(i18n::t(lang, "config.subtitle"))
+                .text_size(12.5)
+                .color(theme.muted()),
+        );
+        ui.add_space(12.0);
+
         let mut picked = None;
         inner_bar(ui, lang, theme, self.config.inner, &mut picked);
         if let Some(tab) = picked {
@@ -1361,6 +1451,8 @@ impl Configure {
             self.config.raw_initial = self.config.raw.clone();
             self.config.raw_loaded = true;
         }
+        ui.add_space(rhythm::TABS_TO_CARD);
+        self.setup_strip(ui, lang, theme);
         ui.add_space(rhythm::TABS_TO_CARD);
 
         match self.config.inner {
