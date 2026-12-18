@@ -45,6 +45,7 @@ import {
 } from "./srs";
 import { ARTICLE_BOOKMARKS_KEY, articleBookmarks, readBookmarkState } from "./article-bookmarks";
 import { annotationsStore } from "./annotations-store";
+import { mergeNotesWithConflicts } from "./notes-merge";
 import type { Annotation } from "./annotations";
 import { VIDEO_WATCH_EVENT, videoWatch } from "./video-watch";
 import type { VideoWatchEntry } from "./video-watch";
@@ -1425,7 +1426,9 @@ export const storage = {
       const current = notesCache ?? await ensureNotesCache();
       const incoming = Object.values(noteRecords).filter((n): n is NoteRecord =>
         !!n && typeof n === "object" && typeof n.id === "string");
-      const merged = mergeItemArraysById(current, incoming, (n) => n.updatedAt);
+      // Newest body wins the note; the losing text is kept beside it as a
+      // conflicted copy rather than discarded (see notes-merge.ts).
+      const { merged } = mergeNotesWithConflicts(current, incoming);
       if (merged.length !== current.length || merged.some((n, i) => n !== current[i])) {
         for (const note of merged) await idbPutNote(note);
         notesCache = merged;
@@ -1708,7 +1711,7 @@ export const storage = {
     if (Array.isArray(notesArr) && notesArr.length > 0) {
       const current = notesCache ?? await ensureNotesCache();
       const incoming = notesArr.filter((n): n is NoteRecord => !!n && typeof n === "object" && typeof n.id === "string");
-      const merged = mergeItemArraysById(current, incoming, (n) => n.updatedAt);
+      const { merged } = mergeNotesWithConflicts(current, incoming);
       if (merged.length !== current.length || merged.some((n, i) => n !== current[i])) {
         for (const note of merged) await idbPutNote(note);
         notesCache = merged;
@@ -2534,6 +2537,9 @@ export interface NoteRecord {
   updatedAt: number;
   /** Tombstone from notes.delete — content dropped; ranked by `updatedAt`. */
   deletedAt?: number;
+  /** Set on a conflicted copy: the id of the note whose older text this holds
+   *  (see notes-merge.ts). Absent on ordinary notes. */
+  conflictOf?: string;
 }
 
 /* ── Note folders (nested, IndexedDB-backed, local-only) ──────────── */
