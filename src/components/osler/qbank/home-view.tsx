@@ -18,6 +18,7 @@ import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { TestMode, HomeTab, PackEntry } from "./shared";
 import { ContentTab } from "./content-tab";
+import { D1BanksSection } from "./d1-banks-section";
 import { CreateTestTab } from "./create-test-tab";
 import { TrackerTab } from "./tracker-tab";
 import { withChunkBoundary } from "@/components/osler/lazy-tools";
@@ -360,6 +361,11 @@ export function HomeView({
           >
               {activeTab === "content" && (
                 <div data-walkthrough="qbank-packs" className="flex-1 min-h-0 flex flex-col">
+                  {/* Banks the admin opened on D1: their own surface, above the
+                      pack tree, because a bank is not a file on this device. */}
+                  <div className="px-4 pt-3 md:px-6 lg:px-8">
+                    <D1BanksSection />
+                  </div>
                   <ContentTab
                     data={data}
                     onLoadPack={loadPack}
