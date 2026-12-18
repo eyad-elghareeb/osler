@@ -56,7 +56,10 @@
   function showInstances() {
     if (done) return;
     var admin = window.OslerAdmin;
-    if (admin && admin.navigate && document.querySelector('[data-route="' + wanted + '"]')) {
+    // A screen outside the sidebar (dashboard, wizard) has no nav row to find, so
+    // the sidebar being built at all is what says the router is ready.
+    var ready = document.querySelector('[data-route="' + wanted + '"]') || document.querySelector(".nav-item");
+    if (admin && admin.navigate && ready) {
       admin.navigate(wanted);
       done = true;
       return;

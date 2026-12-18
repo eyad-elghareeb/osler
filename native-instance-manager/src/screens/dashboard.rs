@@ -228,12 +228,21 @@ impl Dashboard {
                 },
             ),
         ];
+        const TILE_ICONS: [&str; 4] = ["stat-files", "stat-packs", "stat-branch", "stat-remote"];
         row_ui(ui, lang, rhythm::TILE_HEIGHT, |ui| {
             for (index, (key, value)) in tiles.iter().enumerate() {
                 if index > 0 {
                     ui.add_space(gap);
                 }
-                stat_tile(ui, lang, theme, i18n::t(lang, key), value, tile);
+                stat_tile(
+                    ui,
+                    lang,
+                    theme,
+                    i18n::t(lang, key),
+                    value,
+                    tile,
+                    TILE_ICONS[index.min(TILE_ICONS.len() - 1)],
+                );
             }
         });
     }
@@ -368,6 +377,7 @@ fn stat_tile(
     label: &str,
     value: &str,
     width: f32,
+    icon: &'static str,
 ) {
     let (rect, _) = ui.allocate_exact_size(
         Vec2::new(width, rhythm::TILE_HEIGHT),
@@ -385,16 +395,21 @@ fn stat_tile(
         rect.min + Vec2::new(pad, pad),
         rect.max - Vec2::new(pad, pad),
     );
+    // `.stat-tile-label { text-transform: uppercase; letter-spacing: .04em }`.
+    // Arabic has no case, so the label is uppercased only where it has letters
+    // that change.
+    let label = if lang.rtl() { label.to_string() } else { label.to_uppercase() };
     let galley_label = crate::text::galley(
         ui,
-        label.to_string(),
+        label,
         egui::FontId::proportional(12.0),
         theme.muted(),
     );
+    // `.stat-tile-value { font-size: 1.75rem; font-weight: 700 }`
     let galley_value = crate::text::galley(
         ui,
         value.to_string(),
-        egui::FontId::proportional(22.0),
+        egui::FontId::proportional(28.0),
         theme.text(),
     );
     let label_pos = if lang.rtl() {
@@ -412,6 +427,19 @@ fn stat_tile(
     };
     ui.painter().galley(label_pos, galley_label, theme.muted());
     ui.painter().galley(value_pos, galley_value, theme.text());
+    let mark = 20.0;
+    let inset = 12.0;
+    let icon_center = egui::pos2(
+        if lang.rtl() { rect.left() + inset + mark / 2.0 } else { rect.right() - inset - mark / 2.0 },
+        rect.bottom() - inset - mark / 2.0,
+    );
+    crate::icons::paint(
+        ui,
+        icon,
+        icon_center,
+        mark,
+        theme.palette().primary.gamma_multiply(0.18),
+    );
 }
 
 fn primary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {

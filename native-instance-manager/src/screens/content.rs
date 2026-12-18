@@ -101,17 +101,23 @@ impl Content {
 
             ui.add_space(rhythm::TOOLBAR_TO_NOTE);
             // The two words this page uses that nothing else on it explains.
-            ui.add(
-                Label::new(i18n::t(lang, "term.uid"))
-                    .text_size(12.0)
-                    .color(theme.muted()),
-            );
-            ui.add_space(4.0);
-            ui.add(
-                Label::new(i18n::t(lang, "term.manifest"))
-                    .text_size(12.0)
-                    .color(theme.muted()),
-            );
+            // `.maxWidth: 46rem` in the page, which is 736px at a 16px root.
+            egui::Frame::NONE.show(ui, |ui| {
+                ui.set_width(736.0_f32.min(ui.available_width()));
+                ui.with_layout(crate::screens::column(lang), |ui| {
+                    ui.add(
+                        Label::new(i18n::t(lang, "term.uid"))
+                            .text_size(12.0)
+                            .color(theme.muted()),
+                    );
+                    ui.add_space(4.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "term.manifest"))
+                            .text_size(12.0)
+                            .color(theme.muted()),
+                    );
+                });
+            });
 
             ui.add_space(rhythm::NOTE_TO_SUMMARY);
             self.check_card(ui, lang, theme, &ctx);

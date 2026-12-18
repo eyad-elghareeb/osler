@@ -35,6 +35,11 @@ fn png(name: &str) -> &'static [u8] {
         "globe" => include_bytes!("../icons/globe.png"),
         "sun" => include_bytes!("../icons/sun.png"),
         "moon" => include_bytes!("../icons/moon.png"),
+        // `.stat-tile-icon`, 20px at 18% opacity in the page.
+        "stat-files" => include_bytes!("../icons/stat-files.png"),
+        "stat-packs" => include_bytes!("../icons/stat-packs.png"),
+        "stat-branch" => include_bytes!("../icons/stat-branch.png"),
+        "stat-remote" => include_bytes!("../icons/stat-remote.png"),
         // `.sidebar-github`'s mark, 14px in the page.
         "github" => include_bytes!("../icons/github.png"),
         other => panic!("no icon named {other}"),
