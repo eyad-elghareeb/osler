@@ -1,0 +1,49 @@
+# State of the transition gate
+
+Updated 18 Dec 2026. Every claim here is tied to a CI run id, a commit, or a test
+name. Anything without one is reasoning, not evidence, and is marked as such.
+
+The gate is the owner's own condition: his current install becomes the native app
+in place, settings and data intact, no reinstall, no duplicate instance, no
+orphaned files, and a failed transition leaves him with what he had.
+
+## Proven
+
+| Claim | Evidence |
+| --- | --- |
+| The transition refuses a machine with nothing installed, and creates no install folder, registry entry or settings. | Run 50265893203, PASS line "with nothing installed the transition refused (exit 1) and created no install, no registry entry and no settings". |
+| The legacy preferences are read from the copied Local Storage database, offline, with no browser. | Run 50207755933: the transition read the profile and refused the invalid settings fixture. Reader: `crates/osler-core/src/local_storage.rs`, ten tests including a crafted wrong-origin entry; 249 core tests pass. |
+| Only the legacy origin can supply a setting. | `local_storage` test `another_origin_cannot_supply_a_setting`: a foreign origin and a lookalike origin with the same key names are ignored. |
+| Ambiguous or unreadable preferences refuse rather than default. | `local_storage` tests for disagreeing encodings, unknown encoding marker, undecodable UTF-16, whitespace-only values. |
+| A refused transition leaves the old app usable. | Runs 50207755933, 50215693183, 50220062726, 50226873744: PASS "rejected transition reopened the actual v0.5.0 GUI and preserved the original settings and registry", with the Arabic assertion. |
+| A transition that fails after starting rolls back and leaves the installed app intact. | Run 50220062726: "The transition was undone. The existing app is intact." Same again in 50226873744. |
+| The old app is closed the way the owner closes it, and only stopped when it has finished with the screen and has nothing running. | Probe runs 50148472193 (0.2s close after automation, 32.9s cold), 50207755933 (leftover shell), guard in `osler-windows-transition.rs`. |
+| Local Apply parity: compare, review, confirm, rollback of a project patch. | Commit `e451001a` plus the Windows filesystem step in CI ("Native local patch apply and rollback preserve files on Windows"). |
+| The updater verifies a real published release asset and refuses a tampered digest. | CI step "The updater downloads and verifies a real release asset" on windows-latest. |
+| Both CLIs answer a shell. | CI step "Command line binary answers a shell" in both the admin and native Windows jobs. |
+
+## Unproven
+
+| Gap | Why it is still open |
+| --- | --- |
+| The in-place swap itself. | The transition has never completed. It stops at the candidate's own launch probe, which cannot run on the hosted runner. |
+| The native window on any real graphics stack. | The app draws with OpenGL. The hosted runner has none ("egui_glow requires opengl 2.0+"), and the Linux fixture renders under a virtual display only. The owner decided the renderer stays as it is. |
+| Uninstall entry, install location and shortcuts after a migration. | Those assertions sit after the swap in the rehearsal and have never been reached. |
+| Legacy project root transfer. | The reader carries the key and the fixture can now set a root through the real picker, but no run has seeded a populated root and migrated it. |
+| In-app update discovery by the shipped v0.5.0. | Needs an explicitly approved stable release; drafts and prereleases are invisible to it. |
+| Anything on macOS. | The macOS jobs are cancelled or queued on every run; no macOS evidence exists. |
+
+## Not built, so not verifiable
+
+| Gap | Note |
+| --- | --- |
+| A first-install native installer. | The only Windows installer in the repository is the transition, `osler-native-<v>-windows-x64-setup.exe`, which upgrades an exact v0.5.0 install. Nothing packages the native app for a machine with no Osler on it. |
+| The controls in `NOT-WIRED.md`. | 189 lines of drawn controls whose commands still live in the Tauri backend. |
+| The full visual audit. | Screen-by-screen comparison against the Tauri reference renders, on the Linux fixture. |
+
+## What would change the answer
+
+One run, on a local session of his PC, of the transition installer against his
+own v0.5.0 install. That is the only thing that can prove the swap, the native
+window, the uninstall entry and his settings together. It needs a build to send
+him, which needs his approval first.
