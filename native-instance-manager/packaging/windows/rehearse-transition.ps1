@@ -266,6 +266,13 @@ if ($LASTEXITCODE -ne 0) { throw 'The rejected transition did not reopen the Ara
 Remove-Item -LiteralPath $nativeSettings
 Write-Output 'PASS: rejected transition reopened the actual v0.5.0 GUI and preserved the original settings and registry.'
 
+# The transition reopened the old app itself, and an app started by the
+# transition inherits the installer's environment rather than the fixture's, so
+# its own startup check waits on the network again and the next run would refuse
+# on that. Put the app back the way the fixture starts it, which is the state the
+# owner's machine is in when he presses update.
+Stop-FixtureGui
+Seed-LegacyWindow
 $second = Invoke-Setup $candidate
 if ($second -ne 0) {
     Write-Output ('The candidate installer exited with ' + $second + ' instead of finishing the transition.')
