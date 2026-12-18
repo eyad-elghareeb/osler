@@ -202,6 +202,8 @@ if ($RefuseProbe) {
     if (Test-Path -LiteralPath $config) { throw 'The transition created settings on a machine that had none.' }
     Write-Output ('PASS: with nothing installed the transition refused (exit ' + $code + ') and created no install, no registry entry and no settings.')
 
+    Invoke-WebRequest -Uri $publishedUrl -OutFile $published
+    Check-Sha $published $legacySetupHash
     if ((Invoke-Setup $published) -ne 0) { throw 'The published legacy setup did not install.' }
     $registration = Get-ItemProperty -LiteralPath $key
     $install = $registration.InstallLocation.Trim('"')
