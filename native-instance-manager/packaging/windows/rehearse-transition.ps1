@@ -116,17 +116,16 @@ function Measure-OldAppClose([string]$Label, [int]$Seconds = 60) {
 function Show-TransitionError {
     $file = Join-Path $config 'last-transition-error.txt'
     if (Test-Path -LiteralPath $file) {
-        Write-Output ('TRANSITION ERROR: ' + (Get-Content -Raw -LiteralPath $file).Trim())
+        Write-Output ('TRANSITION ERROR: ' + ([string](Get-Content -Raw -LiteralPath $file)).Trim())
     } else {
         Write-Output 'TRANSITION ERROR: the controller left no reason file.'
     }
-    $probeLog = Join-Path $config 'probe.log'
-    if (Test-Path -LiteralPath $probeLog) {
-        Write-Output ('PROBE LOG: ' + (Get-Content -Raw -LiteralPath $probeLog).Trim())
-    }
-    $bridgeLog = Join-Path $config 'profile-bridge.log'
-    if (Test-Path -LiteralPath $bridgeLog) {
-        Write-Output ('BRIDGE LOG: ' + (Get-Content -Raw -LiteralPath $bridgeLog).Trim())
+    foreach ($pair in @(@('PROBE LOG', 'probe.log'), @('BRIDGE LOG', 'profile-bridge.log'))) {
+        $log = Join-Path $config $pair[1]
+        if (Test-Path -LiteralPath $log) {
+            $said = ([string](Get-Content -Raw -LiteralPath $log)).Trim()
+            if ($said) { Write-Output ($pair[0] + ': ' + $said) } else { Write-Output ($pair[0] + ': empty, the app printed nothing before it stopped.') }
+        }
     }
 }
 function Show-ProcessTree([int]$Id, [string]$Indent, [int]$Depth = 0) {
