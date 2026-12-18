@@ -298,9 +298,10 @@ The Pages site and the Worker are on different origins. For the browser
 to read the responses:
 
 1. **CORS** — the Worker's `requestOrigin()` checks the request's
-   `Origin` header against `ALLOWED_ORIGIN` (in `wrangler.toml`). If it
-   matches, the response includes
-   `Access-Control-Allow-Origin: <ALLOWED_ORIGIN>`. **`ALLOWED_ORIGIN`
+   `Origin` header against the deployment's allowed set: `ALLOWED_ORIGIN`
+   (in `wrangler.toml`) plus any `worker.origins` in the instance config,
+   exact equality on a normalized origin. If it matches, the response
+   echoes that origin in `Access-Control-Allow-Origin`. **`ALLOWED_ORIGIN`
    must equal the Pages origin** (e.g.
    `https://osler.pages.dev` or `https://osler.example.com`).
 2. **CORP** — the Worker's default `Cross-Origin-Resource-Policy:

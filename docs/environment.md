@@ -106,14 +106,15 @@ openssl rand -base64 48
 | --- | --- |
 | **Required** | **Yes** |
 | **Default** | `http://localhost:3000` (in `wrangler.toml` — must change for production) |
-| **Description** | Exact origin of the Osler web app, for CORS. Must be the scheme + host + port the browser uses. **Single origin only** — multiple origins are not supported. An empty `Origin` header (server-to-server, curl) is treated as allowed so the Worker can be tested locally. |
+| **Description** | Origin of the Osler web app, for CORS. Must be the scheme + host + port the browser uses. This is the deployment's **primary** origin and is always in the allowed set. Further hostnames are not added here: they go in `worker.origins` in the instance config document, and the comparison is exact string equality on a normalized origin (see [`cohort-tenancy.md`](./cohort-tenancy.md#subdomains)). A public origin must be `https`; loopback is exempt. An empty `Origin` header (server-to-server, curl) is treated as the primary origin so the Worker can be tested locally. |
 | **Example** | `ALLOWED_ORIGIN = "https://your-app.pages.dev"` |
 | **Where to set** | `[vars]` block in `wrangler.toml`. Requires redeploy. |
 
 Common pitfalls:
-- `https://app.example.com` and `https://app.example.com:443` are **different** origins to the CORS spec (the port is implicit but must match what the browser sends).
-- `https://app.example.com/` (trailing slash) does **not** match `https://app.example.com`. Omit the trailing slash.
-- `https://www.example.com` and `https://example.com` are different origins. Pick one and redirect the other to it.
+- A default port is normalized away: `https://app.example.com:443` becomes `https://app.example.com`, so either spelling works. A non-default port is part of the origin and must match what the browser sends (`https://app.example.com:8443` is its own origin).
+- A trailing slash is tolerated (`https://app.example.com/` normalizes to `https://app.example.com`), but a path or a query is not: `https://app.example.com/app` is dropped from the set rather than widened into `https://app.example.com`.
+- `https://www.example.com` and `https://example.com` are different origins. Pick one and redirect the other to it, or list both in `worker.origins` if you serve both.
+- A public origin over plain `http` is dropped, and if that was `ALLOWED_ORIGIN` the set is empty and every browser request gets `403 {"error":"Origin is not allowed"}`. Loopback (`localhost`, `127.0.0.1`, `[::1]`) is the only http exception, so `wrangler dev` works.
 
 #### 2.1.3 `WORKER_URL`
 
@@ -784,8 +785,8 @@ The Worker sets the following security headers on every JSON response (see `SECU
 
 ### 6.7 CORS behavior
 
-- Browser requests must include `Origin: <ALLOWED_ORIGIN>` (exact match).
-- Empty `Origin` (server-to-server, curl) is **allowed** so the Worker can be tested locally.
+- Browser requests must carry an `Origin` that is in the allowed set — `ALLOWED_ORIGIN` plus any `worker.origins` — matched by exact string equality on a normalized origin. An origin outside the set is refused with `403 {"error":"Origin is not allowed"}` before any logic runs.
+- Empty `Origin` (server-to-server, curl) is **allowed** and treated as the primary origin, so the Worker can be tested locally.
 - Successful responses include `Access-Control-Allow-Origin: <request-origin>`, `Access-Control-Allow-Credentials: true`, and `Vary: Origin`.
 - Preflight `OPTIONS` requests are answered with `Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS` and `Access-Control-Allow-Headers: Authorization, Content-Type`.
 

@@ -1457,7 +1457,7 @@ Redeploy the Worker (`npm run deploy`). The Content page will work after the bin
 The shell shows a spinner while `adminApi.me()` is in flight. If it never resolves:
 
 1. Check the Worker is up: `curl https://<worker-domain>/v1/health`.
-2. Check the browser console for a CORS error — your `ALLOWED_ORIGIN` may not match the domain you're visiting.
+2. Check the browser console for a CORS error — the domain you're visiting may not be in the Worker's allowed set (`ALLOWED_ORIGIN`, plus any `worker.origins` in the instance config).
 3. Check `sessionStorage` for a stale token — clear it and sign in again.
 4. Check the Worker logs (`cd cloudflare/worker && npm run tail`).
 

@@ -92,6 +92,22 @@ never a prefix or suffix: `https://d2027.example.com.evil.test` and
 `https://xd2027.example.com` are different origins. An origin outside the set
 is refused, not defaulted.
 
+**The https wall, and what it looks like when you hit it.** A public origin that
+is not `https` normalizes to nothing, so it is dropped from the set. If that was
+the primary `ALLOWED_ORIGIN`, the set is empty and the deployment serves no
+browser at all. That is deliberate: the session bearer and the refresh token
+ride on every request, so a plain-http public origin leaks them, and it is not a
+configuration choice worth honouring. The failure is loud but not
+self-explanatory. Every browser request gets
+`403 {"error":"Origin is not allowed"}`, preflight included, so the console
+shows a CORS error and nothing about `ALLOWED_ORIGIN`. A request with no
+`Origin` header — curl, a health check — clears the origin gate and instead
+answers `503 {"error":"ALLOWED_ORIGIN must use https for a public host"}`, which
+is the message to look for when the browser error is all you can see. Loopback
+is exempt (`localhost`, `127.0.0.1`, `[::1]`, `*.localhost`), so `wrangler dev`
+over http keeps working. To serve a host, give it a certificate and set it as
+`https://`.
+
 The five places that compare an origin all read that one set: CORS, the OAuth
 return URL, the Google error redirect, the Turnstile hostname and the static OG
 image redirect. A request with no `Origin` header (curl, a health check, a cron

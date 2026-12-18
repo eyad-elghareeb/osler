@@ -142,9 +142,11 @@ OAuth redirect responses (302s from `/v1/auth/google/start` and `/v1/auth/google
 
 ### CORS
 
-The Worker is locked to a single `ALLOWED_ORIGIN` (set in `wrangler.toml`). Requests carrying an `Origin` header that does not match are rejected with `403 {"error":"Origin is not allowed"}` before any logic runs.
+The Worker answers on any origin in its allowed set. `ALLOWED_ORIGIN` (set in `wrangler.toml`) is the deployment's primary origin and is always in the set; a deployment serving more than one hostname adds the rest under `worker.origins` in the instance config document (see [cohort-tenancy.md](cohort-tenancy.md#subdomains)). Requests carrying an `Origin` header outside that set are rejected with `403 {"error":"Origin is not allowed"}` before any logic runs.
 
-**Empty Origin** (server-to-server calls, curl without `Origin`) is treated as the allowed origin so you can exercise the API from scripts. Browsers always send `Origin` on cross-origin requests.
+The comparison is exact string equality on a normalized origin, never a prefix or suffix match, and an entry that is not a bare origin — a path, a query, plain http on a public host, or a host with no scheme — is dropped rather than widened into something that matches more than the operator meant. A dropped `ALLOWED_ORIGIN` leaves the set empty, which admits nothing: browser requests get the `403` above, and requests with no `Origin` header get `503 {"error":"ALLOWED_ORIGIN must use https for a public host"}`. Loopback (`localhost`, `127.0.0.1`, `[::1]`) is exempt from the https rule so `wrangler dev` works.
+
+**Empty Origin** (server-to-server calls, curl without `Origin`) is treated as the primary origin so you can exercise the API from scripts. Browsers always send `Origin` on cross-origin requests.
 
 `OPTIONS` preflight requests get an empty `204 No Content` response with the CORS headers and never reach route logic.
 
@@ -606,7 +608,7 @@ Initiate the Google OAuth 2.0 redirect flow. Generates a state + nonce, persists
 
 | Name | Type | Required | Constraints |
 | --- | --- | --- | --- |
-| `returnTo` | string | yes | Must be a parseable URL whose `origin` exactly matches `ALLOWED_ORIGIN`. Used to redirect the user back to the app after the OAuth round-trip. |
+| `returnTo` | string | yes | Must be a parseable URL whose `origin` is in the Worker's allowed set — `ALLOWED_ORIGIN` or one of `worker.origins` — matched by exact string equality after normalization. Used to redirect the user back to the app after the OAuth round-trip, so a student who started on a cohort's hostname lands back on that hostname. |
 
 #### Example request
 
@@ -639,7 +641,7 @@ Missing or invalid `returnTo` — `400`:
 { "error": "Invalid return URL" }
 ```
 
-The same `400` is returned if `returnTo`'s origin does not match `ALLOWED_ORIGIN`.
+The same `400` is returned if `returnTo`'s origin is not in the allowed set (`ALLOWED_ORIGIN` or one of `worker.origins`).
 
 ---
 
@@ -680,10 +682,10 @@ The handoff ticket is a single-use, 5-minute-TTL opaque string. The frontend ext
 There are no JSON error responses — on any failure (missing state, expired state, bad code, ID-token verification failure), the Worker redirects to:
 
 ```
-<ALLOWED_ORIGIN>/?cloudAuthError=google
+<request origin>/?cloudAuthError=google
 ```
 
-(or `<returnTo>/?cloudAuthError=google` if state was valid but the token exchange failed). The frontend shows a generic "Google sign-in failed" message and lets the user retry.
+(that is the `Origin` the request carried, so a student on a cohort's hostname stays on it; without an `Origin` header it is the primary `ALLOWED_ORIGIN`). Or `<returnTo>/?cloudAuthError=google` if state was valid but the token exchange failed. The frontend shows a generic "Google sign-in failed" message and lets the user retry.
 
 ---
 
@@ -3280,7 +3282,7 @@ A `403` means you are authenticated but not allowed to do the thing. Common caus
 | --- | --- | --- |
 | Wrong role | `student` calling `/v1/admin/*` | Hide the admin UI; show "you do not have access" |
 | `content_admin` accessing another user's draft | `GET /v1/admin/content/<someone-else's-id>` when status≠`published` | Hide the link; show ownership error |
-| Wrong Origin | Cross-origin request from a non-`ALLOWED_ORIGIN` site | This is a deployment misconfiguration; fix `ALLOWED_ORIGIN` in `wrangler.toml` |
+| Wrong Origin | Cross-origin request from a site outside the allowed set (`ALLOWED_ORIGIN` plus `worker.origins`) | This is a deployment misconfiguration; fix `ALLOWED_ORIGIN` in `wrangler.toml` or add the origin to `worker.origins` in the instance config |
 | Token role is `student` but route requires `admin` | Promote the user via D1 | Show "insufficient privileges" |
 
 ### Validation errors (`400`)
@@ -3382,7 +3384,7 @@ Browsers send an `OPTIONS` preflight before any non-simple cross-origin request.
 
 If your client sees CORS errors:
 
-1. Confirm the request `Origin` matches `ALLOWED_ORIGIN` exactly (including scheme and port).
+1. Confirm the request `Origin` is in the allowed set exactly — `ALLOWED_ORIGIN` plus any `worker.origins`, scheme and port included. A near miss (a trailing slash on the config entry is fine, a subdomain or a port is not) is refused.
 2. Check that the request includes `Origin` header (browsers do; curl does not unless you add `-H "Origin: ..."`).
 3. Verify the Worker is deployed and `/v1/health` returns 200.
 

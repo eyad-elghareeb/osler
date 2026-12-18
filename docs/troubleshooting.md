@@ -228,12 +228,13 @@ Then redeploy. If you intentionally don't use the admin content workflow, commen
 
 **Symptom.** Browser console shows `blocked by CORS policy: No 'Access-Control-Allow-Origin' header` for every API call.
 
-**Likely cause.** `ALLOWED_ORIGIN` in `wrangler.toml` doesn't exactly match the browser origin (scheme + host + port). Common pitfalls: `http://` vs `https://`, trailing slash, `www.` prefix mismatch, or using the Pages preview URL while `ALLOWED_ORIGIN` is set to the production URL.
+**Likely cause.** The browser origin is not in the Worker's allowed set — `ALLOWED_ORIGIN` in `wrangler.toml` plus any `worker.origins` in the instance config. Common pitfalls: `http://` vs `https://` (a public origin must be https, or it is dropped and the set can be empty), `www.` prefix mismatch, a path or query pasted into a config entry (dropped rather than widened), or using a Pages/Vercel preview URL that was never added to `worker.origins`.
 
-**Diagnose.** Open the Network tab and read the `Origin` request header on a failing call. Compare it byte-for-byte with:
+**Diagnose.** Open the Network tab and read the `Origin` request header on a failing call. Compare it with the set:
 
 ```bash
 grep ALLOWED_ORIGIN cloudflare/worker/wrangler.toml
+grep -A5 '"origins"' _osler.config.json
 ```
 
 **Fix.** Set the exact origin and redeploy:
@@ -247,7 +248,7 @@ ALLOWED_ORIGIN = "https://your-app.pages.dev"
 cd cloudflare/worker && npm run deploy
 ```
 
-The Worker supports **one** origin only. If you need staging + production, deploy a second Worker for each environment with its own `ALLOWED_ORIGIN`.
+The set matches exact origins, not patterns: there is no wildcard, so every hostname is its own entry. Adding a staging URL to the same Worker still shares that Worker's database and sessions, so for staging against the same data, deploy a second Worker with its own `ALLOWED_ORIGIN`.
 
 ### 2.5 Worker returns `500` from `/v1/auth/*` with `JWT_SECRET is not defined`
 
@@ -1178,12 +1179,13 @@ routes = [
 
 **Symptom.** Vercel preview URL (`your-app-git-feature.vercel.app`) can't call the API; browser shows CORS error.
 
-**Likely cause.** The Worker's `ALLOWED_ORIGIN` is a single origin (your production URL). Vercel preview URLs are different origins.
+**Likely cause.** The Worker admits only the origins in its allowed set, and a Vercel preview URL is a different origin that is not in it. The set matches exact origins rather than patterns, so a preview cannot be covered by a wildcard.
 
-**Fix.** This is a known limitation. Options:
+**Fix.** This is a known limitation: preview URLs change with the branches, and each one is a separate entry. Options:
 1. Don't use Vercel previews for backend-dependent features.
-2. Deploy a second Worker for the preview environment with `ALLOWED_ORIGIN` set to the Vercel preview URL.
-3. Use a custom domain per branch (Vercel Pro feature) and update `ALLOWED_ORIGIN` per environment.
+2. Add the specific preview URL to `worker.origins` in the instance config while you need it, and remove it afterwards.
+3. Deploy a second Worker for the preview environment with `ALLOWED_ORIGIN` set to the Vercel preview URL.
+4. Use a custom domain per branch (Vercel Pro feature) and update `ALLOWED_ORIGIN` per environment.
 
 ### 10.7 Self-hosted: Caddy fails to provision TLS ("TLS-ALPN-01 challenge failed")
 

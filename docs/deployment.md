@@ -654,11 +654,11 @@ npm run deploy
 2. Follow Vercel's DNS instructions (typically an A record or CNAME)
 3. Update Worker `ALLOWED_ORIGIN` and `APP_ORIGIN` to your custom domain, redeploy Worker
 
-> **Note on preview deploys:** Vercel preview deploys have unique URLs (`your-app-git-feature-username.vercel.app`). The Worker's CORS only allows a single `ALLOWED_ORIGIN`, so preview deployments will not be able to reach the production Worker. Options:
+> **Note on preview deploys:** Vercel preview deploys have unique URLs (`your-app-git-feature-username.vercel.app`), and each one is a separate origin. The Worker admits only the origins in its allowed set, so a preview cannot reach it until that URL is listed. The set matches exact origins, not patterns, so there is no wildcard for previews and every preview URL is one more entry. Options:
 >
 > - Use the production URL for testing the cloud backend
+> - Add the specific preview URL to `worker.origins` in the instance config (`ALLOWED_ORIGIN` plus any `worker.origins`; see [`cohort-tenancy.md`](./cohort-tenancy.md#subdomains))
 > - Set up a separate preview Worker per branch with its own `ALLOWED_ORIGIN`
-> - Add a comma-separated allow-list by editing the Worker's CORS handler in `src/index.ts`
 
 ### Step 5: Smoke-test
 

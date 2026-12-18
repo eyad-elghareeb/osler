@@ -174,7 +174,7 @@ Use this option if you want Vercel's superior Next.js DX (preview deployments, e
 
 Follow the same steps as [Option A, Step 1](#step-1-deploy-the-worker-backend). Update `wrangler.toml` → `ALLOWED_ORIGIN` to your Vercel domain (e.g. `https://your-app.vercel.app`).
 
-> **Note**: Vercel preview deployments have unique URLs (`your-app-git-feature-username.vercel.app`). The Worker's CORS only allows a single `ALLOWED_ORIGIN`, so preview deployments will not be able to reach the Worker. Use Vercel's production URL or set up a custom domain per environment.
+> **Note**: Vercel preview deployments have unique URLs (`your-app-git-feature-username.vercel.app`), and each one is a separate origin. The Worker admits only the origins in its allowed set — `ALLOWED_ORIGIN` plus any `worker.origins` in the instance config — so a preview deployment cannot reach the Worker until its own URL is listed there. The set matches exact origins, not patterns, so there is no wildcard for previews today: every preview URL is one more entry, and those URLs change as branches come and go. Add the specific URL of a preview you use regularly, and otherwise point previews at the production URL or give the preview its own Worker.
 
 ---
 

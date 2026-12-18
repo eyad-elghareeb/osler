@@ -256,7 +256,7 @@ The audit log is append-only by application convention (no `UPDATE` or `DELETE` 
 
 ### CORS
 
-The Worker's CORS is locked to a single `ALLOWED_ORIGIN` configured in `wrangler.toml`. Requests with an `Origin` header that doesn't match are rejected with HTTP 403. Empty Origin (server-to-server / curl) is treated as the allowed origin so the worker can be tested locally.
+The Worker's CORS admits only the deployment's allowed set — `ALLOWED_ORIGIN` in `wrangler.toml` plus any `worker.origins` in the instance config — matched by exact string equality on a normalized origin, never a prefix or suffix. Requests carrying an `Origin` outside the set are rejected with HTTP 403 before any logic runs. A config entry that is not a bare https origin is dropped rather than widened, so a dropped `ALLOWED_ORIGIN` refuses every browser until it is fixed. Empty Origin (server-to-server / curl) is treated as the primary origin so the worker can be tested locally.
 
 Multiple origins are not supported. If you need multiple frontends (e.g., staging + production), deploy separate Workers per environment.
 
