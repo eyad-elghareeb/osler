@@ -37,6 +37,13 @@ export interface SyncPreviewSummary {
   senderName: string;
   packCount: number;
   progressCount: number;
+  /** Notes, ink, bookmarks and settings also merge on accept; the dialog names
+   *  them so the user is not told a merge is packs and sessions only. */
+  noteCount: number;
+  annotationCount: number;
+  bookmarkCount: number;
+  settingsCount: number;
+  annotationsOmitted: number | null;
 }
 
 export interface IncomingSyncRequest {
@@ -471,6 +478,11 @@ export class NetworkTransport {
         senderName: this.pairedLabel,
         packCount: summary?.packCount ?? 0,
         progressCount: summary?.progressCount ?? 0,
+        noteCount: summary?.noteCount ?? 0,
+        annotationCount: summary?.annotationCount ?? 0,
+        bookmarkCount: summary?.bookmarkCount ?? 0,
+        settingsCount: summary?.settingsCount ?? 0,
+        annotationsOmitted: summary?.annotationsOmitted ?? null,
       };
       const receivedAt = Date.now();
       this.callbacks.onIncomingRequest({

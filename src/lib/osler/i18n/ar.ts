@@ -2580,6 +2580,8 @@ export const ar = {
     "sync.network.joinRoom": "انضم",
     "sync.network.incomingTitle": "طلب مزامنة وارد",
     "sync.network.incomingFrom": "يريد {name} إرسال بيانات مذاكرته إليك.",
+    "sync.network.incomingAlso": "سيُدمج أيضًا: {notes} ملاحظة، و{annotations} تعليقًا مرسومًا، و{bookmarks} مقالًا محفوظًا، و{settings} إعدادًا.",
+    "sync.network.incomingAnnotationsOmitted": "لم يُرسل هذا الجهاز {n} من التعليقات المرسومة لأن حجمها أكبر من أن يُنقل.",
     "sync.network.incomingSummary": "سيتم دمج {packs} حزمة · {progress} جلسة في جهازك.",
     "sync.network.accept": "قبول ودمج",
     "sync.network.decline": "رفض",

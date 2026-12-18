@@ -2585,6 +2585,8 @@ export const en = {
     "sync.network.joinRoom": "Join",
     "sync.network.incomingTitle": "Incoming sync request",
     "sync.network.incomingFrom": "{name} wants to send you their study data.",
+    "sync.network.incomingAlso": "Also merging: {notes} notes, {annotations} ink annotations, {bookmarks} bookmarked articles, {settings} settings.",
+    "sync.network.incomingAnnotationsOmitted": "This device left {n} ink annotations out of what it sent; they were too large to transfer.",
     "sync.network.incomingSummary": "{packs} packs · {progress} sessions will be merged into your device.",
     "sync.network.accept": "Accept & merge",
     "sync.network.decline": "Decline",

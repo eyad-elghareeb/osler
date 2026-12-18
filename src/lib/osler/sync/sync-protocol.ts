@@ -82,6 +82,15 @@ export interface SyncPreview {
   packCount: number;
   progressCount: number;
   packs: Array<{ uid: string; name: string; attempted: number }>;
+  /** The kinds the offer also carries. The accept dialog used to describe a
+   *  merge by packs and sessions alone, so a peer sending ink, bookmarks and
+   *  settings showed none of them before the user accepted. */
+  noteCount: number;
+  annotationCount: number;
+  bookmarkCount: number;
+  settingsCount: number;
+  /** Set when the sender's ink was too large to include. */
+  annotationsOmitted: number | null;
 }
 
 export function encode(payload: SyncPayload): string {
@@ -184,6 +193,11 @@ export function preview(wire: string): SyncPreview | null {
       packCount: 0,
       progressCount: 0,
       packs: [],
+      noteCount: 0,
+      annotationCount: 0,
+      bookmarkCount: 0,
+      settingsCount: 0,
+      annotationsOmitted: null,
     };
     for (const key of Object.keys(payload.data)) {
       if (key.startsWith("osler_progress_")) {
@@ -197,6 +211,19 @@ export function preview(wire: string): SyncPreview | null {
       }
       if (key.startsWith("osler_sessions_")) {
         preview.progressCount++;
+      }
+      if (key === "osler_notes") {
+        preview.noteCount = Array.isArray(payload.data[key]) ? (payload.data[key] as unknown[]).length : 0;
+      } else if (key === "osler_annotations") {
+        preview.annotationCount = Object.keys((payload.data[key] as Record<string, unknown>) ?? {}).length;
+      } else if (key === "osler_bookmarks") {
+        preview.bookmarkCount = Object.keys((payload.data[key] as Record<string, unknown>) ?? {}).length;
+      } else if (key === "osler_settings") {
+        preview.settingsCount = Object.keys((payload.data[key] as Record<string, unknown>) ?? {}).length;
+      } else if (key === "osler_annotations_omitted") {
+        const marker = payload.data[key] as { count?: unknown } | null;
+        const n = Number(marker?.count);
+        preview.annotationsOmitted = Number.isFinite(n) && n > 0 ? n : 0;
       }
     }
     return preview;

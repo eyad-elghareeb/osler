@@ -158,6 +158,27 @@ for (const kind of kinds) {
   );
 }
 
+// The P2P accept dialog is the other place a transfer is described before the
+// user commits. It used to say "N packs, M sessions will be merged", which was
+// true and incomplete: notes, ink, bookmarks and settings merged too and were
+// never named.
+const protocol = read("src/lib/osler/sync/sync-protocol.ts");
+const transport = read("src/lib/osler/sync/network-transport.ts");
+const netPanel = read("src/components/osler/sync/network-sync-panel.tsx");
+for (const field of ["noteCount", "annotationCount", "bookmarkCount", "settingsCount", "annotationsOmitted"]) {
+  check(protocol.includes(`${field}:`), `SyncPreview must report ${field}`);
+  check(transport.includes(`${field}:`), `SyncPreviewSummary must report ${field}`);
+  check(new RegExp(`preview\\.${field}`).test(protocol), `preview() must compute ${field}`);
+  check(new RegExp(`summary\\?\\.${field}`).test(transport), `the transport must forward ${field}`);
+}
+check(netPanel.includes('t("sync.network.incomingAlso"'), "the accept dialog must name the other kinds");
+check(netPanel.includes('t("sync.network.incomingAnnotationsOmitted"'), "the accept dialog must warn about omitted ink");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  for (const key of ["sync.network.incomingAlso", "sync.network.incomingAnnotationsOmitted"]) {
+    check(read(dict).includes(`"${key}"`), `${dict} is missing ${key}`);
+  }
+}
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} backup-coverage problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);

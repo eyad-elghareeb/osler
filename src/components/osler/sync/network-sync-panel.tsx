@@ -237,12 +237,27 @@ function NetworkSyncPanelInner() {
                   <p className="text-xs text-muted-foreground mb-1">
                     {t("sync.network.incomingFrom", { name: req.preview.senderName })}
                   </p>
-                  <p className="text-xs text-muted-foreground mb-3">
+                  <p className="text-xs text-muted-foreground mb-1">
                     {t("sync.network.incomingSummary", {
                       packs: req.preview.packCount,
                       progress: req.preview.progressCount,
                     })}
                   </p>
+                  {(req.preview.noteCount + req.preview.annotationCount + req.preview.bookmarkCount + req.preview.settingsCount) > 0 && (
+                    <p className="text-xs text-muted-foreground mb-1">
+                      {t("sync.network.incomingAlso", {
+                        notes: req.preview.noteCount,
+                        annotations: req.preview.annotationCount,
+                        bookmarks: req.preview.bookmarkCount,
+                        settings: req.preview.settingsCount,
+                      })}
+                    </p>
+                  )}
+                  {req.preview.annotationsOmitted !== null && (
+                    <p className="text-xs text-warning mb-1">
+                      {t("sync.network.incomingAnnotationsOmitted", { n: req.preview.annotationsOmitted })}
+                    </p>
+                  )}
                   {(() => {
                     const ageSec = Math.max(0, Math.floor((Date.now() - req.receivedAt) / 1000));
                     const age = ageSec < 60
