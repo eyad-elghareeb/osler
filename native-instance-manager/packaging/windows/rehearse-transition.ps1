@@ -88,6 +88,10 @@ function Show-TransitionError {
     } else {
         Write-Output 'TRANSITION ERROR: the controller left no reason file.'
     }
+    $bridgeLog = Join-Path $config 'profile-bridge.log'
+    if (Test-Path -LiteralPath $bridgeLog) {
+        Write-Output ('BRIDGE LOG: ' + (Get-Content -Raw -LiteralPath $bridgeLog).Trim())
+    }
 }
 function Show-ProcessTree([int]$Id, [string]$Indent, [int]$Depth = 0) {
     # Windows reuses process ids, so a parent id can point at an unrelated

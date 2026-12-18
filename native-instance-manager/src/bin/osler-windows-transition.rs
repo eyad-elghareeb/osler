@@ -18,7 +18,7 @@ mod windows {
             process::CommandExt,
         },
         path::{Path, PathBuf},
-        process::{Child, Command},
+        process::{Child, Command, Stdio},
         time::{Duration, Instant},
     };
     use windows_sys::Win32::{
@@ -581,12 +581,27 @@ mod windows {
         };
         let result = (|| {
             let settings = if copy_storage(local.data_local_dir(), &stage)? {
+                // The bridge runs without a window, so its own words are the only
+                // way to tell a slow start from a broken one.
+                let log = config.join("profile-bridge.log");
+                let out = fs::File::create(&log).map_err(|e| e.to_string())?;
+                let err = out.try_clone().map_err(|e| e.to_string())?;
                 let mut child = Command::new(&bridge)
                     .arg(&stage)
                     .creation_flags(CREATE_NO_WINDOW)
+                    .stdout(Stdio::from(out))
+                    .stderr(Stdio::from(err))
                     .spawn()
                     .map_err(|e| e.to_string())?;
-                wait(&mut child, Duration::from_secs(75))?;
+                if let Err(error) = wait(&mut child, Duration::from_secs(75)) {
+                    let said = fs::read_to_string(&log).unwrap_or_default();
+                    let said = said.trim();
+                    return Err(if said.is_empty() {
+                        error
+                    } else {
+                        format!("{error} {said}")
+                    });
+                }
                 let exported = fs::read(stage.join("legacy-ui.json"))
                     .map_err(|_| "No valid profile export was produced.")?;
                 let profile = TauriProfile::parse(&exported)?;
