@@ -44,6 +44,8 @@ export const arAdmin = {
     "admin.analysis.class.item_defect": "سؤال غير عادل",
     "admin.analysis.class.no_explanation": "بلا شرح",
     "admin.analysis.class.duplicate_option": "خيار مكرر",
+    "admin.banks.questions.draft": "مسودة",
+    "admin.banks.questions.published": "منشور",
     "admin.banks.questions.title": "{name}: الأسئلة",
     "admin.banks.questions.subtitle": "أسئلة هذا البنك. السؤال المستورد يحتفظ بالأرقام التي نشرها مصدره، والتعديل لا يعيد كتابتها.",
     "admin.banks.questions.search": "ابحث في نص السؤال",
