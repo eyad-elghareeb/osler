@@ -1,0 +1,214 @@
+/**
+ * Cohorts — the tenant dimension inside one deployment.
+ *
+ * A deployment is one school: one Worker, one core database, one exams
+ * database, one content bucket. A **cohort** is one batch inside it (2026,
+ * 2027, …), and it is the unit everything a batch owns hangs off: its content
+ * tree, its search slice, its question banks, its invites, its guest
+ * credentials. Several years, each with several content types, is therefore
+ * cohort × category — not a deployment per year.
+ *
+ * Three rules keep this cheap and keep the single-cohort instance byte-for-byte
+ * unchanged:
+ *
+ * 1. **The default cohort is the instance.** `tenantPrefix()` returns "" for
+ *    it, so every storage key, cache key and credential minted on today's
+ *    instance stays exactly as it is. A cohort only ever adds a prefix.
+ * 2. **The host is the only input.** The cohort is resolved once per request
+ *    from the Host header, out of the same cached config read the plan flag
+ *    already does, so a new cohort is a config row and not a deploy. An
+ *    unmapped host resolves to the default cohort, which is the behaviour the
+ *    instance has always had.
+ * 3. **Isolation is decided in one place per surface.** Storage keys go
+ *    through `scopedBucket`, credentials carry a cohort claim checked by
+ *    `cohortClaimMatches`, and cache keys go through `cohortCacheKey`. Nothing
+ *    else is allowed to build a tenant-scoped key by hand.
+ */
+
+export const DEFAULT_COHORT = "default";
+
+/** Cohort ids become part of storage and cache keys, so they are constrained
+ *  to what is unambiguous there: lowercase, digits and dashes. */
+const COHORT_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+/** The instance config is the one document that must never be prefixed: it is
+ *  the file that says which cohorts exist, so a cohort host reading its own
+ *  prefix would find nothing and fall back to defaults — which is how
+ *  invite-only would silently switch itself off on a subdomain. Everything
+ *  else, including the curriculum doc, may be per cohort. */
+const INSTANCE_KEY = /^_osler\.config\.json$/;
+
+export interface CohortSettings {
+  /** The cohort an unmapped host resolves to. `default` unless configured. */
+  defaultCohort: string;
+  /** Lowercased hostname → cohort id. */
+  hosts: Record<string, string>;
+  /** Every cohort id this instance knows, default first. Used by the cron
+   *  sweep so a non-default cohort's index is refreshed like the others. */
+  ids: string[];
+}
+
+export const EMPTY_COHORTS: CohortSettings = { defaultCohort: DEFAULT_COHORT, hosts: {}, ids: [DEFAULT_COHORT] };
+
+export function normalizeHost(host: string): string {
+  return (host || "").trim().toLowerCase().replace(/\.$/, "").replace(/:\d+$/, "");
+}
+
+/** A hostname that can actually arrive in a Host header. A config entry that
+ *  cannot is dropped rather than kept as a mapping that never matches (and
+ *  never explains itself). */
+const HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
+
+function normalizeCohort(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const id = value.trim().toLowerCase();
+  return COHORT_ID.test(id) ? id : null;
+}
+
+/**
+ * Parse `worker.cohorts` out of the instance config.
+ *
+ * Every failure is a fallback, never a throw: an instance that has never
+ * configured cohorts, or one with a typo in it, keeps working as the
+ * single-cohort instance it was. That is the same rule invite-only mode
+ * follows, and for the same reason — a config typo must not be able to lock a
+ * running instance.
+ */
+export function parseCohortSettings(raw: unknown): CohortSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return EMPTY_COHORTS;
+  const config = raw as { default?: unknown; hosts?: unknown };
+  const defaultCohort = normalizeCohort(config.default) ?? DEFAULT_COHORT;
+  const hosts: Record<string, string> = {};
+  if (config.hosts && typeof config.hosts === "object" && !Array.isArray(config.hosts)) {
+    for (const [rawHost, rawId] of Object.entries(config.hosts as Record<string, unknown>)) {
+      const host = normalizeHost(rawHost);
+      const id = normalizeCohort(rawId);
+      if (!host || !HOSTNAME.test(host) || !id) continue;
+      hosts[host] = id;
+    }
+  }
+  const ids: string[] = [defaultCohort];
+  for (const id of Object.values(hosts)) if (!ids.includes(id)) ids.push(id);
+  return { defaultCohort, hosts, ids };
+}
+
+/** The cohort a request host belongs to. An unmapped host is the default
+ *  cohort — never an error, never an empty site. */
+export function cohortForHost(host: string, settings: CohortSettings = EMPTY_COHORTS): string {
+  return settings.hosts[normalizeHost(host)] ?? settings.defaultCohort;
+}
+
+/** The storage prefix for a cohort, or "" for the default one. */
+export function tenantPrefix(cohort: string, settings: CohortSettings = EMPTY_COHORTS): string {
+  const id = normalizeCohort(cohort) ?? settings.defaultCohort;
+  return id === settings.defaultCohort ? "" : `tenants/${id}/`;
+}
+
+/**
+ * Does a credential's cohort claim cover this request's cohort?
+ *
+ * A claim minted before cohorts existed carries no cohort, and means the
+ * default cohort: those credentials keep working on the instance-wide content
+ * they were issued for, and stop at any other cohort's door.
+ */
+export function cohortClaimMatches(claimed: string | null | undefined, current: string, defaultCohort: string = DEFAULT_COHORT): boolean {
+  const claim = normalizeCohort(claimed) ?? defaultCohort;
+  return claim === (normalizeCohort(current) ?? defaultCohort);
+}
+
+/**
+ * May a signed-in student read this request's content?
+ *
+ * On the default cohort the answer is yes for any student, which is exactly
+ * what the content gate has always done and what keeps an instance that uses
+ * `cohort_id` only for exam grouping working untouched. On a cohort host the
+ * student's own cohort has to be that cohort. Staff roles are decided by the
+ * caller, which owns the role table.
+ */
+export function studentCohortAllowed(userCohort: string | null | undefined, current: string, defaultCohort: string = DEFAULT_COHORT): boolean {
+  if ((normalizeCohort(current) ?? defaultCohort) === defaultCohort) return true;
+  return cohortClaimMatches(userCohort, current, defaultCohort);
+}
+
+/**
+ * A bucket view scoped to one cohort.
+ *
+ * Every content key in the Worker is built by hand at the call site (there are
+ * close to a hundred of them), so scoping them one by one would be a hundred
+ * chances to miss one. Wrapping the binding instead means the handlers keep
+ * writing `content-files/<category>/…` and cannot tell the difference: reads,
+ * writes, deletes, listings and multipart uploads all go through the prefix,
+ * and listings come back with the prefix stripped so the key parsing above
+ * them keeps working.
+ *
+ * Instance-level documents (`_osler.*`) pass through unprefixed on purpose —
+ * see INSTANCE_KEY.
+ */
+export function scopedBucket(bucket: R2Bucket, prefix: string): R2Bucket {
+  if (!prefix) return bucket;
+  const toKey = (key: string) => (INSTANCE_KEY.test(key) ? key : prefix + key);
+  const fromKey = (key: string) => (key.startsWith(prefix) ? key.slice(prefix.length) : key);
+  const stripKey = <T>(object: T): T => {
+    const key = (object as { key?: unknown } | null)?.key;
+    return typeof key === "string" ? ({ ...(object as object), key: fromKey(key) } as T) : object;
+  };
+  return new Proxy(bucket, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function") return value;
+      switch (prop) {
+        case "get":
+        case "head":
+        case "put":
+        case "createMultipartUpload":
+        case "resumeMultipartUpload":
+          return (key: string, ...rest: unknown[]) => value.call(target, toKey(key), ...rest);
+        case "delete":
+          return (keys: string | string[], ...rest: unknown[]) =>
+            value.call(target, Array.isArray(keys) ? keys.map(toKey) : toKey(keys), ...rest);
+        case "list": {
+          return async (options: { prefix?: string } & Record<string, unknown> = {}) => {
+            const listed = await value.call(target, { ...options, prefix: toKey(options.prefix ?? "") });
+            return {
+              ...listed,
+              objects: (listed?.objects ?? []).map(stripKey),
+              delimitedPrefixes: (listed?.delimitedPrefixes ?? []).map(fromKey),
+            };
+          };
+        }
+        default:
+          return value.bind(target);
+      }
+    },
+  });
+}
+
+/** The tenant-scoped view of the Worker environment. `COHORT` is the cohort
+ *  this request belongs to; `COHORT_DEFAULT` is the instance's default, so a
+ *  handler can tell "instance-wide content" from "a cohort's content" without
+ *  another config read. */
+export type TenantEnv<T> = T & { COHORT: string; COHORT_DEFAULT: string };
+
+export function withCohort<T extends { CONTENT?: R2Bucket }>(env: T, cohort: string, settings: CohortSettings = EMPTY_COHORTS): TenantEnv<T> {
+  const id = normalizeCohort(cohort) ?? settings.defaultCohort;
+  const scoped = { ...env, COHORT: id, COHORT_DEFAULT: settings.defaultCohort } as TenantEnv<T>;
+  const prefix = tenantPrefix(id, settings);
+  if (prefix && env.CONTENT) scoped.CONTENT = scopedBucket(env.CONTENT, prefix);
+  return scoped;
+}
+
+/**
+ * The edge-cache key for a request path.
+ *
+ * Cache keys are built on a fixed internal origin, so the request's own host is
+ * not part of them — two cohorts asking for the same manifest would otherwise
+ * share one entry and one of them would be served the other's. The default
+ * cohort keeps the bare path (so nothing already cached is stranded); every
+ * other cohort gets its own namespace.
+ */
+export function cohortCacheKeyPath(pathAndQuery: string, cohort: string, defaultCohort: string = DEFAULT_COHORT): string {
+  const id = normalizeCohort(cohort) ?? defaultCohort;
+  if (id === defaultCohort) return pathAndQuery;
+  const path = pathAndQuery.startsWith("/") ? pathAndQuery : `/${pathAndQuery}`;
+  return `/c/${id}${path}`;
+}

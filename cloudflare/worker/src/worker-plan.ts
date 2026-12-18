@@ -15,6 +15,7 @@
 
 import { readConfigForRequest } from "./caching";
 import { ACCESS_OPEN, parseAccessSettings, type AccessSettings } from "./access";
+import { EMPTY_COHORTS, parseCohortSettings, type CohortSettings } from "./tenant";
 
 export interface PlanEnv {
   CONTENT?: R2Bucket;
@@ -27,7 +28,7 @@ export const PAID_BUDGET = 900;
 export const MAX_BUDGET = 900;
 const PLAN_TTL_MS = 60_000;
 
-let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; at: number } | null = null;
+let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; cohorts: CohortSettings; at: number } | null = null;
 
 /** Refresh the cached plan flag from admin config. Call once per request
  *  (await it early in the fetch handler); the TTL keeps it to one read/minute
@@ -36,7 +37,7 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
   const now = Date.now();
   if (planMemory && now - planMemory.at < PLAN_TTL_MS) return;
   try {
-    const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown } }>(env);
+    const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown } }>(env);
     // readWorkerConfig returns null on ANY read failure. Keep the last known
     // plan in that case instead of silently dropping a paid instance to the
     // 40-op free ledger for a minute.
@@ -49,6 +50,10 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
       // guest gates check it on the hot path, and a mode change reaches the
       // instance within the same minute as a plan change.
       access: parseAccessSettings(cfg?.worker?.access),
+      // Cohorts ride the same read for the same reason: the host→cohort map is
+      // needed on the first line of every request, and it must never cost a
+      // second R2 read on the hot path.
+      cohorts: parseCohortSettings(cfg?.worker?.cohorts),
       at: now,
     };
   } catch {
@@ -61,6 +66,13 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
  *  instance is open, which is the behaviour it has always had. */
 export function accessSettings(): AccessSettings {
   return planMemory?.access ?? ACCESS_OPEN;
+}
+
+/** The instance's cohort map, from the same cached read. Before the first
+ *  successful read — and after a failed one — this is the single default
+ *  cohort, which is the behaviour the instance has always had. */
+export function cohortSettings(): CohortSettings {
+  return planMemory?.cohorts ?? EMPTY_COHORTS;
 }
 
 export function isPaidPlan(): boolean {
@@ -92,6 +104,6 @@ export function invalidateWorkerPlan(): void {
 }
 
 /** Test seam: set the cached plan and guest epoch without a config read. */
-export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN): void {
-  planMemory = { paid, guestEpoch, access, at: Date.now() };
+export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN, cohorts: CohortSettings = EMPTY_COHORTS): void {
+  planMemory = { paid, guestEpoch, access, cohorts, at: Date.now() };
 }

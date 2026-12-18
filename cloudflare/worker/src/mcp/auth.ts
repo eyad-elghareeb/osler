@@ -25,6 +25,11 @@ export type TokenScope = "admin" | "content_admin" | "student";
 /** Structural subset of the worker Env that the MCP module touches. */
 export interface McpEnv {
   DB: D1Database;
+  /** The cohort the calling request resolved to (see tenant.ts). Set by the
+   *  Worker before it hands its env to the MCP server, so an MCP write made on
+   *  a cohort's host lands in that cohort's tree and registry rows. Absent
+   *  reads as the default cohort. */
+  COHORT?: string;
   /** Dedicated exams database — optional: every exams MCP tool answers
    *  exams_not_configured when the binding is absent (mirrors the HTTP
    *  routes' strict dedicated-DB contract). */

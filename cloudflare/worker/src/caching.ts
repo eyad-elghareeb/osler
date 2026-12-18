@@ -19,6 +19,7 @@
 /** Stable host for Cache API keys. This is a KEY, never a network destination
  *  — nothing is ever fetched from it. Keep it constant across deploys so a
  *  publish can delete the exact entry a student request created. */
+import { DEFAULT_COHORT, cohortCacheKeyPath } from "./tenant";
 export const CACHE_KEY_ORIGIN = "https://osler-cache.internal";
 
 export const WORKER_CONFIG_KEY = "_osler.config.json";
@@ -54,9 +55,15 @@ const DEFAULT_FLAGS: CacheFlags = {
 };
 
 /** Build a GET Request usable as a canonical Cache API key. `pathAndQuery`
- *  must start with `/` and may include a `?v=` marker. */
-export function canonicalCacheKey(pathAndQuery: string): Request {
-  return new Request(`${CACHE_KEY_ORIGIN}${pathAndQuery}`, { method: "GET" });
+ *  must start with `/` and may include a `?v=` marker.
+ *
+ *  The key is built on a fixed internal origin, so the request's own host is
+ *  not in it. On an instance running several cohorts that would let one
+ *  cohort's cached manifest answer another's request, so a non-default cohort
+ *  gets its own namespace under `/c/<cohort>/`. The default cohort keeps the
+ *  bare path, which is what every existing cached entry is keyed under. */
+export function canonicalCacheKey(pathAndQuery: string, cohort?: string, defaultCohort?: string): Request {
+  return new Request(`${CACHE_KEY_ORIGIN}${cohortCacheKeyPath(pathAndQuery, cohort ?? DEFAULT_COHORT, defaultCohort ?? DEFAULT_COHORT)}`, { method: "GET" });
 }
 
 /** Read the admin config through KV when available, falling back to R2.
@@ -147,8 +154,11 @@ export async function readConfigForRequest<T = Record<string, unknown>>(env: Cac
 /** Delete the canonical edge entries a publish must invalidate: the version
  *  stamp and every category manifest. Versioned content/manifest URLs are
  *  immutable (keyed by the new ?v=) and need no eviction; range slices are for
- *  large media that publishing never rewrites. TTL remains the safety net. */
-export async function purgePublishedCache(categories: readonly string[]): Promise<void> {
+ *  large media that publishing never rewrites. TTL remains the safety net.
+ *
+ *  Scoped to the publishing cohort: the default cohort's keys are the bare
+ *  paths they have always been, a named cohort's are under `/c/<cohort>/`. */
+export async function purgePublishedCache(categories: readonly string[], cohort?: string, defaultCohort?: string): Promise<void> {
   const paths = ["/v1/content-version", ...categories.map((c) => `/v1/content-manifests/${c}/manifest.json`)];
-  await Promise.all(paths.map((p) => caches.default.delete(canonicalCacheKey(p)).catch(() => {})));
+  await Promise.all(paths.map((p) => caches.default.delete(canonicalCacheKey(p, cohort, defaultCohort)).catch(() => {})));
 }

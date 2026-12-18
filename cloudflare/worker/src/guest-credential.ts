@@ -68,6 +68,11 @@ export interface GuestIdentity {
   aid: string;
   /** Epoch ms at which the credential stops being accepted. */
   exp: number;
+  /** The cohort the credential was minted for, or null on a credential that
+   *  predates cohorts (which means the instance's default cohort). Content
+   *  routes refuse a credential whose cohort is not the one the request is
+   *  for — see cohortClaimMatches in tenant.ts. */
+  cohort: string | null;
 }
 
 /** A media token carries the same shape as a guest credential: the contributor
@@ -134,6 +139,9 @@ interface SignedClaims {
   aid?: unknown;
   ep?: unknown;
   exp?: unknown;
+  /** The cohort the credential belongs to. Absent on credentials minted
+   *  before cohorts existed, which are read as the default cohort. */
+  coh?: unknown;
 }
 
 /** Sign one claim set. `typ` is what keeps the token kinds apart on the way
@@ -141,8 +149,8 @@ interface SignedClaims {
  *  epoch the token was minted under: bumping `worker.guestEpoch` makes every
  *  token signed before the bump fail verification, which is the revocation
  *  switch (see currentGuestEpoch). */
-async function signClaims(key: string, typ: string, aid: string, exp: number): Promise<string> {
-  const payload = b64url(encoder.encode(JSON.stringify({ v: 1, typ, aid, iat: Date.now(), exp, ep: currentGuestEpoch() })));
+async function signClaims(key: string, typ: string, aid: string, exp: number, cohort?: string | null): Promise<string> {
+  const payload = b64url(encoder.encode(JSON.stringify({ v: 1, typ, aid, iat: Date.now(), exp, ep: currentGuestEpoch(), coh: cohort || null })));
   return `${payload}.${await hmacBytes(key, payload)}`;
 }
 
@@ -172,7 +180,8 @@ async function verifyClaims(key: string, token: string | null | undefined, typ: 
   if (mintedEpoch !== currentGuestEpoch()) return null;
   if (typeof claims.aid !== "string" || !claims.aid || typeof claims.exp !== "number") return null;
   if (claims.exp + Math.max(0, graceMs) <= Date.now()) return null;
-  return { aid: claims.aid, exp: claims.exp };
+  const cohort = typeof claims.coh === "string" && claims.coh ? claims.coh : null;
+  return { aid: claims.aid, exp: claims.exp, cohort };
 }
 
 /** Mint a credential. Returns null when the worker has no secret to sign
@@ -184,10 +193,10 @@ async function verifyClaims(key: string, token: string | null | undefined, typ: 
  *  matching the persisted client UUID guests had before credentials existed,
  *  instead of re-counting the same guest every week. Carrying an aid over is
  *  safe: it is only ever taken from a token whose signature verified. */
-export async function mintGuestToken(env: GuestEnv, ttlMs: number = GUEST_TOKEN_TTL_MS, aid: string = crypto.randomUUID()): Promise<{ token: string; expiresAt: number } | null> {
+export async function mintGuestToken(env: GuestEnv, ttlMs: number = GUEST_TOKEN_TTL_MS, aid: string = crypto.randomUUID(), cohort?: string | null): Promise<{ token: string; expiresAt: number } | null> {
   if (!env.JWT_SECRET) return null;
   const exp = Date.now() + ttlMs;
-  return { token: await signClaims(await guestKey(env.JWT_SECRET), "guest", aid, exp), expiresAt: exp };
+  return { token: await signClaims(await guestKey(env.JWT_SECRET), "guest", aid, exp, cohort), expiresAt: exp };
 }
 
 /** Verify a credential's signature, shape and expiry. */
@@ -201,10 +210,10 @@ export async function verifyGuestToken(env: GuestEnv, token: string | null | und
  *  guest credential, under its own label and `typ`; a fresh random aid unless
  *  the caller has one, so two media tokens for one device are unlinkable
  *  without the guest credential they were minted from. */
-export async function mintMediaToken(env: GuestEnv, ttlMs: number = MEDIA_TOKEN_TTL_MS, aid: string = crypto.randomUUID()): Promise<{ token: string; expiresAt: number } | null> {
+export async function mintMediaToken(env: GuestEnv, ttlMs: number = MEDIA_TOKEN_TTL_MS, aid: string = crypto.randomUUID(), cohort?: string | null): Promise<{ token: string; expiresAt: number } | null> {
   if (!env.JWT_SECRET) return null;
   const exp = Date.now() + ttlMs;
-  return { token: await signClaims(await mediaKey(env.JWT_SECRET), "media", aid, exp), expiresAt: exp };
+  return { token: await signClaims(await mediaKey(env.JWT_SECRET), "media", aid, exp, cohort), expiresAt: exp };
 }
 
 /** Verify a media token. No I/O, like the guest check. */

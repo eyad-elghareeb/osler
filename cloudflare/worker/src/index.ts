@@ -122,7 +122,8 @@ import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
-import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings } from "./worker-plan";
+import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, cohortSettings } from "./worker-plan";
+import { DEFAULT_COHORT, cohortClaimMatches, cohortForHost, studentCohortAllowed, withCohort } from "./tenant";
 import {
   accessPreview,
   claimInviteUse,
@@ -458,6 +459,14 @@ interface Env {
   CF_R2_BUCKET?: string;
   CLOUDFLARE_R2_BUCKET?: string;
   R2_BUCKET?: string;
+  /** The cohort this request belongs to, set once at the top of fetch() by
+   *  withCohort(). Absent only on the paths that never resolved one (the
+   *  cron handler before it scopes an iteration, tests that build an env by
+   *  hand), which read as the default cohort. Never set from a client. */
+  COHORT?: string;
+  /** The instance's default cohort — the one the bare host serves and the one
+   *  whose storage keys carry no prefix. */
+  COHORT_DEFAULT?: string;
 }
 
 // ── D1 shard routing ─────────────────────────────────────────────────────────
@@ -3025,20 +3034,43 @@ function isAdminOrContent(session: SessionRow | null): boolean { return ADMIN_RO
 // student, so keying per guest would shatter a lecture hall's hit rate (and
 // re-bill R2 per device) while protecting nothing.
 async function contentAccessGranted(request: Request, env: Env, ctx: ExecutionContext | undefined, url: URL): Promise<boolean> {
+  // Which cohort this request is for, and which one is the instance default.
+  // A request that never went through withCohort() (a unit test, the cron
+  // handler) reads as the default cohort, which is the pre-cohort behaviour.
+  const current = env.COHORT ?? DEFAULT_COHORT;
+  const instanceDefault = env.COHORT_DEFAULT ?? DEFAULT_COHORT;
   // Guest first: one HMAC, no D1 read — the path every guest client takes.
-  if (await verifyGuestToken(env, guestTokenFromRequest(request, url))) return true;
+  // The credential has to belong to this cohort: a credential minted on 2027
+  // opens 2027's content and stops at 2026's door, and one minted before
+  // cohorts existed carries no claim and means the default cohort.
+  const guest = await verifyGuestToken(env, guestTokenFromRequest(request, url));
+  if (guest && cohortClaimMatches(guest.cohort, current, instanceDefault)) return true;
   // Then the short media token (`?m=`), which is what a URL carries now: media
   // elements cannot set a header, and a token that lands in logs and Referer
-  // headers is worth 15 minutes, not a week. Same gate, cheaper credential.
-  if (await verifyMediaToken(env, mediaTokenFromRequest(url))) return true;
+  // headers is worth 15 minutes, not a week. Same gate, same cohort rule.
+  const media = await verifyMediaToken(env, mediaTokenFromRequest(url));
+  if (media && cohortClaimMatches(media.cohort, current, instanceDefault)) return true;
   // Signed-in students (and any fetch that carries the session instead of a
   // guest credential) keep working from the bearer.
   try {
-    return (await requireUser(request, env, ctx)) != null;
+    const session = await requireUser(request, env, ctx);
+    if (!session) return false;
+    // Staff read across cohorts; a student reads the cohort they belong to.
+    // On the default cohort every student is allowed, exactly as before, so an
+    // instance that uses users.cohort_id only to group exams is untouched.
+    if (session.user.role === "admin" || session.user.role === "content_admin") return true;
+    return studentCohortAllowed(session.user.cohort_id, current, instanceDefault);
   } catch {
     // A D1 failure must not turn the gate into an open door.
     return false;
   }
+}
+
+/** The cohort this request's env belongs to (see tenant.ts). Envs built by
+ *  hand — tests, the cron handler before it scopes an iteration — read as the
+ *  default cohort, which is the pre-cohort behaviour. */
+function cohortOf(env: Env): string {
+  return env.COHORT ?? DEFAULT_COHORT;
 }
 
 function adminPublicUser(user: UserRow) {
@@ -3171,9 +3203,9 @@ const lastAssetCopyReports = new Map<string, AssetCopyResult>();
  */
 function adoptInsertStmt(env: Env) {
   return env.DB.prepare(
-    "INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, published_r2_key, origin_r2_key, created_by, created_at, updated_at, reviewed_by, reviewed_at) " +
-    "SELECT ?, ?, ?, ?, 'en', 'published', ?, ?, ?, ?, ?, ?, ? " +
-    "WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE published_r2_key = ?)",
+    "INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, published_r2_key, origin_r2_key, created_by, created_at, updated_at, reviewed_by, reviewed_at, cohort_id) " +
+    "SELECT ?, ?, ?, ?, 'en', 'published', ?, ?, ?, ?, ?, ?, ?, ? " +
+    "WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE published_r2_key = ? AND cohort_id = ?)",
   );
 }
 
@@ -3225,7 +3257,7 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   // resolved target for future publishes so the location is stable.
   if (derived) {
     try {
-      const clash = await env.DB.prepare("SELECT id FROM content_objects WHERE published_r2_key = ? AND id != ?").bind(r2Key, obj.id).first<any>();
+      const clash = await env.DB.prepare("SELECT id FROM content_objects WHERE published_r2_key = ? AND id != ? AND cohort_id = ?").bind(r2Key, obj.id, cohortOf(env)).first<any>();
       if (clash) {
         const tail = obj.r2_key_base.split("/").pop() || "x";
         const suffix = tail.slice(0, 8).toLowerCase();
@@ -3254,7 +3286,7 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   // UNIQUE index below would fail loudly anyway — this names the owner so the
   // caller knows to unpublish it first instead of debugging a constraint.
   try {
-    const owner = await env.DB.prepare("SELECT id, title FROM content_objects WHERE published_r2_key = ? AND id != ?").bind(r2Key, obj.id).first<any>();
+    const owner = await env.DB.prepare("SELECT id, title FROM content_objects WHERE published_r2_key = ? AND id != ? AND cohort_id = ?").bind(r2Key, obj.id, cohortOf(env)).first<any>();
     if (owner) {
       throw new Error(`Refusing to publish: "${r2Key}" already serves students from "${owner.title ?? owner.id}". Unpublish that pack first, then publish this one.`);
     }
@@ -3582,23 +3614,26 @@ const CONTENT_NOT_FOUND_EDGE_TTL_S = 30;
  *  the whole object — can never become one cache entry. Oversized slices are
  *  still SERVED (from R2); they just aren't stored. */
 const RANGE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
-let memoryCachedContentVersion: { version: string | null; cachedAt: number } | null = null;
+let memoryCachedContentVersion: { cohort: string; version: string | null; cachedAt: number } | null = null;
 
 async function readContentVersion(env: Env): Promise<string | null> {
   if (!env.CONTENT) return null;
   const now = Date.now();
-  if (memoryCachedContentVersion && now - memoryCachedContentVersion.cachedAt < 10_000) {
+  // Keyed by cohort: the stamp lives under the cohort's own prefix, so one
+  // memo per isolate would hand 2027 the version 2026 just published.
+  const cohort = env.COHORT ?? DEFAULT_COHORT;
+  if (memoryCachedContentVersion && memoryCachedContentVersion.cohort === cohort && now - memoryCachedContentVersion.cachedAt < 10_000) {
     return memoryCachedContentVersion.version;
   }
   try {
     const obj = await env.CONTENT.get(CONTENT_VERSION_KEY);
     if (!obj) {
-      memoryCachedContentVersion = { version: null, cachedAt: now };
+      memoryCachedContentVersion = { cohort, version: null, cachedAt: now };
       return null;
     }
     const parsed = JSON.parse(await obj.text()) as { version?: unknown };
     const ver = typeof parsed.version === "string" ? parsed.version : null;
-    memoryCachedContentVersion = { version: ver, cachedAt: now };
+    memoryCachedContentVersion = { cohort, version: ver, cachedAt: now };
     return ver;
   } catch {
     return null;
@@ -3613,7 +3648,7 @@ async function readContentVersion(env: Env): Promise<string | null> {
  *  safety net when either mechanism is unavailable. */
 async function bumpContentVersion(env: Env): Promise<string> {
   const version = `${Date.now()}`;
-  memoryCachedContentVersion = { version, cachedAt: Date.now() };
+  memoryCachedContentVersion = { cohort: env.COHORT ?? DEFAULT_COHORT, version, cachedAt: Date.now() };
   if (!env.CONTENT) return version;
   try {
     await env.CONTENT.put(CONTENT_VERSION_KEY, JSON.stringify({ version, updatedAt: Date.now() }), {
@@ -3634,7 +3669,7 @@ async function bumpContentVersion(env: Env): Promise<string> {
 async function propagateContentVersion(env: Env, version: string): Promise<void> {
   try {
     const flags = await getCacheFlags(env);
-    if (flags.purgeOnPublish) await purgePublishedCache(Object.keys(CATEGORY_TYPE_MAP));
+    if (flags.purgeOnPublish) await purgePublishedCache(Object.keys(CATEGORY_TYPE_MAP), env.COHORT, env.COHORT_DEFAULT);
     if (flags.realtimePoke) await pokeContentVersion(env, version);
   } catch (e) {
     console.warn("content version propagation failed:", e);
@@ -7490,9 +7525,9 @@ async function repointPublishedKeys(
     const placeholders = froms.map(() => "?").join(",");
     const res = await env.DB.prepare(
       `SELECT id, content_type, published_r2_key FROM content_objects
-        WHERE published_r2_key IN (${placeholders})`
+        WHERE published_r2_key IN (${placeholders}) AND cohort_id = ?`
     )
-      .bind(...froms)
+      .bind(...froms, cohortOf(env))
       .all<any>();
     rows = res.results || [];
   } catch (e) {
@@ -9057,7 +9092,7 @@ function parseAuditDetail(raw: unknown): unknown {
         // The prefix is operator-typed: without escapeLike a folder named
         // `100%` matches `100-anything` too, and the cascade deletes rows for
         // packs outside the folder (same class as the registry guard).
-        const rows = await env.DB.prepare("SELECT id, r2_key_base, published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(escapeLike(fullPrefix) + "/%").all<any>();
+        const rows = await env.DB.prepare("SELECT id, r2_key_base, published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\' AND cohort_id = ?").bind(escapeLike(fullPrefix) + "/%", cohortOf(env)).all<any>();
         const doomed = (rows.results || []).slice(0, Math.max(0, MAX_DELETE_PER_RUN - deleted));
         remaining += Math.max(0, (rows.results || []).length - doomed.length);
         for (const row of doomed) {
@@ -9280,7 +9315,7 @@ function parseAuditDetail(raw: unknown): unknown {
               }
               const adoptNow = now();
               dbStatements.push(
-                adoptInsertStmt(env).bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, adoptNow, adoptNow, session.user.id, adoptNow, key)
+                adoptInsertStmt(env).bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, adoptNow, adoptNow, session.user.id, adoptNow, key, cohortOf(env), cohortOf(env))
               );
               existingByPub.set(key, { id: adopted.objectId });
               backfilled += 1;
@@ -9418,7 +9453,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // landed and invites a duplicate backfill.
       let adopted: number | null = null;
       try {
-        const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(`${escapeLike(scope.scope)}%`).first<any>();
+        const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\' AND cohort_id = ?").bind(`${escapeLike(scope.scope)}%`, cohortOf(env)).first<any>();
         adopted = Number(rows?.n ?? 0);
       } catch { adopted = null; }
       return json({ ok: true, scope: scope.scope, category: scope.cat, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, truncated, sample: dataFiles.slice(0, 20) }, 200, origin, log);
@@ -9533,7 +9568,7 @@ function parseAuditDetail(raw: unknown): unknown {
       };
       const dataFiles = keys.filter(isDataFile);
       const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
-      const regRows = await env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(`${escapeLike(scope.scope)}%`).all<any>().catch(() => ({ results: [] }));
+      const regRows = await env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\' AND cohort_id = ?").bind(`${escapeLike(scope.scope)}%`, cohortOf(env)).all<any>().catch(() => ({ results: [] }));
       const have = new Set((regRows.results || []).map((r: any) => r.published_r2_key).filter(Boolean));
       const candidates = dataFiles.filter((k) => !have.has(k));
       let backfilled = 0;
@@ -9559,7 +9594,7 @@ function parseAuditDetail(raw: unknown): unknown {
           // cost one budgeted GET in the rebuilder instead.
           if (adopted.body.length <= 1048576) preloaded.set(key, adopted.body);
           dbStatements.push(
-            adoptInsertStmt(env).bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, t, t, session.user.id, t, key)
+            adoptInsertStmt(env).bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, t, t, session.user.id, t, key, cohortOf(env), cohortOf(env))
           );
           have.add(key);
           backfilled += 1;
@@ -9762,10 +9797,10 @@ function parseAuditDetail(raw: unknown): unknown {
       const seedContent = body.content || JSON.stringify({ title: title || "Untitled", ...(SKELETONS[body.contentType] as Record<string, unknown> | undefined) }, null, 2);
       await r2Put(env, r2Draft(r2Base), seedContent);
       try {
-        await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, body.language || "en", targetPathVal, session.user.id, now(), now()).run();
+        await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, body.language || "en", targetPathVal, session.user.id, now(), now(), cohortOf(env)).run();
       } catch {
         // Pre-migration DB without target_path column — fall back to the old shape.
-        await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, body.language || "en", session.user.id, now(), now()).run();
+        await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, body.language || "en", session.user.id, now(), now(), cohortOf(env)).run();
       }
       await auditLog(env, session.user.id, "create_content", objectId, { title, contentType: body.contentType, targetPath: targetPathVal }, log);
       return json({ id: objectId, r2KeyBase: r2Base, status: "draft" }, 201, origin, log);
@@ -9816,7 +9851,7 @@ function parseAuditDetail(raw: unknown): unknown {
           } else if (typeof spec.publishedKey === "string" && spec.publishedKey.trim()) {
             const key = spec.publishedKey.trim();
             if (!key.startsWith("content-files/")) throw new Error("publishedKey must start with 'content-files/'");
-            obj = await env.DB.prepare("SELECT * FROM content_objects WHERE published_r2_key = ?").bind(key).first<any>();
+            obj = await env.DB.prepare("SELECT * FROM content_objects WHERE published_r2_key = ? AND cohort_id = ?").bind(key, cohortOf(env)).first<any>();
             if (!obj) throw new Error(`No pack publishes to "${key}" — pass its object id, or omit the key to create a new pack`);
           }
           if (obj && !isAdmin(session) && obj.created_by !== session.user.id) throw new Error("Forbidden");
@@ -9898,9 +9933,9 @@ function parseAuditDetail(raw: unknown): unknown {
             await r2Put(env, r2Draft(r2Base), text);
             const createdAssets = await writeImportAssetsHttp(env, r2Base, spec.assets);
             try {
-              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, spec.language === "ar" ? "ar" : "en", rawTarget || null, session.user.id, stamp, stamp).run();
+              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, spec.language === "ar" ? "ar" : "en", rawTarget || null, session.user.id, stamp, stamp, cohortOf(env)).run();
             } catch {
-              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)").bind(objectId, r2Base, contentType, title, spec.language === "ar" ? "ar" : "en", session.user.id, stamp, stamp).run();
+              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, spec.language === "ar" ? "ar" : "en", session.user.id, stamp, stamp, cohortOf(env)).run();
             }
             await auditLog(env, session.user.id, "import_content", objectId, { action: "created", title, contentType, assetsUploaded: createdAssets.uploaded, assetsFailed: createdAssets.failed.length }, log);
             results.push({
@@ -9940,7 +9975,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // Fast path: an object that published to this exact key (covers custom
       // targetPath publishes that the basename reconstruction below misses).
       try {
-        const byPublished = await env.DB.prepare("SELECT co.*, u.username as creator_username FROM content_objects co JOIN users u ON u.id = co.created_by WHERE co.published_r2_key = ?").bind(key).first<any>();
+        const byPublished = await env.DB.prepare("SELECT co.*, u.username as creator_username FROM content_objects co JOIN users u ON u.id = co.created_by WHERE co.published_r2_key = ? AND co.cohort_id = ?").bind(key, cohortOf(env)).first<any>();
         if (byPublished) return json({ found: true, object: byPublished }, 200, origin, log);
       } catch {}
 
@@ -10021,7 +10056,7 @@ function parseAuditDetail(raw: unknown): unknown {
       } catch {}
       // Idempotency check 2 — an object that published to this exact key.
       try {
-        const byPublished = await env.DB.prepare("SELECT * FROM content_objects WHERE published_r2_key = ?").bind(key).first<any>();
+        const byPublished = await env.DB.prepare("SELECT * FROM content_objects WHERE published_r2_key = ? AND cohort_id = ?").bind(key, cohortOf(env)).first<any>();
         if (byPublished) {
           return json({ id: byPublished.id, r2KeyBase: byPublished.r2_key_base, status: byPublished.status, adopted: false, alreadyExisted: true }, 200, origin, log);
         }
@@ -10104,7 +10139,7 @@ function parseAuditDetail(raw: unknown): unknown {
         // fail the adoption itself.
         console.error("adopt asset copy failed:", e);
       }
-      await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, origin_r2_key) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title.slice(0, 200), language, session.user.id, now(), now(), key).run();
+      await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, origin_r2_key, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title.slice(0, 200), language, session.user.id, now(), now(), key, cohortOf(env)).run();
       await auditLog(env, session.user.id, "adopt_content", objectId, { key, contentType, title, assets: adoptedAssetKeys.length, assetsTruncated: adoptAssetsTruncated }, log);
       return json({ id: objectId, r2KeyBase: r2Base, status: "draft", adopted: true, alreadyExisted: false, assets: adoptedAssetKeys.length, assetsTruncated: adoptAssetsTruncated }, 201, origin, log);
     }
@@ -10782,15 +10817,32 @@ export default {
     // bulk-op ledger as every other sweep: it stops with headroom left and the
     // category stays dirty for the next run, so it converges instead of dying
     // on the subrequest cap.
-    ctx.waitUntil(
-      refreshDirtyCategories(env).then((results) => {
-        const failed = results.filter((r) => r.error);
-        if (failed.length) console.error("search index refresh incomplete", failed);
-      }).catch((e) => console.error("search index refresh failed", e)),
-    );
+    //
+    // Run once per cohort: the index and the scheduled-publish sweep both read
+    // and write under the cohort's own storage prefix, so a single default
+    // pass would leave every other cohort's index stale and its scheduled
+    // publishes unapplied. An instance with no cohorts configured is one pass,
+    // exactly as before.
+    const cronCohorts = cohortSettings();
+    ctx.waitUntil((async () => {
+      for (const cohort of cronCohorts.ids) {
+        const scoped = withCohort(env, cohort, cronCohorts);
+        try {
+          const results = await refreshDirtyCategories(scoped);
+          const failed = results.filter((r) => r.error);
+          if (failed.length) console.error("search index refresh incomplete", { cohort, failed });
+        } catch (e) {
+          console.error("search index refresh failed", { cohort, error: e });
+        }
+        try {
+          await processScheduledContent(scoped);
+        } catch (e) {
+          console.error("scheduled content failed", { cohort, error: e });
+        }
+      }
+    })());
     ctx.waitUntil(cleanupStale(env));
     ctx.waitUntil(reconcileAccountDeletions(env));
-    ctx.waitUntil(processScheduledContent(env));
     // Exam mode: grade in-progress attempts whose deadline passed without
     // an explicit submit (their last autosaved answers become the verdict).
     ctx.waitUntil(sweepExpiredExamAttempts(env));
@@ -10842,6 +10894,18 @@ export default {
     // TTL-bounded, so this is one config read/minute per isolate, not per call.
     await refreshWorkerPlan(env);
 
+    // ── Cohort (tenant) resolution ─────────────────────────────────────────
+    // One host lookup against the config read the plan flag just cached, so
+    // this costs no I/O and no extra request. Everything below — storage
+    // keys, cache keys, guest and media credentials — is scoped by it.
+    //
+    // An unmapped host resolves to the default cohort, which is exactly the
+    // single-tenant behaviour this instance has always had: an instance that
+    // never configures `worker.cohorts` takes the same path it took before
+    // cohorts existed, with no prefix on any key.
+    const cohortMap = cohortSettings();
+    env = withCohort(env, cohortForHost(url.hostname, cohortMap), cohortMap);
+
     try {
       // ── Public health check ──
       if (request.method === "GET" && url.pathname === "/v1/health") {
@@ -10856,6 +10920,14 @@ export default {
       // that is already published and readable by the same caller.
       if (request.method === "GET" && url.pathname === "/v1/search") {
         if (!(await contentAccessGranted(request, env, ctx, url))) return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
+        // The index is instance-wide in this slice: search_docs and
+        // search_state get their cohort column in the next one. Until then a
+        // cohort host answers "unavailable" rather than serving another
+        // batch's question text — the same fail-closed shape a broken index
+        // uses, so the panel shows its retry line instead of "no results".
+        if ((env.COHORT ?? DEFAULT_COHORT) !== (env.COHORT_DEFAULT ?? DEFAULT_COHORT)) {
+          return json({ error: "Search is not available for this cohort yet", code: "search_unavailable", detail: "cohort_index_pending" }, 503, origin, log);
+        }
         // Its own bucket: a search fires per keystroke burst, and charging it to
         // `content` would let typing starve the manifest fetches behind it.
         if (!rateLimit(clientIp(request), "content:search")) {
@@ -10989,6 +11061,8 @@ export default {
           versionedJson
             ? `${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
             : url.pathname,
+          env.COHORT,
+          env.COHORT_DEFAULT,
         );
         // Range requests use range-aware cache keys (the full-body key plus
         // the exact byte range), so a cached slice can never satisfy a
@@ -11262,7 +11336,7 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/content-version") {
         // The route takes no query params — strip them so a junk `?x=` cannot
         // fragment the cache into one entry per unique query string.
-        const versionCacheKey = canonicalCacheKey(url.pathname);
+        const versionCacheKey = canonicalCacheKey(url.pathname, env.COHORT, env.COHORT_DEFAULT);
         const versionCacheEnabled = (await getCacheFlags(env)).enabled;
         try {
           if (versionCacheEnabled) {
@@ -11353,6 +11427,8 @@ export default {
           versioned
             ? `${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
             : url.pathname,
+          env.COHORT,
+          env.COHORT_DEFAULT,
         );
         try {
           if (manifestCacheEnabled) {
@@ -11907,7 +11983,7 @@ export default {
         }
         // A renewal keeps the presented credential's contributor id, so stats
         // dedup and presence see one stable guest per device (see mintGuestToken).
-        const minted = await mintGuestToken(env, undefined, renewing?.aid);
+        const minted = await mintGuestToken(env, undefined, renewing?.aid, env.COHORT);
         if (!minted) return json({ error: "Worker is not configured" }, 503, origin, log);
         return json({ ok: true, token: minted.token, expiresAt: minted.expiresAt }, 200, origin, log);
       }
@@ -11924,7 +12000,7 @@ export default {
         const body = await readJson(request).catch(() => null);
         if (!body || typeof body.turnstileToken !== "string") return json({ error: "Invalid request" }, 400, origin, log);
         if (!await verifyTurnstile(body.turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
-        const minted = await mintGuestToken(env);
+        const minted = await mintGuestToken(env, undefined, undefined, env.COHORT);
         return json({ ok: true, ...(minted ? { token: minted.token, expiresAt: minted.expiresAt } : {}) }, 200, origin, log);
       }
 
@@ -11940,7 +12016,7 @@ export default {
         if (!mediaGuest && !mediaSession) return json({ error: "Authentication required" }, 401, origin, log);
         // A guest keeps its contributor id, the same rule the renewal follows,
         // so stats dedup and presence still see one guest per device.
-        const mintedMedia = await mintMediaToken(env, undefined, mediaGuest?.aid);
+        const mintedMedia = await mintMediaToken(env, undefined, mediaGuest?.aid, env.COHORT);
         if (!mintedMedia) return json({ error: "Worker is not configured" }, 503, origin, log);
         return json({ ok: true, token: mintedMedia.token, expiresAt: mintedMedia.expiresAt }, 200, origin, log);
       }

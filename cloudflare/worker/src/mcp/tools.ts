@@ -19,6 +19,14 @@ import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv 
 import { EXAM_TOOLS } from "./exam-tools";
 import { STUDENT_TOOLS } from "./student-tools";
 import { deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
+import { DEFAULT_COHORT } from "../tenant";
+
+/** The cohort the calling request belongs to (see tenant.ts). The MCP server
+ *  runs inside the Worker's own fetch, so an MCP write made on a cohort's host
+ *  lands in that cohort's tree and registry rows. */
+function cohortOf(env: { COHORT?: string } | undefined): string {
+  return env?.COHORT ?? DEFAULT_COHORT;
+}
 
 export interface McpLog {
   info(msg: string, extra?: Record<string, unknown>): void;
@@ -2698,9 +2706,9 @@ export const TOOLS: ToolDef[] = [
             // typo that made every one of these inserts throw and land in
             // `errors[]`, so the MCP folder import adopted nothing at all.
             const res = await ctx.env.DB.prepare(
-              "INSERT INTO content_objects (id, title, content_type, status, r2_key_base, published_r2_key, origin_r2_key, created_by, created_at, updated_at) " +
-              "SELECT ?, ?, ?, 'published', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE published_r2_key = ?)",
-            ).bind(adopted.objectId, adopted.title, adopted.contentType, adopted.r2Base, key, key, ctx.userId, t, t, key).run();
+              "INSERT INTO content_objects (id, title, content_type, status, r2_key_base, published_r2_key, origin_r2_key, created_by, created_at, updated_at, cohort_id) " +
+              "SELECT ?, ?, ?, 'published', ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE published_r2_key = ? AND cohort_id = ?)",
+            ).bind(adopted.objectId, adopted.title, adopted.contentType, adopted.r2Base, key, key, ctx.userId, t, t, key, cohortOf(ctx.env), cohortOf(ctx.env)).run();
             ctx.ledger.used += 1;
             // A concurrent run won the key: the R2 puts are idempotent, so the
             // only loss is an unreferenced managed folder, which gc-orphans
@@ -2794,9 +2802,9 @@ export const TOOLS: ToolDef[] = [
           if (adopted.imagesTruncated) continue;
           if (adopted.body.length <= 1048576) preloaded.set(key, adopted.body);
           const res = await ctx.env.DB.prepare(
-            "INSERT INTO content_objects (id, title, content_type, status, r2_key_base, published_r2_key, origin_r2_key, created_by, created_at, updated_at) " +
-            "SELECT ?, ?, ?, 'published', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE published_r2_key = ?)",
-          ).bind(adopted.objectId, adopted.title, adopted.contentType, adopted.r2Base, key, key, ctx.userId, t, t, key).run();
+            "INSERT INTO content_objects (id, title, content_type, status, r2_key_base, published_r2_key, origin_r2_key, created_by, created_at, updated_at, cohort_id) " +
+            "SELECT ?, ?, ?, 'published', ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE published_r2_key = ? AND cohort_id = ?)",
+          ).bind(adopted.objectId, adopted.title, adopted.contentType, adopted.r2Base, key, key, ctx.userId, t, t, key, cohortOf(ctx.env), cohortOf(ctx.env)).run();
           ctx.ledger.used += 1;
           // Lost to a concurrent run: idempotent puts mean the only residue is
           // an unreferenced managed folder for gc-orphans. Not progress.
