@@ -162,12 +162,14 @@ impl Updater {
                             self.done_card(ui, lang, theme, &target, &report);
                             ui.add_space(rhythm::CARD_GAP);
                         }
+                        // The page's order: the target, what the check found, the
+                        // safety copies, then the GitHub update.
+                        self.poll_backups(ui.ctx());
+                        self.backups_card(ui, lang, theme);
+                        ui.add_space(rhythm::CARD_GAP);
                         ui.add_enabled_ui(!self.local.busy(), |ui| self.plan_card(ui, lang, theme, &ctx));
                         ui.add_space(rhythm::CARD_GAP);
                         self.local.ui(ui, lang, theme, &self.target, self.apply_rx.is_some());
-                        self.poll_backups(ui.ctx());
-                        ui.add_space(rhythm::CARD_GAP);
-                        self.backups_card(ui, lang, theme);
                     });
                 });
         });
