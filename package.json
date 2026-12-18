@@ -73,6 +73,7 @@
     "test:search": "node scripts/test-search.mjs",
     "test:search-index": "node scripts/test-search-index.mjs",
     "test:cohort-tenancy": "node scripts/test-cohort-tenancy.mjs",
+    "test:search-cohorts": "node scripts/test-search-cohorts.mjs",
     "test:sync-protocol": "node scripts/test-sync-protocol.mjs",
     "test:shortcuts": "node scripts/test-shortcuts.mjs",
     "test:reader-display": "node scripts/test-reader-display.mjs",

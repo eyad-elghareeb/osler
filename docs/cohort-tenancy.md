@@ -45,6 +45,7 @@ In the instance config (`_osler.config.json`, the `worker.cohorts` section):
 | Edge cache | cache key | `/c/<cohort>/…` in front of the path; the default cohort keeps the bare path |
 | Guest and media credentials | claim in the signed token | a credential minted for 2027 opens 2027 and nothing else |
 | Publishing | `content_objects.cohort_id` | the registry's unique key is (cohort, published path), so two batches can publish the same path |
+| Search index | `search_docs.cohort_id`, `search_state` keyed by (cohort, category) | one index, sliced: every read, rebuild, withdrawal and typo-correction is scoped to the caller's cohort |
 | Scheduled publishes, search refresh (cron) | one pass per cohort | each pass runs with that cohort's bucket |
 | Curriculum doc | storage prefix | `tenants/<cohort>/_osler.curriculum.json` when it exists, else the instance curriculum |
 
@@ -55,15 +56,19 @@ off on a subdomain.
 
 ## What is not scoped yet
 
-The search index and the D1 question-bank registry are still instance-wide.
-Rather than serve one batch's question text to another, `/v1/search` answers
-`503` with `code: "search_unavailable"` and `detail: "cohort_index_pending"` on
-any host that is not the default cohort. The client already treats that code as
-"search is down, offer a retry" and never as "no results", so the student sees a
-retry line instead of a wrong answer.
+The D1 question-bank registry. It lives on the `v1.1/upgrade-path` branch rather
+than this one, so scoping it here would mean reaching across two branches that
+have not met. The index already carries `kind`, `category` and `pack_uid`, which
+is the shape a bank extractor needs; when the branches merge, the banks get a
+`cohort_id` on the registry row and the same column check in their picker.
+
+A search that genuinely cannot run — the index tables are missing, or the
+publication state cannot be read — still answers `503` with
+`code: "search_unavailable"`. That is the failure path, and the client renders
+it as a retry line, never as "no results".
 
 The admin Content Studio lists every cohort's rows. Staff read across cohorts on
-purpose; only the publish paths are cohort-scoped.
+purpose; only the publish paths and the index are cohort-scoped.
 
 ## Subdomains
 
@@ -88,8 +93,10 @@ purpose; only the publish paths are cohort-scoped.
 
 `0033_cohort_scope.sql` adds `content_objects.cohort_id` (default `default`, so
 existing rows need no backfill) and replaces the published-key unique index with
-one scoped to the cohort. The deploy workflow refuses to deploy with migrations
-pending, so apply it first:
+one scoped to the cohort. `0034_search_cohorts.sql` adds `search_docs.cohort_id`
+and rebuilds `search_state` with `(cohort_id, category)` as its key, carrying the
+existing rows across as the default cohort. The deploy workflow refuses to deploy
+with migrations pending, so apply them first:
 
 ```bash
 npm run db:migrate --prefix cloudflare/worker
@@ -99,6 +106,7 @@ npm run db:migrate --prefix cloudflare/worker
 
 ```bash
 npm run test:cohort-tenancy
+npm run test:search-cohorts
 ```
 
 `scripts/test-cohort-tenancy.mjs` bundles `tenant.ts` and `guest-credential.ts`
@@ -106,11 +114,20 @@ and checks the five properties the wall rests on: host resolution, the default
 cohort's untouched keys, two cohorts never sharing a storage key, a credential
 never opening another cohort, and the cache key carrying the cohort.
 
+`scripts/test-search-cohorts.mjs` runs the real `refreshCategory`,
+`syncPublishedState` and `searchContent` against a real SQLite database
+(`node:sqlite`, FTS5 included) with the real migrations applied, through a
+D1-shaped shim. It checks that two cohorts can publish the same pack path and
+still never see each other's stem, that a rebuild for one cohort leaves the
+other's state row exactly where it was, that a withdrawal deletes only its own
+cohort's rows, and that the default cohort's keys and state are what they were
+before cohorts existed.
+
 ## Not built yet
 
-- The search index and question banks get their cohort column in the next slice;
-  until then they are refused on cohort hosts rather than shared.
 - Per-cohort config, engines and branding: the config document is instance-wide
   by design for now.
 - The admin screens for creating a cohort and minting invites into one. The
   invite already carries a cohort; the queue still approves into `default`.
+- Cohort-scoped question banks: they are on `v1.1/upgrade-path`, and the note
+  above says what they need when the branches meet.

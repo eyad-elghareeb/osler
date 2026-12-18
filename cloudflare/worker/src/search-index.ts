@@ -26,6 +26,7 @@
 
 import { foldAligned, foldText, closestTerms, fuzzyAnchor, indexText, parseQuery } from "./search-normalise";
 import { ledgerFrom, opReserve, type OpLedger } from "./backfill-scope";
+import { DEFAULT_COHORT } from "./tenant";
 
 /** Categories whose packs carry question text today. */
 export const SEARCH_CATEGORIES = ["qbank"] as const;
@@ -40,6 +41,26 @@ const MAX_BODY_CHARS = 6000;
 const MAX_PACK_BYTES = 8 * 1024 * 1024;
 /** Statements per D1 batch. */
 const BATCH_SIZE = 40;
+
+/**
+ * The cohort every query in this file is scoped to.
+ *
+ * A cohort's index is a slice of the same two tables, not a second index: the
+ * rows carry `cohort_id`, every read filters on it, and the state row's key is
+ * (cohort, category). The default cohort's rows are the ones that were already
+ * there, so an instance that never configures a cohort sees exactly what it
+ * saw before.
+ */
+function cohortOf(env: any): string {
+  return env?.COHORT ?? DEFAULT_COHORT;
+}
+
+/** Document identity carries the cohort for the same reason the state key does:
+ *  two cohorts can publish the same pack path, and `doc_key` is UNIQUE. The
+ *  default cohort keeps the keys its rows already have. */
+function scopedDocKey(cohort: string, docKey: string): string {
+  return cohort === DEFAULT_COHORT ? docKey : `${cohort}:${docKey}`;
+}
 
 export interface SearchDocInput {
   docKey: string;
@@ -96,6 +117,7 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
         doc_key TEXT NOT NULL UNIQUE,
         kind TEXT NOT NULL,
         category TEXT NOT NULL,
+        cohort_id TEXT NOT NULL DEFAULT 'default',
         pack_uid TEXT NOT NULL,
         pack_title TEXT NOT NULL,
         item_id TEXT,
@@ -109,6 +131,7 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
     )
     .run();
   await db.prepare(`CREATE INDEX IF NOT EXISTS search_docs_pack ON search_docs(category, pack_uid)`).run();
+  await db.prepare(`CREATE INDEX IF NOT EXISTS search_docs_cohort_pack ON search_docs(cohort_id, category, pack_uid)`).run();
   await db
     .prepare(
       `CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2')`,
@@ -118,12 +141,14 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS search_state (
-        category TEXT PRIMARY KEY,
+        cohort_id TEXT NOT NULL DEFAULT 'default',
+        category TEXT NOT NULL,
         indexed_at INTEGER,
         doc_count INTEGER NOT NULL DEFAULT 0,
         dirty INTEGER NOT NULL DEFAULT 0,
         last_error TEXT,
-        content_version TEXT
+        content_version TEXT,
+        PRIMARY KEY (cohort_id, category)
       )`,
     )
     .run();
@@ -163,17 +188,18 @@ export async function syncPublishedState(
   const db = env?.DB as D1Database | undefined;
   if (!db) return { deletedPacks: 0 };
   if (!(SEARCH_CATEGORIES as readonly string[]).includes(category)) return { deletedPacks: 0 };
+  const cohort = cohortOf(env);
   let deletedPacks = 0;
   try {
     // Withdrawals: anything indexed that the new manifest does not list.
     const live = new Set(publishedPackUids.map(String));
     const indexed = await db
-      .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE category = ?`)
-      .bind(category)
+      .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE cohort_id = ? AND category = ?`)
+      .bind(cohort, category)
       .all<{ pack_uid: string }>();
     for (const row of indexed.results ?? []) {
       if (live.has(row.pack_uid)) continue;
-      await deletePackDocs(db, category, row.pack_uid);
+      await deletePackDocs(db, cohort, category, row.pack_uid);
       deletedPacks += 1;
     }
   } catch {
@@ -182,11 +208,11 @@ export async function syncPublishedState(
   try {
     await db
       .prepare(
-        `INSERT INTO search_state (category, indexed_at, doc_count, dirty, content_version)
-         VALUES (?, NULL, 0, 1, ?)
-         ON CONFLICT(category) DO UPDATE SET dirty = 1, content_version = excluded.content_version`,
+        `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, content_version)
+         VALUES (?, ?, NULL, 0, 1, ?)
+         ON CONFLICT(cohort_id, category) DO UPDATE SET dirty = 1, content_version = excluded.content_version`,
       )
-      .bind(category, version)
+      .bind(cohort, category, version)
       .run();
   } catch {
     // No migration yet, or a transient error: the cron sweeps on its own.
@@ -234,14 +260,15 @@ export async function markSearchDirty(env: any, categories: string[], nowMs: num
   if (!db) return;
   const wanted = Array.from(new Set(categories.filter((c) => (SEARCH_CATEGORIES as readonly string[]).includes(c))));
   if (!wanted.length) return;
+  const cohort = cohortOf(env);
   try {
     for (const category of wanted) {
       await db
         .prepare(
-          `INSERT INTO search_state (category, indexed_at, doc_count, dirty) VALUES (?, NULL, 0, 1)
-           ON CONFLICT(category) DO UPDATE SET dirty = 1`,
+          `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty) VALUES (?, ?, NULL, 0, 1)
+           ON CONFLICT(cohort_id, category) DO UPDATE SET dirty = 1`,
         )
-        .bind(category)
+        .bind(cohort, category)
         .run();
     }
   } catch {
@@ -458,17 +485,17 @@ async function readObject(env: any, key: string): Promise<ObjectRead> {
   }
 }
 
-async function deletePackDocs(db: D1Database, category: string, packUid: string): Promise<void> {
+async function deletePackDocs(db: D1Database, cohort: string, category: string, packUid: string): Promise<void> {
   const ids = await db
-    .prepare(`SELECT id FROM search_docs WHERE category = ? AND pack_uid = ?`)
-    .bind(category, packUid)
+    .prepare(`SELECT id FROM search_docs WHERE cohort_id = ? AND category = ? AND pack_uid = ?`)
+    .bind(cohort, category, packUid)
     .all<{ id: number }>();
   const rows = ids.results ?? [];
   if (!rows.length) return;
   for (let i = 0; i < rows.length; i += BATCH_SIZE) {
     const chunk = rows.slice(i, i + BATCH_SIZE);
     const statements = chunk.map((r) => db.prepare(`DELETE FROM search_fts WHERE rowid = ?`).bind(r.id));
-    statements.push(db.prepare(`DELETE FROM search_docs WHERE category = ? AND pack_uid = ?`).bind(category, packUid));
+    statements.push(db.prepare(`DELETE FROM search_docs WHERE cohort_id = ? AND category = ? AND pack_uid = ?`).bind(cohort, category, packUid));
     await db.batch(statements);
   }
 }
@@ -482,27 +509,29 @@ async function deletePackDocs(db: D1Database, category: string, packUid: string)
  */
 async function replacePackDocs(
   db: D1Database,
+  cohort: string,
   category: string,
   packUid: string,
   docs: SearchDocInput[],
   nowMs: number,
 ): Promise<number> {
-  await deletePackDocs(db, category, packUid);
+  await deletePackDocs(db, cohort, category, packUid);
   if (!docs.length) return 0;
   try {
-    return await insertPackDocs(db, category, packUid, docs, nowMs);
+    return await insertPackDocs(db, cohort, category, packUid, docs, nowMs);
   } catch (error) {
     // Half a pack is worse than none: a pack that failed to index would
     // otherwise leave the rows that landed and lose the ones that did not,
     // and nothing would ever notice. Drop what landed; the next refresh
     // re-indexes the pack whole.
-    await deletePackDocs(db, category, packUid).catch(() => {});
+    await deletePackDocs(db, cohort, category, packUid).catch(() => {});
     throw error;
   }
 }
 
 async function insertPackDocs(
   db: D1Database,
+  cohort: string,
   category: string,
   packUid: string,
   docs: SearchDocInput[],
@@ -515,15 +544,16 @@ async function insertPackDocs(
     const insert = db
       .prepare(
         `INSERT INTO search_docs
-          (doc_key, kind, category, pack_uid, pack_title, item_id, item_index, lang, title, title_fold, snippet, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (doc_key, kind, category, cohort_id, pack_uid, pack_title, item_id, item_index, lang, title, title_fold, snippet, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
     const results = await db.batch(
       chunk.map((doc) =>
         insert.bind(
-          doc.docKey,
+          scopedDocKey(cohort, doc.docKey),
           doc.kind,
           doc.category,
+          cohort,
           doc.packUid,
           doc.packTitle,
           doc.itemId,
@@ -583,7 +613,8 @@ export async function refreshCategory(
   const nowMs = opts?.nowMs ?? Date.now();
   const ledger = opts?.ledger ?? ledgerFrom(env);
   const reserve = opReserve(ledger.cap);
-  const previous = await readStateRow(db, category);
+  const cohort = cohortOf(env);
+  const previous = await readStateRow(db, cohort, category);
 
   try {
     ledger.used += 1;
@@ -598,14 +629,14 @@ export async function refreshCategory(
       // nobody publishes, so they go. Leaving them behind a zero count is how a
       // withdrawn pack stayed searchable while the state claimed otherwise.
       const indexed = await db
-        .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE category = ?`)
-        .bind(category)
+        .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE cohort_id = ? AND category = ?`)
+        .bind(cohort, category)
         .all<{ pack_uid: string }>();
       for (const row of indexed.results ?? []) {
-        await deletePackDocs(db, category, row.pack_uid);
+        await deletePackDocs(db, cohort, category, row.pack_uid);
         result.deletedPacks += 1;
       }
-      await writeState(db, category, nowMs, 0, null, false, null);
+      await writeState(db, cohort, category, nowMs, 0, null, false, null);
       return result;
     }
     let manifest: any;
@@ -638,52 +669,52 @@ export async function refreshCategory(
         lang: pack.lang,
       });
       result.packs += 1;
-      result.documents += await replacePackDocs(db, category, pack.uid, docs, nowMs);
+      result.documents += await replacePackDocs(db, cohort, category, pack.uid, docs, nowMs);
       seen.add(pack.uid);
     }
 
     const version = typeof manifest?.version === "number" || typeof manifest?.version === "string" ? String(manifest.version) : null;
     const count = await db
-      .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE category = ?`)
-      .bind(category)
+      .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND category = ?`)
+      .bind(cohort, category)
       .first<{ n: number }>();
 
     if (result.complete) {
       // Reconcile: documents whose pack is no longer published go.
       const indexed = await db
-        .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE category = ?`)
-        .bind(category)
+        .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE cohort_id = ? AND category = ?`)
+        .bind(cohort, category)
         .all<{ pack_uid: string }>();
       for (const row of indexed.results ?? []) {
         if (seen.has(row.pack_uid)) continue;
-        await deletePackDocs(db, category, row.pack_uid);
+        await deletePackDocs(db, cohort, category, row.pack_uid);
         result.deletedPacks += 1;
       }
       const finalCount = await db
-        .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE category = ?`)
-        .bind(category)
+        .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND category = ?`)
+        .bind(cohort, category)
         .first<{ n: number }>();
-      await writeState(db, category, nowMs, Number(finalCount?.n ?? 0), null, false, version);
+      await writeState(db, cohort, category, nowMs, Number(finalCount?.n ?? 0), null, false, version);
     } else {
       // Partial: what landed is real, but the category is still stale and the
       // last complete index time is the honest one to report.
-      await writeState(db, category, previous?.indexed_at ?? null, Number(count?.n ?? 0), "partial", true, previous?.content_version ?? version);
+      await writeState(db, cohort, category, previous?.indexed_at ?? null, Number(count?.n ?? 0), "partial", true, previous?.content_version ?? version);
     }
     return result;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // The rows that were there are still there: keep the count and the time the
     // last complete pass finished, and record why this one did not.
-    await writeState(db, category, previous?.indexed_at ?? null, previous?.doc_count ?? 0, message, true, previous?.content_version ?? null).catch(() => {});
+    await writeState(db, cohort, category, previous?.indexed_at ?? null, previous?.doc_count ?? 0, message, true, previous?.content_version ?? null).catch(() => {});
     return { ...result, complete: false, error: message };
   }
 }
 
-async function readStateRow(db: D1Database, category: string): Promise<StateRow | null> {
+async function readStateRow(db: D1Database, cohort: string, category: string): Promise<StateRow | null> {
   try {
     return await db
-      .prepare(`SELECT category, indexed_at, doc_count, dirty, last_error, content_version FROM search_state WHERE category = ?`)
-      .bind(category)
+      .prepare(`SELECT category, indexed_at, doc_count, dirty, last_error, content_version FROM search_state WHERE cohort_id = ? AND category = ?`)
+      .bind(cohort, category)
       .first<StateRow>();
   } catch {
     return null;
@@ -692,6 +723,7 @@ async function readStateRow(db: D1Database, category: string): Promise<StateRow 
 
 async function writeState(
   db: D1Database,
+  cohort: string,
   category: string,
   indexedAt: number | null,
   docCount: number,
@@ -701,16 +733,16 @@ async function writeState(
 ): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO search_state (category, indexed_at, doc_count, dirty, last_error, content_version)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(category) DO UPDATE SET
+      `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(cohort_id, category) DO UPDATE SET
          indexed_at = excluded.indexed_at,
          doc_count = excluded.doc_count,
          dirty = excluded.dirty,
          last_error = excluded.last_error,
          content_version = excluded.content_version`,
     )
-    .bind(category, indexedAt, docCount, dirty ? 1 : 0, lastError, contentVersion)
+    .bind(cohort, category, indexedAt, docCount, dirty ? 1 : 0, lastError, contentVersion)
     .run();
 }
 
@@ -723,14 +755,15 @@ export async function refreshDirtyCategories(
   if (!db) return [];
   const ledger = opts?.ledger ?? ledgerFrom(env);
   const reserve = opReserve(ledger.cap);
+  const cohort = cohortOf(env);
   let rows: Array<{ category: string; dirty: number }> = [];
   try {
     const sql = opts?.categories?.length
-      ? `SELECT category, dirty FROM search_state WHERE category IN (${opts.categories.map(() => "?").join(",")})`
-      : `SELECT category, dirty FROM search_state WHERE dirty = 1`;
+      ? `SELECT category, dirty FROM search_state WHERE cohort_id = ? AND category IN (${opts.categories.map(() => "?").join(",")})`
+      : `SELECT category, dirty FROM search_state WHERE cohort_id = ? AND dirty = 1`;
     const statement = opts?.categories?.length
-      ? db.prepare(sql).bind(...opts.categories)
-      : db.prepare(sql);
+      ? db.prepare(sql).bind(cohort, ...opts.categories)
+      : db.prepare(sql).bind(cohort);
     const out = await statement.all<{ category: string; dirty: number }>();
     rows = out.results ?? [];
   } catch {
@@ -793,10 +826,11 @@ interface StateRow {
   content_version?: string | null;
 }
 
-async function readState(db: D1Database): Promise<StateRow[]> {
+async function readState(db: D1Database, cohort: string): Promise<StateRow[]> {
   try {
     const rows = await db
-      .prepare(`SELECT category, indexed_at, doc_count, dirty, last_error, content_version FROM search_state`)
+      .prepare(`SELECT category, indexed_at, doc_count, dirty, last_error, content_version FROM search_state WHERE cohort_id = ?`)
+      .bind(cohort)
       .all<StateRow>();
     return rows.results ?? [];
   } catch {
@@ -808,13 +842,22 @@ async function readState(db: D1Database): Promise<StateRow[]> {
 
 /** Candidate terms from the index's own vocabulary, anchored on the token's
  *  opening so a typo fallback never scans the corpus. */
-async function vocabCandidates(db: D1Database, token: string): Promise<string[]> {
+async function vocabCandidates(db: D1Database, cohort: string, token: string): Promise<string[]> {
   const anchor = fuzzyAnchor(token);
   if (anchor.length < 2) return [];
   try {
+    // Scoped to the cohort: a correction is shown to the student as "showing
+    // results for X", so a term that only exists in another cohort's text must
+    // not be suggestible here. The range scan on the term is unchanged; the
+    // join only drops rows whose document belongs to someone else.
     const rows = await db
-      .prepare(`SELECT term FROM search_vocab WHERE term >= ? AND term < ? LIMIT 200`)
-      .bind(anchor, `${anchor}\uffff`)
+      .prepare(
+        `SELECT DISTINCT v.term FROM search_vocab v
+           JOIN search_docs d ON d.id = v.doc
+          WHERE d.cohort_id = ? AND v.term >= ? AND v.term < ?
+          LIMIT 200`,
+      )
+      .bind(cohort, anchor, `${anchor}\uffff`)
       .all<{ term: string }>();
     return (rows.results ?? []).map((r) => r.term);
   } catch {
@@ -848,7 +891,9 @@ async function publishedSets(env: any, rows: StateRow[]): Promise<Map<string, Se
     .filter((c) => (SEARCH_CATEGORIES as readonly string[]).includes(c));
   if (!categories.length) return new Map();
   const versionOf = (category: string) => rows.find((r) => r.category === category)?.content_version ?? "";
-  const key = categories.map((c) => `${c}:${versionOf(c)}`).join("|");
+  // The cohort is part of the key: one isolate serves every cohort, and their
+  // manifests are different documents.
+  const key = `${cohortOf(env)}|${categories.map((c) => `${c}:${versionOf(c)}`).join("|")}`;
   const versioned = categories.every((c) => Boolean(versionOf(c)));
   if (
     publishedCache &&
@@ -890,9 +935,12 @@ export function clearPublishedCache(): void {
  * whose set is too large for one statement is chunked, because D1 bounds the
  * number of bound parameters and a library can hold more packs than that.
  */
-function publishedFilter(sets: Map<string, Set<string>>, categories: string[]): { sql: string; binds: string[] } {
+function publishedFilter(sets: Map<string, Set<string>>, categories: string[], cohort: string): { sql: string; binds: string[] } {
   const parts: string[] = [];
-  const binds: string[] = [];
+  // The cohort is not a refinement of the publication filter: it is the other
+  // half of "may this row be shown", and it is bound first so no caller can
+  // build one without it.
+  const binds: string[] = [cohort];
   for (const category of categories) {
     const uids = Array.from(sets.get(category) ?? []);
     if (!uids.length) continue; // nothing published here: no row can qualify
@@ -906,7 +954,7 @@ function publishedFilter(sets: Map<string, Set<string>>, categories: string[]): 
     binds.push(category, ...uids);
   }
   if (!parts.length) return { sql: "AND 0", binds: [] };
-  return { sql: `AND (${parts.join(" OR ")})`, binds };
+  return { sql: `AND d.cohort_id = ? AND (${parts.join(" OR ")})`, binds };
 }
 
 /**
@@ -932,7 +980,8 @@ export async function searchContent(
   const limit = Math.max(1, Math.min(50, params.limit ?? 20));
   const offset = Math.max(0, Math.min(500, params.offset ?? 0));
   const parsed = parseQuery(params.query ?? "");
-  const state = await readState(db);
+  const cohort = cohortOf(env);
+  const state = await readState(db, cohort);
   const relevant = params.categories?.length
     ? state.filter((s) => params.categories!.includes(s.category))
     : state;
@@ -953,7 +1002,7 @@ export async function searchContent(
     // withdrawn pack leaks, and an empty page would read as "no such topic".
     return { ok: false, error: "publication state unavailable" };
   }
-  const filter = publishedFilter(sets, relevant.map((s) => s.category));
+  const filter = publishedFilter(sets, relevant.map((s) => s.category), cohort);
 
   try {
     const first = await runMatch(db, parsed.expressions.join(" AND "), parsed.tokens, parsed.folded, limit, offset, filter);
@@ -967,7 +1016,7 @@ export async function searchContent(
     for (let i = 0; i < parsed.tokens.length; i++) {
       const token = parsed.tokens[i];
       if (!token) continue;
-      const candidates = await vocabCandidates(db, token);
+      const candidates = await vocabCandidates(db, cohort, token);
       const terms = closestTerms(token, candidates, 4);
       if (!terms.length) continue;
       corrected.push(...terms);
@@ -1034,14 +1083,14 @@ async function runMatch(
 }
 
 /** Per-category state for the admin panel. */
-export async function searchStatus(db: D1Database): Promise<{
+export async function searchStatus(db: D1Database, cohort: string = DEFAULT_COHORT): Promise<{
   categories: Array<{ category: string; indexedAt: number | null; docCount: number; dirty: boolean; lastError: string | null }>;
   documents: number;
 }> {
-  const state = await readState(db);
+  const state = await readState(db, cohort);
   let documents = 0;
   try {
-    const row = await db.prepare(`SELECT COUNT(*) AS n FROM search_docs`).first<{ n: number }>();
+    const row = await db.prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ?`).bind(cohort).first<{ n: number }>();
     documents = Number(row?.n ?? 0);
   } catch {
     documents = 0;

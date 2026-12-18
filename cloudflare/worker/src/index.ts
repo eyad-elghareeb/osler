@@ -7666,7 +7666,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
   if (path.startsWith("/v1/admin/search")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET" && path === "/v1/admin/search/status") {
-      return json(await searchStatus(env.DB), 200, origin, { ...log, cacheControl: "no-store" });
+      return json(await searchStatus(env.DB, cohortOf(env)), 200, origin, { ...log, cacheControl: "no-store" });
     }
     if (request.method === "POST" && path === "/v1/admin/search/reindex") {
       const body = await readJson(request).catch(() => ({} as any));
@@ -10920,14 +10920,6 @@ export default {
       // that is already published and readable by the same caller.
       if (request.method === "GET" && url.pathname === "/v1/search") {
         if (!(await contentAccessGranted(request, env, ctx, url))) return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
-        // The index is instance-wide in this slice: search_docs and
-        // search_state get their cohort column in the next one. Until then a
-        // cohort host answers "unavailable" rather than serving another
-        // batch's question text — the same fail-closed shape a broken index
-        // uses, so the panel shows its retry line instead of "no results".
-        if ((env.COHORT ?? DEFAULT_COHORT) !== (env.COHORT_DEFAULT ?? DEFAULT_COHORT)) {
-          return json({ error: "Search is not available for this cohort yet", code: "search_unavailable", detail: "cohort_index_pending" }, 503, origin, log);
-        }
         // Its own bucket: a search fires per keystroke burst, and charging it to
         // `content` would let typing starve the manifest fetches behind it.
         if (!rateLimit(clientIp(request), "content:search")) {
