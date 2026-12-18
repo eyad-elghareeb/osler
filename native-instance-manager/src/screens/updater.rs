@@ -41,6 +41,53 @@ struct BoundPlan {
     diff: CoreUpdatePlan,
 }
 
+/// The page's Browse opens the system's folder dialog. The window has no
+/// dialog plugin and takes no crate for one: a folder picker is a path, the
+/// folders under it and a confirm, so it is drawn here.
+struct DirChooser {
+    path: PathBuf,
+    entries: Vec<String>,
+    error: Option<String>,
+}
+
+impl DirChooser {
+    fn open(start: &str) -> Self {
+        let mut path = PathBuf::from(start.trim());
+        if !path.is_dir() {
+            path = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/"));
+        }
+        let mut chooser = Self { path, entries: Vec::new(), error: None };
+        chooser.reload();
+        chooser
+    }
+
+    fn reload(&mut self) {
+        self.entries.clear();
+        self.error = None;
+        match std::fs::read_dir(&self.path) {
+            Ok(read) => {
+                let mut dirs: Vec<String> = read
+                    .flatten()
+                    .filter(|entry| entry.path().is_dir())
+                    .filter_map(|entry| entry.file_name().into_string().ok())
+                    .collect();
+                dirs.sort_by_key(|name| name.to_lowercase());
+                self.entries = dirs;
+            }
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    fn up(&mut self) {
+        if let Some(parent) = self.path.parent() {
+            self.path = parent.to_path_buf();
+            self.reload();
+        }
+    }
+}
+
 pub struct Updater {
     target: String,
     repo: String,
@@ -60,6 +107,8 @@ pub struct Updater {
     last: Option<(PathBuf, ApplyReport)>,
     /// Apply asks once, like Remove on the list does.
     confirm: bool,
+    /// The folder chooser Browse opens, when it is open.
+    chooser: Option<DirChooser>,
     booted: bool,
     lang: Lang,
 }
@@ -68,7 +117,8 @@ impl Default for Updater {
     fn default() -> Self {
         Self {
             target: String::new(),
-            repo: String::new(),
+            // The page's own default, so the card opens ready to check.
+            repo: core_sync::DEFAULT_REPO.to_owned(),
             branch: core_sync::DEFAULT_BRANCH.to_owned(),
             plan: None,
             plan_rx: None,
@@ -81,6 +131,7 @@ impl Default for Updater {
             backups: None,
             last: None,
             confirm: false,
+            chooser: None,
             booted: false,
             lang: Lang::En,
         }
@@ -162,17 +213,85 @@ impl Updater {
                             self.done_card(ui, lang, theme, &target, &report);
                             ui.add_space(rhythm::CARD_GAP);
                         }
+                        ui.add_enabled_ui(!self.local.busy(), |ui| self.plan_card(ui, lang, theme, &ctx));
+                        if self.plan.is_some() {
+                            ui.add_space(rhythm::CARD_GAP);
+                        }
                         // The page's order: the target, what the check found, the
                         // safety copies, then the GitHub update.
                         self.poll_backups(ui.ctx());
                         self.backups_card(ui, lang, theme);
                         ui.add_space(rhythm::CARD_GAP);
-                        ui.add_enabled_ui(!self.local.busy(), |ui| self.plan_card(ui, lang, theme, &ctx));
+                        ui.add_enabled_ui(!self.local.busy(), |ui| {
+                            self.github_card(ui, lang, theme, &ctx)
+                        });
                         ui.add_space(rhythm::CARD_GAP);
                         self.local.ui(ui, lang, theme, &self.target, self.apply_rx.is_some());
                     });
                 });
         });
+        self.chooser_window(ui.ctx(), lang, theme);
+    }
+
+    /// The folder chooser: the path it is in, the folders under it, and Open.
+    fn chooser_window(&mut self, ctx: &egui::Context, lang: Lang, theme: Theme) {
+        let Some(chooser) = self.chooser.as_mut() else { return };
+        let mut close = false;
+        let mut pick = false;
+        let mut go_up = false;
+        let mut enter: Option<String> = None;
+        egui::Window::new(i18n::t(lang, "updater.selectInstance"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .default_width(520.0)
+            .show(ctx, |ui| {
+                crate::text::label_ltr(ui, chooser.path.to_string_lossy().into_owned(), 12.0, theme.muted());
+                ui.add_space(6.0);
+                if let Some(error) = &chooser.error {
+                    ui.add(Label::new(error.clone()).text_size(12.0).color(theme.danger()));
+                }
+                egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                    if ui.button("..").clicked() {
+                        go_up = true;
+                    }
+                    for name in &chooser.entries {
+                        if ui.selectable_label(false, name.clone()).clicked() {
+                            enter = Some(name.clone());
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                row_ui(ui, lang, 28.0, |ui| {
+                    if crate::screens::content::button_for(ui, theme, i18n::t(lang, "common.confirm")) {
+                        pick = true;
+                    }
+                    ui.add_space(8.0);
+                    if crate::screens::content::button_for(ui, theme, i18n::t(lang, "common.cancel")) {
+                        close = true;
+                    }
+                });
+            });
+        if let Some(chooser) = self.chooser.as_mut() {
+            if go_up {
+                chooser.up();
+            }
+            if let Some(name) = enter {
+                let next = chooser.path.join(name);
+                if next.is_dir() {
+                    chooser.path = next;
+                    chooser.reload();
+                }
+            }
+            if pick {
+                self.target = chooser.path.to_string_lossy().into_owned();
+                self.invalidate_plan(lang);
+                close = true;
+            }
+        }
+        if close {
+            self.chooser = None;
+        }
     }
 
     fn poll_backups(&mut self, ctx: &egui::Context) {
@@ -254,20 +373,121 @@ impl Updater {
                         }
                     };
                     ui.add(Label::new(i18n::t(lang, state)).text_size(13.0).color(theme.muted()));
-                    ui.add_space(8.0);
-                    row_ui(ui, lang, 28.0, |ui| {
-                        let can_refresh = self.backups_rx.is_none() && self.apply_rx.is_none() && self.backups.is_some();
-                        let refresh = ui.add_enabled_ui(can_refresh, |ui| {
-                            crate::screens::content::button_for(ui, theme, i18n::t(lang, "updater.refreshCopies"))
-                        });
-                        if refresh.inner {
-                            self.backups = None;
-                            self.backups_after = std::time::Instant::now();
-                            ui.ctx().request_repaint();
-                        }
-                    });
                 });
             });
+    }
+
+    /// The page's "Update from GitHub" card: the repository and the branch, one
+    /// check, one apply, the sentence about what is never touched, and the
+    /// answer under it.
+    fn github_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &osler_core::Ctx) {
+        let mut check = false;
+        let mut apply = false;
+        let busy = self.plan_rx.is_some() || self.apply_rx.is_some();
+        let can_apply = self
+            .plan
+            .as_ref()
+            .map(|bound| bound.diff.can_update)
+            .unwrap_or(false);
+        egui::Frame::NONE
+            .fill(theme.surface())
+            .stroke(egui::Stroke::new(1.0, theme.border()))
+            .corner_radius(metrics::RADIUS_LG)
+            .inner_margin(egui::Margin::symmetric(
+                metrics::CARD_PAD_X as i8,
+                metrics::CARD_PAD_Y as i8,
+            ))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width() - 2.0);
+                ui.with_layout(crate::screens::column(lang), |ui| {
+                    ui.add(Label::new(i18n::t(lang, "updater.ghTitle")).text_size(13.0).color(theme.muted()));
+                    ui.add_space(4.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "updater.ghIntro"))
+                            .text_size(12.0)
+                            .color(theme.muted()),
+                    );
+                    ui.add_space(8.0);
+                    let previous = (self.repo.clone(), self.branch.clone());
+                    row_ui(ui, lang, 32.0, |ui| {
+                        let total = ui.available_width();
+                        // The page gives the repository the row minus its two buttons.
+                        let repo_width = (total - 250.0).max(200.0);
+                        egui::Frame::NONE
+                            .fill(theme.palette().surface_2)
+                            .stroke(egui::Stroke::new(1.0, theme.palette().border_strong))
+                            .corner_radius(metrics::RADIUS)
+                            .inner_margin(egui::Margin::symmetric(12, 6))
+                            .show(ui, |ui| {
+                                ui.add_sized(
+                                    [repo_width - 26.0, 20.0],
+                                    egui::TextEdit::singleline(&mut self.repo)
+                                        .hint_text("owner/repository")
+                                        .frame(egui::Frame::NONE)
+                                        .text_color(theme.text())
+                                        .font(egui::FontId::monospace(13.0)),
+                                );
+                            });
+                        ui.add_space(8.0);
+                        check = ui
+                            .scope(|ui| crate::screens::content::button_for(ui, theme, i18n::t(lang, "updater.ghCheck")))
+                            .inner;
+                        ui.add_space(8.0);
+                        let label = if self.confirm {
+                            i18n::t(lang, "common.confirm")
+                        } else {
+                            i18n::t(lang, "updater.ghApply")
+                        };
+                        let hit = ui.add_enabled_ui(can_apply && !busy, |ui| {
+                            ui.scope(|ui| crate::screens::content::button_for(ui, theme, label))
+                        });
+                        // A proof run clicks the real button, so it reads the
+                        // rect from here rather than guessing pixels.
+                        if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
+                            let ppp = ui.ctx().pixels_per_point();
+                            let center = hit.response.rect.center();
+                            eprintln!(
+                                "OSLER_RECT apply px={:.0},{:.0} ppp={}",
+                                center.x * ppp,
+                                center.y * ppp,
+                                ppp
+                            );
+                        }
+                        if hit.inner.inner {
+                            if self.confirm {
+                                self.confirm = false;
+                                apply = true;
+                            } else {
+                                self.confirm = true;
+                                self.notice = Some((i18n::t(lang, "updater.confirmReview").to_string(), false));
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "updater.ghPreserved"))
+                            .text_size(11.0)
+                            .color(theme.muted()),
+                    );
+                    if let Some((text, is_error)) = self.notice.clone() {
+                        ui.add_space(6.0);
+                        ui.add(
+                            Label::new(text)
+                                .text_size(12.0)
+                                .color(if is_error { theme.danger() } else { theme.muted() }),
+                        );
+                    }
+                    if (self.repo != previous.0 || self.branch != previous.1) && self.plan.is_some() {
+                        self.invalidate_plan(lang);
+                    }
+                });
+            });
+        if check {
+            self.start_plan(ctx, lang);
+        }
+        if apply {
+            self.start_apply(ctx, lang);
+        }
     }
 
     /// What an applied update left behind: the count, the commit, and the folder
@@ -365,7 +585,8 @@ impl Updater {
                     let mut check = false;
                     let previous = (self.target.clone(), self.repo.clone(), self.branch.clone());
                     row_ui(ui, lang, 32.0, |ui| {
-                        let width = (ui.available_width() - 150.0).max(200.0);
+                        // The field takes what the two buttons leave.
+                        let width = (ui.available_width() - 230.0).max(200.0);
                         egui::Frame::NONE
                             .fill(theme.palette().surface_2)
                             .stroke(egui::Stroke::new(1.0, theme.palette().border_strong))
@@ -383,14 +604,19 @@ impl Updater {
                                 debug_rect("target", field.rect);
                             });
                         ui.add_space(8.0);
+                        // The page's Browse: a folder chooser drawn here rather
+                        // than a dialog plugin, so the window keeps no crate it
+                        // cannot prove.
+                        let browse = ui.scope(|ui| crate::screens::content::button_for(ui, theme, i18n::t(lang, "instance.browse")));
+                        debug_rect("browse", browse.response.rect);
+                        if browse.inner {
+                            self.chooser = Some(DirChooser::open(&self.target));
+                        }
+                        ui.add_space(8.0);
                         let hit = ui.scope(|ui| crate::screens::content::button_for(ui, theme, i18n::t(lang, "updater.checkUpdates")));
                         debug_rect("check", hit.response.rect);
                         check = hit.inner;
                     });
-                    ui.add_space(8.0);
-                    ui.add(Label::new(i18n::t(lang, "updater.ghTitle")).text_size(13.0));
-                    source_field(ui, lang, theme, "updater.sourceRepo", &mut self.repo, core_sync::DEFAULT_REPO);
-                    source_field(ui, lang, theme, "updater.sourceBranch", &mut self.branch, core_sync::DEFAULT_BRANCH);
                     if (self.target != previous.0 || self.repo != previous.1 || self.branch != previous.2) && self.plan.is_some() {
                         self.invalidate_plan(lang);
                     }
@@ -405,7 +631,6 @@ impl Updater {
         let Some(bound) = self.plan.as_ref() else { return };
         let target = bound.target.path().to_string_lossy().into_owned();
         let plan = bound.diff.clone();
-        let mut apply = false;
         let mut close = false;
         egui::Frame::NONE
             .fill(theme.surface())
@@ -484,42 +709,6 @@ impl Updater {
                     }
                     ui.add_space(10.0);
                     row_ui(ui, lang, 28.0, |ui| {
-                        if plan.can_update {
-                            let label = if self.confirm {
-                                i18n::t(lang, "common.confirm")
-                            } else {
-                                i18n::t(lang, "updater.applyUpdates")
-                            };
-                            let hit = ui
-                                .scope(|ui| crate::screens::content::button_for(ui, theme, label));
-                            // A proof run has to click the real button, and the
-                            // button's place depends on the language's text
-                            // width, so the run reads its rect from here rather
-                            // than guessing pixels.
-                            if std::env::var_os("OSLER_DEBUG_RECTS").is_some() {
-                                let ppp = ui.ctx().pixels_per_point();
-                                let center = hit.response.rect.center();
-                                eprintln!(
-                                    "OSLER_RECT apply px={:.0},{:.0} ppp={}",
-                                    center.x * ppp,
-                                    center.y * ppp,
-                                    ppp
-                                );
-                            }
-                            if hit.inner {
-                                if self.confirm {
-                                    self.confirm = false;
-                                    apply = true;
-                                } else {
-                                    self.confirm = true;
-                                    self.notice = Some((
-                                        i18n::t(lang, "updater.confirmReview").to_string(),
-                                        false,
-                                    ));
-                                }
-                            }
-                            ui.add_space(8.0);
-                        }
                         if crate::screens::content::button_for(
                             ui,
                             theme,
@@ -530,9 +719,7 @@ impl Updater {
                     });
                 });
             });
-        if apply {
-            self.start_apply(ctx, lang);
-        } else if close {
+        if close {
             self.plan = None;
             self.confirm = false;
         }
