@@ -96,6 +96,13 @@ enum ApplyState {
 /// A local SQL backup of one database. It reads the live database and writes a
 /// file; it changes nothing on Cloudflare, which is why it is the one acting
 /// control here that needs no confirmation.
+/// A Time Travel point taken by hand. It reads the live database and writes a
+/// local record; it changes nothing, so it needs no confirmation either.
+enum PointState {
+    Running(mpsc::Receiver<Result<osler_core::d1_bookmarks::BookmarkRecord, String>>),
+    Done(Result<osler_core::d1_bookmarks::BookmarkRecord, String>),
+}
+
 enum BackupState {
     Running(mpsc::Receiver<Result<osler_core::d1_export::Exported, String>>),
     Done(Result<osler_core::d1_export::Exported, String>),
@@ -107,6 +114,7 @@ pub struct Migrations {
     checks: HashMap<String, Check>,
     applies: HashMap<String, ApplyState>,
     backups: HashMap<String, BackupState>,
+    points: HashMap<String, PointState>,
     /// The database whose apply is waiting for the second click.
     confirming: Option<String>,
     proof: Option<std::io::Result<Option<osler_core::restore_proof::Proof>>>,
@@ -123,6 +131,7 @@ impl Default for Migrations {
             checks: HashMap::new(),
             applies: HashMap::new(),
             backups: HashMap::new(),
+            points: HashMap::new(),
             confirming: None,
             proof: None,
             undo: None,
@@ -153,6 +162,7 @@ impl Migrations {
             self.checks.clear();
             self.applies.clear();
             self.backups.clear();
+            self.points.clear();
             self.confirming = None;
             self.proof = None;
             self.undo = None;
@@ -195,6 +205,26 @@ impl Migrations {
                     self.confirming = Some(database);
                 }
             }
+        }
+
+        let mut took_point = false;
+        for state in self.points.values_mut() {
+            if let PointState::Running(rx) = state {
+                match rx.try_recv() {
+                    Ok(result) => {
+                        took_point |= result.is_ok();
+                        *state = PointState::Done(result);
+                    }
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        *state = PointState::Done(Err(i18n::t(lang, "migrations.pointInterrupted").to_string()))
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
+            }
+        }
+        if took_point {
+            // The list above the cards is a read of the file this just wrote.
+            self.undo = root.as_ref().map(|path| osler_core::d1_bookmarks::read_undo_points(path, 5));
         }
 
         for state in self.backups.values_mut() {
@@ -272,6 +302,7 @@ impl Migrations {
             let mut check_database = None;
             let mut confirm_apply: Option<String> = None;
             let mut backup_database: Option<String> = None;
+            let mut point_database: Option<String> = None;
             let mut cancel_apply = false;
             for db in databases.iter() {
                 card(ui, lang, theme, |ui| {
@@ -331,6 +362,12 @@ impl Migrations {
                             self.confirming = None;
                             check_database = Some(db.name.clone());
                         }
+                        let taking_point = matches!(self.points.get(&db.name), Some(PointState::Running(_)));
+                        if ui.add_enabled_ui(!checking && !applying && !taking_point, |ui| {
+                            secondary_button(ui, theme, i18n::t(lang, "migrations.bookmark"))
+                        }).inner {
+                            point_database = Some(db.name.clone());
+                        }
                         let backing_up = matches!(self.backups.get(&db.name), Some(BackupState::Running(_)));
                         if ui.add_enabled_ui(!checking && !applying && !backing_up, |ui| {
                             secondary_button(ui, theme, i18n::t(lang, "migrations.backup"))
@@ -338,7 +375,11 @@ impl Migrations {
                             backup_database = Some(db.name.clone());
                         }
                         if ui.add_enabled_ui(planned && !applying, |ui| {
-                            secondary_button(ui, theme, i18n::t(lang, "migrations.apply"))
+                            if planned {
+                                super::run_publish::danger_button(ui, theme, i18n::t(lang, "migrations.apply"))
+                            } else {
+                                secondary_button(ui, theme, i18n::t(lang, "migrations.apply"))
+                            }
                         }).inner {
                             self.confirming = Some(db.name.clone());
                         }
@@ -394,6 +435,10 @@ impl Migrations {
                                 });
                         }
                     }
+                    if let Some(state) = self.points.get(&db.name) {
+                        ui.add_space(8.0);
+                        paint_point(ui, lang, theme, &db.name, state);
+                    }
                     if let Some(state) = self.backups.get(&db.name) {
                         ui.add_space(8.0);
                         paint_backup(ui, lang, theme, state);
@@ -415,6 +460,23 @@ impl Migrations {
 
             if cancel_apply {
                 self.confirming = None;
+            }
+            if let Some(database) = point_database {
+                if let Some(root) = root.as_ref() {
+                    if let Ok(targets) = osler_core::d1::targets(root) {
+                        if let Some(target) = targets.into_iter().find(|t| t.database == database) {
+                            let (tx, rx) = mpsc::channel();
+                            self.points.insert(database.clone(), PointState::Running(rx));
+                            let root = root.clone();
+                            let redraw = ui.ctx().clone();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(osler_core::d1_bookmarks::capture(&root, &target, "manual"));
+                                redraw.request_repaint();
+                            });
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                }
             }
             if let Some(database) = backup_database {
                 if let Some(root) = root.as_ref() {
@@ -534,9 +596,6 @@ impl Migrations {
                     if secondary_button(ui, theme, i18n::t(lang, "migrations.undoRead")) {
                         self.undo = root.as_ref().map(|path| osler_core::d1_bookmarks::read_undo_points(path, 5));
                     }
-                    ui.add_enabled_ui(false, |ui| {
-                        secondary_button(ui, theme, i18n::t(lang, "migrations.bookmark"));
-                    });
                 });
                 if let Some(result) = self.undo.as_ref() {
                     ui.add_space(8.0);
@@ -683,6 +742,32 @@ fn paint_backup_history(ui: &mut egui::Ui, lang: Lang, theme: Theme, backups: &L
         ui.add_enabled_ui(false, |ui| {
             secondary_button(ui, theme, i18n::t(lang, "migrations.restore"));
         });
+    }
+}
+
+/// The point that was just taken, or the sentence explaining why none was.
+fn paint_point(
+    ui: &mut egui::Ui,
+    lang: Lang,
+    theme: Theme,
+    database: &str,
+    state: &PointState,
+) {
+    match state {
+        PointState::Running(_) => {
+            ui.add(Label::new(i18n::t(lang, "migrations.pointTaking")).text_size(12.0).color(theme.muted()));
+        }
+        PointState::Done(Ok(record)) => {
+            ui.add(
+                Label::new(i18n::t(lang, "migrations.bookmarkDone").replace("{database}", database))
+                    .text_size(12.0)
+                    .color(theme.text()),
+            );
+            crate::text::label_ltr(ui, record.bookmark.clone(), 11.0, theme.muted());
+        }
+        PointState::Done(Err(why)) => {
+            ui.add(Label::new(why.clone()).text_size(12.0).color(theme.warning()));
+        }
     }
 }
 

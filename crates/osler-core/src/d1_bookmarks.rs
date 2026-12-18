@@ -82,6 +82,112 @@ pub fn read_undo_points(root: &Path, limit: usize) -> std::io::Result<Vec<Bookma
         .map_err(std::io::Error::other)
 }
 
+/// The bookmark wrangler reports, from either its JSON output or its text.
+/// Wrangler has changed the shape of this output before, so both are read and a
+/// missing bookmark is None rather than a guess.
+pub fn parse_bookmark(output: &str) -> Option<String> {
+    let trimmed = output.trim();
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        if let Some(found) = value.get("bookmark").and_then(|v| v.as_str()) {
+            if !found.is_empty() {
+                return Some(found.to_string());
+            }
+        }
+        if let Some(found) = value
+            .get("result")
+            .and_then(|r| r.get("bookmark"))
+            .and_then(|v| v.as_str())
+        {
+            if !found.is_empty() {
+                return Some(found.to_string());
+            }
+        }
+    }
+    for line in output.lines() {
+        if let Some(idx) = line.find("bookmark is '") {
+            let rest = &line[idx + "bookmark is '".len()..];
+            if let Some(end) = rest.find('\'') {
+                let bookmark = &rest[..end];
+                if !bookmark.is_empty() {
+                    return Some(bookmark.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Append one point to the list the window reads. The file is the record of what
+/// was taken; a duplicate of the same (database, bookmark) is not written twice.
+pub fn record(root: &Path, record: BookmarkRecord) -> std::io::Result<()> {
+    let path = bookmark_file(root);
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    std::fs::create_dir_all(dir)?;
+    let mut list: Vec<BookmarkRecord> = match std::fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or_default(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    if !list
+        .iter()
+        .any(|r| r.database == record.database && r.bookmark == record.bookmark)
+    {
+        list.push(record);
+    }
+    let text = serde_json::to_string_pretty(&list).map_err(std::io::Error::other)?;
+    std::fs::write(&path, text)
+}
+
+/// Ask D1 for the current Time Travel bookmark of one database and record it.
+///
+/// This reads the live database and writes a local file; it changes nothing. It
+/// is the undo the apply path relies on, and it is also useful on its own: a
+/// point taken before someone else's change is the only way back to it.
+pub fn capture(
+    root: &Path,
+    target: &crate::d1::Target,
+    label: &str,
+) -> Result<BookmarkRecord, String> {
+    let worker = crate::d1::worker_dir(root);
+    let (code, output) = crate::proc::npx(
+        &[
+            "wrangler",
+            "d1",
+            "time-travel",
+            "info",
+            &target.database,
+            "--json",
+        ],
+        &worker,
+        120,
+    )?;
+    let bookmark = parse_bookmark(&output).ok_or_else(|| {
+        format!(
+            "Could not read a D1 bookmark for {} (wrangler exited {}), so nothing was changed.              Time Travel is the way back here, and it needs a bookmark taken before the change.\n{}",
+            target.database,
+            code,
+            output.trim()
+        )
+    })?;
+    let record = BookmarkRecord {
+        database: target.database.clone(),
+        bookmark,
+        at: now_secs(),
+        label: label.to_string(),
+    };
+    self::record(root, record.clone())
+        .map_err(|e| format!("The point was read from Cloudflare but not saved here: {e}"))?;
+    Ok(record)
+}
+
 /// Format an epoch second as a readable local-agnostic date. The old
 /// `format!("Backup @ {}s", secs)` rendered as a raw number in the backups list.
 pub fn format_epoch(secs: u64) -> String {
@@ -103,6 +209,48 @@ pub fn format_epoch(secs: u64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", y, m, d, hour, minute)
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    #[test]
+    fn a_bookmark_is_read_from_json_or_from_wranglers_sentence() {
+        assert_eq!(
+            parse_bookmark("{\"bookmark\": \"0000000a-00000000-0000-0000-000000000000\"}").as_deref(),
+            Some("0000000a-00000000-0000-0000-000000000000")
+        );
+        assert_eq!(
+            parse_bookmark("{\"result\": {\"bookmark\": \"abc\"}}").as_deref(),
+            Some("abc")
+        );
+        assert_eq!(
+            parse_bookmark("Time travel is available, the bookmark is 'xyz'").as_deref(),
+            Some("xyz")
+        );
+        assert_eq!(parse_bookmark("nothing to see"), None);
+    }
+
+    /// A point is recorded once, and the same point twice is still one row.
+    #[test]
+    fn the_same_point_is_not_recorded_twice() {
+        let root = std::env::temp_dir().join(format!("osler-bookmarks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let record = BookmarkRecord {
+            database: "osler-cloud".into(),
+            bookmark: "0000000a-00000000-0000-0000-000000000000".into(),
+            at: 10,
+            label: "manual".into(),
+        };
+        self::record(&root, record.clone()).unwrap();
+        self::record(&root, record.clone()).unwrap();
+        let points = read_undo_points(&root, 5).unwrap();
+        assert_eq!(points.len(), 1);
+        assert_eq!(points[0].bookmark, record.bookmark);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(test)]

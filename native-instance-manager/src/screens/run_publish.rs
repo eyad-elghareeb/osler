@@ -1686,8 +1686,9 @@ fn secondary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
     button(ui, theme, label, theme.palette().surface_2, theme.text())
 }
 
-/// `.btn-danger`: Stop, in the page's own red.
-fn danger_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
+/// `.btn-danger`: Stop, in the page's own red. Shared: Migrations' Apply is the
+/// same red when a plan is waiting.
+pub(crate) fn danger_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
     button(ui, theme, label, theme.danger(), theme.palette().primary_foreground)
 }
 
