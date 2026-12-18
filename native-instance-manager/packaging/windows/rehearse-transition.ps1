@@ -7,6 +7,7 @@ param(
     [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$NativeExeSha256,
     [switch]$LegacyOnly,
     [switch]$LegacyProbe,
+    [switch]$RefuseProbe,
     [Parameter(Mandatory=$true)][switch]$DisposableWindowsVm
 )
 $ErrorActionPreference = 'Stop'
@@ -14,9 +15,10 @@ $ErrorActionPreference = 'Stop'
 if (!$DisposableWindowsVm -or !$IsWindows) { throw 'Use a disposable Windows VM with an interactive desktop and PowerShell 7.' }
 if (![Environment]::UserInteractive) { throw 'An interactive Windows desktop is required to verify both GUI launches.' }
 & (Join-Path $PSScriptRoot "test-input-desktop.ps1")
-if ($LegacyProbe -and ($LegacyOnly -or $CandidateSetup -or $NativeExeSha256)) { throw 'The legacy probe is a diagnostic on its own; it takes no candidate and no other mode.' }
-if (!$LegacyOnly -and !$LegacyProbe -and (!$CandidateSetup -or !$NativeExeSha256)) { throw 'The full rehearsal needs the candidate setup and its native executable digest.' }
-if (!$LegacyOnly -and !$LegacyProbe) { $candidate = (Resolve-Path -LiteralPath $CandidateSetup).Path }
+if ($LegacyProbe -and ($LegacyOnly -or $RefuseProbe -or $CandidateSetup -or $NativeExeSha256)) { throw 'The legacy probe is a diagnostic on its own; it takes no candidate and no other mode.' }
+if ($RefuseProbe -and ($LegacyOnly -or $CandidateSetup -or $NativeExeSha256)) { throw 'The refusal probe takes no candidate digest and no other mode.' }
+if (!$LegacyOnly -and !$LegacyProbe -and !$RefuseProbe -and (!$CandidateSetup -or !$NativeExeSha256)) { throw 'The full rehearsal needs the candidate setup and its native executable digest.' }
+if (!$LegacyOnly -and !$LegacyProbe -and !$RefuseProbe) { $candidate = (Resolve-Path -LiteralPath $CandidateSetup).Path }
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Osler Instance Manager'
 $config = Join-Path $env:APPDATA 'com.osler.admin'
 $local = Join-Path $env:LOCALAPPDATA 'com.osler.admin'
@@ -219,6 +221,35 @@ $registry = Join-Path $config 'instances.json'
 $registryHash = (Get-FileHash -LiteralPath $registry -Algorithm SHA256).Hash
 $siteHashes = @{}
 foreach ($file in $siteFiles) { $siteHashes[$file] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash }
+if ($RefuseProbe) {
+    # The transition installer must only ever act on the exact published v0.5.0
+    # install it was built for. Everything here runs without a window, so it can
+    # be proven on a runner with no graphics stack.
+    $installDir = Join-Path $env:LOCALAPPDATA 'Osler Instance Manager'
+    $candidateSetup = if ($env:CANDIDATE_SETUP) { (Resolve-Path -LiteralPath $env:CANDIDATE_SETUP).Path } else { (Resolve-Path -LiteralPath (Join-Path $env:RUNNER_TEMP 'osler-transition-candidate/osler-native-0.5.1-windows-x64-setup.exe')).Path }
+    $code = Invoke-Setup $candidateSetup
+    if ($code -eq 0) { throw 'The transition accepted a machine with nothing installed.' }
+    if (Test-Path -LiteralPath $key) { throw 'The transition registered an install on a machine that had none.' }
+    if (Test-Path -LiteralPath $installDir) { throw 'The transition created an install folder on a machine that had none.' }
+    if (Test-Path -LiteralPath $config) { throw 'The transition created settings on a machine that had none.' }
+    Write-Output ('PASS: with nothing installed the transition refused (exit ' + $code + ') and created no install, no registry entry and no settings.')
+
+    if ((Invoke-Setup $published) -ne 0) { throw 'The published legacy setup did not install.' }
+    $registration = Get-ItemProperty -LiteralPath $key
+    $install = $registration.InstallLocation.Trim('"')
+    $exe = Join-Path $install 'osler-admin.exe'
+    Check-Sha $exe $legacyExeHash
+
+    # A different Osler version must be refused outright.
+    Set-ItemProperty -LiteralPath $key -Name 'DisplayVersion' -Value '0.6.0'
+    $code = Invoke-Setup $candidateSetup
+    Set-ItemProperty -LiteralPath $key -Name 'DisplayVersion' -Value '0.5.0'
+    if ($code -eq 0) { throw 'The transition accepted an Osler version it does not support.' }
+    Check-Sha $exe $legacyExeHash
+    Write-Output ('PASS: a 0.6.0 registration was refused (exit ' + $code + ') and the installed v0.5.0 bytes were unchanged.')
+    Write-Output 'DIAGNOSTIC: refusal probe finished. It proves the installer refuses machines it was not built for; it says nothing about a successful swap.'
+    return
+}
 if ($LegacyProbe) {
     # Diagnostic only. Three questions the migration gate cannot answer from a
     # failed run: does the pinned old app exit when its window is closed at all,

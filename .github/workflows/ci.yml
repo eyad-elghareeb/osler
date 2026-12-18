@@ -20,10 +20,14 @@ on:
         description: Diagnose the old app's close behaviour and project-root picker on the runner desktop (no candidate, no upload)
         type: boolean
         default: false
+      windows-refuse-probe:
+        description: Prove the transition installer refuses machines it was not built for (no window needed, no upload)
+        type: boolean
+        default: false
 
 concurrency:
   # A manual desktop fixture run must not cancel ordinary CI on the branch.
-  group: ci-${{ github.ref }}${{ (inputs['windows-transition'] || inputs['windows-legacy-only'] || inputs['windows-legacy-probe']) && '-desktop-fixture' || '' }}
+  group: ci-${{ github.ref }}${{ (inputs['windows-transition'] || inputs['windows-legacy-only'] || inputs['windows-legacy-probe'] || inputs['windows-refuse-probe']) && '-desktop-fixture' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -380,7 +384,7 @@ jobs:
 
   native-windows-transition:
     name: Native transition acceptance on Windows (no upload)
-    if: github.event_name == 'workflow_dispatch' && (inputs['windows-transition'] || inputs['windows-legacy-only'] || inputs['windows-legacy-probe']) && github.ref == 'refs/heads/dev'
+    if: github.event_name == 'workflow_dispatch' && (inputs['windows-transition'] || inputs['windows-legacy-only'] || inputs['windows-legacy-probe'] || inputs['windows-refuse-probe']) && github.ref == 'refs/heads/dev'
     runs-on: windows-latest
     timeout-minutes: 40
     permissions:
@@ -419,8 +423,14 @@ jobs:
         if: inputs['windows-legacy-probe']
         shell: pwsh
         run: ./native-instance-manager/packaging/windows/rehearse-transition.ps1 -LegacyProbe -DisposableWindowsVm
+      - name: Prove the transition installer refuses machines it was not built for
+        if: inputs['windows-refuse-probe']
+        shell: pwsh
+        env:
+          CANDIDATE_SETUP: ${{ steps.candidate.outputs.setup }}
+        run: ./native-instance-manager/packaging/windows/rehearse-transition.ps1 -RefuseProbe -DisposableWindowsVm
       - name: Rehearse rejected and successful installed Windows transitions (fixture only)
-        if: ${{ !inputs['windows-legacy-only'] && !inputs['windows-legacy-probe'] }}
+        if: ${{ !inputs['windows-legacy-only'] && !inputs['windows-legacy-probe'] && !inputs['windows-refuse-probe'] }}
         shell: pwsh
         env:
           CANDIDATE_SETUP: ${{ steps.candidate.outputs.setup }}
