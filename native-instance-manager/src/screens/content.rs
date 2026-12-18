@@ -7,10 +7,11 @@
 // The numbers come from `osler_core::content::report`, which is the same report
 // the Tauri view shows, so the two apps cannot disagree about what is on a site.
 //
-// What is not here yet: the Tauri view's "check a file before you import it"
-// card, which needs the validator in `content-validate.js` ported to Rust.
+// The "check a file before you import it" card is here too: it picks a JSON
+// file, runs `osler_core::content_check` over it, and says what an import would
+// create and what is wrong with the file. Nothing on that path writes.
 
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 
 use egui::{Sense, Vec2};
 use fastframe_ui::{Label, TextRole};
@@ -21,6 +22,7 @@ use crate::screens::row_ui;
 use crate::theme::Theme;
 use crate::tokens::metrics;
 use osler_core::content;
+use osler_core::content_check;
 
 /// The vertical rhythm, on the same 8pt grid as the Instances screen.
 mod rhythm {
@@ -40,6 +42,23 @@ pub struct Content {
     search: String,
     error: Option<String>,
     loaded: bool,
+    /// The file check, on its own thread: reading and validating a file must not
+    /// stall the frame loop.
+    checking: Option<mpsc::Receiver<CheckOutcome>>,
+    check: Option<CheckOutcome>,
+    /// A render hook, like `OSLER_CONTENT_CHECK_PATH`'s siblings: run the check
+    /// at boot so a screenshot can show its answer without a click.
+    booted_check: bool,
+}
+
+/// What the file check found, or why it could not say.
+pub enum CheckOutcome {
+    /// The validator's answer: what the import would create, and every problem.
+    Report(content_check::Report),
+    /// The file is not JSON at all.
+    NotJson,
+    /// The picker or the read failed, with the message to show.
+    Failed(String),
 }
 
 impl Content {
@@ -81,14 +100,21 @@ impl Content {
             }
 
             ui.add_space(rhythm::TOOLBAR_TO_NOTE);
-            // The one sentence the screen owes someone who opens it and wonders
-            // whether a click here can break their site.
+            // The two words this page uses that nothing else on it explains.
             ui.add(
-                Label::new(i18n::t(lang, "content.readOnly"))
-                    .font(TextRole::Subheadline)
+                Label::new(i18n::t(lang, "term.uid"))
+                    .text_size(12.0)
+                    .color(theme.muted()),
+            );
+            ui.add_space(4.0);
+            ui.add(
+                Label::new(i18n::t(lang, "term.manifest"))
+                    .text_size(12.0)
                     .color(theme.muted()),
             );
 
+            ui.add_space(rhythm::NOTE_TO_SUMMARY);
+            self.check_card(ui, lang, theme, &ctx);
             ui.add_space(rhythm::NOTE_TO_SUMMARY);
             let Some(report) = self.report.clone() else {
                 if let Some(error) = &self.error {
@@ -152,6 +178,113 @@ impl Content {
                 self.error = Some(i18n::t(lang, "project.notPicked").to_string());
             }
         }
+    }
+
+    /// `.card`: "Check a file before importing anything from it". It reads a
+    /// file and says what an import would create; it writes nothing, and there is
+    /// no button here that does.
+    fn check_card(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &Arc<osler_core::Ctx>) {
+        self.poll_check();
+        if !self.booted_check
+            && std::env::var_os("OSLER_CONTENT_CHECK_PATH").is_some()
+            && self.check.is_none()
+            && self.checking.is_none()
+        {
+            self.booted_check = true;
+            self.start_check(ctx, lang);
+        }
+        let palette = theme.palette();
+        let mut pick = false;
+        let width = ui.available_width();
+        egui::Frame::NONE
+            .fill(theme.surface())
+            .stroke(egui::Stroke::new(1.0, theme.border()))
+            .corner_radius(metrics::RADIUS_LG)
+            .inner_margin(egui::Margin::symmetric(20, 20))
+            .show(ui, |ui| {
+                ui.set_width((width - 42.0).max(220.0));
+                ui.with_layout(crate::screens::column(lang), |ui| {
+                    ui.add(
+                        Label::new(i18n::t(lang, "content.check.title"))
+                            .text_size(16.0)
+                            .color(theme.text()),
+                    );
+                    ui.add_space(3.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "content.check.technical"))
+                            .text_size(12.0)
+                            .color(theme.muted()),
+                    );
+                    ui.add_space(10.0);
+                    ui.add(
+                        Label::new(i18n::t(lang, "content.check.desc"))
+                            .text_size(13.0)
+                            .color(theme.muted()),
+                    );
+                    ui.add_space(12.0);
+                    if button_for(ui, theme, i18n::t(lang, "content.check.choose")) {
+                        pick = true;
+                    }
+                    if let Some(outcome) = &self.check {
+                        ui.add_space(12.0);
+                        check_lines(ui, lang, theme, outcome);
+                    }
+                });
+            });
+        if pick {
+            self.start_check(ctx, lang);
+        }
+        let _ = palette;
+    }
+
+    fn poll_check(&mut self) {
+        let Some(rx) = self.checking.take() else { return };
+        match rx.try_recv() {
+            Ok(outcome) => self.check = Some(outcome),
+            Err(mpsc::TryRecvError::Empty) => self.checking = Some(rx),
+            Err(mpsc::TryRecvError::Disconnected) => {}
+        }
+    }
+
+    fn start_check(&mut self, ctx: &Arc<osler_core::Ctx>, lang: Lang) {
+        // A render has no dialog to answer, so a path in the environment stands
+        // in for the one the person would pick.
+        let existing: Vec<String> = self
+            .report
+            .as_ref()
+            .and_then(|report| report.get("types"))
+            .and_then(Value::as_array)
+            .map(|types| {
+                types
+                    .iter()
+                    .filter_map(|kind| kind.get("packs").and_then(Value::as_array))
+                    .flatten()
+                    .filter_map(|pack| pack.get("uid").and_then(Value::as_str).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (tx, rx) = mpsc::channel();
+        self.checking = Some(rx);
+        let title = i18n::t(lang, "content.check.choose").to_string();
+        let _ = ctx;
+        std::thread::spawn(move || {
+            let path = match std::env::var_os("OSLER_CONTENT_CHECK_PATH") {
+                Some(path) => Some(std::path::PathBuf::from(path)),
+                None => rfd::FileDialog::new()
+                    .set_title(title)
+                    .add_filter("JSON", &["json"])
+                    .pick_file(),
+            };
+            let Some(path) = path else { return };
+            let outcome = match std::fs::read_to_string(&path) {
+                Ok(text) => match serde_json::from_str::<Value>(&text) {
+                    Ok(payload) => CheckOutcome::Report(content_check::validate(&payload, &existing)),
+                    Err(_) => CheckOutcome::NotJson,
+                },
+                Err(error) => CheckOutcome::Failed(error.to_string()),
+            };
+            let _ = tx.send(outcome);
+        });
     }
 
     fn header(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme, rtl: bool) {
@@ -713,4 +846,97 @@ pub(crate) fn button_for(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
         );
     }
     response.clicked()
+}
+
+/// One line per problem code, in the page's own order of words.
+fn check_label(code: &str) -> &'static str {
+    match code {
+        "not-a-pack" => "content.check.notAPack",
+        "empty-file" => "content.check.emptyFile",
+        "too-many-packs" => "content.check.tooManyPacks",
+        "pack-not-an-object" => "content.check.packNotObject",
+        "uid-missing" => "content.check.uidMissing",
+        "uid-shape" => "content.check.uidShape",
+        "uid-twice-in-file" => "content.check.uidTwice",
+        "uid-already-on-site" => "content.check.uidOnSite",
+        "title-missing" => "content.check.titleMissing",
+        "type-missing" => "content.check.typeMissing",
+        "type-unknown" => "content.check.typeUnknown",
+        "items-missing" => "content.check.itemsMissing",
+        "items-empty" => "content.check.itemsEmpty",
+        "items-too-many" => "content.check.itemsTooMany",
+        _ => "",
+    }
+}
+
+fn check_lines(ui: &mut egui::Ui, lang: Lang, theme: Theme, outcome: &CheckOutcome) {
+    let palette = theme.palette();
+    match outcome {
+        CheckOutcome::Failed(message) => {
+            ui.add(
+                Label::new(i18n::t_args(lang, "content.check.openFailed", &[("msg", message)]))
+                    .text_size(13.0)
+                    .color(palette.danger),
+            );
+        }
+        CheckOutcome::NotJson => {
+            ui.add(
+                Label::new(i18n::t(lang, "content.check.notJson"))
+                    .text_size(13.0)
+                    .color(palette.danger),
+            );
+        }
+        CheckOutcome::Report(report) => {
+            let headline = if report.ok {
+                i18n::t_args(
+                    lang,
+                    "content.check.wouldCreate",
+                    &[
+                        ("packs", &report.total_packs.to_string()),
+                        ("items", &report.total_items.to_string()),
+                    ],
+                )
+            } else {
+                i18n::t_args(
+                    lang,
+                    "content.check.cannot",
+                    &[("n", &report.problems.len().to_string())],
+                )
+            };
+            ui.add(
+                Label::new(headline)
+                    .font(TextRole::Subheadline)
+                    .color(theme.text()),
+            );
+            for pack in &report.packs {
+                ui.add_space(4.0);
+                ui.add(
+                    Label::new(format!("{} · {} · {}", pack.path, pack.title, pack.items))
+                        .text_size(12.0)
+                        .color(theme.muted()),
+                );
+            }
+            for problem in &report.problems {
+                ui.add_space(4.0);
+                let key = check_label(problem.code);
+                let label = if key.is_empty() {
+                    problem.code.to_string()
+                } else {
+                    i18n::t(lang, key).to_string()
+                };
+                let line = if problem.detail.is_empty() {
+                    label
+                } else {
+                    format!("{label}: {}", problem.detail)
+                };
+                ui.add(Label::new(line).text_size(12.0).color(palette.danger));
+            }
+            ui.add_space(8.0);
+            ui.add(
+                Label::new(i18n::t(lang, "content.check.nothingWritten"))
+                    .text_size(12.0)
+                    .color(theme.muted()),
+            );
+        }
+    }
 }

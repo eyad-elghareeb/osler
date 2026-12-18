@@ -28,6 +28,7 @@
 pub mod cli;
 pub mod config_edit;
 pub mod content;
+pub mod content_check;
 pub mod core_sync;
 pub mod d1;
 pub mod d1_backups;

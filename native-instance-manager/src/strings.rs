@@ -1396,4 +1396,6 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("config.wizard.pendingPlain", "The setup wizard has not been finished, so some settings still hold their starting values.", "لم يكتمل معالج الإعداد بعد، فبعض الإعدادات لا تزال على قيمها الأولى."),
     ("config.wizard.schema", "Settings file version {version}", "إصدار ملف الإعدادات {version}"),
     ("config.wizard.finish", "Finish setup", "أكمل الإعداد"),
+    ("term.uid", "uid: a pack's permanent identifier. It stays the same when the title or the folder changes, which is why two packs sharing one uid is a problem - the site cannot tell them apart.", "uid: معرّف الحزمة الثابت. يبقى كما هو حين يتغير العنوان أو المجلد، ولهذا تشابه حزمتين في uid مشكلة: لا يستطيع الموقع التمييز بينهما."),
+    ("term.manifest", "manifest: the list of files the site reads to know which packs exist and where each one lives. A pack missing from it will not appear on the site even when its files are there.", "manifest: قائمة الملفات التي يقرأها الموقع ليعرف الحزم الموجودة وأين تقع كل حزمة. الحزمة الغائبة عنها لا تظهر على الموقع حتى لو كانت ملفاتها موجودة."),
 ];
