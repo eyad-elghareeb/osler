@@ -108,6 +108,35 @@ describe("an attempt id keys the live pack only while the attempt is live", () =
     expect(payload.assetTicket).toBeUndefined();
   });
 
+  it("answers a repeated submit with the same attempt instead of grading it twice", async () => {
+    const attemptId = await startAttempt();
+    const first = await route("POST", `/v1/exams/${examId}/attempts/${attemptId}/submit`, { answers: { q1: 1 } });
+    expect(first?.status).toBe(200);
+    const firstPayload = await first!.json<any>();
+    const storedAfterFirst = await env.EXAMS_DB
+      .prepare("SELECT status, answers, answers_compressed FROM exam_attempts WHERE id = ?")
+      .bind(attemptId)
+      .first<any>();
+
+    // A retried submit - the response to the first one was lost, or the student
+    // tapped twice - must be idempotent: 200 with the existing verdict, and the
+    // stored attempt untouched. Re-grading with the newer answers would let a
+    // second request change a grade that was already recorded.
+    const second = await route("POST", `/v1/exams/${examId}/attempts/${attemptId}/submit`, { answers: { q1: 0 } });
+    expect(second?.status).toBe(200);
+    const secondPayload = await second!.json<any>();
+    const storedAfterSecond = await env.EXAMS_DB
+      .prepare("SELECT status, answers, answers_compressed FROM exam_attempts WHERE id = ?")
+      .bind(attemptId)
+      .first<any>();
+
+    expect(secondPayload.attempt.status).toBe("submitted");
+    expect(secondPayload.attempt.id).toBe(firstPayload.attempt.id);
+    expect(storedAfterSecond.status).toBe(storedAfterFirst.status);
+    expect(storedAfterSecond.answers).toBe(storedAfterFirst.answers);
+    expect(storedAfterSecond.answers_compressed).toBe(storedAfterFirst.answers_compressed);
+  });
+
   it("grades a stale in-progress attempt at the deadline instead of serving the pack", async () => {
     const attemptId = await startAttempt();
     clock += DURATION_MINUTES * 60_000 + 121_000;
