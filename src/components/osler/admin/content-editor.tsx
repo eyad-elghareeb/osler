@@ -1216,28 +1216,32 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   /** Best-effort manifest rebuild for the category a published key belongs
    *  to — keeps student-facing manifests in sync after editor-side deletes
    *  and publishes. */
-  const autoRebuildForCategory = React.useCallback((categoryOrKey: string) => {
+  /** Rebuild a category's manifest; resolves false when the rebuild failed. */
+  const autoRebuildForCategory = React.useCallback(async (categoryOrKey: string): Promise<boolean> => {
     // Only a publish, unpublish, or delete-of-published can change what
     // students are served, and all three are isAdmin in the Worker. A
     // content_admin's draft saves touch only their own R2 slot, so there is
     // nothing to regenerate -- asking anyway just earned a swallowed 403 on
     // every debounced save.
-    if (!capabilities.manageUsers || !categoryOrKey) return;
+    if (!capabilities.manageUsers || !categoryOrKey) return true;
     const clean = categoryOrKey
       .replace(/^content-files\//, "")
       .replace(/^content-staging\//, "")
       .replace(/^content\//, "")
       .replace(/^\/+/, "");
     const cat = clean.split("/")[0];
-    if (cat && ["library", "pdf", "qbank", "flashcard", "osce", "videos"].includes(cat)) {
-      adminApi.regenerateManifest(cat).then(() => {
-        clearContentCache();
-        invalidateContentVersion();
-      }).catch((err) => {
-        // Students would keep serving a stale manifest, so say so loudly
-        // enough to find in a console, not so loudly it blocks editing.
-        console.warn("manifest regen failed:", cat, err);
-      });
+    if (!(cat && ["library", "pdf", "qbank", "flashcard", "osce", "videos"].includes(cat))) return true;
+    try {
+      await adminApi.regenerateManifest(cat);
+      clearContentCache();
+      invalidateContentVersion();
+      return true;
+    } catch (err) {
+      // Students keep being served the old manifest, so the caller decides how
+      // to say it: after a delete that means the deleted item is still live for
+      // students, which a console line never told the admin.
+      console.warn("manifest regen failed:", cat, err);
+      return false;
     }
   }, [capabilities.manageUsers]);
 
@@ -1555,7 +1559,14 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       // is gone.
       const pubKey = obj?.published_r2_key ?? null;
       await adminApi.deleteContent(id);
-      if (pubKey) autoRebuildForCategory(pubKey);
+      // A published item leaves a manifest behind; if that rebuild fails the
+      // item is gone here and still served to students, so say it instead of
+      // leaving a console line and a clean exit.
+      const rebuilt = pubKey ? await autoRebuildForCategory(pubKey) : true;
+      if (!rebuilt) {
+        haptic("error");
+        toast({ title: t("admin.content.deleteManifestFailed"), variant: "destructive" });
+      }
       goBackToStudio();
     } catch (err) {
       toast({ title: t("admin.toast.deleteFailed"), description: errText(err), variant: "destructive" });

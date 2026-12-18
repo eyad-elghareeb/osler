@@ -154,6 +154,7 @@ export const enAdmin = {
     "admin.content.submitted": "Submitted for review",
     "admin.content.publishDirect": "Publish directly",
         "admin.content.publishedSidecarFailed": "Published, but the article details (authors, tags, related links) could not be saved, so students still see the previous ones.",
+    "admin.content.deleteManifestFailed": "Deleted, but the student copy could not be refreshed. Rebuild that category's manifest so students stop seeing it.",
 "admin.content.published": "Published",
     "admin.content.delete": "Delete",
     "admin.content.deleteButton": "Delete “{title}”",

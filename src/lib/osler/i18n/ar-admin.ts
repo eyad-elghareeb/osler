@@ -154,6 +154,7 @@ export const arAdmin = {
     "admin.content.submitted": "تم الإرسال للمراجعة",
     "admin.content.publishDirect": "نشر مباشر",
         "admin.content.publishedSidecarFailed": "تم النشر، لكن تعذّر حفظ تفاصيل المقال (المؤلفون والوسوم والروابط ذات الصلة)، لذا يرى الطلاب التفاصيل السابقة.",
+    "admin.content.deleteManifestFailed": "تم الحذف، لكن تعذّر تحديث نسخة الطلاب. أعد بناء بيان هذا التصنيف حتى يتوقف الطلاب عن رؤيته.",
 "admin.content.published": "تم النشر",
     "admin.content.delete": "حذف",
     "admin.content.deleteButton": "حذف “{title}”",

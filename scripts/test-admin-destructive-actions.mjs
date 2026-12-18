@@ -93,6 +93,26 @@ for (const flow of FLOWS) {
   }
 }
 
+// Deleting a published item leaves a manifest that still serves it. The rebuild
+// used to be fire-and-forget with a console line, so a failed rebuild looked
+// like a clean delete while students kept seeing the item.
+const editor = read("src/components/osler/admin/content-editor.tsx");
+check(
+  /async \(categoryOrKey: string\): Promise<boolean>/.test(editor),
+  "autoRebuildForCategory must report whether the manifest rebuilt",
+);
+check(
+  /const rebuilt = pubKey \? await autoRebuildForCategory\(pubKey\) : true;/.test(editor),
+  "delete-content must await the manifest rebuild",
+);
+check(
+  editor.includes("admin.content.deleteManifestFailed"),
+  "delete-content must say when the student copy could not be refreshed",
+);
+for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-admin.ts"]) {
+  check(read(dict).includes('"admin.content.deleteManifestFailed"'), `${dict} is missing admin.content.deleteManifestFailed`);
+}
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} destructive-action problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);
