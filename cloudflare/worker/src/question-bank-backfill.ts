@@ -27,6 +27,9 @@ export interface SourceQuestion {
   parentQId?: string | null;
   questionType?: number | null;
   itemIndex?: number | null;
+  /** The source's other ids for this question, when it has them. */
+  originalId?: string | null;
+  contentHash?: string | null;
   pplTaken?: number | null;
   corrTaken?: number | null;
   sourcePassRate?: number | null;
