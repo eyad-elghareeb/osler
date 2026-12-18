@@ -1473,7 +1473,8 @@ impl Configure {
                     for (index, (label, help)) in keys.iter().enumerate() {
                         field(ui, lang, theme, label, help, &mut self.config.site[index]);
                         if index + 1 < keys.len() {
-                            ui.add_space(12.0);
+                            // `.field { margin-bottom: 0.875rem }`
+                            ui.add_space(14.0);
                         }
                     }
                 });
@@ -3115,7 +3116,8 @@ fn field(ui: &mut egui::Ui, lang: Lang, theme: Theme, label: &str, help: &str, v
     );
     ui.add_space(6.0);
     input_box(ui, theme, value, ui.available_width());
-    ui.add_space(4.0);
+    // `.hint { margin-top: 0.375rem }`
+    ui.add_space(6.0);
     ui.add(
         Label::new(i18n::t(lang, help))
             .text_size(11.0)
