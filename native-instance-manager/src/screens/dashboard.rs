@@ -117,7 +117,7 @@ impl Dashboard {
             ui.add_space(rhythm::CARD_GAP);
             self.cred_card(ui, lang, theme);
             ui.add_space(rhythm::CARD_GAP);
-            self.repo_card(ui, lang, theme);
+            self.repo_card(ui, lang, theme, &ctx);
         });
     }
 
@@ -309,28 +309,53 @@ impl Dashboard {
         }
     }
 
-    /// The repository line the reference keeps on every dashboard: the project's
-    /// own link, always visible, so nobody has to go looking for it.
-    fn repo_card(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme) {
+    /// The repository line the reference keeps on every dashboard: one row, the
+    /// project's own link on the far end, always visible so nobody has to go
+    /// looking for it.
+    fn repo_card(&self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &Arc<osler_core::Ctx>) {
+        let mut open = false;
         card(ui, lang, theme, |ui| {
-            ui.add(
-                Label::new(i18n::t(lang, "dashboard.github"))
-                    .font(TextRole::Subheadline)
-                    .color(theme.text()),
-            );
-            ui.add_space(4.0);
-            ui.add(
-                Label::new(i18n::t(lang, "dashboard.githubDesc"))
-                    .font(TextRole::Subheadline)
-                    .color(theme.muted()),
-            );
-            ui.add_space(8.0);
-            ui.add(
-                crate::screens::data_label(REPO_URL, lang)
-                    .font(TextRole::Subheadline)
-                    .color(theme.primary()),
-            );
+            let width = ui.available_width();
+            row_ui(ui, lang, 34.0, |ui| {
+                let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                crate::icons::paint(ui, "github", icon_rect.center(), 18.0, theme.muted());
+                ui.add_space(10.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new((width * 0.6).max(160.0), 34.0),
+                    column(lang),
+                    |ui| {
+                        ui.add(
+                            Label::new(i18n::t(lang, "dashboard.github"))
+                                .text_size(14.0)
+                                .color(theme.text()),
+                        );
+                        ui.add(
+                            Label::new(i18n::t(lang, "dashboard.githubDesc"))
+                                .text_size(12.0)
+                                .color(theme.muted()),
+                        );
+                    },
+                );
+                // `.btn.btn-sm` on the far end of the row, in the page's own words.
+                let chip = format!("{REPO_URL} ↗");
+                let galley = crate::text::galley(
+                    ui,
+                    chip.clone(),
+                    egui::FontId::proportional(12.0),
+                    theme.text(),
+                );
+                let pad = (ui.available_width() - galley.size().x - 22.0).max(0.0);
+                ui.add_space(pad);
+                if button(ui, theme, &chip, theme.palette().surface_2, theme.text()) {
+                    open = true;
+                }
+            });
         });
+        if open {
+            let _ = ctx
+                .platform()
+                .open_url("https://github.com/eyad-elghareeb/osler");
+        }
     }
 }
 

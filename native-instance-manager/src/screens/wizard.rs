@@ -311,27 +311,39 @@ impl Wizard {
             egui::Stroke::new(1.0, theme.border()),
         );
         ui.add_space(11.0);
+        // `.wizard-footer { justify-content: space-between }`: Previous at the
+        // start of the row and the forward button at its end, both always drawn.
+        // On the first step Previous is drawn unavailable rather than missing,
+        // which is what the page shows.
         row_ui(ui, lang, 34.0, |ui| {
-                    if self.step > 0
-                        && secondary_button(
-                            ui,
-                            theme,
-                            &format!("← {}", i18n::t(lang, "wizard.previous")),
-                        )
-                    {
-                        self.step -= 1;
-                    }
-                    if self.step + 1 < STEPS.len() {
-                        if primary_button(
-                            ui,
-                            theme,
-                            &format!("{} →", i18n::t(lang, "wizard.next")),
-                        ) {
-                            self.step += 1;
-                        }
-                    } else if primary_button(ui, theme, i18n::t(lang, "wizard.save")) {
-                        save = true;
-                    }
+            let previous = format!("← {}", i18n::t(lang, "wizard.previous"));
+            if self.step > 0 {
+                if secondary_button(ui, theme, &previous) {
+                    self.step -= 1;
+                }
+            } else {
+                unavailable_button(ui, theme, &previous);
+            }
+            let forward = if self.step + 1 < STEPS.len() {
+                format!("{} →", i18n::t(lang, "wizard.next"))
+            } else {
+                i18n::t(lang, "wizard.save").to_string()
+            };
+            let galley = crate::text::galley(
+                ui,
+                forward.clone(),
+                egui::FontId::proportional(13.0),
+                theme.text(),
+            );
+            let pad = (ui.available_width() - galley.size().x - 30.0).max(0.0);
+            ui.add_space(pad);
+            if self.step + 1 < STEPS.len() {
+                if primary_button(ui, theme, &forward) {
+                    self.step += 1;
+                }
+            } else if primary_button(ui, theme, &forward) {
+                save = true;
+            }
         });
         if save {
             if let Some(root) = root {
@@ -676,18 +688,22 @@ impl Wizard {
             return;
         };
         let site = value.get("site");
-        let pick = |key: &str| {
-            site.and_then(|s| s.get(key))
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string()
+        // The page writes `state.shortName = cfg.site?.shortName ?? state.shortName`:
+        // a key the file does not carry leaves the wizard's own default in place.
+        // Overwriting with an empty string is what made these fields look bare.
+        let keep = |field: &mut String, key: &str| {
+            if let Some(value) = site.and_then(|s| s.get(key)).and_then(|v| v.as_str()) {
+                if !value.is_empty() {
+                    *field = value.to_string();
+                }
+            }
         };
-        self.site_name = pick("name");
-        self.short_name = pick("shortName");
-        self.tagline = pick("tagline");
-        self.organisation = pick("organisation");
-        self.support_email = pick("supportEmail");
-        self.github_repo = pick("githubRepo");
+        keep(&mut self.site_name, "name");
+        keep(&mut self.short_name, "shortName");
+        keep(&mut self.tagline, "tagline");
+        keep(&mut self.organisation, "organisation");
+        keep(&mut self.support_email, "supportEmail");
+        keep(&mut self.github_repo, "githubRepo");
         if let Some(themes) = value.get("themes") {
             if let Some(default) = themes.get("default").and_then(|v| v.as_str()) {
                 if !default.is_empty() {
@@ -1322,4 +1338,25 @@ mod live {
         );
         std::fs::remove_dir_all(&dir).ok();
     }
+}
+
+/// A button drawn in the page's disabled colours, taking no click.
+fn unavailable_button(ui: &mut egui::Ui, theme: Theme, label: &str) {
+    let palette = theme.palette();
+    let galley = crate::text::galley(
+        ui,
+        label.to_string(),
+        egui::FontId::proportional(13.0),
+        theme.dim(),
+    );
+    let size = Vec2::new(galley.size().x + 28.0, galley.size().y + 16.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter().rect(
+        rect,
+        metrics::RADIUS,
+        palette.surface_2,
+        egui::Stroke::new(1.0, palette.border_strong),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, theme.dim());
 }

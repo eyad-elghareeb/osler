@@ -1281,11 +1281,17 @@ impl InstanceGen {
                     if secondary_button_for(ui, theme, i18n::t(lang, "instance.prereqs.installAll")) {
                         install = true;
                     }
-                    if crate::screens::content::primary_button_for(
+                    // The reference puts the forward button on the far end of the
+                    // row, away from the two that act on this step.
+                    let forward = i18n::t(lang, "common.next");
+                    let galley = crate::text::galley(
                         ui,
-                        theme,
-                        i18n::t(lang, "common.next"),
-                    ) {
+                        forward.to_string(),
+                        egui::FontId::proportional(13.0),
+                        theme.text(),
+                    );
+                    ui.add_space((ui.available_width() - galley.size().x - 30.0).max(0.0));
+                    if crate::screens::content::primary_button_for(ui, theme, forward) {
                         next = true;
                     }
                 });
