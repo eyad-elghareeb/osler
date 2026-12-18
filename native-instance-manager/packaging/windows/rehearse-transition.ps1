@@ -266,7 +266,13 @@ if ($LASTEXITCODE -ne 0) { throw 'The rejected transition did not reopen the Ara
 Remove-Item -LiteralPath $nativeSettings
 Write-Output 'PASS: rejected transition reopened the actual v0.5.0 GUI and preserved the original settings and registry.'
 
-if ((Invoke-Setup $candidate) -ne 0) { throw 'Candidate did not finish the offline transition.' }
+$second = Invoke-Setup $candidate
+if ($second -ne 0) {
+    Write-Output ('The candidate installer exited with ' + $second + ' instead of finishing the transition.')
+    Show-TransitionError
+    Show-OslerWindowState 'after the candidate installer exited without finishing'
+    throw 'Candidate did not finish the offline transition.'
+}
 Check-Sha $exe $NativeExeSha256
 Check-Sha $cli $cliHash
 Check-Sha $uninstaller $uninstallHash
