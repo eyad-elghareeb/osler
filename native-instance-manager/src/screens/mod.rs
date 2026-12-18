@@ -18,12 +18,13 @@ pub mod instances;
 pub mod prereq;
 pub mod run_publish;
 pub mod updater;
+pub mod upgrade;
 pub mod wizard;
 
 use crate::i18n::{self, Lang};
 use crate::theme::Theme;
 
-/// The ten routes, in sidebar order. Matches `NAV_ITEMS` in the Tauri app.
+/// The eleven routes, in sidebar order. Matches `NAV_ITEMS` in the Tauri app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     Admin,
@@ -36,6 +37,7 @@ pub enum Route {
     Instances,
     Instance,
     InstanceUpdater,
+    Upgrade,
     Configure,
     CloudServices,
     RunPublish,
@@ -45,11 +47,12 @@ pub enum Route {
 }
 
 impl Route {
-    pub const NAV: [Route; 10] = [
+    pub const NAV: [Route; 11] = [
         Route::Admin,
         Route::Instances,
         Route::Instance,
         Route::InstanceUpdater,
+        Route::Upgrade,
         Route::Configure,
         Route::CloudServices,
         Route::RunPublish,
@@ -66,6 +69,7 @@ impl Route {
             Route::Instances => "nav.instances",
             Route::Instance => "nav.instanceGenerator",
             Route::InstanceUpdater => "nav.instanceUpdater",
+            Route::Upgrade => "nav.upgrade",
             Route::Configure => "nav.configure",
             Route::CloudServices => "nav.cloudServices",
             Route::RunPublish => "nav.runPublish",
@@ -86,6 +90,7 @@ impl Route {
             Route::Instances => "instances",
             Route::Instance => "instance",
             Route::InstanceUpdater => "instance-updater",
+            Route::Upgrade => "upgrade",
             Route::Configure => "configure",
             Route::CloudServices => "cloud-services",
             Route::RunPublish => "run-publish",
@@ -103,6 +108,7 @@ impl Route {
             Route::Instances => "instances.title",
             Route::Instance => "instance.title",
             Route::InstanceUpdater => "updater.title",
+            Route::Upgrade => "upgrade.title",
             Route::Configure => "configure.title",
             Route::CloudServices => "services.title",
             Route::RunPublish => "runPublish.title",
@@ -120,6 +126,7 @@ impl Route {
             Route::Instances => "instances.subtitle",
             Route::Instance => "instance.subtitle",
             Route::InstanceUpdater => "updater.subtitle",
+            Route::Upgrade => "upgrade.subtitle",
             Route::Configure => "configure.subtitle",
             Route::CloudServices => "services.subtitle",
             Route::RunPublish => "runPublish.subtitle",

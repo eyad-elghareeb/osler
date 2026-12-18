@@ -20,6 +20,7 @@ fn png(name: &str) -> &'static [u8] {
         "instances" => include_bytes!("../icons/instances.png"),
         "instance" => include_bytes!("../icons/instance.png"),
         "instance-updater" => include_bytes!("../icons/instance-updater.png"),
+        "upgrade" => include_bytes!("../icons/upgrade.png"),
         "configure" => include_bytes!("../icons/configure.png"),
         "cloud-services" => include_bytes!("../icons/cloud-services.png"),
         "run-publish" => include_bytes!("../icons/run-publish.png"),

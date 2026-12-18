@@ -12,6 +12,13 @@ Two rules that keep this list honest:
 - When a control here becomes real, delete its row. This file is the one place that answers
   "what is still waiting on the backend?", so a stale row is worse than a missing one.
 
+## Upgrade
+
+| Control | Needs |
+| --- | --- |
+| «نفّذ الترقية» (`upgrade.run`) | the run itself: back up every database, copy the content bucket, snapshot the files it replaces, copy the new files, apply the pending migrations, record the version, then read it back. The order and every refusal are already shared (`osler_core::upgrade`); the commands that carry them out are still in `tauri-admin/src/upgrade.rs` |
+| the plan's pending migrations and changed-file count | `wrangler` migration status and a core-update diff: this window gathers the recorded version, the declared databases and whether `CONTENT_BACKUP` is bound, and nothing else, so a plan here always reports no pending work |
+
 ## Instance Generator — step 3, Cloudflare
 
 | Control | Needs |
