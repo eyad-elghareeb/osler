@@ -1777,6 +1777,7 @@ export const en = {
     "library.pdfDownload": "Download PDF",
     "library.pdfNotSupported": "PDF preview not available on this device",
     "library.pdfOpenDesc": "Open the PDF in your browser or download it",
+    "library.epub.positionReset": "This book was updated, so your saved place no longer applies. It opens at the start.",
     "library.epub.toc": "Contents",
     "library.epub.chapters": "Chapters",
     "library.epub.chaptersEmpty": "This book has no table of contents",

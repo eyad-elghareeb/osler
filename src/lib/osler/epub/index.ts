@@ -33,6 +33,10 @@ export {
 
 export { buildLayoutRules, buildThemeRules, epubHighlightStyles, readThemePalette } from "./theme";
 
+/* Saved reading position: parsed and validated before it is resumed. */
+export { parseSavedEpubPosition, shouldResumePosition } from "./position";
+export type { SavedEpubPosition } from "./position";
+
 export type { EpubThemePalette } from "./theme";
 
 export {

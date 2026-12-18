@@ -1777,6 +1777,7 @@ export const ar = {
     "library.pdfDownload": "تحميل PDF",
     "library.pdfNotSupported": "معاينة PDF غير متاحة على هذا الجهاز",
     "library.pdfOpenDesc": "افتح ملف PDF في المتصفح أو قم بتحميله",
+    "library.epub.positionReset": "تم تحديث هذا الكتاب، لذا لم يعد موضعك المحفوظ صالحًا. يُفتح من البداية.",
     "library.epub.toc": "المحتويات",
     "library.epub.chapters": "الفصول",
     "library.epub.chaptersEmpty": "لا يحتوي هذا الكتاب على فهرس",
