@@ -2698,6 +2698,8 @@ export interface D1Bank {
   slug: string;
   name: string;
   questions: number;
+  /** False when the server could not count this bank's table. Not the same as 0 questions. */
+  available: boolean;
 }
 
 export interface D1Question {

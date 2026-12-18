@@ -82,11 +82,19 @@ export function D1BanksSection() {
       </div>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {state.banks.map((bank) => (
-          <button key={bank.id} type="button" onClick={() => setOpenBank(bank)} className="text-start">
+          <button
+            key={bank.id}
+            type="button"
+            onClick={() => setOpenBank(bank)}
+            className="text-start"
+            aria-describedby={bank.available ? undefined : `bank-unavailable-${bank.id}`}
+          >
             <Card className="gap-1 px-3 py-2 transition-colors hover:border-primary/40">
               <p className="truncate text-xs font-semibold">{bank.name}</p>
-              <p className="text-2xs text-muted-foreground">
-                {t(bank.questions === 1 ? "qbank.banks.questionOne" : "qbank.banks.questionMany", { n: String(bank.questions) })}
+              <p id={bank.available ? undefined : `bank-unavailable-${bank.id}`} className="text-2xs text-muted-foreground">
+                {bank.available
+                  ? t(bank.questions === 1 ? "qbank.banks.questionOne" : "qbank.banks.questionMany", { n: String(bank.questions) })
+                  : t("qbank.banks.unavailable")}
               </p>
             </Card>
           </button>

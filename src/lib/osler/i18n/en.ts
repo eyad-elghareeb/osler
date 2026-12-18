@@ -729,6 +729,7 @@ export const en = {
     "qbank.banks.retry": "Try again",
     "qbank.banks.questionOne": "1 question",
     "qbank.banks.questionMany": "{n} questions",
+    "qbank.banks.unavailable": "Not available right now",
     "qbank.banks.empty": "This bank has no published questions yet.",
     "qbank.banks.runnerFailed": "Could not load this bank",
     "qbank.banks.position": "Question {i} of {n}",

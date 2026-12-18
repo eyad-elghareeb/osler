@@ -803,17 +803,22 @@ async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
     (rows.results ?? []).map(async (row) => {
       const bankDb = questionBankDb(ctx.env, row.db_binding);
       let count = 0;
+      // A bank we could not count is not a bank with nothing in it. If the
+      // table is missing or the read fails, say unavailable rather than
+      // offering a student "0 questions" for a bank that may hold hundreds.
+      let available = false;
       if (bankDb && QUESTION_BANK_TABLE_PATTERN.test(row.table_name)) {
         try {
           const r = await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${row.table_name} WHERE status = 'published'`).first<{ n: number }>();
           count = Number(r?.n ?? 0);
+          available = true;
         } catch {
-          count = 0;
+          available = false;
         }
       }
       // Never the binding or the table name: a student does not need to know
       // where the rows live, and it is not theirs to see.
-      return { id: row.id, slug: row.slug, name: row.name, questions: count };
+      return { id: row.id, slug: row.slug, name: row.name, questions: count, available };
     }),
   );
   return ctx.json({ banks }, 200, ctx.origin, ctx.log);
@@ -867,7 +872,9 @@ async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Respo
       ctx.log,
     );
   } catch {
-    return ctx.json({ bank: { id: bank.id, name: bank.name, slug: bank.slug }, questions: [], total: 0, page, limit }, 200, ctx.origin, ctx.log);
+    // Not an empty bank: a bank we could not read is unavailable, and the
+    // screen must say that rather than show a student "no questions yet".
+    return ctx.json({ error: "This bank is not available right now", code: "bank_unavailable" }, 503, ctx.origin, ctx.log);
   }
 }
 

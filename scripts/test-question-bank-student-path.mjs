@@ -41,7 +41,30 @@ check(/if \(!path\.startsWith\("\/v1\/question-banks"\)\) return null;/.test(stu
 check(!/if \(!ctx\.isAdmin\) return ctx\.json\(\{ error: "Forbidden" \}/.test(studentRoutes), "the student path must not be gated on admin");
 
 // ── what a student may see of a bank ───────────────────────────────────────
-check(/return \{ id: row\.id, slug: row\.slug, name: row\.name, questions: count \};/.test(src), "the bank list exposes no binding or table name");
+check(/return \{ id: row\.id, slug: row\.slug, name: row\.name, questions: count, available \};/.test(src), "the bank list exposes no binding or table name");
+
+// ── a read that failed is not a bank that is empty ─────────────────────────
+// The class of bug this catches: a failed count rendered as "0 questions", and
+// a failed question read rendered as "this bank has no questions yet".
+const listSection = src.slice(src.indexOf("async function openBanksForStudent"), src.indexOf("async function studentQuestions"));
+check(/let available = false;/.test(listSection), "a bank starts unavailable until its table is counted");
+check(/available = true;/.test(listSection), "the bank is only available once the count succeeded");
+check(!/count = 0;\n\s*\}/.test(listSection), "a failed count must not fall through as 0 questions");
+check(/available/.test(listSection), "the list tells the screen whether the count was real");
+
+const swallow = studentSection.slice(studentSection.indexOf("catch"));
+check(!/questions: \[\], total: 0/.test(studentSection), "a failed question read must not be returned as an empty bank");
+check(/code: "bank_unavailable"/.test(swallow) && /503/.test(swallow), "a failed question read returns 503 bank_unavailable");
+
+// ── the screen shows what the server said ─────────────────────────────────
+const ui = readFileSync("src/components/osler/qbank/d1-banks-section.tsx", "utf8");
+check(/bank\.available\s*\?/.test(ui), "the bank card branches on available");
+check(/qbank\.banks\.unavailable/.test(ui), "an unavailable bank says so instead of showing a count");
+const en = readFileSync("src/lib/osler/i18n/en.ts", "utf8");
+const ar = readFileSync("src/lib/osler/i18n/ar.ts", "utf8");
+check(/qbank\.banks\.unavailable/.test(en) && /qbank\.banks\.unavailable/.test(ar), "the unavailable label exists in both languages");
+const cloud = readFileSync("src/lib/osler/cloud.ts", "utf8");
+check(/available: boolean;/.test(cloud), "the client type carries available");
 
 if (failures.length) {
   console.error(`FAIL - ${failures.length} student path problem(s):`);
