@@ -179,7 +179,25 @@ export function FileSyncPanel() {
                       label={t("sync.file.previewHighlights")}
                       value={t("sync.file.previewN", { n: pendingImport.preview.articleHighlightsCount })}
                     />
+                    <PreviewRow
+                      label={t("sync.file.previewBookmarks")}
+                      value={t("sync.file.previewN", { n: pendingImport.preview.bookmarksCount })}
+                    />
+                    <PreviewRow
+                      label={t("sync.file.previewAnnotations")}
+                      value={t("sync.file.previewN", { n: pendingImport.preview.annotationsCount })}
+                    />
                   </dl>
+                  {pendingImport.preview.annotationsOmitted !== null && (
+                    <p className="text-xs text-warning mb-3 flex items-start gap-1.5">
+                      <AlertTriangle className="size-3.5 mt-0.5 shrink-0" />
+                      <span>
+                        {t("sync.file.previewAnnotationsOmitted", {
+                          n: pendingImport.preview.annotationsOmitted,
+                        })}
+                      </span>
+                    </p>
+                  )}
                   <div className="flex gap-2">
                     <Button
                       size="sm"

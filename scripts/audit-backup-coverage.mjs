@@ -96,6 +96,27 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   check(read(dict).includes('"sync.file.successAnnotationsOmitted"'), `${dict} is missing sync.file.successAnnotationsOmitted`);
 }
 
+// The restore card has to show what is in the file before a merge, and it used
+// to count only the kinds the payload carried - so annotations and bookmarks
+// would have arrived invisibly, and an omission marker would have been silent.
+const fileSync = read("src/lib/osler/sync/file-sync.ts");
+const panel = read("src/components/osler/sync/file-sync-panel.tsx");
+for (const field of ["bookmarksCount", "annotationsCount", "annotationsOmitted"]) {
+  check(fileSync.includes(`${field}:`), `BackupPreview must report ${field}`);
+  check(new RegExp(`${field} =`).test(fileSync), `previewBackupFile must compute ${field}`);
+}
+check(fileSync.includes('key === "osler_bookmarks"'), "previewBackupFile must count osler_bookmarks");
+check(fileSync.includes('key === "osler_annotations"'), "previewBackupFile must count osler_annotations");
+check(fileSync.includes('key === "osler_annotations_omitted"'), "previewBackupFile must read the omission marker");
+check(panel.includes('t("sync.file.previewAnnotations")'), "the restore card must show the annotation count");
+check(panel.includes('t("sync.file.previewBookmarks")'), "the restore card must show the bookmark count");
+check(panel.includes('t("sync.file.previewAnnotationsOmitted"'), "the restore card must warn when ink was left out");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  for (const key of ["sync.file.previewAnnotations", "sync.file.previewBookmarks", "sync.file.previewAnnotationsOmitted"]) {
+    check(read(dict).includes(`"${key}"`), `${dict} is missing ${key}`);
+  }
+}
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} backup-coverage problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);
