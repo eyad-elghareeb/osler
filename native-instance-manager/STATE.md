@@ -22,6 +22,9 @@ orphaned files, and a failed transition leaves him with what he had.
 | Local Apply parity: compare, review, confirm, rollback of a project patch. | Commit `e451001a` plus the Windows filesystem step in CI ("Native local patch apply and rollback preserve files on Windows"). |
 | The updater verifies a real published release asset and refuses a tampered digest. | CI step "The updater downloads and verifies a real release asset" on windows-latest. |
 | Both CLIs answer a shell. | CI step "Command line binary answers a shell" in both the admin and native Windows jobs. |
+| The settings file survives a save: the other keys stay, and their order stays. | `settings` tests `saving_one_choice_keeps_the_others_and_their_order`, `saving_into_a_file_that_makes_no_sense_still_writes_the_choice`, `a_missing_file_is_a_first_start_not_an_error`, `a_document_that_is_not_an_object_is_refused`, `the_two_choices_and_the_root_are_read_and_unknown_keys_ignored`. |
+| The instance registry is read and written in the shape the app uses, refuses a folder that is not an instance, and cannot list the same folder twice. | `instances` tests in osler-core, including `a_registry_file_is_read_and_written_in_the_shape_the_app_uses`, `adding_something_that_is_not_an_instance_is_refused_with_the_apps_sentence`, `the_same_folder_cannot_be_added_twice`. |
+| The update check offers only an exact native installer on stable tags and refuses a missing digest, wrong size or corrupt bytes. | `desktop_update` tests `only_exact_native_installer_on_stable_tags_is_offered` and `refuses_missing_digest_wrong_size_and_corrupt_bytes`, plus the CI step against a real published asset. |
 
 ## Unproven
 
@@ -41,6 +44,7 @@ orphaned files, and a failed transition leaves him with what he had.
 | A first-install native installer. | The only Windows installer in the repository is the transition, `osler-native-<v>-windows-x64-setup.exe`, which upgrades an exact v0.5.0 install. Nothing packages the native app for a machine with no Osler on it. |
 | The controls in `NOT-WIRED.md`. | 189 lines of drawn controls whose commands still live in the Tauri backend. |
 | The full visual audit. | Screen-by-screen comparison against the Tauri reference renders, on the Linux fixture. |
+| A first-install native installer. | Only the transition installer exists, so there is nothing that puts the native app on a machine with no Osler. |
 
 ## What would change the answer
 
