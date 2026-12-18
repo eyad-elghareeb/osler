@@ -667,8 +667,6 @@ fn header(ui: &mut egui::Ui, lang: Lang, theme: Theme, rtl: bool, refresh: &mut 
     let label = i18n::t(lang, "common.refresh");
     let button_width = measure_button(ui, label);
     row_ui(ui, lang, 30.0, |ui| {
-        let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-        crate::icons::paint(ui, "prereq", icon_rect.center(), 20.0, theme.text());
         ui.add_space(2.0);
         let width = (ui.available_width() - button_width - 12.0).max(120.0);
         let (text_rect, _) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::hover());

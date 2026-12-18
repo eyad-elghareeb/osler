@@ -38,6 +38,18 @@
     read_config: { site: { name: "Demo" } },
     project_state: { root: "/tmp/osler-demo-instance", hasConfig: true },
     version: "0.1.0",
+    // The same fixture the window sees: three tools present, the Cloudflare
+    // login not signed in. Without an answer the page renders its own
+    // TypeError instead of the list, which is not a state the app can be in.
+    check_prerequisites: {
+      allSatisfied: false,
+      items: [
+        { name: "node", label: "Node.js", installed: true, version: "22.24.0", requiredVersion: "18", satisfied: true, details: "Node.js v22.24.0 is ready", fixable: false },
+        { name: "git", label: "Git", installed: true, version: "2.34.1", requiredVersion: "2", satisfied: true, details: "Git detected: git version 2.34.1", fixable: false },
+        { name: "wrangler", label: "Wrangler", installed: true, version: "4.176.0", requiredVersion: "3", satisfied: true, details: "Cloudflare Wrangler CLI detected (4.176.0)", fixable: true },
+        { name: "cloudflare", label: "Cloudflare account login", installed: false, version: "", requiredVersion: "", satisfied: false, details: "Not signed in to Cloudflare. Install / Fix opens a browser login.", fixable: true }
+      ]
+    },
     "plugin:window|is_maximized": false
   };
 
