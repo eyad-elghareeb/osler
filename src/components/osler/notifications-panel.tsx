@@ -16,6 +16,7 @@ import {
   LifeBuoy,
   Megaphone,
   PlayCircle,
+  RefreshCw,
   Sparkles,
   Stethoscope,
   X,
@@ -141,7 +142,7 @@ export function NotificationsPanel({
 }) {
   const { t, lang } = useI18n();
   const { navigate } = useOslerRouter();
-  const { items, markRead, markAllRead, markThreadRead, dismiss, reload } = useNotifications();
+  const { items, readFailed, markRead, markAllRead, markThreadRead, dismiss, reload } = useNotifications();
   const [muted, setMuted] = React.useState(false);
 
   // The badge and the panel hold separate hook state — re-read the store on
@@ -261,7 +262,15 @@ export function NotificationsPanel({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-4">
-          {items.length === 0 ? (
+          {readFailed ? (
+            <div role="alert" className="px-3 py-8 text-center">
+              <p className="text-sm font-medium text-destructive">{t("notif.readFailed")}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{t("notif.readFailedDesc")}</p>
+              <Button size="sm" variant="outline" className="mt-3 h-7 gap-1.5 text-xs" onClick={() => reload()}>
+                <RefreshCw className="size-3" /> {t("notif.retry")}
+              </Button>
+            </div>
+          ) : items.length === 0 ? (
             <EmptyState
               icon={Bell}
               title={t("notif.empty")}
