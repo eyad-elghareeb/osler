@@ -585,18 +585,36 @@ mod windows {
         Ok(true)
     }
 
-    fn probe(exe: &Path, scratch: &Path, expected_version: &str) -> Result<(), String> {
+    fn probe(
+        exe: &Path,
+        scratch: &Path,
+        expected_version: &str,
+        log: &Path,
+    ) -> Result<(), String> {
         let ready = scratch.join("native-probe.ready");
         if ready.exists() {
             return Err("The candidate probe marker already exists.".into());
         }
+        // The window it starts says nothing by itself; keep what it prints.
+        let out = fs::File::create(log).map_err(|e| e.to_string())?;
+        let err = out.try_clone().map_err(|e| e.to_string())?;
         let mut child = Command::new(exe)
             .arg("--transition-probe")
             .arg(scratch)
             .creation_flags(CREATE_NO_WINDOW)
+            .stdout(Stdio::from(out))
+            .stderr(Stdio::from(err))
             .spawn()
             .map_err(|e| e.to_string())?;
-        wait(&mut child, Duration::from_secs(35))?;
+        if let Err(error) = wait(&mut child, Duration::from_secs(35)) {
+            let said = fs::read_to_string(log).unwrap_or_default();
+            let said = said.trim();
+            return Err(if said.is_empty() {
+                error
+            } else {
+                format!("{error} {said}")
+            });
+        }
         let actual = fs::read_to_string(&ready)
             .map_err(|_| "The native window did not report a successful launch.")?;
         if actual.trim() != format!("native-ready:{expected_version}") {
@@ -674,9 +692,9 @@ mod windows {
                         fs::copy(settings, smoke.join("new-settings.json"))
                             .map_err(|e| e.to_string())?;
                     }
-                    probe(exe, &smoke, version)
+                    probe(exe, &smoke, version, &config.join("probe.log"))
                 },
-                |exe| probe(exe, &stage, version),
+                |exe| probe(exe, &stage, version, &config.join("probe.log")),
             )? {
                 Outcome::Installed => {
                     desktop_transition::cleanup(&roots)?;

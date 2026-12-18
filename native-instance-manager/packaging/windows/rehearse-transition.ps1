@@ -88,6 +88,10 @@ function Show-TransitionError {
     } else {
         Write-Output 'TRANSITION ERROR: the controller left no reason file.'
     }
+    $probeLog = Join-Path $config 'probe.log'
+    if (Test-Path -LiteralPath $probeLog) {
+        Write-Output ('PROBE LOG: ' + (Get-Content -Raw -LiteralPath $probeLog).Trim())
+    }
     $bridgeLog = Join-Path $config 'profile-bridge.log'
     if (Test-Path -LiteralPath $bridgeLog) {
         Write-Output ('BRIDGE LOG: ' + (Get-Content -Raw -LiteralPath $bridgeLog).Trim())
