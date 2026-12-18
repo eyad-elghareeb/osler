@@ -159,6 +159,7 @@ export const ar = {
     "learn.count.notes": "{n} ملاحظة",
     "learn.tracker.desc": "لوحات وتقويم وجدول لخطة دراستك الخاصة",
 
+    "studyTracker.rehomed": "كانت {n} بطاقة في لوحة حُذفت على جهاز آخر. نُقلت إلى لوحتك الأولى.",
     "studyTracker.title": "متبع الدراسة",
     "studyTracker.subtitle": "خطط وتتبع دراستك واربطها بمحتوى أوسلر؛ لوحة، تقويم، وجدول.",
     "studyTracker.newTask": "مهمة جديدة",

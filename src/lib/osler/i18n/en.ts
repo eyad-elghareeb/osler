@@ -159,6 +159,7 @@ export const en = {
     "learn.tracker.desc": "Boards, calendar and table for your own study plan",
     "learn.count.notes": "{n} notes",
 
+    "studyTracker.rehomed": "{n} cards were in a board that was deleted on another device. They have been moved to your first board.",
     "studyTracker.title": "Study Tracker",
     "studyTracker.subtitle": "Plan, track and link your studies; board, calendar and table views.",
     "studyTracker.newTask": "New task",

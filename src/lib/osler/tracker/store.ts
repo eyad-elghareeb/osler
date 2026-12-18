@@ -32,6 +32,9 @@ export interface TrackerState {
   /** Alive items flat — callers group/sort per view. */
   items: TrackerItem[];
   hydrated: boolean;
+  /** Cards re-homed out of a deleted board this session (0 = nothing moved). */
+  rehomed: number;
+  clearRehomed: () => void;
 }
 
 function readRecords(): Map<string, TrackerRecord> {
@@ -59,6 +62,39 @@ export function liveItems(records: Map<string, TrackerRecord>): TrackerItem[] {
 /* ── Mutators ───────────────────────────────────────────────────────── */
 
 const now = () => Date.now();
+
+/**
+ * Cards whose board is gone.
+ *
+ * Boards and cards sync as separate records, so a board deleted on one device
+ * can land while another device is still adding cards to it: the board's
+ * tombstone wins, the newer card does not, and the card ends up live with a
+ * `boardId` nothing renders. The tracker page filters cards by the board it is
+ * showing, so those cards were invisible on every board while still syncing
+ * forever.
+ */
+export function orphanedItems(records: Map<string, TrackerRecord>): TrackerItem[] {
+  const liveBoardIds = new Set(liveBoards(records).map((b) => b.id));
+  return liveItems(records).filter((item) => !liveBoardIds.has(item.boardId));
+}
+
+/**
+ * Re-home orphaned cards into a live board, creating the seed board if the
+ * device has none. Returns how many moved, so the UI can say so rather than
+ * quietly moving a student's work.
+ */
+export async function repairOrphanedItems(): Promise<number> {
+  const records = readRecords();
+  const orphans = orphanedItems(records);
+  if (!orphans.length) return 0;
+  let target: TrackerBoard | null = liveBoards(records)[0] ?? null;
+  if (!target) target = await ensureSeedBoard();
+  if (!target) return 0;
+  const targetId = target.id;
+  const moved = orphans.map((item) => ({ ...item, boardId: targetId, updatedAt: now() }));
+  await tracker.putMany(moved);
+  return moved.length;
+}
 
 /** Create the seed board on first visit (empty tracker, no data loss). */
 export async function ensureSeedBoard(): Promise<TrackerBoard | null> {
@@ -534,6 +570,8 @@ export async function importLectureEntries(
 export function useTracker(): TrackerState {
   const [records, setRecords] = useState<Map<string, TrackerRecord>>(() => readRecords());
   const [hydrated, setHydrated] = useState(storage.isHydrated());
+  /** Cards this session moved out of a board that no longer exists. */
+  const [rehomed, setRehomed] = useState(0);
 
   useEffect(() => {
     const offHydrated = storage.onHydrated(() => {
@@ -541,10 +579,14 @@ export function useTracker(): TrackerState {
       setHydrated(true);
       // Seed once after hydration so the first visit never renders dead air.
       void ensureSeedBoard();
+      // A board deleted on another device can strand the cards this device
+      // added to it; re-home them rather than leave them invisible.
+      void repairOrphanedItems().then((n) => { if (n > 0) setRehomed(n); });
     });
     const offChange = tracker.subscribe(() => {
       setRecords(readRecords());
       setHydrated(true);
+      void repairOrphanedItems().then((n) => { if (n > 0) setRehomed(n); });
     });
     if (storage.isHydrated()) {
       setRecords(readRecords());
@@ -561,6 +603,8 @@ export function useTracker(): TrackerState {
     boards: liveBoards(records),
     items: liveItems(records),
     hydrated,
+    rehomed,
+    clearRehomed: () => setRehomed(0),
   };
 }
 
