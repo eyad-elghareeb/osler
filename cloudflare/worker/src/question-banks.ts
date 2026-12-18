@@ -117,7 +117,18 @@ export function questionTableStatements(tableName: string): string[] {
   return [
     `CREATE TABLE IF NOT EXISTS ${tableName} (
       id TEXT PRIMARY KEY,
-      passage_id TEXT,
+      -- Where this question came from, when it came from elsewhere. Our id
+      -- stays opaque and device-mergeable; the source's id and bank name ride
+      -- along so a re-import is idempotent. Null for a question written here.
+      source_id TEXT,
+      source_bank TEXT,
+      source_platform TEXT,
+      source_imported_at INTEGER,
+      -- Sets: the parent question, the set variant, and the position parsed
+      -- from the "Item N of M" marker (0 when the bank does not use one).
+      parent_q_id TEXT,
+      question_type INTEGER NOT NULL DEFAULT 0,
+      item_index INTEGER NOT NULL DEFAULT 0,
       stem TEXT NOT NULL,
       options TEXT NOT NULL,
       correct TEXT NOT NULL,
@@ -130,12 +141,30 @@ export function questionTableStatements(tableName: string): string[] {
       difficulty TEXT,
       chapter TEXT,
       exhibits TEXT,
+      -- The source's own numbers, taken as-is: how many people answered it,
+      -- how many got it right, the pass rate the source presents, and the
+      -- source's difficulty value. For an imported question these ARE the
+      -- displayed difficulty and pass rate - never recomputed from our
+      -- attempts, never overwritten by them. Our attempt records exist for
+      -- student progress and are a different fact, labelled differently.
+      -- Null when the source does not carry them.
+      ppl_taken REAL,
+      corr_taken REAL,
+      source_pass_rate REAL,
+      source_difficulty REAL,
+      -- Per-choice uptake from the source, as a JSON map of option index to
+      -- percent. Nullable on purpose: the banks this format comes from store
+      -- it as zero almost everywhere, so absent is the normal case and is
+      -- never filled in with a guess.
+      choice_stats TEXT,
       status TEXT NOT NULL DEFAULT 'draft',
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
       updated_by TEXT
     )`,
     `CREATE INDEX IF NOT EXISTS ${tableName}_status ON ${tableName}(status, updated_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS ${tableName}_source ON ${tableName}(source_bank, source_id)`,
+    `CREATE INDEX IF NOT EXISTS ${tableName}_parent ON ${tableName}(parent_q_id, item_index)`,
   ];
 }
 

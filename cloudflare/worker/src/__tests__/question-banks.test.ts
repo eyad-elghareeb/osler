@@ -146,10 +146,47 @@ describe("question-bank registry", () => {
     expect(banks.find((b: any) => b.id === bank.id).questionCount).toBe(0);
   });
 
+  it("keeps the source's identity and its numbers apart from ours", async () => {
+    const slug = `src-${suffix.slice(0, 8)}`;
+    const created = await route("POST", "/v1/admin/question-banks", { slug, name: "Sourced", tableName: `bank_${slug.replace(/-/g, "_")}` });
+    const { bank } = await created!.json<any>();
+    // A question imported from a bank elsewhere: our id, their id, their
+    // numbers, and the provenance of those numbers.
+    await env.DB.prepare(
+      `INSERT INTO ${bank.tableName}
+        (id, source_id, source_bank, source_platform, source_imported_at, parent_q_id, question_type, item_index,
+         stem, options, correct, ppl_taken, corr_taken, source_pass_rate, source_difficulty, choice_stats, created_at, updated_at)
+       VALUES ('ours-1', '4471', 'UWorld Step 1', 'uworld', 1700000000000, '4470', 2, 3,
+         'Stem', '["A","B"]', '[1]', 1200, 780, 65, 2.4, NULL, 1, 1)`,
+    ).run();
+    const row = await env.DB.prepare(
+      `SELECT source_id, source_bank, source_platform, source_imported_at, parent_q_id, question_type, item_index,
+              ppl_taken, corr_taken, source_pass_rate, source_difficulty, choice_stats
+       FROM ${bank.tableName} WHERE id = 'ours-1'`,
+    ).first<any>();
+    expect(row.source_id).toBe("4471");
+    expect(row.source_bank).toBe("UWorld Step 1");
+    expect(row.source_platform).toBe("uworld");
+    expect(row.source_imported_at).toBe(1700000000000);
+    expect(row.parent_q_id).toBe("4470");
+    expect(row.question_type).toBe(2);
+    expect(row.item_index).toBe(3);
+    expect(row.ppl_taken).toBe(1200);
+    expect(row.corr_taken).toBe(780);
+    // The source's own pass rate and difficulty, stored as given: the display
+    // reads these, it never recomputes a percentage from our attempts.
+    expect(row.source_pass_rate).toBe(65);
+    expect(row.source_difficulty).toBe(2.4);
+    // Absent source uptake stays absent - never 0, which would read as "0%".
+    expect(row.choice_stats).toBeNull();
+    await env.DB.prepare(`DROP TABLE ${bank.tableName}`).run();
+  });
+
   it("refuses to build SQL for a table name that did not pass validation", () => {
     expect(() => questionTableStatements("questions")).toThrow(/invalid table name/i);
     expect(() => questionTableStatements("bank_ok; DROP TABLE x")).toThrow(/invalid table name/i);
-    expect(questionTableStatements("bank_ok")).toHaveLength(2);
+    // Table, plus an index for status, for source identity and for set parents.
+    expect(questionTableStatements("bank_ok")).toHaveLength(4);
   });
 
   it("is admin only", async () => {
