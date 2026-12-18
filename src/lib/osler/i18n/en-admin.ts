@@ -10,6 +10,8 @@
  */
 
 export const enAdmin = {
+    "admin.banks.questions.draft": "Draft",
+    "admin.banks.questions.published": "Published",
     "admin.banks.questions.title": "{name}: questions",
     "admin.banks.questions.subtitle": "Questions in this bank. An imported question keeps the numbers its source published; an edit never rewrites them.",
     "admin.banks.questions.search": "Search the question text",

@@ -173,7 +173,7 @@ export function QuestionBankQuestionsDialog({
                     </p>
                   </div>
                   <span className="rounded border border-border px-1.5 py-px text-2xs uppercase tracking-wide text-muted-foreground">
-                    {t(`admin.banks.status.${q.status === "published" ? "open" : "draft"}`)}
+                    {t(q.status === "published" ? "admin.banks.questions.published" : "admin.banks.questions.draft")}
                   </span>
                   <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setEditing(q)}>
                     {t("admin.banks.questions.edit")}
@@ -355,8 +355,8 @@ function QuestionEditor({
           onChange={(e) => setStatus(e.target.value)}
           className="mt-1 h-7 w-full rounded-md border border-border bg-background px-2 text-xs"
         >
-          <option value="draft">{t("admin.banks.status.draft")}</option>
-          <option value="published">{t("admin.banks.status.open")}</option>
+          <option value="draft">{t("admin.banks.questions.draft")}</option>
+          <option value="published">{t("admin.banks.questions.published")}</option>
         </select>
       </label>
 
