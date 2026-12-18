@@ -950,7 +950,7 @@ impl App {
 
         // `.sidebar { padding-block: 0.75rem; padding-inline: 0.5rem; gap: 0.25rem }`
         let inner = rect.shrink2(Vec2::new(8.0, 12.0));
-        let footer_h = 46.0;
+        let footer_h = 92.0;
         let nav_rect =
             Rect::from_min_max(inner.min, egui::pos2(inner.max.x, inner.max.y - footer_h));
         let footer_rect =
@@ -981,21 +981,56 @@ impl App {
             y += ROW + GAP;
         }
 
-        // `.sidebar-footer`: a hairline, then the version in the mono face.
+        // `.sidebar-footer`: a hairline, the link to the repository, then the
+        // version in the mono face. The page's footer is 92px tall with its
+        // padding, which is what the reference render measures: hairline at 817,
+        // the link on 822, the version on 850.
         ui.painter().hline(
             footer_rect.x_range(),
-            footer_rect.min.y + 8.0,
+            footer_rect.min.y + 23.0,
             Stroke::new(1.0, theme.border()),
         );
-        self.text_start(
-            ui,
-            Rect::from_min_max(
-                egui::pos2(footer_rect.min.x + 4.0, footer_rect.min.y + 14.0),
-                footer_rect.max,
-            ),
-            Label::new("v0.1.0")
-                .font(TextRole::Caption)
-                .color(theme.dim()),
+        let link = Rect::from_min_size(
+            egui::pos2(footer_rect.min.x + 4.0, footer_rect.min.y + 37.0),
+            Vec2::new(footer_rect.width() - 8.0, 20.0),
+        );
+        let link_hit = ui.interact(link, ui.id().with("sidebar-github"), egui::Sense::click());
+        let ink = if link_hit.hovered() { theme.text() } else { theme.muted() };
+        let icon_x = if rtl { link.max.x - 7.0 } else { link.min.x + 7.0 };
+        crate::icons::paint(ui, "github", egui::pos2(icon_x, link.center().y), 14.0, ink);
+        // The page sets both of these at 0.6875rem, which is 11px: below the
+        // smallest role the window has, so they are painted at their own size.
+        let (anchor, align) = if rtl {
+            (link.max.x - 18.0, egui::Align2::RIGHT_CENTER)
+        } else {
+            (link.min.x + 18.0, egui::Align2::LEFT_CENTER)
+        };
+        ui.painter().text(
+            egui::pos2(anchor, link.center().y),
+            align,
+            "GitHub",
+            egui::FontId::proportional(11.0),
+            ink,
+        );
+        if link_hit.clicked() {
+            let _ = self
+                .ctx
+                .platform()
+                .open_url("https://github.com/eyad-elghareeb/osler");
+        }
+        // `--font-mono`, and a version is a Latin token, so it is painted with
+        // its own direction rather than run through the sentence pass.
+        let (version_anchor, version_align) = if rtl {
+            (footer_rect.max.x - 4.0, egui::Align2::RIGHT_TOP)
+        } else {
+            (footer_rect.min.x + 4.0, egui::Align2::LEFT_TOP)
+        };
+        ui.painter().text(
+            egui::pos2(version_anchor, footer_rect.min.y + 67.0),
+            version_align,
+            concat!("v", env!("CARGO_PKG_VERSION")),
+            egui::FontId::monospace(11.0),
+            theme.dim(),
         );
 
         chosen

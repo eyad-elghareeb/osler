@@ -34,6 +34,8 @@ fn png(name: &str) -> &'static [u8] {
         "globe" => include_bytes!("../icons/globe.png"),
         "sun" => include_bytes!("../icons/sun.png"),
         "moon" => include_bytes!("../icons/moon.png"),
+        // `.sidebar-github`'s mark, 14px in the page.
+        "github" => include_bytes!("../icons/github.png"),
         other => panic!("no icon named {other}"),
     }
 }

@@ -37,6 +37,18 @@ orphaned files, and a failed transition leaves him with what he had.
 | In-app update discovery by the shipped v0.5.0. | Needs an explicitly approved stable release; drafts and prereleases are invisible to it. |
 | Anything on macOS. | The macOS jobs are cancelled or queued on every run; no macOS evidence exists. |
 
+## Visual audit, screen by screen
+
+Rendered on the Linux fixture at 1440x900, the Tauri app's own window size, and compared
+against `reference/reference-<lang>-<theme>.png`. The renders are in `/downloads/audit/`, one file per
+screen, language and theme.
+
+| Screen | Result |
+| --- | --- |
+| Instances, English dark | One difference found and fixed: the sidebar footer was missing the GitHub row the page has above the version, and the version was a hardcoded string instead of the crate's own. Both rows now land on the reference's own lines (836-849 and 866-873), measured on the pixels. Remaining difference: the language toggle's "A" is a slightly different glyph at this size. |
+| Instances, Arabic light | The same footer fix, mirrored: the label sits right and the icon to its right, as the page does in Arabic. |
+| Content, Dashboard, Configure, Wizard, Instance, Instance Updater, Admin, Cloud Services, Run and Publish, Migrations, Prerequisites | Rendered and stored; not yet compared against a Tauri capture. There is no reference render for these screens in the repository, so each needs its own capture from the old app before it can be called a match. |
+
 ## Not built, so not verifiable
 
 | Gap | Note |
