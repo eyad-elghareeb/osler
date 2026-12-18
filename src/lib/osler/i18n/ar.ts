@@ -690,6 +690,7 @@ export const ar = {
     "qbank.banks.retry": "إعادة المحاولة",
     "qbank.banks.questionOne": "سؤال واحد",
     "qbank.banks.questionMany": "{n} سؤالًا",
+    "qbank.banks.unavailable": "غير متاح الآن",
     "qbank.banks.empty": "لا أسئلة منشورة في هذا البنك بعد.",
     "qbank.banks.runnerFailed": "تعذّر تحميل هذا البنك",
     "qbank.banks.position": "السؤال {i} من {n}",

@@ -112,6 +112,19 @@ describe("a student sitting a D1 bank", () => {
     expect(stored.results?.map((r: any) => [r.bank_id, r.correct])).toEqual([[openBank.id, 0], [openBank.id, 1]]);
   });
 
+  it("says a bank is unavailable rather than empty when its table is gone", async () => {
+    await env.DB.prepare(`DROP TABLE ${openBank.tableName}`).run();
+
+    const list = await (await call(handleQuestionBankStudentRoutes, "GET", "/v1/question-banks"))!.json<any>();
+    const shown = list.banks.find((b: any) => b.id === openBank.id);
+    // Still listed - the bank exists - but not with a count we could not take.
+    expect(shown.available).toBe(false);
+
+    const questions = await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/questions`);
+    expect(questions?.status).toBe(503);
+    expect((await questions!.json<any>()).code).toBe("bank_unavailable");
+  });
+
   it("refuses an empty answer rather than recording a blank one", async () => {
     const res = await call(handleQuestionBankStudentRoutes, "POST", `/v1/question-banks/${openBank.id}/answer`, { questionId: `${openBank.id}-q1`, chosen: [] });
     expect(res?.status).toBe(400);
