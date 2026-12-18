@@ -2508,6 +2508,7 @@ export const en = {
     "conflict.kindHighlights": "Highlights",
     "conflict.kindAnnotations": "Ink annotations",
     "conflict.kindBookmarks": "Bookmarked articles",
+    "conflict.kindSettings": "Reading positions and study settings",
     "conflict.kindTracker": "Tracker records",
     "conflict.kindAchievements": "Achievements",
     "conflict.errorGeneric": "Sync failed. Check your connection and try again.",

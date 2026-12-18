@@ -157,6 +157,7 @@ function SummaryGrid({
     { key: t("conflict.kindAnnotations"), value: summary.annotations.count.toString() },
     { key: t("conflict.kindBookmarks"), value: summary.bookmarks.count.toString() },
     { key: t("conflict.kindTracker"), value: summary.tracker.count.toString() },
+    { key: t("conflict.kindSettings"), value: summary.settings.count.toString() },
   ];
   return (
     <div className="rounded-lg border border-border bg-muted/30 p-3">

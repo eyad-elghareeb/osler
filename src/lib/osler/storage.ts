@@ -164,6 +164,24 @@ export function isSyncedSettingsKey(key: string): boolean {
   return true;
 }
 
+/**
+ * Settings keys that hold a student's work rather than a device's layout.
+ *
+ * The settings store mixes both: video speed and finger-drawing are choices
+ * about this phone, while epub reading positions, epub highlights, quiz
+ * settings and the daily goal are things the student made. The account-switch
+ * prompt has to count the second kind, because "keep the cloud copy" wipes the
+ * device and a column that says nothing about them invites losing them.
+ */
+export function isWorkBearingSettingsKey(key: string): boolean {
+  return (
+    key.startsWith("epub-progress:") ||
+    key.startsWith("epub-highlights:") ||
+    key === QUIZ_SETTINGS_KEY ||
+    key === DAILY_GOAL_SETTINGS_KEY
+  );
+}
+
 /** Hard limits on imported sync/backup payloads. A single oversized record
  *  can OOM the tab or freeze the main thread during JSON.parse + IndexedDB
  *  write; both caps below are deliberately generous (well above a realistic
@@ -1886,6 +1904,14 @@ export const storage = {
       trackerCount++;
       if ((rec.updatedAt ?? 0) > trackerLatest) trackerLatest = rec.updatedAt ?? 0;
     }
+    let settingsCount = 0;
+    for (const [k, v] of memoryCache) {
+      if (!k.startsWith("settings:")) continue;
+      const key = k.replace("settings:", "");
+      if (!isWorkBearingSettingsKey(key)) continue;
+      if (typeof v === "string" && v.length === 0) continue;
+      settingsCount++;
+    }
     return {
       qbank: { count: qbank, latestTimestamp: qbankLatest },
       flashcards: { count: flashcards, latestTimestamp: flashcardsLatest },
@@ -1896,6 +1922,7 @@ export const storage = {
       annotations: { count: annotations, latestTimestamp: annotationsLatest },
       bookmarks: { count: bookmarks, latestTimestamp: bookmarksLatest },
       tracker: { count: trackerCount, latestTimestamp: trackerLatest },
+      settings: { count: settingsCount, latestTimestamp: 0 },
     };
   },
 
@@ -1930,12 +1957,16 @@ export interface DataSummary {
   annotations: DataSummaryKind;
   bookmarks: DataSummaryKind;
   tracker: DataSummaryKind;
+  /** Reading positions, epub highlights, quiz settings and the daily goal,
+   *  counted from the settings store (see isWorkBearingSettingsKey). */
+  settings: DataSummaryKind;
 }
 
 export const EMPTY_DATA_SUMMARY: DataSummary = {
   annotations: { count: 0, latestTimestamp: 0 },
   bookmarks: { count: 0, latestTimestamp: 0 },
   tracker: { count: 0, latestTimestamp: 0 },
+  settings: { count: 0, latestTimestamp: 0 },
   qbank: { count: 0, latestTimestamp: 0 },
   flashcards: { count: 0, latestTimestamp: 0 },
   sessions: { count: 0, latestTimestamp: 0 },

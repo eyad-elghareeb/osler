@@ -206,6 +206,22 @@ check(
   "getLocalDataSummary must await the annotation store before counting it",
 );
 
+// Settings holds work as well as layout: reading positions, epub highlights,
+// quiz settings and the daily goal. "Keep the cloud copy" wipes the device, so
+// those have to be counted or the prompt invites losing them.
+check(/\n  settings: DataSummaryKind;/.test(storage), "DataSummary must count work-bearing settings");
+check(/settings: \{ count: settingsCount/.test(storage), "getLocalDataSummary must compute the settings count");
+check(/export function isWorkBearingSettingsKey/.test(storage), "the work-bearing settings keys need one named predicate");
+for (const key of ["epub-progress:", "epub-highlights:", "QUIZ_SETTINGS_KEY", "DAILY_GOAL_SETTINGS_KEY"]) {
+  const fn = storage.slice(storage.indexOf("export function isWorkBearingSettingsKey"));
+  check(fn.slice(0, 600).includes(key), `isWorkBearingSettingsKey must cover ${key}`);
+}
+check(/settings: pick\("settings"\)/.test(cloud), "the cloud summary must ask for the settings count");
+check(dialog.includes("summary.settings.count"), "the conflict dialog must show the settings count");
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  check(read(dict).includes('"conflict.kindSettings"'), `${dict} is missing conflict.kindSettings`);
+}
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} backup-coverage problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);
