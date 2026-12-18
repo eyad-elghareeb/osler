@@ -55,8 +55,17 @@ impl Tab {
     }
 }
 
+/// The page's Logs and Preview tabs inside the Build tab.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BuildPanel {
+    Logs,
+    Preview,
+}
+
 pub struct RunPublish {
     tab: Tab,
+    /// Which of the Build tab's two panels is in front.
+    build_panel: BuildPanel,
     root: Option<PathBuf>,
     /// Read once per project from .git: the origin URL and the checked-out branch.
     remote: String,
@@ -128,6 +137,7 @@ impl Default for RunPublish {
     fn default() -> Self {
         Self {
             tab: Tab::Build,
+            build_panel: BuildPanel::Logs,
             root: None,
             remote: String::new(),
             branch: String::new(),
@@ -320,101 +330,138 @@ impl RunPublish {
     fn build_tab(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: &Arc<Ctx>) {
         let mut pressed: Option<&'static str> = None;
         self.poll_runner(lang);
-        card(ui, lang, theme, |ui| {
-            row_ui(ui, lang, 34.0, |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if primary_button(ui, theme, i18n::t(lang, "build.runBuild")) {
-                    pressed = Some("run_build");
-                }
-                if secondary_button(ui, theme, i18n::t(lang, "build.runStart")) {
-                    pressed = Some("run_start");
-                }
-                if secondary_button(ui, theme, i18n::t(lang, "build.stop")) {
-                    pressed = Some("stop_runner");
-                }
-                if secondary_button(ui, theme, i18n::t(lang, "build.clear")) {
-                    pressed = Some("runner_status");
-                }
-            });
-            ui.add_space(10.0);
-            ui.add(
-                Label::new(i18n::t(lang, "build.note"))
-                    .text_size(12.0)
-                    .color(theme.muted()),
-            );
-        });
-        ui.add_space(rhythm::CARD_GAP);
 
-        // The preview address, and the one action on this page that really runs.
-        card(ui, lang, theme, |ui| {
-            text_field(
+        // The page draws this tab as one column: its own heading, one action
+        // row with the address on the right, the note, then Logs and Preview
+        // over a single panel. No cards in between.
+        ui.add(
+            Label::new(i18n::t(lang, "build.title"))
+                .font(TextRole::Title2)
+                .text_size(24.0),
+        );
+        ui.add_space(2.0);
+        ui.add(
+            Label::new(i18n::t(lang, "build.subtitle"))
+                .text_size(13.0)
+                .color(theme.muted()),
+        );
+        ui.add_space(14.0);
+
+        row_ui(ui, lang, 32.0, |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if primary_button(ui, theme, i18n::t(lang, "build.runBuild")) {
+                pressed = Some("run_build");
+            }
+            if secondary_button(ui, theme, i18n::t(lang, "build.runStart")) {
+                pressed = Some("run_start");
+            }
+            if danger_button(ui, theme, i18n::t(lang, "build.stop")) {
+                pressed = Some("stop_runner");
+            }
+            // The address sits at the far end of the row, as the page has it,
+            // and Clear logs after it.
+            let clear = i18n::t(lang, "build.clear");
+            let galley = crate::text::galley(
                 ui,
-                lang,
-                theme,
-                "build.previewUrl",
-                &mut self.preview_url,
+                clear.to_string(),
+                egui::FontId::proportional(13.0),
+                theme.text(),
             );
-            let mut open = false;
-            row_ui(ui, lang, 34.0, |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                if secondary_button(ui, theme, i18n::t(lang, "build.openInBrowser")) {
-                    open = true;
-                }
-            });
+            let field_width = 200.0;
+            let spare = (ui.available_width() - field_width - galley.size().x - 40.0).max(0.0);
+            ui.add_space(spare);
+            egui::Frame::NONE
+                .fill(theme.surface())
+                .stroke(egui::Stroke::new(1.0, theme.border()))
+                .corner_radius(metrics::RADIUS_SM)
+                .inner_margin(egui::Margin::symmetric(8, 4))
+                .show(ui, |ui| {
+                    ui.add_sized(
+                        [field_width - 16.0, 18.0],
+                        egui::TextEdit::singleline(&mut self.preview_url)
+                            .hint_text("http://localhost:3000")
+                            .frame(egui::Frame::NONE)
+                            .text_color(theme.text())
+                            .font(egui::FontId::proportional(13.0)),
+                    );
+                });
             ui.add_space(8.0);
-            ui.add(
-                Label::new(i18n::t(lang, "build.previewNote"))
-                    .text_size(12.0)
-                    .color(theme.muted()),
-            );
-            if open {
-                let url = self.preview_url.trim().to_string();
-                if !url.is_empty() {
-                    let _ = ctx.platform().open_url(&url);
-                }
+            if ghost_button(ui, theme, clear) {
+                pressed = Some("clear");
             }
         });
-        ui.add_space(rhythm::CARD_GAP);
+        ui.add_space(8.0);
+        ui.add(
+            Label::new(i18n::t(lang, "build.note"))
+                .text_size(12.0)
+                .color(theme.muted()),
+        );
+        ui.add_space(10.0);
 
-        // The console: empty until a run exists, and it says so in words.
-        card(ui, lang, theme, |ui| {
-            // One label per line: a fastframe label takes the width it is given,
-            // so two of them in one row leave the first wrapped to a column of
-            // single letters in Arabic, which is how this looked first.
-            ui.add(
-                Label::new(i18n::t(lang, "build.tabLogs"))
-                    .text_size(12.0)
-                    .color(theme.text()),
-            );
-            ui.add_space(2.0);
-            ui.add(
-                Label::new(self.runner_status_text(lang))
-                    .text_size(11.0)
-                    .color(theme.muted()),
-            );
-            ui.add_space(8.0);
-            egui::Frame::NONE
-                .fill(theme.palette().surface_2)
-                .corner_radius(metrics::RADIUS_SM)
-                .inner_margin(egui::Margin::symmetric(12, 10))
-                .show(ui, |ui| {
-                    ui.set_width((ui.available_width() - 26.0).max(200.0));
-                    if self.runner_lines.is_empty() {
+        // Logs | Preview, with the page's underline under the one in front.
+        row_ui(ui, lang, 30.0, |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if underline_tab(ui, lang, theme, i18n::t(lang, "build.tabLogs"), self.build_panel == BuildPanel::Logs) {
+                self.build_panel = BuildPanel::Logs;
+            }
+            if underline_tab(ui, lang, theme, i18n::t(lang, "build.tabPreview"), self.build_panel == BuildPanel::Preview) {
+                self.build_panel = BuildPanel::Preview;
+            }
+        });
+        ui.add_space(8.0);
+
+        match self.build_panel {
+            BuildPanel::Logs => {
+                egui::Frame::NONE
+                    .fill(theme.palette().surface_2)
+                    .corner_radius(metrics::RADIUS_SM)
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.set_width((ui.available_width() - 26.0).max(200.0));
+                        ui.set_min_height((ui.available_height() - 20.0).max(220.0));
+                        if self.runner_lines.is_empty() {
+                            ui.add(
+                                Label::new(i18n::t(lang, "build.empty"))
+                                    .text_size(12.0)
+                                    .color(theme.muted()),
+                            );
+                        } else {
+                            // Log lines are Latin program output: each painted as one
+                            // left-to-right run, never through the sentence bidi pass,
+                            // or an underscore in a path splits the line.
+                            for line in self.runner_lines.iter().rev().take(60).rev() {
+                                crate::text::label_ltr(ui, line.clone(), 11.5, theme.muted());
+                            }
+                        }
+                    });
+            }
+            BuildPanel::Preview => {
+                // The old app draws the running site inside this panel because
+                // it is itself a webview. This window is not, so the panel says
+                // what it is and hands the address to the browser. Recorded in
+                // STATE.md as a capability the replacement does not have.
+                egui::Frame::NONE
+                    .fill(theme.palette().surface_2)
+                    .corner_radius(metrics::RADIUS_SM)
+                    .inner_margin(egui::Margin::symmetric(12, 12))
+                    .show(ui, |ui| {
+                        ui.set_width((ui.available_width() - 26.0).max(200.0));
+                        ui.set_min_height((ui.available_height() - 24.0).max(220.0));
                         ui.add(
-                            Label::new(i18n::t(lang, "build.empty"))
+                            Label::new(i18n::t(lang, "build.previewNoFrame"))
                                 .text_size(12.0)
                                 .color(theme.muted()),
                         );
-                    } else {
-                        // Log lines are Latin program output: each painted as one
-                        // left-to-right run, never through the sentence bidi pass,
-                        // or an underscore in a path splits the line.
-                        for line in self.runner_lines.iter().rev().take(60).rev() {
-                            crate::text::label_ltr(ui, line.clone(), 11.5, theme.muted());
+                        ui.add_space(10.0);
+                        if secondary_button(ui, theme, i18n::t(lang, "build.openInBrowser")) {
+                            let url = self.preview_url.trim().to_string();
+                            if !url.is_empty() {
+                                let _ = ctx.platform().open_url(&url);
+                            }
                         }
-                    }
-                });
-        });
+                    });
+            }
+        }
 
         if let Some(command) = pressed {
             match command {
@@ -424,7 +471,7 @@ impl RunPublish {
                     osler_core::runner::stop();
                     self.note = None;
                 }
-                // The fourth button clears the log, it is not a command.
+                // The last control clears the log, it is not a command.
                 _ => self.runner_lines.clear(),
             }
         }
@@ -1637,6 +1684,46 @@ fn primary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
 
 fn secondary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
     button(ui, theme, label, theme.palette().surface_2, theme.text())
+}
+
+/// `.btn-danger`: Stop, in the page's own red.
+fn danger_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
+    button(ui, theme, label, theme.danger(), theme.palette().primary_foreground)
+}
+
+/// `.btn-ghost`: no fill, no border, just its words.
+fn ghost_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
+    let galley = crate::text::galley(
+        ui,
+        label.to_string(),
+        egui::FontId::proportional(13.0),
+        theme.muted(),
+    );
+    let size = Vec2::new(galley.size().x + 20.0, galley.size().y + 14.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let ink = if response.hovered() { theme.text() } else { theme.muted() };
+    ui.painter().galley(
+        rect.center() - galley.size() / 2.0,
+        crate::text::galley(ui, label.to_string(), egui::FontId::proportional(13.0), ink),
+        ink,
+    );
+    response.clicked()
+}
+
+/// The page's Logs and Preview tabs: words with a two-pixel underline under
+/// the one in front.
+fn underline_tab(ui: &mut egui::Ui, lang: Lang, theme: Theme, label: &str, active: bool) -> bool {
+    let ink = if active { theme.primary() } else { theme.muted() };
+    let galley = crate::text::galley(ui, label.to_string(), egui::FontId::proportional(13.0), ink);
+    let size = Vec2::new(galley.size().x + 32.0, galley.size().y + 16.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ink);
+    if active {
+        let y = rect.bottom() - 1.0;
+        ui.painter().hline(rect.x_range(), y, egui::Stroke::new(2.0, theme.primary()));
+    }
+    let _ = lang;
+    response.clicked()
 }
 
 fn button(
