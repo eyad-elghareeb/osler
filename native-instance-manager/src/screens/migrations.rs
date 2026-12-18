@@ -93,11 +93,20 @@ enum ApplyState {
     Done(Outcome),
 }
 
+/// A local SQL backup of one database. It reads the live database and writes a
+/// file; it changes nothing on Cloudflare, which is why it is the one acting
+/// control here that needs no confirmation.
+enum BackupState {
+    Running(mpsc::Receiver<Result<osler_core::d1_export::Exported, String>>),
+    Done(Result<osler_core::d1_export::Exported, String>),
+}
+
 pub struct Migrations {
     root: Option<PathBuf>,
     databases: Vec<Database>,
     checks: HashMap<String, Check>,
     applies: HashMap<String, ApplyState>,
+    backups: HashMap<String, BackupState>,
     /// The database whose apply is waiting for the second click.
     confirming: Option<String>,
     proof: Option<std::io::Result<Option<osler_core::restore_proof::Proof>>>,
@@ -113,6 +122,7 @@ impl Default for Migrations {
             databases: Vec::new(),
             checks: HashMap::new(),
             applies: HashMap::new(),
+            backups: HashMap::new(),
             confirming: None,
             proof: None,
             undo: None,
@@ -142,6 +152,7 @@ impl Migrations {
             self.root = root.clone();
             self.checks.clear();
             self.applies.clear();
+            self.backups.clear();
             self.confirming = None;
             self.proof = None;
             self.undo = None;
@@ -182,6 +193,18 @@ impl Migrations {
                     );
                     self.checks.insert(database.clone(), Check::Finished(Ok(review)));
                     self.confirming = Some(database);
+                }
+            }
+        }
+
+        for state in self.backups.values_mut() {
+            if let BackupState::Running(rx) = state {
+                match rx.try_recv() {
+                    Ok(result) => *state = BackupState::Done(result),
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        *state = BackupState::Done(Err(i18n::t(lang, "migrations.backupInterrupted").to_string()))
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
                 }
             }
         }
@@ -248,6 +271,7 @@ impl Migrations {
             let databases = self.databases.clone();
             let mut check_database = None;
             let mut confirm_apply: Option<String> = None;
+            let mut backup_database: Option<String> = None;
             let mut cancel_apply = false;
             for db in databases.iter() {
                 card(ui, lang, theme, |ui| {
@@ -307,9 +331,12 @@ impl Migrations {
                             self.confirming = None;
                             check_database = Some(db.name.clone());
                         }
-                        ui.add_enabled_ui(false, |ui| {
-                            secondary_button(ui, theme, i18n::t(lang, "migrations.backup"));
-                        });
+                        let backing_up = matches!(self.backups.get(&db.name), Some(BackupState::Running(_)));
+                        if ui.add_enabled_ui(!checking && !applying && !backing_up, |ui| {
+                            secondary_button(ui, theme, i18n::t(lang, "migrations.backup"))
+                        }).inner {
+                            backup_database = Some(db.name.clone());
+                        }
                         if ui.add_enabled_ui(planned && !applying, |ui| {
                             secondary_button(ui, theme, i18n::t(lang, "migrations.apply"))
                         }).inner {
@@ -367,6 +394,10 @@ impl Migrations {
                                 });
                         }
                     }
+                    if let Some(state) = self.backups.get(&db.name) {
+                        ui.add_space(8.0);
+                        paint_backup(ui, lang, theme, state);
+                    }
                     if let Some(state) = self.applies.get(&db.name) {
                         ui.add_space(8.0);
                         paint_apply(ui, lang, theme, state);
@@ -384,6 +415,23 @@ impl Migrations {
 
             if cancel_apply {
                 self.confirming = None;
+            }
+            if let Some(database) = backup_database {
+                if let Some(root) = root.as_ref() {
+                    if let Ok(targets) = osler_core::d1::targets(root) {
+                        if let Some(target) = targets.into_iter().find(|t| t.database == database) {
+                            let (tx, rx) = mpsc::channel();
+                            self.backups.insert(database.clone(), BackupState::Running(rx));
+                            let root = root.clone();
+                            let redraw = ui.ctx().clone();
+                            std::thread::spawn(move || {
+                                let _ = tx.send(osler_core::d1_export::export(&root, &target));
+                                redraw.request_repaint();
+                            });
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                }
             }
             if let Some(database) = confirm_apply {
                 self.confirming = None;
@@ -635,6 +683,34 @@ fn paint_backup_history(ui: &mut egui::Ui, lang: Lang, theme: Theme, backups: &L
         ui.add_enabled_ui(false, |ui| {
             secondary_button(ui, theme, i18n::t(lang, "migrations.restore"));
         });
+    }
+}
+
+/// A backup either finished with a file or refused with a sentence; both are
+/// shown where the button is, so a failed backup cannot look like a taken one.
+fn paint_backup(ui: &mut egui::Ui, lang: Lang, theme: Theme, state: &BackupState) {
+    match state {
+        BackupState::Running(_) => {
+            ui.add(Label::new(i18n::t(lang, "migrations.backingUp")).text_size(12.0).color(theme.muted()));
+        }
+        BackupState::Done(Ok(exported)) => {
+            let name = exported
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let kb = (exported.bytes / 1024).to_string();
+            ui.add(
+                Label::new(i18n::t(lang, "migrations.backupAt").replace("{kb}", &kb))
+                    .text_size(12.0)
+                    .color(theme.text()),
+            );
+            crate::text::label_ltr(ui, name, 11.0, theme.muted());
+            crate::text::label_ltr(ui, format!("sha256 {}", exported.sha256), 10.0, theme.muted());
+        }
+        BackupState::Done(Err(why)) => {
+            ui.add(Label::new(why.clone()).text_size(12.0).color(theme.warning()));
+        }
     }
 }
 

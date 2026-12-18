@@ -32,6 +32,7 @@ pub mod content_check;
 pub mod core_sync;
 pub mod d1;
 pub mod d1_backups;
+pub mod d1_export;
 pub mod d1_bookmarks;
 pub mod d1_guard;
 pub mod deploy;
