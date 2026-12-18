@@ -98,6 +98,52 @@ function itemTime(value: any, cfg: { field: string; fallback?: string }): number
   return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * Flashcard reviews: the newest review owns the schedule, the counters are
+ * monotonic.
+ *
+ * `reviewCount` and `correctCount` only ever grow, on every device, so the
+ * merge takes the larger of the two rather than the winner's. Taking the max
+ * does not invent a review neither device recorded (which a sum would); it
+ * only refuses to lose ground the student already earned.
+ */
+function mergeFlashcardReviews(remote: Record<string, any>, local: Record<string, any>): MergeResult {
+  const out: Record<string, any> = { ...remote };
+  let changed = false;
+  for (const [key, value] of Object.entries(local || {})) {
+    if (!isSafeRecordKey(key)) continue;
+    if (!value || typeof value !== "object") continue;
+    const existing = out[key];
+    if (!existing) {
+      out[key] = value;
+      changed = true;
+      continue;
+    }
+    const tLocal = itemTime(value, { field: "lastReviewed" });
+    const tRemote = itemTime(existing, { field: "lastReviewed" });
+    const incomingWins = tLocal > tRemote || (tLocal === tRemote && JSON.stringify(value) !== JSON.stringify(existing));
+    const winner = incomingWins ? value : existing;
+    const loser = incomingWins ? existing : value;
+    // Only merge a counter a record actually carries: adding `reviewCount: 0`
+    // to a legacy record that never had one would rewrite it on every merge.
+    const higher = (a: unknown, b: unknown): number | undefined =>
+      a == null && b == null ? undefined : Math.max(Number(a) || 0, Number(b) || 0);
+    const reviewCount = higher(winner.reviewCount, loser.reviewCount);
+    const correctCount = higher(winner.correctCount, loser.correctCount);
+    const merged = {
+      ...winner,
+      ...(reviewCount !== undefined ? { reviewCount } : {}),
+      ...(correctCount !== undefined ? { correctCount } : {}),
+    };
+    if (JSON.stringify(merged) !== JSON.stringify(existing)) {
+      out[key] = merged;
+      changed = true;
+    }
+  }
+  const json = changed ? JSON.stringify(out) : "";
+  return { records: out, changed, json };
+}
+
 function mergeBy(remote: Record<string, any>, local: Record<string, any>, cfg: { field: string; fallback?: string }): MergeResult {
   const out: Record<string, any> = { ...remote };
   let changed = false;
@@ -279,6 +325,11 @@ function normalizeBookmarkEntry(v: any): { a?: number; d?: number } {
 }
 
 export function mergeKind(remote: Record<string, any>, local: Record<string, any>, kind: SyncKind): MergeResult {
+  // Flashcards are the one timestamp kind whose counters must not go backwards:
+  // two devices that each reviewed the same card produced two records, newest
+  // `lastReviewed` won the WHOLE record, and the deck's review count dropped
+  // when the winning device happened to have the lower count.
+  if (kind === "flashcards") return mergeFlashcardReviews(remote, local);
   const cfg = TIMESTAMP_KIND[kind];
   if (cfg) return mergeBy(remote, local, cfg);
   if (kind === "bookmarks") return mergeBookmarkEntries(remote, local);

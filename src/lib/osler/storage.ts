@@ -1317,7 +1317,28 @@ export const storage = {
       if (!isSafeImportKey(key)) return false;
       const local = getCached<FlashcardReviewRecord>("flashcardReviews", key);
       return !!incoming && (!local || incoming.lastReviewed > local.lastReviewed);
-    }).map(([key, value]) => ({ key, value }));
+    }).map(([key, value]) => {
+      // The newer review owns the schedule; the counters only ever grow. Two
+      // devices that each reviewed this card produced two records, and taking
+      // the winner's count outright made the deck's "reviews" go backwards.
+      // Max keeps the higher count without inventing a review neither device
+      // recorded (which a sum would). Must match mergeFlashcardReviews in the
+      // worker's sync-docs.ts, or the two ends disagree.
+      const local = getCached<FlashcardReviewRecord>("flashcardReviews", key);
+      if (!local) return { key, value };
+      const higher = (a: unknown, b: unknown): number | undefined =>
+        a == null && b == null ? undefined : Math.max(Number(a) || 0, Number(b) || 0);
+      const reviewCount = higher(value.reviewCount, local.reviewCount);
+      const correctCount = higher(value.correctCount, local.correctCount);
+      return {
+        key,
+        value: {
+          ...value,
+          ...(reviewCount !== undefined ? { reviewCount } : {}),
+          ...(correctCount !== undefined ? { correctCount } : {}),
+        } as FlashcardReviewRecord,
+      };
+    });
     if (flashcardEntries.length) {
       await idbPutBatch("flashcardReviews", flashcardEntries);
       flashcardEntries.forEach((entry) => setCached("flashcardReviews", entry.key, entry.value));

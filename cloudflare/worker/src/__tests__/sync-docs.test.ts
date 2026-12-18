@@ -47,6 +47,18 @@ describe("mergeFlashcards", () => {
     expect(r.changed).toBe(true);
   });
 
+  it("never lets the counters go backwards when the newer record has fewer", () => {
+    // The laptop pulled late: its record is newer but knows about 3 reviews,
+    // while the phone's older record had counted 5.
+    const remote = { "d:c1": { ease: 2.5, lastReviewed: 100, reviewCount: 5, correctCount: 4 } };
+    const local = { "d:c1": { ease: 2.7, lastReviewed: 200, reviewCount: 3, correctCount: 2 } };
+    const r = mergeFlashcards(remote, local);
+    expect(r.records["d:c1"].ease).toBe(2.7);          // the newer schedule still wins
+    expect(r.records["d:c1"].lastReviewed).toBe(200);
+    expect(r.records["d:c1"].reviewCount).toBe(5);     // the count does not drop
+    expect(r.records["d:c1"].correctCount).toBe(4);
+  });
+
   it("ignores stale flashcards", () => {
     const remote = { "d:c1": { ease: 2.7, lastReviewed: 200 } };
     const local = { "d:c1": { ease: 2.0, lastReviewed: 50 } };

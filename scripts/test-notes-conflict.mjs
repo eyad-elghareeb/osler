@@ -108,6 +108,24 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   }
 }
 
+// ── flashcard counters are monotonic on both sides of the sync ─────────────
+// A card reviewed on two devices produced two records; newest lastReviewed won
+// the whole record, so the deck's review count dropped when the winner had the
+// lower count. The rule has to be the same in the client merge and the worker
+// merge, or the two ends disagree about a number the student reads.
+{
+  const storageSrc = readFileSync("src/lib/osler/storage.ts", "utf8");
+  const workerSrc = readFileSync("cloudflare/worker/src/sync-docs.ts", "utf8");
+  check(/const higher = \(a: unknown, b: unknown\): number \| undefined/.test(storageSrc), "the client merge must take the higher counter");
+  check(/reviewCount: higher\(|higher\(value\.reviewCount, local\.reviewCount\)/.test(storageSrc), "the client merge must compare both review counts");
+  check(/function mergeFlashcardReviews/.test(workerSrc), "the worker needs its own flashcard merge");
+  check(/if \(kind === "flashcards"\) return mergeFlashcardReviews/.test(workerSrc), "the worker must route flashcards through it");
+  check(/higher\(winner\.reviewCount, loser\.reviewCount\)/.test(workerSrc), "the worker must take the higher review count too");
+  check(/a == null && b == null \? undefined/.test(storageSrc) && /a == null && b == null \? undefined/.test(workerSrc), "neither side may invent a counter a record did not carry");
+  const workerTest = readFileSync("cloudflare/worker/src/__tests__/sync-docs.test.ts", "utf8");
+  check(/never lets the counters go backwards/.test(workerTest), "the worker merge needs a test for the regression");
+}
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} notes conflict problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);
