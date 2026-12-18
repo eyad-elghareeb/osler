@@ -131,3 +131,64 @@ describe("a student sitting a D1 bank", () => {
     expect((await res!.json<any>()).code).toBe("invalid_answer");
   });
 });
+
+/* Withdrawing a question is the bank-path version of the search slice's
+ * withdrawal bug: the row is still in the table, so anything that reads it
+ * without the published filter keeps serving it. These pin every reader the
+ * student can reach, and pin the one place the answer is deliberately kept. */
+describe("a question withdrawn while the bank stays open", () => {
+  it("stops being listed, stops being counted, and cannot be answered", async () => {
+    const extra = [`${openBank.id}-q2`, `${openBank.id}-q3`];
+    for (const id of extra) {
+      await env.DB.prepare(
+        `INSERT INTO ${openBank.tableName} (id, stem, options, correct, explanation, ppl_taken, corr_taken, source_pass_rate, status, created_at, updated_at)
+         VALUES (?, ?, '["A","B","C"]', '[1]', 'Because.', NULL, NULL, NULL, 'published', 2, 2)`,
+      ).bind(id, `Stem ${id}`).run();
+    }
+
+    const before = await (await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/questions`))!.json<any>();
+    expect(before.total).toBe(3);
+    const listed = await (await call(handleQuestionBankStudentRoutes, "GET", "/v1/question-banks"))!.json<any>();
+    expect(listed.banks.find((b: any) => b.id === openBank.id).questions).toBe(3);
+
+    // Answer one while it is still published, so there is a record to keep.
+    const answered = await call(handleQuestionBankStudentRoutes, "POST", `/v1/question-banks/${openBank.id}/answer`, {
+      questionId: `${openBank.id}-q2`,
+      chosen: [1],
+    });
+    expect(answered!.status).toBe(200);
+
+    // The withdrawal: a plain UPDATE, which is what the admin editor does.
+    await env.DB.prepare(`UPDATE ${openBank.tableName} SET status = 'draft' WHERE id = ?`).bind(`${openBank.id}-q2`).run();
+
+    const after = await (await call(handleQuestionBankStudentRoutes, "GET", `/v1/question-banks/${openBank.id}/questions`))!.json<any>();
+    expect(after.total).toBe(2);
+    expect(after.questions.map((q: any) => q.id)).not.toContain(`${openBank.id}-q2`);
+    const recounted = await (await call(handleQuestionBankStudentRoutes, "GET", "/v1/question-banks"))!.json<any>();
+    expect(recounted.banks.find((b: any) => b.id === openBank.id).questions).toBe(2);
+
+    // Answering it now is refused, and nothing is recorded for the attempt.
+    const attemptsBefore = await env.DB.prepare("SELECT COUNT(*) AS n FROM question_bank_attempts WHERE user_id = ? AND bank_id = ?")
+      .bind(studentId, openBank.id)
+      .first<{ n: number }>();
+    const refused = await call(handleQuestionBankStudentRoutes, "POST", `/v1/question-banks/${openBank.id}/answer`, {
+      questionId: `${openBank.id}-q2`,
+      chosen: [1],
+    });
+    expect(refused!.status).toBe(404);
+    expect((await refused!.json<any>()).code).toBe("question_missing");
+    const attemptsAfter = await env.DB.prepare("SELECT COUNT(*) AS n FROM question_bank_attempts WHERE user_id = ? AND bank_id = ?")
+      .bind(studentId, openBank.id)
+      .first<{ n: number }>();
+    expect(Number(attemptsAfter?.n)).toBe(Number(attemptsBefore?.n));
+
+    // The answer given before the withdrawal still counts. It happened, and a
+    // student's own rate is their history, not a live view of the bank.
+    const third = await call(handleQuestionBankStudentRoutes, "POST", `/v1/question-banks/${openBank.id}/answer`, {
+      questionId: `${openBank.id}-q3`,
+      chosen: [1],
+    });
+    expect(third!.status).toBe(200);
+    expect((await third!.json<any>()).bankStats.answered).toBe(2);
+  });
+});
