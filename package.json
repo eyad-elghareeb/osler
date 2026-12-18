@@ -37,6 +37,7 @@
     "audit:colors": "node scripts/audit-theme-contrast.mjs",
     "audit:config-themes": "node scripts/diff-config-themes.mjs",
     "audit:themes": "node scripts/audit-theme-injection.mjs",
+    "audit:qbank-decisions": "node scripts/audit/qbank-decisions-audit.mjs",
     "audit:guard": "node scripts/audit-theme-guard.mjs",
     "audit:button-fills": "node scripts/audit-button-fills.mjs src",
     "audit:icon-buttons": "node scripts/audit-icon-buttons.mjs src",
