@@ -134,6 +134,23 @@ export function questionBankDb(env: any, binding: string): D1Database | null {
   return candidate;
 }
 
+/** Test seam for the attempts table (created by migration 0045 in production). */
+export async function ensureQuestionBankAttemptSchema(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS question_bank_attempts (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        bank_id TEXT NOT NULL,
+        question_id TEXT NOT NULL,
+        chosen TEXT NOT NULL,
+        correct INTEGER NOT NULL,
+        answered_at INTEGER NOT NULL
+      )`,
+    )
+    .run();
+}
+
 /** Test seam: the schema is created by migrations in production. */
 export async function ensureQuestionBankSchema(db: D1Database): Promise<void> {
   await db
@@ -751,6 +768,173 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
     return ctx.json({ question: { ...candidate, id: questionId } }, 200, ctx.origin, ctx.log);
   }
 
+  return ctx.json({ error: "Not found" }, 404, ctx.origin, ctx.log);
+}
+
+/* ── Student read path ──────────────────────────────────────────────────────
+ *
+ * A student sees the banks that are open, the published questions in one bank,
+ * and their own result for the question they just answered.
+ *
+ * Three rules carried from the spec:
+ *  - the correct answer is never in the list payload: it comes back only in the
+ *    answer response, after the student has committed to one;
+ *  - the source's pass rate is shown after answering, labelled as the source's.
+ *    It is never presented as this student's performance, and it never mixes
+ *    with it;
+ *  - a student's own rate is computed for the bank they are sitting, filtered
+ *    by bank_id. Stats are per bank by his decision, so there is no cross-bank
+ *    figure to compute, and none is offered.
+ */
+
+async function openBanksForStudent(ctx: QuestionBankCtx): Promise<Response> {
+  const db = questionBankDb(ctx.env, "DB");
+  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  const rows = await db.prepare("SELECT * FROM question_banks WHERE status = 'open' ORDER BY name").all<QuestionBankRow>();
+  const banks = await Promise.all(
+    (rows.results ?? []).map(async (row) => {
+      const bankDb = questionBankDb(ctx.env, row.db_binding);
+      let count = 0;
+      if (bankDb && QUESTION_BANK_TABLE_PATTERN.test(row.table_name)) {
+        try {
+          const r = await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${row.table_name} WHERE status = 'published'`).first<{ n: number }>();
+          count = Number(r?.n ?? 0);
+        } catch {
+          count = 0;
+        }
+      }
+      // Never the binding or the table name: a student does not need to know
+      // where the rows live, and it is not theirs to see.
+      return { id: row.id, slug: row.slug, name: row.name, questions: count };
+    }),
+  );
+  return ctx.json({ banks }, 200, ctx.origin, ctx.log);
+}
+
+async function studentQuestions(ctx: QuestionBankCtx, id: string): Promise<Response> {
+  const db = questionBankDb(ctx.env, "DB");
+  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
+  if (!bank) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  const bankDb = questionBankDb(ctx.env, bank.db_binding);
+  if (!bankDb || !QUESTION_BANK_TABLE_PATTERN.test(bank.table_name)) {
+    return ctx.json({ error: "This bank is not available right now", code: "bank_unavailable" }, 503, ctx.origin, ctx.log);
+  }
+  const page = Math.max(1, Number(ctx.url.searchParams.get("page") ?? 1) || 1);
+  const limit = Math.min(50, Math.max(1, Number(ctx.url.searchParams.get("limit") ?? 20) || 20));
+  try {
+    const total = await bankDb.prepare(`SELECT COUNT(*) AS n FROM ${bank.table_name} WHERE status = 'published'`).first<{ n: number }>();
+    const rows = await bankDb
+      .prepare(`SELECT id, stem, options, chapter, difficulty, parent_q_id, question_type, item_index FROM ${bank.table_name} WHERE status = 'published' ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+      .bind(limit, (page - 1) * limit)
+      .all<any>();
+    return ctx.json(
+      {
+        bank: { id: bank.id, name: bank.name, slug: bank.slug },
+        questions: (rows.results ?? []).map((r) => {
+          let options: string[] = [];
+          try {
+            const parsed = JSON.parse(r.options);
+            if (Array.isArray(parsed)) options = parsed.map(String);
+          } catch {
+            options = [];
+          }
+          return {
+            id: r.id,
+            stem: r.stem,
+            options,
+            chapter: r.chapter,
+            difficulty: r.difficulty,
+            parentQId: r.parent_q_id,
+            questionType: r.question_type,
+            itemIndex: r.item_index,
+          };
+        }),
+        total: Number(total?.n ?? 0),
+        page,
+        limit,
+      },
+      200,
+      ctx.origin,
+      ctx.log,
+    );
+  } catch {
+    return ctx.json({ bank: { id: bank.id, name: bank.name, slug: bank.slug }, questions: [], total: 0, page, limit }, 200, ctx.origin, ctx.log);
+  }
+}
+
+/** POST /v1/question-banks/:id/answer — grade one question and record it. */
+async function answerQuestion(ctx: QuestionBankCtx, id: string): Promise<Response> {
+  const db = questionBankDb(ctx.env, "DB");
+  if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ? AND status = 'open'").bind(id).first<QuestionBankRow>();
+  if (!bank) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  const bankDb = questionBankDb(ctx.env, bank.db_binding);
+  if (!bankDb || !QUESTION_BANK_TABLE_PATTERN.test(bank.table_name)) {
+    return ctx.json({ error: "This bank is not available right now", code: "bank_unavailable" }, 503, ctx.origin, ctx.log);
+  }
+  const body = ((await ctx.readJson(ctx.request).catch(() => ({}))) ?? {}) as any;
+  const questionId = typeof body?.questionId === "string" ? body.questionId : "";
+  const chosen = Array.isArray(body?.chosen) ? body.chosen.map(Number) : [];
+  if (!questionId) return ctx.json({ error: "questionId is required", code: "invalid_answer" }, 400, ctx.origin, ctx.log);
+  if (!chosen.length || chosen.some((n: number) => !Number.isInteger(n) || n < 0)) {
+    return ctx.json({ error: "chosen must be a non-empty list of answer indices", code: "invalid_answer" }, 400, ctx.origin, ctx.log);
+  }
+  const row = await bankDb.prepare(`SELECT id, correct, explanation, ppl_taken, corr_taken, source_pass_rate FROM ${bank.table_name} WHERE id = ? AND status = 'published'`).bind(questionId).first<any>();
+  if (!row) return ctx.json({ error: "Question not found", code: "question_missing" }, 404, ctx.origin, ctx.log);
+  let correct: number[] = [];
+  try {
+    const parsed = JSON.parse(row.correct);
+    if (Array.isArray(parsed)) correct = parsed.map(Number);
+  } catch {
+    correct = [];
+  }
+  const isCorrect = correct.length === chosen.length && correct.every((c) => chosen.includes(c));
+
+  await ensureQuestionBankAttemptSchema(db);
+  await db
+    .prepare("INSERT INTO question_bank_attempts (id, user_id, bank_id, question_id, chosen, correct, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(`qba-${crypto.randomUUID()}`, ctx.userId ?? "", bank.id, questionId, JSON.stringify(chosen), isCorrect ? 1 : 0, ctx.now())
+    .run();
+
+  // This student's own rate, for THIS bank only. Per-bank stats are his
+  // decision, so there is no merged figure to compute and none is returned.
+  const mine = await db
+    .prepare("SELECT COUNT(*) AS n, SUM(correct) AS ok FROM question_bank_attempts WHERE user_id = ? AND bank_id = ?")
+    .bind(ctx.userId ?? "", bank.id)
+    .first<{ n: number; ok: number | null }>();
+
+  return ctx.json(
+    {
+      correct: isCorrect,
+      correctAnswers: correct,
+      explanation: row.explanation ?? null,
+      // The source's number, labelled as the source's. Shown after answering,
+      // never before, and never presented as this student's performance.
+      source: row.source_pass_rate != null
+        ? { passRate: Number(row.source_pass_rate), sample: row.ppl_taken != null ? Number(row.ppl_taken) : null }
+        : null,
+      bankStats: { answered: Number(mine?.n ?? 0), correct: Number(mine?.ok ?? 0) },
+    },
+    200,
+    ctx.origin,
+    ctx.log,
+  );
+}
+
+/**
+ * Student routes (/v1/question-banks*). Returns null for anything it does not
+ * own. Admin-only routes live under /v1/admin/question-banks and never here.
+ */
+export async function handleQuestionBankStudentRoutes(ctx: QuestionBankCtx): Promise<Response | null> {
+  const path = ctx.url.pathname;
+  if (!path.startsWith("/v1/question-banks")) return null;
+  const listMatch = path === "/v1/question-banks" && ctx.request.method === "GET";
+  if (listMatch) return openBanksForStudent(ctx);
+  const questionsMatch = path.match(/^\/v1\/question-banks\/([A-Za-z0-9_-]{1,64})\/questions$/);
+  if (questionsMatch && ctx.request.method === "GET") return studentQuestions(ctx, questionsMatch[1]);
+  const answerMatch = path.match(/^\/v1\/question-banks\/([A-Za-z0-9_-]{1,64})\/answer$/);
+  if (answerMatch && ctx.request.method === "POST") return answerQuestion(ctx, answerMatch[1]);
   return ctx.json({ error: "Not found" }, 404, ctx.origin, ctx.log);
 }
 
