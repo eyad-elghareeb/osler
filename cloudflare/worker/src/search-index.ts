@@ -129,15 +129,75 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
     .run();
 }
 
-/* ─────────────────────────── dirty marking ─────────────────────────────── */
+/* ─────────────────────── publication bookkeeping ───────────────────────── */
 
 /**
- * Record that a category's published content changed.
+ * Record what is published RIGHT NOW, at the moment the manifest changed.
  *
- * Called from the one place every content change passes through (the manifest
- * write). Never throws: a search index that cannot be marked dirty must not be
- * able to fail the publish that marked it.
+ * This runs inside the manifest write, which is where every publish, unpublish,
+ * rename, delete, adopt and backfill passes through. It does two things, and the
+ * split between them is the whole point:
+ *
+ * 1. **Withdrawal takes effect immediately.** Documents belonging to a pack the
+ *    new manifest no longer lists are deleted here, not at the next refresh. An
+ *    unpublish must not leave a stem and its snippet searchable for an hour: a
+ *    title and a snippet ARE content, not a hint about content.
+ * 2. **New content stays delayed.** The category is marked dirty, and the
+ *    hourly sweep indexes what was added. A publish never waits on the index.
+ *
+ * `version` is the content version the manifest write just published. The query
+ * path compares it against the version it last saw and re-reads the manifest
+ * when it changed, so even a delete that failed here cannot serve a withdrawn
+ * pack (see `publishedSets`). Belt and braces, on purpose: the fast path keeps
+ * the index honest, and the check keeps the promise.
+ *
+ * Never throws: search must not be able to fail a publish.
  */
+export async function syncPublishedState(
+  env: any,
+  category: string,
+  publishedPackUids: string[],
+  version: string | null,
+  nowMs: number,
+): Promise<{ deletedPacks: number }> {
+  const db = env?.DB as D1Database | undefined;
+  if (!db) return { deletedPacks: 0 };
+  if (!(SEARCH_CATEGORIES as readonly string[]).includes(category)) return { deletedPacks: 0 };
+  let deletedPacks = 0;
+  try {
+    // Withdrawals: anything indexed that the new manifest does not list.
+    const live = new Set(publishedPackUids.map(String));
+    const indexed = await db
+      .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE category = ?`)
+      .bind(category)
+      .all<{ pack_uid: string }>();
+    for (const row of indexed.results ?? []) {
+      if (live.has(row.pack_uid)) continue;
+      await deletePackDocs(db, category, row.pack_uid);
+      deletedPacks += 1;
+    }
+  } catch {
+    // A failed delete is covered by the version check at query time.
+  }
+  try {
+    await db
+      .prepare(
+        `INSERT INTO search_state (category, indexed_at, doc_count, dirty, content_version)
+         VALUES (?, NULL, 0, 1, ?)
+         ON CONFLICT(category) DO UPDATE SET dirty = 1, content_version = excluded.content_version`,
+      )
+      .bind(category, version)
+      .run();
+  } catch {
+    // No migration yet, or a transient error: the cron sweeps on its own.
+    void nowMs;
+  }
+  return { deletedPacks };
+}
+
+/** Mark a category stale without a manifest in hand (the cron's own path, and
+ *  tests). Kept separate from `syncPublishedState` so a caller that has no tree
+ *  cannot accidentally claim a pack list it did not read. */
 export async function markSearchDirty(env: any, categories: string[], nowMs: number): Promise<void> {
   const db = env?.DB as D1Database | undefined;
   if (!db) return;
@@ -154,8 +214,6 @@ export async function markSearchDirty(env: any, categories: string[], nowMs: num
         .run();
     }
   } catch {
-    // A database that has not had the migration yet, or a transient D1 error.
-    // The next publish marks it again; the cron also sweeps on its own.
     void nowMs;
   }
 }
@@ -346,15 +404,26 @@ export interface RefreshResult {
   error?: string;
 }
 
-async function r2Text(env: any, key: string): Promise<string | null> {
-  if (!env?.CONTENT) return null;
+/**
+ * Read one R2 object, keeping "there is no such object" apart from "the read
+ * failed".
+ *
+ * That distinction is load-bearing. A missing manifest means nothing is
+ * published in this category, which is a legitimate empty index. A FAILED read
+ * means we do not know what is published, and treating it as empty is how an
+ * index gets wiped (or, worse, left alone while the state row claims zero).
+ */
+type ObjectRead = { status: "ok"; text: string } | { status: "missing" } | { status: "error" };
+
+async function readObject(env: any, key: string): Promise<ObjectRead> {
+  if (!env?.CONTENT) return { status: "error" };
   try {
     const obj = await env.CONTENT.get(key);
-    if (!obj) return null;
-    if (typeof obj.size === "number" && obj.size > MAX_PACK_BYTES) return null;
-    return await obj.text();
+    if (!obj) return { status: "missing" };
+    if (typeof obj.size === "number" && obj.size > MAX_PACK_BYTES) return { status: "error" };
+    return { status: "ok", text: await obj.text() };
   } catch {
-    return null;
+    return { status: "error" };
   }
 }
 
@@ -389,6 +458,27 @@ async function replacePackDocs(
 ): Promise<number> {
   await deletePackDocs(db, category, packUid);
   if (!docs.length) return 0;
+  try {
+    return await insertPackDocs(db, category, packUid, docs, nowMs);
+  } catch (error) {
+    // Half a pack is worse than none: a pack that failed to index would
+    // otherwise leave the rows that landed and lose the ones that did not,
+    // and nothing would ever notice. Drop what landed; the next refresh
+    // re-indexes the pack whole.
+    await deletePackDocs(db, category, packUid).catch(() => {});
+    throw error;
+  }
+}
+
+async function insertPackDocs(
+  db: D1Database,
+  category: string,
+  packUid: string,
+  docs: SearchDocInput[],
+  nowMs: number,
+): Promise<number> {
+  void category;
+  void packUid;
   for (let i = 0; i < docs.length; i += BATCH_SIZE) {
     const chunk = docs.slice(i, i + BATCH_SIZE);
     const insert = db
@@ -436,8 +526,19 @@ async function replacePackDocs(
  *
  * The manifest is the source of truth for what exists, so a pack that was
  * unpublished, renamed or deleted simply is not in the list — and its documents
- * are deleted by the reconcile at the end. That is why no delete hook is needed
- * for correctness.
+ * are deleted by the reconcile at the end. Withdrawal does not wait for this
+ * (see `syncPublishedState`); this is what makes the index catch up on what was
+ * ADDED.
+ *
+ * Three endings, kept apart on purpose:
+ *   - complete:    every pack indexed, orphans deleted, state clean;
+ *   - partial:     the op budget ran out. What landed is real, the category
+ *                  stays dirty, and `indexed_at` is NOT moved forward — saying
+ *                  "indexed just now" when half the category was skipped is a
+ *                  lie the admin panel would repeat;
+ *   - failed:      an exception. The previous `indexed_at` and doc count are
+ *                  preserved (the rows are still there), the error is recorded,
+ *                  and the category stays dirty.
  */
 export async function refreshCategory(
   env: any,
@@ -451,19 +552,34 @@ export async function refreshCategory(
   const nowMs = opts?.nowMs ?? Date.now();
   const ledger = opts?.ledger ?? ledgerFrom(env);
   const reserve = opReserve(ledger.cap);
+  const previous = await readStateRow(db, category);
 
   try {
     ledger.used += 1;
-    const raw = await r2Text(env, `content-manifests/${category}/manifest.json`);
-    if (raw == null) {
-      // No manifest means nothing is published in this category. That is an
-      // empty index, not an error: the state row records it as indexed at zero.
-      await writeState(db, category, nowMs, 0, null, false);
+    const raw = await readObject(env, `content-manifests/${category}/manifest.json`);
+    if (raw.status === "error") {
+      // We do not know what is published. Touch nothing, say so, stay dirty.
+      throw new Error(`manifest for ${category} could not be read`);
+    }
+    if (raw.status === "missing") {
+      // Nothing is published in this category any more. That is not "indexed,
+      // zero documents, all good": whatever rows are still here belong to packs
+      // nobody publishes, so they go. Leaving them behind a zero count is how a
+      // withdrawn pack stayed searchable while the state claimed otherwise.
+      const indexed = await db
+        .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE category = ?`)
+        .bind(category)
+        .all<{ pack_uid: string }>();
+      for (const row of indexed.results ?? []) {
+        await deletePackDocs(db, category, row.pack_uid);
+        result.deletedPacks += 1;
+      }
+      await writeState(db, category, nowMs, 0, null, false, null);
       return result;
     }
     let manifest: any;
     try {
-      manifest = JSON.parse(raw);
+      manifest = JSON.parse(raw.text);
     } catch {
       throw new Error(`manifest for ${category} is not valid JSON`);
     }
@@ -476,11 +592,11 @@ export async function refreshCategory(
         break;
       }
       ledger.used += 1;
-      const body = await r2Text(env, `content-files/${category}/${pack.path}${pack.file}`);
-      if (body == null) continue; // listed but unreadable: leave whatever is indexed
+      const body = await readObject(env, `content-files/${category}/${pack.path}${pack.file}`);
+      if (body.status !== "ok") continue; // listed but unreadable: leave whatever is indexed
       let data: any;
       try {
-        data = JSON.parse(body);
+        data = JSON.parse(body.text);
       } catch {
         continue; // one broken file must not empty the category's index
       }
@@ -495,8 +611,14 @@ export async function refreshCategory(
       seen.add(pack.uid);
     }
 
-    // Reconcile: documents whose pack is no longer published go.
+    const version = typeof manifest?.version === "number" || typeof manifest?.version === "string" ? String(manifest.version) : null;
+    const count = await db
+      .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE category = ?`)
+      .bind(category)
+      .first<{ n: number }>();
+
     if (result.complete) {
+      // Reconcile: documents whose pack is no longer published go.
       const indexed = await db
         .prepare(`SELECT DISTINCT pack_uid FROM search_docs WHERE category = ?`)
         .bind(category)
@@ -506,24 +628,34 @@ export async function refreshCategory(
         await deletePackDocs(db, category, row.pack_uid);
         result.deletedPacks += 1;
       }
-      const count = await db
+      const finalCount = await db
         .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE category = ?`)
         .bind(category)
         .first<{ n: number }>();
-      await writeState(db, category, nowMs, Number(count?.n ?? 0), null, false);
+      await writeState(db, category, nowMs, Number(finalCount?.n ?? 0), null, false, version);
     } else {
-      // Partial: what landed is real, but the category is still stale.
-      const count = await db
-        .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE category = ?`)
-        .bind(category)
-        .first<{ n: number }>();
-      await writeState(db, category, nowMs, Number(count?.n ?? 0), null, true);
+      // Partial: what landed is real, but the category is still stale and the
+      // last complete index time is the honest one to report.
+      await writeState(db, category, previous?.indexed_at ?? null, Number(count?.n ?? 0), "partial", true, previous?.content_version ?? version);
     }
     return result;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await writeState(db, category, null, 0, message, true).catch(() => {});
+    // The rows that were there are still there: keep the count and the time the
+    // last complete pass finished, and record why this one did not.
+    await writeState(db, category, previous?.indexed_at ?? null, previous?.doc_count ?? 0, message, true, previous?.content_version ?? null).catch(() => {});
     return { ...result, complete: false, error: message };
+  }
+}
+
+async function readStateRow(db: D1Database, category: string): Promise<StateRow | null> {
+  try {
+    return await db
+      .prepare(`SELECT category, indexed_at, doc_count, dirty, last_error, content_version FROM search_state WHERE category = ?`)
+      .bind(category)
+      .first<StateRow>();
+  } catch {
+    return null;
   }
 }
 
@@ -534,18 +666,20 @@ async function writeState(
   docCount: number,
   lastError: string | null,
   dirty: boolean,
+  contentVersion: string | null,
 ): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO search_state (category, indexed_at, doc_count, dirty, last_error)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO search_state (category, indexed_at, doc_count, dirty, last_error, content_version)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(category) DO UPDATE SET
          indexed_at = excluded.indexed_at,
          doc_count = excluded.doc_count,
          dirty = excluded.dirty,
-         last_error = excluded.last_error`,
+         last_error = excluded.last_error,
+         content_version = excluded.content_version`,
     )
-    .bind(category, indexedAt, docCount, dirty ? 1 : 0, lastError)
+    .bind(category, indexedAt, docCount, dirty ? 1 : 0, lastError, contentVersion)
     .run();
 }
 
@@ -625,12 +759,13 @@ interface StateRow {
   doc_count: number;
   dirty: number;
   last_error?: string | null;
+  content_version?: string | null;
 }
 
 async function readState(db: D1Database): Promise<StateRow[]> {
   try {
     const rows = await db
-      .prepare(`SELECT category, indexed_at, doc_count, dirty, last_error FROM search_state`)
+      .prepare(`SELECT category, indexed_at, doc_count, dirty, last_error, content_version FROM search_state`)
       .all<StateRow>();
     return rows.results ?? [];
   } catch {
@@ -657,6 +792,93 @@ async function vocabCandidates(db: D1Database, token: string): Promise<string[]>
 }
 
 /**
+ * The set of packs each category publishes RIGHT NOW, read from the manifests.
+ *
+ * This is the authoritative answer to "may this result be shown", and it is
+ * deliberately not the index: the index lags by up to an hour by design, and a
+ * lagging index must never be able to serve a pack that was withdrawn.
+ *
+ * Cost per query is one cached lookup. The cache is keyed on the content version
+ * the manifest write records in `search_state`, so any publish or unpublish
+ * invalidates it immediately, in every isolate that sees the new version. On an
+ * instance that has never published since the migration there is no version to
+ * key on, so the entry expires on a short timer instead — the only case where
+ * withdrawal can lag, and it ends at the first publish.
+ *
+ * Returns null when the publication state cannot be read at all. The caller
+ * turns that into a failed search: an unverifiable result is not a result.
+ */
+const PUBLISHED_CACHE_TTL_MS = 60_000;
+let publishedCache: { key: string; at: number; sets: Map<string, Set<string>> } | null = null;
+
+async function publishedSets(env: any, rows: StateRow[]): Promise<Map<string, Set<string>> | null> {
+  const categories = rows
+    .map((r) => r.category)
+    .filter((c) => (SEARCH_CATEGORIES as readonly string[]).includes(c));
+  if (!categories.length) return new Map();
+  const versionOf = (category: string) => rows.find((r) => r.category === category)?.content_version ?? "";
+  const key = categories.map((c) => `${c}:${versionOf(c)}`).join("|");
+  const versioned = categories.every((c) => Boolean(versionOf(c)));
+  if (
+    publishedCache &&
+    publishedCache.key === key &&
+    (versioned || Date.now() - publishedCache.at < PUBLISHED_CACHE_TTL_MS)
+  ) {
+    return publishedCache.sets;
+  }
+  const sets = new Map<string, Set<string>>();
+  for (const category of categories) {
+    const read = await readObject(env, `content-manifests/${category}/manifest.json`);
+    if (read.status === "error") return null;
+    if (read.status === "missing") {
+      // Nothing is published in this category. Every one of its rows is
+      // withdrawn, whatever the index still holds.
+      sets.set(category, new Set());
+      continue;
+    }
+    try {
+      const manifest = JSON.parse(read.text);
+      sets.set(category, new Set(manifestPacks(manifest, category).map((p) => p.uid)));
+    } catch {
+      return null;
+    }
+  }
+  publishedCache = { key, at: Date.now(), sets };
+  return sets;
+}
+
+/** Test seam: forget the cached publication sets. */
+export function clearPublishedCache(): void {
+  publishedCache = null;
+}
+
+/**
+ * SQL that keeps only results from packs that are still published.
+ *
+ * A category with nothing published contributes no rows at all; a category
+ * whose set is too large for one statement is chunked, because D1 bounds the
+ * number of bound parameters and a library can hold more packs than that.
+ */
+function publishedFilter(sets: Map<string, Set<string>>, categories: string[]): { sql: string; binds: string[] } {
+  const parts: string[] = [];
+  const binds: string[] = [];
+  for (const category of categories) {
+    const uids = Array.from(sets.get(category) ?? []);
+    if (!uids.length) continue; // nothing published here: no row can qualify
+    const chunks: string[] = [];
+    for (let i = 0; i < uids.length; i += 400) {
+      const slice = uids.slice(i, i + 400);
+      chunks.push(`d.pack_uid IN (${slice.map(() => "?").join(",")})`);
+    }
+    parts.push(`(d.category = ? AND (${chunks.join(" OR ")}))`);
+    // Binds in the order the SQL text uses them: this category, then its uids.
+    binds.push(category, ...uids);
+  }
+  if (!parts.length) return { sql: "AND 0", binds: [] };
+  return { sql: `AND (${parts.join(" OR ")})`, binds };
+}
+
+/**
  * Search the index.
  *
  * Pass 1 is the folded, prefix-aware match. Pass 2 runs only when pass 1 came
@@ -665,11 +887,17 @@ async function vocabCandidates(db: D1Database, token: string): Promise<string[]>
  * the folds already absorb the spelling variance Arabic actually has, and an
  * edit-distance guess on a three-letter Arabic root is how you end up
  * confidently showing the wrong disease.
+ *
+ * Every query is filtered by what is published now, not by what the index
+ * believes. A withdrawn pack therefore disappears from search the moment it is
+ * withdrawn, even if the index has not been rebuilt.
  */
 export async function searchContent(
-  db: D1Database,
+  env: any,
   params: { query: string; limit?: number; offset?: number; categories?: string[] },
 ): Promise<SearchOutcome> {
+  const db = env?.DB as D1Database | undefined;
+  if (!db) return { ok: false, error: "no_database" };
   const limit = Math.max(1, Math.min(50, params.limit ?? 20));
   const offset = Math.max(0, Math.min(500, params.offset ?? 0));
   const parsed = parseQuery(params.query ?? "");
@@ -687,8 +915,17 @@ export async function searchContent(
     return { ok: true, page: { items: [], total: 0, built, stale, indexedAt, corrected: [] } };
   }
 
+  const sets = await publishedSets(env, relevant);
+  if (!sets) {
+    // The manifests could not be read, so we cannot say what may be shown.
+    // Refusing is the only honest answer: serving the index unchecked is how a
+    // withdrawn pack leaks, and an empty page would read as "no such topic".
+    return { ok: false, error: "publication state unavailable" };
+  }
+  const filter = publishedFilter(sets, relevant.map((s) => s.category));
+
   try {
-    const first = await runMatch(db, parsed.expressions.join(" AND "), parsed.tokens, parsed.folded, limit, offset);
+    const first = await runMatch(db, parsed.expressions.join(" AND "), parsed.tokens, parsed.folded, limit, offset, filter);
     if (first.total > 0 || offset > 0) {
       return { ok: true, page: { ...first, built, stale, indexedAt, corrected: [] } };
     }
@@ -712,7 +949,7 @@ export async function searchContent(
     if (!corrected.length) {
       return { ok: true, page: { ...first, built, stale, indexedAt, corrected: [] } };
     }
-    const second = await runMatch(db, expressions.join(" AND "), parsed.tokens, parsed.folded, limit, offset);
+    const second = await runMatch(db, expressions.join(" AND "), parsed.tokens, parsed.folded, limit, offset, filter);
     return { ok: true, page: { ...second, built, stale, indexedAt, corrected: Array.from(new Set(corrected)) } };
   } catch (error) {
     // Loud, and never an empty page: the caller turns this into a 503 with a
@@ -728,10 +965,14 @@ async function runMatch(
   folded: string,
   limit: number,
   offset: number,
+  filter: { sql: string; binds: string[] },
 ): Promise<{ items: SearchHit[]; total: number }> {
   const countRow = await db
-    .prepare(`SELECT COUNT(*) AS n FROM search_fts WHERE search_fts MATCH ?`)
-    .bind(match)
+    .prepare(
+      `SELECT COUNT(*) AS n FROM search_fts JOIN search_docs d ON d.id = search_fts.rowid
+        WHERE search_fts MATCH ? ${filter.sql}`,
+    )
+    .bind(match, ...filter.binds)
     .first<{ n: number }>();
   const total = Number(countRow?.n ?? 0);
   if (!total) return { items: [], total: 0 };
@@ -741,11 +982,11 @@ async function runMatch(
               bm25(search_fts, 8.0, 2.0) AS score
          FROM search_fts
          JOIN search_docs d ON d.id = search_fts.rowid
-        WHERE search_fts MATCH ?
+        WHERE search_fts MATCH ? ${filter.sql}
         ORDER BY (bm25(search_fts, 8.0, 2.0) - CASE WHEN d.title_fold LIKE ? THEN 2.0 ELSE 0 END) ASC, d.id ASC
         LIMIT ? OFFSET ?`,
     )
-    .bind(match, `${folded}%`, limit, offset)
+    .bind(match, ...filter.binds, `${folded}%`, limit, offset)
     .all<any>();
   const items = (rows.results ?? []).map((row) => ({
     kind: String(row.kind),

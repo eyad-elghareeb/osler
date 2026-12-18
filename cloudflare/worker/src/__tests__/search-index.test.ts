@@ -1,10 +1,12 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  clearPublishedCache,
   ensureSearchSchema,
   extractPackDocuments,
   makeSnippet,
   markSearchDirty,
+  syncPublishedState,
   refreshCategory,
   refreshDirtyCategories,
   searchContent,
@@ -155,6 +157,7 @@ async function reset() {
 
 beforeEach(async () => {
   await reset();
+  clearPublishedCache();
 });
 
 describe("build", () => {
@@ -165,7 +168,7 @@ describe("build", () => {
     expect(result.complete).toBe(true);
     expect(result.documents).toBe(3);
 
-    const outcome = await searchContent(env.DB, { query: "culprit artery" });
+    const outcome = await searchContent(env, { query: "culprit artery" });
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.page.built).toBe(true);
@@ -179,7 +182,7 @@ describe("build", () => {
   it("ranks a stem match above an explanation match", async () => {
     await publish([STEM_PACK]);
     await refreshCategory(env, CATEGORY);
-    const outcome = await searchContent(env.DB, { query: "potassium" });
+    const outcome = await searchContent(env, { query: "potassium" });
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     const ids = outcome.page.items.map((i) => i.itemId);
@@ -194,14 +197,14 @@ describe("build", () => {
     await refreshCategory(env, CATEGORY);
 
     // Typed with a bare alef, authored with a hamza alef.
-    const bareAlef = await searchContent(env.DB, { query: "الم" });
+    const bareAlef = await searchContent(env, { query: "الم" });
     expect(bareAlef.ok).toBe(true);
     if (!bareAlef.ok) return;
     expect(bareAlef.page.total).toBeGreaterThan(0);
     expect(bareAlef.page.items.map((i) => i.itemId)).toContain("ar-q-002");
 
     // Typed without the definite article, authored with it (الصدر).
-    const noArticle = await searchContent(env.DB, { query: "صدر" });
+    const noArticle = await searchContent(env, { query: "صدر" });
     expect(noArticle.ok).toBe(true);
     if (!noArticle.ok) return;
     expect(noArticle.page.items.map((i) => i.itemId)).toContain("ar-q-002");
@@ -217,7 +220,7 @@ describe("build", () => {
       }),
     );
     await refreshCategory(env, CATEGORY);
-    const outcome = await searchContent(env.DB, { query: "كتاب" });
+    const outcome = await searchContent(env, { query: "كتاب" });
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.page.items[0]?.itemId).toBe("v-1");
@@ -226,7 +229,7 @@ describe("build", () => {
   it("matches a half-typed word on a prefix", async () => {
     await publish([STEM_PACK]);
     await refreshCategory(env, CATEGORY);
-    const outcome = await searchContent(env.DB, { query: "hyperkal" });
+    const outcome = await searchContent(env, { query: "hyperkal" });
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.page.items.length).toBeGreaterThan(0);
@@ -235,7 +238,7 @@ describe("build", () => {
   it("finds a misspelled word and says what it matched instead", async () => {
     await publish([STEM_PACK]);
     await refreshCategory(env, CATEGORY);
-    const outcome = await searchContent(env.DB, { query: "potasium" });
+    const outcome = await searchContent(env, { query: "potasium" });
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.page.items.length).toBeGreaterThan(0);
@@ -245,7 +248,7 @@ describe("build", () => {
   it("says nothing about corrections when the query already matched", async () => {
     await publish([STEM_PACK]);
     await refreshCategory(env, CATEGORY);
-    const outcome = await searchContent(env.DB, { query: "potassium" });
+    const outcome = await searchContent(env, { query: "potassium" });
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.page.corrected).toEqual([]);
@@ -269,7 +272,7 @@ describe("freshness and deletion", () => {
   it("removes a pack's documents when the pack is no longer published", async () => {
     await publish([STEM_PACK, ARABIC_PACK]);
     await refreshCategory(env, CATEGORY);
-    const before = await searchContent(env.DB, { query: "culprit artery" });
+    const before = await searchContent(env, { query: "culprit artery" });
     expect(before.ok && before.page.total).toBe(1);
 
     // The pack is gone from the manifest: unpublished, renamed or deleted —
@@ -278,7 +281,7 @@ describe("freshness and deletion", () => {
     const result = await refreshCategory(env, CATEGORY);
     expect(result.deletedPacks).toBe(1);
 
-    const after = await searchContent(env.DB, { query: "culprit artery" });
+    const after = await searchContent(env, { query: "culprit artery" });
     expect(after.ok).toBe(true);
     if (!after.ok) return;
     expect(after.page.total).toBe(0);
@@ -291,7 +294,7 @@ describe("freshness and deletion", () => {
     const renamed = { ...STEM_PACK, uid: "quiz-cardiology-acs", title: "ACS", path: "cardiology/acs/" };
     await publish([renamed]);
     await refreshCategory(env, CATEGORY);
-    const outcome = await searchContent(env.DB, { query: "culprit artery" });
+    const outcome = await searchContent(env, { query: "culprit artery" });
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.page.total).toBe(1);
@@ -300,9 +303,190 @@ describe("freshness and deletion", () => {
   });
 });
 
+describe("withdrawal takes effect immediately, without waiting for the cron", () => {
+  it("stops serving a pack the moment the manifest stops listing it", async () => {
+    await publish([STEM_PACK, ARABIC_PACK]);
+    await refreshCategory(env, CATEGORY);
+    const before = await searchContent(env, { query: "culprit artery" });
+    expect(before.ok && before.page.total).toBe(1);
+
+    // Unpublish STEM_PACK: exactly what the manifest write does, and no
+    // refresh. The hourly sweep has not run and will not for up to an hour.
+    await publish([ARABIC_PACK]);
+    await syncPublishedState(env, CATEGORY, ["quiz-arabic-clinical-quiz"], "2", Date.now());
+    clearPublishedCache();
+
+    const after = await searchContent(env, { query: "culprit artery" });
+    expect(after.ok).toBe(true);
+    if (!after.ok) return;
+    // The stem and its snippet are content: neither may survive withdrawal.
+    expect(after.page.total).toBe(0);
+    expect(after.page.items).toEqual([]);
+  });
+
+  it("refuses a withdrawn pack even when the delete never landed", async () => {
+    // The belt-and-braces case: syncPublishedState's delete failed (or the row
+    // was written by an older version), so the index still holds the pack. The
+    // version check at query time is what keeps the promise.
+    await publish([STEM_PACK]);
+    await refreshCategory(env, CATEGORY);
+    await env.CONTENT.put(MANIFEST_KEY, manifestFor([]));
+    await env.DB.prepare("UPDATE search_state SET content_version = ? WHERE category = ?").bind("99", CATEGORY).run();
+    clearPublishedCache();
+
+    const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM search_docs").first<{ n: number }>();
+    expect(Number(rows?.n)).toBe(3); // the rows are still there...
+
+    const outcome = await searchContent(env, { query: "culprit artery" });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.page.total).toBe(0); // ...and still not served
+    expect(outcome.page.items).toEqual([]);
+  });
+
+  it("fails the search rather than serve unverified results when publication cannot be read", async () => {
+    await publish([STEM_PACK]);
+    await refreshCategory(env, CATEGORY);
+    clearPublishedCache();
+    const broken = {
+      DB: env.DB,
+      CONTENT: {
+        get: async () => {
+          throw new Error("r2 unavailable");
+        },
+      },
+    };
+    const outcome = await searchContent(broken, { query: "culprit artery" });
+    // Not an empty page: we could not check what is published, so we do not
+    // claim there is nothing.
+    expect(outcome.ok).toBe(false);
+  });
+
+  it("keeps new content delayed instead of blocking the publish on it", async () => {
+    await publish([STEM_PACK]);
+    await refreshCategory(env, CATEGORY);
+    // A newly published pack, marked stale, not yet indexed.
+    await publish([STEM_PACK, ARABIC_PACK]);
+    await syncPublishedState(
+      env,
+      CATEGORY,
+      ["quiz-cardiology-acute-coronary", "quiz-arabic-clinical-quiz"],
+      "3",
+      Date.now(),
+    );
+    clearPublishedCache();
+    const outcome = await searchContent(env, { query: "ألم" });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.page.stale).toBe(true); // the new pack is not searchable yet
+    expect(outcome.page.items).toEqual([]); // and the old pack is still served
+    const stillThere = await searchContent(env, { query: "culprit artery" });
+    expect(stillThere.ok && stillThere.page.total).toBe(1);
+  });
+});
+
+describe("a manifest that is gone, or unreadable", () => {
+  it("clears the rows instead of leaving them behind a zero count", async () => {
+    await publish([STEM_PACK]);
+    await refreshCategory(env, CATEGORY);
+    await env.CONTENT.delete(MANIFEST_KEY);
+    clearPublishedCache();
+
+    const result = await refreshCategory(env, CATEGORY);
+    expect(result.deletedPacks).toBe(1);
+    const docs = await env.DB.prepare("SELECT COUNT(*) AS n FROM search_docs").first<{ n: number }>();
+    expect(Number(docs?.n)).toBe(0);
+    const state = await env.DB.prepare("SELECT * FROM search_state WHERE category = ?").bind(CATEGORY).first<any>();
+    expect(state.doc_count).toBe(0);
+    expect(state.dirty).toBe(0);
+
+    const outcome = await searchContent(env, { query: "culprit artery" });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.page.total).toBe(0);
+  });
+
+  it("treats an unreadable manifest as a failure and keeps the rows", async () => {
+    await publish([STEM_PACK]);
+    await refreshCategory(env, CATEGORY);
+    const broken = {
+      DB: env.DB,
+      CONTENT: {
+        get: async () => {
+          throw new Error("r2 unavailable");
+        },
+      },
+    };
+    const result = await refreshCategory(broken, CATEGORY);
+    expect(result.complete).toBe(false);
+    expect(result.error).toMatch(/could not be read/);
+    const docs = await env.DB.prepare("SELECT COUNT(*) AS n FROM search_docs").first<{ n: number }>();
+    expect(Number(docs?.n)).toBe(3); // untouched
+    const state = await env.DB.prepare("SELECT * FROM search_state WHERE category = ?").bind(CATEGORY).first<any>();
+    expect(state.dirty).toBe(1);
+    expect(state.last_error).toMatch(/could not be read/);
+  });
+});
+
+describe("a refresh that does not finish", () => {
+  it("stays dirty, keeps the last complete index time, and serves nothing withdrawn", async () => {
+    await publish([STEM_PACK, ARABIC_PACK]);
+    await refreshCategory(env, CATEGORY);
+    const before = await env.DB.prepare("SELECT indexed_at FROM search_state WHERE category = ?").bind(CATEGORY).first<any>();
+
+    // Withdraw the first pack, then run a refresh with a budget that only
+    // reaches the first pack it meets.
+    await publish([ARABIC_PACK]);
+    await syncPublishedState(env, CATEGORY, ["quiz-arabic-clinical-quiz"], "7", Date.now());
+    clearPublishedCache();
+    const result = await refreshCategory(env, CATEGORY, { ledger: { used: 0, cap: 9 } });
+    expect(result.complete).toBe(false);
+
+    const state = await env.DB.prepare("SELECT * FROM search_state WHERE category = ?").bind(CATEGORY).first<any>();
+    expect(state.dirty).toBe(1);
+    expect(state.last_error).toBe("partial");
+    // "Indexed just now" would be a lie when half the category was skipped.
+    expect(state.indexed_at).toBe(before.indexed_at);
+
+    const withdrawn = await searchContent(env, { query: "culprit artery" });
+    expect(withdrawn.ok && withdrawn.page.total).toBe(0);
+  });
+
+  it("leaves no half-written pack behind when an insert fails", async () => {
+    // Two questions with the same id in one pack: the second insert violates
+    // the doc_key uniqueness, which is a realistic import defect.
+    const broken = {
+      ...STEM_PACK,
+      uid: "quiz-broken",
+      title: "Broken",
+      path: "broken/",
+      data: {
+        type: "questions",
+        questions: [
+          { id: "dup", question: "First copy about pericarditis" },
+          { id: "dup", question: "Second copy about pericarditis" },
+        ],
+      },
+    };
+    await publish([STEM_PACK, broken]);
+    const result = await refreshCategory(env, CATEGORY);
+    expect(result.complete).toBe(false);
+    expect(result.error).toBeTruthy();
+
+    const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM search_docs WHERE pack_uid = ?").bind("quiz-broken").first<{ n: number }>();
+    expect(Number(rows?.n)).toBe(0);
+    // The pack that did index is untouched by its neighbour's failure.
+    const good = await searchContent(env, { query: "culprit artery" });
+    expect(good.ok && good.page.total).toBe(1);
+    // And the category is not pretending to be fresh.
+    const state = await env.DB.prepare("SELECT * FROM search_state WHERE category = ?").bind(CATEGORY).first<any>();
+    expect(state.dirty).toBe(1);
+  });
+});
+
 describe("the three states, kept apart", () => {
   it("reports 'not built' rather than 'no results' on an index that was never built", async () => {
-    const outcome = await searchContent(env.DB, { query: "anything" });
+    const outcome = await searchContent(env, { query: "anything" });
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.page.built).toBe(false);
@@ -312,7 +496,7 @@ describe("the three states, kept apart", () => {
   it("reports 'built, nothing matched' after a real build", async () => {
     await publish([STEM_PACK]);
     await refreshCategory(env, CATEGORY);
-    const outcome = await searchContent(env.DB, { query: "zzzznotathing" });
+    const outcome = await searchContent(env, { query: "zzzznotathing" });
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.page.built).toBe(true);
@@ -323,7 +507,7 @@ describe("the three states, kept apart", () => {
     await publish([STEM_PACK]);
     await refreshCategory(env, CATEGORY);
     await env.DB.prepare("DROP TABLE search_fts").run();
-    const outcome = await searchContent(env.DB, { query: "potassium" });
+    const outcome = await searchContent(env, { query: "potassium" });
     // The whole point: this is a failure, and the caller must be able to say so
     // rather than render "no results".
     expect(outcome.ok).toBe(false);

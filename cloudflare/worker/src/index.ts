@@ -75,7 +75,7 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, clearExamAssetAccessCache, type ExamRouteCtx } from "./exams";
 import { ensureExamSchema, examDb } from "./exams";
 import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
-import { markSearchDirty, refreshCategory, refreshDirtyCategories, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
+import { syncPublishedState, refreshCategory, refreshDirtyCategories, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
 import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionIntentAuditDetail, completeAccountDeletion, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
@@ -4461,11 +4461,21 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
   });
   await propagateContentVersion(env, updatedManifest.version);
   // Any manifest change is a content change, and this is the one place every
-  // publish, unpublish, rename, delete, adopt and backfill passes through. The
-  // search index is marked stale with a single row write and rebuilt out of
-  // band (hourly cron, or an admin asking for it) so a slow or failing index can
-  // never slow down or fail a publish. Deliberately not awaited for its result.
-  await markSearchDirty(env, [category], now()).catch(() => {});
+  // publish, unpublish, rename, delete, adopt and backfill passes through.
+  //
+  // The tree that was just written is the authoritative answer to "what is
+  // published", so it is handed to the search index here: packs the new tree no
+  // longer lists have their documents deleted NOW (a withdrawn stem and snippet
+  // must stop being searchable immediately), while what was ADDED only marks
+  // the category stale and is indexed out of band by the hourly cron. A publish
+  // therefore never waits on search and can never be failed by it - the call
+  // swallows its own errors, and the version it records is what the query path
+  // re-checks before serving anything.
+  const publishedUids: string[] = [];
+  for (const node of flatNodes.values()) {
+    if (Array.isArray(node?.files) && node.files.length && node?.uid) publishedUids.push(String(node.uid));
+  }
+  await syncPublishedState(env, category, publishedUids, String(updatedManifest.version ?? ""), now()).catch(() => {});
   // Manifest put + version read/write: count the write-side ops so callers
   // sharing this ledger keep an honest wall.
   if (ledger) ledger.used += 3;
@@ -10844,7 +10854,7 @@ export default {
         const rawOffset = Number.parseInt(url.searchParams.get("offset") ?? "", 10);
         const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, rawLimit)) : 20;
         const offset = Number.isFinite(rawOffset) ? Math.min(500, Math.max(0, rawOffset)) : 0;
-        const outcome = await searchContent(env.DB, { query: rawQuery, limit, offset });
+        const outcome = await searchContent(env, { query: rawQuery, limit, offset });
         if (!outcome.ok) {
           // A failed search is never an empty page. `code` is what the panel
           // branches on, so "could not search" can never render as "no results"

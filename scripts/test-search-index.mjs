@@ -209,11 +209,24 @@ ok(
   "search is authorized with the same gate as content files",
 );
 ok(/code: "search_unavailable"/.test(workerIndex), "a failed search answers with a code, never an empty page");
-ok(/search_unavailable/.test(workerIndex) && /searchContent\(env\.DB/.test(workerIndex), "the route runs the index query");
+ok(/search_unavailable/.test(workerIndex) && /searchContent\(env, \{ query/.test(workerIndex), "the route runs the index query with the instance env, so it can read what is published");
 
 // The three states are produced by the index itself, not inferred by callers.
 ok(/built,/.test(workerSearch) && /stale,/.test(workerSearch), "the page carries built and stale");
 ok(/return \{ ok: false, error:/.test(workerSearch), "a query failure is returned as a failure, not an empty page");
+
+// Withdrawal must take effect without waiting for the cron: the manifest write
+// hands the new tree to the index, and the query path re-checks publication
+// before serving anything. Both halves are asserted here because either alone
+// is not enough — the first can fail silently, the second is the promise.
+ok(/syncPublishedState\(env, category, publishedUids/.test(workerIndex), "the manifest write hands the published pack list to the index");
+ok(/syncPublishedState\(env, category, publishedUids,[\s\S]{0,200}?\.catch\(\(\) => \{\}\)/.test(workerIndex), "a search failure cannot fail the publish that triggered it");
+ok(/const sets = await publishedSets\(env, relevant\);/.test(workerSearch), "a search reads the current publication state");
+ok(/if \(!sets\) \{[\s\S]{0,400}return \{ ok: false/.test(workerSearch), "an unreadable publication state fails the search instead of serving it");
+ok((workerSearch.match(/\$\{filter\.sql\}/g) || []).length >= 2, "the published-pack filter is applied to the count AND the page, so a total cannot count withdrawn rows");
+ok(/raw\.status === "missing"[\s\S]{0,900}deletePackDocs/.test(workerSearch), "a missing manifest clears its rows instead of leaving them behind a zero count");
+ok(/previous\?\.indexed_at \?\? null, Number\(count\?\.n \?\? 0\), "partial"/.test(workerSearch), "a partial refresh keeps the last complete index time and says it was partial");
+ok(/catch \(error\) \{[\s\S]{0,400}deletePackDocs\(db, category, packUid\)/.test(workerSearch), "a pack that fails halfway is removed, not left half-indexed");
 
 // The migration must keep the pieces the code depends on.
 ok(/CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5/.test(migration), "the migration creates the FTS5 table");
