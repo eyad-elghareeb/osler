@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 
-use osler_core::d1_guard::{Refusal, Review};
+use osler_core::d1_guard::{Outcome, Refusal, Review};
 use osler_core::upgrade_probe::{self, ProbeError, RecordedVersion};
 
 use egui::{Sense, Vec2};
@@ -85,10 +85,21 @@ enum VersionCheck {
     Finished(Result<RecordedVersion, ProbeError>),
 }
 
+/// The acting half of one database card: the confirmed apply, and what came
+/// back. It holds no review of its own - the review it consumed is the one the
+/// Check button produced, so a plan cannot be confirmed without being reviewed.
+enum ApplyState {
+    Running(mpsc::Receiver<Outcome>),
+    Done(Outcome),
+}
+
 pub struct Migrations {
     root: Option<PathBuf>,
     databases: Vec<Database>,
     checks: HashMap<String, Check>,
+    applies: HashMap<String, ApplyState>,
+    /// The database whose apply is waiting for the second click.
+    confirming: Option<String>,
     proof: Option<std::io::Result<Option<osler_core::restore_proof::Proof>>>,
     undo: Option<std::io::Result<Vec<osler_core::d1_bookmarks::BookmarkRecord>>>,
     cloud_index: Option<std::io::Result<osler_core::r2_index::R2Index>>,
@@ -101,6 +112,8 @@ impl Default for Migrations {
             root: None,
             databases: Vec::new(),
             checks: HashMap::new(),
+            applies: HashMap::new(),
+            confirming: None,
             proof: None,
             undo: None,
             cloud_index: None,
@@ -128,6 +141,8 @@ impl Migrations {
         if root != self.root {
             self.root = root.clone();
             self.checks.clear();
+            self.applies.clear();
+            self.confirming = None;
             self.proof = None;
             self.undo = None;
             self.cloud_index = None;
@@ -144,6 +159,19 @@ impl Migrations {
                     Ok(result) => *check = Check::Finished(result),
                     Err(mpsc::TryRecvError::Disconnected) => {
                         *check = Check::Finished(Err(Refusal::UnknownHistory));
+                    }
+                    Err(mpsc::TryRecvError::Empty) => {}
+                }
+            }
+        }
+
+        for state in self.applies.values_mut() {
+            if let ApplyState::Running(rx) = state {
+                match rx.try_recv() {
+                    Ok(result) => *state = ApplyState::Done(result),
+                    // A vanished worker cannot say that nothing was dispatched.
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        *state = ApplyState::Done(Outcome::Unconfirmed { bookmark: String::new() })
                     }
                     Err(mpsc::TryRecvError::Empty) => {}
                 }
@@ -198,6 +226,8 @@ impl Migrations {
 
             let databases = self.databases.clone();
             let mut check_database = None;
+            let mut confirm_apply: Option<String> = None;
+            let mut cancel_apply = false;
             for db in databases.iter() {
                 card(ui, lang, theme, |ui| {
                     ui.add(
@@ -239,22 +269,86 @@ impl Migrations {
                     ui.add_space(10.0);
                     paint_local_backup(ui, lang, theme, &db.local_backups);
                     ui.add_space(10.0);
+                    // A plan exists only after a review finished for this
+                    // database and found something to do. Without one the apply
+                    // button stays unavailable rather than guessing a plan.
+                    let planned = matches!(
+                        self.checks.get(&db.name),
+                        Some(Check::Finished(Ok(review))) if review.pending().next().is_some()
+                    );
+                    let applying = matches!(self.applies.get(&db.name), Some(ApplyState::Running(_)));
                     row_ui(ui, lang, 34.0, |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let checking = matches!(self.checks.get(&db.name), Some(Check::Waiting(_)));
-                        if ui.add_enabled_ui(!checking, |ui| {
+                        if ui.add_enabled_ui(!checking && !applying, |ui| {
                             secondary_button(ui, theme, i18n::t(lang, "migrations.check"))
                         }).inner {
+                            self.confirming = None;
                             check_database = Some(db.name.clone());
                         }
                         ui.add_enabled_ui(false, |ui| {
                             secondary_button(ui, theme, i18n::t(lang, "migrations.backup"));
-                            secondary_button(ui, theme, i18n::t(lang, "migrations.apply"));
                         });
+                        if ui.add_enabled_ui(planned && !applying, |ui| {
+                            secondary_button(ui, theme, i18n::t(lang, "migrations.apply"))
+                        }).inner {
+                            self.confirming = Some(db.name.clone());
+                        }
                     });
                     if let Some(check) = self.checks.get(&db.name) {
                         ui.add_space(8.0);
                         paint_check(ui, lang, theme, check);
+                    }
+                    // The second click. It says what will happen and what the
+                    // way back is, because a migration that goes wrong cannot be
+                    // fixed by deploying again.
+                    if self.confirming.as_deref() == Some(db.name.as_str()) {
+                        if let Some(Check::Finished(Ok(review))) = self.checks.get(&db.name) {
+                            let count = review.pending().count().to_string();
+                            let rehearsal = match review.rehearsal() {
+                                osler_core::d1_guard::Rehearsal::Recent => "d1Guard.rehearsalRecent",
+                                osler_core::d1_guard::Rehearsal::Old => "d1Guard.rehearsalOld",
+                                osler_core::d1_guard::Rehearsal::Missing => "d1Guard.rehearsalMissing",
+                                osler_core::d1_guard::Rehearsal::UnsuccessfulOrUnknown => "d1Guard.rehearsalUnknown",
+                            };
+                            ui.add_space(8.0);
+                            egui::Frame::NONE
+                                .fill(theme.palette().surface_2)
+                                .stroke(egui::Stroke::new(1.0, theme.palette().danger))
+                                .corner_radius(metrics::RADIUS)
+                                .inner_margin(egui::Margin::symmetric(12, 10))
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        Label::new(i18n::t_args(
+                                            lang,
+                                            "migrations.applyConfirm",
+                                            &[("count", &count), ("database", &db.name)],
+                                        ))
+                                        .text_size(12.0)
+                                        .color(theme.text()),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.add(Label::new(i18n::t(lang, rehearsal)).text_size(11.0).color(theme.muted()));
+                                    ui.add(Label::new(i18n::t(lang, "d1Guard.warning")).text_size(11.0).color(theme.warning()));
+                                    ui.add(Label::new(i18n::t(lang, "d1Guard.bookmarkWarning")).text_size(11.0).color(theme.warning()));
+                                    ui.add_space(8.0);
+                                    row_ui(ui, lang, 34.0, |ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        if ui.add_enabled_ui(!applying, |ui| {
+                                            crate::screens::content::primary_button_for(ui, theme, i18n::t(lang, "d1Guard.confirm"))
+                                        }).inner {
+                                            confirm_apply = Some(db.name.clone());
+                                        }
+                                        if secondary_button(ui, theme, i18n::t(lang, "common.cancel")) {
+                                            cancel_apply = true;
+                                        }
+                                    });
+                                });
+                        }
+                    }
+                    if let Some(state) = self.applies.get(&db.name) {
+                        ui.add_space(8.0);
+                        paint_apply(ui, lang, theme, state);
                     }
                     ui.add_space(8.0);
                     ui.add(
@@ -265,6 +359,40 @@ impl Migrations {
                     paint_backup_history(ui, lang, theme, &db.local_backups);
                 });
                 ui.add_space(rhythm::CARD_GAP);
+            }
+
+            if cancel_apply {
+                self.confirming = None;
+            }
+            if let Some(database) = confirm_apply {
+                self.confirming = None;
+                // The review the user just read is the only plan this click can
+                // confirm, so it is taken out of the card and consumed.
+                let review = match self.checks.remove(&database) {
+                    Some(Check::Finished(Ok(review))) => Some(review),
+                    other => {
+                        if let Some(other) = other {
+                            self.checks.insert(database.clone(), other);
+                        }
+                        None
+                    }
+                };
+                match review {
+                    Some(review) => {
+                        let (tx, rx) = mpsc::channel();
+                        self.applies.insert(database, ApplyState::Running(rx));
+                        let redraw = ui.ctx().clone();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(osler_core::d1_guard::apply_confirmed(review));
+                            redraw.request_repaint();
+                        });
+                        ui.ctx().request_repaint();
+                    }
+                    None => {
+                        self.applies
+                            .insert(database, ApplyState::Done(Outcome::Refused(Refusal::UnknownHistory)));
+                    }
+                }
             }
 
             if let (Some(database), Some(root)) = (check_database, root.as_ref()) {
@@ -486,6 +614,39 @@ fn paint_backup_history(ui: &mut egui::Ui, lang: Lang, theme: Theme, backups: &L
         ui.add_enabled_ui(false, |ui| {
             secondary_button(ui, theme, i18n::t(lang, "migrations.restore"));
         });
+    }
+}
+
+/// What the confirmed apply came back with. The three outcomes are kept apart
+/// because only one of them says the migrations landed: an unconfirmed run may
+/// have applied some of them, and a refusal means nothing was dispatched.
+fn paint_apply(ui: &mut egui::Ui, lang: Lang, theme: Theme, state: &ApplyState) {
+    match state {
+        ApplyState::Running(_) => {
+            ui.add(Label::new(i18n::t(lang, "d1Guard.applying")).text_size(12.0).color(theme.muted()));
+        }
+        ApplyState::Done(outcome) => match outcome {
+            Outcome::Refused(refusal) => {
+                ui.add(
+                    Label::new(i18n::t(lang, super::guarded_d1::reason(refusal)))
+                        .text_size(12.0)
+                        .color(theme.warning()),
+                );
+                ui.add(Label::new(i18n::t(lang, "d1Guard.noDispatch")).text_size(11.0).color(theme.muted()));
+            }
+            Outcome::Verified { bookmark } => {
+                ui.add(Label::new(i18n::t(lang, "d1Guard.verified")).text_size(12.0).color(theme.text()));
+                ui.add(Label::new(i18n::t(lang, "d1Guard.bookmarkSaved")).text_size(11.0).color(theme.muted()));
+                crate::text::label_ltr(ui, bookmark.clone(), 11.0, theme.muted());
+            }
+            Outcome::Unconfirmed { bookmark } => {
+                ui.add(Label::new(i18n::t(lang, "d1Guard.unconfirmed")).text_size(12.0).color(theme.warning()));
+                if !bookmark.is_empty() {
+                    ui.add(Label::new(i18n::t(lang, "d1Guard.bookmarkSaved")).text_size(11.0).color(theme.muted()));
+                    crate::text::label_ltr(ui, bookmark.clone(), 11.0, theme.muted());
+                }
+            }
+        },
     }
 }
 

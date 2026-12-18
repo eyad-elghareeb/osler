@@ -224,7 +224,7 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("migrations.localBackupUnreadable", "Could not read the local backup folder.", "تعذّرت قراءة مجلد النسخ المحلية."),
     ("migrations.localBackupRestoreUnavailable", "This list only reads local files. To restore a copy, use the shipped admin app.", "القائمة تعرض الملفات المحلية فقط. للاسترجاع، استخدم تطبيق الإدارة الحالي."),
     ("migrations.localBackupSize", "Size: {bytes} bytes", "الحجم: {bytes} بايت"),
-    ("migrations.applyHint", "To apply, review D1 migrations in Cloud Services. For a new SQL backup, use the shipped admin app.", "للتطبيق، راجع ترحيلات D1 في الخدمات السحابية. لأخذ نسخة SQL جديدة، استخدم تطبيق الإدارة الحالي."),
+    ("migrations.applyHint", "Check reads the pending files first. Apply stays unavailable until a review has found something to apply, and confirming asks a second time before anything is sent. A new SQL backup is still taken in the shipped admin app.", "الفحص بيقرأ الملفات المعلّقة الأول. زر التطبيق يفضل غير متاح لحد ما الفحص يلاقي حاجة تتطبّق، والتأكيد بيسأل تاني قبل ما يتبعت أي حاجة. النسخة الاحتياطية الجديدة لسه بتتاخد من تطبيق الإدارة الحالي."),
     ("migrations.backupsTitle", "Backups on this computer", "النسخ الاحتياطية على هذا الجهاز"),
     ("migrations.backupsEmpty", "No backup yet. Take one and it appears here.", "لا توجد نسخة احتياطية بعد. خذ واحدة وستظهر هنا."),
     ("migrations.restore", "Restore", "استرجاع"),
