@@ -2501,6 +2501,9 @@ export const ar = {
     "conflict.kindSessions": "الجلسات",
     "conflict.kindNotes": "الملاحظات",
     "conflict.kindHighlights": "التظليل",
+    "conflict.kindAnnotations": "التعليقات المرسومة",
+    "conflict.kindBookmarks": "المقالات المحفوظة",
+    "conflict.kindTracker": "سجلات المتابعة",
     "conflict.kindAchievements": "الإنجازات",
     "conflict.errorGeneric": "فشل المزامنة. تحقّق من اتصالك وأعد المحاولة.",
 

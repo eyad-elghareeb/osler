@@ -179,6 +179,33 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
   }
 }
 
+// The account-switch / guest-upgrade prompt compares a local summary with the
+// cloud's. Its kind list decides whether the prompt appears at all and what it
+// offers to keep, and "keep the cloud copy" wipes the device - so a kind that
+// is the student's work but missing from the summary is work wiped without ever
+// being mentioned.
+const dialog = read("src/components/osler/account-conflict-dialog.tsx");
+const cloud = read("src/lib/osler/cloud.ts");
+const SUMMARY_KINDS = ["annotations", "bookmarks", "tracker"];
+for (const kind of SUMMARY_KINDS) {
+  check(
+    new RegExp(`\\n  ${kind}: DataSummaryKind;`).test(storage),
+    `DataSummary must count ${kind}`,
+  );
+  check(new RegExp(`${kind}: \\{ count:`).test(storage), `getLocalDataSummary must compute ${kind}`);
+  check(new RegExp(`\\b${kind}: pick\\("${kind}"\\)`).test(cloud), `the cloud summary must ask for ${kind}`);
+  check(dialog.includes(`summary.${kind}.count`), `the conflict dialog must show the ${kind} count`);
+}
+for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
+  for (const key of ["conflict.kindAnnotations", "conflict.kindBookmarks", "conflict.kindTracker"]) {
+    check(read(dict).includes(`"${key}"`), `${dict} is missing ${key}`);
+  }
+}
+check(
+  /async getLocalDataSummary\(\): Promise<DataSummary>/.test(storage),
+  "getLocalDataSummary must await the annotation store before counting it",
+);
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} backup-coverage problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);

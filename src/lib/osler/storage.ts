@@ -1807,7 +1807,10 @@ export const storage = {
    * P2P and cloud paths, so they can never surprise-merge — they're excluded
    * from the conflict heuristic, as are video resume positions.)
    */
-  getLocalDataSummary(): DataSummary {
+  async getLocalDataSummary(): Promise<DataSummary> {
+    // Ink lives in its own store with its own cache, so it has to be warm
+    // before the count means anything.
+    await annotationsStore.ready().catch(() => {});
     let qbank = 0;
     let qbankLatest = 0;
     let flashcards = 0;
@@ -1858,6 +1861,31 @@ export const storage = {
       notes++;
       if ((n.updatedAt ?? 0) > notesLatest) notesLatest = n.updatedAt ?? 0;
     }
+    // Ink, bookmarks and the tracker: the kinds that were invisible here.
+    const annotationRecords = annotationsStore.exportRecords();
+    let annotations = 0;
+    let annotationsLatest = 0;
+    for (const a of Object.values(annotationRecords)) {
+      if (!a || a.deletedAt) continue;
+      annotations++;
+      if ((a.updatedAt ?? 0) > annotationsLatest) annotationsLatest = a.updatedAt ?? 0;
+    }
+    const bookmarkState = readBookmarkState();
+    let bookmarks = 0;
+    let bookmarksLatest = 0;
+    for (const entry of Object.values(bookmarkState)) {
+      if (!entry || (entry.a ?? 0) <= (entry.d ?? 0)) continue;
+      bookmarks++;
+      if ((entry.a ?? 0) > bookmarksLatest) bookmarksLatest = entry.a ?? 0;
+    }
+    const trackerRecords = tracker.records() as Record<string, { updatedAt?: number; deletedAt?: number }>;
+    let trackerCount = 0;
+    let trackerLatest = 0;
+    for (const rec of Object.values(trackerRecords)) {
+      if (!rec || rec.deletedAt) continue;
+      trackerCount++;
+      if ((rec.updatedAt ?? 0) > trackerLatest) trackerLatest = rec.updatedAt ?? 0;
+    }
     return {
       qbank: { count: qbank, latestTimestamp: qbankLatest },
       flashcards: { count: flashcards, latestTimestamp: flashcardsLatest },
@@ -1865,6 +1893,9 @@ export const storage = {
       notes: { count: notes, latestTimestamp: notesLatest },
       articleHighlights: { count: articleHighlights, latestTimestamp: articleHighlightsLatest },
       achievements: { count: achievements, latestTimestamp: 0 },
+      annotations: { count: annotations, latestTimestamp: annotationsLatest },
+      bookmarks: { count: bookmarks, latestTimestamp: bookmarksLatest },
+      tracker: { count: trackerCount, latestTimestamp: trackerLatest },
     };
   },
 
@@ -1892,9 +1923,19 @@ export interface DataSummary {
   notes: DataSummaryKind;
   articleHighlights: DataSummaryKind;
   achievements: DataSummaryKind;
+  /** Also the student's work, and also wiped by "keep the cloud copy": ink on
+   *  PDFs, bookmarked articles and the study tracker. They were missing here,
+   *  so a device whose only work was ink looked empty: no prompt appeared, and
+   *  the dialog that offers to keep local work never mentioned them. */
+  annotations: DataSummaryKind;
+  bookmarks: DataSummaryKind;
+  tracker: DataSummaryKind;
 }
 
 export const EMPTY_DATA_SUMMARY: DataSummary = {
+  annotations: { count: 0, latestTimestamp: 0 },
+  bookmarks: { count: 0, latestTimestamp: 0 },
+  tracker: { count: 0, latestTimestamp: 0 },
   qbank: { count: 0, latestTimestamp: 0 },
   flashcards: { count: 0, latestTimestamp: 0 },
   sessions: { count: 0, latestTimestamp: 0 },

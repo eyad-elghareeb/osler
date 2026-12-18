@@ -438,7 +438,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
         // for a guest who upgrades within the first few ms of page load.
         await storage.ensureCacheHydrated();
         if (cancelled) return;
-        const local = storage.getLocalDataSummary();
+        const local = await storage.getLocalDataSummary();
         const remote = await fetchRemoteDataSummary(cloudSession);
         if (cancelled) return;
         if (!remote) {
@@ -491,7 +491,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
         void (async () => {
           try {
             await storage.ensureCacheHydrated();
-            const local = storage.getLocalDataSummary();
+            const local = await storage.getLocalDataSummary();
             const remote = await fetchRemoteDataSummary(live);
             if (!remote) {
               // Remote unknown — leave the marker unset so the check re-runs

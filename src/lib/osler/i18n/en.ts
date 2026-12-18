@@ -2506,6 +2506,9 @@ export const en = {
     "conflict.kindSessions": "Sessions",
     "conflict.kindNotes": "Notes",
     "conflict.kindHighlights": "Highlights",
+    "conflict.kindAnnotations": "Ink annotations",
+    "conflict.kindBookmarks": "Bookmarked articles",
+    "conflict.kindTracker": "Tracker records",
     "conflict.kindAchievements": "Achievements",
     "conflict.errorGeneric": "Sync failed. Check your connection and try again.",
 
