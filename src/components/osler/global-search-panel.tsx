@@ -26,6 +26,8 @@ import {
   CornerDownLeft,
   ArrowRight,
   X,
+  FileQuestion,
+  RotateCw,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -39,6 +41,7 @@ import {
   type SearchKind,
 } from "@/lib/osler/search";
 import { VIEW_PLACEHOLDER_KEY } from "@/lib/osler/search/placeholder-keys";
+import { searchQuestions, type QuestionSearch } from "@/lib/osler/search-remote";
 import { useI18n } from "./i18n-provider";
 import type { StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
@@ -64,6 +67,7 @@ interface GlobalSearchPanelProps {
 }
 
 const KIND_ICON: Record<SearchKind, LucideIcon> = {
+  question: FileQuestion,
   article: BookOpen,
   qbank: ListChecks,
   flashcard: Layers,
@@ -88,6 +92,19 @@ export function GlobalSearchPanel({
   const [kindFilter, setKindFilter] = React.useState<SearchKind | null>(null);
   const [index, setIndex] = React.useState<SearchResult[] | null>(null);
   const [loading, setLoading] = React.useState(false);
+  // A failed index load is its own state. It used to fall through to the
+  // "No results for <query>" branch, which told a student the app does not have
+  // the topic when in truth the app could not look. Kept apart from `loading`
+  // and from an empty result, and rendered as a failure with a retry.
+  const [indexFailed, setIndexFailed] = React.useState(false);
+  const [indexNonce, setIndexNonce] = React.useState(0);
+  // Question search runs on the Worker. Same rule: failed, not built, and
+  // matched nothing are three different answers.
+  const [remote, setRemote] = React.useState<
+    | { state: "idle" | "loading" | "no-cloud" | "failed" }
+    | { state: "ok"; result: Extract<QuestionSearch, { ok: true }> }
+  >({ state: "idle" });
+  const [remoteNonce, setRemoteNonce] = React.useState(0);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const listRef = React.useRef<HTMLDivElement | null>(null);
   const [activeIdx, setActiveIdx] = React.useState(0);
@@ -127,10 +144,11 @@ export function GlobalSearchPanel({
     } catch {}
   }, []);
 
-  // Lazy-load the search index on first mount.
+  // Lazy-load the search index on first mount, and again after a retry.
   React.useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setIndexFailed(false);
     loadSearchIndex()
       .then((idx) => {
         if (cancelled) return;
@@ -139,10 +157,35 @@ export function GlobalSearchPanel({
       })
       .catch(() => {
         if (cancelled) return;
+        setIndex(null);
+        setIndexFailed(true);
         setLoading(false);
       });
     return () => { cancelled = true; };
-  }, []);
+  }, [indexNonce]);
+
+  // Question search: debounced, cancelled by the next keystroke, and never
+  // allowed to turn a failure into an empty list.
+  React.useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2) {
+      setRemote({ state: "idle" });
+      return;
+    }
+    const controller = new AbortController();
+    setRemote({ state: "loading" });
+    const timer = setTimeout(() => {
+      searchQuestions(q, { signal: controller.signal }).then((result) => {
+        if (controller.signal.aborted) return;
+        if (result.ok) setRemote({ state: "ok", result });
+        else setRemote({ state: result.reason === "no-cloud" ? "no-cloud" : "failed" });
+      });
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, remoteNonce]);
 
   // Autofocus on mount (popover mounts fresh every time it opens).
   React.useEffect(() => {
@@ -153,15 +196,20 @@ export function GlobalSearchPanel({
   }, [autoFocus]);
 
   const results = React.useMemo(() => {
-    if (!index) return [];
+    const local = index
+      ? (query.trim() ? searchAll(index, query) : kindFilter ? index : [])
+      : [];
+    // Server hits and local hits are one list by the time anything is grouped:
+    // the student does not care which half answered.
+    const questions = remote.state === "ok" ? remote.result.items : [];
+    const base = [...questions, ...local];
     // Browse chips filter by content kind directly — typing a translated
     // label into the query matched only the nav row, never the content.
-    const base = query.trim() ? searchAll(index, query) : kindFilter ? index : [];
     const scoped = kindFilter ? base.filter((r) => r.kind === kindFilter) : base;
     // A browse chip is an explicit kind choice — sub-view filters would drop
     // that kind on pages like Library and make the chip appear broken.
     return kindFilter ? scoped : filterByView(scoped, view);
-  }, [index, query, view, kindFilter]);
+  }, [index, query, view, kindFilter, remote]);
 
   const grouped = React.useMemo(() => groupResults(results), [results]);
 
@@ -223,6 +271,52 @@ export function GlobalSearchPanel({
     const el = list.querySelector<HTMLElement>(`[data-idx="${activeIdx}"]`);
     if (el) el.scrollIntoView({ block: "nearest" });
   }, [activeIdx]);
+
+  /**
+   * Everything the panel has to say that is not a result.
+   *
+   * The order matters. A failure is stated before any "nothing found" text can
+   * be read, and a failure is stated even when the OTHER half of search did
+   * return rows — half a result set presented as a whole is how a student
+   * concludes the app does not have the topic.
+   */
+  const retryButton = (onClick: () => void) => (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-muted/60 transition-colors"
+    >
+      <RotateCw className="size-3" />
+      {t("search.questionsRetry")}
+    </button>
+  );
+
+  const notices = (
+    <>
+      {indexFailed && (
+        <div className="mx-2 mb-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive flex items-center gap-2">
+          <span className="flex-1">{t("search.indexFailed")}</span>
+          {retryButton(() => setIndexNonce((n) => n + 1))}
+        </div>
+      )}
+      {remote.state === "failed" && (
+        <div className="mx-2 mb-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive flex items-center gap-2">
+          <span className="flex-1">{t("search.questionsFailed")}</span>
+          {retryButton(() => setRemoteNonce((n) => n + 1))}
+        </div>
+      )}
+      {!indexFailed && remote.state === "ok" && !remote.result.built && query.trim().length >= 2 && (
+        <div className="mx-2 mb-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          {t("search.questionsNotSetUp")}
+        </div>
+      )}
+      {remote.state === "ok" && remote.result.corrected.length > 0 && (
+        <div className="mx-2 mb-2 text-xs text-muted-foreground">
+          {t("search.showingFor", { term: remote.result.corrected.join(", ") })}
+        </div>
+      )}
+    </>
+  );
 
   const placeholderKey = (VIEW_PLACEHOLDER_KEY[view ?? "dashboard"] ?? "search.globalPlaceholder") as StringKey;
   const placeholder = t(placeholderKey);
@@ -381,14 +475,26 @@ export function GlobalSearchPanel({
             </div>
           </div>
         ) : flat.length === 0 ? (
-          <div className="px-3 py-8 text-center text-sm text-muted-foreground">
-            {query ? t("search.noResults", { query }) : t("search.noResultsEmpty")}
+          <div>
+            {notices}
+            {/* "No results" is only ever said when search actually ran. A
+                failed local index or a failed server search already has its
+                own line above, and saying "no results" underneath it would
+                claim the topic is absent when we could not look. */}
+            {!indexFailed && remote.state !== "failed" ? (
+              <div className="px-3 py-8 text-center text-sm text-muted-foreground">
+                {query ? t("search.noResults", { query }) : t("search.noResultsEmpty")}
+              </div>
+            ) : (
+              <div className="pb-6" />
+            )}
           </div>
         ) : (
           // Groups are enter-only: an exit fade here flickered while typing
           // (a group vanishing at one keystroke and rematching at the next
           // faded out and back in instead of swapping cleanly).
           <div className="space-y-3">
+              {notices}
               {visibleGroups.map((group) => {
                 const Icon = KIND_ICON[group.kind];
                 return (

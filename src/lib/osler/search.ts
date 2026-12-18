@@ -18,6 +18,7 @@
  */
 
 import { listAllArticles, type ArticleMeta } from "@/lib/osler/articles";
+import { editDistance, foldText, parseQuery, tokenVariants, typoBudget } from "@/lib/osler/search-normalise";
 import { onContentVersionChange } from "@/lib/osler/content-version";
 import { flattenTree, loadCategoryTrees, ENGINE_META } from "@/lib/osler/content";
 import { loadConfig, enabledEngines } from "@/lib/osler/config";
@@ -29,6 +30,7 @@ import type { UiLang, StringKey } from "@/lib/osler/i18n";
 /* ───────────────────────── Result types ──────────────────────────────── */
 
 export type SearchKind =
+  | "question"
   | "article"
   | "qbank"
   | "flashcard"
@@ -50,6 +52,7 @@ export interface SearchResult {
   meta?: string;
   /** Payload used by the consumer to dispatch navigation. */
   payload:
+    | { type: "question"; packUid: string; itemId: string | null; itemIndex: number | null }
     | { type: "article"; file: string }
     | { type: "pack"; uid: string; engine: EngineType }
     | { type: "video"; id: string; nodeUid: string }
@@ -313,29 +316,54 @@ if (typeof window !== "undefined") {
  * Matching rules:
  *  - Empty query returns an empty array (callers show the "start typing"
  *    placeholder instead of a giant list).
- *  - Otherwise every whitespace-separated token must appear somewhere in
- *    the item's haystack. This gives AND-style multi-word search.
- *  - Results are sorted: title-prefix matches first, then title-contains,
- *    then everything else. Within a tier, shorter titles rank higher.
+ *  - Every whitespace-separated token must match somewhere in the item's
+ *    haystack (AND, not OR).
+ *  - Text is compared FOLDED, through the same function the Worker uses to
+ *    build its index: Arabic letter variants, taa marbuta, alef maqsura,
+ *    harakat, tatweel and Arabic-Indic digits all collapse, and Latin is
+ *    case- and accent-folded. Without that, a search for `الم` misses `ألم`
+ *    and `كليه` misses `كلية` — on this device exactly as on the server.
+ *  - A token that matches nothing directly is retried against the row's own
+ *    words within a small edit budget (Latin only, four characters and up), so
+ *    a typo still finds its row. Those hits score below every exact hit.
+ *  - Results are sorted: title-prefix matches first, then title-contains, then
+ *    everything else. Within a tier, shorter titles rank higher.
  */
 export function searchAll(index: SearchResult[], query: string): SearchResult[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
-  const tokens = q.split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return [];
+  const parsed = parseQuery(query ?? "");
+  if (!parsed) return [];
+  const foldedQuery = parsed.folded;
 
   const scored: Array<{ r: SearchResult; score: number }> = [];
   for (const r of index) {
-    const hay = r._haystack;
-    if (!tokens.every((t) => hay.includes(t))) continue;
-    const title = r.title.toLowerCase();
+    const { hay, title, words } = foldedFor(r);
+    let fuzzyOnly = 0;
+    let matched = true;
+    for (const token of parsed.tokens) {
+      if (tokenVariants(token).some((variant) => hay.includes(variant))) continue;
+      const budget = typoBudget(token);
+      const near = budget > 0 && words.some((word) => word.length >= 3 && editDistance(token, word, budget) <= budget);
+      if (near) {
+        fuzzyOnly += 1;
+        continue;
+      }
+      matched = false;
+      break;
+    }
+    if (!matched) continue;
+
     let score = 0;
-    if (title.startsWith(q)) score += 100;
-    else if (title.includes(q)) score += 50;
-    // Token-level title match (helps multi-word queries).
-    for (const t of tokens) {
-      if (title.startsWith(t)) score += 10;
-      else if (title.includes(t)) score += 4;
+    if (fuzzyOnly === 0) {
+      if (title.startsWith(foldedQuery)) score += 100;
+      else if (title.includes(foldedQuery)) score += 50;
+      // Token-level title match (helps multi-word queries).
+      for (const token of parsed.tokens) {
+        if (title.startsWith(token)) score += 10;
+        else if (title.includes(token)) score += 4;
+      }
+    } else {
+      // A typo-only match must never outrank a row that matched what was typed.
+      score -= 20 * fuzzyOnly;
     }
     // Shorter titles rank higher when scores tie (more specific match).
     score -= r.title.length / 1000;
@@ -346,11 +374,40 @@ export function searchAll(index: SearchResult[], query: string): SearchResult[] 
 }
 
 /**
+ * Folded forms of a row, cached per row object.
+ *
+ * Folding on every keystroke across a few thousand rows is the kind of work
+ * that turns a search box into a stutter on a low-end phone, and a row object
+ * is stable for the life of an index build (a content refresh replaces the
+ * whole array, which drops these with it).
+ */
+const foldedCache = new WeakMap<object, { hay: string; title: string; words: string[] }>();
+
+function foldedFor(r: SearchResult): { hay: string; title: string; words: string[] } {
+  const cached = foldedCache.get(r);
+  if (cached) return cached;
+  const hay = foldText(r._haystack ?? r.title);
+  const title = foldText(r.title);
+  // The words a typo is measured against: the title, the subtitle and the meta
+  // line, not the whole haystack — correcting against body text is how a typo
+  // starts matching a different row's paragraph.
+  const words = Array.from(
+    new Set(`${title} ${foldText(r.subtitle ?? "")} ${foldText(r.meta ?? "")}`.split(" ").filter(Boolean)),
+  );
+  const value = { hay, title, words };
+  foldedCache.set(r, value);
+  return value;
+}
+
+/**
  * Group results by kind, preserving the score-based order within each group.
  * The group order matches `SEARCH_GROUP_ORDER` so the UI renders a stable
  * layout regardless of which kinds happen to have matches.
  */
 export const SEARCH_GROUP_ORDER: SearchKind[] = [
+  // Questions first: a student searching mid-revision is usually looking for
+  // the question they remember, not for a settings screen.
+  "question",
   "nav",
   "article",
   "qbank",
@@ -363,6 +420,7 @@ export const SEARCH_GROUP_ORDER: SearchKind[] = [
 
 export function groupResults(results: SearchResult[]): Array<{ kind: SearchKind; items: SearchResult[] }> {
   const groups: Record<SearchKind, SearchResult[]> = {
+    question: [],
     nav: [],
     article: [],
     qbank: [],
@@ -381,6 +439,7 @@ export function groupResults(results: SearchResult[]): Array<{ kind: SearchKind;
 /* ───────────────────────── i18n helpers ──────────────────────────────── */
 
 export const SEARCH_GROUP_LABEL_KEY: Record<SearchKind, StringKey> = {
+  question: "search.group.questions",
   article: "search.group.articles",
   qbank: "search.group.qbank",
   flashcard: "search.group.flashcards",
@@ -395,10 +454,10 @@ export const SEARCH_GROUP_LABEL_KEY: Record<SearchKind, StringKey> = {
 
 /** Which SearchKinds are relevant for each OslerView. */
 const VIEW_KINDS: Record<string, SearchKind[]> = {
-  dashboard: ["article", "qbank", "flashcard", "osce", "video", "note", "setting", "nav"],
-  learn:     ["article", "qbank", "flashcard", "osce", "video", "note", "nav"],
+  dashboard: ["question", "article", "qbank", "flashcard", "osce", "video", "note", "setting", "nav"],
+  learn:     ["question", "article", "qbank", "flashcard", "osce", "video", "note", "nav"],
   library:   ["article", "nav"],
-  qbank:     ["qbank", "nav"],
+  qbank:     ["question", "qbank", "nav"],
   notes:     ["note", "nav"],
   flashcards:["flashcard", "nav"],
   osce:      ["osce", "nav"],

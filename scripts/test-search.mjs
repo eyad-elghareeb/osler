@@ -78,9 +78,9 @@ eq(S.groupResults([]), [], "no results means no groups");
 /* ── per-view narrowing ────────────────────────────────────────────── */
 
 const allKinds = S.SEARCH_GROUP_ORDER.map((kind) => row(kind, `${kind}-1`, kind));
-eq(S.filterByView(allKinds, undefined).length, 8, "no view shows everything");
-eq(S.filterByView(allKinds, "not-a-view").length, 8, "an unknown view shows everything");
-eq(S.filterByView(allKinds, "qbank").map((r) => r.kind), ["nav", "qbank"], "the qbank view keeps navigation and qbank (input order preserved)");
+eq(S.filterByView(allKinds, undefined).length, S.SEARCH_GROUP_ORDER.length, "no view shows everything");
+eq(S.filterByView(allKinds, "not-a-view").length, S.SEARCH_GROUP_ORDER.length, "an unknown view shows everything");
+eq(S.filterByView(allKinds, "qbank").map((r) => r.kind), ["question", "nav", "qbank"], "the qbank view keeps question hits, navigation and qbank (input order preserved)");
 eq(S.filterByView(allKinds, "library").map((r) => r.kind), ["nav", "article"], "the library view keeps navigation and articles");
 eq(S.filterByView(allKinds, "notes").map((r) => r.kind), ["nav", "note"], "the notes view keeps navigation and notes");
 eq(S.filterByView(allKinds, "profile").map((r) => r.kind), ["nav", "setting"], "the profile view keeps navigation and settings");

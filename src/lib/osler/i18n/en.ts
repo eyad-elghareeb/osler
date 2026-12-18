@@ -2799,6 +2799,16 @@ export const en = {
     "search.group.settings": "Settings",
     "search.group.navigation": "Go to",
     "search.group.notes": "Notes",
+    "search.group.questions": "Questions",
+    // The four states of a question search, kept apart on purpose. A failed
+    // search and an index that was never built both used to be able to read as
+    // "no results", which tells a student the topic is not in the app.
+    "search.questionsFailed": "Couldn't search questions on the server.",
+    "search.questionsNotSetUp": "Question search isn't set up on this instance yet.",
+    "search.questionsRetry": "Try again",
+    "search.indexFailed": "Couldn't load the search index.",
+    "search.showingFor": "Showing results for \"{term}\"",
+    "search.questionNumber": "Question {n}",
     "search.empty": "Start typing to search across the whole site.",
     "search.recent": "Recent",
     "search.clear": "Clear",
