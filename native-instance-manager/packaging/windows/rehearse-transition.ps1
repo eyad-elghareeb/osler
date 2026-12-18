@@ -67,6 +67,10 @@ function Install-SoftwareOpenGl {
         $source = Join-Path $work $dll
         if (!(Test-Path -LiteralPath $source)) { throw "The software renderer archive has no $dll." }
         $target = Join-Path $env:SystemRoot ('System32\' + $dll)
+        # Windows protects its own opengl32.dll, so plain admin rights are not
+        # enough: take ownership of this disposable runner's copy first.
+        & takeown.exe /f $target /a | Out-Null
+        & icacls.exe $target /grant '*S-1-5-32-544:F' | Out-Null
         Copy-Item -LiteralPath $source -Destination $target -Force
         Write-Output ('PASS: software OpenGL ' + $dll + ' in this disposable runner, sha256 ' + (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash)
     }
