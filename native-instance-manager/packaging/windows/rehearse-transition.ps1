@@ -189,6 +189,36 @@ function Seed-LegacyWindow([switch]$ProbePicker, [string]$ProbeFolder) {
     if ($LASTEXITCODE -ne 0) { throw 'The real old GUI could not be populated through its normal controls.' }
 }
 
+if ($RefuseProbe) {
+    # The transition installer must only ever act on the exact published v0.5.0
+    # install it was built for. Everything here runs without a window, so it can
+    # be proven on a runner with no graphics stack.
+    $installDir = Join-Path $env:LOCALAPPDATA 'Osler Instance Manager'
+    $candidateSetup = if ($env:CANDIDATE_SETUP) { (Resolve-Path -LiteralPath $env:CANDIDATE_SETUP).Path } else { (Resolve-Path -LiteralPath (Join-Path $env:RUNNER_TEMP 'osler-transition-candidate/osler-native-0.5.1-windows-x64-setup.exe')).Path }
+    $code = Invoke-Setup $candidateSetup
+    if ($code -eq 0) { throw 'The transition accepted a machine with nothing installed.' }
+    if (Test-Path -LiteralPath $key) { throw 'The transition registered an install on a machine that had none.' }
+    if (Test-Path -LiteralPath $installDir) { throw 'The transition created an install folder on a machine that had none.' }
+    if (Test-Path -LiteralPath $config) { throw 'The transition created settings on a machine that had none.' }
+    Write-Output ('PASS: with nothing installed the transition refused (exit ' + $code + ') and created no install, no registry entry and no settings.')
+
+    if ((Invoke-Setup $published) -ne 0) { throw 'The published legacy setup did not install.' }
+    $registration = Get-ItemProperty -LiteralPath $key
+    $install = $registration.InstallLocation.Trim('"')
+    $exe = Join-Path $install 'osler-admin.exe'
+    Check-Sha $exe $legacyExeHash
+
+    # A different Osler version must be refused outright.
+    Set-ItemProperty -LiteralPath $key -Name 'DisplayVersion' -Value '0.6.0'
+    $code = Invoke-Setup $candidateSetup
+    Set-ItemProperty -LiteralPath $key -Name 'DisplayVersion' -Value '0.5.0'
+    if ($code -eq 0) { throw 'The transition accepted an Osler version it does not support.' }
+    Check-Sha $exe $legacyExeHash
+    Write-Output ('PASS: a 0.6.0 registration was refused (exit ' + $code + ') and the installed v0.5.0 bytes were unchanged.')
+    Write-Output 'DIAGNOSTIC: refusal probe finished. It proves the installer refuses machines it was not built for; it says nothing about a successful swap.'
+    return
+}
+
 Invoke-WebRequest -Uri $publishedUrl -OutFile $published
 Check-Sha $published $legacySetupHash
 if ((Invoke-Setup $published) -ne 0) { throw 'The published legacy setup did not install.' }
@@ -221,35 +251,6 @@ $registry = Join-Path $config 'instances.json'
 $registryHash = (Get-FileHash -LiteralPath $registry -Algorithm SHA256).Hash
 $siteHashes = @{}
 foreach ($file in $siteFiles) { $siteHashes[$file] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash }
-if ($RefuseProbe) {
-    # The transition installer must only ever act on the exact published v0.5.0
-    # install it was built for. Everything here runs without a window, so it can
-    # be proven on a runner with no graphics stack.
-    $installDir = Join-Path $env:LOCALAPPDATA 'Osler Instance Manager'
-    $candidateSetup = if ($env:CANDIDATE_SETUP) { (Resolve-Path -LiteralPath $env:CANDIDATE_SETUP).Path } else { (Resolve-Path -LiteralPath (Join-Path $env:RUNNER_TEMP 'osler-transition-candidate/osler-native-0.5.1-windows-x64-setup.exe')).Path }
-    $code = Invoke-Setup $candidateSetup
-    if ($code -eq 0) { throw 'The transition accepted a machine with nothing installed.' }
-    if (Test-Path -LiteralPath $key) { throw 'The transition registered an install on a machine that had none.' }
-    if (Test-Path -LiteralPath $installDir) { throw 'The transition created an install folder on a machine that had none.' }
-    if (Test-Path -LiteralPath $config) { throw 'The transition created settings on a machine that had none.' }
-    Write-Output ('PASS: with nothing installed the transition refused (exit ' + $code + ') and created no install, no registry entry and no settings.')
-
-    if ((Invoke-Setup $published) -ne 0) { throw 'The published legacy setup did not install.' }
-    $registration = Get-ItemProperty -LiteralPath $key
-    $install = $registration.InstallLocation.Trim('"')
-    $exe = Join-Path $install 'osler-admin.exe'
-    Check-Sha $exe $legacyExeHash
-
-    # A different Osler version must be refused outright.
-    Set-ItemProperty -LiteralPath $key -Name 'DisplayVersion' -Value '0.6.0'
-    $code = Invoke-Setup $candidateSetup
-    Set-ItemProperty -LiteralPath $key -Name 'DisplayVersion' -Value '0.5.0'
-    if ($code -eq 0) { throw 'The transition accepted an Osler version it does not support.' }
-    Check-Sha $exe $legacyExeHash
-    Write-Output ('PASS: a 0.6.0 registration was refused (exit ' + $code + ') and the installed v0.5.0 bytes were unchanged.')
-    Write-Output 'DIAGNOSTIC: refusal probe finished. It proves the installer refuses machines it was not built for; it says nothing about a successful swap.'
-    return
-}
 if ($LegacyProbe) {
     # Diagnostic only. Three questions the migration gate cannot answer from a
     # failed run: does the pinned old app exit when its window is closed at all,
