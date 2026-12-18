@@ -37,6 +37,42 @@ if (!/if \(dirty\) void autoSave\(\);/.test(flushBody)) failures.push("flush mus
 has("if (savingRef.current) return; // a manual save is in flight", "autoSave must still bail while a manual save is in flight");
 has('window.addEventListener("beforeunload", beforeUnload);', "the tab-close guard must stay");
 
+// ── A save that failed must not be reported as one that worked ─────────────
+// Adopting a raw file routes to the managed draft after pushing unsaved edits
+// into it. Swallowing that save's failure navigated away with the edits gone
+// and an "adopted" toast on screen; publishing mirrors the article details in
+// a sidecar, and swallowing that left students on the previous details under a
+// clean "Published".
+const promoteBody = src.slice(src.indexOf("async function promoteToManaged()"), src.indexOf("async function submit()"));
+if (!/const pushed = await adminApi\.saveDraft\(res\.id, bodyRef\.current\)/.test(promoteBody)) {
+  failures.push("adopt must keep the result of pushing the unsaved edits");
+}
+if (/adminApi\.saveDraft\(res\.id, bodyRef\.current\)\.catch\(\(\) => \{\}\)/.test(promoteBody)) {
+  failures.push("adopt must not swallow a refused draft save");
+}
+if (!/if \(!pushed\) \{[\s\S]{0,200}return;/.test(promoteBody)) {
+  failures.push("adopt must stay on the editor when the unsaved edits could not be saved");
+}
+if (!promoteBody.includes("admin.toast.adoptEditsLost")) {
+  failures.push("adopt must say when the unsaved edits were not saved");
+}
+const publishBody = src.slice(src.indexOf("let sidecarFailed = false;"), src.indexOf("void resolveLinkedReport(silent);"));
+if (!publishBody) failures.push("publish must track whether the article sidecar was saved");
+if (/uploadFile\(sidecarKeyForR2Key\(pubKey\)[\s\S]{0,200}\.catch\(\(\) => \{\}\)/.test(src)) {
+  failures.push("publish must not swallow a refused sidecar upload");
+}
+if (!/variant: sidecarFailed \? "destructive" : undefined/.test(src)) {
+  failures.push("publish must not report a clean success when the article details did not save");
+}
+if (!src.includes("admin.content.publishedSidecarFailed")) {
+  failures.push("publish must say when the article details were not saved");
+}
+for (const dict of ["src/lib/osler/i18n/en-admin.ts", "src/lib/osler/i18n/ar-admin.ts"]) {
+  for (const key of ["admin.toast.adoptEditsLost", "admin.content.publishedSidecarFailed"]) {
+    if (!readFileSync(dict, "utf8").includes(`"${key}"`)) failures.push(`${dict} is missing ${key}`);
+  }
+}
+
 if (failures.length) {
   console.error(`FAIL - ${failures.length} autosave problem(s):`);
   for (const f of failures) console.error(`  - ${f}`);

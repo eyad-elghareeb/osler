@@ -1268,7 +1268,18 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       // editor state, so there is nothing to push (and the empty sentinel
       // must never be written over the stored archive).
       flushFormBody();
-      if (dirty && !binaryArtifact) await adminApi.saveDraft(res.id, bodyRef.current).catch(() => {});
+      if (dirty && !binaryArtifact) {
+        // Push the unsaved edits into the managed draft before routing to it.
+        // Routing anyway on a failed save dropped them silently behind an
+        // "adopted" toast, so a refusal keeps the editor open with the text
+        // still in the form and says what happened.
+        const pushed = await adminApi.saveDraft(res.id, bodyRef.current).then(() => true).catch(() => false);
+        if (!pushed) {
+          haptic("error");
+          toast({ title: t("admin.toast.adoptEditsLost"), variant: "destructive" });
+          return;
+        }
+      }
       router.replace(`/admin/content?id=${encodeURIComponent(res.id)}`);
     } catch (err: any) {
       toast({ title: t("admin.toast.adoptFailed", { error: String(err?.message ?? err) }), variant: "destructive" });
@@ -1367,8 +1378,14 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       // Mirror the sidecar next to the freshly published article so the
       // student app merges it over frontmatter without a republish.
       const pubKey = obj?.published_r2_key ?? null;
+      let sidecarFailed = false;
       if (pubKey && articleMetaRef.current !== null && obj?.content_type === "library" && artifactContentType === "md") {
-        await adminApi.uploadFile(sidecarKeyForR2Key(pubKey), JSON.stringify(articleMetaRef.current)).catch(() => {});
+        // The article details ride in a sidecar beside the published file. A
+        // refusal here leaves the student copy on the previous details, so the
+        // success toast says so instead of reporting a clean publish.
+        sidecarFailed = await adminApi.uploadFile(sidecarKeyForR2Key(pubKey), JSON.stringify(articleMetaRef.current))
+          .then(() => false)
+          .catch(() => true);
         clearSidecarCache();
       }
       setObj((o) => (o ? { ...o, status: res.status as any } : o));
@@ -1376,9 +1393,12 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       setLastSavedAt(Date.now());
       toast({
         title: t("admin.content.published"),
-        description: res.hybridKeys.length
-          ? t("admin.content.syncedToStudent", { count: res.hybridKeys.length })
-          : undefined,
+        description: sidecarFailed
+          ? t("admin.content.publishedSidecarFailed")
+          : res.hybridKeys.length
+            ? t("admin.content.syncedToStudent", { count: res.hybridKeys.length })
+            : undefined,
+        variant: sidecarFailed ? "destructive" : undefined,
       });
       void resolveLinkedReport(silent);
       return true;
