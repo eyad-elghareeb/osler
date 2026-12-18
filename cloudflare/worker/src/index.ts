@@ -44,6 +44,16 @@ import { validateContent } from "./content-validation";
 import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
 import { ingestSessionItemStats, backfillQuestionItemStats, loadPackAnswerKey, type ItemStatsDeps } from "./question-quality-ingest";
 import { itemMetrics, difficultyBand, discriminationBand, type ItemStatsRow } from "./question-quality";
+import {
+  AE_SAMPLE_AT_RATIO,
+  aeAnswersSince,
+  aeItemTiming,
+  instanceTag,
+  learningAeEnabled,
+  samplePoints,
+  writeLearningPoints,
+  type LearningPoint,
+} from "./question-quality-ae";
 import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
@@ -5670,6 +5680,40 @@ const QUESTION_QUALITY_SOURCE_RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
 /** Daily logical-row budget name for the aggregates. */
 const QUESTION_QUALITY_COUNTER = "question_item_stats";
 
+/** Analytics Engine point budget for learning events (Workers Free ceiling).
+ *  Reads multiply by _sample_interval, so sampling changes resolution, not the
+ *  totals. */
+const LEARNING_POINTS_COUNTER = "learning_ae_points";
+const AE_DAILY_POINT_BUDGET = 100_000;
+
+/** Build the Analytics Engine sink for learning points, or undefined when the
+ *  flag is off. The guard is HERE, before any point exists: an instance that
+ *  never set `worker.analytics.learning = "ae"` cannot write one, whatever
+ *  else the ingest path does. */
+async function learningEmitter(env: Env): Promise<((points: LearningPoint[]) => void) | undefined> {
+  if (!(await learningAeEnabled(env))) return undefined;
+  const inst = instanceTag(env);
+  let sampleInterval = 1;
+  try {
+    const row = await telemetryDb(env)
+      .prepare("SELECT n FROM daily_counters WHERE name = ? AND day = ?")
+      .bind(LEARNING_POINTS_COUNTER, utcDateString(now()))
+      .first<{ n: number }>();
+    const used = Number(row?.n) || 0;
+    const ceiling = AE_DAILY_POINT_BUDGET * AE_SAMPLE_AT_RATIO;
+    if (used >= ceiling) sampleInterval = Math.max(2, Math.ceil(used / ceiling));
+  } catch {
+    // Counter unreadable: write unsampled. The per-invocation cap still holds.
+  }
+  return (points: LearningPoint[]) => {
+    try {
+      const keep = samplePoints(points, sampleInterval);
+      const result = writeLearningPoints(env, inst, keep, { sampleInterval });
+      if (result.written > 0) void bumpDailyCounter(env, LEARNING_POINTS_COUNTER, result.written);
+    } catch { /* telemetry never fails a sync */ }
+  };
+}
+
 /** Opt-out switch in the admin config, alongside every other telemetry flag.
  *  Default ON: the numbers are derived from data the instance already stores,
  *  so an operator who never sets the key still gets the panels. Set
@@ -5707,7 +5751,10 @@ function questionStatsDeps(env: Env): ItemStatsDeps {
 async function recordQuestionQuality(env: Env, userId: string, records: Record<string, any>): Promise<void> {
   if (!(await questionQualityEnabled(env))) return;
   if (!(await dailyWriteCountOk(env, QUESTION_QUALITY_COUNTER, planLimits().questionStatsDailyWriteCap))) return;
-  const result = await ingestSessionItemStats(questionStatsDeps(env), userId, records);
+  const deps = questionStatsDeps(env);
+  const emitLearningPoints = await learningEmitter(env);
+  if (emitLearningPoints) deps.emitLearningPoints = emitLearningPoints;
+  const result = await ingestSessionItemStats(deps, userId, records);
   if (result.items <= 0) return;
   bumpCachedDailyCounter(QUESTION_QUALITY_COUNTER, result.items);
   await bumpDailyCounter(env, QUESTION_QUALITY_COUNTER, result.items);
@@ -6273,15 +6320,33 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
       "SELECT * FROM question_item_stats WHERE pack_uid = ? ORDER BY attempts DESC LIMIT ?"
     ).bind(pack, limit).all<ItemStatsRow>();
     const key = await loadPackAnswerKey(questionStatsDeps(env), pack);
+    // Analytics Engine adds what the rollup cannot: the real timing
+    // distribution and a freshness count. Both return null when the flag is
+    // off or AE is unreachable, and the row keeps its D1 values.
+    const inst = instanceTag(env);
+    const [timing, recent] = await Promise.all([
+      aeItemTiming(env, { inst, pack, days: 30 }),
+      aeAnswersSince(env, { inst, pack, hours: 24 }),
+    ]);
     const items = (rows.results || []).map((row) => {
       const metrics = itemMetrics(row, key?.items.get(row.item_id) ?? null);
+      const live = timing?.get(row.item_id);
       return {
         ...metrics,
+        // AE's quantiles replace the histogram estimate only when present.
+        p50Ms: live?.p50Ms ?? metrics.p50Ms,
+        p90Ms: live?.p90Ms ?? metrics.p90Ms,
+        timingSource: live ? ("ae" as const) : ("d1" as const),
+        answers24h: recent?.get(row.item_id) ?? null,
         difficultyBand: difficultyBand(metrics.difficulty),
         discriminationBand: discriminationBand(metrics.discrimination),
       };
     });
-    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { pack, items });
+    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, {
+      pack,
+      timingSource: timing ? "ae" : "d1",
+      items,
+    });
   }
 
   /* ── Live Cloudflare usage (GraphQL Analytics API) ──

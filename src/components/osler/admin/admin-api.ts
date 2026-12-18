@@ -1640,6 +1640,12 @@ export interface QuestionQualityItem {
   meanMs: number | null;
   p50Ms: number | null;
   p90Ms: number | null;
+  /** Where the timing quantiles came from: Analytics Engine when the learning
+   *  flag is on, otherwise the D1 timing histogram. */
+  timingSource: "ae" | "d1";
+  /** Answers recorded in Analytics Engine in the last 24h, or null when AE
+   *  cannot answer. */
+  answers24h: number | null;
   options: Array<{ index: number; chosen: number; share: number; upperShare: number }>;
   /** Sum of every cell in the option matrix. */
   optionTotal: number;
@@ -1655,7 +1661,7 @@ export interface QuestionQualityItem {
 export const questionQualityApi = {
   packs: () => req<{ packs: QuestionQualityPack[] }>("/v1/admin/analytics/question-quality"),
   items: (pack: string) =>
-    req<{ pack: string; items: QuestionQualityItem[] }>(
+    req<{ pack: string; timingSource: "ae" | "d1"; items: QuestionQualityItem[] }>(
       `/v1/admin/analytics/question-quality?pack=${encodeURIComponent(pack)}`,
     ),
 };

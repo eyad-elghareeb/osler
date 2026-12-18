@@ -223,6 +223,13 @@ export function AnalyticsQuestionQualityPanel() {
                           </span>
                           <span>{t("admin.analytics.qq.col.p90")}: {seconds(item.p90Ms)}</span>
                           <span>{t("admin.analytics.qq.col.mean")}: {seconds(item.meanMs)}</span>
+                          <span className="inline-flex items-center gap-1">
+                            {t("admin.analytics.qq.timingSource")}:{" "}
+                            {item.timingSource === "ae" ? t("admin.analytics.qq.sourceAe") : t("admin.analytics.qq.sourceD1")}
+                          </span>
+                          {item.answers24h != null && (
+                            <span>{t("admin.analytics.qq.answers24h")}: {formatNumber(item.answers24h)}</span>
+                          )}
                         </div>
 
                         <div className="space-y-1.5">

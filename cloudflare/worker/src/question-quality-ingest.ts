@@ -23,6 +23,7 @@
  * uses. The source row is written LAST in the same batch.
  */
 
+import { sessionPoints, type LearningPoint } from "./question-quality-ae";
 import {
   emptyOptionMatrix,
   emptyTimeHistogram,
@@ -43,6 +44,10 @@ export interface ItemStatsDeps {
   readBody(key: string): Promise<string | null>;
   now(): number;
   log?(message: string, ...args: unknown[]): void;
+  /** Optional Analytics Engine sink (slice 2). Present ONLY when the learning
+   *  flag is on — the guard lives in the caller, so this module cannot write a
+   *  point on an instance that never opted in. */
+  emitLearningPoints?(points: LearningPoint[]): void;
 }
 
 /** Sessions aggregated per push. A client normally pushes one or two finished
@@ -218,6 +223,28 @@ export async function ingestSessionItemStats(
     }
     if (!statements.length) return empty;
     await deps.db.batch(statements);
+    // Analytics Engine points are emitted only AFTER the counters committed, so
+    // a failed write can never leave AE holding answers the rollup does not
+    // have. Best-effort by contract: the emitter swallows its own failures.
+    if (deps.emitLearningPoints) {
+      try {
+        const points: LearningPoint[] = [];
+        for (const session of usable) {
+          points.push(...sessionPoints(session.record.packUid ?? "", session.deltas.map((d) => ({
+            itemId: d.itemId,
+            correct: d.correct,
+            answered: d.answered,
+            choice: d.choice,
+            ms: d.ms,
+            revealed: d.revealed,
+            flagged: d.flagged,
+          })), { mode: session.record.mode, source: "qbank" }));
+        }
+        if (points.length) deps.emitLearningPoints(points);
+      } catch (e) {
+        deps.log?.("question-quality: learning points failed", e);
+      }
+    }
     return { sessions: usable.length, items: itemRows, skipped };
   } catch (e) {
     deps.log?.("question-quality: ingest failed", userId, e);
