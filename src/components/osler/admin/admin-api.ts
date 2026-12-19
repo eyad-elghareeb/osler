@@ -13,8 +13,23 @@ export interface AdminUser {
   displayName: string;
   role: "student" | "admin" | "content_admin";
   email: string | null;
+  /** The student's cohort, or null when they are on the instance default.
+   *  Optional so a Worker that predates the cohort column still parses. */
+  cohortId?: string | null;
   createdAt: number;
   updatedAt: number;
+}
+
+/** What a cohort move changed, as the Worker computed it. The panel shows this
+ *  instead of guessing: a grant the student's own account holds follows them,
+ *  a grant their old cohort held does not, and the admin sees which. */
+export interface AdminCohortMove {
+  planFrom: string | null;
+  planTo: string | null;
+  packsLost: string[];
+  packsGained: string[];
+  cohortGrantsDropped: Array<{ kind: "plan" | "pack"; itemKey: string; cohort: string }>;
+  cohortGrantsApplied: Array<{ kind: "plan" | "pack"; itemKey: string; cohort: string }>;
 }
 
 /** Extra fields returned only by GET /v1/admin/users/:id. */
@@ -735,7 +750,10 @@ export const adminApi = {
   // User management (admin only)
   users:           (page: number, q: string, f: AdminUsersFilter = {}, limit?: number) => req<AdminUsersPage>(buildUsersQuery(page, q, f, limit)),
   getUser:         (id: string)                  => req<AdminUserDetail>(`/v1/admin/users/${id}`),
-  updateUser:      (id: string, patch: { role?: string; displayName?: string }) => req<AdminUser>(`/v1/admin/users/${id}`, "PATCH", patch),
+  /** `cohortId` moves the student; `reason` is recorded in the audit trail
+   *  beside the previous cohort. A move the Worker refuses comes back as an
+   *  error whose message names the exam blocking it. */
+  updateUser:      (id: string, patch: { role?: string; displayName?: string; cohortId?: string | null; reason?: string }) => req<AdminUser & { cohortMove?: AdminCohortMove }>(`/v1/admin/users/${id}`, "PATCH", patch),
   resetUserPassword: (id: string, password: string) => req<{ ok: boolean }>(`/v1/admin/users/${id}/reset-password`, "POST", { password }),
   deleteUser:      (id: string)                  => req<{ ok: boolean }>(`/v1/admin/users/${id}`, "DELETE"),
   getUserProgress: (id: string)                  => req<UserProgressSummary>(`/v1/admin/users/${id}/progress`),
