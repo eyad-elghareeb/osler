@@ -35,8 +35,14 @@ export interface PlanDef {
   name: string;
   /** Free text shown to students and to the admin, such as "2 USD / month". */
   priceLabel: string;
+  /** The plan's daily AI promise, in the unit an admin can explain to a
+   *  buyer: answers a day. This is the field the admin screen edits, and the
+   *  only AI number a plan needs. Absent means the instance default applies. */
+  answersPerDay?: number;
   /** What the plan raises the student's daily AI ceiling to. Absent means the
-   *  instance default applies unchanged. */
+   *  instance default applies unchanged. Written by the parser from
+   *  `answersPerDay`; also honoured directly for an instance that wants to set
+   *  a raw budget by hand. */
   aiAllowance?: Partial<AiAllowance>;
   /** What the plan raises the per-user sync budget to. Absent means the
    *  instance default applies unchanged. */
@@ -86,6 +92,24 @@ export const MAX_PACK_ID = 160;
 /** 8 GiB. Above this a single user's sync documents no longer fit the D1
  *  budget the pool is sized for, whatever the plan says. */
 export const MAX_PLAN_STORAGE_BYTES = 8 * 1024 * 1024 * 1024;
+/** Answers a plan may promise in a day. Above this the plan is not a study
+ *  tier, it is an unlimited one, which is a decision the operator should make
+ *  by hand rather than by typing a big number. */
+export const MAX_ANSWERS_PER_DAY = 5_000;
+
+/**
+ * What one tutor answer costs in tokens, for turning "answers a day" into the
+ * token budget the ledger already counts.
+ *
+ * Sized from the configured feature caps: the tutor answers at 1,024 output
+ * tokens, and a turn carries the conversation with it, so a real answer lands
+ * somewhere between 1,500 and 3,000 tokens. 1,800 is the middle of that, and it
+ * is deliberately a single named constant: if the models or the caps move, this
+ * number moves with them in one place, and the dollars-per-day ledger is still
+ * the thing that actually binds, so an estimate that drifts cannot spend money
+ * nobody approved.
+ */
+export const TOKENS_PER_ANSWER = 1_800;
 
 const PLAN_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
@@ -126,11 +150,17 @@ export function parseBillingSettings(raw: unknown): BillingSettings {
       const id = text(plan.id, MAX_PLAN_ID).toLowerCase();
       if (!PLAN_ID.test(id) || seen.has(id)) continue;
       seen.add(id);
+      const answersRaw = finiteNumber(plan.answersPerDay);
+      const answersPerDay = answersRaw !== null && answersRaw > 0 ? Math.min(Math.floor(answersRaw), MAX_ANSWERS_PER_DAY) : undefined;
       const allowanceRaw = plan.aiAllowance && typeof plan.aiAllowance === "object" && !Array.isArray(plan.aiAllowance) ? (plan.aiAllowance as Record<string, unknown>) : null;
       const tokensPerDay = allowanceRaw ? finiteNumber(allowanceRaw.tokensPerDay) : null;
       const usdPerDay = allowanceRaw ? finiteNumber(allowanceRaw.usdPerDay) : null;
       const aiAllowance: Partial<AiAllowance> = {};
+      // "Answers a day" is the promise; tokens are how it is kept. An explicit
+      // token budget still wins when an operator sets one, because that is the
+      // more specific instruction.
       if (tokensPerDay !== null && tokensPerDay > 0) aiAllowance.tokensPerDay = Math.floor(tokensPerDay);
+      else if (answersPerDay) aiAllowance.tokensPerDay = answersPerDay * TOKENS_PER_ANSWER;
       if (usdPerDay !== null && usdPerDay > 0) aiAllowance.usdPerDay = usdPerDay;
       const storage = finiteNumber(plan.storageBytes);
       const packIds = Array.isArray(plan.packIds)
@@ -140,6 +170,7 @@ export function parseBillingSettings(raw: unknown): BillingSettings {
         id,
         name: text(plan.name, 40) || id,
         priceLabel: text(plan.priceLabel, MAX_PRICE_LABEL),
+        ...(answersPerDay ? { answersPerDay } : {}),
         ...(aiAllowance.tokensPerDay || aiAllowance.usdPerDay ? { aiAllowance } : {}),
         ...(storage !== null && storage > 0 ? { storageBytes: Math.min(Math.floor(storage), MAX_PLAN_STORAGE_BYTES) } : {}),
         ...(packIds && packIds.length ? { packIds } : {}),

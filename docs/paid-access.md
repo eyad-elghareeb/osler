@@ -131,6 +131,19 @@ explicit `false` is the only way to turn one off, and the enabled set travels on
 the content response itself as `x-osler-protect` — so the setting cannot be
 changed by the browser, and a paid page and its policy always agree.
 
+## The AI promise, in the buyer's unit
+
+A plan's AI field is **answers a day**, because that is the sentence an admin
+can say to a student. The Worker turns it into a token budget with one named
+constant (`TOKENS_PER_ANSWER`, 1,800, sized from the tutor's 1,024-token output
+cap plus the conversation that rides with it), and the dollars-per-day ledger
+underneath is unchanged and still binds: an estimate that drifts cannot spend
+money nobody approved.
+
+An operator who wants a raw token budget can still set one, and it wins over the
+estimate, because that is the more specific instruction. What no client can set
+is either.
+
 ## What is not defended
 
 - **Screenshots and screen recording.** Impossible on the web, by construction.
@@ -149,7 +162,8 @@ changed by the browser, and a paid page and its policy always agree.
 
 - `migrations/0037_entitlements.sql`: the grant table, with the partial unique
   index that makes a replay a no-op.
-- `src/entitlements.ts`: config parsing, pure resolution, grant/revoke/list.
+- `src/entitlements.ts`: config parsing (plans with an answers-a-day promise,
+  paid packs, protection switches), pure resolution, grant/revoke/list.
 - `worker-plan.ts`: `worker.billing` parsed into the cached config read.
 - `index.ts`: the paid-pack gate and cache bypass on `/v1/content/*`, per-user
   storage limits on sync, and four admin routes (plans, access view, grant,

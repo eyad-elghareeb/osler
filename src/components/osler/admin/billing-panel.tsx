@@ -218,17 +218,21 @@ export function BillingPanel() {
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor={`plan-tokens-${index}`}>{t("admin.billing.plan.tokens")}</Label>
+                    <Label htmlFor={`plan-answers-${index}`}>{t("admin.billing.plan.answers")}</Label>
                     <Input
-                      id={`plan-tokens-${index}`}
+                      id={`plan-answers-${index}`}
                       inputMode="numeric"
-                      value={plan.aiAllowance?.tokensPerDay ?? ""}
+                      value={plan.answersPerDay ?? ""}
+                      placeholder="50"
                       onChange={(event) =>
-                        patchPlan(index, {
-                          aiAllowance: { ...plan.aiAllowance, tokensPerDay: event.target.value === "" ? undefined : Number(event.target.value) },
-                        })
+                        patchPlan(index, { answersPerDay: event.target.value === "" ? undefined : Number(event.target.value) })
                       }
                     />
+                    {plan.answersPerDay ? (
+                      <p className="text-xs text-muted-foreground">
+                        {t("admin.billing.plan.answersHint", { tokens: (plan.answersPerDay * 1800).toLocaleString() })}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor={`plan-usd-${index}`}>{t("admin.billing.plan.usd")}</Label>

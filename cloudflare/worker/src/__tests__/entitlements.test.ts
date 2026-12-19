@@ -3,7 +3,9 @@ import { env } from "cloudflare:test";
 import {
   DEFAULT_PROTECTION,
   EMPTY_BILLING,
+  MAX_ANSWERS_PER_DAY,
   MAX_GRANT_DAYS,
+  TOKENS_PER_ANSWER,
   allowanceForPlan,
   billingEnabled,
   grantEntitlement,
@@ -170,6 +172,34 @@ describe("resolving what a person holds", () => {
     const access = resolveAccess([row({ item_key: "bundle" })], BILLING, NOW);
     expect(packAllowed(access, "qbank/2027")).toBe(true);
     expect(packAllowed(access, "qbank/2026-cardio")).toBe(false);
+  });
+});
+
+describe("a plan's AI promise, in answers", () => {
+  it("turns answers a day into the token budget the ledger counts", () => {
+    const parsed = parseBillingSettings({ plans: [{ id: "pro", answersPerDay: 50 }] });
+    expect(parsed.plans[0].answersPerDay).toBe(50);
+    expect(parsed.plans[0].aiAllowance?.tokensPerDay).toBe(50 * TOKENS_PER_ANSWER);
+  });
+
+  it("lets an explicit token budget win over the estimate", () => {
+    const parsed = parseBillingSettings({ plans: [{ id: "pro", answersPerDay: 50, aiAllowance: { tokensPerDay: 1_000 } }] });
+    expect(parsed.plans[0].aiAllowance?.tokensPerDay).toBe(1_000);
+    expect(parsed.plans[0].answersPerDay).toBe(50);
+  });
+
+  it("bounds the promise rather than accepting an unlimited one", () => {
+    const parsed = parseBillingSettings({ plans: [{ id: "pro", answersPerDay: MAX_ANSWERS_PER_DAY + 1 }] });
+    expect(parsed.plans[0].answersPerDay).toBe(MAX_ANSWERS_PER_DAY);
+  });
+
+  it("keeps the dollars a day beside it, because dollars are what binds", () => {
+    const parsed = parseBillingSettings({ plans: [{ id: "pro", answersPerDay: 50, aiAllowance: { usdPerDay: 1 } }] });
+    expect(parsed.plans[0].aiAllowance?.usdPerDay).toBe(1);
+    expect(allowanceForPlan({ tokensPerDay: 60_000, usdPerDay: 0.25 }, resolveAccess([row({})], parsed, NOW))).toEqual({
+      tokensPerDay: 50 * TOKENS_PER_ANSWER,
+      usdPerDay: 1,
+    });
   });
 });
 
