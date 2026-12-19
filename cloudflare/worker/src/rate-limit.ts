@@ -127,11 +127,9 @@ export function rateLimitUser(userId: string, bucket: RateLimitBucket): boolean 
  *  the cost of a hostile caller: someone hammering while still under the true
  *  ceiling is re-checked at most every two seconds, so one identity seen by
  *  one isolate costs at most 30 Durable Object requests per 60-second window,
- *  and can overshoot the ceiling by no more than two seconds of its own
- *  traffic. A "denied" verdict is held until the window ends instead (one
- *  request per window for the caller who is actually being throttled), because
- *  the local map resets at that same boundary and holding it longer would
- *  refuse a caller into a window they have a fresh allowance in. */
+ *  when that isolate also has local grace left. A "denied" verdict is held
+ *  until the shared window ends. The isolate limiter is still authoritative
+ *  about the hard outer IP limit and the local grace ceiling. */
 export const RATE_LIMIT_APPEAL_ALLOW_TTL_MS = 2_000;
 /** An "unavailable" verdict is re-tried this soon: fast enough that a blip
  *  does not stretch the local ceiling for long, slow enough that an outage
@@ -155,7 +153,7 @@ export const RATE_LIMIT_APPEAL_TIMEOUT_MS = 100;
  *  student out of a route the local map would have let through. */
 export const RATE_LIMIT_OUTAGE_GRACE = 1.5;
 
-type AppealVerdict = "allowed" | "denied" | "unavailable";
+type AppealVerdict = "pending" | "allowed" | "denied" | "unavailable";
 interface AppealMemo {
   verdict: AppealVerdict;
   until: number;
@@ -224,10 +222,14 @@ export async function appealRateLimit(
   const key = `${bucket}:${identity}`;
   const memo = RATE_LIMIT_APPEALS.get(key);
   if (memo && memo.until > at) {
-    if (memo.verdict === "denied") return false;
+    if (memo.verdict === "pending" || memo.verdict === "denied") return false;
     if (memo.verdict === "allowed") return true;
     return localCount <= cap * RATE_LIMIT_OUTAGE_GRACE;
   }
+  // Claim the slot synchronously. Other requests in this isolate must neither
+  // duplicate the RPC nor wait on I/O owned by this request's context.
+  const pendingUntil = at + RATE_LIMIT_APPEAL_OUTAGE_TTL_MS;
+  memoizeAppeal(key, "pending", pendingUntil, at);
   let count: number;
   try {
     count = await within(namespace.getByName(key).recordHit(RATE_LIMIT_WINDOW_MS), RATE_LIMIT_APPEAL_TIMEOUT_MS);
@@ -268,8 +270,16 @@ export async function allowWithAppeal(
   const user = opts?.user === true;
   const underLocal = user ? rateLimitUser(identity, bucket) : rateLimit(identity, bucket);
   if (underLocal) return true;
-  const at = opts?.at ?? now();
-  return appealRateLimit(env, identity, bucket, currentCount(identity, bucket, user), bucketCap(bucket), at);
+  // The outer IP backstop was checked before (and instead of) the bucket.
+  // A bucket-specific appeal cannot grant more budget at that outer gate.
+  if (!user && (RATE_LIMIT_BUCKETS.get(`ip:global:${identity}`)?.count ?? 0) > bucketCap("ip:global")) return false;
+  const localCount = currentCount(identity, bucket, user);
+  const cap = bucketCap(bucket);
+  // The object counts appeals, not requests. Even a successful shared verdict
+  // may only grant the same finite grace as an unavailable object. Beyond it,
+  // skip the RPC as well as the work the bucket was protecting.
+  if (localCount > cap * RATE_LIMIT_OUTAGE_GRACE) return false;
+  return appealRateLimit(env, identity, bucket, localCount, cap, opts?.at ?? now());
 }
 
 /** Entry ceiling for the in-memory rate-limit table, plus the cheap bounded

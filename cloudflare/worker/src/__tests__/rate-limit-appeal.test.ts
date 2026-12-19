@@ -144,6 +144,43 @@ describe("allowWithAppeal", () => {
 });
 
 describe("appeal cost", () => {
+  it("issues one RPC while a concurrent decision is pending", async () => {
+    let settle!: (n: number) => void;
+    const answer = new Promise<number>((resolve) => { settle = resolve; });
+    const { ns, calls } = fakeNamespace(() => answer);
+    const env = { RATE_LIMIT_WINDOW: ns };
+    const first = appealRateLimit(env, "concurrent", BUCKET, CAP + 1, CAP, T0);
+    const followers = await Promise.all(Array.from({ length: 30 }, () =>
+      appealRateLimit(env, "concurrent", BUCKET, CAP + 2, CAP, T0),
+    ));
+    expect(followers.every((allowed) => !allowed)).toBe(true);
+    expect(calls).toHaveLength(1);
+    settle(1);
+    expect(await first).toBe(true);
+    expect(await appealRateLimit(env, "concurrent", BUCKET, CAP + 2, CAP, T0)).toBe(true);
+  });
+
+  it("never lets an allowed memo lift the local grace ceiling", async () => {
+    const { ns, calls } = fakeNamespace(() => 1);
+    const env = { RATE_LIMIT_WINDOW: ns };
+    const ceiling = Math.floor(CAP * RATE_LIMIT_OUTAGE_GRACE);
+    for (let i = 0; i < ceiling; i++) {
+      expect(await allowWithAppeal(env, "within-grace", BUCKET, { at: T0 })).toBe(true);
+    }
+    expect(await allowWithAppeal(env, "within-grace", BUCKET, { at: T0 })).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(await allowWithAppeal(env, "within-grace", BUCKET, { at: T0 + 20_000 })).toBe(false);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("never appeals a refusal at the outer per-IP limit", async () => {
+    const { ns, calls } = fakeNamespace(() => 1);
+    const ip = "outer-limit";
+    RATE_LIMIT_BUCKETS.set(`ip:global:${ip}`, { count: bucketCap("ip:global"), expiresAt: Date.now() + 60_000 });
+    expect(await allowWithAppeal({ RATE_LIMIT_WINDOW: ns }, ip, BUCKET)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
   it("costs one shared request per window for a caller being refused", async () => {
     const { ns, calls } = fakeNamespace(() => CAP + 1);
     const at = windowStart(T0, RATE_LIMIT_WINDOW_MS) + 1_000;
