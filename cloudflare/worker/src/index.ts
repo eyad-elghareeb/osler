@@ -414,9 +414,8 @@ function guestWriteCounter(aid: string): string {
 }
 
 /** Minimum gap between `sessions.last_seen_at` heartbeats for one session.
- *  D1 bills the ROW written, not the query, so batching these would save
- *  nothing — only a longer interval does. See the heartbeat in `requireUser`
- *  for the full write-budget argument. */
+ *  D1 bills the row written, not the query. Keep the cheap freshness check
+ *  and the authoritative write predicate on the same interval. */
 const SESSION_BEAT_INTERVAL_MS = 5 * 60 * 1000;
 
 // Contributor dedup: each (contributor, question) pair increments the
@@ -764,6 +763,15 @@ async function issueSession(user: UserRow, env: Env, userAgent?: string | null) 
   return { token, expiresAt, user: publicUser(user) };
 }
 
+/** Re-check freshness in the write itself. Concurrent requests may all have
+ * seen the same stale row, but only the first may advance it. */
+export function writeSessionHeartbeat(db: D1Database, sessionId: string, at: number): Promise<D1Result> {
+  return db.prepare(
+    `UPDATE sessions SET last_seen_at = ? WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
+     AND (last_seen_at IS NULL OR last_seen_at < ?)`,
+  ).bind(at, sessionId, at, at - SESSION_BEAT_INTERVAL_MS).run();
+}
+
 async function requireUser(request: Request, env: Env, ctx?: ExecutionContext): Promise<SessionRow | null> {
   const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token || !env.JWT_SECRET) return null;
@@ -793,8 +801,9 @@ async function requireUser(request: Request, env: Env, ctx?: ExecutionContext): 
   // by it, and the token-refresh path that extends `expires_at` never consults
   // it. Five minutes keeps that UI honest and cuts the write 5x.
   const lastSeen = Number(row._last_seen ?? 0);
-  if (!lastSeen || now() - lastSeen > SESSION_BEAT_INTERVAL_MS) {
-    const beat = env.DB.prepare("UPDATE sessions SET last_seen_at = ? WHERE id = ?").bind(now(), claims.sid).run();
+  const at = now();
+  if (!lastSeen || at - lastSeen > SESSION_BEAT_INTERVAL_MS) {
+    const beat = writeSessionHeartbeat(env.DB, claims.sid, at);
     if (ctx) ctx.waitUntil(beat.catch(() => undefined));
     else await beat;
   }
