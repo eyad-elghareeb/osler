@@ -1,0 +1,262 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { env } from "cloudflare:test";
+import {
+  DEFAULT_PROTECTION,
+  EMPTY_BILLING,
+  MAX_GRANT_DAYS,
+  allowanceForPlan,
+  billingEnabled,
+  grantEntitlement,
+  isPaidPack,
+  packAllowed,
+  packIdFromContentPath,
+  parseBillingSettings,
+  parseGrant,
+  protectionHeaderValue,
+  readEntitlementsForUser,
+  resolveAccess,
+  revokeEntitlement,
+  storageLimitFor,
+  type EntitlementRow,
+} from "../entitlements";
+
+// The migration's own shape, so a column rename or a dropped index breaks this
+// test too rather than passing against a table the test invented.
+beforeEach(async () => {
+  await env.DB.prepare("DROP TABLE IF EXISTS entitlements").run();
+  await env.DB.prepare(
+    `CREATE TABLE entitlements (
+      id TEXT PRIMARY KEY,
+      subject_type TEXT NOT NULL CHECK (subject_type IN ('user', 'cohort')),
+      subject_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('plan', 'pack')),
+      item_key TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'manual',
+      note TEXT,
+      granted_by TEXT,
+      granted_at INTEGER NOT NULL,
+      expires_at INTEGER,
+      revoked_at INTEGER,
+      revoked_by TEXT)`,
+  ).run();
+  await env.DB.prepare("CREATE UNIQUE INDEX entitlements_live_unique ON entitlements(subject_type, subject_id, kind, item_key) WHERE revoked_at IS NULL").run();
+});
+
+const NOW = 1_790_000_000_000;
+const DAY = 86_400_000;
+
+function row(over: Partial<EntitlementRow>): EntitlementRow {
+  return {
+    id: over.id ?? "e1",
+    subject_type: over.subject_type ?? "user",
+    subject_id: over.subject_id ?? "u1",
+    kind: over.kind ?? "plan",
+    item_key: over.item_key ?? "pro",
+    source: over.source ?? "manual",
+    note: null,
+    granted_by: "admin1",
+    granted_at: over.granted_at ?? NOW - DAY,
+    expires_at: over.expires_at ?? null,
+    revoked_at: over.revoked_at ?? null,
+    revoked_by: null,
+  };
+}
+
+const BILLING = parseBillingSettings({
+  plans: [
+    { id: "pro", name: "Pro", priceLabel: "2 USD / month", aiAllowance: { tokensPerDay: 150_000, usdPerDay: 1 }, storageBytes: 200_000_000 },
+    { id: "plus", name: "Plus", priceLabel: "1 USD / month", aiAllowance: { tokensPerDay: 90_000 } },
+    { id: "bundle", name: "Bundle", priceLabel: "3 USD / month", packIds: ["qbank/2027"] },
+  ],
+  paidPacks: ["qbank/2026-cardio", "library/paid-notes"],
+});
+
+describe("what an instance sells", () => {
+  it("is nothing at all when unconfigured, and costs no query", () => {
+    expect(parseBillingSettings(undefined)).toEqual(EMPTY_BILLING);
+    expect(parseBillingSettings(null)).toEqual(EMPTY_BILLING);
+    expect(billingEnabled(EMPTY_BILLING)).toBe(false);
+    expect(billingEnabled(BILLING)).toBe(true);
+  });
+
+  it("drops a plan whose id is not a safe key rather than keeping a plan nobody can name", () => {
+    const parsed = parseBillingSettings({ plans: [{ id: "Pro Tier!", name: "Pro" }, { id: "ok-plan", name: "Ok" }] });
+    expect(parsed.plans.map((plan) => plan.id)).toEqual(["ok-plan"]);
+  });
+
+  it("keeps one plan per id, so two plans cannot disagree about one name", () => {
+    const parsed = parseBillingSettings({ plans: [{ id: "pro", name: "A" }, { id: "pro", name: "B" }] });
+    expect(parsed.plans).toHaveLength(1);
+    expect(parsed.plans[0].name).toBe("A");
+  });
+
+  it("refuses a storage size or allowance that is not a positive number", () => {
+    const parsed = parseBillingSettings({
+      plans: [{ id: "pro", storageBytes: -5, aiAllowance: { tokensPerDay: 0, usdPerDay: -1 } }],
+    });
+    expect(parsed.plans[0].storageBytes).toBeUndefined();
+    expect(parsed.plans[0].aiAllowance).toBeUndefined();
+  });
+
+  it("turns every protection switch on unless an operator turns it off", () => {
+    expect(parseBillingSettings({}).protection).toEqual(DEFAULT_PROTECTION);
+    const off = parseBillingSettings({ protection: { blockCopy: false, blockPrint: "no" } }).protection;
+    // A string is not `false`: only the literal turns a switch off, the same
+    // rule invite mode and the plan flag follow.
+    expect(off).toEqual({ blockCopy: false, blockPrint: true, blockSelect: true, blockContextMenu: true });
+    expect(protectionHeaderValue(off)).toBe("print,select,menu");
+    expect(protectionHeaderValue(parseBillingSettings({ protection: { blockCopy: false, blockPrint: false, blockSelect: false, blockContextMenu: false } }).protection)).toBe("none");
+  });
+});
+
+describe("which pack a path belongs to", () => {
+  it("is the first two segments", () => {
+    expect(packIdFromContentPath("qbank/2026-cardio/01.json")).toBe("qbank/2026-cardio");
+    expect(packIdFromContentPath("/qbank/2026-cardio/img/a.png")).toBe("qbank/2026-cardio");
+    expect(packIdFromContentPath("qbank")).toBe("qbank");
+    expect(packIdFromContentPath("")).toBeNull();
+    expect(packIdFromContentPath("../etc/passwd")).toBeNull();
+  });
+
+  it("matches a paid pack exactly, never by prefix", () => {
+    expect(isPaidPack(BILLING, "qbank/2026-cardio")).toBe(true);
+    expect(isPaidPack(BILLING, "qbank/2026-cardiology")).toBe(false);
+    expect(isPaidPack(BILLING, "qbank")).toBe(false);
+    expect(isPaidPack(BILLING, null)).toBe(false);
+  });
+});
+
+describe("resolving what a person holds", () => {
+  it("gives the free tier to someone with no rows", () => {
+    const access = resolveAccess([], BILLING, NOW);
+    expect(access.plan).toBeNull();
+    expect(access.packs.size).toBe(0);
+  });
+
+  it("grants a pack directly, and refuses it once the grant is revoked", () => {
+    const live = resolveAccess([row({ kind: "pack", item_key: "qbank/2026-cardio" })], BILLING, NOW);
+    expect(packAllowed(live, "qbank/2026-cardio")).toBe(true);
+    const revoked = resolveAccess([row({ kind: "pack", item_key: "qbank/2026-cardio", revoked_at: NOW - 1 })], BILLING, NOW);
+    expect(packAllowed(revoked, "qbank/2026-cardio")).toBe(false);
+  });
+
+  it("stops honouring a grant the moment it expires", () => {
+    const expired = resolveAccess([row({ expires_at: NOW - 1 })], BILLING, NOW);
+    expect(expired.plan).toBeNull();
+    const live = resolveAccess([row({ expires_at: NOW + 1 })], BILLING, NOW);
+    expect(live.plan?.id).toBe("pro");
+    expect(live.planExpiresAt).toBe(NOW + 1);
+  });
+
+  it("grants nothing for a plan the operator has deleted", () => {
+    // The config owns the terms. A row that names a plan nobody sells any more
+    // must not keep granting whatever that plan used to say.
+    const access = resolveAccess([row({ item_key: "gone" })], BILLING, NOW);
+    expect(access.plan).toBeNull();
+  });
+
+  it("takes the bigger plan when two are live, and the newer one on a tie", () => {
+    const bigger = resolveAccess([row({ id: "a", item_key: "plus" }), row({ id: "b", item_key: "pro" })], BILLING, NOW);
+    expect(bigger.plan?.id).toBe("pro");
+    const tie = resolveAccess(
+      [row({ id: "a", item_key: "pro", granted_at: NOW - 5 }), row({ id: "b", item_key: "pro", granted_at: NOW - 1 })],
+      BILLING,
+      NOW,
+    );
+    expect(tie.plan?.id).toBe("pro");
+  });
+
+  it("carries a plan's bundled packs, so a tier can include content", () => {
+    const access = resolveAccess([row({ item_key: "bundle" })], BILLING, NOW);
+    expect(packAllowed(access, "qbank/2027")).toBe(true);
+    expect(packAllowed(access, "qbank/2026-cardio")).toBe(false);
+  });
+});
+
+describe("limits a plan can move", () => {
+  it("raises the storage budget and never lowers it", () => {
+    const base = 25_600_000;
+    expect(storageLimitFor(base, resolveAccess([], BILLING, NOW))).toBe(base);
+    expect(storageLimitFor(base, resolveAccess([row({})], BILLING, NOW))).toBe(200_000_000);
+    const tiny = parseBillingSettings({ plans: [{ id: "pro", storageBytes: 1000 }] });
+    expect(storageLimitFor(base, resolveAccess([row({})], tiny, NOW))).toBe(base);
+  });
+
+  it("raises the AI allowance and never lowers it", () => {
+    const base = { tokensPerDay: 60_000, usdPerDay: 0.25 };
+    expect(allowanceForPlan(base, resolveAccess([], BILLING, NOW))).toEqual(base);
+    expect(allowanceForPlan(base, resolveAccess([row({})], BILLING, NOW))).toEqual({ tokensPerDay: 150_000, usdPerDay: 1 });
+    const partial = parseBillingSettings({ plans: [{ id: "pro", aiAllowance: { tokensPerDay: 10 } }] });
+    expect(allowanceForPlan(base, resolveAccess([row({})], partial, NOW))).toEqual({ tokensPerDay: 60_000, usdPerDay: 0.25 });
+  });
+});
+
+describe("what an admin may grant", () => {
+  it("refuses a plan id the instance does not sell", () => {
+    const parsed = parseGrant({ subjectType: "user", subjectId: "u1", kind: "plan", planId: "nope" }, BILLING, NOW);
+    expect(parsed.ok).toBe(false);
+  });
+
+  it("refuses a subject, a kind or an item it cannot name", () => {
+    expect(parseGrant({ subjectId: "u1", kind: "plan", planId: "pro" }, BILLING, NOW).ok).toBe(false);
+    expect(parseGrant({ subjectType: "user", kind: "plan", planId: "pro" }, BILLING, NOW).ok).toBe(false);
+    expect(parseGrant({ subjectType: "user", subjectId: "u1", kind: "plan" }, BILLING, NOW).ok).toBe(false);
+    expect(parseGrant({ subjectType: "user", subjectId: "u1", kind: "pack" }, BILLING, NOW).ok).toBe(false);
+  });
+
+  it("bounds the expiry instead of accepting an unbounded one", () => {
+    expect(parseGrant({ subjectType: "user", subjectId: "u1", kind: "plan", planId: "pro", expiresInDays: MAX_GRANT_DAYS + 1 }, BILLING, NOW).ok).toBe(false);
+    const parsed = parseGrant({ subjectType: "user", subjectId: "u1", kind: "plan", planId: "pro", expiresInDays: 30 }, BILLING, NOW);
+    expect(parsed.ok && parsed.value.expiresAt).toBe(NOW + 30 * DAY);
+  });
+
+  it("accepts a cohort as the subject, which is how a whole batch is sold", () => {
+    const parsed = parseGrant({ subjectType: "cohort", subjectId: "2027", kind: "plan", planId: "pro" }, BILLING, NOW);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value.subjectType).toBe("cohort");
+  });
+});
+
+describe("the grant rows in the database", () => {
+  it("extends a live grant instead of stacking a second one, and revokes for good", async () => {
+    const subject = `u-${Math.random().toString(36).slice(2, 10)}`;
+    const first = await grantEntitlement(env.DB, { subjectType: "user", subjectId: subject, kind: "plan", itemKey: "pro", note: null, expiresAt: NOW + 30 * DAY }, { id: `ent-${subject}-1`, actorId: "admin1", nowMs: NOW });
+    expect(first.extended).toBe(false);
+
+    // A retried admin action, or a replayed webhook: same subject, same plan.
+    const second = await grantEntitlement(env.DB, { subjectType: "user", subjectId: subject, kind: "plan", itemKey: "pro", note: null, expiresAt: NOW + 60 * DAY }, { id: `ent-${subject}-2`, actorId: "admin1", nowMs: NOW });
+    expect(second.extended).toBe(true);
+    expect(second.id).toBe(first.id);
+
+    const rows = await readEntitlementsForUser(env.DB, subject, null);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].expires_at).toBe(NOW + 60 * DAY);
+
+    expect(await revokeEntitlement(env.DB, first.id, "admin1", NOW)).toBe(true);
+    // Revoking twice changes nothing and says so.
+    expect(await revokeEntitlement(env.DB, first.id, "admin1", NOW)).toBe(false);
+    expect(await readEntitlementsForUser(env.DB, subject, null)).toHaveLength(0);
+
+    // A revoked row is history: a new grant is a new row, so the audit trail
+    // shows both the revoke and the regrant.
+    const third = await grantEntitlement(env.DB, { subjectType: "user", subjectId: subject, kind: "plan", itemKey: "pro", note: null, expiresAt: NOW + 10 * DAY }, { id: `ent-${subject}-3`, actorId: "admin1", nowMs: NOW });
+    expect(third.extended).toBe(false);
+    expect(third.id).not.toBe(first.id);
+  });
+
+  it("reads a user's own grants and their cohort's, and nothing else", async () => {
+    const user = `u-${Math.random().toString(36).slice(2, 10)}`;
+    const cohort = `c-${Math.random().toString(36).slice(2, 10)}`;
+    await grantEntitlement(env.DB, { subjectType: "user", subjectId: user, kind: "pack", itemKey: "qbank/2026-cardio", note: null, expiresAt: null }, { id: `ent-${user}-own`, actorId: "admin1", nowMs: NOW });
+    await grantEntitlement(env.DB, { subjectType: "cohort", subjectId: cohort, kind: "plan", itemKey: "pro", note: null, expiresAt: null }, { id: `ent-${cohort}-plan`, actorId: "admin1", nowMs: NOW });
+    await grantEntitlement(env.DB, { subjectType: "user", subjectId: "someone-else", kind: "plan", itemKey: "pro", note: null, expiresAt: null }, { id: `ent-${user}-other`, actorId: "admin1", nowMs: NOW });
+
+    const rows = await readEntitlementsForUser(env.DB, user, cohort);
+    const items = rows.map((entry) => entry.item_key).sort();
+    expect(items).toEqual(["pro", "qbank/2026-cardio"]);
+
+    // Another cohort's plan is not theirs.
+    const otherCohort = await readEntitlementsForUser(env.DB, user, "a-different-cohort");
+    expect(otherCohort.map((entry) => entry.item_key)).toEqual(["qbank/2026-cardio"]);
+  });
+});

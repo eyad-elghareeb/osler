@@ -123,7 +123,8 @@ import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
-import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, cohortSettings, allowedOrigins, emailProviderChoice } from "./worker-plan";
+import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, billingSettings, cohortSettings, allowedOrigins, emailProviderChoice } from "./worker-plan";
+import { billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, contentSearchCohortScope, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import {
   accessPreview,
@@ -2084,6 +2085,7 @@ export async function applySyncPush(
   },
 ): Promise<{ response: Record<string, any>; quota: { usedBytes: number; limitBytes: number } }> {
   const syncShard = userSyncShard(user);
+  const limitBytes = await userStorageLimit(env, user);
   await ensureShardSchema(env, "sync", syncShard);
   const statements: any[] = []; const snapshotStatements: D1PreparedStatement[] = []; const snapshotClaims: Array<{ resultIndex: number; kind: string; updatedAt: number; currentUpdatedAt: number }> = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
   const { pushKinds, kindErrors } = splitValidPushKinds(body);
@@ -2103,7 +2105,7 @@ export async function applySyncPush(
       // clients converge on, so the refusal must not exist for it.
       const sizeRows = await syncDb(env, syncShard).prepare("SELECT kind, raw_bytes FROM progress_documents WHERE user_id = ?").bind(user.id).all<{ kind: string; raw_bytes: number }>();
       const projected = projectUserStorageBytes({ rows: sizeRows.results || [], pushedKinds: new Set<string>(), retiredKinds: retiredSet, changedKindBytes: new Map() });
-      return { response: {}, quota: { usedBytes: projected, limitBytes: MAX_USER_STORAGE_BYTES } };
+      return { response: {}, quota: { usedBytes: projected, limitBytes } };
     }
     // Some kind pushed a structurally invalid records container: refuse so
     // the caller can quarantine its own payload (the 400 keeps kindErrors).
@@ -2290,7 +2292,7 @@ export async function applySyncPush(
     retiredKinds: retiredSet,
     changedKindBytes,
   });
-  if (projectedBytes > MAX_USER_STORAGE_BYTES) throw new SyncPushError(413, { error: "Sync storage limit exceeded (25MB per user). Remove old progress to free space.", limit: MAX_USER_STORAGE_BYTES });
+  if (projectedBytes > limitBytes) throw new SyncPushError(413, { error: `Sync storage limit exceeded (${Math.round(limitBytes / 1_000_000)}MB per user). Remove old progress to free space.`, limit: limitBytes });
   if (snapshotStatements.length || statements.length || retiredCleanup.length) {
     const results = await syncDb(env, syncShard).batch([...snapshotStatements, ...statements, ...retiredCleanup]);
     for (const claim of snapshotClaims) {
@@ -2325,7 +2327,7 @@ export async function applySyncPush(
   // same envelope ("errors" is never a valid kind name, so no collision).
   return {
     response: Object.keys(kindErrors).length ? { ...response, errors: kindErrors } : response,
-    quota: { usedBytes: projectedBytes, limitBytes: MAX_USER_STORAGE_BYTES },
+    quota: { usedBytes: projectedBytes, limitBytes },
   };
 }
 
@@ -3107,6 +3109,66 @@ async function contentAccessGranted(request: Request, env: Env, ctx: ExecutionCo
     // A D1 failure must not turn the gate into an open door.
     return false;
   }
+}
+
+/* ──────────────────────────── paid access ────────────────────────────────── */
+
+/**
+ * The paid-pack verdict for a content request, or null when nothing is sold.
+ *
+ * Ordering is the security property: this runs AFTER the credential and cohort
+ * check and BEFORE the cache lookup, so an unentitled reader can neither reach
+ * a cached copy nor populate one. A guest credential is a device, not a person,
+ * and it carries no grants, so a guest is refused on a paid pack and told to
+ * sign in rather than being handed a 401 that looks like a broken session.
+ *
+ * Staff read across everything: an admin reviewing a paid pack must not have to
+ * buy it first.
+ */
+async function paidContentVerdict(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext | undefined,
+  url: URL,
+): Promise<{ paidPack: string | null; allowed: boolean; error?: string; code?: string; status?: number }> {
+  const billing = billingSettings();
+  if (!billing.paidPacks.length) return { paidPack: null, allowed: true };
+  let contentPath = url.pathname.slice("/v1/content/".length);
+  try {
+    contentPath = decodeURIComponent(contentPath);
+  } catch {
+    return { paidPack: null, allowed: true };
+  }
+  const packId = packIdFromContentPath(contentPath);
+  if (!isPaidPack(billing, packId)) return { paidPack: null, allowed: true };
+  let session: Awaited<ReturnType<typeof requireUser>> = null;
+  try {
+    session = await requireUser(request, env, ctx);
+  } catch {
+    session = null;
+  }
+  if (!session) {
+    return { paidPack: packId, allowed: false, status: 403, code: "pack_needs_account", error: "This pack needs an account. Sign in to buy it." };
+  }
+  if (session.user.role === "admin" || session.user.role === "content_admin") return { paidPack: packId, allowed: true };
+  const rows = await readEntitlementsForUser(env.DB, session.user.id, session.user.cohort_id ?? null);
+  const access = resolveAccess(rows, billing, Date.now());
+  if (packAllowed(access, packId as string)) return { paidPack: packId, allowed: true };
+  return { paidPack: packId, allowed: false, status: 403, code: "pack_requires_purchase", error: "This pack is part of a paid plan" };
+}
+
+/**
+ * The per-user sync budget, raised by a plan that grants more.
+ *
+ * No billing configured, or no plan that sets a storage size, means no query:
+ * an instance that does not sell storage pays exactly what it paid before this
+ * existed. When a plan does set one, this is a single indexed read.
+ */
+async function userStorageLimit(env: Env, user: { id: string; cohort_id?: string | null }): Promise<number> {
+  const billing = billingSettings();
+  if (!billing.plans.some((plan) => plan.storageBytes)) return MAX_USER_STORAGE_BYTES;
+  const rows = await readEntitlementsForUser(env.DB, user.id, user.cohort_id ?? null);
+  return storageLimitFor(MAX_USER_STORAGE_BYTES, resolveAccess(rows, billing, Date.now()));
 }
 
 /** The cohort this request's env belongs to (see tenant.ts). Envs built by
@@ -10821,6 +10883,114 @@ function parseAuditDetail(raw: unknown): unknown {
     return json({ ok: true, guestEpoch: nextEpoch }, 200, origin, log);
   }
 
+  // ── Paid access: what the instance sells, and who has been given it ──
+  //
+  // Both routes are admin-only, both audit, and neither accepts a price, an
+  // allowance or a limit from the browser: a request names a plan id, and the
+  // terms come from the config this instance already owns. See
+  // docs/paid-access.md for why the split is drawn here.
+  if (path === "/v1/admin/billing/plans") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (request.method === "GET") return json({ billing: billingSettings() }, 200, origin, log);
+    if (request.method === "PUT") {
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const body = await readJson(request);
+      if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Body must be an object" }, 400, origin, log);
+      const rawPlans = Array.isArray((body as Record<string, unknown>).plans) ? ((body as Record<string, unknown>).plans as unknown[]) : [];
+      const rawPacks = Array.isArray((body as Record<string, unknown>).paidPacks) ? ((body as Record<string, unknown>).paidPacks as unknown[]) : [];
+      const billing = parseBillingSettings(body);
+      // A dropped plan is a silent price change, so refuse rather than save a
+      // list the parser quietly shortened.
+      if (billing.plans.length !== rawPlans.length) return json({ error: "One or more plans were rejected: check the id (lowercase, 1-40 characters) and that ids are unique" }, 400, origin, log);
+      if (billing.paidPacks.length !== rawPacks.length) return json({ error: "One or more paid packs were rejected: each must be a category/pack path" }, 400, origin, log);
+      const existing = await env.CONTENT.get(WORKER_CONFIG_KEY);
+      let cfg: Record<string, unknown> = {};
+      if (existing) {
+        try {
+          const parsed = JSON.parse(await existing.text());
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "Corrupt config" }, 500, origin, log);
+          cfg = parsed as Record<string, unknown>;
+        } catch {
+          return json({ error: "Corrupt config" }, 500, origin, log);
+        }
+      }
+      const workerSection = cfg.worker && typeof cfg.worker === "object" && !Array.isArray(cfg.worker) ? { ...(cfg.worker as Record<string, unknown>) } : {};
+      workerSection.billing = { plans: billing.plans, paidPacks: billing.paidPacks, protection: billing.protection };
+      cfg.worker = workerSection;
+      await env.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+      // Same order as the config PUT: R2 first, then drop the cached snapshot so
+      // a new price or pack list applies on this isolate immediately.
+      await invalidateWorkerConfigCache(env);
+      resetCacheFlags();
+      invalidateWorkerPlan();
+      await auditLog(env, session.user.id, "update_billing_plans", null, { plans: billing.plans.map((plan) => plan.id), paidPacks: billing.paidPacks.length }, log);
+      return json({ ok: true, billing }, 200, origin, log);
+    }
+    return json({ error: "Method not allowed" }, 405, origin, log);
+  }
+
+  if (path === "/v1/admin/billing/access") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const userId = (url.searchParams.get("userId") ?? "").trim();
+    if (!userId) return json({ error: "userId is required" }, 400, origin, log);
+    const user = await env.DB.prepare("SELECT id, username, cohort_id FROM users WHERE id = ?").bind(userId).first<{ id: string; username: string; cohort_id: string | null }>();
+    if (!user) return json({ error: "Not found" }, 404, origin, log);
+    const billing = billingSettings();
+    const rows = await readEntitlementsForUser(env.DB, user.id, user.cohort_id ?? null);
+    const access = resolveAccess(rows, billing, Date.now());
+    return json(
+      {
+        userId: user.id,
+        username: user.username,
+        cohortId: user.cohort_id ?? null,
+        plan: access.plan ? { id: access.plan.id, name: access.plan.name, priceLabel: access.plan.priceLabel, expiresAt: access.planExpiresAt } : null,
+        packs: [...access.packs],
+        entitlements: rows,
+      },
+      200,
+      origin,
+      log,
+    );
+  }
+
+  if (path === "/v1/admin/entitlements") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (request.method === "GET") {
+      const subjectType = url.searchParams.get("subjectType") === "cohort" ? "cohort" : "user";
+      const subjectId = (url.searchParams.get("subjectId") ?? "").trim();
+      if (!subjectId) return json({ error: "subjectId is required" }, 400, origin, log);
+      return json({ entitlements: await listEntitlements(env.DB, subjectType, subjectId) }, 200, origin, log);
+    }
+    if (request.method === "POST") {
+      const parsed = parseGrant(await readJson(request), billingSettings(), Date.now());
+      if (!parsed.ok) return json({ error: parsed.error }, 400, origin, log);
+      const grantId = id();
+      const result = await grantEntitlement(env.DB, parsed.value, { id: grantId, actorId: session.user.id, nowMs: now() });
+      // A hand grant is a money path: the admin took payment outside the app,
+      // so the record has to say who gave it, what it was for and when it ends.
+      await auditLog(env, session.user.id, result.extended ? "extend_entitlement" : "grant_entitlement", parsed.value.subjectId, {
+        entitlementId: result.id,
+        subjectType: parsed.value.subjectType,
+        kind: parsed.value.kind,
+        item: parsed.value.itemKey,
+        expiresAt: parsed.value.expiresAt,
+        note: parsed.value.note,
+      }, log);
+      return json({ ok: true, id: result.id, extended: result.extended }, 200, origin, log);
+    }
+    return json({ error: "Method not allowed" }, 405, origin, log);
+  }
+
+  if (path.startsWith("/v1/admin/entitlements/") && request.method === "DELETE") {
+    if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const entitlementId = path.slice("/v1/admin/entitlements/".length).trim();
+    if (!entitlementId) return json({ error: "id is required" }, 400, origin, log);
+    const revoked = await revokeEntitlement(env.DB, entitlementId, session.user.id, now());
+    if (!revoked) return json({ error: "Not found" }, 404, origin, log);
+    await auditLog(env, session.user.id, "revoke_entitlement", entitlementId, null, log);
+    return json({ ok: true }, 200, origin, log);
+  }
+
   if (path === "/v1/admin/config") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
@@ -11131,6 +11301,21 @@ export default {
           return json({ error: "Not found" }, 404, origin, log);
         }
         if (!contentPath || contentPath.includes("..") || contentPath.includes("\\") || contentPath.startsWith("/") || /[\u0000-\u001f]/.test(contentPath)) return json({ error: "Not found" }, 404, origin, log);
+        // A pack sold on its own needs a live grant. This runs after the
+        // credential and cohort check and before any cache lookup, and it
+        // turns the shared edge cache off below: those bytes are no longer the
+        // same for every student, so a cached copy must never be reachable.
+        const paid = await paidContentVerdict(request, env, ctx, url);
+        if (!paid.allowed) return json({ error: paid.error, code: paid.code }, paid.status ?? 403, origin, log);
+        // What a paid response tells the app: that this is paid, which of the
+        // operator's copy/print/select/menu switches are on, and that no cache
+        // may keep it. The switches are read from the instance config here, so
+        // a student cannot ask for a different answer, and `no-store` is not a
+        // setting at all: a cached paid copy would be served to the next
+        // caller, which is the one mistake this design exists to prevent.
+        const paidHeaders: Record<string, string> = paid.paidPack
+          ? { "x-osler-paid": "1", "x-osler-protect": protectionHeaderValue(billingSettings().protection), "cache-control": "private, no-store" }
+          : {};
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const edgeEnabled = (await getCacheFlags(env)).enabled;
         const r2Key = `content-files/${contentPath}`;
@@ -11157,7 +11342,9 @@ export default {
         // R2 reads. 60s of staleness is invisible next to the 180s client
         // poll cadence, and versioned (`?v=`) clients are unaffected.
         const unversionedJson = !versionedJson && (ext === "json" || ext === "md");
-        const useEdgeCache = cacheable || versionedJson || isAnnouncements || unversionedJson;
+        let useEdgeCache = cacheable || versionedJson || isAnnouncements || unversionedJson;
+        // Paid bytes never enter the shared cache and never read from it.
+        if (paid.paidPack) useEdgeCache = false;
         // Normalized cache key: the full request URL fragments the edge on
         // any query variance (trackers, junk `?x=`). Assets key on path
         // alone; versioned JSON keeps its `?v=` (the immutability marker);
@@ -11324,6 +11511,7 @@ export default {
               : {}),
             ...cors(origin),
             ...SECURITY_HEADERS,
+            ...paidHeaders,
             vary: "x-osler-guest",
             "cross-origin-resource-policy": "cross-origin",
           };
@@ -11404,6 +11592,7 @@ export default {
           ...(forceDownload ? { "content-disposition": `attachment; filename="${contentPath.split("/").pop()?.replace(/[^\w.-]/g, "_") || "download"}"` } : {}),
           ...cors(origin),
           ...SECURITY_HEADERS,
+          ...paidHeaders,
           // The credential is a header as well as a query param; declare it so
           // no intermediary that does cache can key on the URL alone.
           vary: "x-osler-guest",
@@ -13241,11 +13430,12 @@ export default {
         if (!rateLimitUser(session.user.id, "sync_user") || !rateLimit(ip, "sync_ip")) {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
+        const limitBytes = await userStorageLimit(env, session.user);
         const syncShard = userSyncShard(session.user);
         const isHead = url.searchParams.get("head") === "true" || url.searchParams.get("head") === "1";
         if (isHead) {
           const { timestamps, counts, usedBytes } = await getSyncHead(env, session.user);
-          return json({ timestamps, counts, quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } }, 200, origin, log);
+          return json({ timestamps, counts, quota: { usedBytes, limitBytes } }, 200, origin, log);
         }
         const requestedKinds = url.searchParams.get("kinds")?.split(",").map(k => k.trim()).filter(Boolean);
         // The batch SELECT already carries raw_bytes, so the storage total comes
@@ -13259,7 +13449,7 @@ export default {
           : await getAllDocuments(env, session.user);
         return json({
           ...docs,
-          ...(coversAllKinds ? { quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } } : {}),
+          ...(coversAllKinds ? { quota: { usedBytes, limitBytes } } : {}),
         }, 200, origin, log);
       }
       if (request.method === "PUT" && url.pathname === "/v1/sync") {

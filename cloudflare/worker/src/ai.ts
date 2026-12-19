@@ -42,6 +42,8 @@ import {
   type ModelToolCall,
 } from "./ai-assistant";
 import { createMcpCtx, type McpHost } from "./mcp";
+import { billingSettings } from "./worker-plan";
+import { allowanceForPlan, readEntitlementsForUser, resolveAccess, type ResolvedAccess } from "./entitlements";
 import {
   allowanceFor,
   capWindows,
@@ -197,7 +199,9 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
     const instanceTokens = await ctx.readDailyCounter(env, tokenCounter("instance", userId));
     const ownTokens = await ctx.readDailyCounter(env, tokenCounter("student", userId));
     const instanceMicros = await ctx.readDailyCounter(env, costCounter(userId));
-    const allowance = allowanceFor("instance", null, settings);
+    const access = await planAccessFor(env, userId);
+    const baseAllowance = allowanceFor("instance", null, settings);
+    const allowance = access?.plan && baseAllowance ? allowanceForPlan(baseAllowance, access) : baseAllowance;
     const spend = await readSpend(ctx, env, userId);
     return ctx.json(
       {
@@ -210,7 +214,8 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
           ownCalls: await ctx.readDailyCounter(env, `ai_calls_own:${userId}`),
         },
         allowance,
-        caps: settings.caps,
+        plan: access?.plan ? { id: access.plan.id, name: access.plan.name, expiresAt: access.planExpiresAt } : null,
+        caps: access?.plan ? { ...settings.caps, studentUsdPerDay: null } : settings.caps,
         spend: {
           studentUsdToday: spend.studentUsdToday,
           instanceUsdToday: spend.instanceUsdToday,
@@ -277,6 +282,22 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
   return null;
 }
 
+/**
+ * The access a student holds, when this instance sells plans.
+ *
+ * Null when no plan is configured, which is the case that must stay free: no
+ * query, no extra branch, and the instance behaves exactly as it did before
+ * paid plans existed. When plans exist this is two indexed reads, on a path
+ * that already reads a counter and a session.
+ */
+async function planAccessFor(env: { DB: D1Database }, userId: string): Promise<ResolvedAccess | null> {
+  const billing = billingSettings();
+  if (!billing.plans.length) return null;
+  const user = await env.DB.prepare("SELECT cohort_id FROM users WHERE id = ?").bind(userId).first<{ cohort_id: string | null }>();
+  const rows = await readEntitlementsForUser(env.DB, userId, user?.cohort_id ?? null);
+  return resolveAccess(rows, billing, Date.now());
+}
+
 async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string): Promise<Response> {
   const { request, env, origin, log, json } = ctx;
   if (!aiBinding(env)) return json({ error: "AI is not configured on this instance" }, 503, origin, log);
@@ -332,7 +353,14 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   }
 
   // ── Budget (instance-funded only) ──
-  const allowance = allowanceFor(funding, feature, settings);
+  //
+  // A paid plan raises this student's ceiling; it never lowers it, and it never
+  // touches a student-funded call, which is their own provider bill. The plan
+  // is resolved here rather than trusted from the client: the browser sends a
+  // feature name and messages, nothing about what it is entitled to.
+  const access = funding === "instance" ? await planAccessFor(env, userId) : null;
+  const baseAllowance = allowanceFor(funding, feature, settings);
+  const allowance = access?.plan && baseAllowance ? allowanceForPlan(baseAllowance, access) : baseAllowance;
   if (allowance) {
     const [tokensToday, microsToday] = await Promise.all([
       ctx.readDailyCounter(env, tokenCounter("instance", userId)),
@@ -365,7 +393,12 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   // `funding === "instance"` rather than inside it.
   if (funding === "instance") {
     const spend = await readSpend(ctx, env, userId);
-    const verdict = overCap(funding, spend, settings.caps);
+    // A subscriber's own allowance is their ceiling. The per-student cap exists
+    // to stop one free rider spending the instance's budget, and applying it to
+    // someone who paid would refuse them because of a limit they bought past.
+    // The instance-wide caps still apply: they are the operator's own bill.
+    const caps = access?.plan ? { ...settings.caps, studentUsdPerDay: null } : settings.caps;
+    const verdict = overCap(funding, spend, caps);
     if (verdict.over) {
       return json(
         {
@@ -373,7 +406,7 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
           code: "ai_cap_reached",
           reason: verdict.reason,
           capUsd: verdict.capUsd,
-          caps: settings.caps,
+          caps,
           spend: {
             instanceUsdToday: spend.instanceUsdToday,
             instanceUsdThisMonth: spend.instanceUsdThisMonth,
