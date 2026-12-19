@@ -7773,6 +7773,11 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       userId: session?.user?.id ?? null,
       json, readJson, auditLog, now, r2Get,
       newId: () => id(),
+      // A bank belongs to a cohort like the rest of the tenant data, so the
+      // registry needs the request's cohort on every call. `?cohort=all` is how
+      // staff take the cross-cohort view.
+      cohort: env.COHORT ?? DEFAULT_COHORT,
+      cohortDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
     };
     const bankResponse = await handleQuestionBankRoutes(bankCtx);
     if (bankResponse) return bankResponse;
@@ -7833,6 +7838,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       newId: () => id(),
       decryptField,
       gatewayBase,
+      // An analysis run belongs to a bank, and a bank belongs to a cohort, so
+      // these routes are scoped like the registry's.
+      cohort: env.COHORT ?? DEFAULT_COHORT,
+      cohortDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
     } as AnalysisCtx;
     const analysisResponse = await handleQbankAnalysisRoutes(analysisCtx);
     if (analysisResponse) return analysisResponse;

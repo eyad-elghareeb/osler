@@ -40,6 +40,10 @@ async function route(method: string, path: string, body?: unknown) {
     auditLog: async () => {},
     now: () => clock,
     newId: () => `qb-${crypto.randomUUID()}`,
+    // The registry is cohort-scoped; these cases run as the default cohort,
+    // which is the instance a single-cohort deployment is.
+    cohort: "default",
+    cohortDefault: "default",
   });
 }
 

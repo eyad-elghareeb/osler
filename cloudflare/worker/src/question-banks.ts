@@ -20,6 +20,7 @@
  */
 
 import { planBackfill, planSummary, fingerprintQuestion, validateQuestion, type ExistingQuestion, type SourceQuestion } from "./question-bank-backfill";
+import { normalizeCohort } from "./tenant";
 
 export interface QuestionBankRow {
   id: string;
@@ -32,6 +33,9 @@ export interface QuestionBankRow {
   created_at: number;
   updated_at: number;
   created_by: string | null;
+  /** The cohort the bank belongs to. Every row written before cohorts existed
+   *  is 'default', which is the cohort the bare host resolves to. */
+  cohort_id: string;
 }
 
 export interface QuestionBankCtx {
@@ -56,6 +60,11 @@ export interface QuestionBankCtx {
   ) => Promise<unknown>;
   now: () => number;
   newId: () => string;
+  /** The cohort this request is for (the host's cohort, or the instance
+   *  default). A registry read that names no cohort is scoped to this one. */
+  cohort: string;
+  /** The instance's default cohort, for rows written before cohorts existed. */
+  cohortDefault: string;
 }
 
 /** Table names a bank may own. Deliberately narrow: the name reaches SQL. */
@@ -69,6 +78,34 @@ export const QUESTION_BANK_STATUSES = ["draft", "open", "closed"] as const;
  * than a list in code: a binding that is not deployed cannot be used, and a
  * list in code would drift from the configuration.
  */
+/**
+ * Which cohort a registry read is for.
+ *
+ * A bank belongs to one cohort, and the registry is the only thing that says
+ * which. A read names a cohort explicitly (`?cohort=2027`), asks for all of
+ * them (`?cohort=all`, the cross-cohort view staff work in), or names none and
+ * gets the cohort the request arrived on.
+ *
+ * An unknown or malformed name is the request's own cohort rather than an
+ * error: the fallback is the restrictive one, so a typo narrows a view instead
+ * of widening it.
+ */
+export interface CohortScope { all: boolean; cohort: string; clause: string; params: string[] }
+
+export function bankCohortScope(ctx: { cohort: string; cohortDefault: string; url: URL }, requested?: string | null): CohortScope {
+  const raw = typeof requested === "string" ? requested.trim().toLowerCase() : "";
+  const fallback = normalizeCohort(ctx.cohort) ?? normalizeCohort(ctx.cohortDefault) ?? "default";
+  if (raw === "all") return { all: true, cohort: fallback, clause: "", params: [] };
+  const cohort = normalizeCohort(raw) ?? fallback;
+  return { all: false, cohort, clause: " AND cohort_id = ?", params: [cohort] };
+}
+
+/** True when a loaded row may be read or changed under this scope. */
+export function rowInScope(row: { cohort_id?: string | null }, scope: { all: boolean; cohort: string }): boolean {
+  if (scope.all) return true;
+  return (normalizeCohort(row.cohort_id) ?? "default") === scope.cohort;
+}
+
 export function availableD1Bindings(env: any): string[] {
   const out: string[] = [];
   for (const [key, value] of Object.entries(env ?? {})) {
@@ -90,7 +127,7 @@ export async function ensureQuestionBankSchema(db: D1Database): Promise<void> {
     .prepare(
       `CREATE TABLE IF NOT EXISTS question_banks (
         id TEXT PRIMARY KEY,
-        slug TEXT NOT NULL UNIQUE,
+        slug TEXT NOT NULL,
         name TEXT NOT NULL,
         db_binding TEXT NOT NULL DEFAULT 'DB',
         table_name TEXT NOT NULL,
@@ -98,10 +135,16 @@ export async function ensureQuestionBankSchema(db: D1Database): Promise<void> {
         status TEXT NOT NULL DEFAULT 'draft',
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
-        created_by TEXT
+        created_by TEXT,
+        cohort_id TEXT NOT NULL DEFAULT 'default'
       )`,
     )
     .run();
+  // Slug uniqueness is per cohort, not global: the same word in two batches is
+  // two banks. Same shape the migration builds, so a fresh instance and a
+  // migrated one cannot disagree.
+  await db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS question_banks_cohort_slug ON question_banks(cohort_id, slug)").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS question_banks_cohort_status ON question_banks(cohort_id, status, created_at DESC)").run();
 }
 
 /**
@@ -193,6 +236,7 @@ function publicBank(row: QuestionBankRow): Record<string, unknown> {
     tableName: row.table_name,
     mediaPrefix: row.media_prefix,
     status: row.status,
+    cohortId: row.cohort_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -257,9 +301,15 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
     return ctx.json({ error: `The binding "${dbBinding}" is not usable on this instance`, code: "unusable_binding" }, 400, ctx.origin, ctx.log);
   }
 
-  const existing = await db.prepare("SELECT id FROM question_banks WHERE slug = ?").bind(slug).first<{ id: string }>();
+  // A new bank belongs to the cohort it was created on. `?cohort=` is accepted
+  // so staff can create a bank for another cohort without visiting its host.
+  const scope = bankCohortScope(ctx, ctx.url.searchParams.get("cohort"));
+  const existing = await db
+    .prepare("SELECT id FROM question_banks WHERE slug = ? AND cohort_id = ?")
+    .bind(slug, scope.cohort)
+    .first<{ id: string }>();
   if (existing) {
-    return ctx.json({ error: `A bank with the slug "${slug}" already exists`, code: "slug_taken" }, 409, ctx.origin, ctx.log);
+    return ctx.json({ error: `A bank with the slug "${slug}" already exists in cohort "${scope.cohort}"`, code: "slug_taken" }, 409, ctx.origin, ctx.log);
   }
 
   const nowMs = ctx.now();
@@ -274,13 +324,14 @@ async function createBank(ctx: QuestionBankCtx): Promise<Response> {
     created_at: nowMs,
     updated_at: nowMs,
     created_by: ctx.userId,
+    cohort_id: scope.cohort,
   };
   await db
     .prepare(
-      `INSERT INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .bind(row.id, row.slug, row.name, row.db_binding, row.table_name, row.media_prefix, row.status, row.created_at, row.updated_at, row.created_by)
+    .bind(row.id, row.slug, row.name, row.db_binding, row.table_name, row.media_prefix, row.status, row.created_at, row.updated_at, row.created_by, row.cohort_id)
     .run();
   // The table is created with the row, in this order, and the row is removed if
   // the table cannot be made: a registry row that points at no table is worse
@@ -310,8 +361,10 @@ async function listBanks(ctx: QuestionBankCtx): Promise<Response> {
   const bindings = availableD1Bindings(ctx.env);
   const db = questionBankDb(ctx.env, bindings.includes("DB") ? "DB" : (bindings[0] ?? "DB"));
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
+  const scope = bankCohortScope(ctx, ctx.url.searchParams.get("cohort"));
   const rows = await db
-    .prepare("SELECT * FROM question_banks ORDER BY created_at DESC")
+    .prepare("SELECT * FROM question_banks WHERE 1 = 1" + scope.clause + " ORDER BY created_at DESC")
+    .bind(...scope.params)
     .all<QuestionBankRow>();
   const banks = await Promise.all(
     (rows.results ?? []).map(async (row) => {
@@ -323,7 +376,7 @@ async function listBanks(ctx: QuestionBankCtx): Promise<Response> {
       return { ...publicBank(row), questionCount: count, bindingAvailable: bankDb != null };
     }),
   );
-  return ctx.json({ banks, availableBindings: bindings }, 200, ctx.origin, ctx.log);
+  return ctx.json({ banks, availableBindings: bindings, cohort: scope.all ? "all" : scope.cohort }, 200, ctx.origin, ctx.log);
 }
 
 /** PATCH /v1/admin/question-banks/:id — status and name only, for now. */
@@ -332,7 +385,9 @@ async function updateBank(ctx: QuestionBankCtx, id: string): Promise<Response> {
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const row = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
-  if (!row) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  // A bank outside the caller's cohort is "not found", not "forbidden": the
+  // difference would tell an admin which ids exist in another cohort.
+  if (!row || !rowInScope(row, bankCohortScope(ctx, ctx.url.searchParams.get("cohort")))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   const nextStatus = typeof body.status === "string" ? body.status : row.status;
   if (!QUESTION_BANK_STATUSES.includes(nextStatus as (typeof QUESTION_BANK_STATUSES)[number])) {
     return ctx.json({ error: "Status must be draft, open or closed", code: "invalid_status" }, 400, ctx.origin, ctx.log);
@@ -423,7 +478,7 @@ async function backfill(ctx: QuestionBankCtx, id: string, apply: boolean): Promi
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const row = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
-  if (!row) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  if (!row || !rowInScope(row, bankCohortScope(ctx, ctx.url.searchParams.get("cohort")))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   const bankDb = questionBankDb(ctx.env, row.db_binding);
   if (!bankDb) {
     return ctx.json({ error: `This instance has no usable binding named "${row.db_binding}"`, code: "unknown_binding" }, 400, ctx.origin, ctx.log);
@@ -562,7 +617,7 @@ async function questions(ctx: QuestionBankCtx, id: string, questionId: string | 
   const db = questionBankDb(ctx.env, "DB");
   if (!db) return ctx.json({ error: "No D1 binding is available on this instance", code: "no_binding" }, 500, ctx.origin, ctx.log);
   const bank = await db.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first<QuestionBankRow>();
-  if (!bank) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
+  if (!bank || !rowInScope(bank, bankCohortScope(ctx, ctx.url.searchParams.get("cohort")))) return ctx.json({ error: "Bank not found" }, 404, ctx.origin, ctx.log);
   const bankDb = questionBankDb(ctx.env, bank.db_binding);
   if (!bankDb) return ctx.json({ error: `This instance has no usable binding named "${bank.db_binding}"`, code: "unknown_binding" }, 400, ctx.origin, ctx.log);
   const table = bank.table_name;

@@ -81,6 +81,7 @@
     "test:cohort-mint": "node scripts/test-cohort-credential-mint.mjs",
     "test:batch-undo-manifest": "node scripts/test-batch-undo-manifest.mjs",
     "test:email-provider": "node scripts/test-email-provider.mjs",
+    "test:question-banks-cohorts": "node scripts/test-question-banks-cohorts.mjs",
     "test:sync-protocol": "node scripts/test-sync-protocol.mjs",
     "test:shortcuts": "node scripts/test-shortcuts.mjs",
     "test:reader-display": "node scripts/test-reader-display.mjs",

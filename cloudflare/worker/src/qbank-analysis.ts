@@ -22,7 +22,7 @@
  *    not re-buy answers already paid for.
  */
 
-import { questionBankDb } from "./question-banks";
+import { bankCohortScope, questionBankDb, rowInScope, type CohortScope } from "./question-banks";
 
 export const DECISION_MODEL = "gemini-decision-2";
 export const DECISION_PATH = "/decisions";
@@ -99,6 +99,11 @@ export interface AnalysisCtx {
   /** Decrypts a stored user secret with the instance key. Supplied by the
    *  Worker so this module never touches key material directly. */
   decryptField: (data: string | null | undefined, key?: string) => Promise<string | null>;
+  /** The cohort this request is for, and the instance default. A bank — and so
+   *  a run — belongs to a cohort, and the analysis routes are scoped the same
+   *  way the registry routes are. */
+  cohort: string;
+  cohortDefault: string;
 }
 
 /* ── Text helpers ────────────────────────────────────────────────────── */
@@ -404,6 +409,22 @@ async function loadRun(env: any, id: string): Promise<RunRow | null> {
   return (row as RunRow | null) ?? null;
 }
 
+/**
+ * A run, if it belongs to a bank this request may see.
+ *
+ * A run inherits its bank's cohort, and the join is the check: adding a second
+ * cohort column to the run row would be a copy that can drift from the bank it
+ * names. The scoped read is the one every run route uses, so an admin on one
+ * cohort's host cannot read, step, flag or pause another cohort's run by id —
+ * and gets "not found" rather than "forbidden", which would confirm the id.
+ */
+async function loadRunInScope(env: any, id: string, scope: CohortScope): Promise<RunRow | null> {
+  const sql = "SELECT r.* FROM qbank_analysis_runs r JOIN question_banks b ON b.id = r.bank_id WHERE r.id = ?" + (scope.all ? "" : " AND b.cohort_id = ?");
+  const stmt = scope.all ? env.DB.prepare(sql).bind(id) : env.DB.prepare(sql).bind(id, scope.cohort);
+  const row = await stmt.first();
+  return (row as RunRow | null) ?? null;
+}
+
 async function loadBank(env: any, id: string) {
   return (await env.DB.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first()) ?? null;
 }
@@ -453,7 +474,9 @@ async function loadStems(db: D1Database, table: string): Promise<AnalysisQuestio
  */
 async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
   const { env, json, origin, log, now } = ctx;
-  const run = await loadRun(env, runId);
+  // Scoped like every other run route: this one spends the admin's own model
+  // quota, so a run id from another cohort must not be steppable.
+  const run = await loadRunInScope(env, runId, bankCohortScope(ctx, ctx.url.searchParams.get("cohort")));
   if (!run) return json({ error: "Run not found" }, 404, origin, log);
   if (run.status === "paused") return json({ error: "Run is paused", run: runView(run) }, 409, origin, log);
   if (run.status === "done") return json({ run: runView(run), remaining: 0, added: 0 }, 200, origin, log);
@@ -577,8 +600,12 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
   const { env, json, origin, log, request, now, newId } = ctx;
 
   // Banks the admin can analyse, each with what a full run would cost.
+  const scope = bankCohortScope(ctx, ctx.url.searchParams.get("cohort"));
   if (path === "/v1/admin/qbank-analysis/banks" && request.method === "GET") {
-    const banks = (await env.DB.prepare("SELECT * FROM question_banks ORDER BY created_at DESC").all()).results ?? [];
+    const banks = (await env.DB
+      .prepare("SELECT * FROM question_banks WHERE 1 = 1" + scope.clause + " ORDER BY created_at DESC")
+      .bind(...scope.params)
+      .all()).results ?? [];
     const out = [];
     for (const b of banks as any[]) {
       const db = questionBankDb(env, b.db_binding);
@@ -592,7 +619,7 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
       }
       out.push({ id: b.id, slug: b.slug, name: b.name, status: b.status, questions: count, estimate: estimateRun(count) });
     }
-    return json({ banks: out, model: DECISION_MODEL, tokensPerItem: TOKENS_PER_ITEM }, 200, origin, log);
+    return json({ banks: out, cohort: scope.all ? "all" : scope.cohort, model: DECISION_MODEL, tokensPerItem: TOKENS_PER_ITEM }, 200, origin, log);
   }
 
   // Start a run. `confirm` must be true: the estimate is shown first, and a run
@@ -602,7 +629,7 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
     const bankId = String(body?.bankId ?? "");
     if (!bankId) return json({ error: "bankId is required" }, 400, origin, log);
     const bank = await loadBank(env, bankId);
-    if (!bank) return json({ error: "Bank not found" }, 404, origin, log);
+    if (!bank || !rowInScope(bank as { cohort_id?: string | null }, scope)) return json({ error: "Bank not found" }, 404, origin, log);
     const db = questionBankDb(env, bank.db_binding);
     if (!db) return json({ error: `This Worker has no binding named ${bank.db_binding}` }, 400, origin, log);
     let count = 0;
@@ -645,7 +672,7 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
 
   const runMatch = path.match(/^\/v1\/admin\/qbank-analysis\/runs\/([A-Za-z0-9_-]{1,64})$/);
   if (runMatch && request.method === "GET") {
-    const run = await loadRun(env, runMatch[1]);
+    const run = await loadRunInScope(env, runMatch[1], scope);
     if (!run) return json({ error: "Run not found" }, 404, origin, log);
     const counts = (await env.DB.prepare(
       "SELECT code, status, COUNT(*) AS n FROM qbank_analysis_flags WHERE run_id = ? GROUP BY code, status",
@@ -660,7 +687,7 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
 
   const flagsMatch = path.match(/^\/v1\/admin\/qbank-analysis\/runs\/([A-Za-z0-9_-]{1,64})\/flags$/);
   if (flagsMatch && request.method === "GET") {
-    const run = await loadRun(env, flagsMatch[1]);
+    const run = await loadRunInScope(env, flagsMatch[1], scope);
     if (!run) return json({ error: "Run not found" }, 404, origin, log);
     const cls = ctx.url.searchParams.get("class");
     const status = ctx.url.searchParams.get("status");
@@ -699,7 +726,7 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
 
   const statusMatch = path.match(/^\/v1\/admin\/qbank-analysis\/runs\/([A-Za-z0-9_-]{1,64})\/flags\/([A-Za-z0-9_-]{1,128})\/([a-z_]{1,40})$/);
   if (statusMatch && request.method === "PATCH") {
-    const run = await loadRun(env, statusMatch[1]);
+    const run = await loadRunInScope(env, statusMatch[1], scope);
     if (!run) return json({ error: "Run not found" }, 404, origin, log);
     const body = await ctx.readJson(request);
     const next = String(body?.status ?? "");
@@ -715,7 +742,7 @@ export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Respo
 
   const pauseMatch = path.match(/^\/v1\/admin\/qbank-analysis\/runs\/([A-Za-z0-9_-]{1,64})\/(pause|resume)$/);
   if (pauseMatch && request.method === "POST") {
-    const run = await loadRun(env, pauseMatch[1]);
+    const run = await loadRunInScope(env, pauseMatch[1], scope);
     if (!run) return json({ error: "Run not found" }, 404, origin, log);
     const next = pauseMatch[2] === "pause" ? "paused" : "running";
     await env.DB.prepare("UPDATE qbank_analysis_runs SET status = ?, updated_at = ? WHERE id = ?").bind(next, now(), run.id).run();

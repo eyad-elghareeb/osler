@@ -59,7 +59,7 @@ export function normalizeHost(host: string): string {
  *  never explains itself). */
 const HOSTNAME = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 
-function normalizeCohort(value: unknown): string | null {
+export function normalizeCohort(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const id = value.trim().toLowerCase();
   return COHORT_ID.test(id) ? id : null;

@@ -54,13 +54,42 @@ cohorts exist, so a cohort host reading its own prefix would find nothing and
 fall back to defaults — which is how invite-only would silently switch itself
 off on a subdomain.
 
+## Question banks
+
+The D1 question-bank registry carries a cohort too, so a bank belongs to a batch
+the way content does. `0038_question_banks_cohort.sql` adds `question_banks.cohort_id`
+(default `'default'`, so every existing row belongs to the cohort that created
+it and no backfill pass is needed) and moves slug uniqueness from the column to
+`(cohort_id, slug)`: two batches may each have a "cardiology" bank, and the same
+batch may not have two.
+
+That one is a table rebuild rather than an `ADD COLUMN`, and deliberately: the
+old `slug TEXT NOT NULL UNIQUE` is a column constraint SQLite cannot drop, and
+the uniqueness that matters now is per cohort. The registry is a handful of
+rows, so the rebuild is cheap — the search index's `doc_key` went the other way
+(qualified rather than rebuilt) because that table is large and hot.
+
+The admin routes are scoped by it: a bank created on a cohort's host belongs to
+that cohort, a list answers for the request's cohort, `?cohort=<id>` reads one
+cohort by name and `?cohort=all` is the cross-cohort view staff work in. A bank
+outside the scope answers "not found" — not "forbidden", which would confirm
+the id exists in another cohort — for the list, the patch, the questions read
+and the backfill. A malformed cohort name falls back to the request's own
+cohort, so a typo narrows a view instead of widening it.
+
+The analysis routes follow the bank, not a second column: a run names its
+`bank_id` and nothing else, so the run's cohort is the bank's, and every run
+route — read, flags, flag status, step, pause — loads it through a join on the
+bank and answers "not found" outside the scope. The step route matters most:
+it spends the admin's own model quota, so an id from another cohort must not be
+steppable. The bank list on that screen is scoped the same way, with the same
+`?cohort=` and `?cohort=all` forms.
+
 ## What is not scoped yet
 
-The D1 question-bank registry. It lives on the `v1.1/upgrade-path` branch rather
-than this one, so scoping it here would mean reaching across two branches that
-have not met. The index already carries `kind`, `category` and `pack_uid`, which
-is the shape a bank extractor needs; when the branches merge, the banks get a
-`cohort_id` on the registry row and the same column check in their picker.
+Nothing in the tenant data itself. What is left is per-cohort *presentation*:
+the admin Content Studio and the bank list both default to one cohort and can
+be asked for all, rather than remembering a cohort between screens.
 
 A search that genuinely cannot run — the index tables are missing, or the
 publication state cannot be read — still answers `503` with
@@ -160,7 +189,9 @@ What still needs a real domain, and cannot be proved from the repository:
 existing rows need no backfill) and replaces the published-key unique index with
 one scoped to the cohort. `0034_search_cohorts.sql` adds `search_docs.cohort_id`
 and rebuilds `search_state` with `(cohort_id, category)` as its key, carrying the
-existing rows across as the default cohort. The deploy workflow refuses to deploy
+existing rows across as the default cohort. `0038_question_banks_cohort.sql`
+rebuilds `question_banks` with a `cohort_id` and a `(cohort_id, slug)` unique
+index, carrying the existing rows across as the default cohort. The deploy workflow refuses to deploy
 with migrations pending, so apply them first:
 
 ```bash
@@ -173,6 +204,9 @@ npm run db:migrate --prefix cloudflare/worker
 npm run test:cohort-tenancy
 npm run test:cohort-origins
 npm run test:search-cohorts
+npm run test:search-cohorts-scope
+npm run test:cohort-mint
+npm run test:question-banks-cohorts
 ```
 
 `scripts/test-cohort-tenancy.mjs` bundles `tenant.ts` and `guest-credential.ts`
@@ -188,6 +222,15 @@ still never see each other's stem, that a rebuild for one cohort leaves the
 other's state row exactly where it was, that a withdrawal deletes only its own
 cohort's rows, and that the default cohort's keys and state are what they were
 before cohorts existed.
+
+`scripts/test-question-banks-cohorts.mjs` drives the real admin routes against a
+real SQLite database built from the real migrations: the migration puts every
+pre-cohort row in the default cohort, two cohorts may use one slug, a list
+answers for the request's cohort with `?cohort=<id>` and `?cohort=all` as the
+explicit wider views, a bank outside the scope is not found for patch, questions
+and backfill, a malformed cohort name narrows rather than widens, and a fresh
+schema built by `ensureQuestionBankSchema` has the same columns and the same
+per-cohort uniqueness as a migrated one.
 
 `scripts/test-cohort-origins.mjs` drives the origin rule with real `Request`
 objects and the same resolution the fetch handler performs: each configured
