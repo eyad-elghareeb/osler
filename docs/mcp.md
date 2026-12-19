@@ -208,6 +208,7 @@ bearer_token_env_var = "OSLER_MCP_TOKEN"
 | `tracker_organize` | Bulk planner edits: move between lanes / set status / set due date / set subject / set field value / rename / notes / tick a checklist row / promote a row to its own card / delete (tombstone cascade), pushed through the sync write path |
 | `notes_search` | Full-text search over the owner's own notes |
 | `content_search` | Content catalog search over manifest indexes — titles, paths, counts; never bodies |
+| `search_published_questions` | Full-text search over published question text (stems, options, explanations, tags) through the instance's own search index — the one the app's search box uses. Typo-tolerant, one snippet per hit, ≤20 hits per call, published manifests only. Reports `built`/`stale` so "not indexed yet" never reads as "not published" |
 | `question_read` | Read up to 5 stems of ONE pack (`2` default per call); `correct`/`explanation` redacted unless `reveal: true`, and reveal only reflects what the owner already attempted |
 | `attempt_summary` | The owner's own session history: accuracy, tutor/timed mode, duration; per-attempt rows + aggregates |
 
@@ -240,12 +241,13 @@ Authoring surface (default `content_admin` scope):
 | `get_instance_overview` | Orient a session: scope, content counts by status + engine, pending total, content version |
 | `list_content_objects` | List objects, filterable by status / engine type / language / title, paginated |
 | `search_content` | Title search with engine / status (incl. rejected) / language / limit filters |
-| `get_content_object` | Fetch one object with its body |
-| `bulk_get_content_objects` | Fetch up to 50 objects by id, one bad id fails inline |
+| `get_content_object` | Fetch one object with its body, or one `jsonPointer` slice of a JSON body (valid JSON, plus `updatedAt` for the follow-up patch) |
+| `bulk_get_content_objects` | Fetch up to 50 objects by id, one bad id fails inline; one `jsonPointer` sweeps all of them for a single field |
 | `create_content_draft` | Create an empty draft (prefer the batch tool for new packs) |
 | `create_content_pack` | **Batch:** draft + body (≤2 MB, inline or `bodyUploadId`) + up to 50 assets + optional validation + optional submit/publish |
 | `bulk_create_content_packs` | Up to 10 packs per call, one bad pack fails inline |
 | `update_draft_body` | Replace a draft's body (≤2 MB, inline or `bodyUploadId`) |
+| `patch_draft_body` | Surgical draft edit: JSON-pointer `set`/`remove` or unique find/`replace` ops, indentation preserved, `expectedUpdatedAt` REQUIRED, `dryRun` to preview. Writes through the same path as `update_draft_body` |
 | `bulk_update_draft_bodies` | Up to 20 bodies per call, one bad item fails inline |
 | `stage_upload` / `list_uploads` / `delete_upload` | Stage a file for later use as a body or an asset; list and remove staged files |
 | `bulk_set_titles` / `bulk_set_target_paths` | Rename / re-path up to 20 packs per call |
@@ -267,8 +269,45 @@ Authoring surface (default `content_admin` scope):
 
 Admin-only tools (`admin` scope): `publish_content`, `approve_content` / `bulk_approve_content`, `reject_content` / `bulk_reject_content` (per-item reasons), `unpublish_content`, `delete_content_object` / `bulk_delete_content_objects` (two-step confirm), `update_published_content` (whole-body hotfix; the `bodySha1` concurrency guard is REQUIRED — read the file with `read_content_file` first and pass its `bodySha1` back as `expectedCurrentBody`), `patch_published_content` (surgical hotfix: JSON-pointer set/remove or unique find/replace instead of re-uploading the body; same required sha, and pointer ops refuse serializations the patcher cannot regenerate byte-exactly — fall back to replace ops there), both hotfix tools accept `silent: true` to skip the student "questions changed" alert (default: notify when edited questions are detected), `update_article_metadata`, `smart_update_manifest`, `read_config` / `update_config` (≤1 MB), `get_audit_trail`, `get_analytics_overview`, `get_js_errors`, `list_tickets` / `get_ticket` / `update_ticket` (support-ticket triage: read → fix → reply/resolve with version-guarded updates; the reply is mirrored into the student's support thread and a retried identical reply dedupes by content, while a failed mirror is reported as `threadSynced:false` with a warning instead of passing silently).
 
-The server also exposes **prompts** — these surface in the client's slash
-(`/`) menu (Claude, Cursor, Codex, …) as ready-made workflows:
+## What a call costs
+
+Measured against this repo's own harness (`src/__tests__/mcp-surgical.test.ts`
+and the registry in `mcp/tools.ts`), not estimated:
+
+| Surface | Size |
+|---|---|
+| `tools/list` for an authoring token | 83 tools, 61.5 KB (~15.4k tokens) |
+| `initialize` instructions (authoring) | 22.9 KB (~5.7k tokens) |
+| Every `tools/call` response | the payload twice — once as `content[].text`, once as `structuredContent` (~2.1x the raw JSON on the wire) |
+
+So an authoring session spends ~21k tokens before the first useful call, and
+every answer costs double. Both are known and deliberate for now (the doubled
+response is what makes every client work); treat them as the floor, not the
+budget.
+
+The per-operation costs are what a tool can control, and one of them dominated:
+editing a field in a pack used to mean moving the whole body both ways.
+
+| One explanation edit in a 176 KB / 400-question pack | Wire traffic |
+|---|---|
+| `get_content_object` (whole body) + `update_draft_body` | 597 KB (~149k tokens) |
+| `get_content_object` (`jsonPointer`) + `patch_draft_body` | 1.9 KB (~490 tokens) |
+
+That is ~307x on the same edit, and it is what makes a pack at the 2 MB cap
+editable at all — the whole-body path does not fit in a context window.
+`patch_published_content` has always worked this way for live files; drafts now
+have the same pair.
+
+Two more rules that keep a call small, both already enforced:
+
+- **A truncated body is not a partial answer.** `maxChars` cuts mid-token, so a
+  truncated JSON body cannot be parsed or re-sent. For JSON use `jsonPointer`.
+- **Push filters down.** `list_content_objects` filters status/engine/language/
+  title in SQL, `search_published_questions` matches in the index, and
+  `question_read` reads only the page window it was asked for — none of them
+  return a set for the caller to sift.
+
+The server also exposes **prompts** — these surface in the client's slash(`/`) menu (Claude, Cursor, Codex, …) as ready-made workflows:
 
 | Prompt | Purpose |
 |---|---|

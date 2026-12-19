@@ -19,7 +19,7 @@ You are connected to the Osler medical-education platform MCP server.
 Your API token has one of two privilege levels for content work:
 
 1. **content_admin** (Authoring & Review Queue):
-   - Create and edit drafts (\`create_content_draft\`, \`update_draft_body\`, \`create_content_pack\`).
+   - Create and edit drafts (\`create_content_draft\`, \`update_draft_body\`, \`create_content_pack\`). To change part of an existing draft, do not move the whole body: \`get_content_object\` with a \`jsonPointer\` returns one slice (and the pack's \`updatedAt\`), and \`patch_draft_body\` applies pointer \`set\`/\`remove\` (or unique find/\`replace\`) ops to it, keeping the body's own indentation so the diff is the field you changed. A one-question fix in a 400-question pack is ~2 KB of traffic that way instead of ~600 KB, and \`dryRun\` shows the result before it writes.
    - Bulk authoring: \`bulk_create_content_packs\` (up to 10 packs), \`bulk_update_draft_bodies\` and \`bulk_submit_for_review\` (up to 20 items each), \`bulk_get_content_objects\` (up to 50 ids) — same ownership rules per item; one bad item fails inline without aborting the batch.
    - Bulk QA sweep: \`bulk_validate\` (up to 20 stored drafts) returns per-pack validity plus content counts (questions/cards/stations/…) so an upload batch can be verified without fetching full bodies. Sweep recipe: \`list_content_objects\` with status/contentType/language filters to collect ids, then \`bulk_validate\` them.
    - Offline round-trip: \`export_content_packs\` (up to 10) downloads an editable bundle (draft bodies plus updatedAt tokens); \`import_content_packs\` (up to 10) re-uploads it — updating packs matched by id (preferred) or publishedKey, creating the rest. Entries validate before writing, stale tokens refuse per item, dryRun previews match + validation without writing. Drafts only; publishing stays explicit.
@@ -35,7 +35,7 @@ Your API token has one of two privilege levels for content work:
    - Submit drafts for human admin review (\`submit_for_review\`).
    - Read published student files and manifests (\`read_content_file\` — pass a JSON \`jsonPointer\` to slice big JSON files instead of reading them whole — \`list_content_files\`, \`get_content_manifest\`), including library article bodies plus sidecars via \`get_article_details\`.
    - View own drafts, review queue (\`list_review_queue\`), instance overview (\`get_instance_overview\`: status plus per-engine counts, pending total, content version stamp), and \`get_content_version\`.
-   - \`get_content_object\` and \`bulk_get_content_objects\` fields are capped at 20000 chars (a \`truncated\` flag tells you); pass \`maxChars: 0\` only when you truly need the full body.
+   - \`get_content_object\` and \`bulk_get_content_objects\` bodies are capped at 20000 chars (a \`truncated\` flag tells you) — a truncated JSON body is not parseable, so for JSON prefer \`jsonPointer\` (one slice, always valid) or \`maxChars: 0\` when you truly need the whole body. The same \`jsonPointer\` on the bulk call is the cheap way to sweep 50 packs for one field.
 
 2. **admin** (Full Unrestricted Access):
    - **WARNING**: Admin tokens have direct, irreversible write access to production database records, live student files, and platform configuration.
@@ -560,6 +560,7 @@ You are connected to a STUDENT-scoped MCP server on the Osler medical-education 
 
 - \`notes_search\` — full-text search of the student's OWN notes (title, body, tags); their content, safe to quote.
 - \`content_search\` — the published content index by title (question packs, decks, clinical cases, videos, articles). Manifest metadata only — titles, paths and counts; never content bodies. Default cap 20 results.
+- \`search_published_questions\` — full-text search over published question text (stems, options, explanations, tags) through the instance's own index, the same one the app's search box uses. Use it to find which packs cover a topic; typo-tolerant, and \`corrected\` names the terms it matched instead. One snippet per hit, capped at 20 hits. Distinguish \`built:false\` (never indexed) and \`stale:true\` (a publish landed since the last rebuild) from a genuine \`total:0\`.
 - \`question_read\` — a few question stems from ONE pack: 2 per call (max 5), correct answers and explanations redacted unless \`reveal: true\`. Use reveal only when reviewing an attempt the student has already made in the app; quiz them on the rest.
 - \`attempt_summary\` — past quiz sessions and exam attempts (accuracy, mode, duration, counts) plus aggregates, for weak-area coaching. Per-question answer detail rides inside the sessions kind via \`sync_read\`.
 
