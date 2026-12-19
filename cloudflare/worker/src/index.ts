@@ -3087,8 +3087,18 @@ export async function regenerateManifestForCategory(env: Env, category: string, 
     // instead of `images/`.
     const info = folders.get(path)!;
     const parentPath = path.slice(0, path.length - seg.length - 1);
+    const rolled = info.images.map((n) => (seg === "media" ? `media/${n}` : n));
     const parent = folders.get(parentPath);
-    if (parent) parent.images.push(...info.images.map((n) => seg === "media" ? `media/${n}` : n));
+    if (parent) {
+      parent.images.push(...rolled);
+    } else if (rolled.length) {
+      // The parent holds no data files of its own, so the listing never
+      // created it - but its asset folder still has to land somewhere. Create
+      // the parent and let the node builder below give it a node: without
+      // this, a full rebuild silently drops the images of a folder whose last
+      // data file was deleted, while the incremental writer keeps them.
+      folders.set(parentPath, { files: [], images: [...rolled], sizes: {}, etags: {} });
+    }
     folders.delete(path);
   }
   const parentType = CATEGORY_TYPE_MAP[category] || null;
@@ -3529,7 +3539,10 @@ async function buildFolderNode(
     images,
     items: [],
     packCount: 1,
-    fileMeta: freshMetas,
+    // An empty cache map is noise in a document that ships to every client;
+    // omit it so a node with no files is byte-identical whichever writer
+    // produced it (the incremental pass drops the map when it empties).
+    ...(Object.keys(freshMetas).length ? { fileMeta: freshMetas } : {}),
     ...aggregate,
   };
   if (stale) node.countsStale = true;

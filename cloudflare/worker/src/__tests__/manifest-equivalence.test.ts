@@ -242,13 +242,11 @@ describe("manifest writers agree", () => {
     expect(findNode(unranked, "notes")?.order).toBeUndefined();
   });
 
-  // KNOWN DIVERGENCE, same tree, second symptom: a full rebuild of a folder
-  // whose last direct file was deleted drops the folder's images, because the
-  // asset-folder roll-up looks up the parent in `folders` and that parent no
-  // longer exists once it holds no data files. The incremental path keeps
-  // them, so the two paths disagree in the other direction too.
-  // Flip this to `it` when the fix lands.
-  it.fails("a full rebuild keeps a folder's images after its last direct file is deleted", async () => {
+  // Regression, same tree, second symptom: a full rebuild used to drop the
+  // folder's images once its last data file was deleted, because the asset
+  // roll-up looked the parent up in the folder map and the parent was no
+  // longer there. Both writers now keep them.
+  it("a full rebuild keeps a folder's images after its last direct file is deleted", async () => {
     // The sidecar goes too: while any object sits directly under the folder,
     // the folder stays in the rebuild's map and the roll-up has a parent to
     // attach to. It is the empty-folder-with-images case that loses them.
@@ -259,6 +257,24 @@ describe("manifest writers agree", () => {
     const notes = findNode(manifest, "notes");
     expect(notes).toBeTruthy();
     expect(notes.images).toContain("pic.png");
+  });
+
+  it("both writers agree after the folder is emptied", async () => {
+    // The property that matters: whichever writer runs last, a student sees
+    // the same tree. This is the delete case end to end, not one assertion per
+    // writer, so making one match the other by weakening it cannot pass.
+    const bucket = fakeBucket(tree());
+    await fullRebuild(bucket, "library");
+    bucket.store.delete("content-files/library/notes/beta.md");
+    bucket.store.delete("content-files/library/notes/beta.meta.json");
+    const incremental = await updateManifestIncremental(envFor(bucket), "library", ["content-files/library/notes/beta.md"]);
+
+    const without: Record<string, string> = tree();
+    delete without["content-files/library/notes/beta.md"];
+    delete without["content-files/library/notes/beta.meta.json"];
+    const full = await fullRebuild(fakeBucket(without), "library");
+
+    expect(stable(incremental)).toEqual(stable(full));
   });
 
   it("stamps a version on both paths", async () => {
