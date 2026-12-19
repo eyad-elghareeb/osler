@@ -138,7 +138,7 @@ async function seed(db: D1Database) {
     .run();
   await db
     .prepare(
-      `CREATE TABLE content_edit_events (id INTEGER PRIMARY KEY AUTOINCREMENT, pack_uid TEXT NOT NULL, pack_title TEXT NOT NULL, category TEXT NOT NULL, content_version TEXT NOT NULL, changes_json TEXT NOT NULL, changed_total INTEGER NOT NULL, created_at INTEGER NOT NULL)`,
+      `CREATE TABLE content_edit_events (id INTEGER PRIMARY KEY AUTOINCREMENT, pack_uid TEXT NOT NULL, pack_title TEXT NOT NULL, category TEXT NOT NULL, content_version TEXT NOT NULL, changes_json TEXT NOT NULL, changed_total INTEGER NOT NULL, created_at INTEGER NOT NULL, cohort_id TEXT NOT NULL DEFAULT 'default')`,
     )
     .run();
   const t = Date.now();

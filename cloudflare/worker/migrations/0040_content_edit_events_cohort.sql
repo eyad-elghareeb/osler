@@ -1,0 +1,21 @@
+-- 0040: the edit-events feed learns which cohort it is about.
+--
+-- GET /v1/content/edit-events is a cross-cohort read without this: the table
+-- had no cohort column, so every reader on every cohort host received the
+-- publish feed of every cohort, including each changed question's stem and its
+-- before/after field values. The read is now filtered and the insert stamps the
+-- request cohort.
+--
+-- Additive and safe in either order, which is what the runbook requires:
+--   * Applied before the Worker, the column exists with its default and the old
+--     Worker simply never writes or reads it.
+--   * Applied after the Worker, the new Worker would fail on the column - so
+--     migrations still go first. Nothing here rewrites a row.
+--
+-- Existing rows are attributed to the default cohort BY CONVENTION, NOT BY FACT.
+-- They predate cohorts and carry no record of which cohort published the pack,
+-- so on an instance that has been running more than one cohort they are a
+-- best guess. Do not read this column on an old row as evidence of where the
+-- pack actually lived; the pack's storage prefix is the only record of that.
+ALTER TABLE content_edit_events ADD COLUMN cohort_id TEXT NOT NULL DEFAULT 'default';
+CREATE INDEX IF NOT EXISTS idx_content_edit_events_cohort ON content_edit_events(cohort_id, id);

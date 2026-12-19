@@ -7015,7 +7015,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       newId: () => id(),
       // A bank belongs to a cohort like the rest of the tenant data, so the
       // registry needs the request's cohort on every call. `?cohort=all` is how
-      // staff take the cross-cohort view.
+      // staff take the cross-cohort view - and it carries writes too, on
+      // purpose: an admin is cohort-exempt here as on the content layer, so the
+      // same scope decides the by-id PATCH and the backfill apply. The role gate
+      // (isAdmin, inside the handler) is what keeps that narrow.
       cohort: env.COHORT ?? DEFAULT_COHORT,
       cohortDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
     };

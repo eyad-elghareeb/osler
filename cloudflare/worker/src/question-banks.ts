@@ -92,6 +92,19 @@ export const QUESTION_BANK_STATUSES = ["draft", "open", "closed"] as const;
  */
 export interface CohortScope { all: boolean; cohort: string; clause: string; params: string[] }
 
+/**
+ * Which cohort a question-bank request may see.
+ *
+ * `?cohort=all` is the staff view, and it is NOT read-only: the same scope is
+ * what the by-id PATCH and the backfill apply check, so naming it lets an admin
+ * change a bank that belongs to another cohort. That is deliberate. An admin is
+ * cohort-exempt on this instance the same way they are on the content layer -
+ * the studio is instance-wide and an admin working across years is the job - and
+ * the alternative (a read-only all-view with a separate write switch) would put
+ * two answers to "which cohort is this" in one handler. The narrowing that keeps
+ * this safe is the role, not the scope: only isAdmin reaches these routes at all
+ * (see handleQuestionBankRoutes), and content_admin does not.
+ */
 export function bankCohortScope(ctx: { cohort: string; cohortDefault: string; url: URL }, requested?: string | null): CohortScope {
   const raw = typeof requested === "string" ? requested.trim().toLowerCase() : "";
   const fallback = normalizeCohort(ctx.cohort) ?? normalizeCohort(ctx.cohortDefault) ?? "default";

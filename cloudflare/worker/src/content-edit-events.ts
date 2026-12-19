@@ -24,6 +24,14 @@ export type EditField =
   | "modelAnswer"
   | "rubric";
 
+/** The cohort a feed row belongs to. The request's own cohort is the
+ *  authority, exactly as it is for storage keys: a row is written and read for
+ *  the host that carried the request, never for the caller's account. */
+function editCohort(env: any): string {
+  const raw = typeof env?.COHORT === "string" ? env.COHORT.trim().toLowerCase() : "";
+  return raw || DEFAULT_COHORT;
+}
+
 export interface QuestionEdit {
   qid: string;
   /** First ~160 chars of the question, for the notification row. */
@@ -313,8 +321,8 @@ export async function recordContentEditEvent(
   try {
     await env.DB.prepare(
       `INSERT INTO content_edit_events
-        (pack_uid, pack_title, category, content_version, changes_json, changed_total, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        (pack_uid, pack_title, category, content_version, changes_json, changed_total, created_at, cohort_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         input.packUid,
@@ -324,6 +332,7 @@ export async function recordContentEditEvent(
         JSON.stringify(capEdits(input.edits)),
         input.changedTotal,
         Date.now(),
+        editCohort(env),
       )
       .run();
     await env.DB.prepare(
@@ -343,13 +352,17 @@ export async function listContentEditEvents(
   since: number,
 ): Promise<{ events: ContentEditEventRow[]; latestId: number; unchanged: boolean } | null> {
   try {
-    const max = await env.DB.prepare("SELECT MAX(id) AS id FROM content_edit_events").first<{ id: number | null }>();
+    // Both the watermark and the window are the request cohort's. A global
+    // MAX(id) would also make another cohort's publish look like "something
+    // changed" to a reader whose own feed did not move.
+    const cohort = editCohort(env);
+    const max = await env.DB.prepare("SELECT MAX(id) AS id FROM content_edit_events WHERE cohort_id = ?").bind(cohort).first<{ id: number | null }>();
     const latestId = max?.id ?? since;
     if (latestId <= since) return { events: [], latestId: since, unchanged: true };
     const rows = await env.DB.prepare(
-      "SELECT * FROM content_edit_events WHERE id > ? ORDER BY id ASC LIMIT ?",
+      "SELECT * FROM content_edit_events WHERE id > ? AND cohort_id = ? ORDER BY id ASC LIMIT ?",
     )
-      .bind(since, MAX_LIST)
+      .bind(since, cohort, MAX_LIST)
       .all<ContentEditEventRow>();
     return { events: rows.results ?? [], latestId, unchanged: false };
   } catch {

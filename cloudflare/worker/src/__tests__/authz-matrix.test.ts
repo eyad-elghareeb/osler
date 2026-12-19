@@ -79,6 +79,11 @@ async function seed() {
   for (const t of ["users", "sessions", "content_objects", "entitlements", "content_edit_events"]) await db.prepare(`DROP TABLE IF EXISTS ${t}`).run();
   await db.prepare(`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, display_name TEXT, role TEXT, email TEXT, cohort_id TEXT, sync_shard INTEGER, created_at INTEGER, updated_at INTEGER, has_password INTEGER DEFAULT 1, email_verified_at INTEGER)`).run();
   await db.prepare(`CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, token_hash TEXT, expires_at INTEGER, created_at INTEGER, revoked_at INTEGER, user_agent TEXT, last_seen_at INTEGER)`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS content_edit_events (id INTEGER PRIMARY KEY AUTOINCREMENT, pack_uid TEXT, pack_title TEXT, category TEXT, content_version TEXT, changes_json TEXT, changed_total INTEGER, created_at INTEGER, cohort_id TEXT NOT NULL DEFAULT 'default')`).run();
+  await db.prepare("INSERT INTO content_edit_events (pack_uid, pack_title, category, content_version, changes_json, changed_total, created_at) VALUES (?,?,?,?,?,?,?)")
+    .bind("qbank/pack-a", "Pack A", "qbank", "v1", "[]", 3, Date.now()).run();
+  await db.prepare("INSERT INTO content_edit_events (pack_uid, pack_title, category, content_version, changes_json, changed_total, created_at, cohort_id) VALUES (?,?,?,?,?,?,?,?)")
+    .bind("qbank/pack-2027", "Pack 2027", "qbank", "v1", "[]", 2, Date.now(), "2027").run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS mcp_oauth_clients (client_id TEXT PRIMARY KEY, client_name TEXT, redirect_uris TEXT, created_at INTEGER)`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS mcp_oauth_codes (code_hash TEXT PRIMARY KEY, client_id TEXT, user_id TEXT, scope TEXT, redirect_uri TEXT, code_challenge TEXT, expires_at INTEGER, created_at INTEGER, used_at INTEGER)`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS auth_identities (id TEXT PRIMARY KEY, provider TEXT, provider_subject TEXT, user_id TEXT, provider_email TEXT, created_at INTEGER)`).run();
@@ -888,5 +893,143 @@ describe("MCP OAuth consent and realtime tickets", () => {
     console.log(`[realtime] upgrade after revocation -> ${dead.status}`);
     expect(dead.status).toBe(401);
     await testEnv.DB.prepare("UPDATE sessions SET revoked_at = NULL WHERE id = ?").bind(`s-${principals.studentC.id}`).run();
+  });
+});
+
+describe("content access beyond the manifest: search, edit-events and /v1/content/", () => {
+  const ROUTES = ["/v1/search?q=cardio", "/v1/content/edit-events?since=0", "/v1/content/qbank/pack-a/pack.json"];
+
+  async function mintGuest(host: string) {
+    const res = await worker.fetch(new Request(`https://${host}/v1/guest/token`, {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" },
+      body: "{}",
+    }), env, ctx);
+    const body: any = await res.json();
+    return (body?.token ?? body?.guestToken ?? body?.guest?.token) as string;
+  }
+
+  function asGuest(guest: string, path: string, host: string) {
+    return worker.fetch(new Request(`https://${host}${path}`, {
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "x-osler-guest": guest },
+    }), env, ctx);
+  }
+
+  it("an anonymous caller reaches none of the three", async () => {
+    for (const path of ROUTES) {
+      const res = await worker.fetch(new Request(`https://worker.example${path}`, {
+        headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9" },
+      }), env, ctx);
+      console.log(`[content] anon ${path} -> ${res.status}`);
+      expect(res.status).toBe(401);
+    }
+  });
+
+  it("a guest credential minted on the default host still browses on it", async () => {
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
+    const guest = await mintGuest("worker.example");
+    expect(guest).toBeTruthy();
+    for (const path of ROUTES) {
+      const res = await asGuest(guest, path, "worker.example");
+      // Not 401/403 is what proves the gate opened. The status after that is
+      // whatever the underlying read returns in this harness (search and the
+      // content bucket are not seeded here), so it is logged, not asserted.
+      console.log(`[content] default-host guest ${path} -> ${res.status}`);
+      expect([401, 403]).not.toContain(res.status);
+    }
+  });
+
+  it("that same credential is refused on the 2027 host", async () => {
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
+    const guest = await mintGuest("worker.example");
+    for (const path of ROUTES) {
+      const res = await asGuest(guest, path, "d2027.example.com");
+      console.log(`[content] default-minted guest on 2027 host ${path} -> ${res.status}`);
+      expect(res.status).toBe(401);
+    }
+  });
+
+  it("a 2027 guest credential browses the 2027 host", async () => {
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
+    const guest = await mintGuest("d2027.example.com");
+    expect(guest).toBeTruthy();
+    for (const path of ROUTES) {
+      const res = await asGuest(guest, path, "d2027.example.com");
+      console.log(`[content] 2027 guest on 2027 host ${path} -> ${res.status}`);
+      expect([401, 403]).not.toContain(res.status);
+    }
+  });
+
+  it("a default-cohort student is refused the 2027 host", async () => {
+    for (const path of ROUTES) {
+      const res = await call(env, "studentA", "GET", path, undefined, "d2027.example.com");
+      console.log(`[content] default student on 2027 host ${path} -> ${res.status}`);
+      expect(res.status).toBe(401);
+    }
+  });
+
+  it("a 2027 student browses the 2027 host", async () => {
+    for (const path of ROUTES) {
+      const res = await call(env, "studentB", "GET", path, undefined, "d2027.example.com");
+      console.log(`[content] 2027 student on 2027 host ${path} -> ${res.status}`);
+      expect([401, 403]).not.toContain(res.status);
+    }
+  });
+
+  it("a 2027 student on the DEFAULT host reads it, and that is the documented rule", async () => {
+    // tenant.ts:191 - on the default-cohort host any signed-in student reads,
+    // whatever their cohort_id, which is the pre-cohort behaviour an instance
+    // that only uses cohort_id for exam grouping depends on. Pinned so a change
+    // to that rule cannot happen silently; it is a read, never a write.
+    for (const path of ROUTES) {
+      const res = await call(env, "studentB", "GET", path);
+      console.log(`[content] 2027 student on default host ${path} -> ${res.status}`);
+      expect([401, 403]).not.toContain(res.status);
+    }
+  });
+});
+
+describe("the edit-events feed is per cohort", () => {
+  async function guestOn(host: string) {
+    const minted = await worker.fetch(new Request(`https://${host}/v1/guest/token`, {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" },
+      body: "{}",
+    }), env, ctx);
+    const body: any = await minted.json();
+    return (body?.token ?? body?.guestToken ?? body?.guest?.token) as string;
+  }
+
+  async function feed(host: string, who: { guest?: string; session?: string }) {
+    const res = await worker.fetch(new Request(`https://${host}/v1/content/edit-events?since=0`, {
+      headers: {
+        origin: ALLOWED,
+        "cf-connecting-ip": "203.0.113.9",
+        ...(who.guest ? { "x-osler-guest": who.guest } : {}),
+        ...(who.session ? { authorization: `Bearer ${who.session}` } : {}),
+      },
+    }), env, ctx);
+    const text = await res.text();
+    return { status: res.status, text };
+  }
+
+  it("a 2027 reader gets only the 2027 rows", async () => {
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
+    const guest = await guestOn("d2027.example.com");
+    const out = await feed("d2027.example.com", { guest });
+    console.log(`[edits] 2027 guest -> ${out.status} ${out.text.slice(0, 240)}`);
+    expect(out.status).not.toBe(401);
+    expect(out.text).toContain("qbank/pack-2027");
+    expect(out.text).not.toContain("qbank/pack-a");
+  });
+
+  it("a default reader gets only the default rows", async () => {
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
+    const guest = await guestOn("worker.example");
+    const out = await feed("worker.example", { guest });
+    console.log(`[edits] default guest -> ${out.status} ${out.text.slice(0, 240)}`);
+    expect(out.status).not.toBe(401);
+    expect(out.text).toContain("qbank/pack-a");
+    expect(out.text).not.toContain("qbank/pack-2027");
   });
 });
