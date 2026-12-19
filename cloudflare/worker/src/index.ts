@@ -10931,9 +10931,14 @@ function parseAuditDetail(raw: unknown): unknown {
 
   if (path === "/v1/admin/billing/access") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    // An admin knows a username, not a row id, so both are accepted: the id the
+    // panel got from a previous lookup, or the username typed into the box.
     const userId = (url.searchParams.get("userId") ?? "").trim();
-    if (!userId) return json({ error: "userId is required" }, 400, origin, log);
-    const user = await env.DB.prepare("SELECT id, username, cohort_id FROM users WHERE id = ?").bind(userId).first<{ id: string; username: string; cohort_id: string | null }>();
+    const username = (url.searchParams.get("username") ?? "").trim();
+    if (!userId && !username) return json({ error: "userId or username is required" }, 400, origin, log);
+    const user = userId
+      ? await env.DB.prepare("SELECT id, username, cohort_id FROM users WHERE id = ?").bind(userId).first<{ id: string; username: string; cohort_id: string | null }>()
+      : await env.DB.prepare("SELECT id, username, cohort_id FROM users WHERE lower(username) = lower(?)").bind(username).first<{ id: string; username: string; cohort_id: string | null }>();
     if (!user) return json({ error: "Not found" }, 404, origin, log);
     const billing = billingSettings();
     const rows = await readEntitlementsForUser(env.DB, user.id, user.cohort_id ?? null);

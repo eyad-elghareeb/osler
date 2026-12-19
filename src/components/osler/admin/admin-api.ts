@@ -762,6 +762,21 @@ export const adminApi = {
   listInvites:     ()                            => req<{ invites: AdminInvite[] }>("/v1/admin/invites"),
   createInvite:    (input: { cohortId?: string; note?: string | null; maxUses?: number; expiresInDays?: number }) => req<AdminInviteMinted>("/v1/admin/invites", "POST", input),
   revokeInvite:    (id: string)                  => req<{ ok: boolean }>("/v1/admin/invites/revoke", "POST", { id }),
+
+  // Paid access (admin only). The plans are what the instance sells; the grants
+  // are who has been given it. A hand grant is a money path, so the Worker
+  // audits every one of these calls.
+  billingPlans:    ()                            => req<{ billing: AdminBilling }>("/v1/admin/billing/plans"),
+  saveBillingPlans: (billing: AdminBilling)      => req<{ ok: boolean; billing: AdminBilling }>("/v1/admin/billing/plans", "PUT", billing),
+  userAccess:      (query: { userId?: string; username?: string }) => {
+    const params = new URLSearchParams();
+    if (query.userId) params.set("userId", query.userId);
+    if (query.username) params.set("username", query.username);
+    return req<AdminAccessView>(`/v1/admin/billing/access?${params.toString()}`);
+  },
+  grantEntitlement: (input: { subjectType: "user" | "cohort"; subjectId: string; kind: "plan" | "pack"; planId?: string; packId?: string; expiresInDays?: number; note?: string | null }) =>
+    req<{ ok: boolean; id: string; extended: boolean }>("/v1/admin/entitlements", "POST", input),
+  revokeEntitlement: (id: string) => req<{ ok: boolean }>(`/v1/admin/entitlements/${encodeURIComponent(id)}`, "DELETE"),
   listAccessRequests: (all?: boolean)            => req<{ requests: AdminAccessRequest[] }>(`/v1/admin/access/requests${all ? "?status=all" : ""}`),
   decideAccessRequest: (id: string, decision: "approve" | "deny") => req<AdminAccessDecision>("/v1/admin/access/requests/decide", "POST", { id, decision }),
 
@@ -2332,6 +2347,59 @@ export interface AdminInstanceHealth {
   database: { ok: boolean; users: number | null; invites: number | null };
   storage: { ok: boolean; bound: boolean };
   now: number;
+}
+
+
+/** A tier an operator sells. The price is a label the admin types, not a
+ *  number this client ever charges: payments are taken outside the app and an
+ *  admin grants the plan by hand. */
+export interface AdminBillingPlan {
+  id: string;
+  name: string;
+  priceLabel: string;
+  aiAllowance?: { tokensPerDay?: number; usdPerDay?: number };
+  storageBytes?: number;
+  packIds?: string[];
+}
+
+/** The four switches a paid page can turn on. None of them stops a screenshot;
+ *  they stop casual copying, and the server owns them, not the browser. */
+export interface AdminBillingProtection {
+  blockCopy: boolean;
+  blockPrint: boolean;
+  blockSelect: boolean;
+  blockContextMenu: boolean;
+}
+
+export interface AdminBilling {
+  plans: AdminBillingPlan[];
+  paidPacks: string[];
+  protection: AdminBillingProtection;
+}
+
+export interface AdminEntitlement {
+  id: string;
+  subject_type: "user" | "cohort";
+  subject_id: string;
+  kind: "plan" | "pack";
+  item_key: string;
+  source: string;
+  note: string | null;
+  granted_by: string | null;
+  granted_at: number;
+  expires_at: number | null;
+  revoked_at: number | null;
+}
+
+/** What GET /v1/admin/billing/access resolves for one student. The Worker
+ *  computes it; the panel only displays it. */
+export interface AdminAccessView {
+  userId: string;
+  username: string;
+  cohortId: string | null;
+  plan: { id: string; name: string; priceLabel: string; expiresAt: number | null } | null;
+  packs: string[];
+  entitlements: AdminEntitlement[];
 }
 
 export interface AdminAccessPreview {
