@@ -1735,12 +1735,18 @@ export function startCloudSync(session: CloudSession): () => void {
           lastSyncAt = 0;
           forceReconcile = true;
         } else if (error.status === 413) {
-          // Storage ceiling (25MB quota or one oversized document): this only
-          // clears when the user frees space, so the 30s expo retry would
-          // just hammer a permanent refusal forever. Back way off, keep
-          // everything dirty so the data lands the moment space frees, and
-          // surface the reason once per session — otherwise the widget sits
-          // on "offline" with no hint why.
+          // The per-user storage ceiling (25MB by default). This only clears
+          // when the user frees space, so the 30s expo retry would just hammer
+          // a permanent refusal forever. Back way off, keep everything dirty so
+          // the data lands the moment space frees, and surface the reason once
+          // per session — otherwise the widget sits on "offline" with no hint
+          // why.
+          //
+          // An oversized DOCUMENT is not this case: the worker answers that
+          // with 400 ("too large after merge") and the 400 branch below
+          // quarantines the kind. Segmented kinds no longer hit either — they
+          // split into another row — so what reaches here is the user's own
+          // quota, and the fix is deleting progress, not deleting records.
           retryDelayOverrideMs = QUOTA_RETRY_DELAY_MS;
           notifySyncStatus("offline");
           window.dispatchEvent(new CustomEvent("osler-cloud-sync-error", { detail: { error: error.message, status: 413 } }));

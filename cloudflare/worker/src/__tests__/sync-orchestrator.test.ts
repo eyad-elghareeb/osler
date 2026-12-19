@@ -34,8 +34,13 @@ describe("sync orchestrator: kind mapping", () => {
     expect(isSegmentRow("qbank:1")).toBe(true);
     expect(isSegmentRow("qbank:10")).toBe(true);
     expect(isSegmentRow("sessions:1")).toBe(true);
-    expect(isSegmentRow("flashcards:1")).toBe(false);
+    // flashcards joined the segmented set when notes did: every per-user kind
+    // that grows with use has to split, or it 400s at 2MB and can never shrink
+    // itself back under the cap (see sync-segmentation-coverage.test.ts).
+    expect(isSegmentRow("flashcards:1")).toBe(true);
+    // A plain row is not a numbered segment, whatever kind it belongs to.
     expect(isSegmentRow("flashcards")).toBe(false);
+    expect(isSegmentRow("notes")).toBe(false);
     expect(baseKindOfRow("qbank:3")).toBe("qbank");
     expect(baseKindOfRow("qbank")).toBe("qbank");
     expect(baseKindOfRow("sessions")).toBe("sessions");

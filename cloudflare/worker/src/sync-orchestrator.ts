@@ -17,30 +17,59 @@
 
 import { MAX_DOCUMENT_BYTES } from "./sync-docs";
 
-/** Kinds whose documents are segmented across multiple rows. qbank (quiz
- *  progress), sessions (attempt history) and annotations (every stroke on
- *  every page) are the per-user kinds that can outgrow one row: an
- *  unsegmented kind whose merged document passes MAX_DOCUMENT_BYTES can never
- *  sync again — the write 400s mid-loop before ANY kind of the batch is
- *  stored, starving the user's entire sync forever.
+/** Kinds whose documents are segmented across multiple rows. Every per-user
+ *  kind that grows with use lives here: an unsegmented kind whose merged
+ *  document passes MAX_DOCUMENT_BYTES can never sync again — the write 400s
+ *  mid-loop before ANY kind of the batch is stored, and because the merge only
+ *  ever unions records, the document cannot shrink itself back under the cap.
+ *  The student's new records then never reach the server until they delete
+ *  enough to write tombstones, and the client quarantines the kind with a
+ *  visible sync error in the meantime.
  *
  *  Annotations reach the ceiling sooner than they sound like they should: one
  *  stroke of 120 points is about 2,180 bytes as a record, a densely written
  *  page of 40 of them about 87,000, so 2,000,000 bytes is roughly 23 pages.
  *  That is one student's week, and the failure it caused was their whole sync
- *  stopping, not their marks going unsynced.
+ *  stopping, not their marks going unsynced. Notes and flashcards have the
+ *  same shape over a longer horizon (a few hundred long notes), which is why
+ *  every kind is here now rather than only the four that bit first.
  *
  *  Add further kinds here and their rows follow the same packing rules. */
-export const SEGMENTED_KINDS: ReadonlySet<string> = new Set(["qbank", "sessions", "tracker", "annotations"]);
+export const SEGMENTED_KINDS: ReadonlySet<string> = new Set([
+  "qbank",
+  "sessions",
+  "tracker",
+  "annotations",
+  "notes",
+  "flashcards",
+  "articleHighlights",
+  "bookmarks",
+  "videos",
+  "videoProgress",
+  "achievements",
+  "settings",
+]);
 
 /** Kinds that stay on their plain row while everything fits in one segment.
  *
  *  qbank, sessions and tracker were segmented before this existed, so their
  *  rows are already `base:1` and keep that shape: renaming them back would
- *  rewrite every user's rows for no gain. `annotations` was a plain kind until
- *  it needed segmenting, so a page with a few strokes keeps exactly the row it
- *  has today and only grows a second segment when the first one fills. */
-export const PLAIN_ROW_WHILE_SINGLE: ReadonlySet<string> = new Set(["annotations"]);
+ *  rewrite every user's rows for no gain. Every other kind was plain until it
+ *  was added to SEGMENTED_KINDS, so a document that fits in one segment keeps
+ *  exactly the row it has today and only grows a numbered sibling when the
+ *  first one fills — no rewrite of every existing user's rows, and a light
+ *  document is stored exactly as it was before segmentation. */
+export const PLAIN_ROW_WHILE_SINGLE: ReadonlySet<string> = new Set([
+  "annotations",
+  "notes",
+  "flashcards",
+  "articleHighlights",
+  "bookmarks",
+  "videos",
+  "videoProgress",
+  "achievements",
+  "settings",
+]);
 
 export const SEGMENT_SEPARATOR = ":";
 
