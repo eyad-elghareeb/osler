@@ -32,7 +32,7 @@ import {
   Play,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { ENGINE_META, loadContentByUid, collectPackUrls, collectLeafUids, flattenAllNodes, flattenTree, findNodeByUid } from "@/lib/osler/content";
+import { ENGINE_META, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
 import type {
   AnyContent,
   FlashcardContent,
@@ -42,7 +42,7 @@ import type {
 } from "@/lib/osler/types";
 import { resolveContentAsset } from "@/lib/osler/richtext";
 import { flashcardReview, type CardFontFamily } from "@/lib/osler/storage";
-import { formatDueIn, type ReviewRating } from "@/lib/osler/srs";
+import { type ReviewRating } from "@/lib/osler/srs";
 import { useFlashcardSettings } from "@/hooks/use-flashcard-settings";
 import type { RawReviewRecord } from "@/lib/osler/srs";
 import type { FlashcardReviewRecord } from "@/lib/osler/storage";
@@ -64,13 +64,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { haptic } from "@/lib/osler/native";
-import { setImmersiveMode } from "./immersive-mode";
-import { useI18n } from "./i18n-provider";
+import { setImmersiveMode } from "../immersive-mode";
+import { useI18n } from "../i18n-provider";
 import { dirForContent } from "@/lib/osler/i18n";
-import { ContentCacheButton } from "./content-cache-button";
-import { EmptyState, ComingSoonState, ChartCard, HubSkeleton, ContentUnavailableState } from "./ui-primitives";
-import { FlashcardSettingsPanel, flashcardWidthClass } from "./flashcard-settings-panel";
-import { FlashcardSessionDialog } from "./flashcard-session-dialog";
+import { ContentCacheButton } from "../content-cache-button";
+import { EmptyState, ComingSoonState, ChartCard, HubSkeleton, ContentUnavailableState } from "../ui-primitives";
+import { FlashcardSettingsPanel, flashcardWidthClass } from "../flashcard-settings-panel";
+import { FlashcardSessionDialog } from "../flashcard-session-dialog";
 import { bucketsFromDeclared, bucketsFromTags, UNFILED, type SubdeckBucket } from "@/lib/osler/flashcard-decks";
 import {
   cardNoteBody,
@@ -103,7 +103,7 @@ import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import type { NotePrefill } from "@/components/osler/notes-panel";
 import type { TicketContext } from "@/lib/osler/support";
 import { useOslerSession } from "@/lib/osler/session-context";
-import { NavigationStack } from "./navigation-stack";
+import { NavigationStack } from "../navigation-stack";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
@@ -111,178 +111,19 @@ import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/wa
 
 import { markdownToAnkiHtml, clozeToAnkiHtml, ankiField, appendImagesHtml, downloadTextFile } from "@/components/osler/flashcard/anki-export";
 
-type ViewMode = "decks" | "study" | "complete";
-
-/**
- * One card in a frozen session, bound to the LEAF deck it was authored in.
- *
- * A session can be launched from a folder that aggregates many leaf decks, and
- * reviews are stored per leaf (`<leafUid>:<reviewId>`). Carrying the leaf on the
- * card — instead of assuming the whole session belongs to the launch node — is
- * what lets a folder session record and advance every card correctly.
- */
-interface SessionCard {
-  /** Leaf deck the card was authored in — the review key's first half. */
-  deckUid: string;
-  study: StudyCard;
-}
-
-/**
- * A running study session, frozen at the moment Start is pressed.
- *
- * The cards are a SNAPSHOT, not a live view of the deck: the session's size,
- * order and contents must not move under the student while they rate cards.
- * Rendering the deck instead of this list was the bug that made a 5-card
- * session paint the deck's first five cards — and then paint the same first
- * five again when a new session was started.
- */
-interface ActiveFlashcardSession {
-  /** Stable key: a fresh session remounts the card face even on the same deck. */
-  id: string;
-  /** Ordered study cards chosen by the session sheet, immutable for its lifetime. */
-  cards: SessionCard[];
-}
-
-/** Stable empty lists so memo/effect identities never change while idle. */
-const EMPTY_NODES: ContentTreeNode[] = [];
-const EMPTY_STUDY_CARDS: StudyCard[] = [];
-
-let sessionSeq = 0;
-/** Runtime-unique session key (the card face remounts on a new session). */
-function nextSessionId(): string {
-  sessionSeq += 1;
-  return `fc-${Date.now().toString(36)}-${sessionSeq}`;
-}
-
-interface FlashcardStudioProps {
-  uid?: string | null;
-  onExit?: () => void;
-  onOpenPack?: (item: ContentTreeNode) => void;
-  onNavigateHome?: () => void;
-  /** Called when the user swipes back to navigate to the Learn hub. */
-  onNavigateBack?: () => void;
-}
-
-/** Mutable ref the walkthrough dialog (which lives in the wrapper, so it
- *  survives deck/study mode changes) uses to reach actions only the inner
- *  knows (start a deck, flip the card). */
-interface WalkthroughActionBridge {
-  current: ((action: string) => void) | null;
-}
-
-/** Confirm-before-export dialog for Anki TSV. Exporting used to start the
- *  download immediately while a permanent info card below the buttons
- *  explained the text-only scope — the card ate vertical space on every
- *  folder page whether or not the user ever exports. The explanation now
- *  lives in this dialog, shown only when the Export button is tapped. */
-function AnkiExportDialog({
-  node,
-  exporting,
-  onClose,
-  onConfirm,
-}: {
-  node: ContentTreeNode | null;
-  exporting: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <Dialog open={node !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("flash.anki.title")}</DialogTitle>
-          {node && (
-            <DialogDescription>
-              {t("flash.anki.confirmFor", { title: node.title })}
-            </DialogDescription>
-          )}
-        </DialogHeader>
-        <div className="flex items-start gap-2.5 rounded-xl border border-border bg-card p-4">
-          <Info className="size-4 shrink-0 mt-0.5 text-info" aria-hidden />
-          <div className="min-w-0">
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {t("flash.anki.textOnly")}
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              {t("flash.anki.howTo")}
-            </p>
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={exporting}>
-            {t("common.cancel")}
-          </Button>
-          <Button onClick={onConfirm} loading={exporting}>
-            <Download className="size-4" />
-            {t("flash.exportAnki")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** Due-card counts for every node in the given trees, computed in ONE review-
- *  cache pass. Each deck's cards are walked once against a single snapshot
- *  instead of once per rendered node, and the result re-subscribes to review
- *  writes so studying updates the grid without a content reload. Cards resolve
- *  through leafContent (populated by the content-tree warm pass); decks whose
- *  bodies haven't landed yet read 0 until they do. */
-function useDeckDueCounts(
-  roots: ContentTreeNode[],
-  leafContent: Map<string, AnyContent>,
-): Map<string, number> {
-  const [reviewTick, setReviewTick] = React.useState(0);
-  React.useEffect(
-    () => flashcardReview.subscribe(() => setReviewTick((t) => t + 1)),
-    [],
-  );
-  return React.useMemo(() => {
-    // EVERY node, not just the roots and their leaves: a branch's due count is
-    // the sum over its leaves, and a root whose only child is a folder (Learn's
-    // `clinical-rotation/…` shape) used to be the only node missing from this
-    // list while its grandchildren were present.
-    const all = flattenAllNodes(roots);
-    // Every leaf's review units, expanded once: a cloze card's blanks are
-    // separate units, and `dueCounts` collapses them back to source cards.
-    const leaves = new Map<string, string[]>();
-    for (const node of all) {
-      if (node.items.length > 0) continue;
-      const c = leafContent.get(node.uid);
-      leaves.set(
-        node.uid,
-        c?.type === "flashcard"
-          ? expandCards((c as FlashcardContent).cards).map((u) => u.reviewId)
-          : [],
-      );
-    }
-    const perLeaf = flashcardReview.dueCounts(
-      [...leaves].map(([uid, reviewIds]) => ({ uid, reviewIds })),
-    );
-    // Roll each leaf up into its ancestors. Counting per node (the old way)
-    // looked up every cloze sibling as its own card and read a cloze deck as
-    // always fully due.
-    const out = new Map<string, number>();
-    for (const node of all) {
-      let sum = 0;
-      for (const uid of collectLeafUids(node)) sum += perLeaf.get(uid) ?? 0;
-      out.set(node.uid, sum);
-    }
-    return out;
-  }, [roots, leafContent, reviewTick]);
-}
-
-/**
- * Bumps whenever any review is recorded, so scheduler reads that come from an
- * external store (the rate buttons' interval labels) refresh without
- * re-walking the whole review cache on every render.
- */
-function useReviewTick(): number {
-  const [tick, setTick] = React.useState(0);
-  React.useEffect(() => flashcardReview.subscribe(() => setTick((n) => n + 1)), []);
-  return tick;
-}
+import {
+  EMPTY_NODES,
+  EMPTY_STUDY_CARDS,
+  FLASHCARD_COLOR,
+  MATURE_INTERVAL_DAYS,
+  TICKET_CARD_FIELD_MAX,
+  findNextUnrated,
+  nextSessionId,
+} from "./constants";
+import { AnkiExportDialog } from "./anki-export-dialog";
+import { RateButton } from "./rate-button";
+import { useDeckDueCounts, useReviewTick } from "./hooks";
+import type { ActiveFlashcardSession, FlashcardStudioProps, ViewMode, WalkthroughActionBridge } from "./types";
 
 export function FlashcardStudio(props: FlashcardStudioProps = {}) {
   const [walkthroughOpen, setWalkthroughOpen] = React.useState(false);
@@ -308,50 +149,6 @@ export function FlashcardStudio(props: FlashcardStudioProps = {}) {
     </>
   );
 }
-
-const FLASHCARD_COLOR = ENGINE_META.flashcard.color;
-
-/** Interval, in days, past which a card counts as "mature".
- *
- *  Anki's default, and the same threshold most SRS dashboards use: below three
- *  weeks a card is still being consolidated and will come back soon, so calling
- *  it learned overstates things. Deliberately a module constant rather than a
- *  setting — it is a definition, not a preference, and a number the student can
- *  change is a number that stops meaning anything across their devices. */
-const MATURE_INTERVAL_DAYS = 21;
-
-/** Next card after `from` with no result yet, wrapping past the end; -1 when
- *  every card in the session has been rated. Rating the LAST POSITION used to
- *  complete the session even with earlier cards untouched — a student could
- *  page to the end, rate one card, and be told the session was done. */
-function findNextUnrated(
-  from: number,
-  cards: StudyCard[],
-  rated: Set<string>,
-): number {
-  for (let step = 1; step <= cards.length; step++) {
-    const index = (from + step) % cards.length;
-    if (!rated.has(cards[index].reviewId)) return index;
-  }
-  return -1;
-}
-
-/** Per-field cap on the card body attached to a report. A pack's cards carry
- *  16-31 inline image tags between them, so a long `back` can be most of a
- *  context's 16KB budget on its own — and a truncated card preview is worth far
- *  more to an admin than a rejected report. */
-const TICKET_CARD_FIELD_MAX = 2_000;
-
-/* ── Cloze handling ───────────────────────────────────────────────────── */
-
-
-/* ── Card expansion ───────────────────────────────────────────────────── */
-
-/**
- * A study card is one reviewable unit. Cloze source cards expand into one
- * study card per cloze index (each with a derived `reviewId` so SM-2 tracks
- * them independently). Basic cards map 1:1.
- */
 
 function FlashcardStudioInner({
   uid,
@@ -2492,69 +2289,3 @@ function FlashcardStudioInner({
     </Motion.div>
   );
 }
-
-function RateButton({
-  label,
-  minutes,
-  showInterval,
-  shortcut,
-  rating,
-  color,
-  icon: Icon,
-  disabled,
-  onRate,
-}: {
-  label: string;
-  /** Minutes until this card would come back if rated this way. */
-  minutes: number;
-  showInterval?: boolean;
-  shortcut: string;
-  rating: ReviewRating;
-  color: "red" | "orange" | "emerald" | "blue";
-  icon: React.ComponentType<{ className?: string }>;
-  disabled?: boolean;
-  onRate: (r: ReviewRating) => void;
-}) {
-  const { t } = useI18n();
-  const due = formatDueIn(minutes);
-  const colorMap = {
-    red: "border-destructive/40 hover:border-destructive hover:bg-destructive/10 text-destructive",
-    orange: "border-warning/40 hover:border-warning hover:bg-warning/10 text-warning",
-    emerald: "border-success/40 hover:border-success hover:bg-success/10 text-success",
-    blue: "border-info/40 hover:border-info hover:bg-info/10 text-info",
-  };
-
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      disabled={disabled}
-      onClick={() => onRate(rating)}
-      className={cn(
-        "h-auto w-full flex-col gap-0.5 px-1.5 py-2 rounded-xl border-2 transition-[border-color,box-shadow,background-color,transform,width]",
-        colorMap[color],
-      )}
-    >
-      <Icon className="size-4" />
-      <span className="text-xs font-semibold">{label}</span>
-      {/* Computed from the same scheduler that records the review, so the
-          label can never promise a time the scheduler won't honour. Hidden
-          lines are kept at their height (`invisible`, not removed) so turning
-          the setting off never resizes the bar under the user's finger. */}
-      {showInterval === false ? (
-        <span className="text-2xs opacity-70 invisible" aria-hidden />
-      ) : (
-        <span className="text-2xs opacity-70 tabular-nums">
-          {t(`flash.interval.${due.unit}`, { n: due.value })}
-        </span>
-      )}
-      {/* Desktop only: the bar's footprint is reserved permanently now, so
-          every pixel here is permanent mobile height. The same binding is
-          listed in the hint strip below the grid on larger screens. */}
-      <kbd className="hidden sm:inline text-2xs px-1 py-0.5 rounded border border-current/20 opacity-50">
-        {shortcut}
-      </kbd>
-    </Button>
-  );
-}
-
