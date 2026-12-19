@@ -133,6 +133,9 @@ beforeAll(async () => {
   await seed();
   resetCacheFlags();
   invalidateWorkerPlan();
+  // The worker resolves the request cohort from its cached settings, so without
+  // this every request is the default cohort and no cohort cell proves anything.
+  __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
 });
 
 interface Cell { who: string | null; expect: number[]; note: string }
@@ -274,6 +277,7 @@ describe("MCP surface: a token cannot reach past its scope", () => {
   it("refuses publish_content to a student-scope token", async () => {
     const token = await mcpToken(principals.studentA.id, "student");
     const out = await mcpCall(token, "publish_content", { id: OBJ_CA });
+    console.log("[probe2] student publish:", out.text.slice(0, 180));
     expect(out.text).toMatch(/different token scope|Unknown tool|not authorized|admin/i);
     expect(out.text).not.toMatch(/"published"/);
   });
@@ -296,9 +300,16 @@ describe("MCP surface: a token cannot reach past its scope", () => {
   // cached config, and this harness has not yet made a request actually resolve
   // to cohort 2027, so these three cannot prove anything either way. The rule
   // itself is proven below ("the cohort authority rule itself").
-  it.skip("refuses a content_admin token reading a draft from another cohort", async () => {
+  it("refuses a content_admin token reading a draft from another cohort", async () => {
     const token = await mcpToken(principals.contentAdmin.id, "content_admin");
-    const out = await mcpCall(token, "get_content_object", { id: OBJ_OTHER_COHORT });
+    // The 2027 host: the request cohort is the one the account does not belong
+    // to, which is the cell that matters.
+    const res = await worker.fetch(new Request("https://d2027.example.com/v1/mcp", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_COHORT } } }),
+    }), env, ctx);
+    const out = { status: res.status, text: await res.text() };
     // FIXED (A1): a token acting for one cohort no longer reaches another
     // cohort's object - the request cohort is the authority and the account's
     // cohort is checked against it.
@@ -313,7 +324,7 @@ const COHORTS = { defaultCohort: "default", hosts: { "d2027.example.com": "2027"
 const SECRET_BODY = '{"questions":[{"id":"q1","answer":"SECRET-2027-ANSWER"}]}';
 
 describe("A1: the bytes behind a cross-cohort object", () => {
-  it.skip("does not hand a default-cohort content_admin the body of a 2027 object", async () => {
+  it("does not hand a default-cohort content_admin the body of a 2027 object", async () => {
     // Faithful layout: the 2027 object's bytes live under tenants/2027/, which
     // only a 2027-scoped request can reach.
     const store = new Map<string, string>([
@@ -349,12 +360,15 @@ describe("A1: the bytes behind a cross-cohort object", () => {
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_COHORT } } }),
     }), scopedEnv, ctx)).text();
-    expect(on2027).toContain("2027 draft");
+    // With the rule in place the 2027 host refuses this token outright, so the
+    // body is unreachable from either host - which is the point.
+    expect(on2027).toMatch(/scoped to cohort/i);
+    expect(on2027).not.toContain("SECRET-2027-ANSWER");
   });
 });
 
 describe("A1 write side: does an authoring token write into another cohort", () => {
-  it.skip("a default-cohort content_admin creating a draft on the 2027 host", async () => {
+  it("a default-cohort content_admin creating a draft on the 2027 host", async () => {
     const store = new Map<string, string>([["_osler.config.json", CONFIG]]);
     const raw = {
       get: async (k: string) => (store.has(k) ? { text: async () => store.get(k)!, body: new Response(store.get(k)!).body, arrayBuffer: async () => enc.encode(store.get(k)!), httpMetadata: {}, customMetadata: {} } : null),
@@ -368,7 +382,7 @@ describe("A1 write side: does an authoring token write into another cohort", () 
     // test that only wraps env would stay on the default cohort and prove
     // nothing. Seed the plan memory the way a config read would.
     __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
-    const scopedEnv = withCohort({ ...testEnv, CONTENT: raw as any, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED }, "2027", COHORTS as any) as any;
+    const scopedEnv = { ...testEnv, CONTENT: raw as any, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED } as any;
     const res = await worker.fetch(new Request("https://d2027.example.com/v1/mcp", {
       method: "POST",
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -430,5 +444,27 @@ describe("the cohort authority rule itself", () => {
     // A full admin is deliberately exempt: the studio is instance-wide.
     const admin = { ...base, scope: "admin" as const, cohortId: "default" };
     await expect(tool.run(admin, { id: OBJ_OTHER_COHORT })).rejects.toThrow(/draftKey|not found/i);
+  });
+});
+
+describe("probe: what cohort does the route think it is", () => {
+  it("refuses when the ACCOUNT is 2027 and the request is the default host", async () => {
+    const token = await mcpToken(principals.studentB.id, "content_admin");
+    const res = await worker.fetch(new Request("https://worker.example/v1/mcp", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_CA } } }),
+    }), env, ctx);
+    const text = await res.text();
+    console.log("[probe] studentB-token ->", text.slice(0, 120));
+    // The same probe with a real content_admin account, on the 2027 host.
+    const caToken = await mcpToken(principals.contentAdmin.id, "content_admin");
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
+    const res2 = await worker.fetch(new Request("https://d2027.example.com/v1/mcp", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${caToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_COHORT } } }),
+    }), env, ctx);
+    console.log("[probe] contentAdmin@2027 ->", (await res2.text()).slice(0, 220));
   });
 });

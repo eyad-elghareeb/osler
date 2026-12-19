@@ -658,7 +658,7 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
       .bind(objectId, r2Base, contentType, title, spec?.language === "ar" ? "ar" : "en", targetPath, ctx.userId, now(), now(), cohort)
       .run();
   } catch {
-    await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)")
+    await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)")
       .bind(objectId, r2Base, contentType, title, spec?.language === "ar" ? "ar" : "en", ctx.userId, now(), now(), cohort)
       .run();
   }
@@ -1528,14 +1528,16 @@ export const TOOLS: ToolDef[] = [
         ? await resolveBodyText(ctx, args?.content, args?.contentUploadId)
         : JSON.stringify({ title: title || "Untitled" }, null, 2);
       const targetPath = sanitizeTargetPath(args?.targetPath);
+      // One authority for the row and the bytes (see authoringCohort).
+      const cohort = authoringCohort(ctx, "Creating content");
       await ctx.r2Put(ctx.draftKey(r2Base), initial);
       try {
-        await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)")
-          .bind(objectId, r2Base, contentType, title, args?.language === "ar" ? "ar" : "en", targetPath, ctx.userId, now(), now())
+        await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)")
+          .bind(objectId, r2Base, contentType, title, args?.language === "ar" ? "ar" : "en", targetPath, ctx.userId, now(), now(), cohort)
           .run();
       } catch {
-        await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)")
-          .bind(objectId, r2Base, contentType, title, args?.language === "ar" ? "ar" : "en", ctx.userId, now(), now())
+        await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)")
+          .bind(objectId, r2Base, contentType, title, args?.language === "ar" ? "ar" : "en", ctx.userId, now(), now(), cohort)
           .run();
       }
       await ctx.audit("mcp_create_content", objectId, { title, contentType, targetPath, via: "mcp" });
