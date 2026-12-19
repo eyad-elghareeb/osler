@@ -2141,6 +2141,8 @@ export const enAdmin = {
     "admin.access.mode.open": "Open registration",
     "admin.access.mode.invite": "Invite only",
     "admin.access.modeHint": "The mode is set in the instance config (worker.access.mode), not here.",
+    "admin.access.guestRenewal.label": "Guest renewal horizon: {n} days",
+    "admin.access.guestRenewal.hint": "A device that is already inside keeps renewing its guest access for this many days after it first joined. Lowering the number does not cut off a guest that is already renewing: revoking guest access is the only immediate stop.",
     "admin.access.codeOnce": "This code is shown once. Copy it now — it cannot be recovered.",
     "admin.access.copy": "Copy",
     "admin.access.copied": "Copied",

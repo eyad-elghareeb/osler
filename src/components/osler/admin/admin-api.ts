@@ -2426,7 +2426,15 @@ export interface AdminAccessView {
 }
 
 export interface AdminAccessPreview {
-  settings: { mode: "open" | "invite"; guestsAllowed: boolean; requestsOpen: boolean; emailRequired: boolean };
+  settings: {
+    mode: "open" | "invite";
+    guestsAllowed: boolean;
+    requestsOpen: boolean;
+    emailRequired: boolean;
+    /** Days a guest device may keep renewing before it has to be re-invited.
+     *  Optional so a Worker that predates the setting still parses. */
+    guestRenewalDays?: number;
+  };
   mode: "open" | "invite";
   /** Warning codes, not sentences: the panel writes them in the UI language. */
   warnings: Array<"no_usable_invites" | "guests_closed" | "guests_closed_email_required">;

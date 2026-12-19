@@ -2141,6 +2141,8 @@ export const arAdmin = {
     "admin.access.mode.open": "التسجيل مفتوح",
     "admin.access.mode.invite": "بدعوة فقط",
     "admin.access.modeHint": "يُضبط هذا الوضع في إعدادات النسخة (worker.access.mode)، وليس من هنا.",
+    "admin.access.guestRenewal.label": "حد تجديد الوصول كضيف: {n} يومًا",
+    "admin.access.guestRenewal.hint": "الجهاز الذي دخل بالفعل يظل يجدّد وصوله كضيف لهذه المدة من أول دخول له. خفض الرقم لا يقطع وصول ضيف يجدّد بالفعل: إلغاء الوصول كضيف هو الإيقاف الفوري الوحيد.",
     "admin.access.codeOnce": "يُعرض هذا الكود مرة واحدة. انسخه الآن، فلا يمكن استرجاعه.",
     "admin.access.copy": "نسخ",
     "admin.access.copied": "تم النسخ",

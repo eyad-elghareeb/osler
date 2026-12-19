@@ -241,6 +241,16 @@ export function AccessPanel() {
               : t("admin.access.summary.open", { users: preview.counts.registeredUsers })}
           </p>
         ) : null}
+        {preview?.settings.guestRenewalDays !== undefined ? (
+          <div className="mt-3 rounded-lg border border-border bg-muted/30 p-3">
+            <p className="text-sm font-medium">
+              {t("admin.access.guestRenewal.label", { n: preview.settings.guestRenewalDays })}
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              {t("admin.access.guestRenewal.hint")}
+            </p>
+          </div>
+        ) : null}
         {preview?.warnings?.length ? (
           <ul className="mt-2 space-y-1">
             {preview.warnings.map((code) => (
