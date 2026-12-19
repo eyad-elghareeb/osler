@@ -209,6 +209,14 @@ export async function cloudGoogleEnabled(): Promise<boolean> {
   return status.googleEnabled;
 }
 
+/** Whether this instance can actually deliver a sign-in code. An older Worker
+ *  does not report the field, and a missing field must hide the option rather
+ *  than offer a form whose mail can never arrive. */
+export async function cloudEmailCodeEnabled(): Promise<boolean> {
+  const status = await request<{ emailCodeEnabled?: boolean }>("/v1/health", { method: "GET" });
+  return status.emailCodeEnabled === true;
+}
+
 // Session persistence lives in ./cloud/session-store and is re-exported here,
 // so every existing `from "@/lib/osler/cloud"` import keeps working unchanged.
 export {
@@ -287,9 +295,13 @@ export async function loginCloudAccount(input: {
   identifier: string;
   password: string;
   turnstileToken?: string;
+  /** `false` on a shared device: the refresh token goes to sessionStorage, so
+   *  closing the tab ends the sign-in instead of leaving 30 days behind. */
+  keepSignedIn?: boolean;
 }): Promise<CloudSession> {
-  const session = await request<AuthResponse>("/v1/auth/login", { method: "POST", body: JSON.stringify(input) });
-  saveCloudSession(session);
+  const { keepSignedIn, ...body } = input;
+  const session = await request<AuthResponse>("/v1/auth/login", { method: "POST", body: JSON.stringify(body) });
+  saveCloudSession(session, { deviceWide: keepSignedIn !== false });
   // Best-effort: pull the user's saved Gemini API key and account-level
   // settings so they don't have to re-enter them on this device. Settings
   // is account-level and always synced — a device that enabled cloud sync
@@ -297,6 +309,40 @@ export async function loginCloudAccount(input: {
   void syncGeminiKeyFromCloud();
   void pullSettingsFromCloud(session);
   return session;
+}
+
+/**
+ * Ask the Worker to mail a one-time sign-in code.
+ *
+ * The answer is `{ok:true}` whether or not the address has an account — the
+ * endpoint must not be usable to find out which addresses are registered — so
+ * the caller always shows "check your inbox" and never "no such account".
+ */
+export async function requestLoginCode(email: string, turnstileToken?: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>("/v1/auth/code/request", { method: "POST", body: JSON.stringify({ email, turnstileToken }) });
+}
+
+/**
+ * Spend the code and sign in.
+ *
+ * `keepSignedIn: false` is the shared-device case: the access bearer stays in
+ * this tab either way, but the 30-day refresh token goes to sessionStorage
+ * instead of localStorage, so closing the tab ends the sign-in and the next
+ * student on that iPad gets the sign-in screen.
+ */
+export async function verifyLoginCode(input: { email: string; code: string; keepSignedIn?: boolean }): Promise<CloudSession> {
+  const session = await request<AuthResponse>("/v1/auth/code/verify", { method: "POST", body: JSON.stringify({ email: input.email, code: input.code }) });
+  saveCloudSession(session, { deviceWide: input.keepSignedIn !== false });
+  void syncGeminiKeyFromCloud();
+  void pullSettingsFromCloud(session);
+  return session;
+}
+
+/** Ask the Worker to mail a code to the address already on the account. That
+ *  code is the proof required before the address can be moved, or before an
+ *  account with no password can gain one. */
+export async function requestAddressCode(session: CloudSession): Promise<{ ok: boolean; retryAfterMs?: number }> {
+  return request<{ ok: boolean; retryAfterMs?: number }>("/v1/account/address-code", { method: "POST", body: JSON.stringify({}) }, session.token);
 }
 
 export function startGoogleLogin(returnTo?: string, inviteCode?: string): void {
@@ -755,14 +801,14 @@ export async function getCloudAccount(session: CloudSession): Promise<CloudAccou
   return request<CloudAccount>("/v1/auth/me", { method: "GET" }, session.token);
 }
 
-export async function updateCloudAccount(session: CloudSession, input: { displayName: string; email: string | null; currentPassword?: string }): Promise<CloudAccount> {
+export async function updateCloudAccount(session: CloudSession, input: { displayName: string; email: string | null; currentPassword?: string; addressCode?: string }): Promise<CloudAccount> {
   // `currentPassword` is only sent when the address changes on an account that
   // has a password: the Worker answers 401 without it, and an account without
   // one (Google/OTP sign-in) must not be asked for it at all.
   return request<CloudAccount>("/v1/account", { method: "PATCH", body: JSON.stringify(input) }, session.token);
 }
 
-export async function changeCloudPassword(session: CloudSession, input: { currentPassword?: string; password: string }): Promise<CloudSession> {
+export async function changeCloudPassword(session: CloudSession, input: { currentPassword?: string; password: string; addressCode?: string }): Promise<CloudSession> {
   // Present this device's refresh token so the server keeps it while killing
   // every other device's silent re-auth path; the response carries a fresh
   // pair that saveCloudSession persists (session + rotated refresh token).

@@ -25,8 +25,50 @@ export function sessionNeedsRefresh(session: CloudSession | null): boolean {
 }
 
 /** The opaque refresh token survives tab closes and browser restarts; access
- *  bearers remain per-tab in sessionStorage. */
+ *  bearers remain per-tab in sessionStorage.
+ *
+ *  It lives in `localStorage` by default. On a shared device — a lab or
+ *  classroom iPad that the next student will pick up — the sign-in form can ask
+ *  for it to live in `sessionStorage` instead, so it dies with the tab and the
+ *  next person to open the app finds the sign-in screen rather than someone
+ *  else's account. Rotation keeps whichever store the token is already in: a
+ *  session-only sign-in must not quietly become a 30-day one on the first
+ *  refresh. */
 const REFRESH_TOKEN_KEY = "osler-cloud-refresh-v1";
+
+type RefreshStore = "local" | "session";
+
+/** The stored refresh token and where it lives, or null. A session-only token
+ *  is found after the device-wide one, so an older device-wide sign-in is not
+ *  shadowed by a newer session-only one in the same browser. */
+function readRefreshRecord(): { token: string; expiresAt: number; store: RefreshStore } | null {
+  for (const store of ["local", "session"] as const) {
+    const raw = store === "local" ? readLocal(REFRESH_TOKEN_KEY) : readSession(REFRESH_TOKEN_KEY);
+    if (!raw) continue;
+    try {
+      const value = JSON.parse(raw);
+      if (typeof value?.token !== "string" || value.token.length < 32) continue;
+      if (typeof value.expiresAt === "number" && value.expiresAt <= Date.now()) continue;
+      return { token: value.token, expiresAt: typeof value.expiresAt === "number" ? value.expiresAt : 0, store };
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+/** Write the refresh token into exactly one store, clearing the other so a
+ *  "this tab only" sign-in cannot leave a device-wide copy behind. */
+function writeRefreshRecord(record: { token: string; expiresAt: number }, store: RefreshStore): void {
+  const payload = JSON.stringify({ token: record.token, expiresAt: record.expiresAt });
+  if (store === "session") {
+    writeSession(REFRESH_TOKEN_KEY, payload);
+    removeLocal(REFRESH_TOKEN_KEY);
+  } else {
+    writeLocal(REFRESH_TOKEN_KEY, payload);
+    removeSession(REFRESH_TOKEN_KEY);
+  }
+}
 
 /** Parse + shape-validate a persisted CloudSession JSON blob. A corrupted or
  *  tampered entry must not be trusted — callers use `session.token` to call
@@ -91,23 +133,23 @@ export function readCloudSession(): CloudSession | null {
  * route — the static export has no server. Route gating is enforced purely
  * client-side by `RouteGuard` (see `src/components/osler/route-guard.tsx`).
  */
-export function saveCloudSession(session: CloudSession | AuthResponse, opts?: { silent?: boolean }): void {
+export function saveCloudSession(session: CloudSession | AuthResponse, opts?: { silent?: boolean; deviceWide?: boolean }): void {
   if (typeof window === "undefined") return;
   const { refreshToken, refreshExpiresAt, ...pure } = session as AuthResponse;
   writeSession(SESSION_STORAGE_KEY, JSON.stringify(pure));
   removeLocal(SESSION_STORAGE_KEY);
+  // Where the refresh token goes: the caller's choice on a fresh sign-in
+  // ("don't keep me signed in on this device" → sessionStorage), and otherwise
+  // wherever it already lives, so a rotation never changes its scope.
+  const existing = readRefreshRecord();
+  const store: RefreshStore = opts?.deviceWide === false ? "session" : opts?.deviceWide === true ? "local" : existing?.store ?? "local";
   // A fresh refresh token supersedes the stored one (rotation). When the
   // response carries none (plain access-token rotation), the stored token
   // stays untouched — it is still the device's valid re-auth path.
   if (typeof refreshToken === "string" && refreshToken.length >= 32) {
-    writeLocal(REFRESH_TOKEN_KEY, JSON.stringify({ token: refreshToken, expiresAt: refreshExpiresAt ?? 0 }));
-  } else if (typeof refreshExpiresAt === "number") {
-    try {
-      const stored = JSON.parse(readLocal(REFRESH_TOKEN_KEY) ?? "null");
-      if (typeof stored?.token === "string") {
-        writeLocal(REFRESH_TOKEN_KEY, JSON.stringify({ token: stored.token, expiresAt: refreshExpiresAt }));
-      }
-    } catch {}
+    writeRefreshRecord({ token: refreshToken, expiresAt: refreshExpiresAt ?? 0 }, store);
+  } else if (typeof refreshExpiresAt === "number" && existing) {
+    writeRefreshRecord({ token: existing.token, expiresAt: refreshExpiresAt }, existing.store);
   }
   // Silent saves (background token rotation) must not broadcast "login" to
   // sibling tabs every 15 minutes — the `osler-cloud-session-refreshed`
@@ -127,19 +169,11 @@ export function saveCloudSession(session: CloudSession | AuthResponse, opts?: { 
   }
 }
 
-/** The device's long-lived refresh token, if one was ever minted here. */
+/** The device's long-lived refresh token, if one was ever minted here — from
+ *  either store, so a "this tab only" sign-in still rotates and signs out. */
 export function readRefreshToken(): string | null {
   if (typeof window === "undefined") return null;
-  try {
-    const raw = readLocal(REFRESH_TOKEN_KEY);
-    if (!raw) return null;
-    const value = JSON.parse(raw);
-    if (typeof value?.token !== "string" || value.token.length < 32) return null;
-    if (typeof value.expiresAt === "number" && value.expiresAt <= Date.now()) return null;
-    return value.token;
-  } catch {
-    return null;
-  }
+  return readRefreshRecord()?.token ?? null;
 }
 
 export function clearCloudSession(opts?: { notify?: "logout" | "expired" | "none" }): void {
@@ -147,6 +181,7 @@ export function clearCloudSession(opts?: { notify?: "logout" | "expired" | "none
   removeSession(SESSION_STORAGE_KEY);
   removeLocal(SESSION_STORAGE_KEY);
   removeLocal(REFRESH_TOKEN_KEY);
+  removeSession(REFRESH_TOKEN_KEY);
   removeLocal(DIRTY_KINDS_STORAGE_KEY);
   setActiveAccountScope(null);
   const kind = opts?.notify ?? "logout";

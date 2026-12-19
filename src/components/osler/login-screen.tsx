@@ -39,8 +39,11 @@ import {
   cloudUsernameAvailable,
   confirmEmailVerify,
   confirmPasswordReset,
+  cloudEmailCodeEnabled,
   loginCloudAccount,
   registerCloudAccount,
+  requestLoginCode,
+  verifyLoginCode,
   requestEmailVerify,
   requestInstanceAccess,
   requestPasswordReset,
@@ -84,6 +87,7 @@ interface LoginScreenProps {
 /** Per-mode form heading — the screen re-describes itself as it switches. */
 const MODE_COPY = {
   login: { title: "login.modeLoginTitle", desc: "login.modeLoginDesc" },
+  code: { title: "login.modeCodeTitle", desc: "login.modeCodeDesc" },
   register: { title: "login.modeRegisterTitle", desc: "login.modeRegisterDesc" },
   reset: { title: "login.modeResetTitle", desc: "login.modeResetDesc" },
   verify: { title: "login.modeVerifyTitle", desc: "login.modeVerifyDesc" },
@@ -98,13 +102,24 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const [passwordConfirm, setPasswordConfirm] = React.useState("");
   const [showPassword, setShowPassword] = React.useState(false);
   const [showPasswordConfirm, setShowPasswordConfirm] = React.useState(false);
-  const [cloudMode, setCloudMode] = React.useState<"login" | "register" | "reset" | "verify">("login");
+  const [cloudMode, setCloudMode] = React.useState<"login" | "register" | "reset" | "verify" | "code">("login");
   const [cloudActive, setCloudActive] = React.useState(false);
   // Whether the instance check has come back yet. A submit that lands before
   // it resolves must wait for it: the alternative is a credential form that
   // quietly creates a local profile because the answer had not arrived.
   const [cloudResolved, setCloudResolved] = React.useState(false);
   const [cloudGoogleActive, setCloudGoogleActive] = React.useState(false);
+  // Whether this instance can actually mail a code. An older Worker does not
+  // report it, and the option hides rather than offering a form that cannot
+  // deliver anything.
+  const [cloudEmailCodeActive, setCloudEmailCodeActive] = React.useState(false);
+  // Whether a code has been requested in this session — the form asks for the
+  // address first and the code second, so the two never compete for attention.
+  const [codeSent, setCodeSent] = React.useState(false);
+  const [code, setCode] = React.useState("");
+  // Shared iPad: checked means the 30-day refresh token is NOT left on the
+  // device. Unchecked (the default) keeps today's behaviour.
+  const [sharedDevice, setSharedDevice] = React.useState(false);
   const [email, setEmail] = React.useState("");
   const [displayName, setDisplayName] = React.useState("");
   const [cloudBusy, setCloudBusy] = React.useState(false);
@@ -248,6 +263,14 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           });
         };
         check();
+        // The email-code option is offered only where the mail can actually go
+        // out. One attempt is enough: a throw here means the health call is
+        // unreachable, and hiding the option is the safe reading.
+        void cloudEmailCodeEnabled().then((enabled) => {
+          if (!cancelled) setCloudEmailCodeActive(enabled);
+        }).catch(() => {
+          if (!cancelled) setCloudEmailCodeActive(false);
+        });
       }
     });
     const params = new URLSearchParams(window.location.search);
@@ -357,7 +380,13 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const friendlyError = (error: unknown): string => {
     if (error instanceof TypeError) return t("login.errOffline");
     if (!(error instanceof CloudApiError)) return t("login.cloud.error");
-    if (error.status === 401) return t("login.errNoMatch");
+    if (error.status === 401) {
+      // A refused code says so; the generic "no match" line is about a
+      // username and password and would send the student to the wrong fix.
+      if (error.code === "code_invalid") return t("login.codeRefused");
+      if (error.code === "address_code_required") return t("login.addressCodeRequired");
+      return t("login.errNoMatch");
+    }
     if (error.status === 409) return t("login.errTaken");
     if (error.status === 429) return t("login.errRateLimited");
     if (error.status === 400) return /verif/i.test(error.message) ? t("login.errChallenge") : t("login.errInvalid");
@@ -387,8 +416,8 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
    *  offending control so focus can follow the message. */
   const validateFields = (): { errors: Record<string, string | undefined>; firstId: string | null } => {
     const errors: Record<string, string | undefined> = {};
-    const emailShown = (cloudMode === "reset" || cloudMode === "verify") && !resetToken;
-    const passwordShown = cloudMode !== "verify" && (cloudMode !== "reset" || !!resetToken);
+    const emailShown = (cloudMode === "reset" || cloudMode === "verify" || (cloudMode === "code" && !codeSent)) && !resetToken;
+    const passwordShown = cloudMode !== "verify" && cloudMode !== "code" && (cloudMode !== "reset" || !!resetToken);
     if (emailShown) {
       if (!email.trim()) errors.email = t("login.fieldRequired");
       else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) errors.email = t("login.emailInvalid");
@@ -406,12 +435,14 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
       if (!passwordConfirm) errors.passwordConfirm = t("login.fieldRequired");
       else if (passwordConfirm !== password) errors.passwordConfirm = t("login.passwordMismatch");
     }
+    if (cloudMode === "code" && codeSent && !/^\d{6}$/.test(code)) errors.code = t("login.codeInvalid");
     // Field key -> the control's id, in the order the fields appear.
     const order: Array<[string, string]> = [
       ["email", "email"],
       ["username", "username"],
       ["password", "password"],
       ["passwordConfirm", "password-confirm"],
+      ["code", "signin-code"],
     ];
     const first = order.find(([key]) => errors[key])?.[1] ?? null;
     return { errors, firstId: first };
@@ -479,6 +510,24 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           }
           return;
         }
+        if (cloudMode === "code") {
+          if (!codeSent) {
+            await requestLoginCode(email.trim(), turnstileToken || undefined);
+            setCodeSent(true);
+            setCode("");
+            setResetSent(false);
+            setVerifySent(false);
+            // The resend link counts down from the same window the server
+            // enforces, so pressing it early reads as "wait", not as an error.
+            startCooldown();
+            haptic("success");
+            return;
+          }
+          const session = await verifyLoginCode({ email: email.trim(), code, keepSignedIn: !sharedDevice });
+          haptic("success");
+          onLogin(session.user.displayName);
+          return;
+        }
         if (cloudMode === "verify") {
           const result = await requestEmailVerify(email, turnstileToken || undefined);
           if (!result.verifySent) {
@@ -492,7 +541,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           haptic("success");
           return;
         }
-        const session = await loginCloudAccount({ identifier: username.trim(), password, turnstileToken: turnstileToken || undefined });
+        const session = await loginCloudAccount({ identifier: username.trim(), password, turnstileToken: turnstileToken || undefined, keepSignedIn: !sharedDevice });
         haptic("success");
         onLogin(session.user.displayName);
         return;
@@ -701,7 +750,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           </div>
           )}
 
-          {cloudActive && (cloudMode === "register" || cloudMode === "reset" || cloudMode === "verify") && !resetToken && (
+          {cloudActive && (cloudMode === "register" || cloudMode === "reset" || cloudMode === "verify" || (cloudMode === "code" && !codeSent)) && !resetToken && (
             <div>
               <label htmlFor="email" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 {t("login.email")}
@@ -730,7 +779,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             </div>
           )}
 
-          {cloudMode !== "verify" && (cloudMode !== "reset" || !!resetToken) ? (
+          {cloudMode !== "verify" && cloudMode !== "code" && (cloudMode !== "reset" || !!resetToken) ? (
             <div>
               <label htmlFor="password" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 {t("login.password")}
@@ -834,6 +883,50 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           )}
 
 
+          {cloudActive && cloudMode === "code" && codeSent && (
+            <div>
+              <label htmlFor="signin-code" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                {t("login.codeLabel")}
+              </label>
+              <input
+                id="signin-code"
+                type="text"
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                placeholder="000000"
+                autoComplete="one-time-code"
+                inputMode="numeric"
+                autoFocus
+                maxLength={6}
+                dir="ltr"
+                aria-invalid={fieldErrors.code ? true : undefined}
+                aria-describedby={fieldErrors.code ? "signin-code-error" : undefined}
+                className={cn("mt-1.5 w-full h-12 px-3 bg-background border border-border-strong rounded-md text-center text-2xl tracking-[0.4em] font-mono tabular-nums outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20", fieldErrors.code && "border-destructive")}
+              />
+              {fieldErrors.code && (
+                <p id="signin-code-error" role="alert" className="text-xs text-destructive mt-1">{fieldErrors.code}</p>
+              )}
+              <p className="text-xs text-muted-foreground mt-1.5">
+                {t("login.codeSentTo", { email: email.trim() })}
+              </p>
+            </div>
+          )}
+
+          {/* Shared iPad: the sign-in still works, but the 30-day refresh token
+              is not left behind for the next person to pick up. */}
+          {cloudActive && (cloudMode === "login" || cloudMode === "code") && (
+            <label htmlFor="shared-device" className="flex items-start gap-2 cursor-pointer select-none">
+              <input
+                id="shared-device"
+                type="checkbox"
+                checked={sharedDevice}
+                onChange={(e) => setSharedDevice(e.target.checked)}
+                className="mt-0.5 size-4 accent-primary"
+              />
+              <span className="text-xs text-muted-foreground leading-snug">{t("login.sharedDevice")}</span>
+            </label>
+          )}
+
           {cloudError && <FormNotice tone="error" message={cloudError} />}
           {unverified && cloudMode === "login" && (
             <FormNotice tone="warning" message={`${t("login.unverified")} ${t("login.checkSpam")}`} />
@@ -882,10 +975,14 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             </>
           )}
 
-          <Button type="submit" size="lg" disabled={cloudBusy || coolingLink || turnstilePending} className="w-full gap-2">
+          {/* Verifying a code needs no challenge — only asking for one does — so
+              the widget must not hold the sign-in button disabled once a code
+              is in hand. */}
+          <Button type="submit" size="lg" disabled={cloudBusy || coolingLink || (turnstilePending && !(cloudMode === "code" && codeSent))} className="w-full gap-2">
             {cloudBusy ? <Loader2 className="size-4 animate-spin" /> : null}
             {coolingLink
               ? t("login.resendIn", { s: cooldownLeft })
+              : cloudMode === "code" ? (codeSent ? t("login.signIn") : t("login.sendCode"))
               : cloudMode === "register" ? t("login.createAccount") : cloudMode === "reset" ? (resetToken ? t("login.resetPassword") : t("login.sendReset")) : cloudMode === "verify" ? t("login.sendVerify") : t("login.signIn")}
             {!cloudBusy && <ArrowRight className={cn("size-4", rtl && "rtl-flip-x")} />}
           </Button>
@@ -938,7 +1035,30 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                   </Button>
                 </>
               )}
-              {(cloudMode === "reset" || cloudMode === "verify") && <Button type="button" variant="link" size="sm" onClick={() => { setCloudMode("login"); setResetToken(""); setUnverified(false); setVerifyState("idle"); }}>
+              {cloudMode === "login" && cloudEmailCodeActive && (
+                <Button type="button" variant="link" size="sm" onClick={() => { setCloudMode("code"); setCloudError(""); setUnverified(false); setCodeSent(false); setCode(""); }}>
+                  {t("login.useCode")}
+                </Button>
+              )}
+              {cloudMode === "code" && codeSent && (
+                <Button type="button" variant="link" size="sm" disabled={cooldownLeft > 0} onClick={async () => {
+                  // A second code invalidates the first, so this is a real
+                  // resend and not a no-op — the cooldown keeps it from being
+                  // pressed five times while the first mail is still in flight.
+                  haptic("selection");
+                  setCloudError("");
+                  try {
+                    await requestLoginCode(email.trim(), turnstileToken || undefined);
+                    startCooldown();
+                    resetTurnstile();
+                  } catch (error) {
+                    setCloudError(friendlyError(error));
+                  }
+                }}>
+                  {cooldownLeft > 0 ? t("login.resendIn", { s: cooldownLeft }) : t("login.resendCode")}
+                </Button>
+              )}
+              {(cloudMode === "reset" || cloudMode === "verify" || cloudMode === "code") && <Button type="button" variant="link" size="sm" onClick={() => { setCloudMode("login"); setResetToken(""); setUnverified(false); setVerifyState("idle"); setCodeSent(false); setCode(""); setCloudError(""); }}>
                 {t("login.backToSignIn")}
               </Button>}
             </div>

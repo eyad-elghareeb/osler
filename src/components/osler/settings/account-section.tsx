@@ -10,7 +10,7 @@ import { CloudSyncStatusCard } from "@/components/osler/sync/cloud-sync-status";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
-import { readCloudSession, getCloudAccount, updateCloudAccount, changeCloudPassword, requestAccountPasswordReset, exportCloudAccount, deleteCloudAccount, logoutCloudAccount, cloudEnabled, CloudApiError, type CloudSession, type CloudAccount } from "@/lib/osler/cloud";
+import { readCloudSession, getCloudAccount, updateCloudAccount, changeCloudPassword, requestAccountPasswordReset, requestAddressCode, exportCloudAccount, deleteCloudAccount, logoutCloudAccount, cloudEnabled, CloudApiError, type CloudSession, type CloudAccount } from "@/lib/osler/cloud";
 import { getConfig } from "@/lib/osler/config";
 import { dailyGoal } from "@/lib/osler/storage";
 import { downloadBlob } from "@/lib/osler/download";
@@ -50,6 +50,14 @@ export function AccountSettingsSection() {
   const [profilePassword, setProfilePassword] = React.useState("");
   const [profilePasswordError, setProfilePasswordError] = React.useState<string | null>(null);
   const profilePasswordRef = React.useRef<HTMLInputElement>(null);
+  // Proof of the address already on the account. An account created by Google
+  // has no password, so it has nothing to offer when the Worker asks "is this
+  // still you?" before an address change or a first password. The answer is a
+  // code mailed to the address it already holds.
+  const [addressCode, setAddressCode] = React.useState("");
+  const [addressCodeSent, setAddressCodeSent] = React.useState(false);
+  const [addressCodeBusy, setAddressCodeBusy] = React.useState(false);
+  const [addressCodeError, setAddressCodeError] = React.useState<string | null>(null);
 
   // Password Form state
   const [currentPassword, setCurrentPassword] = React.useState("");
@@ -121,6 +129,10 @@ export function AccountSettingsSection() {
   const nextEmail = email.trim().toLowerCase();
   const emailChanged = !!account && nextEmail !== (account.user.email || "").toLowerCase();
   const passwordRequired = emailChanged && !!account?.user.hasPassword;
+  // The same rule the Worker applies, mirrored so the form can ask for the code
+  // before the save is refused.
+  const profileNeedsAddressCode = !!account && emailChanged && !account.user.hasPassword;
+  const passwordNeedsAddressCode = !!account && !account.user.hasPassword;
 
   React.useEffect(() => {
     if (passwordRequired) return;
@@ -145,10 +157,13 @@ export function AccountSettingsSection() {
         // Only an email change carries a password, and only for an account
         // that has one. A display-name-only save keeps the exact payload it
         // always had, so it cannot start failing.
-        ...(needsPassword ? { currentPassword: profilePassword } : {}),
+        ...(needsPassword ? { currentPassword: profilePassword } : profileNeedsAddressCode ? { addressCode } : {}),
       });
       setAccount(updated);
       setProfilePassword("");
+      setAddressCode("");
+      setAddressCodeSent(false);
+      setAddressCodeError(null);
       // A new address must be verified before the next sign-in — say so now
       // so the user isn't locked out without understanding why.
       setProfileMsg({
@@ -167,6 +182,13 @@ export function AccountSettingsSection() {
         haptic("error");
         return;
       }
+      // A refused or missing confirmation code belongs under the code field,
+      // not in a toast: it is one field away from fixed.
+      if (err instanceof CloudApiError && err.code === "address_code_required") {
+        setAddressCodeError(err.message);
+        haptic("error");
+        return;
+      }
       // Everything else is a session-level failure (expired session, server
       // down, offline): nothing the user can fix on a field, so it goes to a
       // toast instead of growing a red paragraph under the form.
@@ -181,6 +203,60 @@ export function AccountSettingsSection() {
     }
   };
 
+  /** Mail a confirmation code to the address already on the account. */
+  const sendAddressCode = async () => {
+    if (!session || addressCodeBusy) return;
+    setAddressCodeBusy(true);
+    setAddressCodeError(null);
+    haptic("light");
+    try {
+      await requestAddressCode(session);
+      setAddressCodeSent(true);
+      haptic("success");
+    } catch (err) {
+      setAddressCodeError(err instanceof CloudApiError ? err.message : t("login.cloud.error"));
+      haptic("error");
+    } finally {
+      setAddressCodeBusy(false);
+    }
+  };
+
+  /** The code field and its send button, rendered by whichever form needs proof
+   *  of the current address. */
+  const addressCodeField = (id: string) => (
+    <FormField
+      htmlFor={id}
+      label={t("settings.account.addressCode")}
+      error={addressCodeError}
+      hint={t("settings.account.addressCodeHint")}
+    >
+      <div className="flex items-center gap-2">
+        <input
+          id={id}
+          type="text"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={6}
+          dir="ltr"
+          value={addressCode}
+          onChange={(e) => {
+            setAddressCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 6));
+            if (addressCodeError) setAddressCodeError(null);
+          }}
+          placeholder="000000"
+          className={cn(
+            "w-full h-9 px-3 bg-background border rounded-md text-sm font-mono tracking-[0.3em] outline-none focus:border-primary",
+            addressCodeError ? "border-destructive" : "border-border",
+          )}
+        />
+        <Button type="button" variant="outline" size="sm" onClick={sendAddressCode} disabled={addressCodeBusy}>
+          {addressCodeBusy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+          {addressCodeSent ? t("settings.account.resendCode") : t("settings.account.sendCode")}
+        </Button>
+      </div>
+    </FormField>
+  );
+
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session) return;
@@ -190,17 +266,25 @@ export function AccountSettingsSection() {
       const updatedSession = await changeCloudPassword(session, {
         currentPassword: account?.user.hasPassword ? currentPassword : undefined,
         password: newPassword,
+        ...(account?.user.hasPassword ? {} : { addressCode }),
       });
       setSession(updatedSession);
       setCurrentPassword("");
       setNewPassword("");
+      setAddressCode("");
+      setAddressCodeSent(false);
+      setAddressCodeError(null);
       setPasswordMsg({ text: t("settings.account.passwordChanged") });
       haptic("success");
     } catch (err) {
       // A rejected password is a field-level problem the form can point at;
       // a dead session or an unreachable Worker is not, so it goes to a toast.
       const fieldLevel = err instanceof CloudApiError && err.status >= 400 && err.status < 500;
-      if (fieldLevel) {
+      if (err instanceof CloudApiError && err.code === "address_code_required") {
+        // The code is the field to fix, so the message goes there rather than
+        // under the password box the user just filled in correctly.
+        setAddressCodeError(err.message);
+      } else if (fieldLevel) {
         setPasswordMsg({ text: (err as CloudApiError).message, error: true });
       } else {
         toast({
@@ -523,6 +607,7 @@ export function AccountSettingsSection() {
               />
             </FormField>
           )}
+          {profileNeedsAddressCode && addressCodeField("account-address-code")}
           {profileMsg && (
             <p className={cn("text-xs", profileMsg.error ? "text-destructive" : "text-success")}>
               {profileMsg.text}
@@ -595,6 +680,7 @@ export function AccountSettingsSection() {
                 className="w-full h-9 px-3 bg-background border border-border rounded-md text-sm outline-none focus:border-primary"
               />
             </FormField>
+            {passwordNeedsAddressCode && addressCodeField("password-address-code")}
             {passwordMsg && (
               <p className={cn("text-xs", passwordMsg.error ? "text-destructive" : "text-success")}>
                 {passwordMsg.text}
