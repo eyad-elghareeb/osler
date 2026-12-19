@@ -34,7 +34,7 @@ nothing in this slice pretends to detect capture.
 
 | Attacker | What they want | What stops them here |
 | --- | --- | --- |
-| A student who did not pay | The pack's bytes | The content gate refuses before any cache lookup; there is no unauthenticated URL |
+| A student who did not pay | The pack's bytes | Every door onto a pack asks the same verdict — the content route, the manifests, the search index and the MCP tools — and the content binding itself is guarded, so a route that forgets the check reads nothing rather than everything |
 | A paying student | To hand the pack to their class | Paid bytes are never cached and never carry a long-lived URL; the account is the unit of access, and revocation is immediate |
 | A student in cohort A | Cohort B's paid pack | The cohort claim is checked on the credential, and the entitlement is resolved against the requester's own cohort |
 | A student with the browser console | To grant themselves a plan | Terms come from the instance config, never from the request; grants are admin-only rows |
@@ -86,6 +86,32 @@ cached paid pack is the one mistake that gives the product away, so:
 
 This is not a setting. It is a correctness rule, and it is the reason the gate
 sits where it does rather than in the client.
+
+## Every door, not one
+
+A pack is not only served by `/v1/content/*`. The same bytes are reachable
+through four other surfaces, and the rule that decides who may open a pack lives
+in one module (`pack-access.ts`) so they cannot drift apart:
+
+| Door | What it does |
+| --- | --- |
+| `GET /v1/content/*` | The verdict runs after the credential and cohort check and before the cache; refusal is `pack_requires_purchase` or `pack_needs_account` |
+| `GET /v1/content-manifests/*` | The tree is filtered per reader: a paid pack's node is **omitted**, not redacted, and the route stops using the shared edge cache while anything is for sale |
+| `GET /v1/search`, `GET /v1/content/edit-events` | A hit or an event inside a pack the caller cannot open is left out of the answer entirely — a title, a path and a stem are the pack's contents in miniature |
+| `POST /v1/mcp` (`question_read`, `content_search`, `search_published_questions`) | The study suite asks the same verdict; `question_read` refuses a pack the token holds no grant for instead of redacting it |
+
+Underneath all four, `paidGuardBucket` wraps the content binding for the duration
+of a request: a key under a paid pack this reader holds no grant for reads as
+missing, to every route in the handler, including one written later. It costs
+nothing on an instance that sells nothing, and nothing until the first paid key
+is touched. The cron is deliberately outside it — it builds the search index from
+every pack and has no reader at all — and so is `/v1/mcp`, which wraps its own
+bucket once the token identifies the caller.
+
+`question_read`'s `reveal` flag is bounded separately, because an answer key is
+not a billing question: staff always get answers, and a student gets them only
+for a pack they have a finished session for in their own sync store. Anything
+else is an answer-key API, sold or not.
 
 ## Failure modes this design answers
 

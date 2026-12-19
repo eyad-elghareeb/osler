@@ -27,6 +27,7 @@
 import { foldAligned, foldText, closestTerms, fuzzyAnchor, indexText, parseQuery } from "./search-normalise";
 import { ledgerFrom, opReserve, type OpLedger } from "./backfill-scope";
 import { DEFAULT_COHORT } from "./tenant";
+import { packIdFromContentPath } from "./entitlements";
 
 /** Categories the index covers.
  *
@@ -1144,13 +1145,20 @@ async function vocabCandidates(db: D1Database, cohort: string, token: string): P
  * turns that into a failed search: an unverifiable result is not a result.
  */
 const PUBLISHED_CACHE_TTL_MS = 60_000;
-let publishedCache: { key: string; at: number; sets: Map<string, Set<string>> } | null = null;
+/** What each published pack IS, not just that it exists: the set the SQL
+ *  filter uses, and the uid → path map a caller needs to decide whether the
+ *  pack is one they may open at all (a paid pack is addressed by its path). */
+interface PublishedPacks {
+  sets: Map<string, Set<string>>;
+  paths: Map<string, Map<string, string>>;
+}
+let publishedCache: { key: string; at: number; sets: Map<string, Set<string>>; paths: Map<string, Map<string, string>> } | null = null;
 
-async function publishedSets(env: any, rows: StateRow[]): Promise<Map<string, Set<string>> | null> {
+async function publishedSets(env: any, rows: StateRow[]): Promise<PublishedPacks | null> {
   const categories = rows
     .map((r) => r.category)
     .filter((c) => (SEARCH_CATEGORIES as readonly string[]).includes(c));
-  if (!categories.length) return new Map();
+  if (!categories.length) return { sets: new Map(), paths: new Map() };
   const versionOf = (category: string) => rows.find((r) => r.category === category)?.content_version ?? "";
   // The cohort is part of the key: one isolate serves every cohort, and their
   // manifests are different documents.
@@ -1161,9 +1169,10 @@ async function publishedSets(env: any, rows: StateRow[]): Promise<Map<string, Se
     publishedCache.key === key &&
     (versioned || Date.now() - publishedCache.at < PUBLISHED_CACHE_TTL_MS)
   ) {
-    return publishedCache.sets;
+    return { sets: publishedCache.sets, paths: publishedCache.paths };
   }
   const sets = new Map<string, Set<string>>();
+  const paths = new Map<string, Map<string, string>>();
   for (const category of categories) {
     const read = await readObject(env, `content-manifests/${category}/manifest.json`);
     if (read.status === "error") return null;
@@ -1171,22 +1180,68 @@ async function publishedSets(env: any, rows: StateRow[]): Promise<Map<string, Se
       // Nothing is published in this category. Every one of its rows is
       // withdrawn, whatever the index still holds.
       sets.set(category, new Set());
+      paths.set(category, new Map());
       continue;
     }
     try {
       const manifest = JSON.parse(read.text);
-      sets.set(category, new Set(manifestPacks(manifest, category).map((p) => p.uid)));
+      const packs = manifestPacks(manifest, category);
+      sets.set(category, new Set(packs.map((p) => p.uid)));
+      paths.set(category, new Map(packs.map((p) => [p.uid, p.path])));
     } catch {
       return null;
     }
   }
-  publishedCache = { key, at: Date.now(), sets };
-  return sets;
+  publishedCache = { key, at: Date.now(), sets, paths };
+  return { sets, paths };
 }
 
 /** Test seam: forget the cached publication sets. */
 export function clearPublishedCache(): void {
   publishedCache = null;
+}
+
+/**
+ * The published set with the packs this caller may not open taken out.
+ *
+ * Withdrawn and unaffordable are the same answer to the query — the row must
+ * not come back — so the exclusion happens on the set the SQL filter already
+ * builds, rather than as a post-filter on the page. A pack whose path cannot be
+ * mapped is kept: that means the manifest and the index disagree about a uid,
+ * and the publication filter is already the stricter of the two.
+ */
+function visibleSets(published: PublishedPacks, blocked: Set<string>): Map<string, Set<string>> {
+  if (!blocked.size) return published.sets;
+  const out = new Map<string, Set<string>>();
+  for (const [category, uids] of published.sets) {
+    const paths = published.paths.get(category) ?? new Map<string, string>();
+    const kept = new Set<string>();
+    for (const uid of uids) {
+      const path = paths.get(uid) ?? "";
+      const packId = path ? packIdFromContentPath(`${category}/${path}`) : null;
+      if (!packId || !blocked.has(packId)) kept.add(uid);
+    }
+    out.set(category, kept);
+  }
+  return out;
+}
+
+/**
+ * The uid → pack-path map for one category, from the same cached manifest read
+ * the search uses. The edit-event feed carries a uid and a title but no path,
+ * so this is how a caller turns "which pack is this?" into "may this reader see
+ * it?" without a schema change. Null means the manifest could not be read.
+ */
+export async function publishedPackPaths(env: any, category: string): Promise<Map<string, string> | null> {
+  const read = await readObject(env, `content-manifests/${category}/manifest.json`);
+  if (read.status === "error") return null;
+  if (read.status === "missing") return new Map();
+  try {
+    const manifest = JSON.parse(read.text);
+    return new Map(manifestPacks(manifest, category).map((p) => [p.uid, p.path]));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1232,9 +1287,19 @@ function publishedFilter(sets: Map<string, Set<string>>, categories: string[], c
  * believes. A withdrawn pack therefore disappears from search the moment it is
  * withdrawn, even if the index has not been rebuilt.
  */
+export interface SearchAccess {
+  /** Pack ids this caller may not open at all — a paid pack they hold no grant
+   *  for. A hit inside one of them is not shown redacted, it is not shown: a
+   *  title, a path and a stem out of a pack someone is selling are the pack's
+   *  contents in miniature. The caller decides this (pack-access.ts); the index
+   *  only honours it. */
+  blockedPacks?: Set<string>;
+}
+
 export async function searchContent(
   env: any,
   params: { query: string; limit?: number; offset?: number; categories?: string[] },
+  access: SearchAccess = {},
 ): Promise<SearchOutcome> {
   const db = env?.DB as D1Database | undefined;
   if (!db) return { ok: false, error: "no_database" };
@@ -1256,13 +1321,14 @@ export async function searchContent(
     return { ok: true, page: { items: [], total: 0, built, stale, indexedAt, corrected: [] } };
   }
 
-  const sets = await publishedSets(env, relevant);
-  if (!sets) {
+  const published = await publishedSets(env, relevant);
+  if (!published) {
     // The manifests could not be read, so we cannot say what may be shown.
     // Refusing is the only honest answer: serving the index unchecked is how a
     // withdrawn pack leaks, and an empty page would read as "no such topic".
     return { ok: false, error: "publication state unavailable" };
   }
+  const sets = visibleSets(published, access.blockedPacks ?? new Set());
   const filter = publishedFilter(sets, relevant.map((s) => s.category), cohort);
 
   try {

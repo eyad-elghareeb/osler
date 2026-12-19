@@ -394,15 +394,21 @@ export async function handleAuthorizePost(request: Request, env: McpOAuthEnv, or
     downgraded = true;
   }
 
-  // Typed confirmation for the case that costs the most: an admin-scope token
+  // Typed confirmation for the cases that cost the most: a staff-scope token
   // issued to a host that is not ours. The page asks the approver to type the
   // host; enforcing it HERE is what makes the ask real — a page is only a
   // suggestion, and the request that mints the token is this one.
+  //
+  // content_admin is included because it is not a lesser ask: that scope reads
+  // drafts and answer keys across the instance, which is the whole content
+  // library before it is published. Leaving the typed confirmation to `admin`
+  // alone made the cheaper-looking consent the one worth phishing for.
   const redirectHost = redirectHostOf(params.redirectUri);
-  if (scope === "admin" && !isOwnRedirectHost(env, params.redirectUri)) {
+  if ((scope === "admin" || scope === "content_admin") && !isOwnRedirectHost(env, params.redirectUri)) {
     const typed = (body.get("confirm_host") ?? "").trim().toLowerCase();
     if (!redirectHost || typed !== redirectHost.toLowerCase()) {
-      return oauthError(400, "invalid_request", `Type "${redirectHost}" to confirm granting admin access to an app on that host`, origin);
+      const label = scope === "admin" ? "full admin access" : "content-admin access (drafts and answer keys)";
+      return oauthError(400, "invalid_request", `Type "${redirectHost}" to confirm granting ${label} to an app on that host`, origin);
     }
   }
 

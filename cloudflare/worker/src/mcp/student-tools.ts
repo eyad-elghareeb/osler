@@ -26,12 +26,120 @@
 import { SYNC_KINDS } from "../sync-docs";
 import { CATEGORY_TYPE_MAP } from "../r2-keys";
 import { searchContent } from "../search-index";
+import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, type ContentReader } from "../pack-access";
+import { billingSettings } from "../worker-plan";
 import { ToolError, type McpCtx, type ToolDef } from "./tools";
 
 const str = (description: string) => ({ type: "string", description });
 const int = (description: string) => ({ type: "integer", description });
 
 const SYNC_KIND_SET = new Set<string>(SYNC_KINDS);
+
+/* ── paid packs ─────────────────────────────────────────────────────────────
+ *
+ * The study suite reads published packs, and some of them are sold. The rule
+ * that decides who may open one is the HTTP content route's rule, imported
+ * rather than re-implemented (pack-access.ts), so the two can never disagree
+ * about whether a pack is paid or whether this account holds it.
+ */
+
+/** This token's identity, in the shape the pack rule speaks. A staff token is
+ *  staff: it reads every pack, exactly as an admin does on the content route. */
+function readerOf(ctx: McpCtx): ContentReader {
+  const staff = ctx.scope === "admin" || ctx.scope === "content_admin" || isStaffRole(ctx.role);
+  return {
+    kind: staff ? "staff" : "student",
+    userId: ctx.userId,
+    role: ctx.role ?? null,
+    cohort: ctx.cohortId ?? null,
+  };
+}
+
+/** What a study agent is told when a pack is sold and this account holds no
+ *  grant. It says what to do, and it does not pretend the pack is missing. */
+const PACK_NOT_INCLUDED =
+  "This pack is part of a paid plan and this account has no grant for it. It opens once an admin adds the pack to the plan or grants it to this account; the rest of the library is unaffected.";
+
+/** Null when the pack may be read, the refusal sentence when it may not. No
+ *  query at all on an instance that sells nothing. */
+async function packRefusal(ctx: McpCtx, category: string, packPath: string): Promise<string | null> {
+  const billing = billingSettings();
+  if (!billing.paidPacks.length) return null;
+  const verdict = await packAccessFor({
+    db: (ctx.env as any).DB,
+    reader: readerOf(ctx),
+    contentPath: `${category}/${packPath}`,
+    billing,
+  });
+  return verdict.allowed ? null : PACK_NOT_INCLUDED;
+}
+
+/** The paid packs this caller may not open at all. Empty (and free) on an
+ *  instance that sells nothing. */
+async function blockedFor(ctx: McpCtx): Promise<Set<string>> {
+  const billing = billingSettings();
+  if (!billing.paidPacks.length) return new Set();
+  return blockedPacksFor({ db: (ctx.env as any).DB, reader: readerOf(ctx), billing });
+}
+
+/** The manifest uid of the pack at a path, or null when the manifest cannot
+ *  say. One R2 read, charged to the ledger. */
+async function packUidForPath(ctx: McpCtx, category: string, packPath: string): Promise<string | null> {
+  spend(ctx);
+  const raw = await ctx.r2Get(`content-manifests/${category}/manifest.json`);
+  if (!raw) return null;
+  try {
+    const manifest = JSON.parse(raw);
+    const clean = packPath.replace(/^\/+|\/+$/g, "");
+    const stack: any[] = Array.isArray(manifest?.items) ? [...manifest.items] : [];
+    while (stack.length) {
+      const node = stack.shift();
+      if (!node || typeof node !== "object") continue;
+      if (Array.isArray(node.items)) {
+        stack.push(...node.items);
+        continue;
+      }
+      const path = String(node.path ?? "").replace(/^\/+|\/+$/g, "");
+      if (node.uid && path === clean) return String(node.uid);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Has this account actually attempted the pack?
+ *
+ * `reveal` is a review affordance — the tool's own description has always said
+ * so — and this is what makes it one: a student token gets answers and
+ * explanations only for a pack with a finished session in the token owner's own
+ * sync store. Anything else is an answer-key API, which is wrong on its own
+ * terms, paid pack or not. A read failure answers "no": the safe direction is
+ * fewer answers, never more.
+ */
+async function hasAttemptedPack(ctx: McpCtx, category: string, packPath: string): Promise<boolean> {
+  if (!ctx.syncRead) return false;
+  const clean = packPath.replace(/^\/+|\/+$/g, "");
+  const uid = await packUidForPath(ctx, category, clean);
+  try {
+    const { docs } = await ctx.syncRead(["sessions"]);
+    const records = (docs as any)?.sessions?.records ?? {};
+    for (const record of Object.values(records) as any[]) {
+      if (!record || typeof record !== "object") continue;
+      const candidates = [record.packUid, record.packId, record.packPath, record.path]
+        .filter((value) => typeof value === "string")
+        .map((value: string) => value.replace(/^\/+|\/+$/g, ""));
+      for (const value of candidates) {
+        if (uid && value === uid) return true;
+        if (value === clean || value === `${category}/${clean}`) return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 /** Subrequest-ledger spend for one R2/D1-touching call — student tools obey
  *  the same invocation budget the authoring tools do. */
@@ -960,6 +1068,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
       const useCats = cats.length ? cats : Object.keys(CATEGORY_TYPE_MAP);
       const limit = clampIntArg(args.limit, 1, 40, 20);
       const q = String(args.query ?? "").toLowerCase();
+      const blocked = await blockedFor(ctx);
       const results: any[] = [];
       for (const cat of useCats) {
         if (results.length >= limit) break;
@@ -972,9 +1081,12 @@ export const STUDENT_TOOLS: ToolDef[] = [
         } catch {
           continue;
         }
+        // A pack this account cannot open is not a search result: its title,
+        // path and counts are the pack's contents in miniature.
+        const { manifest: visibleManifest } = filterManifestTree(manifest, cat, blocked);
         // Walk the manifest tree breadth-first: leaf nodes (no nested items)
         // are publishable packs; branch nodes are grouping folders.
-        const stack = Array.isArray(manifest?.items) ? [...manifest.items] : [];
+        const stack = Array.isArray((visibleManifest as any)?.items) ? [...(visibleManifest as any).items] : [];
         while (stack.length && results.length < limit) {
           const node = stack.shift();
           if (!node || typeof node !== "object") continue;
@@ -1023,7 +1135,8 @@ export const STUDENT_TOOLS: ToolDef[] = [
       // State row + published manifests + the match itself: a handful of reads,
       // charged up front so a search can never overrun the invocation budget.
       spend(ctx, 4);
-      const outcome = await searchContent(ctx.env as any, { query, limit, offset, categories });
+      const blocked = await blockedFor(ctx);
+      const outcome = await searchContent(ctx.env as any, { query, limit, offset, categories }, { blockedPacks: blocked });
       if (!outcome.ok) {
         // A failed search is never an empty result — the same rule the HTTP
         // route and the panel follow. An agent told "no results" here would
@@ -1068,7 +1181,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
     name: "question_read",
     scopes: ["admin", "content_admin", "student"],
     description:
-      "Read a few questions from ONE published quiz/bank pack for an interactive study session. Capped by construction: 2 stems per call (max 5), correct answers and explanations redacted unless `reveal: true` — use reveal only when reviewing an attempt the student has already made in the app. Not a bulk-extraction path: a large pack takes many calls, on purpose.",
+      "Read a few questions from ONE published quiz/bank pack for an interactive study session. Capped by construction: 2 stems per call (max 5), correct answers and explanations redacted unless `reveal: true`, and reveal is honoured for a student only on a pack they have actually attempted in the app (staff tokens always get it). A pack that is sold and not granted to this account is refused, not redacted. Not a bulk-extraction path: a large pack takes many calls, on purpose.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1084,9 +1197,22 @@ export const STUDENT_TOOLS: ToolDef[] = [
       const cat = String(args.category ?? "");
       if (!(cat in CATEGORY_TYPE_MAP)) throw new ToolError(`Unknown category '${cat}' — one of: ${Object.keys(CATEGORY_TYPE_MAP).join(", ")}`);
       const packPath = safePackPath(args.packPath);
+      const refusal = await packRefusal(ctx, cat, packPath);
+      if (refusal) throw new ToolError(refusal);
       const budget = clampIntArg(args.count, 1, 5, 2);
       const offset = clampIntArg(args.offset, 0, 10_000, 0);
-      const reveal = !!args.reveal;
+      // Reveal is a review affordance, and this is what makes it one: staff
+      // always see answers; a student sees them only for a pack they have
+      // actually attempted in the app. Without this the tool is an answer-key
+      // feed for any published pack, which is wrong whether or not it is sold.
+      const staff = ctx.scope === "admin" || ctx.scope === "content_admin" || isStaffRole(ctx.role);
+      let reveal = !!args.reveal;
+      let revealWithheld: string | undefined;
+      if (reveal && !staff && !(await hasAttemptedPack(ctx, cat, packPath))) {
+        reveal = false;
+        revealWithheld =
+          "Answers and explanations stay hidden: this account has no finished session for this pack. Attempt a few questions in the app first, then ask again.";
+      }
       // ONE pack: the manifest node names its own files, so the walk can
       // never spill into the packs of the folders below it.
       const files = await resolvePackFiles(ctx, cat, packPath);
@@ -1146,7 +1272,8 @@ export const STUDENT_TOOLS: ToolDef[] = [
         offset,
         returned: page.length,
         stems: page,
-        note: (truncated ? "Stem count is a lower bound — the pack walk stopped once the requested page was filled; read further offsets for more. " : "") + (reveal ? "Revealed — for reviewing an already-attempted item." : "Answers redacted. Set reveal:true only when reviewing something the student already attempted; quiz them on the rest."),
+        ...(revealWithheld ? { revealWithheld } : {}),
+        note: (truncated ? "Stem count is a lower bound — the pack walk stopped once the requested page was filled; read further offsets for more. " : "") + (revealWithheld ? "Answers withheld — see revealWithheld. " : reveal ? "Revealed — for reviewing an already-attempted item." : "Answers redacted. Set reveal:true only when reviewing something the student already attempted; quiz them on the rest."),
       };
     },
   },

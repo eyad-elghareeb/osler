@@ -35,6 +35,17 @@ export interface AccessSettings {
    *  account creation with no address instead of minting one that can never
    *  receive a reset link or prove ownership. */
   emailRequired: boolean;
+  /** How long a guest credential may keep renewing itself, in days, on an
+   *  instance that has closed its anonymous tier. Null means the default.
+   *
+   *  This is the one lever between "the mode switch broke every device
+   *  mid-term" and "a shared link reads for ever". A renewal is what keeps a
+   *  device that is already inside working after invite mode goes on; without
+   *  a bound, a credential that anyone can renew is not a device at all, it is
+   *  a permanent key, and the only revocation left is bumping `guestEpoch`.
+   *  The chain is bounded here instead: the age of the FIRST credential travels
+   *  in every renewal, so a chain cannot outlive this many days. */
+  guestRenewalDays: number | null;
 }
 
 /**
@@ -58,10 +69,38 @@ export function parseAccessSettings(raw: unknown): AccessSettings {
     // is a statement about accounts, not about invites, and an instance can
     // want it while registration is still open.
     emailRequired: value.requireEmail === true,
+    // A whole number of days, or nothing. A typo reads as the default rather
+    // than as "off", because "off" here would be the unbounded behaviour.
+    guestRenewalDays: (() => {
+      const n = typeof value.guestRenewalDays === "number" ? value.guestRenewalDays : Number(value.guestRenewalDays);
+      if (!Number.isFinite(n) || n <= 0) return null;
+      return Math.min(Math.floor(n), MAX_GUEST_RENEWAL_DAYS);
+    })(),
   };
 }
 
-export const ACCESS_OPEN: AccessSettings = { mode: "open", guestsAllowed: true, requestsOpen: false, emailRequired: false };
+export const ACCESS_OPEN: AccessSettings = { mode: "open", guestsAllowed: true, requestsOpen: false, emailRequired: false, guestRenewalDays: null };
+
+/** A renewal chain may not outlive this many days unless an operator says
+ *  otherwise. Long enough that a student who joined in September still reads
+ *  in March; short enough that a link someone pasted into a group chat stops
+ *  being a key. */
+export const DEFAULT_GUEST_RENEWAL_DAYS = 180;
+export const MAX_GUEST_RENEWAL_DAYS = 3_650;
+
+/**
+ * The age at which a guest renewal chain stops, or null when it does not.
+ *
+ * Only an instance that has CLOSED its anonymous tier bounds the chain: that is
+ * the case where a renewal is a deliberate exception for devices already
+ * inside, and the case where "forever" is a hole rather than a feature. An open
+ * instance keeps exactly the renewal behaviour it has always had.
+ */
+export function guestRenewalCapMs(settings: AccessSettings): number | null {
+  if (settings.mode !== "invite" || settings.guestsAllowed) return null;
+  const days = settings.guestRenewalDays ?? DEFAULT_GUEST_RENEWAL_DAYS;
+  return days * 86_400_000;
+}
 
 /* ──────────────────────────── the email requirement ─────────────────────── */
 

@@ -63,6 +63,9 @@ export interface TokenAuthResult {
   username: string;
   displayName: string;
   role: string;
+  /** The account's cohort: a student token reads the packs of the cohort the
+   *  account belongs to, exactly as the HTTP content gate does. */
+  cohortId: string | null;
   /** The user's sync shard — feeds the student sync host so MCP reads/writes
    *  land in the same shard the app pushes to (no extra user lookup). */
   syncShard: number | null;
@@ -97,7 +100,7 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   const raw = bearerToken(request);
   if (!raw || !raw.startsWith(TOKEN_PREFIX)) return null;
   const row = await env.DB.prepare(
-    "SELECT t.id AS token_id, t.scopes, t.expires_at, t.revoked_at, u.id, u.username, u.display_name, u.role, u.sync_shard" +
+    "SELECT t.id AS token_id, t.scopes, t.expires_at, t.revoked_at, u.id, u.username, u.display_name, u.role, u.cohort_id, u.sync_shard" +
       " FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?"
   )
     .bind(await sha256B64Url(raw))
@@ -109,7 +112,7 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   // on themselves, and it can only ever read/organize their OWN data — so the
   // admin-role gate below deliberately does not apply to this scope.
   if (row.scopes === "student") {
-    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role: row.role, syncShard: row.sync_shard ?? null, scope: "student" };
+    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role: row.role, cohortId: row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope: "student" };
   }
   if (!ADMIN_ROLES.has(row.role)) return null;
 
@@ -117,7 +120,7 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
     row.role === "admin" && (row.scopes === "admin" || row.scopes === "full_admin")
       ? "admin"
       : "content_admin";
-  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role: row.role, syncShard: row.sync_shard ?? null, scope };
+  return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role: row.role, cohortId: row.cohort_id ?? null, syncShard: row.sync_shard ?? null, scope };
 }
 
 const nowMs = () => Date.now();

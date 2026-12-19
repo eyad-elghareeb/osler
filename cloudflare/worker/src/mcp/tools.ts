@@ -54,6 +54,14 @@ export interface McpCtx {
   username: string;
   tokenId: string;
   scope: TokenScope;
+  /** The account's role and cohort, resolved with the token. The content
+   *  surface needs them: a staff token reads every pack, a student token reads
+   *  the packs they hold a grant for, and both are decided by the same rule the
+   *  HTTP content route uses (pack-access.ts). Optional so a host that builds a
+   *  context without them degrades to "student with no cohort" rather than
+   *  crashing — which is the deny direction. */
+  role?: string | null;
+  cohortId?: string | null;
   log: McpLog;
   audit(action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<void>;
   getReviewQueue?(status?: string): Promise<any[]>;

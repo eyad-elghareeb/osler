@@ -75,7 +75,7 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, clearExamAssetAccessCache, type ExamRouteCtx } from "./exams";
 import { ensureExamSchema, examDb } from "./exams";
 import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
-import { syncPublishedState, resyncFromManifest, refreshCategory, refreshDirtyCategories, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
+import { syncPublishedState, resyncFromManifest, refreshCategory, refreshDirtyCategories, publishedPackPaths, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
 import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
 import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionIntentAuditDetail, completeAccountDeletion, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
@@ -121,14 +121,17 @@ import {
 import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./telemetry-ae";
 import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
-import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
+import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, billingSettings, cohortSettings, allowedOrigins, emailProviderChoice } from "./worker-plan";
 import { DEFAULT_ALLOWANCE, capWindows } from "./ai-policy";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, contentSearchCohortScope, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
+import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
+import { publicWorkerConfig } from "./public-config";
 import {
   accessPreview,
+  guestRenewalCapMs,
   claimInviteUse,
   findInviteByCode,
   generateInviteCode,
@@ -3085,27 +3088,16 @@ async function contentAccessGranted(request: Request, env: Env, ctx: ExecutionCo
   // handler) reads as the default cohort, which is the pre-cohort behaviour.
   const current = env.COHORT ?? DEFAULT_COHORT;
   const instanceDefault = env.COHORT_DEFAULT ?? DEFAULT_COHORT;
-  // Guest first: one HMAC, no D1 read — the path every guest client takes.
-  // The credential has to belong to this cohort: a credential minted on 2027
-  // opens 2027's content and stops at 2026's door, and one minted before
-  // cohorts existed carries no claim and means the default cohort.
-  const guest = await verifyGuestToken(env, guestTokenFromRequest(request, url));
-  if (guest && cohortClaimMatches(guest.cohort, current, instanceDefault)) return true;
-  // Then the short media token (`?m=`), which is what a URL carries now: media
-  // elements cannot set a header, and a token that lands in logs and Referer
-  // headers is worth 15 minutes, not a week. Same gate, same cohort rule.
-  const media = await verifyMediaToken(env, mediaTokenFromRequest(url));
-  if (media && cohortClaimMatches(media.cohort, current, instanceDefault)) return true;
-  // Signed-in students (and any fetch that carries the session instead of a
-  // guest credential) keep working from the bearer.
+  // One identity, resolved once (pack-access.ts): guest credential, then media
+  // token, then session bearer — the same order this check has always used,
+  // and the same answer the paid verdict and the bucket guard get, so a paid
+  // content request pays one session read instead of three.
   try {
-    const session = await requireUser(request, env, ctx);
-    if (!session) return false;
-    // Staff read across cohorts; a student reads the cohort they belong to.
-    // On the default cohort every student is allowed, exactly as before, so an
-    // instance that uses users.cohort_id only to group exams is untouched.
-    if (session.user.role === "admin" || session.user.role === "content_admin") return true;
-    return studentCohortAllowed(session.user.cohort_id, current, instanceDefault);
+    const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
+    // Staff read across cohorts; a student reads the cohort they belong to;
+    // a guest credential belongs to the cohort it was minted for. On the
+    // default cohort every student is allowed, exactly as before.
+    return readerCoversCohort(reader, current, instanceDefault);
   } catch {
     // A D1 failure must not turn the gate into an open door.
     return false;
@@ -3115,16 +3107,14 @@ async function contentAccessGranted(request: Request, env: Env, ctx: ExecutionCo
 /* ──────────────────────────── paid access ────────────────────────────────── */
 
 /**
- * The paid-pack verdict for a content request, or null when nothing is sold.
+ * The paid-pack verdict for a content request.
  *
- * Ordering is the security property: this runs AFTER the credential and cohort
- * check and BEFORE the cache lookup, so an unentitled reader can neither reach
- * a cached copy nor populate one. A guest credential is a device, not a person,
- * and it carries no grants, so a guest is refused on a paid pack and told to
- * sign in rather than being handed a 401 that looks like a broken session.
- *
- * Staff read across everything: an admin reviewing a paid pack must not have to
- * buy it first.
+ * The decision itself lives in pack-access.ts, because this route is no longer
+ * the only door onto a pack: the search index, the MCP tools and the manifests
+ * ask the same function. What stays here is the ordering, which is the security
+ * property — the verdict runs AFTER the credential and cohort check and BEFORE
+ * the cache lookup, so an unentitled reader can neither reach a cached copy nor
+ * populate one.
  */
 async function paidContentVerdict(
   request: Request,
@@ -3140,22 +3130,10 @@ async function paidContentVerdict(
   } catch {
     return { paidPack: null, allowed: true };
   }
-  const packId = packIdFromContentPath(contentPath);
-  if (!isPaidPack(billing, packId)) return { paidPack: null, allowed: true };
-  let session: Awaited<ReturnType<typeof requireUser>> = null;
-  try {
-    session = await requireUser(request, env, ctx);
-  } catch {
-    session = null;
-  }
-  if (!session) {
-    return { paidPack: packId, allowed: false, status: 403, code: "pack_needs_account", error: "This pack needs an account. Sign in to buy it." };
-  }
-  if (session.user.role === "admin" || session.user.role === "content_admin") return { paidPack: packId, allowed: true };
-  const rows = await readEntitlementsForUser(env.DB, session.user.id, session.user.cohort_id ?? null);
-  const access = resolveAccess(rows, billing, Date.now());
-  if (packAllowed(access, packId as string)) return { paidPack: packId, allowed: true };
-  return { paidPack: packId, allowed: false, status: 403, code: "pack_requires_purchase", error: "This pack is part of a paid plan" };
+  const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
+  const verdict = await packAccessFor({ db: env.DB, reader, contentPath, billing });
+  if (verdict.allowed) return { paidPack: verdict.paid ? verdict.packId : null, allowed: true };
+  return { paidPack: verdict.packId, allowed: false, status: verdict.status, code: verdict.code, error: verdict.error };
 }
 
 /**
@@ -4871,6 +4849,10 @@ async function handleSearch(request: Request, env: Env, session: Session, log: L
  *  guest credential and a session: it is not an oracle for which cohort exists
  *  or which one the caller is in. */
 const COHORT_CREDENTIAL_REFUSED = "This credential is for a different cohort";
+
+/** What a device is told when its renewal chain has reached the instance's
+ *  horizon. One sentence, and it says what to do next. */
+const GUEST_CHAIN_EXHAUSTED_MESSAGE = "This device's guest access has expired. Ask for an invite to keep reading.";
 
 const ANALYTICS_VALID_EVENT_TYPES = new Set([
   "page_view", "web_vital", "js_error", "api_call", "route_change", "ping",
@@ -11186,6 +11168,22 @@ export default {
     if (cfgError) return json({ error: cfgError }, 503, origin, { requestId: "misconfigured" });
 
     const url = new URL(request.url);
+    // Paid packs are guarded at the binding, not at each route: a key under a
+    // paid pack this caller holds no grant for reads as missing, on every route
+    // in this handler — including one written after this comment. It costs
+    // nothing on an instance that sells nothing, and nothing until the first
+    // paid key is touched. /v1/mcp is the exception: its identity is an API
+    // token resolved inside the MCP server, which wraps its own bucket once it
+    // knows who is calling (see handleMcpRequest).
+    if (url.pathname !== "/v1/mcp" && env.CONTENT && billingSettings().paidPacks.length) {
+      env = {
+        ...env,
+        CONTENT: paidGuardBucket(env.CONTENT, {
+          db: env.DB,
+          reader: () => requestReader({ request, env, url, session: () => requireUser(request, env, ctx) }),
+        }),
+      };
+    }
     const ip = clientIp(request);
     const log: Logger = createLogger(request, ctx);
     // Refresh the cached plan flag BEFORE any bulk op reads its budget.
@@ -11228,7 +11226,19 @@ export default {
         const rawOffset = Number.parseInt(url.searchParams.get("offset") ?? "", 10);
         const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, rawLimit)) : 20;
         const offset = Number.isFinite(rawOffset) ? Math.min(500, Math.max(0, rawOffset)) : 0;
-        const outcome = await searchContent(env, { query: rawQuery, limit, offset });
+        // A hit inside a paid pack this reader holds no grant for is not shown
+        // redacted, it is not shown: the stem in the snippet is the thing being
+        // sold. The set is empty on an instance that sells nothing, so the
+        // query and its cost are unchanged there.
+        const searchBilling = billingSettings();
+        const blocked = searchBilling.paidPacks.length
+          ? await blockedPacksFor({
+              db: env.DB,
+              reader: await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) }),
+              billing: searchBilling,
+            })
+          : new Set<string>();
+        const outcome = await searchContent(env, { query: rawQuery, limit, offset }, { blockedPacks: blocked });
         if (!outcome.ok) {
           // A failed search is never an empty page. `code` is what the panel
           // branches on, so "could not search" can never render as "no results"
@@ -11260,6 +11270,30 @@ export default {
         const since = Math.max(0, Math.min(Number.parseInt(url.searchParams.get("since") ?? "0", 10) || 0, 2_000_000_000));
         const result = await listContentEditEvents(env, since);
         if (!result) return json({ error: "Edit events unavailable" }, 503, origin, log);
+        // A changed paid pack is a paid pack: its title, its uid and the fact
+        // that it changed are the pack's contents in miniature, so a reader
+        // without a grant does not hear about it at all. The event carries a
+        // uid and no path, so the manifest is what turns one into the other.
+        const editBilling = billingSettings();
+        if (editBilling.paidPacks.length && result.events.length) {
+          const editReader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
+          const editBlocked = await blockedPacksFor({ db: env.DB, reader: editReader, billing: editBilling });
+          if (editBlocked.size) {
+            const pathsByCategory = new Map<string, Map<string, string> | null>();
+            const visible = [];
+            for (const event of result.events) {
+              let paths = pathsByCategory.get(event.category);
+              if (paths === undefined) {
+                paths = await publishedPackPaths(env, event.category);
+                pathsByCategory.set(event.category, paths);
+              }
+              const path = paths?.get(event.pack_uid) ?? "";
+              const packId = path ? packIdFromContentPath(`${event.category}/${path}`) : null;
+              if (!packId || !editBlocked.has(packId)) visible.push(event);
+            }
+            result.events = visible;
+          }
+        }
         // Scoped to the requested window: two different cursors must not
         // share one validator. `unchanged` still reports 200 — the body is a
         // handful of bytes, and answering 304 unconditionally would turn a
@@ -11538,7 +11572,12 @@ export default {
           // null range (malformed header served as full 200) joins the normal
           // full-body key so later plain fetches benefit.
           try {
-            if (edgeEnabled && (!range || range.end - range.start + 1 <= RANGE_CACHE_MAX_BYTES)) {
+            // `useEdgeCache` is false for a paid pack: its bytes are not the
+            // same for every caller, so a slice of them must not enter the
+            // shared cache either. The paid verdict above is what makes that
+            // safe, and this is what makes the comment at the top of the route
+            // true rather than aspirational.
+            if (edgeEnabled && useEdgeCache && (!range || range.end - range.start + 1 <= RANGE_CACHE_MAX_BYTES)) {
               ctx.waitUntil(caches.default.put(range ? rangeKey : contentCacheKey, rangeResp.clone()).catch(() => {}));
             }
           } catch {}
@@ -11685,14 +11724,16 @@ export default {
           const cfg = { ...stored };
           const doc = await readCurriculumDoc(env);
           cfg.curriculum = { ...(cfg.curriculum as Record<string, unknown> | undefined), tracks: doc.tracks, tree: doc.tree, courses: doc.courses, updatedAt: doc.updatedAt };
-          return new Response(JSON.stringify(cfg), {
+          // Prices and plan names are public; the cohort host map and the paid
+          // pack ids are not. See public-config.ts.
+          return new Response(JSON.stringify(publicWorkerConfig(cfg)), {
             status: 200,
             headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
           });
         } catch {
           // Curriculum doc unreadable: still serve the stored config so the
           // app boots with its bundled defaults instead of a 500.
-          return new Response(JSON.stringify(stored), {
+          return new Response(JSON.stringify(publicWorkerConfig(stored)), {
             status: 200,
             headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
           });
@@ -11728,7 +11769,15 @@ export default {
         const knownFile = /^manifest\.json$/i.test(manifestPath.split("/").slice(1).join("/"));
         if (!manifestPath || !category || !knownFile || !(category in CATEGORY_TYPE_MAP)) return json({ error: "Not found" }, 404, origin, log);
         if (manifestPath.includes("..") || manifestPath.includes("\\")) return json({ error: "Not found" }, 404, origin, log);
-        const manifestCacheEnabled = (await getCacheFlags(env)).enabled;
+        // A manifest is a list, and a list has to OMIT what the reader cannot
+        // open — a paid pack's title, path and counts are the pack's contents in
+        // miniature. Filtering makes the body reader-specific, so on an instance
+        // that sells anything this route answers from R2 and never from the
+        // shared edge cache: a cached full manifest served to the next caller is
+        // the exact mistake this exists to prevent.
+        const billing = billingSettings();
+        const paidConfigured = billing.paidPacks.length > 0;
+        const manifestCacheEnabled = (await getCacheFlags(env)).enabled && !paidConfigured;
         const versioned = url.searchParams.has("v");
         // Normalized key: versioned keeps `?v=`, unversioned strips the query
         // so junk `?x=` can't fragment the cache.
@@ -11772,7 +11821,7 @@ export default {
         const objManifestEtag = (obj as unknown as { etag?: unknown }).etag;
         const manifestEtagHeader = typeof objManifestEtag === "string" && objManifestEtag ? (objManifestEtag.startsWith('"') ? objManifestEtag : `"${objManifestEtag}"`) : null;
         const manifestIfNoneMatch = request.headers.get("if-none-match");
-        if (manifestEtagHeader && manifestIfNoneMatch && (manifestIfNoneMatch.trim() === "*" || manifestIfNoneMatch.split(",").map((s) => s.trim()).includes(manifestEtagHeader))) {
+        if (!paidConfigured && manifestEtagHeader && manifestIfNoneMatch && (manifestIfNoneMatch.trim() === "*" || manifestIfNoneMatch.split(",").map((s) => s.trim()).includes(manifestEtagHeader))) {
           return stampServerTiming(
             new Response(null, {
               status: 304,
@@ -11792,6 +11841,31 @@ export default {
           vary: "x-osler-guest",
           "cross-origin-resource-policy": "cross-origin",
         };
+        if (paidConfigured) {
+          // Parsed, filtered, re-serialised: the reader gets the tree minus the
+          // packs they cannot open. An unparseable manifest is served as it is —
+          // it is already broken, and hiding it would send the app a 500.
+          let parsed: unknown = null;
+          try {
+            parsed = JSON.parse(await obj.text());
+          } catch {
+            parsed = null;
+          }
+          if (parsed) {
+            const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
+            const blocked = await blockedPacksFor({ db: env.DB, reader, billing });
+            const { manifest: visible, filtered } = filterManifestTree(parsed, category, blocked);
+            const { etag, ...withoutEtag } = manifestHeaders;
+            void etag;
+            return stampServerTiming(
+              new Response(JSON.stringify(visible), {
+                status: 200,
+                headers: { ...withoutEtag, ...(filtered ? { "cache-control": "private, no-store" } : {}) } as any,
+              }),
+              log.startedAt, "BYPASS", origin,
+            );
+          }
+        }
         const response = new Response(obj.body, { status: 200, headers: manifestHeaders as any });
         // Both versioned (immutable) and unversioned (short TTL) manifests
         // populate the edge cache after returning the R2 response so cold
@@ -12278,6 +12352,21 @@ export default {
         // demand a challenge the app has no UI for mid-session.
         const presented = typeof body?.refresh === "string" ? body.refresh : guestTokenFromRequest(request, url);
         const renewing = await verifyGuestToken(env, presented, GUEST_RENEW_GRACE_MS);
+        // A renewal chain has an age. On an instance that has CLOSED its
+        // anonymous tier a renewal is a deliberate exception for a device
+        // already inside — and an unbounded exception is not a device, it is a
+        // permanent key that anyone holding a copied URL can keep alive, with
+        // `worker.guestEpoch` as the only way to take it back. So the chain
+        // stops at the operator's horizon (default 180 days, see access.ts).
+        // Open instances are untouched: the cap is null unless the tier is
+        // closed, so their renewal behaviour is exactly what it was.
+        const renewalCapMs = guestRenewalCapMs(accessSettings());
+        if (renewing && renewalCapMs !== null) {
+          const chainStart = renewing.firstIssuedAt || renewing.exp - GUEST_TOKEN_TTL_MS;
+          if (now() - chainStart >= renewalCapMs) {
+            return json({ error: GUEST_CHAIN_EXHAUSTED_MESSAGE, code: "guest_chain_expired" }, 403, origin, log);
+          }
+        }
         // Invite-only mode closes the anonymous tier: a guest credential reads
         // content without an account, which is the door this mode is closing.
         // A renewal still goes through, so a device already inside keeps
@@ -12321,7 +12410,7 @@ export default {
         }
         // A renewal keeps the presented credential's contributor id, so stats
         // dedup and presence see one stable guest per device (see mintGuestToken).
-        const minted = await mintGuestToken(env, undefined, renewing?.aid, env.COHORT);
+        const minted = await mintGuestToken(env, undefined, renewing?.aid, env.COHORT, renewing?.firstIssuedAt);
         if (!minted) return json({ error: "Worker is not configured" }, 503, origin, log);
         return json({ ok: true, token: minted.token, expiresAt: minted.expiresAt }, 200, origin, log);
       }

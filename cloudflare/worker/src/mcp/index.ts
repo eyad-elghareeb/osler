@@ -8,6 +8,7 @@
  */
 
 import { generateApiToken, touchToken, verifyApiToken, type McpEnv, type TokenScope } from "./auth";
+import { isStaffRole, paidGuardBucket } from "../pack-access";
 import { ledgerFrom, type OpLedger } from "../backfill-scope";
 import { SERVER_NAME, SERVER_VERSION } from "./instructions";
 import { ERR_PARSE, handleRpc, MAX_BODY_BYTES } from "./rpc";
@@ -137,7 +138,7 @@ export function createMcpCtx(args: {
   env: any & McpEnv;
   log: any;
   host: McpHost;
-  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; syncShard?: number | null };
+  identity: { userId: string; username: string; tokenId: string; scope: TokenScope; role?: string | null; cohortId?: string | null; syncShard?: number | null };
   /** Response shape for this request (from the client's header). Omitted means
    *  the historical shape: text plus structuredContent. */
   responseMode?: McpCtx["responseMode"];
@@ -148,6 +149,8 @@ export function createMcpCtx(args: {
     username: identity.username,
     tokenId: identity.tokenId,
     scope: identity.scope,
+    role: identity.role ?? null,
+    cohortId: identity.cohortId ?? null,
     syncShard: identity.syncShard ?? null,
   };
   const mcpLedger: OpLedger = ledgerFrom(env as any);
@@ -158,6 +161,8 @@ export function createMcpCtx(args: {
     username: auth.username,
     tokenId: auth.tokenId,
     scope: auth.scope,
+    role: auth.role,
+    cohortId: auth.cohortId,
     log,
     ledger: mcpLedger,
     audit: (action, targetId, detail) => host.auditLog(env, auth.userId, action, targetId, detail),
@@ -255,11 +260,30 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     return rpcResponse({ jsonrpc: "2.0", id: null, error: { code: ERR_PARSE, message: "Invalid JSON body" } }, origin);
   }
 
+  // The same bucket guard the HTTP routes get, built here because this is the
+  // first point in an MCP request where the caller is known: a paid pack this
+  // token holds no grant for reads as missing, including to a tool that never
+  // asks the verdict itself. Staff tokens read everything, as they do on the
+  // content route.
+  const guardedEnv = env.CONTENT
+    ? {
+        ...env,
+        CONTENT: paidGuardBucket(env.CONTENT, {
+          db: env.DB,
+          reader: async () => ({
+            kind: isStaffRole(auth.role) ? ("staff" as const) : ("student" as const),
+            userId: auth.userId,
+            role: auth.role,
+            cohort: auth.cohortId,
+          }),
+        }),
+      }
+    : env;
   const ctx = createMcpCtx({
-    env,
+    env: guardedEnv,
     log,
     host,
-    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, syncShard: auth.syncShard },
+    identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, role: auth.role, cohortId: auth.cohortId, syncShard: auth.syncShard },
     // Opt-in only: a client that sends nothing gets exactly what it got before
     // this existed. An unrecognised value is ignored rather than refused.
     responseMode: headerResponseMode(request),
@@ -320,11 +344,15 @@ export async function mintApiToken(
   // are mintable only by admin ROLE users choosing their tier in the admin
   // panel — everyone else is forced to "student": a plain account has no
   // other auth option than the web-UI, own-data student tier.
+  // Store what the token IS, not what was asked for. A content_admin who asks
+  // for "admin" was previously stored as "admin" and resolved back down at
+  // verify time — a row that lies in the panel, and one that would silently
+  // become a full-admin token the moment that account was promoted.
   const scope: TokenScope =
     requestedScope === "student"
       ? "student"
       : ["admin", "content_admin"].includes(userRole)
-        ? requestedScope === "content_admin" ? "content_admin" : "admin"
+        ? requestedScope === "admin" && userRole === "admin" ? "admin" : "content_admin"
         : "student";
 
   await env.DB.prepare("INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")

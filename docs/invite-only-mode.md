@@ -90,8 +90,35 @@ Two details that matter in practice:
 - A use is claimed **before** the account row is written, so two people racing
   for the last use of one code cannot both win. If the account then fails to
   write (a duplicate username, say), the use is given back.
-- A guest device that already holds a credential keeps renewing it until it
-  lapses, rather than breaking mid-session on the day the mode is turned on.
+- A guest device that already holds a credential keeps renewing it, rather than
+  breaking mid-session on the day the mode is turned on — but a renewal chain is
+  bounded: it stops 180 days after the FIRST credential in it, and an operator
+  can shorten that with `worker.access.guestRenewalDays` (see below).
+
+## How long a guest device lasts after the door closes
+
+Closing the anonymous tier has to leave the devices already inside alone: a
+student mid-term should not lose the library because the operator turned the
+mode on. So a guest credential still renews on a closed instance — but a chain
+of renewals is not infinite. Every credential carries the timestamp of the FIRST
+credential in its chain, and a renewal past `worker.access.guestRenewalDays`
+(default **180**) is refused with `403 {"code":"guest_chain_expired"}`.
+
+Why a horizon rather than "renew until it lapses": a credential anyone can
+renew is not a device, it is a key. One pasted URL would otherwise read the
+library for ever, and the only way to take it back would be the kill switch.
+
+Two levers, in order of how fast they act:
+
+- **`POST /v1/admin/guest/revoke`** bumps `worker.guestEpoch` and every guest
+  credential and media token dies at the next config refresh (a minute per
+  isolate at most). Sessions are untouched. This is the emergency stop.
+- **`worker.access.guestRenewalDays`** sets the horizon for new chains. Shorten
+  it before an intake ends if the cohort should not keep guest access next term.
+
+The horizon applies only to an instance whose anonymous tier is closed
+(`mode: "invite"` with `allowGuests` off). An open instance renews exactly as it
+always did.
 
 ## Requiring an email
 
@@ -118,7 +145,7 @@ What it refuses:
 | `POST /v1/auth/register` with no address | `400 {"error":"An email address is required to create an account on this instance","code":"email_required"}`, before Turnstile and before any invite use is claimed |
 | Google sign-in | unaffected: an ID token always carries a verified address, and a token that somehow has none is refused rather than crashing the callback |
 | signing in, or any existing account | unaffected — the same one-way rule invite mode follows |
-| `POST /v1/guest/token`, `/v1/guest/verify` | refused; a device already holding a credential keeps renewing it until it lapses |
+| `POST /v1/guest/token`, `/v1/guest/verify` | refused; a device already holding a credential keeps renewing it until its chain reaches the horizon (see below) |
 
 Two paths cannot supply an address, and it is worth being plain about both:
 
