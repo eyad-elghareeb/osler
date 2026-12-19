@@ -104,6 +104,39 @@ export function baseKindOfRow(kind: string): string {
   return splitSegmentKind(kind)?.base ?? kind;
 }
 
+/**
+ * The WHERE fragment that selects every row of one logical kind.
+ *
+ * Every scan over `progress_documents` has to go through this. Segmentation
+ * made `kind = 'x'` a LIE for every segmented kind: the rows are `x:1`, `x:2`,
+ * …, so a scan written the obvious way matches nothing at all — and it does it
+ * silently, which is the worst failure shape for a query (no error, no empty
+ * page a person would notice, just a number that has been zero since the day
+ * the kind was segmented). Two such scans shipped that way: the question-
+ * quality backfill read `kind = 'sessions'` and the content-analytics rollup
+ * read `kind = 'flashcards'`.
+ *
+ * Plain kinds stay one row, so their predicate is the equality. Retired kinds
+ * are never segmented either, so they take the same branch — which is why the
+ * lazy delete in the sync PUT can still name `highlights` exactly.
+ *
+ * Returns the fragment (already parenthesised, so it can be ANDed into a
+ * larger WHERE) plus its bindings in order.
+ */
+export function kindRowPredicate(kind: string): { sql: string; binds: string[] } {
+  return SEGMENTED_KINDS.has(kind)
+    ? { sql: "(kind = ? OR kind LIKE ?)", binds: [kind, `${kind}${SEGMENT_SEPARATOR}%`] }
+    : { sql: "kind = ?", binds: [kind] };
+}
+
+/** Several kinds in one scan (the content-analytics rollup reads qbank and
+ *  flashcards together). ORs the per-kind predicates and wraps the whole
+ *  thing, so the caller can append `AND ...` without precedence surprises. */
+export function kindRowsPredicate(kinds: readonly string[]): { sql: string; binds: string[] } {
+  const parts = kinds.map((kind) => kindRowPredicate(kind));
+  return { sql: `(${parts.map((part) => part.sql).join(" OR ")})`, binds: parts.flatMap((part) => part.binds) };
+}
+
 export interface KindSegment {
   kind: string;
   records: Record<string, unknown>;

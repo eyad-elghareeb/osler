@@ -81,7 +81,16 @@ import { instanceHealth } from "./instance-health";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
-import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
+import {
+  SEGMENTED_KINDS,
+  splitSegmentKind,
+  baseKindOfRow,
+  packKindSegments,
+  projectUserStorageBytes,
+  unchangedSegmentKinds,
+  kindRowPredicate,
+  kindRowsPredicate,
+} from "./sync-orchestrator";
 import {
   ingestSessionItemStats,
   backfillQuestionItemStats,
@@ -5103,29 +5112,70 @@ async function recordQuestionQuality(env: Env, userId: string, records: Record<s
 
 /** One bounded page of stored `sessions` documents across every sync shard,
  *  ordered by user id after the cursor. Reads are the cheap side of D1's
- *  budget; a corrupt document is skipped and retried on the next sweep. */
-async function listStoredSessionDocuments(
+ *  budget; a corrupt document is skipped and retried on the next sweep.
+ *
+ *  Paged by USER, not by row. `sessions` is segmented, so one user's document
+ *  lives in `sessions:1`, `sessions:2`, … — a row page would split a user (and
+ *  the cursor, being their id, would then skip the rest of their segments for
+ *  good). Distinct ids first, then every segment of the users on the page,
+ *  merged back into one document per user: segments hold disjoint records, so
+ *  merging is a concat.
+ *
+ *  The kind predicate comes from kindRowPredicate, never a literal `kind =`:
+ *  this query used to read `kind = 'sessions'` and had matched nothing since
+ *  sessions was segmented. Exported for the regression test that pins it. */
+export async function listStoredSessionDocuments(
   env: Env,
   cursor: string | null,
   limit: number,
 ): Promise<Array<{ user_id: string; payload: Record<string, any> }>> {
-  const parts = await Promise.all(allSyncDbs(env).map((db) =>
-    db.prepare("SELECT user_id, payload, compressed FROM progress_documents WHERE kind = 'sessions' AND user_id > ? ORDER BY user_id LIMIT ?")
-      .bind(cursor ?? "", limit)
-      .all<{ user_id: string; payload: string; compressed: number }>()
+  const dbs = allSyncDbs(env);
+  const predicate = kindRowPredicate("sessions");
+  const pages = await Promise.all(dbs.map((db) =>
+    db.prepare(`SELECT DISTINCT user_id FROM progress_documents WHERE ${predicate.sql} AND user_id > ? ORDER BY user_id LIMIT ?`)
+      .bind(...predicate.binds, cursor ?? "", limit)
+      .all<{ user_id: string }>()
       .catch(() => null),
   ));
-  const page = parts
-    .flatMap((part) => part?.results ?? [])
-    .sort((a, b) => (a.user_id < b.user_id ? -1 : a.user_id > b.user_id ? 1 : 0))
+  const userIds = [...new Set(pages.flatMap((page) => (page?.results ?? []).map((row) => row.user_id)))]
+    .sort()
     .slice(0, limit);
+  if (!userIds.length) return [];
+  const placeholders = userIds.map(() => "?").join(",");
+  const rows = await Promise.all(dbs.map((db) =>
+    db.prepare(`SELECT user_id, kind, payload, compressed FROM progress_documents WHERE ${predicate.sql} AND user_id IN (${placeholders})`)
+      .bind(...predicate.binds, ...userIds)
+      .all<{ user_id: string; kind: string; payload: string; compressed: number }>()
+      .catch(() => null),
+  ));
+  const byUser = new Map<string, Array<{ kind: string; payload: string; compressed: number }>>();
+  for (const part of rows) {
+    for (const row of part?.results ?? []) {
+      const list = byUser.get(row.user_id) ?? [];
+      list.push(row);
+      byUser.set(row.user_id, list);
+    }
+  }
   const out: Array<{ user_id: string; payload: Record<string, any> }> = [];
-  for (const row of page) {
-    try {
-      const json = row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
-      const parsed = JSON.parse(json);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) out.push({ user_id: row.user_id, payload: parsed });
-    } catch { /* unreadable document: leave it for the next sweep */ }
+  for (const userId of userIds) {
+    // Segment order, so a record that moved between segments cannot be
+    // overwritten by a stale copy from the earlier one.
+    const userRows = (byUser.get(userId) ?? []).sort((a, b) =>
+      (splitSegmentKind(a.kind)?.index ?? 0) - (splitSegmentKind(b.kind)?.index ?? 0),
+    );
+    const merged: Record<string, any> = {};
+    let usable = false;
+    for (const row of userRows) {
+      try {
+        const json = row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
+        const parsed = JSON.parse(json);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          Object.assign(merged, parsed);
+          usable = true;
+        }
+      } catch { /* unreadable segment: leave it for the next sweep */ }
+    }
+    if (usable) out.push({ user_id: userId, payload: merged });
   }
   return out;
 }
