@@ -12,6 +12,7 @@
 // `tauri.conf.json` (com.osler.admin). `directories` gives the same three
 // places; the identifier is appended here, spelled once.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use osler_core::platform::{OpenMode, Platform};
@@ -58,30 +59,73 @@ impl Platform for NativePlatform {
     }
 
     fn open_url(&self, url: &str) -> Result<(), String> {
-        open_target(url)
+        let approved = web_address(url)?;
+        open_target(OsStr::new(approved.as_str()))
     }
 
     fn open_path(&self, path: &Path, mode: OpenMode) -> Result<(), String> {
+        if !path.is_absolute() {
+            return Err("Choose an absolute local path.".to_owned());
+        }
         match mode {
-            // The OS handler for a folder or file.
-            OpenMode::Open => open_target(&path.to_string_lossy()),
-            // Show it in the file manager with the item selected.
+            // Current callers open folders. Never map an 'Open folder' action
+            // to launching a file merely because the OS associates a program.
+            OpenMode::Open if path.is_dir() => open_target(path.as_os_str()),
+            OpenMode::Open => Err("That path is not a folder.".to_owned()),
             OpenMode::Reveal => reveal(path),
         }
     }
 }
 
+fn web_address(value: &str) -> Result<url::Url, String> {
+    let refuse = || "Enter a valid HTTP or HTTPS web address without credentials.".to_owned();
+    if value.chars().any(|c| c.is_control() || c == '\\') {
+        return Err(refuse());
+    }
+    let parsed = url::Url::parse(value).map_err(|_| refuse())?;
+    if !matches!(parsed.scheme(), "https" | "http")
+        || parsed.host().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(refuse());
+    }
+    Ok(parsed)
+}
+
 #[cfg(target_os = "windows")]
-fn open_target(target: &str) -> Result<(), String> {
-    std::process::Command::new("cmd")
-        .args(["/C", "start", "", target])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+fn open_target(target: &OsStr) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+    let wide: Vec<u16> = target.encode_wide().collect();
+    if wide.contains(&0) {
+        return Err("The address or path contains a NUL character.".to_owned());
+    }
+    let wide: Vec<u16> = wide.into_iter().chain(std::iter::once(0)).collect();
+    let verb = [b'o' as u16, b'p' as u16, b'e' as u16, b'n' as u16, 0];
+    // Pass one explicit target and no parameter string to the OS handler.
+    // There is no cmd.exe, `start` parser or command line interpolation.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            wide.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+    if result > 32 {
+        Ok(())
+    } else {
+        Err(format!("Windows could not open the target ({result})."))
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn open_target(target: &str) -> Result<(), String> {
+fn open_target(target: &OsStr) -> Result<(), String> {
     std::process::Command::new("open")
         .arg(target)
         .spawn()
@@ -90,7 +134,7 @@ fn open_target(target: &str) -> Result<(), String> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn open_target(target: &str) -> Result<(), String> {
+fn open_target(target: &OsStr) -> Result<(), String> {
     std::process::Command::new("xdg-open")
         .arg(target)
         .spawn()
@@ -121,5 +165,35 @@ fn reveal(path: &Path) -> Result<(), String> {
     // Most Linux file managers have no "select this" switch, so reveal opens
     // the folder that holds it.
     let parent = path.parent().unwrap_or(path);
-    open_target(&parent.to_string_lossy())
+    open_target(parent.as_os_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_browser_accepts_web_addresses_including_local_previews() {
+        assert_eq!(
+            web_address("http://localhost:3000/preview")
+                .unwrap()
+                .host_str(),
+            Some("localhost")
+        );
+        let link = web_address("https://example.org/path?first=1&second=2").unwrap();
+        assert_eq!(link.query(), Some("first=1&second=2"));
+    }
+
+    #[test]
+    fn the_browser_refuses_non_web_targets_and_embedded_credentials() {
+        for value in [
+            "",
+            "file:///example",
+            "data:text/plain,hello",
+            "https://user@example.org",
+            "https://example.org/\n",
+        ] {
+            assert!(web_address(value).is_err());
+        }
+    }
 }

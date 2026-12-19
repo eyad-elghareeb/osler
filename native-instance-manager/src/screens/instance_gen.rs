@@ -524,7 +524,7 @@ impl InstanceGen {
                     let _ = ctx.platform().open_url(&url);
                 }
                 if open_dir && !self.target_dir.is_empty() {
-                    let _ = ctx.platform().open_url(&self.target_dir);
+                    let _ = ctx.platform().open_path(std::path::Path::new(&self.target_dir), osler_core::OpenMode::Open);
                 }
             });
         });
