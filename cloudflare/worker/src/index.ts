@@ -119,7 +119,6 @@ import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_
 import { asTicketSource } from "./support-ticket-sources";
 import { planShed, type ShedCandidate } from "./analytics-shed";
 import {
-  QBANK_STATS_MAX_OPTIONS,
   type ChoiceCountRow,
   type ChoiceCounts,
   groupChoiceRows,
@@ -158,6 +157,7 @@ import {
   MULTIPART_MIN_PART_BYTES,
 } from "./upload-multipart";
 import { claimUploadSlot, findUploadForAdmin } from "./upload-slots";
+import { QBANK_STATS_MAX_BATCH, sanitizeStatsId, writeQuestionStats } from "./question-stats-write";
 import { RATE_LIMIT_MAX, type RateLimitBucket } from "./rate-buckets";
 import { handleAiRoutes, resetAiKeyCaches, type AiRouteCtx } from "./ai";
 import {
@@ -336,8 +336,6 @@ const ANALYTICS_MAX_DETAIL_BYTES = 512;
 // Per-question choice stats ("62% of users chose B") — pre-aggregated counters
 // in question_choice_stats, one upsert row per answered question per finished
 // session. Caps bound the shared D1 write quota independently of analytics.
-const QBANK_STATS_MAX_BATCH = 250;
-const QBANK_STATS_ID_MAX_LEN = 160;
 // Options/min-sample live in the shared pure aggregation module so the cron,
 // the student read and the admin read cannot drift.
 // Logical rows/day for choice-stats reports, sized in D1's BILLED units: each
@@ -4416,13 +4414,6 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
  * the shared unauth backstop and the choice-stats cap (see plan-limits.ts).
  */
 
-function sanitizeStatsId(raw: unknown): string | null {
-  if (typeof raw !== "string" || raw.length === 0) return null;
-  const v = raw.slice(0, QBANK_STATS_ID_MAX_LEN);
-  if (/[\x00-\x1f\x7f]/.test(v)) return null;
-  return v;
-}
-
 async function handleQuestionStatsReport(request: Request, env: Env, session: Session | null, guest: GuestIdentity | null, origin: string, log: Logger): Promise<Response> {
   await ensureShardSchema(env, "telemetry");
   if (!session && !guest) return json({ error: "Guest credential required" }, 401, origin, log);
@@ -4475,60 +4466,24 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
   if (!(await dailyWriteCountOk(env, budgetCounter, planLimits().guestWriteDailyCap))) {
     return json({ error: "Choice stats daily write cap reached for this device" }, 429, origin, log);
   }
-  const seen = new Set<string>();
-  const stmts: D1PreparedStatement[] = [];
-  for (const pair of answers) {
-    if (!Array.isArray(pair) || pair.length < 2) continue;
-    const qid = sanitizeStatsId(pair[0]);
-    const choice = pair[1];
-    const optionsCount = typeof pair[2] === "number" && isFinite(pair[2])
-      ? Math.max(0, Math.min(QBANK_STATS_MAX_OPTIONS, Math.floor(pair[2])))
-      : 0;
-    if (!qid || !Number.isInteger(choice) || (choice as number) < 0 || (choice as number) >= QBANK_STATS_MAX_OPTIONS) continue;
-    const key = `${qid}:${choice}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    // Dedup + count in ONE atomic D1 batch. Statement ORDER matters: the
-    // counter's NOT EXISTS guard runs BEFORE this batch's respondent insert,
-    // so it reads only previously-COMMITTED state — a first-ever answer
-    // increments once; any repeat (retake, cleared progress, second device)
-    // finds the committed respondent row and becomes a no-op. The batch is
-    // a single transaction, so the pair succeeds or fails together.
-    stmts.push(
-      telemetryDb(env).prepare(
-        `INSERT INTO question_choice_stats (uid, qid, choice, options_count, count, updated_at)
-         SELECT ?, ?, ?, ?, 1, ?
-         WHERE NOT EXISTS (SELECT 1 FROM question_choice_respondents WHERE aid = ? AND uid = ? AND qid = ?)
-         ON CONFLICT(uid, qid, choice) DO UPDATE SET count = count + 1, options_count = excluded.options_count, updated_at = excluded.updated_at`
-      ).bind(uid, qid, choice, optionsCount, t, aid, uid, qid)
-    );
-    stmts.push(
-      telemetryDb(env).prepare(
-        "INSERT INTO question_choice_respondents (aid, uid, qid, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(aid, uid, qid) DO NOTHING"
-      ).bind(aid, uid, qid, t)
-    );
-  }
-
-  if (stmts.length === 0) return json({ ok: true, accepted: 0 }, 200, origin, log);
-  // Bump today's write counter in the same batch. Appended LAST so the
-  // odd-index "respondent insert" result mapping below is unaffected.
-  const dataRowCount = stmts.length;
-  stmts.push(dailyCounterBumpStmt(env, "qstats", dataRowCount));
-  // The shared unauthenticated-write budget moves with the same rows, and so
-  // does this credential's own budget.
-  stmts.push(dailyCounterBumpStmt(env, "unauth", dataRowCount));
-  stmts.push(dailyCounterBumpStmt(env, budgetCounter, dataRowCount));
   try {
-    const results = await telemetryDb(env).batch(stmts);
-    // Odd-indexed results are the respondent inserts; changes === 1 means
-    // this contributor's first-ever answer to that question was counted.
-    const accepted = results.filter((_, i) => i % 2 === 1).reduce((sum, r) => sum + (r.meta?.changes ?? 0), 0);
-    bumpCachedDailyCounter("qstats", dataRowCount);
-    bumpCachedDailyCounter("unauth", dataRowCount);
-    bumpCachedDailyCounter(budgetCounter, dataRowCount);
+    const accepted = await writeQuestionStats(telemetryDb(env), {
+      uid, aid, at: t, day: utcDateString(t), answers,
+      budgets: [
+        ["qstats", planLimits().qbankStatsDailyWriteCap],
+        ["unauth", unauthWriteDailyCapFor(!!session)],
+        [budgetCounter, planLimits().guestWriteDailyCap],
+      ],
+    });
+    const dataRows = accepted * 2;
+    if (dataRows > 0) {
+      bumpCachedDailyCounter("qstats", dataRows);
+      bumpCachedDailyCounter("unauth", dataRows);
+      bumpCachedDailyCounter(budgetCounter, dataRows);
+    }
     return json({ ok: true, accepted }, 200, origin, log);
   } catch (error: any) {
-    log.error("choice stats report failed", { error: error.message, count: stmts.length });
+    log.error("choice stats report failed", { error: error.message, count: answers.length });
     return json({ error: "Failed to store choice stats" }, 500, origin, log);
   }
 }
