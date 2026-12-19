@@ -1,0 +1,13 @@
+-- A durable record of a manual account deletion.
+--
+-- admin_audit already gets a row when a deletion begins, but that row is keyed
+-- on the actor and cascades when the actor's users row goes — so a
+-- self-deletion erases its own audit trail the moment it completes. The intent
+-- row survives (no foreign key, migration 0022/0023), so the record lives
+-- there: who deleted the account, what it was, what was removed, and what was
+-- deliberately left behind.
+--
+-- detail is JSON so the shape can grow without another migration:
+--   { mode, actorId, requestedAt, username, addressHash, role, cohort, plans,
+--     removed: { <table>: <rows> }, notRemoved: { <what>: <why> }, completedAt }
+ALTER TABLE account_deletion_intents ADD COLUMN detail TEXT;

@@ -84,6 +84,125 @@ export function accountDeletionIntentAuditDetail(input: {
   };
 }
 
+
+/**
+ * The durable record of a manual account deletion.
+ *
+ * admin_audit is not it: that table is keyed on the actor and cascades when the
+ * actor's users row goes, so a self-deletion deletes its own audit row in the
+ * same batch that deletes the account. The intent row survives (no foreign key,
+ * migrations 0022/0023), so the record lives there as JSON — and it is written
+ * in two halves: what the account WAS before anything is removed, and what was
+ * actually removed (or deliberately kept) once the batch has run.
+ *
+ * The address is stored as a truncated SHA-256, never in the clear. The deletion
+ * is the moment to stop holding it; a hash still answers "was this the address
+ * I am thinking of" for an operator who has the address, and answers nothing at
+ * all to someone who does not.
+ */
+export interface AccountDeletionDetail {
+  mode: AccountDeletionMode;
+  actorId: string;
+  requestedAt: number;
+  username: string;
+  /** sha256(lowercased email), first 32 hex chars. Null when the account had none. */
+  addressHash: string | null;
+  role: string | null;
+  /** The instance cohort this deletion happened on. */
+  cohort: string;
+  /** Entitlements held at deletion time: plan and pack keys, with their source. */
+  plans: Array<{ kind: string; itemKey: string; source: string }>;
+  /** Rows removed, by table, from the deletion batch's own change counts. */
+  removed?: Record<string, number>;
+  /** What this deletion deliberately did NOT remove, and why. */
+  notRemoved?: Record<string, string>;
+  completedAt?: number;
+}
+
+export function accountDeletionDetailSnapshot(input: {
+  mode: AccountDeletionMode;
+  actorId: string;
+  requestedAt: number;
+  username: string;
+  addressHash: string | null;
+  role: string | null;
+  cohort: string;
+  plans: Array<{ kind: string; itemKey: string; source: string }>;
+}): AccountDeletionDetail {
+  return {
+    mode: input.mode,
+    actorId: input.actorId,
+    requestedAt: input.requestedAt,
+    username: input.username,
+    addressHash: input.addressHash,
+    role: input.role,
+    cohort: input.cohort,
+    plans: input.plans,
+  };
+}
+
+/**
+ * Fold the removal counts into the snapshot that was written when the deletion
+ * began. Kept pure so the merge is testable without a database: a bad merge
+ * here would silently drop the "what was left behind" half, which is the half
+ * that stops a record reading as a complete deletion.
+ */
+export function mergeAccountDeletionDetail(
+  existing: string | null,
+  update: { removed: Record<string, number>; notRemoved: Record<string, string>; completedAt: number },
+): string {
+  let base: Partial<AccountDeletionDetail> = {};
+  if (existing) {
+    try {
+      const parsed = JSON.parse(existing);
+      if (parsed && typeof parsed === "object") base = parsed as Partial<AccountDeletionDetail>;
+    } catch {
+      // A corrupt detail is replaced rather than thrown on: the deletion has
+      // already happened and this write is the record of it.
+    }
+  }
+  return JSON.stringify({
+    ...base,
+    removed: update.removed,
+    notRemoved: update.notRemoved,
+    completedAt: update.completedAt,
+  } satisfies Partial<AccountDeletionDetail>);
+}
+
+/**
+ * What a deletion deliberately leaves behind, in words an operator can act on.
+ * Listed explicitly because a record that names only what was removed reads as
+ * a complete deletion — and this one is not complete.
+ */
+export function accountDeletionResidue(input: {
+  mode: AccountDeletionMode;
+  contentObjects: number;
+  examDatabaseBound: boolean;
+  examAttemptsRemoved: number | null;
+}): Record<string, string> {
+  const residue: Record<string, string> = {};
+  if (input.contentObjects > 0) {
+    residue.contentBucketObjects =
+      `${input.contentObjects} R2 object(s) under content/<id>/ are NOT deleted: the content_objects rows that named them are removed, the bytes in the content bucket are not. Delete the prefix by hand if the uploads must go.`;
+  }
+  residue.supportThreads =
+    "Support threads and tickets are scrubbed (user_id nulled, username and subject replaced, context and access-token hash cleared) and then RETAINED, so the other side of a conversation keeps its history.";
+  residue.adminAudit =
+    "admin_audit rows that name this user as their target are retained: they are the record of what admins did, not part of the account.";
+  residue.thisRecord =
+    "This intent row and its detail are retained on purpose: they are the answer to \"who deleted this account\" and are the only copy that survives the actor's own deletion.";
+  residue.telemetry =
+    "Analytics and telemetry rows already written are retained under their own retention window; they carry no address or username.";
+  residue.examAttempts = input.examDatabaseBound
+    ? `${input.examAttemptsRemoved ?? 0} exam attempt row(s) removed from the exam database.`
+    : "No exam attempts were removed: this instance has no exam database bound.";
+  if (input.mode === "admin") {
+    residue.contentOwnership =
+      "Content this user created is REASSIGNED to the deleting admin, not deleted.";
+  }
+  return residue;
+}
+
 /**
  * Values written to the intent row when the deletion reaches its terminal state.
  * They replace the admin_audit completion row that could not survive the delete.

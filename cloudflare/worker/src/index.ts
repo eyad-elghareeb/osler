@@ -136,7 +136,7 @@ import { ensureExamSchema, examDb } from "./exams";
 import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
 import { syncPublishedState, resyncFromManifest, refreshCategory, refreshDirtyCategories, publishedPackPaths, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
 import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
-import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionIntentAuditDetail, completeAccountDeletion, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
+import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionDetailSnapshot, accountDeletionIntentAuditDetail, accountDeletionResidue, completeAccountDeletion, mergeAccountDeletionDetail, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
@@ -1713,6 +1713,29 @@ async function beginAccountDeletion(env: Env, user: UserRow, actorId: string, mo
   const intentId = id();
   const requestedAt = now();
   const syncShard = userSyncShard(user);
+  // What the account IS, captured before the batch removes any of it. The
+  // address goes in as a truncated hash: this is the moment to stop holding it
+  // in the clear, and the hash still answers "was this the address" for someone
+  // who already has it.
+  const addressHash = user.email ? (await sha256(String(user.email).trim().toLowerCase())).slice(0, 32) : null;
+  let plans: Array<{ kind: string; itemKey: string; source: string }> = [];
+  try {
+    const granted = await env.DB.prepare("SELECT kind, item_key, source FROM entitlements WHERE subject_type = 'user' AND subject_id = ?").bind(user.id).all<any>();
+    plans = (granted.results ?? []).map((row: any) => ({ kind: String(row.kind), itemKey: String(row.item_key), source: String(row.source ?? "") }));
+  } catch {
+    // An instance that has not applied the entitlements migration has no plans
+    // to record; the deletion must not depend on this query.
+  }
+  const detail = accountDeletionDetailSnapshot({
+    mode,
+    actorId,
+    requestedAt,
+    username: user.username,
+    addressHash,
+    role: (user as any).role ?? null,
+    cohort: (env as any).COHORT || "default",
+    plans,
+  });
   const audit = await makeAuditEntry(env, actorId, mode === "admin" ? "delete_user" : "self_delete_account", user.id, {
     ...accountDeletionIntentAuditDetail({
       intentId,
@@ -1725,10 +1748,10 @@ async function beginAccountDeletion(env: Env, user: UserRow, actorId: string, mo
   });
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO account_deletion_intents
-      (id, user_id, requested_at, actor_id, mode, state, username, email, sync_shard)
-      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+      (id, user_id, requested_at, actor_id, mode, state, username, email, sync_shard, detail)
+      VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
       ON CONFLICT(user_id) DO NOTHING`)
-      .bind(intentId, user.id, requestedAt, actorId, mode, user.username, user.email ?? null, syncShard),
+      .bind(intentId, user.id, requestedAt, actorId, mode, user.username, user.email ?? null, syncShard, JSON.stringify(detail)),
     env.DB.prepare(`INSERT OR IGNORE INTO admin_audit
       (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at)
       SELECT ?, ?, ?, ?, ?, ?, ?, ?
@@ -1778,32 +1801,63 @@ async function completePersistedAccountDeletionSteps(env: Env, intent: AccountDe
     deleteAccountAndMark: async (deletion) => {
       const userId = deletion.user_id;
       const actorId = deletion.actor_id;
-      const statements = deletion.mode === "admin"
-        ? [
-            env.DB.prepare("UPDATE content_objects SET created_by = ? WHERE created_by = ?").bind(actorId, userId),
-            env.DB.prepare("UPDATE webhooks SET created_by = ? WHERE created_by = ?").bind(actorId, userId),
-          ]
-        : [
-            env.DB.prepare("DELETE FROM webhooks WHERE created_by = ?").bind(userId),
-            env.DB.prepare("DELETE FROM content_objects WHERE created_by = ?").bind(userId),
-          ];
-      statements.push(...[
-        env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
-        env.DB.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(userId),
-        env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(userId),
-        env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(userId),
-        env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(userId),
-        env.DB.prepare("DELETE FROM api_tokens WHERE user_id = ?").bind(userId),
-        env.DB.prepare("DELETE FROM login_failures WHERE identifier = ? OR identifier = ?").bind(deletion.username.toLowerCase(), String(deletion.email ?? "").toLowerCase()),
-        env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(userId),
-        env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", now(), userId),
-        env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", now(), userId),
-        env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(deletion.email ?? "").toLowerCase()),
-        env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(userId),
-        env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId),
-        env.DB.prepare("UPDATE account_deletion_intents SET state = 'account_deleted' WHERE id = ? AND state = 'attempts_deleted'").bind(deletion.id),
-      ]);
-      await env.DB.batch(statements);
+      // Every statement is labelled so the batch's own change counts can become
+      // the record of what was removed. A deletion whose log says "removed: {}"
+      // is a deletion nobody can audit afterwards.
+      const labelled: Array<{ table: string; stmt: D1PreparedStatement }> = [];
+      const add = (table: string, stmt: D1PreparedStatement) => labelled.push({ table, stmt });
+      if (deletion.mode === "admin") {
+        add("content_objects.reassigned", env.DB.prepare("UPDATE content_objects SET created_by = ? WHERE created_by = ?").bind(actorId, userId));
+        add("webhooks.reassigned", env.DB.prepare("UPDATE webhooks SET created_by = ? WHERE created_by = ?").bind(actorId, userId));
+      } else {
+        add("webhooks", env.DB.prepare("DELETE FROM webhooks WHERE created_by = ?").bind(userId));
+        add("content_objects", env.DB.prepare("DELETE FROM content_objects WHERE created_by = ?").bind(userId));
+      }
+      add("sessions", env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId));
+      add("refresh_tokens", env.DB.prepare("DELETE FROM refresh_tokens WHERE user_id = ?").bind(userId));
+      add("password_reset_tokens", env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(userId));
+      add("auth_identities", env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(userId));
+      add("auth_handoffs", env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(userId));
+      add("api_tokens", env.DB.prepare("DELETE FROM api_tokens WHERE user_id = ?").bind(userId));
+      add("login_failures", env.DB.prepare("DELETE FROM login_failures WHERE identifier = ? OR identifier = ?").bind(deletion.username.toLowerCase(), String(deletion.email ?? "").toLowerCase()));
+      add("support_messages", env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(userId));
+      add("support_threads.scrubbed", env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", now(), userId));
+      add("support_tickets.scrubbed", env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", now(), userId));
+      add("email_log", env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(deletion.email ?? "").toLowerCase()));
+      add("email_verify_tokens", env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(userId));
+      add("entitlements", env.DB.prepare("DELETE FROM entitlements WHERE subject_type = 'user' AND subject_id = ?").bind(userId));
+      add("users", env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId));
+      add("account_deletion_intents", env.DB.prepare("UPDATE account_deletion_intents SET state = 'account_deleted' WHERE id = ? AND state = 'attempts_deleted'").bind(deletion.id));
+      const results = await env.DB.batch(labelled.map((entry) => entry.stmt));
+      const removed: Record<string, number> = {};
+      labelled.forEach((entry, index) => {
+        const changes = Number((results?.[index] as any)?.meta?.changes ?? 0);
+        if (changes > 0) removed[entry.table] = (removed[entry.table] ?? 0) + changes;
+      });
+      // The record of what happened, written AFTER the batch (it needs the
+      // counts) and NEVER allowed to fail the deletion: a deletion that did not
+      // happen because logging broke is worse than a missing log line. A
+      // failure here is loud in the log and leaves the snapshot half written,
+      // which still says who, what and when.
+      try {
+        const row = await env.DB.prepare("SELECT detail FROM account_deletion_intents WHERE id = ?").bind(deletion.id).first<{ detail: string | null }>();
+        const detail = mergeAccountDeletionDetail(row?.detail ?? null, {
+          removed,
+          notRemoved: accountDeletionResidue({
+            mode: deletion.mode === "admin" ? "admin" : "self",
+            contentObjects: removed["content_objects"] ?? 0,
+            examDatabaseBound: Boolean(env.EXAMS_DB),
+            examAttemptsRemoved: null,
+          }),
+          completedAt: now(),
+        });
+        await env.DB.prepare("UPDATE account_deletion_intents SET detail = ? WHERE id = ?").bind(detail, deletion.id).run();
+      } catch (error) {
+        console.error("[account-deletion] could not record removal counts", {
+          intentId: deletion.id,
+          error: String((error as any)?.message || error),
+        });
+      }
     },
     deleteSyncData: async ({ user_id, sync_shard }) => {
       await ensureShardSchema(env, "sync", sync_shard);
