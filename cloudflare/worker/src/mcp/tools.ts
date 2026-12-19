@@ -29,6 +29,29 @@ function cohortOf(env: { COHORT?: string } | undefined): string {
   return env?.COHORT ?? DEFAULT_COHORT;
 }
 
+/**
+ * The cohort an authoring call acts for, and the check that its token belongs
+ * there.
+ *
+ * The row a tool writes and the bytes it stores have to name the same cohort,
+ * and only one authority can decide which: the request (env.COHORT, set from the
+ * host before the MCP server sees it). The account's own cohort is then a
+ * permission, not an override - a token minted for one batch cannot author into
+ * another by pointing at its host. A full admin is deliberately exempt: the
+ * studio is instance-wide, and an admin working across batches is the job.
+ */
+function authoringCohort(ctx: McpCtx, actionName: string): string {
+  const request = cohortOf(ctx.env as { COHORT?: string });
+  if (ctx.scope === "admin") return request;
+  const account = (typeof ctx.cohortId === "string" ? ctx.cohortId.trim() : "") || DEFAULT_COHORT;
+  if (account !== request) {
+    throw new ToolError(
+      `${actionName} is scoped to cohort "${account}"; this request resolved to cohort "${request}". Use the host for your own cohort, or an admin token for cross-cohort work.`,
+    );
+  }
+  return request;
+}
+
 export interface McpLog {
   info(msg: string, extra?: Record<string, unknown>): void;
   warn(msg: string, extra?: Record<string, unknown>): void;
@@ -170,6 +193,11 @@ async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false)
   // helper that passes it lets any content_admin act on another author's
   // published pack, which is what bulk_set_titles did.
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new ToolError("Valid object id required");
+  // The cohort the row carries is part of the access rule, not decoration: a
+  // token acting for one batch does not reach another batch's rows. The request
+  // cohort is the authority (see authoringCohort), so an admin is exempt and a
+  // non-admin whose account lives elsewhere is refused before the row is read.
+  authoringCohort(ctx, "This content object");
   const obj = await ctx.env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(id).first<any>();
   if (!obj) throw new ToolError("Content object not found");
   const isOwner = obj.created_by === ctx.userId;
@@ -618,14 +646,20 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
   const objectId = ctx.uuid();
   const r2Base = `content/${contentType}/${objectId}`;
   const targetPath = sanitizeTargetPath(spec?.targetPath);
+  // The row and the bytes name the same cohort: this insert used to leave
+  // cohort_id to the column default, so every object created through MCP landed
+  // in the registry as 'default' while its body went to the request host's
+  // prefix. The studio route always stamped cohortOf(env); this path now does
+  // the same.
+  const cohort = authoringCohort(ctx, "Creating content");
   await ctx.r2Put(ctx.draftKey(r2Base), body);
   try {
-    await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)")
-      .bind(objectId, r2Base, contentType, title, spec?.language === "ar" ? "ar" : "en", targetPath, ctx.userId, now(), now())
+    await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)")
+      .bind(objectId, r2Base, contentType, title, spec?.language === "ar" ? "ar" : "en", targetPath, ctx.userId, now(), now(), cohort)
       .run();
   } catch {
-    await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)")
-      .bind(objectId, r2Base, contentType, title, spec?.language === "ar" ? "ar" : "en", ctx.userId, now(), now())
+    await ctx.env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, cohort_id) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)")
+      .bind(objectId, r2Base, contentType, title, spec?.language === "ar" ? "ar" : "en", ctx.userId, now(), now(), cohort)
       .run();
   }
 
