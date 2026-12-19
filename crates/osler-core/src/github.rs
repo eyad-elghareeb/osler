@@ -1,10 +1,9 @@
 // github.rs — the GitHub calls the desktop apps make.
 //
-// Ported from `tauri-admin/src/github.rs`, narrowed to what the instance list
-// and the updater need: the saved credential, the workflow dispatch that starts
-// an "update from main" run, and the sentences a refused dispatch produces. The
-// Tauri app still holds the rest (OAuth, device flow, deploy, migration) and
-// keeps working; this module is the part both apps must not drift on.
+// Ported from the Tauri app's `github.rs`, which was removed in 0.6.0: the
+// saved credential, the workflow dispatch that starts a deploy, migration or
+// update run, the run status the command line reads, and the sentences a
+// refused dispatch produces. This is the only copy.
 //
 // The client is `ureq`, blocking, with a timeout. The crate is plain
 // synchronous by design, so a full async runtime would be paid for by whichever

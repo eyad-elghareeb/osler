@@ -1,11 +1,11 @@
 // instances.rs — the list of Osler instances this computer has.
 //
-// Copied from `tauri-admin/src/instances.rs`, which is the shipped
-// implementation, with two changes: the Tauri commands became plain functions
-// that take a `Ctx`, and the registry lives wherever `Platform::config_dir`
-// says. The registry file, its field names, its tolerances (a corrupt file is
-// an empty list, not an error) and the refusal sentences are kept exactly as
-// the app has them, because both apps read the same `instances.json`.
+// Copied from the Tauri app's `instances.rs`, which was removed in 0.6.0, with
+// two changes: the Tauri commands became plain functions that take a `Ctx`, and
+// the registry lives wherever `Platform::config_dir` says. The registry file,
+// its field names, its tolerances (a corrupt file is an empty list, not an
+// error) and the refusal sentences are kept exactly as the old app had them,
+// because an install that came from 0.5.0 still reads the same `instances.json`.
 //
 // `core_version` is the commit recorded in the instance's `.osler-core.json`,
 // which is the marker the updater writes when it lands a set of files. Absent
