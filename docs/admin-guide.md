@@ -491,6 +491,26 @@ When you mark an address verified:
 
 Only vouch for addresses you control or can confirm - marking an address verified asserts its ownership. If you later add Resend (`RESEND_API_KEY`, `EMAIL_FROM`, `APP_ORIGIN`), prefer the normal emailed verification flow and use this button only as a fallback.
 
+### A student's email address (there is no button, and why)
+
+There is no route that changes another person's email address. That is a deliberate gap, not an oversight, and it is worth knowing where it bites.
+
+An account created through Google has no password (`has_password = 0`). The app will not let such an account move its address — or gain a first password — without proving the address it already holds, by typing a code mailed to it. On an instance with **no email provider configured** there is no way to send that code, so the app refuses the change outright and the student sees:
+
+> This instance has no email provider, so the address on this account cannot be changed from here. Ask whoever runs this instance.
+
+That sentence points at you, and today the honest answer is that you have no supported way to carry it out either.
+
+**What you can do:** set a password (Reset password). That gives the student a way in that is not tied to the address, and it also unblocks them moving the address themselves — a password is the proof the address change asks for, so once they have one they can do it from Settings. It does not change the address for them.
+
+**What you cannot do from the panel:** change the address. Editing the row by hand (`UPDATE users SET email = ...`) is not a supported path: it skips the uniqueness check, leaves `email_verified_at` describing an address the account no longer holds, and tells nobody — including the person whose address was removed.
+
+**The route, if it is ever added** (`POST /v1/admin/users/:id/email`), has to decide three things, which is why it is not a five-minute change:
+
+- **The verification stamp.** The admin is vouching for the address, the way *Mark verified* already does, so the route should set `email_verified_at` in the same write and record in the audit row that an admin vouched rather than the owner.
+- **Who gets told.** The old address should receive the same notice a self-service change sends, because it is the only warning the previous owner gets — and that notice is what makes the route safe to use on a support request.
+- **What uniqueness means.** `users.email` is unique across the whole deployment, and a cohort is a tenant dimension inside one deployment, so an address already held by another cohort's account is still taken. The route must refuse with the same 409 the self-service path uses, and must not be able to "move" an address between cohorts by reassigning a row.
+
 ### Delete user
 
 The Delete user button opens a confirmation dialog: "Delete {name}? This will permanently remove their account and all data."
