@@ -3038,6 +3038,7 @@ export const TOOLS: ToolDef[] = [
         to: { type: "string", description: "Destination folder prefix, e.g. content-files/qbank/cardio-v2/" },
         limit: { type: "number", description: "Keys per call (1-40, default 15). Re-call with the returned cursor until complete:true." },
         cursor: { type: "string", description: "Resume cursor from a previous incomplete call" },
+        overwrite: { type: "boolean", description: "Replace destination keys that already exist. Without it they are skipped and counted in skippedExisting — a copy never silently overwrites a live pack." },
       },
       required: ["from", "to"],
     },
@@ -3059,8 +3060,20 @@ export const TOOLS: ToolDef[] = [
       const reserve = opReserve(ctx.ledger.cap);
       let copied = 0;
       let skippedLongKeys = 0;
+      // Same rule as the HTTP route: never replace an existing destination key
+      // without being asked. This loop has none of the publish guards, so an
+      // unguarded put destroys a live body with no record.
+      const overwrite = args?.overwrite === true;
+      let skippedExisting = 0;
+      let overwritten = 0;
       let cursor: string | undefined = typeof args?.cursor === "string" && args.cursor ? args.cursor : undefined;
       let complete = false;
+      // Same in-flight marker as the HTTP route: while it sits in the
+      // destination, a manifest rebuild for that category refuses, so a copy
+      // that stopped halfway cannot reach students through another publish.
+      const markerKey = `${to}.copy-incomplete`;
+      await bucket.put(markerKey, JSON.stringify({ from, to, startedAt: Date.now(), by: ctx.userId }), { httpMetadata: { contentType: "application/json" } });
+      ctx.ledger.used += 1;
       // Pages are ATOMIC (fully copied or not started): the page size shrinks
       // to fit the remaining budget, so the resume cursor never skips a key
       // it hasn't processed. maxKeys is approximate (up to one page over).
@@ -3079,6 +3092,12 @@ export const TOOLS: ToolDef[] = [
           if (!rel || rel.endsWith("/")) continue;
           const dstKey = to + rel;
           if (r2KeyTooLong(dstKey)) { skippedLongKeys += 1; continue; }
+          const existing = await bucket.head(dstKey);
+          ctx.ledger.used += 1;
+          if (existing) {
+            if (!overwrite) { skippedExisting += 1; continue; }
+            overwritten += 1;
+          }
           const src = await bucket.get(o.key);
           // Streamed end to end — a 200 MB+ pack must never be buffered.
           if (!src || !src.body) continue;
@@ -3089,8 +3108,25 @@ export const TOOLS: ToolDef[] = [
         if (!listed?.truncated) { complete = true; cursor = undefined; break; }
         cursor = listed.cursor;
       }
-      await ctx.audit("mcp_copy_prefix", null, { from, to, copied, skippedLongKeys, complete, via: "mcp" });
-      return { ok: true, from, to, copied, skippedLongKeys, complete, remaining: complete ? 0 : 1, cursor, note: complete ? "Copies are loose files — run backfill_folder/adopt_folder on the destination to adopt them." : "More keys remain — re-call with the same from/to plus cursor." };
+      if (complete) {
+        try { await bucket.delete(markerKey); ctx.ledger.used += 1; } catch { /* the rebuild will refuse, which is the safe direction */ }
+      }
+      await ctx.audit("mcp_copy_prefix", null, { from, to, copied, skippedLongKeys, skippedExisting, overwritten, overwrite, complete, via: "mcp" });
+      return {
+        ok: true,
+        from,
+        to,
+        copied,
+        skippedLongKeys,
+        skippedExisting,
+        overwritten,
+        overwrite,
+        ...(skippedExisting > 0 ? { warning: `${skippedExisting} key(s) already existed at the destination and were left alone. Re-run with overwrite:true to replace them.` } : {}),
+        complete,
+        remaining: complete ? 0 : 1,
+        cursor,
+        note: complete ? "Copies are loose files — run backfill_folder/adopt_folder on the destination to adopt them." : "More keys remain — re-call with the same from/to plus cursor.",
+      };
     },
   },
   {

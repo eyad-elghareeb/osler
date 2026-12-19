@@ -2408,6 +2408,11 @@ function countInserted(results: any[] | undefined): { inserted: number; skipped:
   return { inserted, skipped };
 }
 
+/** Written inside a destination folder while a copy-prefix run is unfinished.
+ *  Any manifest rebuild for that category refuses while it is there, so a
+ *  half-copied tree cannot reach students through an unrelated publish. */
+const COPY_MARKER_FILE = ".copy-incomplete";
+
 const CONTENT_TYPE_TO_CATEGORY: Record<string, string> = {
   quiz: "qbank", bank: "qbank", written: "qbank", mixed: "qbank",
   flashcard: "flashcard", osce: "osce",
@@ -3002,6 +3007,12 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
   }
   if (!listingComplete) listingTruncated = true;
   const folders = new Map<string, { files: string[]; images: string[]; sizes: Record<string, number>; etags: Record<string, string> }>();
+  // An unfinished folder copy leaves a marker in the destination. Rebuilding
+  // from that tree would publish a half-copied set of files to students, and a
+  // copy that stopped halfway is invisible otherwise - the copy only rebuilds
+  // the manifest when it completes, but any publish in this category rebuilds
+  // it too. Refuse instead, and say which folder has to be finished.
+  const unfinishedCopies: string[] = [];
   for (const obj of objects) {
     const fullKey: string = obj.key;
     const rel = fullKey.slice(prefix.length);
@@ -3009,6 +3020,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     const parts = rel.split("/");
     const file = parts.pop();
     const folderPath = parts.join("/");
+    if (file === COPY_MARKER_FILE) { unfinishedCopies.push(folderPath || "."); continue; }
     if (!folders.has(folderPath)) folders.set(folderPath, { files: [], images: [], sizes: {}, etags: {} });
     const f = folders.get(folderPath)!;
     if (file) {
@@ -3023,6 +3035,12 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
         f.images.push(file);
       }
     }
+  }
+  if (unfinishedCopies.length) {
+    throw new Error(
+      `Refusing to rebuild the ${category} manifest: a folder copy into ${unfinishedCopies.map((f) => `content-files/${category}/${f === "." ? "" : `${f}/`}`).join(", ")} is unfinished. ` +
+      `Rebuilding now would publish a half-copied tree to students. Finish the copy (re-run copy-prefix with the same from/to until complete:true), or abandon it with abandon:true, then rebuild.`,
+    );
   }
   for (const path of [...folders.keys()]) {
     const seg = path.split("/").pop();
@@ -8905,8 +8923,31 @@ function parseAuditDetail(raw: unknown): unknown {
       const cpReserve = opReserve(cpLedger.cap);
       let copied = 0;
       let skippedLongKeys = 0;
+      // A destination key that already exists is never replaced by accident.
+      // This loop is the one content write that goes around the guards every
+      // publish obeys - no ownership check, no divergence check, no move guard -
+      // so an unguarded put here overwrites a live pack's body for students and
+      // leaves no record of it. Existing keys are counted and reported instead;
+      // replacing them takes an explicit overwrite:true.
+      const overwrite = raw?.overwrite === true;
+      let skippedExisting = 0;
+      let overwritten = 0;
       let cursor: string | undefined = typeof raw?.cursor === "string" && raw.cursor ? raw.cursor : undefined;
       let complete = false;
+      const markerKey = `${parsed.to}${COPY_MARKER_FILE}`;
+      // Abandoning a copy has to be possible: the marker blocks manifest
+      // rebuilds for this category, so an operator who gives up on a copy needs
+      // a way to say so. It is audited like any other content change.
+      if (raw?.abandon === true) {
+        await env.CONTENT.delete(markerKey);
+        await auditLog(env, session.user.id, "copy_prefix_abandon", null, { to: parsed.to, marker: markerKey }, log);
+        return json({ ok: true, abandoned: true, to: parsed.to, marker: markerKey }, 200, origin, log);
+      }
+      // Mark the destination before the first byte lands: a copy that dies
+      // halfway must not be publishable, and the manifest rebuild refuses a
+      // category whose destination carries this marker.
+      await env.CONTENT.put(markerKey, JSON.stringify({ from: parsed.from, to: parsed.to, startedAt: now(), by: session.user.id }), { httpMetadata: { contentType: "application/json" } });
+      cpLedger.used += 1;
       // Pages are ATOMIC (fully copied or not started): the page size shrinks
       // to fit the remaining budget, so the resume cursor never skips a key
       // it hasn't processed. maxKeys is therefore approximate (up to one page
@@ -8929,6 +8970,12 @@ function parseAuditDetail(raw: unknown): unknown {
           // R2's 1024-byte key limit even though both prefixes were bounded.
           // Skipping one key loudly beats failing the whole copy at PUT time.
           if (r2KeyTooLong(dstKey)) { skippedLongKeys += 1; continue; }
+          const existing = await env.CONTENT.head(dstKey);
+          cpLedger.used += 1;
+          if (existing) {
+            if (!overwrite) { skippedExisting += 1; continue; }
+            overwritten += 1;
+          }
           const src = await env.CONTENT.get(o.key);
           // Streamed end to end — a 200 MB+ pack must never be buffered.
           if (!src || !src.body) continue;
@@ -8938,6 +8985,11 @@ function parseAuditDetail(raw: unknown): unknown {
         }
         if (!listed.truncated) { complete = true; cursor = undefined; break; }
         cursor = listed.cursor;
+      }
+      if (complete) {
+        // The destination is whole: drop the marker before the rebuild that
+        // would otherwise refuse it.
+        try { await env.CONTENT.delete(markerKey); cpLedger.used += 1; } catch { /* the rebuild below will refuse, which is the safe direction */ }
       }
       let manifestStale = false;
       if (complete) {
@@ -8949,8 +9001,24 @@ function parseAuditDetail(raw: unknown): unknown {
           catch { manifestStale = true; }
         }
       }
-      await auditLog(env, session.user.id, "copy_prefix", null, { from: parsed.from, to: parsed.to, copied, skippedLongKeys, complete }, log);
-      return json({ ok: true, from: parsed.from, to: parsed.to, copied, skippedLongKeys, complete, remaining: complete ? 0 : 1, cursor, manifestStale }, 200, origin, log);
+      await auditLog(env, session.user.id, "copy_prefix", null, { from: parsed.from, to: parsed.to, copied, skippedLongKeys, skippedExisting, overwritten, overwrite, complete }, log);
+      return json({
+        ok: true,
+        from: parsed.from,
+        to: parsed.to,
+        copied,
+        skippedLongKeys,
+        // Counted, not swallowed: an operator who meant to replace a pack has
+        // to find out here, not from a student reporting the wrong content.
+        skippedExisting,
+        overwritten,
+        overwrite,
+        ...(skippedExisting > 0 ? { warning: `${skippedExisting} key(s) already existed at the destination and were left alone. Re-run with overwrite:true to replace them.` } : {}),
+        complete,
+        remaining: complete ? 0 : 1,
+        cursor,
+        manifestStale,
+      }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/validate") {
       if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
