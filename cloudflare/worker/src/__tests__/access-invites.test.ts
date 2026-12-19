@@ -14,6 +14,8 @@ import {
   parseAccessRequest,
   parseAccessSettings,
   parseMintInvite,
+  emailRequirementRefusal,
+  guestsOpen,
   releaseInviteUse,
   type InviteRow,
 } from "../access";
@@ -204,7 +206,7 @@ describe("mint and request input", () => {
 
 describe("the Google path", () => {
   const now = 10_000;
-  const inviteMode = { mode: "invite" as const, guestsAllowed: false, requestsOpen: true };
+  const inviteMode = { mode: "invite" as const, guestsAllowed: false, requestsOpen: true, emailRequired: false };
 
   it("lets an existing account sign in without a code", () => {
     // The gate is on creation. Someone already inside keeps signing in.
@@ -230,11 +232,44 @@ describe("the Google path", () => {
   });
 });
 
+describe("requiring an email address", () => {
+  // Off by default: every instance today registers username-only, and an
+  // option that changes that without being set would be a behaviour change,
+  // not a setting.
+  it("is off unless the config says the literal true", () => {
+    expect(parseAccessSettings({}).emailRequired).toBe(false);
+    expect(ACCESS_OPEN.emailRequired).toBe(false);
+    expect(parseAccessSettings({ requireEmail: "true" }).emailRequired).toBe(false);
+    expect(parseAccessSettings({ requireEmail: 1 }).emailRequired).toBe(false);
+    expect(parseAccessSettings({ requireEmail: true }).emailRequired).toBe(true);
+    // Independent of the mode: it is a statement about accounts, not invites.
+    expect(parseAccessSettings({ mode: "open", requireEmail: true }).emailRequired).toBe(true);
+  });
+
+  it("refuses a registration with no address, and only then", () => {
+    expect(emailRequirementRefusal(parseAccessSettings({}), null)).toBeNull();
+    expect(emailRequirementRefusal(parseAccessSettings({ requireEmail: true }), null)?.code).toBe("email_required");
+    expect(emailRequirementRefusal(parseAccessSettings({ requireEmail: true }), "   ")?.code).toBe("email_required");
+    expect(emailRequirementRefusal(parseAccessSettings({ requireEmail: true }), "a@b.co")).toBeNull();
+  });
+
+  it("closes the anonymous tier, and allowGuests cannot reopen it", () => {
+    expect(guestsOpen(ACCESS_OPEN)).toBe(true);
+    expect(guestsOpen(parseAccessSettings({ requireEmail: true }))).toBe(false);
+    expect(guestsOpen(parseAccessSettings({ mode: "invite", allowGuests: true, requireEmail: true }))).toBe(false);
+  });
+
+  it("says so in the dry run before it is turned on", () => {
+    const preview = accessPreview({ settings: parseAccessSettings({ requireEmail: true }), activeInvites: 0, pendingRequests: 0, registeredUsers: 3 });
+    expect(preview.warnings).toEqual(["guests_closed_email_required"]);
+  });
+});
+
 describe("the dry run", () => {
   // Codes, not sentences: the admin panel is translated, and English prose from
   // the worker showed up verbatim inside the Arabic screen.
   it("names the warnings that matter and carries the counts", () => {
-    const preview = accessPreview({ settings: { mode: "invite", guestsAllowed: false, requestsOpen: true }, activeInvites: 0, pendingRequests: 2, registeredUsers: 41 });
+    const preview = accessPreview({ settings: { mode: "invite", guestsAllowed: false, requestsOpen: true, emailRequired: false }, activeInvites: 0, pendingRequests: 2, registeredUsers: 41 });
     expect(preview.mode).toBe("invite");
     expect(preview.warnings).toEqual(["no_usable_invites", "guests_closed"]);
     expect(preview.counts).toEqual({ activeInvites: 0, pendingRequests: 2, registeredUsers: 41 });
@@ -247,7 +282,7 @@ describe("the dry run", () => {
   });
 
   it("drops the guest warning when guests are allowed", () => {
-    const preview = accessPreview({ settings: { mode: "invite", guestsAllowed: true, requestsOpen: true }, activeInvites: 3, pendingRequests: 0, registeredUsers: 5 });
+    const preview = accessPreview({ settings: { mode: "invite", guestsAllowed: true, requestsOpen: true, emailRequired: false }, activeInvites: 3, pendingRequests: 0, registeredUsers: 5 });
     expect(preview.warnings).toEqual([]);
   });
 });

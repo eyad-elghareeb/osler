@@ -2000,6 +2000,8 @@ export const enAdmin = {
     "admin.access.summary.open": "Open registration. Anyone who finds this instance can create an account. {users} existing accounts are unaffected.",
     "admin.access.warn.no_usable_invites": "No invite is usable right now: nobody new can register until one is minted.",
     "admin.access.warn.guests_closed": "Guest credentials are refused in this mode, so a device that has not signed in cannot read content.",
+    "admin.access.warn.guests_closed_email_required": "This instance requires an email address, so guest credentials are refused: a device that has not signed in cannot read content.",
+    "admin.access.emailRequired": "Email required",
     "admin.nav.pipeline": "Pipeline",
     "admin.pipeline.subtitle": "Check what a publish would change, publish it as a batch, and take the batch back if it was wrong.",
     "admin.pipeline.loading": "Loading batches…",

@@ -29,6 +29,12 @@ export interface AccessSettings {
   /** Whether the sign-in screen offers "request access" to a visitor with no
    *  invite. Off means the instance does not advertise itself at all. */
   requestsOpen: boolean;
+  /** Whether an account may be created without an email address. Off by
+   *  default, which is how every instance behaves today: registration is
+   *  username-only unless the person types an address. Turning it on refuses
+   *  account creation with no address instead of minting one that can never
+   *  receive a reset link or prove ownership. */
+  emailRequired: boolean;
 }
 
 /**
@@ -46,10 +52,57 @@ export function parseAccessSettings(raw: unknown): AccessSettings {
     mode,
     guestsAllowed: mode === "invite" ? value.allowGuests === true : true,
     requestsOpen: mode === "invite" ? value.requestsOpen !== false : false,
+    // Literal `true` and nothing else, for the same reason as `mode`: a typo
+    // or a string someone typed by hand must not change who can join. Unlike
+    // the two above this key is independent of the mode — requiring an address
+    // is a statement about accounts, not about invites, and an instance can
+    // want it while registration is still open.
+    emailRequired: value.requireEmail === true,
   };
 }
 
-export const ACCESS_OPEN: AccessSettings = { mode: "open", guestsAllowed: true, requestsOpen: false };
+export const ACCESS_OPEN: AccessSettings = { mode: "open", guestsAllowed: true, requestsOpen: false, emailRequired: false };
+
+/* ──────────────────────────── the email requirement ─────────────────────── */
+
+/** What a refusal says when an account would be created with no address. One
+ *  sentence, shown as-is: the person reading it is the person signing up, and
+ *  they need to know what to do, not which config key refused them. */
+export const EMAIL_REQUIRED_MESSAGE = "An email address is required to create an account on this instance";
+
+/** What a guest is told when the instance requires an address. It is not the
+ *  invite-only sentence: nothing here is invite-only, and telling someone to
+ *  ask for an invite they do not need would send them to the wrong form. */
+export const EMAIL_REQUIRED_GUEST_MESSAGE = "This instance requires an email address to read content. Sign in or create an account to continue.";
+
+/**
+ * The refusal for a registration that arrives with no address, or null when it
+ * may proceed.
+ *
+ * Kept here rather than inline in the handler so the rule has one shape that a
+ * test can drive, and so the handler cannot drift into checking it in one
+ * place and forgetting another.
+ */
+export function emailRequirementRefusal(settings: AccessSettings, email: string | null | undefined): { error: string; code: "email_required" } | null {
+  if (!settings.emailRequired) return null;
+  const address = typeof email === "string" ? email.trim() : "";
+  if (address) return null;
+  return { error: EMAIL_REQUIRED_MESSAGE, code: "email_required" };
+}
+
+/**
+ * Whether anonymous guest credentials may be minted at all.
+ *
+ * Two things close them: invite mode unless the operator turned guests back on,
+ * and an email requirement — a guest credential is an identity with no address
+ * and no account, so an instance that insists on an address for accounts
+ * cannot also hand out an address-less way in. Renewals are not affected; see
+ * the guest routes, which let a device already inside keep working until its
+ * credential lapses rather than breaking it mid-term.
+ */
+export function guestsOpen(settings: AccessSettings): boolean {
+  return settings.guestsAllowed && !settings.emailRequired;
+}
 
 /* ────────────────────────────── invite codes ────────────────────────────── */
 
@@ -269,7 +322,7 @@ export function parseAccessRequest(body: unknown): { ok: true; value: AccessRequ
  * counts travel with the codes so the screen can write the sentence in the
  * reader's language.
  */
-export type AccessWarning = "no_usable_invites" | "guests_closed";
+export type AccessWarning = "no_usable_invites" | "guests_closed" | "guests_closed_email_required";
 
 export interface AccessPreview {
   mode: AccessSettings["mode"];
@@ -288,6 +341,10 @@ export function accessPreview(input: {
     if (input.activeInvites === 0) warnings.push("no_usable_invites");
     if (!input.settings.guestsAllowed) warnings.push("guests_closed");
   }
+  // Independent of the mode: an email requirement closes the anonymous tier
+  // wherever it is on, and an operator about to turn it on should meet that
+  // consequence here rather than discover it when a student cannot read a pack.
+  if (input.settings.emailRequired && input.settings.guestsAllowed) warnings.push("guests_closed_email_required");
   return {
     mode: input.settings.mode,
     counts: {

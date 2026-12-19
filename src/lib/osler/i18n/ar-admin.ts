@@ -2000,6 +2000,8 @@ export const arAdmin = {
     "admin.access.summary.open": "التسجيل مفتوح. يمكن لأي شخص يجد هذه النسخة إنشاء حساب. لا يتأثر {users} من الحسابات الحالية.",
     "admin.access.warn.no_usable_invites": "لا توجد دعوة صالحة الآن: لن يتمكن أحد من التسجيل حتى تُنشأ دعوة.",
     "admin.access.warn.guests_closed": "بيانات الضيف مرفوضة في هذا الوضع، لذا لا يمكن لجهاز لم يسجّل الدخول قراءة المحتوى.",
+    "admin.access.warn.guests_closed_email_required": "هذه النسخة تتطلب بريدًا إلكترونيًا، لذا تُرفض بيانات الضيف: لا يمكن لجهاز لم يسجّل الدخول قراءة المحتوى.",
+    "admin.access.emailRequired": "البريد الإلكتروني إلزامي",
     "admin.nav.pipeline": "خط النشر",
     "admin.pipeline.subtitle": "اطّلع على ما سيغيّره النشر، ثم انشره دفعة واحدة، وأعِد الدفعة إن كانت خاطئة.",
     "admin.pipeline.loading": "جارٍ تحميل الدفعات…",

@@ -417,7 +417,7 @@ Create a new student-tier account with username + password (and optionally email
 | --- | --- | --- | --- |
 | `username` | string | yes | Matches `/^[a-zA-Z0-9_.-]{3,32}$/` (3–32 chars; letters, digits, `.`, `_`, `-`) |
 | `password` | string | yes | 10–200 chars; must contain at least **2** of: lowercase, uppercase, digit, symbol |
-| `email` | string | no | Must match `/^[^\s@]+@[^\s@]+\.[^\s@]+$/` and be ≤254 chars; stored lowercased |
+| `email` | string | no | Must match `/^[^\s@]+@[^\s@]+\.[^\s@]+$/` and be ≤254 chars; stored lowercased. Required when the instance sets `worker.access.requireEmail` (see [invite-only-mode.md](./invite-only-mode.md#requiring-an-email)) |
 | `displayName` | string | no | Trimmed and truncated to 80 chars; defaults to `username` |
 | `turnstileToken` | string | no | Required only when Turnstile is enabled |
 
@@ -456,6 +456,12 @@ Invalid input — `400`:
 
 ```json
 { "error": "Invalid registration details" }
+```
+
+No email address, on an instance that requires one — `400`. The refusal comes before Turnstile and before any invite is claimed, so it spends neither:
+
+```json
+{ "error": "An email address is required to create an account on this instance", "code": "email_required" }
 ```
 
 Turnstile failed — `400`:

@@ -225,6 +225,9 @@ export function AccessPanel() {
           <Badge variant="outline" className={inviteMode ? "border-success/30 text-success" : "border-warning/30 text-warning"}>
             {inviteMode ? t("admin.access.mode.invite") : t("admin.access.mode.open")}
           </Badge>
+          {preview?.settings.emailRequired ? (
+            <Badge variant="outline">{t("admin.access.emailRequired")}</Badge>
+          ) : null}
           <span className="text-sm text-muted-foreground">{t("admin.access.modeHint")}</span>
         </div>
         {preview ? (

@@ -2249,10 +2249,10 @@ export interface AdminInstanceHealth {
 }
 
 export interface AdminAccessPreview {
-  settings: { mode: "open" | "invite"; guestsAllowed: boolean; requestsOpen: boolean };
+  settings: { mode: "open" | "invite"; guestsAllowed: boolean; requestsOpen: boolean; emailRequired: boolean };
   mode: "open" | "invite";
   /** Warning codes, not sentences: the panel writes them in the UI language. */
-  warnings: Array<"no_usable_invites" | "guests_closed">;
+  warnings: Array<"no_usable_invites" | "guests_closed" | "guests_closed_email_required">;
   counts: { activeInvites: number; pendingRequests: number; registeredUsers: number };
 }
 

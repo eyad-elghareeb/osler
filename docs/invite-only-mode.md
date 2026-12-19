@@ -23,12 +23,13 @@ Only the literal `"invite"` turns the gate on. A missing value, a misspelling
 or a boolean someone typed by hand leaves the instance open, because that is
 what it does today and a typo must not silently lock a running instance.
 
-Two optional keys:
+Three keys live inside `worker.access`:
 
-| key | default in invite mode | what it does |
+| key | default | what it does |
 | --- | --- | --- |
-| `allowGuests` | `false` | Guest credentials read content without an account, so they are refused in this mode. Set `true` only if anonymous reading is intended. |
-| `requestsOpen` | `true` | Whether `POST /v1/access/request` accepts submissions, which is what the sign-in screen's "request access" form posts to. `false` means the instance does not advertise itself at all. |
+| `allowGuests` | `false` in invite mode, `true` in open mode | Guest credentials read content without an account, so they are refused in invite mode. Set `true` only if anonymous reading is intended. |
+| `requestsOpen` | `true` in invite mode, `false` in open mode | Whether `POST /v1/access/request` accepts submissions, which is what the sign-in screen's "request access" form posts to. `false` means the instance does not advertise itself at all. |
+| `requireEmail` | `false` | Refuses account creation with no email address. Independent of the mode: it works on an open instance too. See [Requiring an email](#requiring-an-email). |
 
 The mode is read from the same cached config read the plan flag uses, so a
 change reaches every isolate within a minute — no redeploy.
@@ -91,6 +92,55 @@ Two details that matter in practice:
   write (a duplicate username, say), the use is given back.
 - A guest device that already holds a credential keeps renewing it until it
   lapses, rather than breaking mid-session on the day the mode is turned on.
+
+## Requiring an email
+
+Registration has always been username-only: `email` is an optional field, and an
+account made without one can never receive a reset link or prove it owns an
+address. An instance can require one:
+
+```json
+{
+  "worker": {
+    "access": { "requireEmail": true }
+  }
+}
+```
+
+Only the literal `true` turns it on, for the same reason as `mode`: a typo or a
+string someone typed by hand must not change who can join. It is off by
+default, so nothing changes on a running instance until an operator sets it.
+
+What it refuses:
+
+| door | with `requireEmail` on |
+| --- | --- |
+| `POST /v1/auth/register` with no address | `400 {"error":"An email address is required to create an account on this instance","code":"email_required"}`, before Turnstile and before any invite use is claimed |
+| Google sign-in | unaffected: an ID token always carries a verified address, and a token that somehow has none is refused rather than crashing the callback |
+| signing in, or any existing account | unaffected — the same one-way rule invite mode follows |
+| `POST /v1/guest/token`, `/v1/guest/verify` | refused; a device already holding a credential keeps renewing it until it lapses |
+
+Two paths cannot supply an address, and it is worth being plain about both:
+
+- **Guests.** A guest credential is an identity with no address and no account
+  by construction, so an instance that insists on an address for accounts
+  cannot also hand out an address-less way in. Turning `requireEmail` on closes
+  the anonymous tier wherever it is on, and the dry run says so before you do
+  it: `GET /v1/admin/access/preview` reports the `guests_closed_email_required`
+  warning, and a refused guest is told to sign in rather than told the instance
+  is invite-only, which it may not be. If you want anonymous reading and
+  mandatory addresses at the same time, that combination does not exist here;
+  `allowGuests` cannot override `requireEmail`.
+- **Invites.** A code is keyed on itself and carries no address (`invites` has
+  no email column), so requiring an email cannot mean the invite carries one.
+  It means the account created from the code must have one. Binding an invite
+  to one person's address, so only that address can redeem it, is not built.
+
+Requiring an address is not the same as proving one. The address is stored and
+lowercased, and it is only verified when a mail relay is configured and
+verification is required; on an instance with no relay, `requireEmail` collects
+an address without proving it belongs to the person who typed it. If the point
+is accountability rather than reachability, that distinction matters.
 
 ## The request queue
 

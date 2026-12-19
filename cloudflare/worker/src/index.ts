@@ -136,6 +136,9 @@ import {
   parseMintInvite,
   googleSignInGate,
   releaseInviteUse,
+  emailRequirementRefusal,
+  guestsOpen,
+  EMAIL_REQUIRED_GUEST_MESSAGE,
   INVITE_REFUSED_MESSAGE,
   type InviteRow,
 } from "./access";
@@ -2399,7 +2402,7 @@ async function verifyGoogleIdToken(token: string, env: Env, nonce: string): Prom
   const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   // `exp` gets a skew leeway (a token minted seconds before the exchange must
   // not die mid-callback), and a missing/non-numeric `exp` fails closed.
-  if (!verified || !audience.includes(env.GOOGLE_CLIENT_ID) || !["accounts.google.com", "https://accounts.google.com"].includes(claims.iss) || !(Number(claims.exp) * 1000 > now() - GOOGLE_CLOCK_SKEW_MS) || claims.nonce !== nonce || !claims.email_verified || !claims.sub || !validEmail(claims.email)) {
+  if (!verified || !audience.includes(env.GOOGLE_CLIENT_ID) || !["accounts.google.com", "https://accounts.google.com"].includes(claims.iss) || !(Number(claims.exp) * 1000 > now() - GOOGLE_CLOCK_SKEW_MS) || claims.nonce !== nonce || !claims.email_verified || !claims.sub || typeof claims.email !== "string" || !claims.email.trim() || !validEmail(claims.email)) {
     throw new Error("Google identity could not be verified");
   }
   return claims;
@@ -11686,6 +11689,11 @@ export default {
         const email = body.email ? String(body.email).trim().toLowerCase() : null;
         const displayName = String(body.displayName || username).trim().slice(0, 80);
         if (!validUsername(username) || !validEmail(email) || !validPassword(body.password) || !displayName) return json({ error: "Invalid registration details" }, 400, origin, log);
+        // An instance that requires an address refuses here, before Turnstile
+        // and before any invite use is claimed: a refusal must not spend a
+        // single-use code or a siteverify call on a request that cannot land.
+        const emailRefusal = emailRequirementRefusal(accessSettings(), email);
+        if (emailRefusal) return json(emailRefusal, 400, origin, log);
         if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         // Invite-only mode. Checked after Turnstile (a bot never reaches the
         // invite lookup) and before anything is written. The refusal says the
@@ -11986,8 +11994,9 @@ export default {
         // content without an account, which is the door this mode is closing.
         // A renewal still goes through, so a device already inside keeps
         // working until its credential lapses instead of breaking mid-session.
-        if (!renewing && !accessSettings().guestsAllowed) {
-          return json({ error: "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
+        if (!renewing && !guestsOpen(accessSettings())) {
+          const settings = accessSettings();
+          return json({ error: settings.emailRequired ? EMAIL_REQUIRED_GUEST_MESSAGE : "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
         }
         if (!renewing && env.TURNSTILE_ENABLED === "true") {
           // A signed-in student is not a bot and has no widget to solve: the
@@ -12017,7 +12026,10 @@ export default {
       // call passes and guests are unaffected. The response also carries a
       // content credential so the guest login path gets both in one round trip.
       if (request.method === "POST" && url.pathname === "/v1/guest/verify") {
-        if (!accessSettings().guestsAllowed) return json({ error: "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
+        if (!guestsOpen(accessSettings())) {
+          const settings = accessSettings();
+          return json({ error: settings.emailRequired ? EMAIL_REQUIRED_GUEST_MESSAGE : "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
+        }
         if (!rateLimit(ip, "guest")) return json({ error: "Too many requests" }, 429, origin, log);
         const body = await readJson(request).catch(() => null);
         if (!body || typeof body.turnstileToken !== "string") return json({ error: "Invalid request" }, 400, origin, log);
