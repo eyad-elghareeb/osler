@@ -42,6 +42,8 @@ const ATTEMPT_A = `attempt-a-${suffix}`;
 const OBJ_OTHER_COHORT = crypto.randomUUID();
 const OBJ_AUTHOR_2027 = crypto.randomUUID();
 const OBJ_OTHER_AUTHOR_2027 = crypto.randomUUID();
+const EXAM_B = `exam-b-${crypto.randomUUID()}`;
+const ATTEMPT_B = `attempt-b-${crypto.randomUUID()}`;
 const BANK_2027 = `bank2027${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 
 const CONFIG = JSON.stringify({ site: { name: "Osler" }, worker: { access: { mode: "open" }, cohorts: { default: "default", hosts: { "d2027.example.com": "2027" } } } });
@@ -127,7 +129,13 @@ async function seed() {
   await testEnv.EXAMS_DB.prepare(`INSERT INTO exams (id, content_id, title, duration_minutes, status, created_by, created_at, updated_at, release_policy, show_answers, notify_email, cohort_id)
     VALUES (?,?, 'Matrix exam', 30, 'active', ?, ?, ?, 'manual', 'score_only', 0, 'default')`)
     .bind(EXAM, OBJ_CA, principals.admin.id, t, t).run();
-  const results = [{ id: "q1", type: "mcq", correct: true, score: 1, pending: false }];
+  await testEnv.EXAMS_DB.prepare(`INSERT INTO exams (id, content_id, title, duration_minutes, status, created_by, created_at, updated_at, release_policy, show_answers, notify_email, cohort_id)
+    VALUES (?,?, 'Other exam', 30, 'active', ?, ?, ?, 'manual', 'score_only', 0, '2027')`)
+    .bind(EXAM_B, OBJ_CA, principals.admin.id, t, t).run();
+  await testEnv.EXAMS_DB.prepare(`INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at, answers, answers_compressed, question_results, question_results_compressed, score_percent, correct_count, total_questions, auto_submitted, grading_status)
+    VALUES (?,?,?, 1, 'submitted', ?, ?, ?, '{}', 0, ?, 0, 50, 0, 1, 0, 'pending')`)
+    .bind(ATTEMPT_B, EXAM_B, principals.studentB.id, t, t + 1000, t, JSON.stringify([{ id: "q1", type: "written", pending: true, score: null }])).run();
+  const results = [{ id: "q1", type: "written", pending: true, score: null }];
   await testEnv.EXAMS_DB.prepare(`INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at, answers, answers_compressed, question_results, question_results_compressed, score_percent, correct_count, total_questions, auto_submitted, grading_status)
     VALUES (?,?,?, 1, 'submitted', ?, ?, ?, '{}', 0, ?, 0, 100, 1, 1, 0, 'auto')`)
     .bind(ATTEMPT_A, EXAM, principals.studentA.id, t, t + 1000, t, JSON.stringify(results)).run();
@@ -1065,5 +1073,101 @@ describe("search returns a result set, and only this cohort's", () => {
     console.log(`[search] 2027 reader -> ${other.status} ${other.text.slice(0, 240)}`);
     expect(other.status).toBe(200);
     expect(other.text).not.toContain("which enzyme rises first");
+  });
+
+  it("a 2027 reader gets its own cohort's hit and not the default one", async () => {
+    // Without a manifest on the 2027 host, the empty page above would be the
+    // publication filter, not the cohort one. Publishing a 2027 pack makes the
+    // cohort predicate the only thing left that can separate the two rows.
+    await env.CONTENT.put("tenants/2027/content-manifests/qbank/manifest.json", JSON.stringify({
+      category: "qbank", items: [{ uid: "u-b", title: "Pack B", path: "pack-b", files: ["pack.json"] }],
+    }));
+    await testEnv.DB.prepare("INSERT OR REPLACE INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version, capped_packs) VALUES (?,?,?,?,0,NULL,?,0)")
+      // A different content_version from the earlier cell: the published-set
+      // cache is keyed by cohort|category:version, so reusing "v1" would answer
+      // from the empty set cached before the manifest existed.
+      .bind("2027", "qbank", Date.now(), 1, "v2").run();
+    await testEnv.DB.prepare("INSERT INTO search_docs (id, doc_key, kind, category, cohort_id, pack_uid, pack_title, item_id, item_index, lang, title, title_fold, snippet, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(3, "2027:qbank/u-b/q1", "question", "qbank", "2027", "u-b", "Pack B", "q1", 0, "en", "Cardiology 2027", "cardiology 2027", "Cardiology: the 2027 pack", Date.now()).run();
+    await testEnv.DB.prepare("INSERT INTO search_fts (rowid, title, body) VALUES (?,?,?)").bind(3, "Cardiology 2027", "Cardiology: the 2027 pack").run();
+
+    const res = await call(env, "studentB", "GET", "/v1/search?q=cardio", undefined, "d2027.example.com");
+    console.log(`[search] 2027 reader with its own manifest -> ${res.status} ${res.text.slice(0, 300)}`);
+    expect(res.status).toBe(200);
+    expect(res.text).toContain("the 2027 pack");
+    expect(res.text).not.toContain("which enzyme rises first");
+  });
+});
+
+describe("exam routes that take a second id", () => {
+  beforeAll(async () => {
+    // The grading routes load the exam pack from R2 before they can grade, so
+    // without a draft every cell would 503 and prove nothing.
+    const draft = JSON.stringify({
+      prompts: [{ id: "q1", prompt: "Explain the mechanism", modelAnswer: "Because.", rubric: [] }],
+    });
+    for (const key of ["content-files/qbank/pack-a/draft.json", "tenants/default/content-files/qbank/pack-a/draft.json"]) {
+      await env.CONTENT.put(key, draft);
+      console.log(`[exams] draft put at ${key} -> ${(await env.CONTENT.get(key)) ? "present" : "missing"}`);
+    }
+  });
+
+  const grade = (examId: string, attemptId: string, body: unknown = { written: { q1: { score: 90 } } }) =>
+    ({ method: "POST", path: `/v1/admin/exams/${examId}/attempts/${attemptId}/grade`, body });
+
+  it("a content_admin, a student and an anonymous caller cannot grade", async () => {
+    for (const who of ["contentAdmin", "studentA", null] as const) {
+      const r = grade(EXAM, ATTEMPT_A);
+      const res = await call(env, who, r.method, r.path, r.body);
+      console.log(`[exams] ${who ?? "anon"} grade -> ${res.status}`);
+      expect([401, 403]).toContain(res.status);
+    }
+    const row = await testEnv.EXAMS_DB.prepare("SELECT grading_status FROM exam_attempts WHERE id = ?").bind(ATTEMPT_A).first<any>();
+    expect(row?.grading_status).not.toBe("graded");
+  });
+
+  it("an attempt from another exam cannot be graded through this exam's id", async () => {
+    const r = grade(EXAM, ATTEMPT_B);
+    const res = await call(env, "admin", r.method, r.path, r.body);
+    console.log(`[exams] admin grades a foreign attempt under this exam -> ${res.status} ${res.text.slice(0, 120)}`);
+    expect(res.status).toBe(404);
+    const row = await testEnv.EXAMS_DB.prepare("SELECT grading_status FROM exam_attempts WHERE id = ?").bind(ATTEMPT_B).first<any>();
+    console.log(`[exams] foreign attempt grading_status after -> ${row?.grading_status}`);
+    expect(row?.grading_status).toBe("pending");
+  });
+
+  it("the same call on the attempt's own exam is allowed, so the deny above is the binding", async () => {
+    const r = grade(EXAM, ATTEMPT_A);
+    const res = await call(env, "admin", r.method, r.path, r.body);
+    console.log(`[exams] admin grades its own attempt -> ${res.status} ${res.text.slice(0, 160)}`);
+    expect(res.status).toBe(200);
+  });
+
+  it("a content_admin's mixed import batch applies nothing", async () => {
+    const before = await testEnv.EXAMS_DB.prepare("SELECT id, grading_status FROM exam_attempts ORDER BY id").all<any>();
+    const res = await call(env, "contentAdmin", "POST", "/v1/admin/exams/grading/import", {
+      grades: [
+        { attemptId: ATTEMPT_A, questionId: "q1", score: 100 },
+        { attemptId: ATTEMPT_B, questionId: "q1", score: 100 },
+      ],
+    });
+    console.log(`[exams] content_admin mixed import -> ${res.status} ${res.text.slice(0, 160)}`);
+    expect([401, 403]).toContain(res.status);
+    const after = await testEnv.EXAMS_DB.prepare("SELECT id, grading_status FROM exam_attempts ORDER BY id").all<any>();
+    expect(JSON.stringify(after.results)).toBe(JSON.stringify(before.results));
+  });
+
+  it("an admin's mixed import reports the item it could not apply and applies the rest", async () => {
+    const res = await call(env, "admin", "POST", "/v1/admin/exams/grading/import", {
+      grades: [
+        { attemptId: ATTEMPT_B, questionId: "q1", score: 100 },
+        { attemptId: "attempt-does-not-exist", questionId: "q1", score: 100 },
+      ],
+    });
+    console.log(`[exams] admin mixed import -> ${res.status} ${res.text.slice(0, 240)}`);
+    expect(res.status).toBe(200);
+    const body = JSON.parse(res.text);
+    expect((body.errors ?? []).some((e: any) => e.attemptId === "attempt-does-not-exist")).toBe(true);
+    expect(body.applied ?? 0).toBeGreaterThanOrEqual(1);
   });
 });
