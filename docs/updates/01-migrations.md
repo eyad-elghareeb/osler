@@ -1,6 +1,6 @@
 # Migrations since main
 
-Fourteen new files in `cloudflare/worker/migrations/`, 0024 to 0037. They apply in
+Fifteen new files in `cloudflare/worker/migrations/`, 0024 to 0038. They apply in
 filename order through the existing `npm run db:migrate` / `db:migrate:local`
 path; nothing here needs a manual step.
 
@@ -20,8 +20,9 @@ path; nothing here needs a manual step.
 | 0035 | `qbank_analysis.sql` | Analysis runs, per-question checks, flags | No |
 | 0036 | `search_capped.sql` | `search_state.capped_packs`, so a partially indexed pack is reported | No (additive column) |
 | 0037 | `entitlements.sql` | Paid access: grants held by a user or a cohort, with expiry and revocation, and a partial unique index so a replayed grant extends rather than stacks | No (new table) |
+| 0038 | `question_banks_cohort.sql` | `question_banks.cohort_id`, with slug uniqueness moved to `(cohort_id, slug)` | **Yes**: rebuilds the table, because SQLite cannot drop the old `slug` UNIQUE constraint |
 
-## The two that need care
+## The three that need care
 
 **0033 replaces a unique index.** Migration 0014 made
 `content_objects.published_r2_key` unique on its own. That key is the *logical*
@@ -40,6 +41,14 @@ across as the default cohort, drops the old table and renames the new one back t
 `'default'`, so no backfill is needed and an instance that never configures a
 cohort keeps exactly the index it had. `doc_key` stays UNIQUE, qualified with the
 cohort for non-default cohorts only, so the existing FTS rowids keep working.
+
+**0038 rebuilds `question_banks`.** The registry carried `slug TEXT NOT NULL
+UNIQUE`, and a column constraint cannot be dropped in SQLite, so adding
+`cohort_id` and moving uniqueness to `(cohort_id, slug)` means recreating the
+table: same rows, cohort defaulted to `'default'`, the unique index re-created per
+cohort. Two cohorts can then each hold a `cardiology` bank without one shadowing
+the other. The registry is a handful of rows, so the rebuild is cheap; anything
+holding a `question_banks` rowid across the migration must re-read it.
 
 ## The backfill, and its known limit
 

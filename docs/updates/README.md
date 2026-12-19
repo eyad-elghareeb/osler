@@ -31,8 +31,8 @@ own "what is not proven" section is written against the branch, not against
 
 Read these three first, in this order:
 
-1. [`01-migrations.md`](./01-migrations.md): fourteen new migrations, in order,
-   with the two that change existing structures rather than adding to them.
+1. [`01-migrations.md`](./01-migrations.md): fifteen new migrations, in order,
+   with the three that change existing structures rather than adding to them.
 2. [`02-breaking-changes.md`](./02-breaking-changes.md): what stops working
    without a client or operator change, what was removed, and every new config
    key with its default.
