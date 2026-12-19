@@ -90,6 +90,15 @@ jobs:
   native:
     name: "Native Instance Manager"
     runs-on: ubuntu-latest
+    # Every command runs from inside the crate on purpose: cargo reads
+    # .cargo/config.toml from the working directory upwards, not from the
+    # manifest's folder, and that file is what sets FASTFRAME_EGUI_BIDI=1 for
+    # fastframe-ui's build script. From the repository root the app compiles
+    # without right-to-left support - not a build error, but three bidi tests
+    # fail and the window would draw Arabic in the wrong order.
+    defaults:
+      run:
+        working-directory: native-instance-manager
     steps:
       - uses: actions/checkout@v4
 
@@ -102,13 +111,14 @@ jobs:
             crates/osler-core -> target
 
       - name: Core tests
+        working-directory: .
         run: cargo test --manifest-path crates/osler-core/Cargo.toml --release
 
       - name: Native app tests
-        run: cargo test --manifest-path native-instance-manager/Cargo.toml --release
+        run: cargo test --release
 
       - name: Build
-        run: cargo build --manifest-path native-instance-manager/Cargo.toml --release --locked
+        run: cargo build --release --locked
 
       # The command line ships with the window and is the one that can print to
       # a shell. Prove it answers, refuses a bad command line with a non-zero
@@ -117,7 +127,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BIN=native-instance-manager/target/release/osler
+          BIN=target/release/osler
           OUT="$("$BIN" --help)"
           echo "$OUT" | head -4
           echo "$OUT" | grep -q "Commands:"
