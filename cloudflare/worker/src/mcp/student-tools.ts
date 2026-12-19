@@ -7,7 +7,9 @@
  *    applySyncPush), so they converge with the app's own pushes, honor the
  *    same per-record merge and quota, and poke the student's devices.
  * 2. Published-content reads are capped: content_search lists manifest
- *    indexes only (titles/counts, never bodies); question_read returns a
+ *    indexes only (titles/counts, never bodies); search_published_questions
+ *    returns one index snippet per hit, capped at 20 hits per call, and only
+ *    for packs the published manifests still list; question_read returns a
  *    bounded number of stems with correct answers redacted unless explicitly
  *    revealed. No tool in this suite exposes a whole pack, an article body,
  *    or an unbounded record set.
@@ -23,6 +25,7 @@
 
 import { SYNC_KINDS } from "../sync-docs";
 import { CATEGORY_TYPE_MAP } from "../r2-keys";
+import { searchContent } from "../search-index";
 import { ToolError, type McpCtx, type ToolDef } from "./tools";
 
 const str = (description: string) => ({ type: "string", description });
@@ -993,6 +996,67 @@ export const STUDENT_TOOLS: ToolDef[] = [
         }
       }
       return { results, note: "Titles/counts only — content bodies stay in the app. Use question_read for a capped peek at one pack." };
+    },
+  },
+  {
+    name: "search_published_questions",
+    scopes: ["admin", "content_admin", "student"],
+    description:
+      "Full-text search over PUBLISHED question text — stems, options, explanations, tags — through the instance's own search index, the same one the app's search box uses. One call answers \"which packs cover digoxin toxicity\" with a snippet per hit and the pack it came from, instead of downloading manifests and guessing from titles. Typo-tolerant: `corrected` names the terms it matched instead of what was typed. Read the three states apart — built:false means this instance never indexed anything, stale:true means a publish landed since the last rebuild, and a normal ok with total:0 means nothing matched. Snippets are capped per hit and hits are capped per call; this is a finding tool, not an extraction path — follow a hit with question_read.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: str("What to find, up to 200 chars (e.g. 'digoxin toxicity', 'Cushing striae')"),
+        limit: int("Hits this call, 1-20 (default 10)"),
+        offset: int("Hits to skip, 0-500 (default 0)"),
+        categories: { type: "array", description: "Published categories to search (default all searchable ones)", items: str("qbank") },
+      },
+      required: ["query"],
+    },
+    async run(ctx, args) {
+      const query = String(args?.query ?? "").trim();
+      if (!query) throw new ToolError("query required");
+      if (query.length > 200) throw new ToolError("query must be 200 characters or fewer");
+      const limit = clampIntArg(args.limit, 1, 20, 10);
+      const offset = clampIntArg(args.offset, 0, 500, 0);
+      const categories = Array.isArray(args.categories) ? args.categories.map(String) : undefined;
+      // State row + published manifests + the match itself: a handful of reads,
+      // charged up front so a search can never overrun the invocation budget.
+      spend(ctx, 4);
+      const outcome = await searchContent(ctx.env as any, { query, limit, offset, categories });
+      if (!outcome.ok) {
+        // A failed search is never an empty result — the same rule the HTTP
+        // route and the panel follow. An agent told "no results" here would
+        // report a topic as missing from the instance when the index simply
+        // could not be read.
+        throw new ToolError(`Search is unavailable right now (${outcome.error}). This is NOT "no results" — the index could not be read; do not report the topic as missing.`);
+      }
+      const page = outcome.page;
+      return {
+        query,
+        total: page.total,
+        returned: page.items.length,
+        offset,
+        limit,
+        built: page.built,
+        stale: page.stale,
+        indexedAt: page.indexedAt,
+        ...(page.corrected.length ? { corrected: page.corrected } : {}),
+        results: page.items.map((h) => ({
+          packUid: h.packUid,
+          packTitle: h.packTitle,
+          category: h.category,
+          itemId: h.itemId,
+          itemIndex: h.itemIndex,
+          title: h.title,
+          snippet: h.snippet,
+        })),
+        ...(page.built
+          ? page.stale
+            ? { note: "A publish landed since the last index rebuild, so a very recent question may not be findable yet." }
+            : {}
+          : { note: "This instance has never built its search index — an admin can build it from the admin panel, or with a reindex. Total:0 here means 'not indexed', not 'not published'." }),
+      };
     },
   },
   {

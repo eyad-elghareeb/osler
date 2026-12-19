@@ -1,0 +1,327 @@
+import { describe, it, expect, vi } from "vitest";
+import { handleRpc } from "../mcp/rpc";
+import { findTool, toolForScope, type McpCtx } from "../mcp/tools";
+import { ledgerFrom } from "../backfill-scope";
+
+// The search tool delegates to the worker's D1-backed content index, which has
+// its own suite (search-index). What is pinned here is the TOOL's contract:
+// the response shape, the three index states, and the rule that a failed search
+// is never reported as "no results".
+const searchState = vi.hoisted(() => ({ outcome: null as any, lastParams: null as any }));
+vi.mock("../search-index", () => ({
+  searchContent: async (_env: any, params: any) => {
+    searchState.lastParams = params;
+    return searchState.outcome;
+  },
+}));
+
+const OBJ = {
+  id: "11111111-1111-4111-8111-111111111111",
+  r2_key_base: "content/quiz/obj1",
+  content_type: "quiz",
+  title: "Cardio",
+  language: "en",
+  status: "draft",
+  created_by: "user-1",
+  updated_at: 1730000000000,
+};
+
+const PACK = JSON.stringify(
+  {
+    title: "Cardio",
+    questions: [
+      { id: "q1", question: "2+2?", options: ["3", "4"], correct: 1, explanation: "four" },
+      { id: "q2", question: "Rate control?", options: ["A", "B"], correct: 0, explanation: "beta blocker" },
+    ],
+    meta: { v: 3 },
+  },
+  null,
+  2,
+);
+
+function makeCtx(opts: { obj?: any; draft?: string; changes?: number; scope?: "admin" | "content_admin" | "student"; slot?: "draft" | "pending" | "published"; stored?: Map<string, string> } = {}) {
+  const stored = opts.stored ?? new Map<string, string>();
+  const obj = opts.obj ?? OBJ;
+  const slot = opts.slot ?? "draft";
+  if (opts.draft !== undefined) stored.set(`${obj.r2_key_base}/${slot}.json`, opts.draft);
+  // Minimal D1 stand-in: the ownership read returns the row, the optimistic
+  // UPDATE reports the change count the guard branches on.
+  const db = {
+    prepare: (sql: string) => ({
+      bind: (..._args: unknown[]) => ({
+        first: async () => (sql.includes("SELECT updated_at") ? { updated_at: obj.updated_at } : obj),
+        all: async () => ({ results: [] }),
+        run: async () => ({ meta: { changes: opts.changes ?? 1 } }),
+      }),
+    }),
+  } as unknown as McpCtx["env"]["DB"];
+  return {
+    ctx: {
+      env: {
+        DB: db,
+        CONTENT: {
+          put: async (key: string, value: any) => void stored.set(key, String(value)),
+          get: async (key: string) => (stored.has(key) ? { text: async () => stored.get(key)!, httpMetadata: {} } : null),
+          delete: async (key: string) => void stored.delete(key),
+          list: async () => ({ objects: [], truncated: false }),
+        },
+      } as unknown as McpCtx["env"],
+      userId: "user-1",
+      username: "tester",
+      tokenId: "tok-1",
+      scope: opts.scope ?? "content_admin",
+      log: { info() {}, warn() {}, error() {} },
+      audit: async () => {},
+      r2Get: async (key: string) => stored.get(key) ?? null,
+      r2GetBinary: async () => null,
+      r2Put: async (key: string, text: any) => void stored.set(key, typeof text === "string" ? text : new TextDecoder().decode(text)),
+      r2Delete: async (key: string) => void stored.delete(key),
+      ledger: ledgerFrom({}),
+      draftKey: (base: string) => `${base}/draft.json`,
+      pendingKey: (base: string) => `${base}/pending.json`,
+      publishedKey: (base: string) => `${base}/published.json`,
+      validateContent: () => [],
+      uuid: () => "uuid-test",
+    } as unknown as McpCtx,
+    stored,
+  };
+}
+
+async function call(ctx: McpCtx, name: string, args: any) {
+  const r: any = await handleRpc(ctx, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+  return r.result;
+}
+
+async function callError(ctx: McpCtx, name: string, args: any) {
+  const result = await call(ctx, name, args);
+  expect(result.isError).toBe(true);
+  return String(result.content?.[0]?.text ?? "");
+}
+
+describe("get_content_object jsonPointer", () => {
+  it("returns one slice, the object's updated_at and the body size — never the body", async () => {
+    const { ctx } = makeCtx({ draft: PACK });
+    const r = await call(ctx, "get_content_object", { id: OBJ.id, jsonPointer: "/questions/1" });
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent.value).toEqual({ id: "q2", question: "Rate control?", options: ["A", "B"], correct: 0, explanation: "beta blocker" });
+    expect(r.structuredContent.body).toBeUndefined();
+    expect(r.structuredContent.bodyChars).toBe(PACK.length);
+    expect(r.structuredContent.updatedAt).toBe(1730000000000);
+    // The slice is what makes the call cheap: a fraction of the body.
+    expect(r.structuredContent.valueChars).toBeLessThan(PACK.length / 3);
+  });
+
+  it("reads a published slot through the same pointer (the remix path)", async () => {
+    const { ctx } = makeCtx({ obj: { ...OBJ, status: "published" }, slot: "published", draft: PACK });
+    const r = await call(ctx, "get_content_object", { id: OBJ.id, jsonPointer: "/meta" });
+    expect(r.structuredContent.slot).toBe("published");
+    expect(r.structuredContent.value).toEqual({ v: 3 });
+  });
+
+  it("refuses a pointer on a non-JSON body instead of returning garbage", async () => {
+    const { ctx } = makeCtx({ draft: "# Markdown article\n\nbody" });
+    const msg = await callError(ctx, "get_content_object", { id: OBJ.id, jsonPointer: "/questions/0" });
+    expect(msg).toContain("jsonPointer applies only to JSON bodies");
+  });
+
+  it("keeps the ownership rule: another author's draft is not readable by a content_admin", async () => {
+    const { ctx } = makeCtx({ obj: { ...OBJ, created_by: "user-2" }, draft: PACK });
+    const msg = await callError(ctx, "get_content_object", { id: OBJ.id, jsonPointer: "/questions/0" });
+    expect(msg).toContain("Not authorized");
+  });
+
+  it("bulk read applies one pointer across every id (a QA sweep without the bodies)", async () => {
+    const { ctx } = makeCtx({ draft: PACK });
+    const r = await call(ctx, "bulk_get_content_objects", { ids: [OBJ.id], jsonPointer: "/meta/v" });
+    expect(r.structuredContent.succeeded).toBe(1);
+    expect(r.structuredContent.results[0].value).toBe(3);
+  });
+});
+
+describe("patch_draft_body", () => {
+  it("edits one field and leaves the rest of the body byte-identical", async () => {
+    const { ctx, stored } = makeCtx({ draft: PACK });
+    const r = await call(ctx, "patch_draft_body", {
+      id: OBJ.id,
+      ops: [{ op: "set", pointer: "/questions/1/explanation", value: "rate control first" }],
+      expectedUpdatedAt: 1730000000000,
+    });
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent.applied).toEqual(["set /questions/1/explanation"]);
+    const after = stored.get(`${OBJ.r2_key_base}/draft.json`)!;
+    const parsed = JSON.parse(after);
+    expect(parsed.questions[1].explanation).toBe("rate control first");
+    // The untouched question is identical, and the 2-space style survives, so a
+    // one-field edit is a one-line diff rather than a whole-file reflow.
+    expect(parsed.questions[0]).toEqual(JSON.parse(PACK).questions[0]);
+    expect(after.split("\n").length).toBe(PACK.split("\n").length);
+    expect(r.structuredContent.afterChars).toBe(after.length);
+  });
+
+  it("supports replace ops on a markdown draft", async () => {
+    const { ctx, stored } = makeCtx({ draft: "# Title\n\nold sentence here." });
+    const r = await call(ctx, "patch_draft_body", {
+      id: OBJ.id,
+      ops: [{ op: "replace", find: "old sentence", replace: "new sentence" }],
+      expectedUpdatedAt: 1730000000000,
+    });
+    expect(r.isError).toBeUndefined();
+    expect(stored.get(`${OBJ.r2_key_base}/draft.json`)).toBe("# Title\n\nnew sentence here.");
+  });
+
+  it("refuses a patch built on a stale read", async () => {
+    const { ctx, stored } = makeCtx({ draft: PACK, changes: 0 });
+    const msg = await callError(ctx, "patch_draft_body", {
+      id: OBJ.id,
+      ops: [{ op: "set", pointer: "/meta/v", value: 4 }],
+      expectedUpdatedAt: 1729999999999,
+    });
+    expect(msg).toContain("changed since you read it");
+    expect(stored.get(`${OBJ.r2_key_base}/draft.json`)).toBe(PACK);
+  });
+
+  it("requires the guard rather than silently overwriting", async () => {
+    const { ctx } = makeCtx({ draft: PACK });
+    const msg = await callError(ctx, "patch_draft_body", { id: OBJ.id, ops: [{ op: "set", pointer: "/meta/v", value: 4 }] });
+    expect(msg).toContain("expectedUpdatedAt is required");
+  });
+
+  it("rejects a mixed pointer/replace call", async () => {
+    const { ctx } = makeCtx({ draft: PACK });
+    const msg = await callError(ctx, "patch_draft_body", {
+      id: OBJ.id,
+      ops: [{ op: "set", pointer: "/meta/v", value: 4 }, { op: "replace", find: "Cardio", replace: "Cardio " }],
+      expectedUpdatedAt: 1730000000000,
+    });
+    expect(msg).toContain("either JSON-pointer ops or replace ops");
+  });
+
+  it("rejects a no-op patch", async () => {
+    const { ctx } = makeCtx({ draft: PACK });
+    const msg = await callError(ctx, "patch_draft_body", {
+      id: OBJ.id,
+      ops: [{ op: "set", pointer: "/meta/v", value: 3 }],
+      expectedUpdatedAt: 1730000000000,
+    });
+    expect(msg).toContain("no-op");
+  });
+
+  it("dryRun reports the result and writes nothing", async () => {
+    const { ctx, stored } = makeCtx({ draft: PACK });
+    const r = await call(ctx, "patch_draft_body", {
+      id: OBJ.id,
+      ops: [{ op: "remove", pointer: "/questions/0" }],
+      expectedUpdatedAt: 1730000000000,
+      dryRun: true,
+    });
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent.dryRun).toBe(true);
+    expect(r.structuredContent.deltaChars).toBeLessThan(0);
+    expect(stored.get(`${OBJ.r2_key_base}/draft.json`)).toBe(PACK);
+  });
+
+  it("inherits update_draft_body's pending-review refusal for a content_admin", async () => {
+    const { ctx } = makeCtx({ obj: { ...OBJ, status: "pending" }, draft: PACK });
+    const msg = await callError(ctx, "patch_draft_body", {
+      id: OBJ.id,
+      ops: [{ op: "set", pointer: "/meta/v", value: 9 }],
+      expectedUpdatedAt: 1730000000000,
+    });
+    expect(msg).toContain("pending review");
+  });
+
+  it("lets an admin patch a pending pack (the review-edit path)", async () => {
+    const { ctx, stored } = makeCtx({ obj: { ...OBJ, status: "pending" }, draft: PACK, scope: "admin" });
+    const r = await call(ctx, "patch_draft_body", {
+      id: OBJ.id,
+      ops: [{ op: "set", pointer: "/meta/v", value: 9 }],
+      expectedUpdatedAt: 1730000000000,
+    });
+    expect(r.isError).toBeUndefined();
+    expect(JSON.parse(stored.get(`${OBJ.r2_key_base}/draft.json`)!).meta.v).toBe(9);
+  });
+
+  it("explains itself when the pack has no draft body yet", async () => {
+    const { ctx } = makeCtx();
+    const msg = await callError(ctx, "patch_draft_body", {
+      id: OBJ.id,
+      ops: [{ op: "set", pointer: "/meta/v", value: 1 }],
+      expectedUpdatedAt: 1730000000000,
+    });
+    expect(msg).toContain("update_draft_body");
+  });
+});
+
+describe("search_published_questions", () => {
+  const page = (over: Record<string, unknown> = {}) => ({
+    ok: true,
+    page: {
+      items: [
+        { kind: "question", category: "qbank", packUid: "pk-1", packTitle: "Cardio", itemId: "q7", itemIndex: 7, title: "Digoxin toxicity", snippet: "…digoxin toxicity presents with…", score: 3 },
+      ],
+      total: 1,
+      built: true,
+      stale: false,
+      indexedAt: 1730000000000,
+      corrected: [],
+      ...over,
+    },
+  });
+
+  it("shapes a hit and passes the query through", async () => {
+    searchState.outcome = page();
+    const { ctx } = makeCtx({ scope: "student" });
+    const r = await call(ctx, "search_published_questions", { query: "digoxin toxicity" });
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent.total).toBe(1);
+    expect(r.structuredContent.results[0]).toMatchObject({ packUid: "pk-1", packTitle: "Cardio", category: "qbank", itemIndex: 7 });
+    expect(searchState.lastParams).toMatchObject({ query: "digoxin toxicity", limit: 10, offset: 0 });
+  });
+
+  it("caps the page size regardless of what the caller asks for", async () => {
+    searchState.outcome = page();
+    const { ctx } = makeCtx({ scope: "student" });
+    await call(ctx, "search_published_questions", { query: "afib", limit: 500 });
+    expect(searchState.lastParams.limit).toBe(20);
+  });
+
+  it("surfaces typo corrections only when the index made one", async () => {
+    searchState.outcome = page({ corrected: ["digoxin"] });
+    const { ctx } = makeCtx({ scope: "student" });
+    const r = await call(ctx, "search_published_questions", { query: "digoxen" });
+    expect(r.structuredContent.corrected).toEqual(["digoxin"]);
+  });
+
+  it("says 'not indexed' rather than 'no results' when the index was never built", async () => {
+    searchState.outcome = page({ items: [], total: 0, built: false, indexedAt: null });
+    const { ctx } = makeCtx({ scope: "student" });
+    const r = await call(ctx, "search_published_questions", { query: "anything" });
+    expect(r.structuredContent.built).toBe(false);
+    expect(r.structuredContent.note).toContain("never built");
+  });
+
+  it("turns an unreadable index into an error, never an empty page", async () => {
+    searchState.outcome = { ok: false, error: "publication state unavailable" };
+    const { ctx } = makeCtx({ scope: "student" });
+    const msg = await callError(ctx, "search_published_questions", { query: "afib" });
+    expect(msg).toContain("NOT \"no results\"");
+  });
+});
+
+describe("scope gating for the new tools", () => {
+  it("gives students the published search and never the authoring patch", () => {
+    expect(toolForScope(findTool("search_published_questions")!, "student")).toBe(true);
+    expect(toolForScope(findTool("patch_draft_body")!, "student")).toBe(false);
+    expect(toolForScope(findTool("patch_draft_body")!, "content_admin")).toBe(true);
+  });
+
+  it("advertises both to an authoring token with a usable schema", async () => {
+    const { ctx } = makeCtx();
+    const r: any = await handleRpc(ctx, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const names = r.result.tools.map((t: any) => t.name);
+    expect(names).toContain("patch_draft_body");
+    expect(names).toContain("search_published_questions");
+    const patch = r.result.tools.find((t: any) => t.name === "patch_draft_body");
+    expect(patch.inputSchema.required).toEqual(["id", "ops", "expectedUpdatedAt"]);
+  });
+});

@@ -745,11 +745,107 @@ async function readAccessiblePack(ctx: McpCtx, id: unknown, maxChars?: unknown) 
   return { ...obj, body, ...(truncated ? { truncated: true, bodyChars: body!.length } : {}) };
 }
 
+/** One JSON-pointer slice of a pack body, read from whichever slot the object
+ *  currently sits in.
+ *
+ *  The point is what does NOT come back: a 1 MB draft costs a few hundred
+ *  tokens when the caller only wants one question, instead of the whole body.
+ *  maxChars truncation cannot do this — it cuts mid-token, so the caller gets
+ *  a body that is neither complete nor parseable. A pointer slice is always
+ *  valid JSON. `updatedAt` rides along so a follow-up patch_draft_body can
+ *  pass it straight back as expectedUpdatedAt without a second read. */
+async function readAccessiblePackPointer(ctx: McpCtx, id: unknown, pointer: string) {
+  const obj = await loadAccessibleObject(ctx, id);
+  const slot = obj.status === "published" ? "published" : obj.status === "pending" ? "pending" : "draft";
+  const bodyKey = slot === "draft" ? ctx.draftKey(obj.r2_key_base) : slot === "pending" ? ctx.pendingKey(obj.r2_key_base) : ctx.publishedKey(obj.r2_key_base);
+  const raw = await ctx.r2Get(bodyKey);
+  if (raw === null) throw new ToolError(`This pack has no ${slot} body`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new ToolError("jsonPointer applies only to JSON bodies — this body is not valid JSON; omit the pointer and use maxChars for a text peek");
+  }
+  const value = pointerGet(parsed, pointer);
+  return {
+    id: obj.id,
+    title: obj.title,
+    status: obj.status,
+    slot,
+    jsonPointer: pointer,
+    updatedAt: obj.updated_at,
+    bodyChars: raw.length,
+    value,
+    valueChars: JSON.stringify(value ?? null).length,
+  };
+}
+
 /** JSON-pointer (RFC 6901) helpers for surgical reads and patches of student
  *  files. Restricted form: absolute pointers ("/a/b/3"), "~1"→"/" escapes,
  *  numeric segments address arrays only. */
 
 const MAX_POINTER_DEPTH = 64;
+
+/** The indentation a JSON body is serialized with, so a one-field patch can
+ *  reproduce the file byte-for-byte instead of reflowing the whole document
+ *  into diff noise. null = a style this patcher cannot regenerate exactly. */
+function jsonIndentOf(parsed: unknown, text: string): 0 | 2 | 4 | null {
+  if (JSON.stringify(parsed) === text) return 0;
+  if (JSON.stringify(parsed, null, 2) === text) return 2;
+  if (JSON.stringify(parsed, null, 4) === text) return 4;
+  return null;
+}
+
+/** Split an op list into its two modes. A call is either JSON-pointer land or
+ *  text find/replace: mixing them re-serializes mid-sequence, which mangles
+ *  the other mode's match anchors. Shared by patch_draft_body and
+ *  patch_published_content so the two cannot drift on op semantics. */
+function splitOps(ops: unknown[]): { pointerOps: any[]; replaceOps: any[] } {
+  const pointerOps = ops.filter((o: any) => (o && o.op === "set") || (o && o.op === "remove")) as any[];
+  const replaceOps = ops.filter((o: any) => o && o.op === "replace") as any[];
+  if (ops.length !== pointerOps.length + replaceOps.length) throw new ToolError('Every op needs op: "set" | "remove" | "replace"');
+  if (pointerOps.length && replaceOps.length) throw new ToolError("A patch is either JSON-pointer ops or replace ops — send the other kind in a second call");
+  return { pointerOps, replaceOps };
+}
+
+/** Apply an already-split op list to a body string and report what landed. */
+function applyBodyOps(
+  current: string,
+  pointerOps: any[],
+  replaceOps: any[],
+  notJsonMessage: string,
+): { finalBody: string; details: string[] } {
+  let finalBody = current;
+  const details: string[] = [];
+  if (pointerOps.length) {
+    let parsed: any;
+    try {
+      parsed = JSON.parse(current);
+    } catch {
+      throw new ToolError(notJsonMessage);
+    }
+    const indent = jsonIndentOf(parsed, current);
+    if (indent === null) {
+      throw new ToolError("This body's JSON serialization is not compact or plain 2/4-space pretty, so pointer ops cannot edit it exactly — use replace ops instead");
+    }
+    for (const op of pointerOps) {
+      if (op.op === "set") {
+        if (!("value" in op)) throw new ToolError('set op needs a "value"');
+        pointerSet(parsed, op.pointer, op.value);
+      } else pointerRemove(parsed, op.pointer);
+    }
+    finalBody = indent === 0 ? JSON.stringify(parsed) : JSON.stringify(parsed, null, indent);
+    details.push(...pointerOps.map((op) => `${op.op} ${op.pointer}`));
+  } else {
+    for (const op of replaceOps) {
+      if (typeof op.find !== "string" || typeof op.replace !== "string") throw new ToolError('replace op needs "find" and "replace" strings');
+      const result = textReplace(finalBody, op.find, op.replace, op.all === true);
+      finalBody = result.text;
+      details.push(`replace ×${result.occurrences} “${truncateTo120(op.find)}”`);
+    }
+  }
+  return { finalBody, details };
+}
 
 function parsePointer(pointer: unknown): string[] {
   if (typeof pointer !== "string" || !pointer.startsWith("/") || pointer.length > 4096) {
@@ -1190,36 +1286,41 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "get_content_object",
-    description: "Fetch one managed content object by id — metadata plus its body (draft, pending, or published copy). You can read the packs you created and any published pack; another author's draft or pending pack is refused. Bodies are capped at 20000 chars (truncated:true tells you); pass maxChars:0 for the full body.",
+    description: "Fetch one managed content object by id — metadata plus its body (draft, pending, or published copy). You can read the packs you created and any published pack; another author's draft or pending pack is refused. Bodies are capped at 20000 chars (truncated:true tells you); pass maxChars:0 for the full body. For a JSON body, pass jsonPointer to get ONE slice instead of the body — a single question, a chapter, one metadata field — which stays valid JSON and costs a fraction of the tokens on a large pack.",
     inputSchema: {
       type: "object",
       properties: {
         id: str("Content object id"),
         maxChars: { type: "number", description: "Cap the returned body at this many chars (default 20000; 0 = full)" },
+        jsonPointer: str('Read only this slice of a JSON body (RFC 6901), e.g. "/questions/3" or "/meta/updatedAt". Returns { value, valueChars, bodyChars, updatedAt } instead of the body — updatedAt is what patch_draft_body wants as expectedUpdatedAt'),
       },
       required: ["id"],
     },
     async run(ctx, args) {
+      const pointer = typeof args?.jsonPointer === "string" ? args.jsonPointer.trim() : "";
+      if (pointer) return readAccessiblePackPointer(ctx, args?.id, pointer);
       return readAccessiblePack(ctx, args?.id, args?.maxChars);
     },
   },
   {
     name: "bulk_get_content_objects",
-    description: "Fetch up to 50 managed content objects by id in one call (same read access as get_content_object: your own packs and any published one). Unknown or unauthorized ids fail inline without aborting the rest. Bodies capped at 20000 chars (truncated:true); maxChars:0 for full.",
+    description: "Fetch up to 50 managed content objects by id in one call (same read access as get_content_object: your own packs and any published one). Unknown or unauthorized ids fail inline without aborting the rest. Bodies capped at 20000 chars (truncated:true); maxChars:0 for full. Pass jsonPointer to get one slice per object instead of every body — the cheap way to sweep 50 packs for one field.",
     inputSchema: {
       type: "object",
       properties: {
         ids: { type: "array", description: "Content object ids. Max 50 per call.", items: { type: "string" } },
         maxChars: { type: "number", description: "Cap each returned body (default 20000; 0 = full)" },
+        jsonPointer: str('Read only this slice of each JSON body (RFC 6901), e.g. "/meta/updatedAt"'),
       },
       required: ["ids"],
     },
     async run(ctx, args) {
       const ids: unknown[] = Array.isArray(args?.ids) ? args.ids : [];
       if (!ids.length || ids.length > 50) throw new ToolError("ids must be an array of 1-50 content object ids");
+      const pointer = typeof args?.jsonPointer === "string" ? args.jsonPointer.trim() : "";
       const results = [];
       for (const id of ids) {
-        results.push(await batchItem(id, () => readAccessiblePack(ctx, id, args?.maxChars)));
+        results.push(await batchItem(id, () => (pointer ? readAccessiblePackPointer(ctx, id, pointer) : readAccessiblePack(ctx, id, args?.maxChars))));
       }
       const succeeded = results.filter((r: any) => !(r as any).error).length;
       return { total: results.length, succeeded, failed: results.length - succeeded, results };
@@ -1393,6 +1494,74 @@ export const TOOLS: ToolDef[] = [
       }
       const succeeded = results.filter((r: any) => r.ok !== false).length;
       return { total: results.length, succeeded, failed: results.length - succeeded, results };
+    },
+  },
+  {
+    name: "patch_draft_body",
+    description:
+      "Surgical edit of a DRAFT body: send JSON-pointer set/remove ops (or unique find/replace) instead of re-uploading the whole body. This is the cheap way to fix one question in a large pack — read the slice with get_content_object(jsonPointer), patch it here, and only the edited field changes. Preserves the body's own JSON indentation, so a one-field edit is a one-line diff. Pass the updated_at you read as expectedUpdatedAt (required): a patch based on a stale read is refused rather than applied over newer work. dryRun reports the diff and the resulting sha without writing. Draft only — nothing goes live until submit_for_review / publish_content.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: str("Content object id"),
+        ops: {
+          type: "array",
+          description:
+            'Edits in order. JSON-pointer ops on a JSON body: { "op": "set", "pointer": "/questions/2/explanation", "value": <any JSON> } (value; "-" appends to an array) or { "op": "remove", "pointer": "/questions/2/images/0" }. Text op on any body: { "op": "replace", "find": "unique text", "replace": "new text", "all": false }. A call is all-pointer or all-replace (mix rejected); ≤50 ops.',
+          items: {
+            type: "object",
+            properties: {
+              op: { type: "string", enum: ["set", "remove", "replace"] },
+              pointer: { type: "string" },
+              value: { description: "Any JSON value (set op only)" },
+              find: { type: "string" },
+              replace: { type: "string" },
+              all: { type: "boolean", description: "Replace every occurrence (default false = find must be unique)" },
+            },
+            required: ["op"],
+          },
+        },
+        expectedUpdatedAt: { type: "number", description: "Required: the updated_at from your get_content_object read. The write lands only if the pack is unchanged since" },
+        dryRun: { type: "boolean", description: "Report the resulting body size and sha without writing (default false)" },
+      },
+      required: ["id", "ops", "expectedUpdatedAt"],
+    },
+    async run(ctx, args) {
+      const ops: unknown[] = Array.isArray(args?.ops) ? args.ops : [];
+      if (!ops.length || ops.length > 50) throw new ToolError("ops must be an array of 1-50 edits");
+      if (args?.expectedUpdatedAt === undefined || args?.expectedUpdatedAt === null || args?.expectedUpdatedAt === "") {
+        throw new ToolError("expectedUpdatedAt is required — pass the updated_at from your read so a patch over someone else's newer edit is refused instead of applied");
+      }
+      // Shape-checked before the body read, so a malformed call costs nothing.
+      const { pointerOps, replaceOps } = splitOps(ops);
+
+      const obj = await loadOwnedObject(ctx, args?.id);
+      const current = await ctx.r2Get(ctx.draftKey(obj.r2_key_base));
+      if (current === null) throw new ToolError("This pack has no draft body yet — write the first one with update_draft_body");
+
+      const { finalBody, details } = applyBodyOps(current, pointerOps, replaceOps, "The draft body is not valid JSON, so pointer ops cannot apply to it — use replace ops instead");
+      if (finalBody === current) throw new ToolError("No op changed the draft — every edit was a no-op");
+      if (finalBody.length > MAX_DRAFT_BODY_BYTES) throw new ToolError(`Patched draft exceeds the ${MAX_DRAFT_BODY_BYTES / 1_000_000} MB cap`);
+
+      const bodySha1 = await sha1Hex(finalBody);
+      const sizes = { beforeChars: current.length, afterChars: finalBody.length, deltaChars: finalBody.length - current.length };
+      if (args?.dryRun === true) {
+        return { ok: true, dryRun: true, id: obj.id, applied: details, ...sizes, bodySha1, note: "Nothing was written — re-call with dryRun off to apply." };
+      }
+      // The write path is applyDraftBody: the same guard, 2 MB cap, title
+      // derivation and audit entry update_draft_body uses, so a patch cannot
+      // take a shortcut the whole-body tool refuses.
+      const written = await applyDraftBody(ctx, obj.id, finalBody, args.expectedUpdatedAt);
+      return {
+        ok: true,
+        id: written.id,
+        title: written.title,
+        updatedAt: written.updatedAt,
+        applied: details,
+        ...sizes,
+        bodySha1,
+        note: "Draft only — nothing is live until you submit_for_review or publish_content.",
+      };
     },
   },
   // ─── Offline round-trip: bundle export + validated re-import ──────────────
@@ -2390,13 +2559,9 @@ export const TOOLS: ToolDef[] = [
       if (!ops.length || ops.length > 50) throw new ToolError("ops must be an array of 1-50 edits");
 
       // One call is either pointer-land (a parsed document) or text-land (raw
-      // find/replace). Mixing the two re-serializes mid-sequence, which both
-      // mangles the other mode's match anchors and invites confusing failures.
-      // Validated before the read so a malformed call never pays the R2 op.
-      const pointerOps = ops.filter((o: any) => o && o.op === "set" || o && o.op === "remove") as any[];
-      const replaceOps = ops.filter((o: any) => o && o.op === "replace") as any[];
-      if (ops.length !== pointerOps.length + replaceOps.length) throw new ToolError('Every op needs op: "set" | "remove" | "replace"');
-      if (pointerOps.length && replaceOps.length) throw new ToolError("A patch is either JSON-pointer ops or replace ops — send the other kind in a second call");
+      // find/replace). Validated before the read so a malformed call never
+      // pays the R2 op.
+      const { pointerOps, replaceOps } = splitOps(ops);
 
       const bucket = requireEnv(ctx);
       const obj = await bucket.get(key);
@@ -2408,48 +2573,7 @@ export const TOOLS: ToolDef[] = [
       // was just read above, so the guard compares locally.
       await assertPublishFresh(ctx, key, args?.expectedCurrentBody, current);
 
-      let finalBody = current;
-      let details: string[] = [];
-      if (pointerOps.length) {
-        let parsed: any;
-        try {
-          parsed = JSON.parse(current);
-        } catch {
-          throw new ToolError("This file is not valid JSON, so pointer ops cannot apply to it — use replace ops instead");
-        }
-        // Preserve the file's own serialization style so a one-field edit does
-        // not reflow the entire file into a sea of diff noise. If the file's
-        // serialization is not one this patcher can reproduce exactly (compact,
-        // or 2/4-space pretty), pointer ops are refused: re-serializing a file
-        // we cannot regenerate byte-exactly (e.g. one with \uXXXX escapes)
-        // would touch bytes far beyond the edited field. replace ops — plain
-        // text splicing — still apply to such a file.
-        const indent = JSON.stringify(parsed) === current
-          ? 0
-          : JSON.stringify(parsed, null, 2) === current
-            ? 2
-            : JSON.stringify(parsed, null, 4) === current
-              ? 4
-              : null;
-        if (indent === null) {
-          throw new ToolError("This file's JSON serialization is not compact or plain 2/4-space pretty, so pointer ops cannot edit it exactly — use replace ops instead, or rewrite it whole with update_published_content");
-        }
-        for (const op of pointerOps) {
-          if (op.op === "set") {
-            if (!("value" in op)) throw new ToolError('set op needs a "value"');
-            pointerSet(parsed, op.pointer, op.value);
-          } else pointerRemove(parsed, op.pointer);
-        }
-        finalBody = indent === 0 ? JSON.stringify(parsed) : JSON.stringify(parsed, null, indent);
-        details = pointerOps.map((op) => `${op.op} ${op.pointer}`);
-      } else {
-        for (const op of replaceOps) {
-          if (typeof op.find !== "string" || typeof op.replace !== "string") throw new ToolError('replace op needs "find" and "replace" strings');
-          const result = textReplace(finalBody, op.find, op.replace, op.all === true);
-          finalBody = result.text;
-          details.push(`replace ×${result.occurrences} “${truncateTo120(op.find)}”`);
-        }
-      }
+      const { finalBody, details } = applyBodyOps(current, pointerOps, replaceOps, "This file is not valid JSON, so pointer ops cannot apply to it — use replace ops instead");
       if (finalBody === current) throw new ToolError("No op changed the file — every edit was a no-op");
       if (finalBody.length > MAX_PUBLISHED_BODY_BYTES) throw new ToolError(`Patched body exceeds the ${MAX_PUBLISHED_BODY_BYTES / 1_000_000} MB cap`);
 
