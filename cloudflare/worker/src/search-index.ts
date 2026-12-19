@@ -183,6 +183,9 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
       )`,
     )
     .run();
+  // The table may have just been created with the column; anything cached
+  // before that is now wrong.
+  CAP_COLUMN.delete(db as unknown as object);
 }
 
 /* ─────────────────────── publication bookkeeping ───────────────────────── */
@@ -882,25 +885,52 @@ export async function refreshCategory(
   }
 }
 
-/** Run a state read, falling back to the pre-0036 column list when the
- *  instance has not applied that migration yet. */
-async function selectState<T>(run: (cols: string) => Promise<T>): Promise<T | null> {
-  try {
-    return await run(STATE_COLUMNS);
-  } catch {
-    try {
-      return await run(STATE_COLUMNS_LEGACY);
-    } catch {
-      return null;
-    }
-  }
+/** Run a state read with the column list this instance actually has. */
+async function selectState<T>(db: D1Database, run: (cols: string) => Promise<T>): Promise<T> {
+  const cols = (await searchStateHasCappedPacks(db)) ? STATE_COLUMNS : STATE_COLUMNS_LEGACY;
+  return run(cols);
 }
 
 async function readStateRow(db: D1Database, cohort: string, category: string): Promise<StateRow | null> {
-  const out = await selectState<StateRow | null>((cols) =>
-    db.prepare(`SELECT ${cols} FROM search_state WHERE cohort_id = ? AND category = ?`).bind(cohort, category).first<StateRow>(),
-  );
-  return out ?? null;
+  try {
+    const out = await selectState<StateRow | null>(db, (cols) =>
+      db.prepare(`SELECT ${cols} FROM search_state WHERE cohort_id = ? AND category = ?`).bind(cohort, category).first<StateRow>(),
+    );
+    return out ?? null;
+  } catch {
+    // No table: the migration has not been applied. Not built, not an error.
+    return null;
+  }
+}
+
+/** Whether `search_state` has the `capped_packs` column (migration 0036).
+ *
+ *  Asked once per database handle and kept for the isolate: the answer cannot
+ *  change while the Worker is alive. Deciding this from an error's wording is a
+ *  guess — a constraint or trigger whose message happens to mention the column
+ *  would send an unrelated failure down the legacy path and the caller would
+ *  read the retry's error instead of the real one. */
+const CAP_COLUMN = new WeakMap<object, Promise<boolean>>();
+
+export async function searchStateHasCappedPacks(db: D1Database): Promise<boolean> {
+  const key = db as unknown as object;
+  const hit = CAP_COLUMN.get(key);
+  if (hit) return hit;
+  const probe = (async () => {
+    try {
+      const rows = await db.prepare(`SELECT name FROM pragma_table_info('search_state')`).all<{ name: string }>();
+      const names = (rows?.results ?? []).map((r) => String(r?.name ?? ""));
+      // No rows at all means no table (or no answer): say no and let the
+      // statement itself report the real problem in its own words.
+      return names.includes("capped_packs");
+    } catch {
+      // The probe failed. Assume the current schema; if the column is really
+      // missing the write says so.
+      return true;
+    }
+  })();
+  CAP_COLUMN.set(key, probe);
+  return probe;
 }
 
 async function writeState(
@@ -915,7 +945,7 @@ async function writeState(
   cappedPacks: number = 0,
 ): Promise<void> {
   const base = [cohort, category, indexedAt, docCount, dirty ? 1 : 0, lastError, contentVersion];
-  try {
+  if (await searchStateHasCappedPacks(db)) {
     await db
       .prepare(
         `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version, capped_packs)
@@ -930,26 +960,25 @@ async function writeState(
       )
       .bind(...base, cappedPacks)
       .run();
-  } catch (e) {
-    // An instance that has not applied migration 0036 has no capped_packs
-    // column. Reading tolerates that, so writing must too: a Worker deployed
-    // before the migration lands must not fail every refresh. The count is
-    // simply not recorded until the column exists.
-    if (!/capped_packs/i.test(String((e as Error)?.message ?? ""))) throw e;
-    await db
-      .prepare(
-        `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(cohort_id, category) DO UPDATE SET
-           indexed_at = excluded.indexed_at,
-           doc_count = excluded.doc_count,
-           dirty = excluded.dirty,
-           last_error = excluded.last_error,
-           content_version = excluded.content_version`,
-      )
-      .bind(...base)
-      .run();
+    return;
   }
+  // An instance that has not applied migration 0036 has no capped_packs
+  // column. Reading tolerates that, so writing does too: a Worker deployed
+  // before the migration lands must not fail every refresh. The count is
+  // simply not recorded until the column exists.
+  await db
+    .prepare(
+      `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(cohort_id, category) DO UPDATE SET
+         indexed_at = excluded.indexed_at,
+         doc_count = excluded.doc_count,
+         dirty = excluded.dirty,
+         last_error = excluded.last_error,
+         content_version = excluded.content_version`,
+    )
+    .bind(...base)
+    .run();
 }
 
 /** Rebuild every category that a publish has marked dirty. */
@@ -1024,9 +1053,9 @@ export function makeSnippet(original: string, tokens: string[], maxLen = 170): s
 /* ────────────────────────────── query ──────────────────────────────────── */
 
 /** Columns every read wants. `capped_packs` arrived in migration 0036, so a
- *  read that names it fails on an instance that has not applied it — the
- *  selectors below fall back to the pre-0036 column list rather than treating
- *  a missing column as "no index". */
+ *  read that names it fails on an instance that has not applied it. The
+ *  selectors ask the database which list it has (see searchStateHasCappedPacks)
+ *  rather than treating a missing column as "no index". */
 const STATE_COLUMNS = "category, indexed_at, doc_count, dirty, last_error, content_version, capped_packs";
 const STATE_COLUMNS_LEGACY = "category, indexed_at, doc_count, dirty, last_error, content_version";
 
@@ -1042,12 +1071,16 @@ interface StateRow {
 }
 
 async function readState(db: D1Database, cohort: string): Promise<StateRow[]> {
-  const rows = await selectState<{ results?: StateRow[] }>((cols) =>
-    db.prepare(`SELECT ${cols} FROM search_state WHERE cohort_id = ?`).bind(cohort).all<StateRow>(),
-  );
-  // No table at all: the migration has not been applied on this instance. That
-  // is "not built", never an error the student has to understand.
-  return rows?.results ?? [];
+  try {
+    const rows = await selectState<{ results?: StateRow[] }>(db, (cols) =>
+      db.prepare(`SELECT ${cols} FROM search_state WHERE cohort_id = ?`).bind(cohort).all<StateRow>(),
+    );
+    return rows?.results ?? [];
+  } catch {
+    // No table at all: the migration has not been applied on this instance.
+    // That is "not built", never an error the student has to understand.
+    return [];
+  }
 }
 
 /** Candidate terms from the index's own vocabulary, anchored on the token's
