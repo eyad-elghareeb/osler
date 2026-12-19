@@ -177,3 +177,64 @@ describe("a student can tell their mark was set", () => {
     expect(shaped.gradedAt).toBeNull();
   });
 });
+
+describe("exam authoring end to end", () => {
+  const authorContentId = `author-${suffix}`;
+  const authorDraftKey = `content/exam/${authorContentId}/draft.json`;
+
+  async function seedContent() {
+    await ensureExamSchema(env as any);
+    const now = Date.now();
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS content_objects (
+      id TEXT PRIMARY KEY, r2_key_base TEXT NOT NULL, content_type TEXT NOT NULL, title TEXT,
+      created_by TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+    )`).run();
+    await env.DB.prepare(
+      `INSERT OR REPLACE INTO content_objects (id, r2_key_base, content_type, title, created_by, created_at, updated_at)
+       VALUES (?, ?, 'exam', 'Authoring test', ?, ?, ?)`,
+    ).bind(authorContentId, `content/exam/${authorContentId}`, adminId, now, now).run();
+  }
+
+  it("schedules an exam around an exam pack, persists it, and audits the create", async () => {
+    await seedContent();
+    const audit: AuditCall[] = [];
+    const request = new Request("https://worker.test/v1/admin/exams", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ contentId: authorContentId, title: "Mid-term", durationMinutes: 45, attemptsPolicy: "single", releasePolicy: "manual" }),
+    });
+    const ctx = { ...ctxFor("POST", "/v1/admin/exams", {}, audit), request, url: new URL(request.url), r2Get: async (_e: unknown, key: string) => (key === authorDraftKey ? pack : null) };
+    const response = await handleExamAdminRoutes(ctx as any);
+    expect(response?.status).toBe(201);
+    const payload = await response!.json<any>();
+    expect(payload.exam.title).toBe("Mid-term");
+
+    const row = await env.EXAMS_DB.prepare("SELECT content_id, title, question_count FROM exams WHERE id = ?").bind(payload.exam.id).first<any>();
+    expect(row?.content_id).toBe(authorContentId);
+    // The route stores the parsed pack's item count; the point of this case is
+    // that authoring persists what it validated, not the exact fixture size.
+    expect(Number(row?.question_count)).toBeGreaterThan(0);
+
+    const created = audit.find((a) => a.action === "exam_create");
+    expect(created).toBeTruthy();
+    expect(created!.subject).toBe(payload.exam.id);
+    expect(created!.detail.contentId).toBe(authorContentId);
+
+    await env.EXAMS_DB.prepare("DELETE FROM exams WHERE id = ?").bind(payload.exam.id).run();
+  });
+
+  it("refuses a content object that is not an exam pack", async () => {
+    await seedContent();
+    await env.DB.prepare("UPDATE content_objects SET content_type = 'quiz' WHERE id = ?").bind(authorContentId).run();
+    const audit: AuditCall[] = [];
+    const request = new Request("https://worker.test/v1/admin/exams", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ contentId: authorContentId, title: "Not an exam" }),
+    });
+    const ctx = { ...ctxFor("POST", "/v1/admin/exams", {}, audit), request, url: new URL(request.url), r2Get: async () => pack };
+    const response = await handleExamAdminRoutes(ctx as any);
+    expect(response?.status).toBe(400);
+    expect(audit.length).toBe(0);
+  });
+});
