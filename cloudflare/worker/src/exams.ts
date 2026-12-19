@@ -1551,9 +1551,32 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     // frozen on the attempt row so a resume reproduces the exact option
     // order the student started with.
     const optionOrder = Number(exam.shuffle_choices) === 1 ? buildOptionOrder(pack, attemptId) : null;
-    await examDb(env).prepare(
-      "INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, question_order, option_order) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?, ?)"
-    ).bind(attemptId, exam.id, session.user.id, priorCount + 1, t, deadline, JSON.stringify(order), optionOrder ? JSON.stringify(optionOrder) : null).run();
+    // The one-in-progress-per-student index is what actually stops a duplicate
+    // attempt, and it has to stay: the SELECT above cannot. Two starts that
+    // interleave (a double-tap on Start, the client retrying a slow request,
+    // two tabs) both see no active attempt, and the loser's INSERT raises a
+    // UNIQUE constraint. That used to escape to the top-level handler and come
+    // back as "Internal server error" — an error screen for a student whose
+    // attempt is in fact running, with the clock going. The constraint is the
+    // right answer, so catch it and hand the loser the same resume payload the
+    // winner got; anything else still throws.
+    try {
+      await examDb(env).prepare(
+        "INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, question_order, option_order) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?, ?)"
+      ).bind(attemptId, exam.id, session.user.id, priorCount + 1, t, deadline, JSON.stringify(order), optionOrder ? JSON.stringify(optionOrder) : null).run();
+    } catch (error: any) {
+      if (/UNIQUE constraint failed/i.test(String(error?.message ?? ""))) {
+        const raced = await examDb(env).prepare(
+          "SELECT * FROM exam_attempts WHERE exam_id = ? AND user_id = ? AND status = 'in_progress' ORDER BY started_at DESC LIMIT 1"
+        ).bind(exam.id, session.user.id).first<any>();
+        if (raced) {
+          // The attempt this request was about to create was never written, so
+          // there is nothing to audit — the winner already logged the start.
+          return json(await attemptStartPayload(ctx, exam, obj, pack, raced), 200, origin, log);
+        }
+      }
+      throw error;
+    }
     await ctx.auditLog(ctx.env, session.user.id, "exam_attempt_start", exam.id, { attemptId, attemptNumber: priorCount + 1 }, log);
     // The response row is built from the values just written — a hall-full of
     // simultaneous starts must not also pay one re-SELECT (or an exams-row
