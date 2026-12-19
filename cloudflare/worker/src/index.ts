@@ -142,6 +142,7 @@ import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type Vital
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
+import { measureR2Bytes } from "./r2-size";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
 import { copyPackAssets, withMissingReferences, type AssetCopyResult } from "./pack-assets";
 import {
@@ -5735,7 +5736,6 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
 const CF_GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql";
 const CF_LIVE_TTL_MS = 5 * 60 * 1000;
 const CF_GRAPHQL_TIMEOUT_MS = 8000;
-const CF_R2_LIST_PAGE_CAP = 40;
 
 interface CfLiveUsage {
   connected: boolean;
@@ -6108,32 +6108,23 @@ async function fetchCfLiveUsage(
   if (!diagError) cfLiveCache = { at: t, data: { usage: out, diag } };
   return { usage: out, diag };}
 
-/** Real bucket size via R2 list() (no API token needed). The page walk is
- *  capped so a huge bucket can't blow the free 50-subrequest cap; past the
- *  cap the partial sum is still a real lower bound — better than guessing. */
+/** Cache the expensive fallback (including a result too big to measure)
+ * across short-lived quota-card response entries in this isolate. */
+const r2SizeCache = new Map<string, { at: number; bytes: number | null }>();
 async function r2BucketBytes(env: Env): Promise<number | null> {
   if (!env.CONTENT) return null;
-  try {
-    let bytes = 0, cursor: string | undefined = undefined, pages = 0;
-    for (;;) {
-      const listed = await env.CONTENT.list({ limit: 1000, cursor });
-      const objs = (listed as unknown as { objects?: Array<{ size?: unknown }> }).objects;
-      if (Array.isArray(objs)) {
-        for (const o of objs) {
-          const s = Number(o?.size);
-          if (Number.isFinite(s) && s > 0) bytes += s;
-        }
-      }
-      pages++;
-      const meta = listed as unknown as { truncated?: boolean; cursor?: string };
-      if (!meta.truncated || pages >= CF_R2_LIST_PAGE_CAP) break;
-      if (!meta.cursor) break;
-      cursor = meta.cursor;
-    }
-    return bytes;
-  } catch {
-    return null;
+  const cohort = cohortOf(env);
+  const t = now();
+  const cached = r2SizeCache.get(cohort);
+  if (cached && t - cached.at < 300_000) return cached.bytes;
+  const bytes = await measureR2Bytes(env.CONTENT).catch(() => null);
+  r2SizeCache.delete(cohort);
+  if (r2SizeCache.size >= 32) {
+    const oldest = r2SizeCache.keys().next().value;
+    if (oldest !== undefined) r2SizeCache.delete(oldest);
   }
+  r2SizeCache.set(cohort, { at: t, bytes });
+  return bytes;
 }
 
 /* ── Cloudflare Free Tier Analytics & Quota Limits ── */
@@ -12461,14 +12452,14 @@ export default {
         }
         let bytes: Uint8Array;
         try {
-          bytes = new Uint8Array(await request.arrayBuffer());
-        } catch {
+          bytes = await readBinaryBody(request, MAX_PDF_BYTES);
+        } catch (error) {
+          if (error instanceof Error && /too large/i.test(error.message)) {
+            return json({ error: `PDF too large — the limit is ${MAX_PDF_BYTES / 1e6} MB` }, 413, origin, log);
+          }
           return json({ error: "Could not read the upload" }, 400, origin, log);
         }
         if (bytes.length === 0) return json({ error: "No PDF in the request body" }, 400, origin, log);
-        if (bytes.length > MAX_PDF_BYTES) {
-          return json({ error: `PDF too large — the limit is ${MAX_PDF_BYTES / 1e6} MB` }, 413, origin, log);
-        }
         if (!looksLikePdf(bytes)) return json({ error: "That does not look like a PDF" }, 400, origin, log);
         // A page cap the caller controls, clamped: an import never needs more
         // than a few hundred pages, and an unbounded parse is a way to spend

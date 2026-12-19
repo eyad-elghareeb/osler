@@ -76,3 +76,10 @@ describe("realtime and account quota wiring", () => {
     expect(indexSource).toContain('!rateLimitUser(session.user.id, "account:mutation")');
   });
 });
+
+it("streams PDF uploads through the byte cap before parsing", () => {
+  const start = indexSource.indexOf('url.pathname === "/v1/pdf/text"');
+  const route = indexSource.slice(start, indexSource.indexOf("// ── From here on:", start));
+  expect(route).toContain("readBinaryBody(request, MAX_PDF_BYTES)");
+  expect(route).not.toContain("request.arrayBuffer()");
+});
