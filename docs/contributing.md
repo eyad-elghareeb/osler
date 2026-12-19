@@ -6,7 +6,7 @@ Osler is fully open-source (MIT) and built for self-hosting by medical schools, 
 
 > **Source repository:** <https://github.com/eyad-elghareeb/osler>
 > **License:** MIT — see [LICENSE](../LICENSE).
-> **Related guides:** [`forking.md`](./forking.md) · [`hosting.md`](./hosting.md) · [`deployment.md`](./deployment.md) · [`tauri-admin.md`](./tauri-admin.md) · [`security.md`](./security.md)
+> **Related guides:** [`forking.md`](./forking.md) · [`hosting.md`](./hosting.md) · [`deployment.md`](./deployment.md) · [`desktop-app.md`](./desktop-app.md) · [`security.md`](./security.md)
 
 ---
 
@@ -75,8 +75,7 @@ For anything beyond a typo or one-line fix, **open an issue first**. This avoids
 
 Optional but useful:
 
-- **Rust toolchain** (1.77+) — only if you'll touch the Tauri admin (`tauri-admin/`)
-- **Tauri CLI** — only if you'll touch the admin (`cargo install tauri-cli`)
+- **Rust toolchain** (1.98+) — only if you'll touch the desktop app (`native-instance-manager/`)
 - **`wrangler` CLI** — only if you'll touch the Cloudflare Worker (`npm i -g wrangler`)
 
 ### Fork and clone
@@ -152,27 +151,24 @@ Recommended VS Code settings (`.vscode/settings.json` in your fork):
 }
 ```
 
-### Optional: Tauri admin dev setup
+### Optional: desktop app dev setup
 
-If you'll touch the Tauri admin (`tauri-admin/`), additionally:
+If you'll touch the desktop app (`native-instance-manager/`), additionally:
 
 ```bash
 # Install Rust via rustup
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source ~/.cargo/env
 
-# Install Tauri system deps (Linux)
-sudo apt install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+# Linux also needs the windowing and GL development packages
+sudo apt install -y libxkbcommon-dev libgl1-mesa-dev libwayland-dev
 
-# Or macOS:
-xcode-select --install
-
-# Run the admin
-cd tauri-admin
-cargo tauri dev    # first compile is 3–5 minutes; subsequent runs are <30s
+# Run it
+cd native-instance-manager
+cargo run --release   # first compile is 5-10 minutes; later runs are fast
 ```
 
-See [`tauri-admin.md`](./tauri-admin.md) for the full admin guide.
+See [`desktop-app.md`](./desktop-app.md) for the full guide.
 
 ---
 
@@ -247,10 +243,9 @@ osler/
 │   ├── generate-articles.js
 │   ├── build-deliverable.sh      ← Linux zip-packaging helper
 │   └── build-deliverable.ps1     ← Windows equivalent
-├── tauri-admin/                  ← Tauri 2 desktop admin app (Rust + HTML/JS)
-│   ├── src/                      ← Rust backend
-│   ├── frontend/                 ← Plain HTML/JS frontend
-│   └── capabilities/default.json ← Tauri permissions
+├── native-instance-manager/      ← Desktop app (Rust, egui)
+│   ├── src/                      ← The window, its screens and the osler binary
+│   └── packaging/windows/        ← The NSIS setup and its rehearsal
 ├── docs/                         ← This file + sibling guides
 ├── AGENTS.md                     ← Coding conventions + design system (READ THIS)
 ├── SELF-HOSTING.md               ← User-facing self-hosting guide
@@ -273,7 +268,7 @@ osler/
 | Add an admin endpoint | §10 of this file |
 | Add a native-feature integration | [`AGENTS.md`](../AGENTS.md) → "Native app feel" |
 | Touch the design system | [`AGENTS.md`](../AGENTS.md) → "Design System" |
-| Touch the Tauri admin | [`tauri-admin.md`](./tauri-admin.md) |
+| Touch the desktop app | [`desktop-app.md`](./desktop-app.md) |
 | Touch the Cloudflare Worker | [`cloudflare-backend.md`](./cloudflare-backend.md) |
 | Deploy a fork | [`deployment.md`](./deployment.md) |
 
@@ -294,7 +289,7 @@ These conventions are extracted from [`AGENTS.md`](../AGENTS.md) — read the fu
 
 ### File header comments
 
-Every new file in `src/` or `tauri-admin/` must start with a short header comment explaining its purpose. One to three lines is fine. Example:
+Every new file in `src/`, `native-instance-manager/` or `crates/` must start with a short header comment explaining its purpose. One to three lines is fine. Example:
 
 ```ts
 /**
@@ -580,7 +575,7 @@ The folder name is title-cased for display. `arrhythmias/` becomes "Arrhythmias"
 
 ### JSON schema
 
-Each content type has a schema defined in `src/lib/osler/types.ts`. The schemas are validated by the built-in Validate action in the admin editor (or by the Tauri admin's "Validate" button). The short version:
+Each content type has a schema defined in `src/lib/osler/types.ts`. The schemas are validated by the built-in Validate action in the admin editor (or by the desktop app's "Validate" action). The short version:
 
 #### Quiz (`questions.json`)
 
@@ -799,7 +794,7 @@ npm run generate-manifests
 
 This walks `public/osler-content/`, generates a `manifest.json` per category, and updates the top-level `manifest.json`. Commit the manifest changes alongside your content changes — they're part of the same logical change.
 
-Or use the Tauri admin's **Manifest** view → "Regenerate" button (see [`tauri-admin.md`](./tauri-admin.md)).
+Or use the desktop app's **Content** screen → "Regenerate" (see [`desktop-app.md`](./desktop-app.md)).
 
 ### Submitting content
 
@@ -1061,16 +1056,16 @@ Add to both `en` and `ar` in `src/lib/osler/i18n/`:
 "cases.home.description": "محاكي تفاعلي لحالات المرضى",
 ```
 
-### Step 9: Update the Tauri admin
+### Step 9: Update the desktop app
 
-In `tauri-admin/frontend/views/wizard.js` and `config.js`, add the new id to the `ENGINES` list. Also add it to `tauri-admin/default-osler-config.json`.
+Add the new id to the engine list the desktop app's wizard and Configure screens read (`native-instance-manager/src/screens/`), and to the template the Instance Generator writes (`instance_gen.rs`).
 
 ### Step 10: Document
 
 - Update `AGENTS.md` → "Engine plugin system" section to include the new engine.
 - Update `README.md` → "Features" and "Tech Stack" tables.
 - Update `SELF-HOSTING.md` → "Engine plugins (admin-only)" table.
-- Update `docs/tauri-admin.md` → Setup Wizard section.
+- Update `docs/desktop-app.md` → Setup Wizard section.
 
 That's the full pattern. Open the PR after all 10 steps; maintainers will review against the design system and the i18n rule.
 

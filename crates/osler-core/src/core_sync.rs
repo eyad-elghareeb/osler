@@ -155,7 +155,6 @@ pub fn is_protected_path(rel: &str) -> bool {
         || r.starts_with(".git")
         || r.starts_with(".osler-backup")
         || r.starts_with(".osler-admin")
-        || r.starts_with("tauri-admin")
         || r.starts_with("node_modules")
         || r.starts_with(".next")
         || r.starts_with("out")

@@ -1,6 +1,6 @@
 # Environment & configuration reference
 
-This is the complete reference for every environment variable, secret, config file, and hardcoded constant in the Osler stack — frontend (Next.js), Cloudflare Worker backend, Tauri admin app, the `osler.config.json` runtime config, and the `wrangler.toml` Worker manifest.
+This is the complete reference for every environment variable, secret, config file, and hardcoded constant in the Osler stack — frontend (Next.js), Cloudflare Worker backend, the desktop app, the `osler.config.json` runtime config, and the `wrangler.toml` Worker manifest.
 
 If you're looking for a quick start, see [`hosting.md`](./hosting.md). For the security model around these values, see [`security.md`](./security.md). This document is the source of truth for "what does this knob do, what's the default, and where do I set it".
 
@@ -12,7 +12,7 @@ If you're looking for a quick start, see [`hosting.md`](./hosting.md). For the s
 
 1. [Frontend (Next.js) environment variables](#1-frontend-nextjs-environment-variables)
 2. [Cloudflare Worker environment variables & secrets](#2-cloudflare-worker-environment-variables--secrets)
-3. [Tauri admin environment variables](#3-tauri-admin-environment-variables)
+3. [Desktop app credentials](#3-desktop-app-credentials)
 4. [`osler.config.json` schema reference](#4-oslerconfigjson-schema-reference)
 5. [`wrangler.toml` configuration reference](#5-wranglertoml-configuration-reference)
 6. [Hardcoded constants in the Worker](#6-hardcoded-constants-in-the-worker)
@@ -51,7 +51,7 @@ The canonical template lives at `.env.example` in the repo root. Copy it to `.en
 | **Example** | `NEXT_PUBLIC_CLOUD_API_URL=https://osler-cloud.example.workers.dev` |
 | **Where to set** | Root `.env.local` (local dev), or hosting-provider environment variable (production). |
 
-> **Precedence:** If both `NEXT_PUBLIC_CLOUD_API_URL` and `cloud.apiUrl` (in `osler.config.json`) are set, the value in `osler.config.json` wins (see [§8](#8-configuration-precedence)). The recommended approach is to use `osler.config.json` only — it's editable post-build via the Tauri admin without a rebuild.
+> **Precedence:** If both `NEXT_PUBLIC_CLOUD_API_URL` and `cloud.apiUrl` (in `osler.config.json`) are set, the value in `osler.config.json` wins (see [§8](#8-configuration-precedence)). The recommended approach is to use `osler.config.json` only — it's editable post-build in the desktop app without a rebuild.
 
 ### 1.3 `OSLER_SESSION_SECRET`
 
@@ -318,43 +318,26 @@ In Google Cloud Console, configure:
 
 ---
 
-## 3. Tauri admin environment variables
+## 3. Desktop app credentials
 
-The Tauri admin app is a Rust desktop binary with a webview frontend. It reads build-time configuration from `tauri-admin/.env.example`. The two values it consumes are **build-time only** — they're baked into the binary at compile time via `tauri-admin/build.rs`.
+The desktop app (`native-instance-manager/`) has no build-time environment file.
+It is one Rust binary: nothing is compiled in from a `.env`, and there is no
+`GH_OAUTH_CLIENT_ID` / `GH_OAUTH_CLIENT_SECRET` to set. Those belonged to the
+Tauri app, which was removed in 0.6.0.
 
-### 3.1 `GH_OAUTH_CLIENT_ID`
+GitHub access is a token, stored as JSON, read at run time:
 
-| | |
+| Where | Path |
 | --- | --- |
-| **Required** | No (users can enter their own client_id in-app) |
-| **Default** | _(empty)_ |
-| **Description** | GitHub OAuth App client ID for the admin's built-in GitHub sign-in feature. Used to clone/push repos from inside the admin without entering credentials repeatedly. **Public value** — safe to commit and ship in the binary. |
-| **Example** | `GH_OAUTH_CLIENT_ID=Iv1.abc123...` |
-| **Where to set** | `tauri-admin/.env` (gitignored). Rebuild the binary (`cargo build` or `npm run tauri:build`) after changing. |
+| The instance's own | `<instance>/.osler-admin/github.json` |
+| The machine's | the app's config directory + `github.json` (`%APPDATA%\\com.osler.admin` on Windows, `$XDG_CONFIG_HOME/osler-admin` on Linux) |
 
-To register a GitHub OAuth App:
-1. Go to <https://github.com/settings/developers> → OAuth Apps → New OAuth App.
-2. Authorization callback URL: `http://localhost:7878/callback`.
-3. Copy the client ID into `tauri-admin/.env`.
+The instance's file wins when both exist. The shape is
+`{"token": "...", "login": "...", "name": "...", "avatar_url": "..."}`; the app
+writes it when someone signs in, and a script can write it directly. See
+`crates/osler-core/src/github.rs` for the reader.
 
-### 3.2 `GH_OAUTH_CLIENT_SECRET`
-
-| | |
-| --- | --- |
-| **Required** | Only if your OAuth App is registered as **Confidential** |
-| **Default** | _(empty)_ |
-| **Description** | GitHub OAuth App client secret. **Only needed for confidential OAuth Apps.** For public binary releases, register the OAuth App as a **public** client (no secret required) — anyone with the binary can use the public client ID. |
-| **Example** | `GH_OAUTH_CLIENT_SECRET=abc123...` |
-| **Where to set** | `tauri-admin/.env` (gitignored). NEVER commit. |
-
-> If both `GH_OAUTH_CLIENT_ID` and `GH_OAUTH_CLIENT_SECRET` are blank at build time, users will be prompted to enter their own client ID in the app (Settings → GitHub, or the setup wizard's GitHub step).
-
-### 3.3 Tauri runtime configuration
-
-The Tauri admin's runtime config (window size, devtools, updater endpoint) is defined in `tauri-admin/tauri.conf.json`. It is **not** an environment variable file. Notable fields:
-
-| Field | Default | Purpose |
-| --- | --- | --- |
+--- | --- | --- |
 | `build.devUrl` | `http://localhost:1420` | Vite dev server URL during development. |
 | `build.frontendDist` | `../dist` | Built frontend assets path. |
 | `app.windows[0].title` | `Osler Admin` | Window title. |
@@ -376,7 +359,7 @@ The runtime config file at `public/osler.config.json` is the central knob for wh
 1. **The values are consumed by the browser, so they are already public.** The two that look sensitive cannot be otherwise:
    - `cloud.apiUrl` — the client needs it to make *every* API call, so it appears in every request, every error message, and the network tab. Hiding it is impossible.
    - `cloud.turnstileSiteKey` — a public key by Cloudflare's own design; the matching `TURNSTILE_SECRET_KEY` is the secret, and it lives in the Worker's environment (see [§2.2](#22-optional-variables)), never in this file.
-2. **Embedding would only relocate the values, not conceal them.** Moving the file into the JS bundle via a `next.config.ts` `env` inlining still ships every value to the client, where it is greppable. The only thing removed is one convenient enumeration endpoint — while costing the edit-and-reload workflow the Tauri Config Editor and [`SELF-HOSTING.md`](../SELF-HOSTING.md) both depend on.
+2. **Embedding would only relocate the values, not conceal them.** Moving the file into the JS bundle via a `next.config.ts` `env` inlining still ships every value to the client, where it is greppable. The only thing removed is one convenient enumeration endpoint — while costing the edit-and-reload workflow the desktop app's Config screen and [`SELF-HOSTING.md`](../SELF-HOSTING.md) both depend on.
 
 The genuine, if modest, concern is **instance fingerprinting**: a single request reveals your brand, which engines are enabled, the AI model, the P2P sync room name, and your Worker hostname. If that matters for your deployment, the lever is the config's *contents* (drop `defaults.sync.defaultRoom`, trim unused themes), not its transport.
 
@@ -603,7 +586,7 @@ Default options applied on first use of each feature. The user's runtime choices
 
 ### 4.7 `wizard`
 
-First-time wizard state. Written by either the Tauri admin's setup wizard or the in-app first-run wizard.
+First-time wizard state. Written by either the desktop app's setup wizard or the in-app first-run wizard.
 
 ```jsonc
 "wizard": {
@@ -908,17 +891,13 @@ Restart `wrangler dev` after editing `.dev.vars`.
 
 > **Why both `.env.example` and `.dev.vars.example`?** `.env.example` is a documentation reference (it's just a flat list of variables with comments). `.dev.vars.example` is the actual template for local development. Copy `.dev.vars.example` → `.dev.vars` for `wrangler dev`; never commit `.dev.vars`.
 
-### 7.4 Tauri admin secrets
+### 7.4 Desktop app secrets
 
-The Tauri admin uses `tauri-admin/.env` for build-time GitHub OAuth. These values are baked into the binary at compile time via `tauri-admin/build.rs`:
+The desktop app has no build-time secrets and no `.env`: see [§3](#3-desktop-app-credentials). The GitHub token it uses is a run-time file, not a compiled-in value, so there is nothing here to build with:
 
 ```bash
-cd tauri-admin
-cp .env.example .env
-# Edit .env: fill in GH_OAUTH_CLIENT_ID (and GH_OAUTH_CLIENT_SECRET if needed)
-cargo build
-# or
-npm run tauri:build
+# Nothing to build with. To give the app a token without signing in, write it:
+printf '{"token":"ghp_...","login":"you"}' > "$XDG_CONFIG_HOME/osler-admin/github.json"
 ```
 
 Rebuild every time you change `.env`.
@@ -955,7 +934,7 @@ The Worker URL can be set in two places:
 2. **`NEXT_PUBLIC_CLOUD_API_URL`** env var (build-time)
 3. **`DEFAULT_CONFIG.cloud.apiUrl`** = `""` (empty)
 
-> Recommendation: set only `cloud.apiUrl` in `osler.config.json`. It can be changed post-build via the Tauri admin without a rebuild, and is the only knob the admin UI surfaces.
+> Recommendation: set only `cloud.apiUrl` in `osler.config.json`. It can be changed post-build in the desktop app without a rebuild, and is the only knob the app surfaces.
 
 ### 8.2 Theme
 
@@ -1156,8 +1135,6 @@ Any check failing returns `400 invalid_token` and consumes the single-use state 
 | `APP_ORIGIN` | Worker | For pw reset | `[vars]` in `wrangler.toml` | `http://localhost:3000` |
 | `GOOGLE_CLIENT_ID` | Worker | For Google SSO | `wrangler secret put` | _(none)_ |
 | `GOOGLE_CLIENT_SECRET` | Worker | For Google SSO | `wrangler secret put` | _(none)_ |
-| `GH_OAUTH_CLIENT_ID` | Tauri admin | No | `tauri-admin/.env` (build-time) | _(empty)_ |
-| `GH_OAUTH_CLIENT_SECRET` | Tauri admin | If confidential app | `tauri-admin/.env` (build-time) | _(empty)_ |
 
 ### 10.2 All hardcoded Worker constants at a glance
 
@@ -1215,8 +1192,7 @@ Any check failing returns `400 invalid_token` and consumes the single-use state 
 | Public, runtime, frontend-only | `public/osler.config.json` |
 | Non-secret Worker config | `[vars]` block in `cloudflare/worker/wrangler.toml` |
 | Secret Worker config | `wrangler secret put` (prod) or `.dev.vars` (local `wrangler dev`) |
-| Tauri admin build-time config | `tauri-admin/.env` (gitignored) |
-| Tauri admin runtime config | `tauri-admin/tauri.conf.json` |
+| Desktop app GitHub token | `<instance>/.osler-admin/github.json`, then the app config dir + `github.json` |
 
 ---
 

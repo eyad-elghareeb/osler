@@ -205,7 +205,7 @@ The defect is **CSS Flexbox §9.9.4**: a flex item with `overflow: visible` is *
 - **Hourly cron trigger** — `[triggers] crons = ["0 * * * *"]` in `wrangler.toml` runs the `scheduled` handler hourly to prune expired sessions, OAuth states, handoffs, reset tokens, and audit-log entries older than 1 year.
 - **Audit log retention** — entries are pruned after 1 year (365 days) by the cron handler.
 - **D1 migration `0004_security_indexes.sql`** — adds indexes for session enumeration, audit-log reads by actor, and per-user content listing.
-- **Comprehensive docs** — new files in `docs/`: `hosting.md`, `forking.md`, `security.md`, `admin-guide.md`, `api-reference.md`, `troubleshooting.md`, `environment.md`, `deployment.md`, `contributing.md`, `tauri-admin.md`. Updated `cloudflare-backend.md` to reference the new docs.
+- **Comprehensive docs** — new files in `docs/`: `hosting.md`, `forking.md`, `security.md`, `admin-guide.md`, `api-reference.md`, `troubleshooting.md`, `environment.md`, `deployment.md`, `contributing.md`, `desktop-app.md`. Updated `cloudflare-backend.md` to reference the new docs.
 - **Root-level `SECURITY.md`** — responsible disclosure policy.
 - **Root-level `CHANGELOG.md`** — this file.
 - **i18n strings** — English and Arabic translations added for the audit log page (nav, table headers, action filter labels).

@@ -79,7 +79,7 @@ jobs:
       - name: Tests
         run: npm test
 
-  # The desktop admin app (tauri-admin/) had no CI: its 45 Rust unit tests only
+  # The desktop app had no CI: its Rust unit tests only
   # ran when someone remembered to run them locally, so a broken command could
   # merge silently. Tauri links WebKitGTK even for `cargo test`, because the
   # binary target compiles main.rs and its generate_context! macro.

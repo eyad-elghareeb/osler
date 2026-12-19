@@ -44,7 +44,7 @@ The product name is Osler. It is positioned as a focused medical-learning tool w
 - Complementary learning content: `public/osler-content/flashcard/`, `osce/`, `library/`, and `videos/`.
 - Runtime configuration and theme settings: `public/osler.config.json` and `src/lib/osler/`.
 - Existing brand and PWA assets: `public/assets/`, `public/manifest.webmanifest`, and `public/icon.svg`.
-- Product documentation and deployment context: `README.md`, `docs/`, `SELF-HOSTING.md`, and `tauri-admin/`.
+- Product documentation and deployment context: `README.md`, `docs/`, `SELF-HOSTING.md`, and `native-instance-manager/`.
 - No fabricated testimonials, customer claims, or external proof should be introduced without explicit source material.
 
 ## Product Principles

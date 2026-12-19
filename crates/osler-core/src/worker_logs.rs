@@ -246,7 +246,7 @@ pub fn capture(root: &Path, seconds: u64) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{capture_refusal, parse_capture, parse_line, tail_args};
+    use super::{parse_capture, parse_line, tail_args};
 
     const REQUEST: &str = r#"{"outcome":"ok","scriptName":"osler","logs":[{"message":["GET","/api/health"],"level":"log","timestamp":1733000000000}],"exceptions":[],"eventTimestamp":1733000000100,"event":{"request":{"url":"https://osler.example.workers.dev/api/health","method":"GET"},"response":{"status":200}}}"#;
 

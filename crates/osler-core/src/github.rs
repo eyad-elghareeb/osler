@@ -780,17 +780,6 @@ pub fn gh_dispatch_update(
 // these came across with it from the Tauri app, which kept its own copy until
 // that app was removed.
 
-fn authed_post(url: &str, token: &str, body: &Value) -> Result<ureq::Response, String> {
-    agent()
-        .post(url)
-        .set("Authorization", &format!("token {}", token))
-        .set("Accept", "application/vnd.github+json")
-        .set("X-GitHub-Api-Version", "2022-11-28")
-        .set("User-Agent", "osler-admin-tauri")
-        .set("Content-Type", "application/json")
-        .send_string(&body.to_string())
-        .map_err(|e| request_failure("POST", e))
-}
 
 /// The inputs one migration run is dispatched with.
 ///

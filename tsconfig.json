@@ -41,7 +41,6 @@
     "dist",
     "cloudflare/worker",
     "cloudflare/email-worker",
-    "cloudflare/ai-worker",
-    "tauri-admin"
+    "cloudflare/ai-worker"
   ]
 }

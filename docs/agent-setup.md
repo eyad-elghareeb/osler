@@ -29,7 +29,7 @@ English · العربية *(translation in progress)*
 
 ## Note: curriculum and config
 
-The teaching plan is no longer only a `curriculum` section inside `osler.config.json`; it is an R2 document (`_osler.curriculum.json`) exposed via `/v1/curriculum` and the MCP `curriculum_read` / `curriculum_write` tools. The web admin's Curriculum editor is the authoring surface. The desktop Config Editor preserves the nested tree but only edits the legacy flat `courses` mirror — see [tauri-admin.md](tauri-admin.md).
+The teaching plan is no longer only a `curriculum` section inside `osler.config.json`; it is an R2 document (`_osler.curriculum.json`) exposed via `/v1/curriculum` and the MCP `curriculum_read` / `curriculum_write` tools. The web admin's Curriculum editor is the authoring surface. The desktop Config Editor preserves the nested tree but only edits the legacy flat `courses` mirror — see [desktop-app.md](desktop-app.md).
 
 ## See also
 

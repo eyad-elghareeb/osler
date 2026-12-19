@@ -25,15 +25,23 @@ import { join } from "node:path";
  */
 
 /** Version string baked into the bundle for the admin About panel. */
-function readAdminVersion(): string {
-  try {
-    const conf = JSON.parse(
-      readFileSync(join(process.cwd(), "tauri-admin", "tauri.conf.json"), "utf8"),
-    ) as { version?: string };
-    return conf.version ?? "0.0.0";
-  } catch {
-    return "0.0.0";
+// The desktop app's version, read from its manifest. It used to come from the
+// Tauri app's tauri.conf.json inside a try/catch that fell back to "0.0.0":
+// when that file went away the About panel would have shipped "0.0.0" and
+// nothing would have gone red. A missing or unreadable version is a broken
+// build now, not a quiet placeholder.
+function readAppVersion(): string {
+  const manifest = readFileSync(
+    join(process.cwd(), "native-instance-manager", "Cargo.toml"),
+    "utf8",
+  );
+  const match = /^version = "(\d+\.\d+\.\d+)"/m.exec(manifest);
+  if (!match) {
+    throw new Error(
+      "native-instance-manager/Cargo.toml has no plain version line, so the app version cannot be baked in.",
+    );
   }
+  return match[1];
 }
 const nextConfig: NextConfig = {
   output: "export",
@@ -63,12 +71,11 @@ const nextConfig: NextConfig = {
       .filter(Boolean),
   ],
   productionBrowserSourceMaps: false,
-  // The admin About panel used to hardcode "Osler Admin v0.2.1", which went
-  // stale the moment the admin app shipped a new build. tauri.conf.json is the
-  // admin app's authoritative version, so bake it in at build time and let
-  // the UI read one constant.
+  // The About panel used to hardcode a version, which went stale the moment the
+  // app shipped a new build. The app's manifest is the authoritative version,
+  // so bake it in at build time and let the UI read one constant.
   env: {
-    NEXT_PUBLIC_OSLER_VERSION: readAdminVersion(),
+    NEXT_PUBLIC_OSLER_VERSION: readAppVersion(),
   },
   // Slice heavy icon/chart/animation packages so they stay out of the main
   // chunk until first use. Next tree-shakes them per-entry in dev and splits

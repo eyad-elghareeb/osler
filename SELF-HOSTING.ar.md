@@ -178,7 +178,7 @@ npx wrangler d1 execute osler-cloud --remote \
 
 ## 5. نسخة سطح المكتب Tauri (بتعمل أتمتة للقسمين 3 و4)
 
-تطبيق [`tauri-admin/`](tauri-admin/) هو **مولّد ومدير نسخ** بيحوّل الخطوات اليدوية لتدفقات موجّهة ويضيف اللمسات النهائية (أسرار تسجيل Google، ترقية أول مدير، فحص صحة الخادم). انظر [`docs/tauri-admin.md`](docs/tauri-admin.md).
+تطبيق [`tauri-admin/`](tauri-admin/) هو **مولّد ومدير نسخ** بيحوّل الخطوات اليدوية لتدفقات موجّهة ويضيف اللمسات النهائية (أسرار تسجيل Google، ترقية أول مدير، فحص صحة الخادم). انظر [`docs/desktop-app.md`](docs/desktop-app.md).
 
 ```bash
 cd tauri-admin
