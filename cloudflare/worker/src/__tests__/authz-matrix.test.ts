@@ -1269,3 +1269,76 @@ describe("student-side attempt routes take an attempt id", () => {
     }
   });
 });
+
+describe("AI routes", () => {
+  it("anonymous and guest callers reach no AI route", async () => {
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
+    const minted = await worker.fetch(new Request("https://worker.example/v1/guest/token", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" },
+      body: "{}",
+    }), env, ctx);
+    const body: any = await minted.json();
+    const guest = body?.token ?? body?.guestToken ?? body?.guest?.token;
+    const probes: Array<{ method: string; path: string; body?: unknown }> = [
+      { method: "GET", path: "/v1/ai/usage" },
+      { method: "GET", path: "/v1/ai/keys" },
+      { method: "POST", path: "/v1/ai/chat", body: { feature: "tutor", messages: [{ role: "user", content: "hi" }] } },
+      { method: "GET", path: "/v1/admin/ai/status" },
+      { method: "GET", path: "/v1/admin/ai/assistant/conversation" },
+    ];
+    for (const p of probes) {
+      for (const who of [null, "guest"] as const) {
+        const res = await worker.fetch(new Request(`https://worker.example${p.path}`, {
+          method: p.method,
+          headers: {
+            origin: ALLOWED,
+            "cf-connecting-ip": "203.0.113.9",
+            "content-type": "application/json",
+            ...(who === "guest" ? { "x-osler-guest": guest } : {}),
+          },
+          body: p.body === undefined ? undefined : JSON.stringify(p.body),
+        }), env, ctx);
+        console.log(`[ai] ${who ?? "anon"} ${p.method} ${p.path} -> ${res.status}`);
+        expect([401, 403]).toContain(res.status);
+      }
+    }
+  });
+
+  it("a student reaches the student surface and none of the admin one", async () => {
+    const usage = await call(env, "studentA", "GET", "/v1/ai/usage");
+    console.log(`[ai] student usage -> ${usage.status}`);
+    expect([401, 403]).not.toContain(usage.status);
+    for (const path of ["/v1/admin/ai/status", "/v1/admin/ai/models", "/v1/admin/ai/assistant/conversation"]) {
+      const res = await call(env, "studentA", "GET", path);
+      console.log(`[ai] student ${path} -> ${res.status}`);
+      expect([401, 403]).toContain(res.status);
+    }
+  });
+
+  it("a content_admin gets the assistant carve-out and not the rest of the admin surface", async () => {
+    const status = await call(env, "contentAdmin", "GET", "/v1/admin/ai/status");
+    console.log(`[ai] content_admin status -> ${status.status}`);
+    expect(status.status).toBe(403);
+    const conversation = await call(env, "contentAdmin", "GET", "/v1/admin/ai/assistant/conversation");
+    console.log(`[ai] content_admin assistant conversation -> ${conversation.status}`);
+    expect([401, 403]).not.toContain(conversation.status);
+  });
+
+  it("one user's conversation is not readable under another user's session", async () => {
+    const id = "matrix-shared";
+    const put = await call(env, "contentAdmin", "PUT", `/v1/admin/ai/assistant/conversation?conversation=${id}`, {
+      messages: [{ role: "user", content: "content admin's private question" }],
+    });
+    console.log(`[ai] content_admin PUT conversation -> ${put.status}`);
+    expect([200, 503]).toContain(put.status);
+
+    const own = await call(env, "contentAdmin", "GET", `/v1/admin/ai/assistant/conversation?conversation=${id}`);
+    console.log(`[ai] content_admin reads own conversation -> ${own.status} ${own.text.slice(0, 120)}`);
+    expect(own.text).toContain("private question");
+
+    const other = await call(env, "admin", "GET", `/v1/admin/ai/assistant/conversation?conversation=${id}`);
+    console.log(`[ai] admin reads the same conversation id -> ${other.status} ${other.text.slice(0, 120)}`);
+    expect(other.text).not.toContain("private question");
+  });
+});

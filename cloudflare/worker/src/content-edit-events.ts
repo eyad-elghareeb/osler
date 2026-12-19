@@ -15,6 +15,8 @@
  * D1 write — that is the resource saving for minor fixes.
  */
 
+import { DEFAULT_COHORT } from "./tenant";
+
 export type EditField =
   | "stem"
   | "context"
