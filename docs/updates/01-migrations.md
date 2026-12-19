@@ -25,6 +25,24 @@ The exams database is separate and has its own five files - see the last section
 | 0038 | `question_banks_cohort.sql` | `question_banks.cohort_id`, with slug uniqueness moved to `(cohort_id, slug)` | **Yes**: rebuilds the table, because SQLite cannot drop the old `slug` UNIQUE constraint |
 | 0039 | `login_codes.sql` | `login_codes`, one row per one-time code, and its `login_codes_active` index | No (new table). Codes for signing in without a password and for proving an address before it moves. Additive, so it can apply before or after the Worker; a missing table only makes the code routes fail, never the rest. |
 
+### Landed after this release
+
+| # | File | What it does | Touches existing data |
+| --- | --- | --- | --- |
+| 0040 | `content_edit_events_cohort.sql` | `content_edit_events.cohort_id`, and an index on `(cohort_id, id)` | No. Additive column with a default, so it applies before or after the Worker without a backfill |
+
+**0040 is not part of the sixteen above.** It landed after that release, and the
+count in the first paragraph still describes 0024-0039. Apply it with the same
+`npm run db:migrate` path, after 0039.
+
+Without it the edit-events feed returns every cohort's publish feed to every
+reader, and with the current Worker a missing column makes the route answer 503
+rather than leak - so an instance that stops at 0039 fails loudly rather than
+quietly. Existing rows are attributed to the default cohort by convention and
+not by fact: they predate cohorts and carry no record of which cohort published
+the pack. Do not read that column on an old row as evidence of where the pack
+lived; its storage prefix is the only record of that.
+
 ## The three that need care
 
 **0033 replaces a unique index.** Migration 0014 made
