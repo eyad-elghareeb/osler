@@ -1,0 +1,175 @@
+#!/usr/bin/env node
+/**
+ * Email delivery: the provider is a choice, and unset is today's path.
+ * `npm run test:email-provider`.
+ *
+ * Cloudflare Email Sending has been in this Worker since before the option
+ * existed: a `send_email` binding named EMAIL_SEND plus EMAIL_FROM took
+ * precedence over the relay and over Resend. What this adds is a way for an
+ * operator to say which provider to use, without editing wrangler and
+ * redeploying — and the guarantee that an instance which says nothing takes
+ * exactly the path it took before the option existed.
+ *
+ * 1. **Unset is the old precedence, name for name.** Cloudflare binding, then
+ *    the relay (service binding, then URL + token), then Resend.
+ * 2. **A typo is "unset", not a provider.** The same rule invite mode and the
+ *    cohort map follow: a value nobody meant must not change delivery.
+ * 3. **A selection is honoured, and only that provider.** Selecting Cloudflare
+ *    with only Resend configured is a misconfiguration to report, not a reason
+ *    to send from a different address.
+ * 4. **The binding call is the documented shape.** to, from, subject, text,
+ *    html — and the same confirmation template the relay sends, byte for byte.
+ * 5. **A provider error keeps its code.** E_RECIPIENT_PLAN_RESTRICTED and
+ *    friends are the only part an operator can act on.
+ * 6. **Every send in the Worker goes through the resolved choice.**
+ */
+import { readFileSync } from "node:fs";
+import { runNpx } from "./lib/npx.mjs";
+
+const EMAIL_OUT = "out/.email-provider.cjs";
+
+runNpx([
+  "esbuild",
+  "cloudflare/worker/src/email.ts",
+  "--bundle",
+  "--platform=node",
+  "--format=cjs",
+  `--outfile=${EMAIL_OUT}`,
+  "--log-level=error",
+]);
+
+const email = await import(`../${EMAIL_OUT}`);
+
+let failures = 0;
+function check(name, condition, detail = "") {
+  if (condition) return;
+  failures += 1;
+  console.error(`FAIL  ${name}${detail ? `\n      ${detail}` : ""}`);
+}
+function equal(name, actual, expected) {
+  check(name, JSON.stringify(actual) === JSON.stringify(expected), `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+
+const CF = { EMAIL_SEND: { send: async () => ({ messageId: "cf-1" }) }, EMAIL_FROM: "no-reply@school.edu" };
+const BINDING = { EMAIL: { fetch: async () => new Response("{}", { status: 200 }) }, EMAIL_FROM: "no-reply@school.edu" };
+const RELAY = { EMAIL_WORKER_URL: "https://relay.example.workers.dev", EMAIL_WORKER_TOKEN: "t" };
+const RESEND = { RESEND_API_KEY: "rk", EMAIL_FROM: "no-reply@school.edu" };
+
+/* ── 1. Unset: the precedence this Worker has always used ───────────────── */
+
+equal("nothing configured resolves to nothing", email.resolveEmailProvider({}), null);
+equal("a Cloudflare binding wins when nothing is selected", email.resolveEmailProvider({ ...CF, ...RELAY }), "cloudflare");
+equal("the service binding beats the relay URL", email.resolveEmailProvider({ ...BINDING, ...RELAY }), "binding");
+equal("the relay is used when it is all there is", email.resolveEmailProvider({ ...RELAY, ...RESEND }), "relay");
+equal("Resend is the last resort", email.resolveEmailProvider({ ...RESEND }), "resend");
+equal("the reported name matches the old answers", [
+  email.emailProviderName({ ...CF }),
+  email.emailProviderName({ ...BINDING }),
+  email.emailProviderName({ ...RELAY }),
+  email.emailProviderName({ ...RESEND }),
+], ["cloudflare", "binding", "relay", "resend"]);
+equal("an explicit null is the same as unset", email.resolveEmailProvider({ ...CF, EMAIL_PROVIDER: null }), "cloudflare");
+
+/* ── 2. A typo is not a provider ────────────────────────────────────────── */
+
+equal("an unknown provider falls back to the precedence", email.resolveEmailProvider({ ...RELAY, EMAIL_PROVIDER: "cloudflar" }), "relay");
+equal("an empty string falls back to the precedence", email.resolveEmailProvider({ ...RESEND, EMAIL_PROVIDER: "" }), "resend");
+
+/* ── 3. A selection is honoured, and only that provider ─────────────────── */
+
+equal("selecting Cloudflare beats a configured relay", email.resolveEmailProvider({ ...CF, ...RELAY, EMAIL_PROVIDER: "cloudflare" }), "cloudflare");
+equal("selecting the relay beats a configured Cloudflare binding", email.resolveEmailProvider({ ...CF, ...RELAY, EMAIL_PROVIDER: "relay" }), "relay");
+equal("selecting Resend beats both", email.resolveEmailProvider({ ...CF, ...RELAY, ...RESEND, EMAIL_PROVIDER: "resend" }), "resend");
+equal("selecting an unconfigured provider resolves to nothing", email.resolveEmailProvider({ ...RESEND, EMAIL_PROVIDER: "cloudflare" }), null);
+equal("...and the instance is not ready to send", email.emailProviderReady({ ...RESEND, EMAIL_PROVIDER: "cloudflare" }), false);
+equal("selection is case-insensitive", email.resolveEmailProvider({ ...CF, EMAIL_PROVIDER: "Cloudflare" }), "cloudflare");
+
+/* ── 4 and 5. The send itself, against a stub binding ───────────────────── */
+
+const calls = [];
+const stubBinding = {
+  EMAIL_SEND: { send: async (message) => { calls.push(message); return { messageId: "msg-42" }; } },
+  EMAIL_FROM: "no-reply@school.edu",
+  EMAIL_PROVIDER: "cloudflare",
+};
+
+const template = email.verifyEmail("https://app.example.com/?verify=abc123");
+const res = await email.sendEmail(stubBinding, null, { to: "student@school.edu", subject: "Verify your Osler email address", text: template.text, html: template.html });
+equal("the binding send reports success", res.status, 200);
+equal("it returns the provider's message id", (await res.json()).id, "msg-42");
+equal("exactly one binding call", calls.length, 1);
+equal("the binding call is the documented shape", Object.keys(calls[0]).sort(), ["from", "html", "subject", "text", "to"]);
+equal("it sends from EMAIL_FROM", calls[0].from, "no-reply@school.edu");
+equal("it sends to the recipient", calls[0].to, "student@school.edu");
+equal("the confirmation template is the relay's template, byte for byte", calls[0].html, template.html);
+check("the template carries the confirmation link", calls[0].html.includes("https://app.example.com/?verify=abc123"));
+check("the template says what it is for", calls[0].text.includes("Confirm your email address"));
+
+const failingBinding = {
+  EMAIL_SEND: { send: async () => { const e = new Error("recipient is not a verified destination"); e.code = "E_RECIPIENT_PLAN_RESTRICTED"; throw e; } },
+  EMAIL_FROM: "no-reply@school.edu",
+  EMAIL_PROVIDER: "cloudflare",
+};
+const failed = await email.sendEmail(failingBinding, null, { to: "stranger@example.com", subject: "s", text: "t", html: "h" });
+equal("a provider failure is a 500", failed.status, 500);
+const failedBody = await failed.json();
+equal("the provider's code survives", failedBody.code, "E_RECIPIENT_PLAN_RESTRICTED");
+check("the message carries the code too", String(failedBody.error).includes("E_RECIPIENT_PLAN_RESTRICTED"), failedBody.error);
+
+/* A selected provider that is not configured must not fall through. */
+let fetched = 0;
+const realFetch = globalThis.fetch;
+globalThis.fetch = async () => { fetched += 1; return new Response("{}", { status: 200 }); };
+try {
+  const unconfigured = await email.sendEmail({ ...RESEND, EMAIL_PROVIDER: "cloudflare" }, null, { to: "a@b.co", subject: "s", text: "t", html: "h" });
+  equal("an unconfigured selection fails as a service error", unconfigured.status, 503);
+  equal("it says why, in a code", (await unconfigured.json()).code, "email_provider_unconfigured");
+  equal("and it does not quietly send through another provider", fetched, 0);
+} finally {
+  globalThis.fetch = realFetch;
+}
+
+/* ── Batch: the same selection ──────────────────────────────────────────── */
+
+const batchCalls = [];
+const batchBinding = {
+  EMAIL_SEND: { send: async (m) => { batchCalls.push(m.to); return { messageId: `m-${batchCalls.length}` }; } },
+  EMAIL_FROM: "no-reply@school.edu",
+  EMAIL_PROVIDER: "cloudflare",
+};
+await email.sendEmailBatch(batchBinding, null, [
+  { to: "a@school.edu", subject: "s", text: "t", html: "h" },
+  { to: "b@school.edu", subject: "s", text: "t", html: "h" },
+  { to: "c@school.edu", subject: "s", text: "t", html: "h" },
+]);
+equal("a batch sends one binding call per message", batchCalls, ["a@school.edu", "b@school.edu", "c@school.edu"]);
+
+let batchFetched = 0;
+globalThis.fetch = async () => { batchFetched += 1; return new Response("{}", { status: 200 }); };
+try {
+  await email.sendEmailBatch({ ...RESEND, EMAIL_PROVIDER: "cloudflare" }, null, [{ to: "a@school.edu", subject: "s", text: "t", html: "h" }]);
+  equal("a batch with an unconfigured selection sends nothing", batchFetched, 0);
+} finally {
+  globalThis.fetch = realFetch;
+}
+
+/* ── 6. Every send in the Worker goes through the resolved choice ───────── */
+
+const worker = readFileSync("cloudflare/worker/src/index.ts", "utf8");
+const sendSites = worker.match(/sendEmail\(env,/g) ?? [];
+equal("no send bypasses the resolved provider", sendSites.length, 0);
+check("the worker resolves the selection from the cached config", worker.includes("EMAIL_PROVIDER: emailProviderChoice()"));
+check("the queue consumer resolves it too", worker.includes("sendEmailBatch({ ...emailEnv(env), EMAIL_QUEUE_BYPASS: true }"));
+
+const plan = readFileSync("cloudflare/worker/src/worker-plan.ts", "utf8");
+check("the selection is parsed from worker.email", plan.includes("parseEmailProvider(cfg?.worker?.email)"));
+check("the config read carries the email section", plan.includes("email?: unknown"));
+for (const value of ["cloudflare", "binding", "relay", "resend"]) {
+  check(`the parser accepts ${value}`, plan.includes(`name === "${value}"`));
+}
+
+if (failures) {
+  console.error(`\n${failures} check(s) failed`);
+  process.exit(1);
+}
+console.log("email provider: all checks passed");

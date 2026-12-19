@@ -31,7 +31,28 @@ export const PAID_BUDGET = 900;
 export const MAX_BUDGET = 900;
 const PLAN_TTL_MS = 60_000;
 
-let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; cohorts: CohortSettings; origins: Set<string>; at: number } | null = null;
+let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; cohorts: CohortSettings; origins: Set<string>; emailProvider: EmailProviderChoice | null; at: number } | null = null;
+
+/** The delivery provider an operator has chosen, or null for "whatever is
+ *  configured". Kept as the literal strings the email module understands. */
+export type EmailProviderChoice = "cloudflare" | "binding" | "relay" | "resend";
+
+/**
+ * Read `worker.email.provider` from the instance config.
+ *
+ * Unset is the important case: it means the precedence the code has always
+ * used (a configured Cloudflare binding first, then the relay, then Resend), so
+ * an instance that never sets this key takes exactly the path it took before
+ * the key existed. An unrecognized value is also "unset" — a typo must not
+ * silently pick a provider, the same rule invite mode and the cohort map
+ * follow.
+ */
+export function parseEmailProvider(raw: unknown): EmailProviderChoice | null {
+  const value = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>).provider : raw;
+  if (typeof value !== "string") return null;
+  const name = value.trim().toLowerCase();
+  return name === "cloudflare" || name === "binding" || name === "relay" || name === "resend" ? name : null;
+}
 
 /** Refresh the cached plan flag from admin config. Call once per request
  *  (await it early in the fetch handler); the TTL keeps it to one read/minute
@@ -40,7 +61,7 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
   const now = Date.now();
   if (planMemory && now - planMemory.at < PLAN_TTL_MS) return;
   try {
-    const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown; origins?: unknown } }>(env);
+    const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown; origins?: unknown; email?: unknown } }>(env);
     // readWorkerConfig returns null on ANY read failure. Keep the last known
     // plan in that case instead of silently dropping a paid instance to the
     // 40-op free ledger for a minute.
@@ -61,6 +82,10 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
       // configured cohort hosts. Built here so the five places that compare an
       // origin share one set and one config read.
       origins: allowedOriginSet(env.ALLOWED_ORIGIN, cfg?.worker?.origins),
+      // Which provider sends mail, when an operator wants to say. Null — the
+      // default — leaves the choice to what is configured, which is the
+      // precedence this Worker has always used.
+      emailProvider: parseEmailProvider(cfg?.worker?.email),
       at: now,
     };
   } catch {
@@ -87,6 +112,13 @@ export function cohortSettings(): CohortSettings {
  *  alone, which is the single-origin behaviour every instance has had. */
 export function allowedOrigins(): Set<string> {
   return planMemory?.origins ?? new Set<string>();
+}
+
+/** The provider an operator selected, or null for the configured precedence.
+ *  Before the first successful config read this is null, so a cold isolate
+ *  takes the same path it always did. */
+export function emailProviderChoice(): EmailProviderChoice | null {
+  return planMemory?.emailProvider ?? null;
 }
 
 export function isPaidPlan(): boolean {
@@ -118,6 +150,6 @@ export function invalidateWorkerPlan(): void {
 }
 
 /** Test seam: set the cached plan and guest epoch without a config read. */
-export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN, cohorts: CohortSettings = EMPTY_COHORTS, origins: Set<string> = new Set<string>()): void {
-  planMemory = { paid, guestEpoch, access, cohorts, origins, at: Date.now() };
+export function __setWorkerPlanForTests(paid: boolean, guestEpoch: number, access: AccessSettings = ACCESS_OPEN, cohorts: CohortSettings = EMPTY_COHORTS, origins: Set<string> = new Set<string>(), emailProvider: EmailProviderChoice | null = null): void {
+  planMemory = { paid, guestEpoch, access, cohorts, origins, emailProvider, at: Date.now() };
 }

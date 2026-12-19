@@ -122,7 +122,7 @@ import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
-import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, cohortSettings, allowedOrigins } from "./worker-plan";
+import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, cohortSettings, allowedOrigins, emailProviderChoice } from "./worker-plan";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, contentSearchCohortScope, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import {
   accessPreview,
@@ -1517,6 +1517,19 @@ async function emailEnabled(env: Env): Promise<boolean> {
  * mass-registered bots — with no way to deliver a challenge there is nothing
  * to spam, so skipping it costs nothing.
  */
+/**
+ * The env the email module should see: the Worker's env plus the provider an
+ * operator selected in the instance config, if any.
+ *
+ * The selection lives in the config document rather than in wrangler, so it can
+ * change without a deploy — which is the point, since the alternative is
+ * editing `[vars]` and redeploying just to move between two providers. Unset is
+ * null, and null is the precedence the module has always used.
+ */
+function emailEnv(env: Env): Env & { EMAIL_PROVIDER: string | null } {
+  return { ...env, EMAIL_PROVIDER: emailProviderChoice() };
+}
+
 async function emailVerificationRequired(env: Env): Promise<boolean> {
   return shouldRequireEmailVerification({
     ownerEnabled: await emailEnabled(env),
@@ -1564,7 +1577,7 @@ export async function issueVerifyEmail(env: Env, userId: string, email: string, 
     await env.DB.prepare("INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(newId, userId, await sha256(token), address, expiresAt, now()).run();
     const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?verify=${encodeURIComponent(token)}`;
     const { html, text } = verifyEmail(link);
-    const sent = await sendEmail(env, env.DB, { to: address, subject: "Verify your Osler email address", text, html });
+    const sent = await sendEmail(emailEnv(env), env.DB, { to: address, subject: "Verify your Osler email address", text, html });
     if (!sent.ok) {
       // Keep the original link alive when the relay fails — otherwise the
       // user loses the working link and never receives the replacement.
@@ -7977,7 +7990,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!to) return json({ error: "Your account has no email address to send to" }, 400, origin, log);
       try {
         const { html, text } = testEmail(env.APP_ORIGIN);
-        const res = await sendEmail(env, env.DB, { to, subject: "Osler test email", text, html });
+        const res = await sendEmail(emailEnv(env), env.DB, { to, subject: "Osler test email", text, html });
         return json({ ok: res.ok, providerStatus: res.status }, 200, origin, log);
       } catch (error: any) {
         return json({ error: String(error?.message ?? error).slice(0, 200) }, 502, origin, log);
@@ -10930,7 +10943,7 @@ export default {
       .map((m) => m.body.message);
     if (messages.length === 0) return;
     try {
-      await sendEmailBatch({ ...env, EMAIL_QUEUE_BYPASS: true }, env.DB, messages);
+      await sendEmailBatch({ ...emailEnv(env), EMAIL_QUEUE_BYPASS: true }, env.DB, messages);
     } catch (e) {
       // Throwing retries the whole batch (DLQ after max_retries). Per-message
       // delivery failures are already logged by sendEmailBatch, so only a
@@ -11900,7 +11913,7 @@ export default {
             const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?reset=${encodeURIComponent(token)}`;
             try {
               const { html, text } = passwordResetEmail(link);
-              await sendEmail(env, env.DB, { to: user.email, subject: "Reset your Osler password", text, html });
+              await sendEmail(emailEnv(env), env.DB, { to: user.email, subject: "Reset your Osler password", text, html });
             } catch (error) {
               // A Resend outage must not surface as a 500 — that would flip the
               // always-{ok:true} no-enumeration contract into an account-existence
@@ -13010,7 +13023,7 @@ export default {
           const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?reset=${encodeURIComponent(token)}`;
           try {
             const { html, text } = passwordResetEmail(link);
-            await sendEmail(env, env.DB, { to: address, subject: "Reset your Osler password", text, html });
+            await sendEmail(emailEnv(env), env.DB, { to: address, subject: "Reset your Osler password", text, html });
           } catch (error) {
             console.error("account password-reset email send failed:", error);
           }

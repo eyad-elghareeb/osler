@@ -170,14 +170,18 @@ You must **also** publish the corresponding site key in `osler.config.json` → 
 
 #### 2.2.2a Email delivery providers (overview)
 
-Transactional email (password reset, address verification) is delivered through one of two interchangeable providers — `sendEmail()` picks whichever is fully configured, with the Gmail relay taking precedence:
+Transactional email (password reset, address verification, exam results) is delivered through one of four interchangeable providers. All four send the same templates — the confirmation, reset and results emails are rendered once in `src/email.ts` and handed to whichever provider carries them.
 
 | Provider | Required vars/secrets | Sender | Needs custom domain |
 | --- | --- | --- | --- |
+| **Cloudflare Email Sending** (beta) | `EMAIL_SEND` binding + `EMAIL_FROM` (2.2.3b) | your onboarded domain | Yes, on Cloudflare DNS |
+| **Relay service binding** (same account) | `EMAIL` binding + optional `EMAIL_WORKER_TOKEN` | your `@gmail.com` address | **No** |
 | **Gmail SMTP relay worker** (`cloudflare/email-worker`) | `EMAIL_WORKER_URL` + `EMAIL_WORKER_TOKEN` (2.2.3a) | your `@gmail.com` address | **No** |
 | **Resend** | `RESEND_API_KEY` + `EMAIL_FROM` (2.2.3, 2.2.4) | your verified domain | Yes (for your own domain) |
 
-With **neither** configured, the reset/verification endpoints still return `{ok:true}` (to prevent email enumeration) but no email is actually sent.
+That is the order `sendEmail()` uses when nothing says otherwise: the first fully configured provider wins. An operator can pin one instead with `worker.email.provider` in the instance config (see 2.2.3b), which takes effect without a redeploy.
+
+With **none** configured, the reset/verification endpoints still return `{ok:true}` (to prevent email enumeration) but no email is actually sent.
 
 #### 2.2.3 `RESEND_API_KEY`
 
@@ -203,13 +207,57 @@ With **neither** configured, the reset/verification endpoints still return `{ok:
 
 > **Gmail free tier:** ~500 recipients/day. Setup (App Password, deployment, end-to-end test): [`cloudflare/email-worker/README.md`](../cloudflare/email-worker/README.md).
 
+#### 2.2.3b `EMAIL_SEND` binding + `EMAIL_FROM` (Cloudflare Email Sending)
+
+Cloudflare's own sending, in public beta. No API key and no relay: the Worker sends through a binding, so the message never leaves Cloudflare's network.
+
+| | |
+| --- | --- |
+| **Required** | Only if using Cloudflare Email Sending |
+| **Default** | _(none — the binding is commented out in `wrangler.toml`)_ |
+| **Description** | A `send_email` binding named `EMAIL_SEND`, plus `EMAIL_FROM` set to an address on a domain onboarded to Email Sending. `EMAIL_FROM` is the sender for both this and Resend. |
+| **Where to set** | `wrangler.toml`: uncomment the `[[send_email]]` block (`name = "EMAIL_SEND"`), set `EMAIL_FROM` as a `[vars]` entry or a secret, and redeploy. |
+
+**Operator steps, in order:**
+
+1. The domain must be on Cloudflare DNS. Email Sending has no other DNS mode.
+2. Dashboard → Compute → Email Service → Email Sending → **Onboard Domain**, and pick the domain. Onboarding adds, on the sending domain:
+   - an `MX` record on `cf-bounce.<domain>` (bounces come back to Cloudflare),
+   - a `TXT` SPF record on `cf-bounce.<domain>`,
+   - a `TXT` DKIM record on `cf-bounce._domainkey.<domain>`,
+   - a `TXT` DMARC record on `_dmarc.<domain>` (`v=DMARC1; p=reject;`) — **only if the domain has no DMARC record already**; an existing one is left alone, and a policy of `p=reject` on a domain that sends other mail is worth checking before you onboard.
+   DNS changes usually take 5–15 minutes and can take up to 24 hours.
+3. Add the binding and `EMAIL_FROM`, then redeploy the Worker.
+4. **Plan:** on the Workers **Free** plan a send is only allowed to destination addresses **verified in your Cloudflare account**; sending to anyone else needs the **Workers Paid** plan. Sends to verified destinations are free on both plans. So on Free, this provider can mail you and nobody else — which makes it a test path, not a production one.
+5. Send a test from Admin → Settings → Email (it reports which provider is resolved and whether it is ready).
+
+**Choosing the provider without a redeploy.** In the instance config (`_osler.config.json`, the `worker` section):
+
+```json
+{ "worker": { "email": { "provider": "cloudflare" } } }
+```
+
+Accepted values are `cloudflare`, `binding`, `relay` and `resend`. Unset — or a value that is not one of those — leaves the precedence in the table above, so an instance that never sets this key behaves exactly as it did before the key existed. A selection is honoured and only that provider is used: if the selected provider is not configured, sends fail with `503 email_provider_unconfigured` rather than quietly going out through a different provider and a different `From:` address. The choice is read through the same cached config as the plan flag, so it takes effect within a minute with no deploy.
+
+**When a send fails**, the provider's own error code is in the response and in the `email_log` row (`provider` and `error` columns), and the most useful ones are:
+
+| code | what it means | what to do |
+| --- | --- | --- |
+| `E_SENDER_DOMAIN_NOT_CONFIGURED` | the account or zone has no Email Sending configuration | onboard the domain |
+| `E_SENDER_DOMAIN_NOT_AVAILABLE` | domain not onboarded, not active for sending, or owned by another account | finish onboarding, or check the zone |
+| `E_EMAIL_SENDING_NOT_READY` | onboarding has not finished | wait and retry |
+| `E_RECIPIENT_PLAN_RESTRICTED` | recipient is not a verified destination and the plan only allows verified ones | verify the address, or move to Workers Paid |
+| `E_RECIPIENT_NOT_ALLOWED` | the binding restricts recipients and this one is outside them | check the binding's `destination_address` / `allowed_destination_addresses` |
+| `E_RATE_LIMIT_EXCEEDED` / `E_DAILY_LIMIT_EXCEEDED` | sending limits | back off; check the quota for the plan |
+| `E_ACCOUNT_SUSPENDED` | sending paused for the account (reputation) | resolve with Cloudflare support |
+
 #### 2.2.4 `EMAIL_FROM`
 
 | | |
 | --- | --- |
-| **Required** | Only if `RESEND_API_KEY` is set |
+| **Required** | If `RESEND_API_KEY` is set, or if the `EMAIL_SEND` binding is used |
 | **Default** | `Osler <noreply@example.com>` (in `.env.example` — must change for production) |
-| **Description** | `From:` header for password-reset emails. Must be an address on a domain you've verified with Resend, or `onboarding@resend.dev` (the Resend onboarding address, which can only send to your own account email). |
+| **Description** | `From:` header for transactional email, and the sender for both Resend and Cloudflare Email Sending. With Resend it must be an address on a domain you have verified with Resend, or `onboarding@resend.dev` (which can only send to your own account email). With Cloudflare it must be on the domain you onboarded to Email Sending (2.2.3b). The relay providers ignore it: they send from the Gmail account they were given. |
 | **Example** | `EMAIL_FROM=Osler <noreply@your-domain.com>` |
 | **Where to set** | `[vars]` block in `wrangler.toml`. |
 

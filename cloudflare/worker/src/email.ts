@@ -33,23 +33,56 @@ export interface EmailEnv {
    *  Requests travel over Cloudflare's private network — never the public
    *  internet — and the binding cannot be created by another account. */
   EMAIL?: Fetcher;
+  /** The provider an operator selected in the instance config
+   *  (`worker.email.provider`), or absent/null for "whatever is configured".
+   *  Absent is the default and reproduces the precedence this module has always
+   *  used, so an instance that never sets it takes exactly the same path. */
+  EMAIL_PROVIDER?: EmailProvider | string | null;
 }
+
+/** The four interchangeable delivery providers. */
+export type EmailProvider = "cloudflare" | "binding" | "relay" | "resend";
+
+/** Which provider would carry a message, or null when none is configured.
+ *
+ *  With no selection this is the precedence the module has always applied:
+ *  a Cloudflare Email Sending binding first, then the relay (service binding,
+ *  then URL + token), then Resend. With a selection, it is that provider and
+ *  only that provider — a chosen provider that is not configured is a
+ *  misconfiguration to report, not a reason to quietly send from a different
+ *  address. */
+export function resolveEmailProvider(env: EmailEnv): EmailProvider | null {
+  const chosen = typeof env.EMAIL_PROVIDER === "string" ? env.EMAIL_PROVIDER.trim().toLowerCase() : "";
+  if (chosen === "cloudflare") return env.EMAIL_SEND && env.EMAIL_FROM ? "cloudflare" : null;
+  if (chosen === "binding") return env.EMAIL ? "binding" : null;
+  if (chosen === "relay") return env.EMAIL_WORKER_URL && env.EMAIL_WORKER_TOKEN ? "relay" : null;
+  if (chosen === "resend") return env.RESEND_API_KEY && env.EMAIL_FROM ? "resend" : null;
+  // Unset, or a value that is not one of the four: the configured precedence.
+  if (env.EMAIL_SEND && env.EMAIL_FROM) return "cloudflare";
+  if (env.EMAIL) return "binding";
+  if (env.EMAIL_WORKER_URL && env.EMAIL_WORKER_TOKEN) return "relay";
+  if (env.RESEND_API_KEY && env.EMAIL_FROM) return "resend";
+  return null;
+}
+
+/** What a send is told when the selected provider is not configured. Read by a
+ *  person, so it names the provider and says what to set, not which variable
+ *  the code looked for. */
+export const EMAIL_PROVIDER_UNCONFIGURED =
+  "The email provider selected in this instance's config is not configured on the Worker. Set the provider's own settings, or unset worker.email.provider to use whatever is configured.";
 
 /** True when at least one delivery provider is fully configured. The auth
  *  endpoints gate their email branches on this instead of poking at
  *  individual provider vars. */
 export function emailProviderReady(env: EmailEnv): boolean {
-  if (env.EMAIL_SEND && env.EMAIL_FROM) return true;
-  if (env.EMAIL) return true;
-  if (env.EMAIL_WORKER_URL && env.EMAIL_WORKER_TOKEN) return true;
-  return !!(env.RESEND_API_KEY && env.EMAIL_FROM);
+  return resolveEmailProvider(env) !== null;
 }
 
-export function emailProviderName(env: EmailEnv): "cloudflare" | "binding" | "relay" | "resend" {
-  if (env.EMAIL_SEND && env.EMAIL_FROM) return "cloudflare";
-  if (env.EMAIL) return "binding";
-  if (env.EMAIL_WORKER_URL && env.EMAIL_WORKER_TOKEN) return "relay";
-  return "resend";
+export function emailProviderName(env: EmailEnv): EmailProvider {
+  // The health endpoint and the test-email screen report what would carry a
+  // message. With nothing configured the old answer was "resend"; keeping it
+  // makes this a pure read of the resolved provider for every other case.
+  return resolveEmailProvider(env) ?? "resend";
 }
 
 export interface RenderedEmail {
@@ -281,9 +314,11 @@ export async function sendEmailBatch(env: EmailEnv, db: D1Database | null, messa
     }
   }
 
+  const batchProvider = resolveEmailProvider(env);
+
   // Native Email Sending has no batch endpoint: one binding call per message.
   // Still logged in a single D1 batch per chunk.
-  if (env.EMAIL_SEND && env.EMAIL_FROM) {
+  if (batchProvider === "cloudflare") {
     for (let i = 0; i < messages.length; i += 25) {
       const chunk = messages.slice(i, i + 25);
       const outcomes = await Promise.all(chunk.map(async (m) => {
@@ -299,7 +334,7 @@ export async function sendEmailBatch(env: EmailEnv, db: D1Database | null, messa
     return;
   }
 
-  if (env.EMAIL || (env.EMAIL_WORKER_URL && env.EMAIL_WORKER_TOKEN)) {
+  if (batchProvider === "binding" || batchProvider === "relay") {
     const headers = { "content-type": "application/json", authorization: `Bearer ${env.EMAIL_WORKER_TOKEN ?? ""}` };
     const base = env.EMAIL_WORKER_URL ? env.EMAIL_WORKER_URL.replace(/\/$/, "") : null;
     for (let i = 0; i < messages.length; i += RELAY_BATCH_SIZE) {
@@ -329,7 +364,9 @@ export async function sendEmailBatch(env: EmailEnv, db: D1Database | null, messa
     return;
   }
 
-  // Resend batch API: up to 100 messages per call.
+  // Resend batch API: up to 100 messages per call. Reached only when Resend is
+  // the provider that was resolved, so a selection can never fall through to it.
+  if (batchProvider !== "resend") return;
   for (let i = 0; i < messages.length; i += RESEND_BATCH_SIZE) {
     const chunk = messages.slice(i, i + RESEND_BATCH_SIZE);
     try {
@@ -374,22 +411,39 @@ async function logDeliveryBatch(
 async function deliver(env: EmailEnv, opts: { to: string; subject: string; text: string; html: string }): Promise<Response> {
   const body = JSON.stringify({ to: opts.to, subject: opts.subject, text: opts.text, html: opts.html });
   const headers = { "content-type": "application/json" };
+  const provider = resolveEmailProvider(env);
+
+  // A selected provider that is not configured is reported, never routed
+  // around: falling through would send the message from a different address
+  // than the operator chose, which is worse than a send that fails visibly.
+  if (provider === null) {
+    return new Response(JSON.stringify({ error: EMAIL_PROVIDER_UNCONFIGURED, code: "email_provider_unconfigured" }), {
+      status: 503,
+      headers: { "content-type": "application/json" },
+    });
+  }
 
   // 0. Native Email Sending — no external API key, one binding call.
-  if (env.EMAIL_SEND && env.EMAIL_FROM) {
+  if (provider === "cloudflare") {
     try {
-      const result = await env.EMAIL_SEND.send({ to: opts.to, from: env.EMAIL_FROM, subject: opts.subject, text: opts.text, html: opts.html });
+      const result = await env.EMAIL_SEND!.send({ to: opts.to, from: env.EMAIL_FROM!, subject: opts.subject, text: opts.text, html: opts.html });
       return new Response(JSON.stringify({ id: result.messageId }), { status: 200, headers: { "content-type": "application/json" } });
     } catch (e: any) {
-      return new Response(JSON.stringify({ error: e?.message ?? "send failed" }), { status: 500, headers: { "content-type": "application/json" } });
+      // Email Sending throws Errors carrying a `code` (E_SENDER_DOMAIN_NOT_CONFIGURED,
+      // E_RECIPIENT_PLAN_RESTRICTED, E_EMAIL_SENDING_NOT_READY, ...). The code is
+      // the only part an operator can act on, and it is what email_log keeps:
+      // a bare message string would leave "it failed" with no next step.
+      const code = typeof e?.code === "string" ? e.code : "";
+      const detail = [code, e?.message ?? "send failed"].filter(Boolean).join(": ");
+      return new Response(JSON.stringify({ error: detail, ...(code ? { code } : {}) }), { status: 500, headers: { "content-type": "application/json" } });
     }
   }
 
   // 1. Service binding (preferred): traffic rides Cloudflare's private
   //    network and can only originate from a Worker on the SAME account —
   //    no public internet hop, and the relay's URL never needs to exist.
-  if (env.EMAIL) {
-    return env.EMAIL.fetch("https://osler-email/send", {
+  if (provider === "binding") {
+    return env.EMAIL!.fetch("https://osler-email/send", {
       method: "POST",
       headers: { ...headers, authorization: `Bearer ${env.EMAIL_WORKER_TOKEN ?? ""}` },
       body,
@@ -397,8 +451,8 @@ async function deliver(env: EmailEnv, opts: { to: string; subject: string; text:
   }
 
   // 2. Relay worker over the public internet (cross-account / URL mode).
-  if (env.EMAIL_WORKER_URL && env.EMAIL_WORKER_TOKEN) {
-    const base = env.EMAIL_WORKER_URL.replace(/\/$/, "");
+  if (provider === "relay") {
+    const base = env.EMAIL_WORKER_URL!.replace(/\/$/, "");
     return fetch(`${base}/send`, {
       method: "POST",
       headers: { ...headers, authorization: `Bearer ${env.EMAIL_WORKER_TOKEN}` },
