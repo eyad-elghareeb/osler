@@ -643,6 +643,18 @@ delete globalThis.window;
 eq(X.EXPERIMENTAL_FEATURES.includes("annotations"), true, "the feature is registered by name");
 eq(typeof X.setExperimentalOn, "function", "the flag can be turned on deliberately");
 
+// ── the pen's stored settings ───────────────────────────────────────────────
+// A record written before the pen changed carries opacity 0.9 from the old
+// default, and a stored value outranks a new default for ever: without a
+// migration the reader would keep the lighter pen however the defaults change.
+const oldPen = { colour: "#2f6fed", size: 2, opacity: 0.9, pressure: true, tilt: true, nibAngle: Math.PI / 4 };
+eq(T.readToolSettings(JSON.stringify({ pen: oldPen })).pen.opacity, 1, "an untouched old pen comes back at full opacity");
+eq(T.readToolSettings(JSON.stringify({ pen: oldPen })).pen.tilt, false, "and no pen claims to record tilt any more");
+eq(T.readToolSettings(JSON.stringify({ pen: { ...oldPen, opacity: 0.6 } })).pen.opacity, 0.6, "a pen the student dimmed itself is left alone");
+const written = T.serialiseToolSettings({ ...T.DEFAULT_TOOL_SETTINGS, pen: { ...T.DEFAULT_TOOL_SETTINGS.pen, opacity: 0.9 } });
+eq(T.readToolSettings(written).pen.opacity, 0.9, "and a dimmed pen survives a write and a read, so the migration runs once");
+eq(T.readToolSettings(null).pen.opacity, 1, "a first visit starts at the new pen");
+
 // ── report ──────────────────────────────────────────────────────────────────
 if (failures.length) {
   console.error(`test-annotations: ${failures.length} failure(s)`);

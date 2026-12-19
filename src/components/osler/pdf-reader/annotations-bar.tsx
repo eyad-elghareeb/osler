@@ -120,7 +120,7 @@ function shade(hex: string, towards: "light" | "dark", amount: number): string {
 
 export function AnnotationsBar(props: AnnotationsBarProps) {
   const { tool, onTool, settings, onSettings, toolColours, fingerDraws, onFingerDraws, canUndo, canRedo, onUndo, onRedo, meta, labels } = props;
-  const { colour, size, opacity, pressure, tilt, nibAngle } = settings;
+  const { colour, size, opacity, pressure, nibAngle } = settings;
 
   const [edge, setEdge] = React.useState<BarEdge>("bottom");
   const [minimised, setMinimised] = React.useState(false);
@@ -196,8 +196,8 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
   // would be a row of controls that do not do anything.
   const hasOptions = (id: ToolName) => PEN_TOOLS.some((t) => t.id === id);
 
-  // One switch row. Two of them (pressure, tilt) have to look identical, so
-  // the shape is written once.
+  // One switch row. The pressure switch and the finger switch have to look
+  // identical, so the shape is written once.
   const switchRow = (label: string, on: boolean, toggle: () => void) => (
     <button
       key={label}
@@ -606,10 +606,7 @@ export function AnnotationsBar(props: AnnotationsBarProps) {
                   </label>
                 )}
                 {(tool === "pen" || tool === "pencil") && (
-                  <>
-                    {switchRow(labels.pressure, pressure, () => onSettings({ pressure: !pressure }))}
-                    {switchRow(labels.tilt, tilt, () => onSettings({ tilt: !tilt }))}
-                  </>
+                  switchRow(labels.pressure, pressure, () => onSettings({ pressure: !pressure }))
                 )}
                 <div className="border-t border-white/10 pt-1.5">
                   {switchRow(labels.finger, fingerDraws, () => onFingerDraws(!fingerDraws))}

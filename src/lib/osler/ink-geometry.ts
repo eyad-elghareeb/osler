@@ -231,8 +231,14 @@ export function pressureForTravel(travel: number, nib: number): number {
  *  laid down fast leaves less graphite: the line holds its full weight up to a
  *  normal writing speed, then falls to a floor as the hand flicks. The fall is
  *  squared, so doubling a normal handwriting speed costs only a tenth of the
- *  width and only a real flick reads as thin. */
-export const SPEED_THINNING = { full: 0.35, flick: 1.15, floor: 0.45 };
+ *  width and only a real flick reads as thin.
+ *
+ *  Measured against a pen that does not thin at all (inkline's, which ignores
+ *  speed): at 0.35/1.15/0.45 an ordinary hand writing at about 460 px/s on a
+ *  612 pt page lost 14% of its width, and a flick lost 55%. At 0.55/1.4/0.75
+ *  the same hand loses 1%, and only a real flick thins, to 25%. The floor is
+ *  the number that matters: it is what a fast stroke keeps. */
+export const SPEED_THINNING = { full: 0.55, flick: 1.4, floor: 0.75 };
 
 /** The width multiplier for a hand moving at `speed`, page widths per second. */
 export function speedWidthFactor(speed: number): number {

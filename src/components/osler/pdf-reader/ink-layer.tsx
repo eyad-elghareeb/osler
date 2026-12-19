@@ -287,7 +287,9 @@ function widthFraction(tool: InkToolName, weight: number): number {
         ? Math.max(0.8, weight * 0.7)
         : tool === "chisel"
           ? weight * 1.9
-          : weight;
+          : tool === "pen"
+            ? weight * PEN_WIDTH_SCALE
+            : weight;
   return points / 612;
 }
 
@@ -307,9 +309,27 @@ function tiltGainFor(tool: InkMark["tool"]): number {
  * recorded, rather than a line of one thickness. This is what makes a pencil
  * look like a pencil instead of a wire.
  */
-/** Taper length at each end of a stroke, in multiples of the nib width. */
-const TAPER_START_NIBS = 0.35;
-const TAPER_END_NIBS = 1.0;
+/** Taper length at each end of a stroke, in multiples of the nib width. The
+ *  pen has none at either end; every other tool keeps the lifted-nib taper it
+ *  has always had, so this change is the pen's alone.
+ *
+ *  Measured on the same recorded stroke: at 0.35/1.0 the first sample came out
+ *  0.11 px wide and the last 0.26 px, which is the spike that reads as
+ *  scratchy. A half-nib tail (0.5) only moved that last sample to 0.04 px: it
+ *  is a shorter spike, not a blunt end, because perfect-freehand collapses the
+ *  taper to a point whatever its length. Zero ends the line at the width its
+ *  pressure says, which is what the reference pen does, and a lifted hand still
+ *  thins the tail on its own through the pressure it records. */
+const TAPER_START_NIBS = 0;
+const TAPER_END_NIBS = 0;
+const OTHER_TAPER_NIBS = { start: 0.35, end: 1.0 };
+
+/** The pen draws a fifth heavier than its slider says. The slider has three
+ *  steps and the pen that matches the reference ink needs 2.4 pt where the
+ *  middle step is 2, so the scale sits in the pen's own branch above rather
+ *  than in the slider: 1, 2 and 3 now draw 1.2, 2.4 and 3.6 pt, and every other
+ *  tool is untouched. */
+const PEN_WIDTH_SCALE = 1.2;
 
 function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
   const { points, pressures } = mark;
@@ -324,21 +344,22 @@ function pathFor(mark: InkMark, box: PageBox, nibAngle: number): string {
     samples.push([points[i * 2] * box.width, points[i * 2 + 1] * box.height, pressure * speedWidthFactor(speed)]);
   }
   if (samples.length === 1) samples.push([samples[0][0] + 0.01, samples[0][1] + 0.01, samples[0][2]]);
+  const taper = mark.tool === "pen" || !mark.tool
+    ? { start: TAPER_START_NIBS, end: TAPER_END_NIBS }
+    : OTHER_TAPER_NIBS;
   const outline = getStroke(samples, {
     size,
-    thinning: mark.tapered === false ? 0 : 0.62,
+    // 0.58 against the reference pen's 0.55: the same hand, the same ink.
+    thinning: mark.tapered === false ? 0 : 0.58,
     smoothing: 0.6,
-    streamline: 0.45,
+    // 0.40 follows the hand a little more closely than 0.45 did.
+    streamline: 0.4,
     simulatePressure: !pressures || pressures.length === 0,
-    // The tail of a lifted pen narrows over a distance that scales with the
-    // nib, the way a real one does, instead of stopping square.
-    // How far the ends narrow, in multiples of the nib's own width. Measured on
-    // the rendered stroke at 2x: at 0.35 and 1.0 the head narrows over about 1%
-    // of a 900px stroke and the tail over about 5%, with the body holding its
-    // weight to the last half-nib. Bigger values drew a calligraphic tail that
-    // reads as a brush pen rather than a pencil.
-    start: { taper: size * TAPER_START_NIBS, cap: true },
-    end: { taper: size * TAPER_END_NIBS, cap: true },
+    // How far the ends narrow, in multiples of the nib's own width: the pen
+    // flat at both ends, every other tool as before. Bigger values drew a
+    // calligraphic tail that reads as a brush pen.
+    start: { taper: size * taper.start, cap: true },
+    end: { taper: size * taper.end, cap: true },
   });
   if (outline.length < 3) return "";
   let d = `M ${outline[0][0].toFixed(2)} ${outline[0][1].toFixed(2)} `;
