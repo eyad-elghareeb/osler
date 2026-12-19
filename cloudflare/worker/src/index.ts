@@ -7724,7 +7724,11 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
   if (path.startsWith("/v1/admin/search")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET" && path === "/v1/admin/search/status") {
-      return json(await searchStatus(env.DB, cohortOf(env)), 200, origin, { ...log, cacheControl: "no-store" });
+      // The ceiling is the free plan's by default; a paid instance sets
+      // D1_SIZE_CEILING_MB so the warning keeps meaning something.
+      const ceilingMb = Number.parseInt(String((env as any).D1_SIZE_CEILING_MB ?? ""), 10);
+      const ceilingBytes = Number.isFinite(ceilingMb) && ceilingMb > 0 ? ceilingMb * 1024 * 1024 : undefined;
+      return json(await searchStatus(env.DB, cohortOf(env), { ceilingBytes }), 200, origin, { ...log, cacheControl: "no-store" });
     }
     if (request.method === "POST" && path === "/v1/admin/search/reindex") {
       const body = await readJson(request).catch(() => ({} as any));

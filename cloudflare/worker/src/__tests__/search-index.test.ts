@@ -549,6 +549,46 @@ describe("a refresh that does not finish", () => {
   });
 });
 
+describe("the status reports its own footprint", () => {
+  it("reports stored bytes and the database size, and says ok well under the ceiling", async () => {
+    await publish([STEM_PACK]);
+    await refreshCategory(env, CATEGORY);
+    const status = await searchStatus(env.DB);
+    expect(status.documents).toBe(3);
+    expect(status.documentBytes).toBeGreaterThan(0);
+    expect(status.databaseBytes).toBeGreaterThan(0);
+    expect(status.ceilingBytes).toBe(500 * 1024 * 1024);
+    expect(status.warning).toBe("ok");
+    expect(status.usagePercent).toBeLessThan(1);
+  });
+
+  it("warns as the database approaches the ceiling it was given", async () => {
+    await publish([STEM_PACK]);
+    await refreshCategory(env, CATEGORY);
+    const size = (await searchStatus(env.DB)).databaseBytes ?? 1;
+    // A ceiling this close to the real file size is what an instance near the
+    // limit looks like to this code; the arithmetic is the thing under test,
+    // not the size of a test database.
+    const approaching = await searchStatus(env.DB, "default", { ceilingBytes: Math.ceil(size / 0.75) });
+    expect(approaching.warning).toBe("approaching");
+    const critical = await searchStatus(env.DB, "default", { ceilingBytes: Math.ceil(size / 0.95) });
+    expect(critical.warning).toBe("critical");
+    expect(critical.usagePercent).toBeGreaterThan(90);
+  });
+
+  it("keeps the warning honest when the size cannot be read", async () => {
+    // A database that answers the state query but not the probe: the status
+    // must not report "ok" for a number it never got.
+    const status = await searchStatus({
+      prepare: () => {
+        throw new Error("nope");
+      },
+    } as unknown as D1Database);
+    expect(status.warning).toBeNull();
+    expect(status.databaseBytes).toBeNull();
+  });
+});
+
 describe("the three states, kept apart", () => {
   it("reports 'not built' rather than 'no results' on an index that was never built", async () => {
     const outcome = await searchContent(env, { query: "anything" });

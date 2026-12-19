@@ -73,6 +73,24 @@ const MAX_PACK_BYTES = 8 * 1024 * 1024;
 const BATCH_SIZE = 40;
 
 /**
+ * The D1 free-plan ceiling, per database (docs/hosting-costs.md).
+ *
+ * Search is the only part of this Worker whose footprint grows with what the
+ * owner publishes rather than with how many students use it, so it is the part
+ * that can walk an instance into a wall it cannot see. Reporting the database's
+ * real size against this number is what makes that wall visible before it is hit
+ * rather than after: D1 does not degrade politely at a limit, it starts failing
+ * queries.
+ *
+ * It is a default, not a law: an instance on a paid plan can raise it with
+ * `D1_SIZE_CEILING_MB`, and the report then compares against that instead.
+ */
+export const D1_FREE_CEILING_BYTES = 500 * 1024 * 1024;
+/** Where the status starts saying something. 70% is "plan", 90% is "now". */
+const SIZE_WARN_AT = 0.7;
+const SIZE_CRITICAL_AT = 0.9;
+
+/**
  * The cohort every query in this file is scoped to.
  *
  * A cohort's index is a slice of the same two tables, not a second index: the
@@ -1326,18 +1344,73 @@ async function runMatch(
 }
 
 /** Per-category state for the admin panel. */
-export async function searchStatus(db: D1Database, cohort: string = DEFAULT_COHORT): Promise<{
+export interface SearchStatus {
   categories: Array<{ category: string; indexedAt: number | null; docCount: number; dirty: boolean; lastError: string | null; cappedPacks: number }>;
   documents: number;
-}> {
+  /** Bytes of the text the index itself stores for this cohort (the columns in
+   *  search_docs). The FTS side cannot be separated out of the database file, so
+   *  this is the part we can attribute exactly. */
+  documentBytes: number;
+  /** The whole database, as D1 reports it. This is the number the ceiling
+   *  applies to: D1's limit is per database, not per table. */
+  databaseBytes: number | null;
+  /** The ceiling `usagePercent` and `warning` are measured against. */
+  ceilingBytes: number;
+  usagePercent: number | null;
+  /** "ok" | "approaching" (70%) | "critical" (90%), or null when the size could
+   *  not be read at all — which is itself worth showing rather than showing a
+   *  comforting zero. */
+  warning: "ok" | "approaching" | "critical" | null;
+}
+
+/**
+ * The index's own state, including how big it is getting.
+ *
+ * The size half exists because search is the one thing on this instance that
+ * grows with publishing rather than with use, and the free plan's 500 MB is per
+ * database. An owner should see that number long before D1 starts refusing
+ * writes.
+ */
+export async function searchStatus(
+  db: D1Database,
+  cohort: string = DEFAULT_COHORT,
+  opts?: { ceilingBytes?: number },
+): Promise<SearchStatus> {
   const state = await readState(db, cohort);
   let documents = 0;
+  let documentBytes = 0;
   try {
-    const row = await db.prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ?`).bind(cohort).first<{ n: number }>();
+    const row = await db
+      .prepare(
+        `SELECT COUNT(*) AS n,
+                COALESCE(SUM(LENGTH(title) + LENGTH(title_fold) + LENGTH(snippet)), 0) AS bytes
+           FROM search_docs WHERE cohort_id = ?`,
+      )
+      .bind(cohort)
+      .first<{ n: number; bytes: number }>();
     documents = Number(row?.n ?? 0);
+    documentBytes = Number(row?.bytes ?? 0);
   } catch {
     documents = 0;
+    documentBytes = 0;
   }
+
+  // D1 reports the database size on every result. A SELECT is enough, and it
+  // costs nothing beyond the round trip the status request already makes.
+  let databaseBytes: number | null = null;
+  try {
+    const probe = await db.prepare("SELECT 1 AS one").run();
+    const size = Number((probe.meta as { size_after?: number } | undefined)?.size_after ?? NaN);
+    if (Number.isFinite(size) && size > 0) databaseBytes = size;
+  } catch {
+    databaseBytes = null;
+  }
+
+  const ceilingBytes = opts?.ceilingBytes && opts.ceilingBytes > 0 ? opts.ceilingBytes : D1_FREE_CEILING_BYTES;
+  const usage = databaseBytes == null ? null : databaseBytes / ceilingBytes;
+  const warning: SearchStatus["warning"] =
+    usage == null ? null : usage >= SIZE_CRITICAL_AT ? "critical" : usage >= SIZE_WARN_AT ? "approaching" : "ok";
+
   return {
     categories: state.map((s) => ({
       category: s.category,
@@ -1350,6 +1423,11 @@ export async function searchStatus(db: D1Database, cohort: string = DEFAULT_COHO
       cappedPacks: Number((s as any).capped_packs ?? 0),
     })),
     documents,
+    documentBytes,
+    databaseBytes,
+    ceilingBytes,
+    usagePercent: usage == null ? null : Math.round(usage * 1000) / 10,
+    warning,
   };
 }
 
