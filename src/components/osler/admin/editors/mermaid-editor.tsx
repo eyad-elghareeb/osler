@@ -58,6 +58,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { MOTION_TRANSITION, MOTION_SPRING, MOTION_DURATION, MOTION_EASE_CSS } from "@/lib/osler/motion";
+import { renderMermaidInFrame } from "@/lib/osler/mermaid-frame";
 
 // ── Data model ─────────────────────────────────────────────────────────────
 
@@ -324,45 +325,21 @@ function getTheme(): "default" | "dark" {
   return document.documentElement.classList.contains("dark") ? "dark" : "default";
 }
 
-let mermaidPromise: Promise<typeof import("mermaid")> | null = null;
-
-function loadMermaid(): Promise<typeof import("mermaid")> {
-  if (!mermaidPromise) {
-    mermaidPromise = import("mermaid").then((mod) => {
-      const m = mod.default;
-      m.initialize({
-        startOnLoad: false,
-        theme: getTheme(),
-        securityLevel: "strict",
-        fontFamily: "var(--font-sans, Geist, system-ui, sans-serif)",
-      });
-      return mod;
-    });
-  }
-  return mermaidPromise;
-}
-
 /**
- * Render mermaid source to an SVG string. Shared by the modal preview and the
- * inline editor rendering. Re-initializes mermaid with the current theme
- * before each render so a theme switch is picked up immediately.
+ * Render mermaid source to an SVG string. Shared by the modal preview, the
+ * inline editor rendering and the article view.
+ *
+ * The engine runs in a sandboxed iframe (public/mermaid-frame.html, driven by
+ * src/lib/osler/mermaid-frame.ts) rather than in this document: Mermaid needs
+ * `eval`, and keeping `'unsafe-eval'` on the app for its sake gave every other
+ * page a string-to-code gadget. The render stays asynchronous, so callers
+ * await it exactly as before.
  */
 export async function renderMermaidToSvg(code: string): Promise<string> {
-  const mod = await loadMermaid();
-  const m = mod.default;
-  m.initialize({
-    startOnLoad: false,
+  return renderMermaidInFrame(code, {
     theme: getTheme(),
-    securityLevel: "strict",
     fontFamily: "var(--font-sans, Geist, system-ui, sans-serif)",
   });
-  const renderId = `mermaid-render-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    const { svg } = await m.render(renderId, code.trim() || "graph TD\n  A --> B");
-    return svg;
-  } finally {
-    document.getElementById(renderId)?.remove();
-  }
 }
 
 // ── Inline editable label ──────────────────────────────────────────────────

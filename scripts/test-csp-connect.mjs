@@ -28,20 +28,27 @@ const check = (pass, label, detail = "") => {
 /** The headers of the `/*` block, which Cloudflare Pages applies to every
  *  response. Read from the file, never copied: a test that restates the
  *  headers cannot catch the headers changing. */
+/**
+ * The headers a browser gets for a page, from every `/*` block in the file.
+ *
+ * There is more than one now: the generated CSP block lives at the end of
+ * public/_headers (scripts/build-csp-headers.mjs writes it there), and Pages
+ * applies every matching block. Reading only the first one is how this test
+ * missed the policy entirely once it moved.
+ */
 export function globalHeaders(text) {
   const headers = {};
-  let inside = false;
-  for (const line of text.split("\n")) {
-    if (line.trim() === "/*") {
-      inside = true;
-      continue;
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() !== "/*") continue;
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = lines[j];
+      if (!line.trim()) continue;
+      if (!/^\s/.test(line)) break; // the next block's selector
+      if (line.trim().startsWith("#")) continue;
+      const match = /^\s+([A-Za-z-]+):\s*(.+)$/.exec(line);
+      if (match) headers[match[1].toLowerCase()] = match[2].trim();
     }
-    if (!inside) continue;
-    if (!line.trim()) continue;
-    if (!/^\s/.test(line)) break; // the next block's selector
-    if (line.trim().startsWith("#")) continue;
-    const match = /^\s+([A-Za-z-]+):\s*(.+)$/.exec(line);
-    if (match) headers[match[1].toLowerCase()] = match[2].trim();
   }
   return headers;
 }

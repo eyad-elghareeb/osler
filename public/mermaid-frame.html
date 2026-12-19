@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Osler diagram renderer</title>
+<!--
+  The sandboxed Mermaid renderer.
+
+  Mermaid is the only thing in this app that needs `eval`: its bundle builds
+  functions at runtime. Rather than keep `'unsafe-eval'` on the whole app, this
+  document owns it — it is loaded in an iframe with `sandbox="allow-scripts"`
+  and NO `allow-same-origin`, so:
+
+    * its origin is opaque: it cannot read the app's DOM, localStorage, IndexedDB
+      or cookies, and cannot reach the parent except by postMessage;
+    * `connect-src 'none'` in its own CSP block (public/_headers) means it has
+      no network at all — no exfiltration path even if a diagram were malicious;
+    * it runs one job at a time and answers with a string.
+
+  The parent (src/lib/osler/mermaid-frame.ts) checks `event.source` before it
+  trusts an answer, matches the answer to the request id, and sanitises the SVG
+  it gets back.
+
+  The driver is a separate file so this document needs no 'unsafe-inline'.
+  /vendor/mermaid.min.js is copied from node_modules by
+  scripts/copy-mermaid-vendor.mjs at build time (it is not committed).
+-->
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; }
+  /* Mermaid measures text with the real font, so the frame has to inherit the
+     app's stack or every diagram re-measures differently in the preview. */
+  body { font-family: var(--osler-font, Geist, system-ui, sans-serif); }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script src="/vendor/mermaid.min.js"></script>
+<script src="/vendor/mermaid-frame.js"></script>
+</body>
+</html>

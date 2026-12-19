@@ -8,6 +8,7 @@
  */
 
 import * as React from "react";
+import { renderMermaidInFrame } from "@/lib/osler/mermaid-frame";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -78,23 +79,19 @@ function MermaidPreviewBlock({ code }: { code: string }) {
   const [error, setError] = React.useState<string>("");
   React.useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const mod = await import("mermaid");
-        const m = mod.default;
-        m.initialize({
-          startOnLoad: false,
-          theme: document.documentElement.classList.contains("dark") ? "dark" : "default",
-          securityLevel: "strict",
-        });
-        const id = `preview-md-${Math.random().toString(36).slice(2, 10)}`;
-        const { svg: out } = await m.render(id, code.trim());
-        if (!cancelled) { setSvg(out); setError(""); }
-        document.getElementById(id)?.remove();
-      } catch (err: any) {
-        if (!cancelled) setError(String(err?.message ?? err));
-      }
-    })();
+    // The engine lives in a sandboxed iframe (see lib/osler/mermaid-frame.ts):
+    // Mermaid needs eval, and the app runs without 'unsafe-eval'. The render is
+    // asynchronous; the placeholder below is what the editor shows meanwhile.
+    renderMermaidInFrame(code.trim())
+      .then((out) => {
+        if (cancelled) return;
+        setSvg(out);
+        setError("");
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(String((err as { message?: string })?.message ?? err));
+      });
     return () => { cancelled = true; };
   }, [code]);
   if (error) {
