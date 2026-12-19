@@ -684,8 +684,9 @@ Learn sub-views (Library, Flashcards, OSCE, Videos) support iOS-style swipe-back
 
 ### Testing
 
-- **No test framework is configured.** There are no test files, no test runner config, and no test scripts.
-- There are no CI workflows in this repo.
+- **The gate is `npm run prebuild`** — it runs every `test:*` and `audit:*` script in `package.json` (about 140 of them) in one sweep. `npx tsc --noEmit` and `npx eslint <files>` run alongside it.
+- **The worker has its own vitest suite** under `cloudflare/worker` (`npm test` there), separate from the root sweep.
+- **CI lives in `.github/workflows/`** — `ci.yml` on every push, plus `deploy.yml`, `migrate.yml`, `release.yml` and `update.yml`, guarded to `main` by `scripts/deploy-guard.mjs` and `scripts/migrate-guard.mjs`.
 
 ---
 
@@ -843,10 +844,10 @@ Scheduled exams are a **4th tab inside the QBank hub** (`HomeTab = "content" | "
 
 | View | Component | Handles |
 |---|---|---|
-| Quiz/Bank/Written | `src/components/osler/qbank-studio.tsx` (2,244 lines, plus the tabs under `qbank/`) | Unified quiz engine, adaptive UI per type |
-| Flashcards | `src/components/osler/flashcard-studio.tsx` (2,560 lines) | Deck browser + spaced repetition |
-| OSCE | `src/components/osler/osce-studio.tsx` (2,844 lines) | Clinical OSCE simulator + AI voice interaction |
-| Videos | `src/components/osler/videos-studio.tsx` (2,332 lines) | Video player with YouTube/Plyr/Invidious |
+| Quiz/Bank/Written | `src/components/osler/qbank-studio.tsx` (~2,200 lines, plus the tabs under `qbank/`) | Session orchestrator; screens live in `qbank/` |
+| Flashcards | `src/components/osler/flashcard-studio/` (~2,810 lines) | Deck browser + spaced repetition; hooks, rate bar and Anki dialog are their own files |
+| OSCE | `src/components/osler/osce-studio.tsx` (~2,610 lines) | Clinical OSCE simulator + AI voice interaction; the debrief is `osce-studio/debrief.tsx` |
+| Videos | `src/components/osler/videos-studio/` (~2,430 lines) | Video player with YouTube/Plyr/Invidious; player, controls and thumbnail are their own files |
 
 ### Viewport quirks
 
