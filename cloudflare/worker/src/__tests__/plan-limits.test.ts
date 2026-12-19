@@ -80,7 +80,7 @@ describe("what the flag moves", () => {
   });
 
   it("leaves the security-shaped rate-limit buckets alone on any plan", async () => {
-    const { PLAN_FIXED_BUCKETS } = await import("../index");
+    const { PLAN_FIXED_BUCKETS } = await import("../rate-limit");
     const { RATE_LIMIT_MAX } = await import("../rate-buckets");
     // Brute-force resistance, bot-check and credential mints, and the exam
     // hall's per-user budget are security numbers: a bigger plan does not make

@@ -34,8 +34,48 @@
 //   * Audit log uses HMAC chain for tamper evidence.
 // ---------------------------------------------------------------------------
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+import {
+  b64url,
+  unb64url,
+  sha256,
+  hmac,
+  timingSafeEqual,
+  passwordHash,
+  passwordMatches,
+  verifyDummyPassword,
+  encryptField,
+  decryptField,
+  encoder,
+  decoder,
+  now,
+  id,
+} from "./core";
+import type { Env, UserRow, SessionRow, Session, Logger } from "./env";
+import { SYNC_SHARD_COUNT, allSyncDbs, boundSyncDbs, d1ShardCount, D1_FREE_TIER_DB_BYTES, ensureShardSchema, syncDb, syncShardForUserId, telemetryDb, userSyncShard } from "./d1";
+import { RATE_LIMIT_WINDOW_MS, adminRateBucket, loginFailureClear, loginFailureRecord, loginLockoutCheck, LOGIN_LOCKOUT_MS, rateLimit, rateLimitUser } from "./rate-limit";
+
+import {
+  createLogger,
+  stampServerTiming,
+  json,
+  responseHeaders,
+  cors,
+  requestOrigins,
+  requestOrigin,
+  originConfigError,
+  clientIp,
+  clampPageSize,
+  requestBodyText,
+  readJson,
+  readBodyOrNull,
+  readJsonBody,
+  readJsonLarge,
+  safeParseJSON,
+  jsonDepth,
+  SECURITY_HEADERS,
+  validate,
+} from "./http";
+
 import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, type SyncKind } from "./sync-docs";
 import { instanceHealth } from "./instance-health";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
@@ -173,7 +213,6 @@ import {
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
-const PASSWORD_ITERATIONS = 100_000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // After a session token's JWT `exp` passes, it may still be rotated through
 /** Live/voice models the app offers (mirrors src/lib/osler/gemini-models.ts). */
@@ -217,8 +256,6 @@ const HANDOFF_TTL_MS = 5 * 60 * 1000;
 // Worker's clock when validating `exp` on the Google id_token.
 const GOOGLE_CLOCK_SKEW_MS = 60 * 1000;
 
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_BUCKETS = new Map<string, { count: number; expiresAt: number }>();
 
 const MAX_SESSIONS_PER_USER = 12;
 const AUDIT_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
@@ -373,111 +410,6 @@ let googleKeys: { expiresAt: number; keys: JsonWebKey[] } = { expiresAt: 0, keys
 
 // ─── Env type ────────────────────────────────────────────────────────────────
 
-interface Env {
-  DB: D1Database;
-  /** REQUIRED for exam mode — dedicated exams database holding exams,
-   *  exam_attempts and exam_question_stats (see src/exams.ts examDb). When
-   *  it is not bound, every /v1/exams* route answers 503
-   *  exams_not_configured and the frontend hides exams behind the
-   *  engines.exam config flag. Gives exams their own 500 MB free-tier
-   *  storage ceiling and keeps hall-burst autosave/grading traffic out of
-   *  the core database's path. */
-  EXAMS_DB?: D1Database;
-  /** Optional sync shard pool — progress_documents is partitioned user-by-user
-   *  across up to SYNC_SHARD_COUNT databases; users.sync_shard (core) names the
-   *  owner. All six absent ⇒ progress_documents stays in DB (single-database
-   *  mode). See wrangler.toml "Optional D1 shards" + `npm run db:shard`. */
-  DB_SYNC_1?: D1Database;
-  DB_SYNC_2?: D1Database;
-  DB_SYNC_3?: D1Database;
-  DB_SYNC_4?: D1Database;
-  DB_SYNC_5?: D1Database;
-  DB_SYNC_6?: D1Database;
-  /** Optional telemetry shard — holds analytics_events, question_choice_*,
-   *  and daily_counters. Absent ⇒ telemetry stays in DB (single-database
-   *  mode). */
-  DB_TELEMETRY?: D1Database;
-  CONTENT?: R2Bucket;
-  /** Static export served by this same Worker (worker-only hosting, see
-   *  wrangler.toml `[assets]` and src/static-assets.ts). Absent on instances
-   *  that still host the frontend on Pages: the RSC dot-path rewrite and the
-   *  HTML 404 page then do nothing and API 404s stay JSON. */
-  ASSETS?: Fetcher;
-  /** Optional second bucket the content backup copies into. Absent means
-   *  content has no second copy, which the admin surface says plainly rather
-   *  than reporting a backup that never happened. */
-  CONTENT_BACKUP?: R2Bucket;
-  /** Optional KV read-through cache for the admin config document. Absent ⇒
-   *  config is read from R2 exactly as before. Never used for auth/sessions. */
-  CONFIG_CACHE?: KVNamespace;
-  /** Optional Analytics Engine sink for client telemetry. D1 stays the
-   *  authoritative store for admin panels; this is an additive write path. */
-  TELEMETRY_AE?: AnalyticsEngineDataset;
-  /** Optional Queue producer for email fan-out. Absent ⇒ inline delivery. */
-  EMAIL_QUEUE?: Queue<EmailJob>;
-  /** Realtime poke hub (per-user Durable Object). Optional binding: instances
-   *  that never applied the DO migration keep working — sync still runs over
-   *  plain HTTP (push + foreground pull), just without instant pokes. */
-  USER_SYNC_HUB?: DurableObjectNamespace<UserSyncHub>;
-  JWT_SECRET: string;
-  /** The version the running bundle was built from, set at deploy time by
-   *  the deploy script. Absent on an instance deployed before this existed,
-   *  which reads as unknown rather than as an error. */
-  BUILD_VERSION?: string;
-  AUDIT_HMAC_KEY?: string;
-  ALLOWED_ORIGIN: string;
-  TURNSTILE_ENABLED?: string;
-  TURNSTILE_SECRET_KEY?: string;
-  WORKER_URL: string;
-  /** Per-invocation subrequest budget for bulk admin work. Optional — absent
-   *  means the free-safe default (see backfill-scope.ts opBudget). Paid
-   *  instances (≈1000 subrequests/invocation) should set ~800 so large
-   *  imports converge in a handful of runs instead of dozens. */
-  BULK_OP_BUDGET?: string;
-  GOOGLE_CLIENT_ID?: string;
-  GOOGLE_CLIENT_SECRET?: string;
-  RESEND_API_KEY?: string;
-  EMAIL_FROM?: string;
-  /** Optional service binding to the Gmail relay worker (same-account
-   *  deploys). Preferred over EMAIL_WORKER_URL: traffic rides Cloudflare's
-   *  private network and cannot originate from another account. */
-  EMAIL?: Fetcher;
-  /** Native Cloudflare Email Sending binding (highest precedence). */
-  EMAIL_SEND?: { send(message: { to: string; from: string; subject: string; text: string; html: string }): Promise<{ messageId: string }> };
-  /** Gmail SMTP relay worker (cloudflare/email-worker) base URL. Takes
-   *  precedence over Resend when both are configured. */
-  EMAIL_WORKER_URL?: string;
-  /** Shared bearer token the relay worker validates (its EMAIL_TOKEN secret). */
-  EMAIL_WORKER_TOKEN?: string;
-  APP_ORIGIN?: string;
-  GEMINI_ENCRYPTION_KEY?: string;
-  CONTENT_ONLY_MANAGED?: string | boolean;
-  /** Minimum respondents before students see peer percentages (default 5). */
-  QBANK_STATS_MIN_SAMPLE?: string;
-  /** Cloudflare account ID (32 hex chars) for live GraphQL usage queries. */
-  CF_ACCOUNT_ID?: string;
-  CLOUDFLARE_ACCOUNT_ID?: string;
-  /** API token with Account Analytics:Read (a SECRET — set via
-   *  `wrangler secret put CF_ANALYTICS_TOKEN`, never in wrangler.toml).
-   *  Enables live quota numbers in GET /v1/admin/analytics/cloudflare-limits;
-   *  without it the endpoint serves D1-derived estimates. */
-  CF_ANALYTICS_TOKEN?: string;
-  CLOUDFLARE_API_TOKEN?: string;
-  CF_API_TOKEN?: string;
-  CLOUDFLARE_ANALYTICS_TOKEN?: string;
-  /** R2 bucket name for live ops/storage queries (default "osler-content"). */
-  CF_R2_BUCKET?: string;
-  CLOUDFLARE_R2_BUCKET?: string;
-  R2_BUCKET?: string;
-  /** The cohort this request belongs to, set once at the top of fetch() by
-   *  withCohort(). Absent only on the paths that never resolved one (the
-   *  cron handler before it scopes an iteration, tests that build an env by
-   *  hand), which read as the default cohort. Never set from a client. */
-  COHORT?: string;
-  /** The instance's default cohort — the one the bare host serves and the one
-   *  whose storage keys carry no prefix. */
-  COHORT_DEFAULT?: string;
-}
 
 // ── D1 shard routing ─────────────────────────────────────────────────────────
 //
@@ -498,62 +430,14 @@ interface Env {
 // deterministically by hash of their id. Six shards × 500 MB free-tier
 // ceiling ≈ 2.5 GB of usable sync storage.
 
-/** Number of sync shard databases in the pool. */
-const SYNC_SHARD_COUNT = 6;
 
-/** The sync shard bindings actually present in this deployment. */
-function boundSyncDbs(env: Env): D1Database[] {
-  return [env.DB_SYNC_1, env.DB_SYNC_2, env.DB_SYNC_3, env.DB_SYNC_4, env.DB_SYNC_5, env.DB_SYNC_6]
-    .filter((db): db is D1Database => !!db);
-}
 
-/** Every sync shard a whole-pool scan must cover (single DB when unsharded). */
-function allSyncDbs(env: Env): D1Database[] {
-  const bound = boundSyncDbs(env);
-  return bound.length ? bound : [env.DB];
-}
 
-/** The sync shard database that owns `shard`'s users. Out-of-range or
- *  partial bindings fold into the bound pool rather than failing. */
-function syncDb(env: Env, shard: number): D1Database {
-  const bound = boundSyncDbs(env);
-  if (bound.length === 0) return env.DB;
-  const n = Number.isInteger(shard) && shard >= 1 ? shard : 1;
-  return bound[(n - 1) % bound.length];
-}
 
-/** The shard number recorded on a user row, normalized for pre-backfill
- *  rows (sync_shard is NULL until `npm run db:shard` assigns it). */
-function userSyncShard(user: { sync_shard?: number | null }): number {
-  const n = Number(user?.sync_shard);
-  return Number.isInteger(n) && n >= 1 && n <= SYNC_SHARD_COUNT ? n : 1;
-}
 
-/** Deterministic user→shard assignment (djb2 over the user id). MUST stay
- *  in sync with the copy in scripts/shard-d1.mjs — both decide where a
- *  user's rows live. */
-function syncShardForUserId(id: string): number {
-  let h = 5381;
-  for (let i = 0; i < id.length; i++) h = ((h * 33) ^ id.charCodeAt(i)) >>> 0;
-  return (h % SYNC_SHARD_COUNT) + 1;
-}
 
-/** Telemetry shard: analytics_events, question_choice_* + their daily
- *  write-cap counters (counters are bumped in the same batch as the
- *  telemetry rows they guard, so they must share its database). */
-function telemetryDb(env: Env): D1Database {
-  return env.DB_TELEMETRY ?? env.DB;
-}
 
-/** Free-tier storage ceiling per D1 database. */
-const D1_FREE_TIER_DB_BYTES = 500 * 1024 * 1024;
 
-/** Number of D1 databases this deployment binds (1 unsharded, up to 9
- *  fully sharded: core + exams + 6 sync + telemetry). Only the STORAGE
- *  quota scales with this. */
-function d1ShardCount(env: Env): number {
-  return 1 + (env.EXAMS_DB ? 1 : 0) + boundSyncDbs(env).length + (env.DB_TELEMETRY ? 1 : 0);
-}
 
 // ── Shard schema bootstrap ───────────────────────────────────────────────────
 //
@@ -566,599 +450,51 @@ function d1ShardCount(env: Env): number {
 // Migrations remain the source of truth (`npm run db:migrate:shards`) — the
 // bootstrap only guarantees the worker never hard-fails on an empty shard.
 
-const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
-  sync: [
-    `CREATE TABLE IF NOT EXISTS progress_documents (
-  user_id TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  payload TEXT NOT NULL,
-  compressed INTEGER NOT NULL DEFAULT 0,
-  raw_bytes INTEGER NOT NULL DEFAULT 0,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (user_id, kind)
-)`,
-    `CREATE TABLE IF NOT EXISTS sync_document_snapshots (
-  user_id TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  updated_at INTEGER NOT NULL,
-  PRIMARY KEY (user_id, kind)
-) WITHOUT ROWID`,
-  ],
-  telemetry: [
-    `CREATE TABLE IF NOT EXISTS analytics_events (
-  id           TEXT PRIMARY KEY,
-  session_id   TEXT NOT NULL,
-  event_type   TEXT NOT NULL CHECK (event_type IN (
-    'page_view', 'web_vital', 'js_error', 'api_call', 'route_change', 'ping'
-  )),
-  path         TEXT,
-  metric_name  TEXT,
-  value        REAL,
-  detail       TEXT,
-  browser      TEXT,
-  device       TEXT,
-  connection   TEXT,
-  created_at   INTEGER NOT NULL
-)`,
-    // D1 bills INDEX MAINTENANCE as rows written, so every secondary index on
-    // the highest-insert table costs ~1 billed row per event forever. The
-    // two indexes below are the only ones any query actually uses (every
-    // panel filters by a time window, most by event type first). The former
-    // session / path / (event_type, metric_name) indexes are no longer
-    // created here; dropping the ones that still exist on the live table is
-    // `npm run drop:analytics-indexes`, a measured operator step — Cloudflare
-    // documents DDL write cost as "may contribute a mix of read and write
-    // rows", so a bootstrap or migration would spend it blind on whatever day
-    // a deploy runs. 2026-10-30 quota audit: those three indexes tripled the
-    // account's analytics write bill while no panel needed them (metric_name
-    // and path filter inside small typed windows; session_id is only ever
-    // COUNT(DISTINCT)-ed over a time window, which the created_at index
-    // serves).
-    "CREATE INDEX IF NOT EXISTS analytics_events_type_time ON analytics_events(event_type, created_at DESC)",
-    "CREATE INDEX IF NOT EXISTS analytics_events_time      ON analytics_events(created_at DESC)",
-    // Presence heartbeats live in a compact two-column table instead of
-    // becoming analytics_events rows: 1 billed write per ping instead of
-    // ~4, a couple hundred live rows for the "visitors now" count, and no
-    // extra index maintenance (WITHOUT ROWID + text PK only). Rows are cron
-    // pruned after 24h, so the table never grows past one row per
-    // tab-session seen that day.
-    `CREATE TABLE IF NOT EXISTS analytics_presence (
-  session_id TEXT PRIMARY KEY,
-  last_seen  INTEGER NOT NULL
-) WITHOUT ROWID`,
-    `CREATE TABLE IF NOT EXISTS question_choice_stats (
-  uid           TEXT NOT NULL,
-  qid           TEXT NOT NULL,
-  choice        INTEGER NOT NULL,
-  options_count INTEGER NOT NULL DEFAULT 0,
-  count         INTEGER NOT NULL DEFAULT 0,
-  updated_at    INTEGER NOT NULL,
-  PRIMARY KEY (uid, qid, choice)
-)`,
-    "CREATE INDEX IF NOT EXISTS question_choice_stats_updated ON question_choice_stats(updated_at)",
-    `CREATE TABLE IF NOT EXISTS question_choice_respondents (
-  aid        TEXT NOT NULL,
-  uid        TEXT NOT NULL,
-  qid        TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY (aid, uid, qid)
-)`,
-    "CREATE INDEX IF NOT EXISTS question_choice_respondents_created ON question_choice_respondents(created_at)",
-    `CREATE TABLE IF NOT EXISTS daily_counters (
-  name TEXT NOT NULL,
-  day  TEXT NOT NULL,
-  n    INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (name, day)
-)`,
-    // Permanent daily rollup of the raw event stream: the cron finalizes
-    // closed UTC days into it (earliest ~01:00 after the day ends - ingest
-    // clamps client timestamps to the last hour), and raw events prune after
-    // 30 days - the rollup is what keeps all-time aggregate statistics alive
-    // after the raw rows are gone.
-    `CREATE TABLE IF NOT EXISTS analytics_daily (
-  day        TEXT NOT NULL,
-  event_type TEXT NOT NULL,
-  events     INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (day, event_type)
-)`,
-    // One row per UTC day: the day's COUNT(DISTINCT session_id), finalized by
-    // the same cron window as analytics_daily. Lets the admin overview total
-    // range sessions over ~30 rollup rows instead of a COUNT(DISTINCT) scan
-    // of raw events (previously ~100K rows read per 30d call). Days predating
-    // this table stay at 0 - meaningfully-priced ranges start when it did.
-    `CREATE TABLE IF NOT EXISTS analytics_day_stats (
-  day      TEXT NOT NULL PRIMARY KEY,
-  sessions INTEGER NOT NULL DEFAULT 0
-) WITHOUT ROWID`,
-    // Rollup progress marker: every day <= last_day is fully reflected in
-    // analytics_daily and is never rescanned by the cron.
-    `CREATE TABLE IF NOT EXISTS analytics_rollup_state (
-  id       INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
-  last_day TEXT NOT NULL
-)`,
-    // Precomputed student-facing choice stats. The 12h cron refreshes each
-    // pack's JSON blob from question_choice_stats; students read ONLY this
-    // table instead of aggregating raw counters on every request.
-    `CREATE TABLE IF NOT EXISTS question_choice_stats_cache (
-  uid                TEXT NOT NULL PRIMARY KEY,
-  stats              TEXT NOT NULL,
-  percentages        TEXT NOT NULL,
-  computed_at        INTEGER NOT NULL,
-  source_max_updated INTEGER NOT NULL,
-  min_sample         INTEGER NOT NULL DEFAULT 0
-) WITHOUT ROWID`,
-    // Per-item question quality, derived from finished study sessions (see
-    // migrations-telemetry/0008). WITHOUT ROWID + a composite primary key is
-    // the only index the panels need, so a counter update bills ONE row
-    // written instead of the ~4 a rowid table with two indexes carries.
-    `CREATE TABLE IF NOT EXISTS question_item_stats (
-  pack_uid       TEXT NOT NULL,
-  item_id        TEXT NOT NULL,
-  attempts       INTEGER NOT NULL DEFAULT 0,
-  correct        INTEGER NOT NULL DEFAULT 0,
-  wrong          INTEGER NOT NULL DEFAULT 0,
-  skipped        INTEGER NOT NULL DEFAULT 0,
-  ms_sum         INTEGER NOT NULL DEFAULT 0,
-  ms_count       INTEGER NOT NULL DEFAULT 0,
-  flag_count     INTEGER NOT NULL DEFAULT 0,
-  revealed_count INTEGER NOT NULL DEFAULT 0,
-  options_json   TEXT NOT NULL DEFAULT '[]',
-  time_json      TEXT NOT NULL DEFAULT '[]',
-  updated_at     INTEGER NOT NULL,
-  PRIMARY KEY (pack_uid, item_id)
-) WITHOUT ROWID`,
-    `CREATE TABLE IF NOT EXISTS question_item_sources (
-  user_id    TEXT NOT NULL,
-  session_id TEXT NOT NULL,
-  pack_uid   TEXT NOT NULL DEFAULT '',
-  items      INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  PRIMARY KEY (user_id, session_id)
-) WITHOUT ROWID`,
-    "CREATE INDEX IF NOT EXISTS question_item_sources_created ON question_item_sources(created_at)",
-    `CREATE TABLE IF NOT EXISTS analytics_job_state (
-  name       TEXT NOT NULL PRIMARY KEY,
-  value      TEXT NOT NULL DEFAULT '',
-  updated_at INTEGER NOT NULL
-) WITHOUT ROWID`,
-  ],
-};
 
-const SHARD_SCHEMA_MIGRATIONS: Record<"sync" | "telemetry", string[]> = {
-  // Best-effort ALTERs that bring shard tables created by the CREATE block
-  // (or by an older worker build) up to the current shape. SQLite has no
-  // `ADD COLUMN IF NOT EXISTS`, so these are run OUTSIDE the main batch with
-  // failures swallowed - a "duplicate column" error means the migration
-  // already applied (migrations remain the source of truth); any other
-  // failure surfaces on the real query. Keep byte-identical with
-  // migrations-sync/ + migrations/.
-  //
-  // The telemetry DROP INDEX statements for the three unserved analytics_events
-  // indexes are deliberately NOT here: Cloudflare documents DDL as "may
-  // contribute a mix of read and write rows" and does not say how many, so a
-  // bootstrap that ran them on a 200K-row table would spend an unknown slice of
-  // the account's 100K/day write budget on a deploy. They ship as
-  // `npm run drop:analytics-indexes` instead — one statement at a time, with
-  // D1's reported rows_written printed after each, so the operator sees the
-  // bill before paying the rest.
-  sync: ["ALTER TABLE progress_documents ADD COLUMN record_count INTEGER NOT NULL DEFAULT 0"],
-  telemetry: [],
-};
 
-const shardSchemaReady: Partial<Record<string, Promise<void>>> = {};
 
-/** Idempotently create the shard's tables if missing (once per isolate).
- *  Sync bootstrap applies per pool shard (`index`); telemetry is a single
- *  database. Rejects only when the database itself is unreachable — a
- *  missing schema heals here, a dead binding still fails loudly on the
- *  real query. */
-function ensureShardSchema(env: Env, kind: "sync" | "telemetry", index = 1): Promise<void> {
-  const key = `${kind}:${index}`;
-  const cached = shardSchemaReady[key];
-  if (cached) return cached;
-  const db = kind === "sync" ? syncDb(env, index) : telemetryDb(env);
-  const alters = SHARD_SCHEMA_MIGRATIONS[kind].map((sql) =>
-    db.prepare(sql).run().catch(() => undefined),
-  );
-  const run = Promise.all([db.batch(SHARD_SCHEMA_SQL[kind].map((sql) => db.prepare(sql))), ...alters]).then(() => undefined);
-  shardSchemaReady[key] = run;
-  // A failed bootstrap is never cached — the next request retries, so a
-  // transient D1 blip can't wedge the isolate until recycle.
-  run.catch(() => { delete shardSchemaReady[key]; });
-  return run;
-}
 
 function isManagedOnly(env: Env): boolean {
   return env.CONTENT_ONLY_MANAGED === "true" || env.CONTENT_ONLY_MANAGED === "1" || env.CONTENT_ONLY_MANAGED === true;
 }
 
-interface UserRow {
-  id: string;
-  username: string;
-  email: string | null;
-  display_name: string;
-  password_hash: string;
-  password_salt: string;
-  role: string;
-  has_password?: number;
-  created_at: number;
-  updated_at: number;
-  gemini_api_key?: string | null;
-  gemini_model?: string | null;
-  gemini_max_wait?: number | null;
-  email_verified_at?: number | null;
-  cohort_id?: string | null;
-  /** Which sync shard owns this user's progress_documents (1-based).
-   *  NULL until `npm run db:shard` assigns it — treated as shard 1. */
-  sync_shard?: number | null;
-}
 
-interface SessionRow {
-  sessionId: string;
-  user: UserRow;
-}
-type Session = SessionRow;
 
-interface Logger {
-  info: (msg: string, extra?: Record<string, unknown>) => void;
-  warn: (msg: string, extra?: Record<string, unknown>) => void;
-  error: (msg: string, extra?: Record<string, unknown>) => void;
-  requestId: string;
-  /** Monotonic-ish ms stamp taken when the request entered `fetch`. Carried on
-   *  the logger so any response helper can report how long the WORKER spent,
-   *  independently of how long the client waited to receive it. */
-  startedAt: number;
-}
 
 // ─── Utility ─────────────────────────────────────────────────────────────────
 
-const now = () => Date.now();
-const id = () => crypto.randomUUID();
 
-function b64url(bytes: ArrayBuffer | Uint8Array): string {
-  const arr = new Uint8Array(bytes);
-  let str = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < arr.length; i += chunk) {
-    str += String.fromCharCode.apply(null, [...arr.subarray(i, i + chunk)]);
-  }
-  return btoa(str).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-}
 
-function unb64url(value: string): Uint8Array {
-  const decoded = atob(value.replaceAll("-", "+").replaceAll("_", "/") + "===".slice((value.length + 3) % 4));
-  const bytes = new Uint8Array(decoded.length);
-  for (let i = 0; i < decoded.length; i += 1) bytes[i] = decoded.charCodeAt(i);
-  return bytes;
-}
 
-async function sha256(value: string): Promise<string> {
-  return b64url(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
-}
 
-async function hmac(value: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return b64url(await crypto.subtle.sign("HMAC", key, encoder.encode(value)));
-}
 
-/** Constant-time string comparison (used for HMAC signatures). */
-function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < a.length; i += 1) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return mismatch === 0;
-}
 
-async function passwordHash(password: string, salt?: string) {
-  const s = salt || b64url(crypto.getRandomValues(new Uint8Array(16)));
-  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: unb64url(s), iterations: PASSWORD_ITERATIONS }, key, 256);
-  return { salt: s, hash: b64url(bits) };
-}
 
-async function passwordMatches(password: string, salt: string, expected: string): Promise<boolean> {
-  const actual = (await passwordHash(password, salt)).hash;
-  if (actual.length !== expected.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < actual.length; i += 1) mismatch |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
-  return mismatch === 0;
-}
 
-// Uniform timing for login of unknown accounts. The real path runs a ~100ms
-// PBKDF2 derive before answering; without this, a missing-username attempt
-// returns instantly and leaks whether an account exists over a network link.
-// We burn the same derive against a fixed dummy credential so both paths cost
-// the same wall-clock time. The dummy entry is lazily derived once.
-let dummyPasswordCredentials: { hash: string; salt: string } | null = null;
-async function verifyDummyPassword(password: string): Promise<void> {
-  if (!dummyPasswordCredentials) dummyPasswordCredentials = await passwordHash("verify-dummy-password");
-  await passwordMatches(password, dummyPasswordCredentials.salt, dummyPasswordCredentials.hash);
-}
 
 // ─── Field-level encryption (AEAD AES-256-GCM) ───────────────────────────────
 
-async function deriveFieldKey(rawKey: string, salt: Uint8Array): Promise<CryptoKey> {
-  const keyBytes = unb64url(rawKey);
-  if (keyBytes.length < 32) throw new Error("GEMINI_ENCRYPTION_KEY must be at least 32 bytes (base64url)");
-  const baseKey = await crypto.subtle.importKey("raw", keyBytes.slice(0, 32), "HKDF", false, ["deriveKey"]);
-  return crypto.subtle.deriveKey(
-    { name: "HKDF", hash: "SHA-256", salt, info: encoder.encode("osler-field-encryption-v1") },
-    baseKey, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]
-  );
-}
 
-export async function encryptField(plaintext: string, encryptionKey?: string): Promise<string> {
-  if (!encryptionKey) throw new Error("GEMINI_ENCRYPTION_KEY is required to encrypt sensitive fields");
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveFieldKey(encryptionKey, salt);
-  const encoded = encoder.encode(plaintext);
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoded);
-  const combined = new Uint8Array(1 + salt.length + iv.length + ciphertext.byteLength);
-  combined[0] = 1;
-  combined.set(salt, 1);
-  combined.set(iv, 1 + salt.length);
-  combined.set(new Uint8Array(ciphertext), 1 + salt.length + iv.length);
-  return b64url(combined);
-}
 
-async function decryptField(data: string | null | undefined, encryptionKey?: string): Promise<string | null> {
-  if (!encryptionKey) return data ?? null;
-  if (!data || typeof data !== "string") return data ?? null;
-  let raw: Uint8Array;
-  try { raw = unb64url(data); } catch { return data; }
-  if (raw.length < 1 + 16 + 12 + 1) return data;
-  const version = raw[0];
-  if (version !== 1) return data;
-  const salt = raw.slice(1, 1 + 16);
-  const iv = raw.slice(1 + 16, 1 + 16 + 12);
-  const ciphertext = raw.slice(1 + 16 + 12);
-  const key = await deriveFieldKey(encryptionKey, salt);
-  try {
-    const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
-    return decoder.decode(decrypted);
-  } catch {
-    return null;
-  }
-}
 
-/** Read a request body as text, transparently decompressing gzip bodies
- *  (sent by the sync client when the payload is large enough to be worth it).
- *  `maxTextBytes` bounds the DECOMPRESSED size. */
-export async function requestBodyText(request: Request, maxTextBytes: number): Promise<string> {
-  const encoding = request.headers.get("content-encoding") ?? "";
-  // Reject oversized bodies on Content-Length BEFORE buffering, so a huge
-  // plain request never gets read into memory just to be thrown away. gzip is
-  // non-expanding (compressed ≤ decompressed), so the same bound holds.
-  const declaredLength = Number(request.headers.get("content-length") || "0");
-  if (declaredLength > maxTextBytes) throw new Error("Request body is too large");
-  if (encoding.includes("gzip")) {
-    // Stream rather than buffer: a chunked upload has no content-length to test
-    // up front, and request.arrayBuffer() would pull the whole compressed body
-    // into isolate memory before the size check could reject it.
-    if (!request.body) return "";
-    return await gunzipBytesBounded(request.body, maxTextBytes);
-  }
-  const body = request.body;
-  if (!body) return "";
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let bytesRead = 0;
-  let text = "";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytesRead += value.byteLength;
-      if (bytesRead > maxTextBytes) {
-        try { await reader.cancel(); } catch {}
-        throw new Error("Request body is too large");
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-    return text + decoder.decode();
-  } finally {
-    reader.releaseLock();
-  }
-}
 
-async function readJson(request: Request): Promise<any> {
-  return readJsonBody(request, 1_000_000);
-}
-/**
- * Body reader for user-facing routes, which returns null instead of throwing.
- *
- * readJson throws on a malformed body, and a route that lets that escape
- * reaches the top-level catch and answers 500. The user then sees "our servers
- * hiccuped" for what is purely a bad request — one that will fail identically
- * on every retry, which is the worst possible advice to give someone. Used by
- * the auth, account, guest and ticket routes (see audit:body-readers).
- *
- * Callers answer 400. The Google CALLBACK is deliberately not routed through
- * here: it is a browser navigation, so it cannot return a status body and
- * redirects to a failure page instead.
- */
-async function readBodyOrNull(request: Request): Promise<any | null> {
-  try {
-    return await readJson(request);
-  } catch {
-    return null;
-  }
-}
 
-/** Like readJson but with an explicit decompressed-size cap. Used by the sync
- *  PUT where gzip'd progress snapshots can legitimately exceed 1MB raw. */
-async function readJsonBody(request: Request, maxBytes: number): Promise<any> {
-  const text = await requestBodyText(request, maxBytes);
-  try { return safeParseJSON(text, 32); } catch { throw new Error("Invalid JSON body"); }
-}
 
-/** Like readJson but for large payloads — used by the file-upload endpoint
- *  where base64-encoded binary assets (PDFs, images, audio) routinely exceed
- *  the 1 MB default cap. Bounded by `maxBytes` so the Worker never buffers
- *  unbounded input. */
-async function readJsonLarge(request: Request, maxBytes = 30_000_000): Promise<any> {
-  const text = await requestBodyText(request, maxBytes);
-  try { return safeParseJSON(text, 32); } catch { throw new Error("Invalid JSON body"); }
-}
 
-function jsonDepth(text: string): number {
-  let depth = 0, max = 0, inString = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inString) {
-      if (ch === '\\') i++;
-      else if (ch === '"') inString = false;
-    } else if (ch === '"') {
-      inString = true;
-    } else if (ch === '{' || ch === '[') {
-      depth++;
-      if (depth > max) max = depth;
-    } else if (ch === '}' || ch === ']') {
-      depth--;
-    }
-  }
-  return max;
-}
 
-function safeParseJSON(text: string, maxDepth = 32): any {
-  if (jsonDepth(text) > maxDepth) throw new Error("JSON is too deeply nested");
-  return JSON.parse(text);
-}
 
 // ─── Q3: Validation framework ────────────────────────────────────────────────
 
-const s = {
-  string: (v: unknown, opts?: { min?: number; max?: number }): v is string =>
-    typeof v === "string" && (opts?.min === undefined || v.length >= opts.min) && (opts?.max === undefined || v.length <= opts.max),
-  number: (v: unknown, opts?: { min?: number; max?: number }): v is number =>
-    typeof v === "number" && !isNaN(v) && (opts?.min === undefined || v >= opts.min) && (opts?.max === undefined || v <= opts.max),
-  email: (v: unknown): v is string =>
-    typeof v === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) && v.length <= 254,
-  oneOf: <T>(v: unknown, values: readonly T[]): v is T => values.includes(v as T),
-  boolean: (v: unknown): v is boolean => typeof v === "boolean",
-};
 
-interface ValidationRule {
-  field: string;
-  type: "string" | "number" | "email" | "boolean";
-  required?: boolean;
-  min?: number;
-  max?: number;
-  oneOf?: readonly unknown[];
-}
 
-function validate(body: Record<string, unknown> | null | undefined, rules: ValidationRule[]): { valid: boolean; errors: string[] } {
-  const errors: string[] = [];
-  if (!body || typeof body !== "object") return { valid: false, errors: ["Body must be a JSON object"] };
-  for (const rule of rules) {
-    const value = body[rule.field];
-    if (value === undefined || value === null) {
-      if (rule.required) errors.push(`${rule.field}: required`);
-      continue;
-    }
-    if (rule.oneOf) {
-      if (!s.oneOf(value, rule.oneOf)) errors.push(`${rule.field}: must be one of [${rule.oneOf.join(", ")}]`);
-    } else if (rule.type === "email") {
-      if (!s.email(value)) errors.push(`${rule.field}: invalid email`);
-    } else if (rule.type === "string") {
-      if (!s.string(value, { min: rule.min, max: rule.max })) errors.push(`${rule.field}: invalid string${rule.min !== undefined ? ` (min ${rule.min})` : ""}${rule.max !== undefined ? ` (max ${rule.max})` : ""}`);
-    } else if (rule.type === "number") {
-      if (!s.number(value, { min: rule.min, max: rule.max })) errors.push(`${rule.field}: invalid number${rule.min !== undefined ? ` (min ${rule.min})` : ""}${rule.max !== undefined ? ` (max ${rule.max})` : ""}`);
-    } else if (rule.type === "boolean") {
-      if (!s.boolean(value)) errors.push(`${rule.field}: must be a boolean`);
-    }
-  }
-  return { valid: errors.length === 0, errors };
-}
 
 // ─── Q4: Structured logging ──────────────────────────────────────────────────
 
-function createLogger(_request?: Request, _ctx?: ExecutionContext): Logger {
-  const requestId = crypto.randomUUID().slice(0, 8);
-  const logFn = (level: string, msg: string, extra: Record<string, unknown> = {}) => {
-    console.log(JSON.stringify({ level, msg, requestId, ...extra, timestamp: Date.now() }));
-  };
-  return {
-    info: (msg, extra) => logFn("info", msg, extra),
-    warn: (msg, extra) => logFn("warn", msg, extra),
-    error: (msg, extra) => logFn("error", msg, extra),
-    requestId,
-    startedAt: Date.now(),
-  };
-}
 
-/**
- * Stamp the Worker's own service time onto a response as `Server-Timing`.
- *
- * The client's own `performance.now()` around `fetch` cannot be trusted on a
- * phone: a backgrounded tab freezes timers, so a request that took 300ms
- * reports 180,000ms when the page is finally restored. That artifact is why
- * every endpoint on the live instance shows a p95 10-100x its p50, and why the
- * API-performance dashboard is unusable for finding real regressions. The
- * server's number has no such failure mode — it is what the dashboard should
- * chart, with the client number kept alongside it as the transport half.
- *
- * Re-wraps rather than mutates: `Response.headers` is immutable, and the body
- * is passed through as a stream so nothing is buffered.
- *
- * `origin`, when given, rewrites `access-control-allow-origin` to the current
- * request's origin. Edge-cache HITs are keyed on URL alone, so a cached entry
- * still carries the ACAO of whichever origin populated it — with a single
- * ALLOWED_ORIGIN that is always the same value, but rebuilding it keeps a
- * dev-origin (localhost) request from serving — or receiving — another
- * origin's header, and keeps a future multi-origin setup correct.
- */
-function stampServerTiming(res: Response, startedAt: number | undefined, cacheStatus?: string, origin?: string): Response {
-  if (!startedAt && !origin) return res;
-  const headers = new Headers(res.headers);
-  if (startedAt) headers.set("server-timing", `app;dur=${Date.now() - startedAt}`);
-  if (cacheStatus) headers.set("x-osler-cache", cacheStatus);
-  if (origin) headers.set("access-control-allow-origin", origin);
-  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
-}
 // ─── Response helpers ────────────────────────────────────────────────────────
 
-const SECURITY_HEADERS: Record<string, string> = {
-  "x-content-type-options": "nosniff",
-  "x-frame-options": "DENY",
-  "referrer-policy": "strict-origin-when-cross-origin",
-  "cross-origin-opener-policy": "same-origin",
-  "cross-origin-resource-policy": "same-origin",
-  "permissions-policy": "camera=(), microphone=(), geolocation=(), interest-cohort=()",
-  "strict-transport-security": "max-age=31536000; includeSubDomains; preload",
-  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
-};
 
-/**
- * NOTE on the fourth argument: every call site passes the request's `Logger`,
- * not a plain options bag. That works because `Logger` carries exactly the two
- * fields read here — `requestId` and `startedAt` — so Server-Timing is stamped
- * on every json() response with no per-route wiring. Do not "clean up" a call
- * site by dropping the logger: the response would silently lose both headers.
- */
-function json(body: unknown, status = 200, origin = "", options: { cacheControl?: string; csp?: string; requestId?: string; startedAt?: number; retryAfterSec?: number } = {}): Response {
-  const headers: Record<string, string> = responseHeaders(origin, options);
-  if (options.csp) headers["content-security-policy"] = options.csp;
-  return stampServerTiming(
-    new Response(JSON.stringify(body), { status, headers }),
-    options.startedAt,
-  );
-}
 
-function responseHeaders(origin: string, options: { cacheControl?: string; requestId?: string; retryAfterSec?: number } = {}): Record<string, string> {
-  const headers: Record<string, string> = {
-    ...SECURITY_HEADERS,
-    "content-type": "application/json; charset=utf-8",
-    "cache-control": options.cacheControl ?? "no-store",
-    ...cors(origin),
-  };
-  if (options.requestId) headers["x-request-id"] = options.requestId;
-  // Lets well-behaved clients back off with jitter instead of hammering a
-  // hot bucket for the rest of the window (exam-herd 429 storms).
-  if (options.retryAfterSec != null) headers["retry-after"] = String(Math.max(1, Math.floor(options.retryAfterSec)));
-  return headers;
-}
 
 // Sync responses are the app's largest payloads (a full reconcile runs to
 // megabytes of JSON), so compressing them is tempting. Don't: the Workers
@@ -1168,99 +504,12 @@ function responseHeaders(origin: string, options: { cacheControl?: string; reque
 // negotiates brotli/gzip from the client's `accept-encoding` and compresses
 // these responses itself, so `json()` is the whole implementation.
 
-function cors(origin: string): Record<string, string> {
-  // Derive the per-kind OCC headers from SYNC_KINDS + RETIRED_SYNC_KINDS so a
-  // newly added sync kind can never break the CORS preflight again (incident:
-  // the hardcoded list missed x-sync-since-videos and every sync PUT carrying
-  // it died at preflight, taking the whole sync cycle down with it).
-  const allowHeaders = [
-    "authorization",
-    "content-type",
-    "content-encoding",
-    "if-none-match",
-    "if-unmodified-since",
-    "x-osler-realtime-conn",
-    // The guest content credential rides as a request header on every
-    // cross-origin content fetch (src/lib/osler/guest-credential.ts), and a
-    // custom header always triggers a preflight. Missing from this list, the
-    // browser refuses the request before it is sent: announcements and
-    // notification settings stop working for everyone, and guest presence,
-    // analytics and qbank stats silently never arrive. Nothing in the vitest
-    // suite can see that, because no test runs a preflight.
-    "x-osler-guest",
-    "x-support-token",
-    ...[...SYNC_KINDS, ...RETIRED_SYNC_KINDS].map((kind) => `x-sync-since-${kind}`),
-  ].join(", ");
-  return {
-    // An empty allow-origin would be a *malformed* header — the browser
-    // treats it as absent (it is), but strict tooling flags it and the 403
-    // path below is precisely where origin is "". Omit instead of emitting.
-    ...(origin ? { "access-control-allow-origin": origin } : {}),
-    "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "access-control-allow-headers": allowHeaders,
-    "access-control-expose-headers": "x-request-id, content-encoding, content-type, etag, server-timing, x-osler-cache, retry-after",
-    "access-control-max-age": "86400",
-    vary: "Origin",
-  };
-}
 
 // ─── Q5: CORS hardening ──────────────────────────────────────────────────────
 
-/**
- * The origins a request may come from.
- *
- * Normally the deployment's configured set: its primary origin plus any cohort
- * hosts. Before the cached config read has landed in this isolate — and after a
- * failed one — the set is the primary origin alone, which is exactly the
- * single-origin behaviour every instance has had, so no request takes a
- * different branch while the config is still loading.
- */
-function requestOrigins(env: Env): Set<string> {
-  const allowed = allowedOrigins();
-  if (allowed.size) return allowed;
-  return allowedOriginSet(env.ALLOWED_ORIGIN, []);
-}
 
-function requestOrigin(request: Request, env: Env): string {
-  // One rule for every origin check in this file: exact membership of the
-  // deployment's own set, no Origin keeps the primary origin, anything else is
-  // refused. See admittedOrigin in tenant.ts.
-  return admittedOrigin(request.headers.get("origin"), requestOrigins(env), env.ALLOWED_ORIGIN || "");
-}
 
-/**
- * A public origin served over plain http is a misconfiguration: the session
- * bearer and the refresh token ride on every request. Refuse to serve until the
- * operator sets an https ALLOWED_ORIGIN. localhost is exempt so `wrangler dev`
- * keeps working.
- */
-function originConfigError(env: Env, request: Request): string | null {
-  const allowed = (env.ALLOWED_ORIGIN || "").trim();
-  if (!allowed) return "ALLOWED_ORIGIN is not set";
-  let parsed: URL;
-  try { parsed = new URL(allowed); } catch { return "ALLOWED_ORIGIN is not a valid URL"; }
-  const host = parsed.hostname;
-  const local = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]" || host.endsWith(".localhost");
-  if (parsed.protocol !== "https:" && !local) return "ALLOWED_ORIGIN must use https for a public host";
-  const requestHost = new URL(request.url).hostname;
-  const loopbackRequest = requestHost === "localhost" || requestHost === "127.0.0.1" || requestHost === "::1" || requestHost === "[::1]" || requestHost.endsWith(".localhost");
-  if (!env.GEMINI_ENCRYPTION_KEY && !loopbackRequest) return "GEMINI_ENCRYPTION_KEY is required outside local development";
-  if (env.GEMINI_ENCRYPTION_KEY) {
-    try {
-      if (unb64url(env.GEMINI_ENCRYPTION_KEY).length < 32) return "GEMINI_ENCRYPTION_KEY must decode to at least 32 bytes";
-    } catch {
-      return "GEMINI_ENCRYPTION_KEY must be valid base64url";
-    }
-  }
-  return null;
-}
 
-function clientIp(request: Request): string {
-  return request.headers.get("CF-Connecting-IP")
-    || request.headers.get("X-Real-IP")
-    || request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim()
-    || "0.0.0.0";
-}
 
 // ─── Rate limiting ───────────────────────────────────────────────────────────
 
@@ -1272,144 +521,14 @@ function clientIp(request: Request): string {
  *  clamp the worker uses. The one thing it keeps for itself: `0` and negatives
  *  fall back to the default rather than clamping to a single row — for a page
  *  size, asking for none is a mistake, not an intent. */
-const ADMIN_PAGE_LIMIT_MAX = 100;
-function clampPageSize(raw: string | null, fallback: number): number {
-  const n = Number(String(raw ?? "").trim());
-  if (!Number.isFinite(n) || n < 1) return fallback;
-  return clampInt(n, fallback, ADMIN_PAGE_LIMIT_MAX);
-}
 
-/**
- * Which rate-limit bucket an admin request spends.
- *
- * Bulk routes are inherently many requests — an auto-looper re-invokes a
- * budget-bounded run until it reports complete, which is 200+ calls for a large
- * folder on a Workers Free plan. Sharing the interactive `admin` bucket meant a
- * long import ate the operator's own budget and their clicks and page loads
- * started 429ing while a background job ran.
- *
- * Exported and pure so it can be pinned by a test: a regex typo here would
- * silently put every bulk loop back on the interactive budget, which is the
- * exact regression the split exists to prevent, and nothing else would notice.
- */
-export function adminRateBucket(path: string): "admin" | "admin:bulk" {
-  return /^\/v1\/admin\/content\/(adopt-folder|backfill|copy-prefix|gc-orphans|discard-staged|regenerate-manifest|verify-prefix|r2-delete-prefix|upload-multipart|publish-staged|r2-rename-prefix)(\/|$|\?)/.test(path) ||
-    // NOT \b: a hyphen is a non-word character, so `/^\/v1\/mcp\b/` also matches
-    // `/v1/mcp-authorize` — the interactive OAuth page — and charged it to the
-    // bulk bucket.
-    /^\/v1\/mcp(\/|$|\?)/.test(path)
-    ? "admin:bulk"
-    : "admin";
-}
 
-/** Buckets whose ceiling is a security number, not a capacity one: brute-force
- *  resistance for login and registration, bot-check and credential mints, and
- *  the exam hall's per-user budget. A bigger Cloudflare plan does not make
- *  guessing cheaper or make one student's exam traffic safer to allow, so the
- *  plan multiplier leaves these exactly where they are. */
-export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
-  "auth:login",
-  "auth:register",
-  "access:request",
-  "auth:reset",
-  "auth:code:request",
-  "auth:code",
-  "auth:google:start",
-  "auth:google:consume",
-  "auth:refresh",
-  "guest",
-  "guest:token",
-  "media:token",
-  "exam_user",
-  // AI ceilings stop a loop; they are not capacity, so a paid plan must not
-  // widen them. The daily token allowance is the capacity knob.
-  "ai:chat",
-  "ai:chat:ip",
-  "ai:key",
-]);
 
-/** The ceiling for one bucket on this instance's plan. */
-function bucketCap(bucket: RateLimitBucket): number {
-  const base = RATE_LIMIT_MAX[bucket];
-  if (PLAN_FIXED_BUCKETS.has(bucket)) return base;
-  return base * planLimits().rateMultiplier;
-}
 
-function rateLimit(ip: string, bucket: RateLimitBucket): boolean {
-  const ipKey = `ip:global:${ip}`;
-  const bucketKey = `${bucket}:${ip}`;
-  const t = now();
-  let ipEntry = RATE_LIMIT_BUCKETS.get(ipKey);
-  if (!ipEntry || ipEntry.expiresAt < t) ipEntry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
-  // The plan multiplier widens the CAPACITY buckets on a paid instance: those
-  // ceilings exist to protect a free account's invocation and row budgets, and
-  // a paid instance carries more of both. It never narrows anything, so a wrong
-  // flag reading as free is the only failure mode, and that one is safe.
-  const planMultiplier = planLimits().rateMultiplier;
-  ipEntry.count += 1;
-  RATE_LIMIT_BUCKETS.set(ipKey, ipEntry);
-  if (ipEntry.count > RATE_LIMIT_MAX["ip:global"] * planMultiplier) return false;
-  let entry = RATE_LIMIT_BUCKETS.get(bucketKey);
-  if (!entry || entry.expiresAt < t) entry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
-  entry.count += 1;
-  RATE_LIMIT_BUCKETS.set(bucketKey, entry);
-  if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
-  return entry.count <= bucketCap(bucket);
-}
 
-/** Per-USER rate limit for authenticated routes. Same window/prune as
- *  rateLimit, but keyed on the user id so a NAT-shared exam hall can't
- *  starve itself: one student's burst never consumes another's budget.
- *  The caller should still apply a loose per-IP check for abuse. */
-function rateLimitUser(userId: string, bucket: RateLimitBucket): boolean {
-  const key = `user:${bucket}:${userId}`;
-  const t = now();
-  let entry = RATE_LIMIT_BUCKETS.get(key);
-  if (!entry || entry.expiresAt < t) entry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
-  entry.count += 1;
-  RATE_LIMIT_BUCKETS.set(key, entry);
-  if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
-  return entry.count <= bucketCap(bucket);
-}
 
-/** Entry ceiling for the in-memory rate-limit table, plus the cheap bounded
- * sweep that keeps it there. (The original sweep sorted the ENTIRE map —
- * O(n log n) — on every request once the table grew past its ceiling, which
- * serialized requests under exactly the burst it was meant to smooth over;
- * it now deletes already-expired buckets in a linear scan with no allocation,
- * falling back to evicting oldest-inserted keys since Map preserves insertion
- * order.)
- *
- * Sized for the shared-NAT target, not for one user. Every authenticated
- * request mints up to THREE entries for one person (ip:global, the route
- * bucket, and a per-user bucket), so a 200-student room behind a single
- * egress IP generates ~600 live entries from the IP and route buckets alone,
- * plus per-user keys. At the old 2000 the table crossed its ceiling on
- * essentially every burst, and the oldest-first fallback then deleted windows
- * that were still INSIDE their 60s, which silently disables rate limiting
- * precisely when a burst is happening. 20000 entries costs a few MB at worst
- * and lets a large cohort's windows expire on their own terms. */
-const RATE_LIMIT_MAX_ENTRIES = 20_000;
 
-function pruneRateLimitBuckets(t: number): void {
-  if (RATE_LIMIT_BUCKETS.size <= RATE_LIMIT_MAX_ENTRIES) return;
-  let removed = 0;
-  for (const [key, entry] of RATE_LIMIT_BUCKETS) {
-    if (entry.expiresAt < t) {
-      RATE_LIMIT_BUCKETS.delete(key);
-      removed += 1;
-      if (removed >= 2000) break;
-    }
-  }
-  if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) {
-    let i = 0;
-    for (const key of RATE_LIMIT_BUCKETS.keys()) {
-      if (i >= 2000) break;
-      RATE_LIMIT_BUCKETS.delete(key);
-      i += 1;
-    }
-  }
-}
+
 
 // ─── Distributed login lockout (D1-backed) ──────────────────────────────────
 //
@@ -1423,40 +542,9 @@ function pruneRateLimitBuckets(t: number): void {
 // their own, so without the reset the pair would stay 1-failure-from-locked
 // forever).
 
-const MAX_LOGIN_FAILURES = 8;
-const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
 
-async function loginLockoutCheck(env: Env, identifier: string, ip: string): Promise<boolean> {
-  const row = await env.DB.prepare("SELECT locked_until FROM login_failures WHERE identifier = ? AND ip = ?")
-    .bind(identifier.toLowerCase(), ip).first<{ locked_until: number | null }>();
-  return !row?.locked_until || row.locked_until <= now();
-}
 
-async function loginFailureRecord(env: Env, identifier: string, ip: string): Promise<void> {
-  const key = identifier.toLowerCase();
-  const t = now();
-  await env.DB.prepare(`
-    INSERT INTO login_failures (identifier, ip, failures, updated_at)
-    VALUES (?, ?, 1, ?)
-    ON CONFLICT (identifier, ip) DO UPDATE SET
-      failures = CASE
-        WHEN locked_until IS NOT NULL AND locked_until > ? THEN failures
-        WHEN locked_until IS NOT NULL AND locked_until <= ? THEN 1
-        ELSE failures + 1 END,
-      locked_until = CASE
-        WHEN locked_until IS NOT NULL AND locked_until > ? THEN locked_until
-        ELSE CASE
-          WHEN locked_until IS NOT NULL AND locked_until <= ? THEN NULL
-          WHEN failures + 1 >= ? THEN ?
-          ELSE NULL END END,
-      updated_at = ?
-  `).bind(key, ip, t, t, t, t, t, MAX_LOGIN_FAILURES, t + LOGIN_LOCKOUT_MS, t).run();
-}
 
-async function loginFailureClear(env: Env, identifier: string, ip: string): Promise<void> {
-  await env.DB.prepare("DELETE FROM login_failures WHERE identifier = ? AND ip = ?")
-    .bind(identifier.toLowerCase(), ip).run();
-}
 
 // ─── Turnstile ───────────────────────────────────────────────────────────────
 // Single source of truth for bot verification. Fail-closed: when Turnstile is

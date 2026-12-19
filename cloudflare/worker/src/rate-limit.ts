@@ -1,0 +1,175 @@
+// ---------------------------------------------------------------------------
+// Rate limiting and login lockout.
+//
+// Two mechanisms with different jobs. The in-memory limiter below is per
+// isolate and therefore approximate: it smooths bursts and stops loops, and it
+// is deliberately generous because a lecture hall leaves through one address.
+// The D1-backed lockout is the one that resists distributed credential
+// stuffing, because every isolate sees the same failure count.
+// ---------------------------------------------------------------------------
+
+import { RATE_LIMIT_MAX, type RateLimitBucket } from "./rate-buckets";
+import { planLimits } from "./plan-limits";
+import { now } from "./core";
+import type { Env } from "./env";
+
+
+
+export const RATE_LIMIT_WINDOW_MS = 60_000;
+export const RATE_LIMIT_BUCKETS = new Map<string, { count: number; expiresAt: number }>();
+/**
+ * Which rate-limit bucket an admin request spends.
+ *
+ * Bulk routes are inherently many requests — an auto-looper re-invokes a
+ * budget-bounded run until it reports complete, which is 200+ calls for a large
+ * folder on a Workers Free plan. Sharing the interactive `admin` bucket meant a
+ * long import ate the operator's own budget and their clicks and page loads
+ * started 429ing while a background job ran.
+ *
+ * Exported and pure so it can be pinned by a test: a regex typo here would
+ * silently put every bulk loop back on the interactive budget, which is the
+ * exact regression the split exists to prevent, and nothing else would notice.
+ */
+export function adminRateBucket(path: string): "admin" | "admin:bulk" {
+  return /^\/v1\/admin\/content\/(adopt-folder|backfill|copy-prefix|gc-orphans|discard-staged|regenerate-manifest|verify-prefix|r2-delete-prefix|upload-multipart|publish-staged|r2-rename-prefix)(\/|$|\?)/.test(path) ||
+    // NOT \b: a hyphen is a non-word character, so `/^\/v1\/mcp\b/` also matches
+    // `/v1/mcp-authorize` — the interactive OAuth page — and charged it to the
+    // bulk bucket.
+    /^\/v1\/mcp(\/|$|\?)/.test(path)
+    ? "admin:bulk"
+    : "admin";
+}
+/** Buckets whose ceiling is a security number, not a capacity one: brute-force
+ *  resistance for login and registration, bot-check and credential mints, and
+ *  the exam hall's per-user budget. A bigger Cloudflare plan does not make
+ *  guessing cheaper or make one student's exam traffic safer to allow, so the
+ *  plan multiplier leaves these exactly where they are. */
+export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
+  "auth:login",
+  "auth:register",
+  "access:request",
+  "auth:reset",
+  "auth:code:request",
+  "auth:code",
+  "auth:google:start",
+  "auth:google:consume",
+  "auth:refresh",
+  "guest",
+  "guest:token",
+  "media:token",
+  "exam_user",
+  // AI ceilings stop a loop; they are not capacity, so a paid plan must not
+  // widen them. The daily token allowance is the capacity knob.
+  "ai:chat",
+  "ai:chat:ip",
+  "ai:key",
+]);
+/** The ceiling for one bucket on this instance's plan. */
+export function bucketCap(bucket: RateLimitBucket): number {
+  const base = RATE_LIMIT_MAX[bucket];
+  if (PLAN_FIXED_BUCKETS.has(bucket)) return base;
+  return base * planLimits().rateMultiplier;
+}
+export function rateLimit(ip: string, bucket: RateLimitBucket): boolean {
+  const ipKey = `ip:global:${ip}`;
+  const bucketKey = `${bucket}:${ip}`;
+  const t = now();
+  let ipEntry = RATE_LIMIT_BUCKETS.get(ipKey);
+  if (!ipEntry || ipEntry.expiresAt < t) ipEntry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
+  // The plan multiplier widens the CAPACITY buckets on a paid instance: those
+  // ceilings exist to protect a free account's invocation and row budgets, and
+  // a paid instance carries more of both. It never narrows anything, so a wrong
+  // flag reading as free is the only failure mode, and that one is safe.
+  const planMultiplier = planLimits().rateMultiplier;
+  ipEntry.count += 1;
+  RATE_LIMIT_BUCKETS.set(ipKey, ipEntry);
+  if (ipEntry.count > RATE_LIMIT_MAX["ip:global"] * planMultiplier) return false;
+  let entry = RATE_LIMIT_BUCKETS.get(bucketKey);
+  if (!entry || entry.expiresAt < t) entry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
+  entry.count += 1;
+  RATE_LIMIT_BUCKETS.set(bucketKey, entry);
+  if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
+  return entry.count <= bucketCap(bucket);
+}
+/** Per-USER rate limit for authenticated routes. Same window/prune as
+ *  rateLimit, but keyed on the user id so a NAT-shared exam hall can't
+ *  starve itself: one student's burst never consumes another's budget.
+ *  The caller should still apply a loose per-IP check for abuse. */
+export function rateLimitUser(userId: string, bucket: RateLimitBucket): boolean {
+  const key = `user:${bucket}:${userId}`;
+  const t = now();
+  let entry = RATE_LIMIT_BUCKETS.get(key);
+  if (!entry || entry.expiresAt < t) entry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
+  entry.count += 1;
+  RATE_LIMIT_BUCKETS.set(key, entry);
+  if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
+  return entry.count <= bucketCap(bucket);
+}
+/** Entry ceiling for the in-memory rate-limit table, plus the cheap bounded
+ * sweep that keeps it there. (The original sweep sorted the ENTIRE map —
+ * O(n log n) — on every request once the table grew past its ceiling, which
+ * serialized requests under exactly the burst it was meant to smooth over;
+ * it now deletes already-expired buckets in a linear scan with no allocation,
+ * falling back to evicting oldest-inserted keys since Map preserves insertion
+ * order.)
+ *
+ * Sized for the shared-NAT target, not for one user. Every authenticated
+ * request mints up to THREE entries for one person (ip:global, the route
+ * bucket, and a per-user bucket), so a 200-student room behind a single
+ * egress IP generates ~600 live entries from the IP and route buckets alone,
+ * plus per-user keys. At the old 2000 the table crossed its ceiling on
+ * essentially every burst, and the oldest-first fallback then deleted windows
+ * that were still INSIDE their 60s, which silently disables rate limiting
+ * precisely when a burst is happening. 20000 entries costs a few MB at worst
+ * and lets a large cohort's windows expire on their own terms. */
+export const RATE_LIMIT_MAX_ENTRIES = 20_000;
+export function pruneRateLimitBuckets(t: number): void {
+  if (RATE_LIMIT_BUCKETS.size <= RATE_LIMIT_MAX_ENTRIES) return;
+  let removed = 0;
+  for (const [key, entry] of RATE_LIMIT_BUCKETS) {
+    if (entry.expiresAt < t) {
+      RATE_LIMIT_BUCKETS.delete(key);
+      removed += 1;
+      if (removed >= 2000) break;
+    }
+  }
+  if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) {
+    let i = 0;
+    for (const key of RATE_LIMIT_BUCKETS.keys()) {
+      if (i >= 2000) break;
+      RATE_LIMIT_BUCKETS.delete(key);
+      i += 1;
+    }
+  }
+}
+export const MAX_LOGIN_FAILURES = 8;
+export const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+export async function loginLockoutCheck(env: Env, identifier: string, ip: string): Promise<boolean> {
+  const row = await env.DB.prepare("SELECT locked_until FROM login_failures WHERE identifier = ? AND ip = ?")
+    .bind(identifier.toLowerCase(), ip).first<{ locked_until: number | null }>();
+  return !row?.locked_until || row.locked_until <= now();
+}
+export async function loginFailureRecord(env: Env, identifier: string, ip: string): Promise<void> {
+  const key = identifier.toLowerCase();
+  const t = now();
+  await env.DB.prepare(`
+    INSERT INTO login_failures (identifier, ip, failures, updated_at)
+    VALUES (?, ?, 1, ?)
+    ON CONFLICT (identifier, ip) DO UPDATE SET
+      failures = CASE
+        WHEN locked_until IS NOT NULL AND locked_until > ? THEN failures
+        WHEN locked_until IS NOT NULL AND locked_until <= ? THEN 1
+        ELSE failures + 1 END,
+      locked_until = CASE
+        WHEN locked_until IS NOT NULL AND locked_until > ? THEN locked_until
+        ELSE CASE
+          WHEN locked_until IS NOT NULL AND locked_until <= ? THEN NULL
+          WHEN failures + 1 >= ? THEN ?
+          ELSE NULL END END,
+      updated_at = ?
+  `).bind(key, ip, t, t, t, t, t, MAX_LOGIN_FAILURES, t + LOGIN_LOCKOUT_MS, t).run();
+}
+export async function loginFailureClear(env: Env, identifier: string, ip: string): Promise<void> {
+  await env.DB.prepare("DELETE FROM login_failures WHERE identifier = ? AND ip = ?")
+    .bind(identifier.toLowerCase(), ip).run();
+}

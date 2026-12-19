@@ -1,0 +1,113 @@
+// ---------------------------------------------------------------------------
+// Core primitives: hashing, signing, passwords and field encryption.
+//
+// The bottom layer of the Worker. Everything here is a pure function of its
+// arguments plus the platform's WebCrypto, so it has no imports of its own and
+// any other module may depend on it. The one piece of module state is the
+// lazily derived dummy password used to make an unknown-username login cost the
+// same wall-clock time as a real one.
+//
+// A second copy of any of this in another file is a defect, not a shortcut:
+// two `b64url` implementations that disagree about padding produce signatures
+// that verify nowhere.
+// ---------------------------------------------------------------------------
+
+export const encoder = new TextEncoder();
+export const decoder = new TextDecoder();
+export const PASSWORD_ITERATIONS = 100_000;
+export const now = () => Date.now();
+export const id = () => crypto.randomUUID();
+export function b64url(bytes: ArrayBuffer | Uint8Array): string {
+  const arr = new Uint8Array(bytes);
+  let str = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < arr.length; i += chunk) {
+    str += String.fromCharCode.apply(null, [...arr.subarray(i, i + chunk)]);
+  }
+  return btoa(str).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+export function unb64url(value: string): Uint8Array {
+  const decoded = atob(value.replaceAll("-", "+").replaceAll("_", "/") + "===".slice((value.length + 3) % 4));
+  const bytes = new Uint8Array(decoded.length);
+  for (let i = 0; i < decoded.length; i += 1) bytes[i] = decoded.charCodeAt(i);
+  return bytes;
+}
+export async function sha256(value: string): Promise<string> {
+  return b64url(await crypto.subtle.digest("SHA-256", encoder.encode(value)));
+}
+export async function hmac(value: string, secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return b64url(await crypto.subtle.sign("HMAC", key, encoder.encode(value)));
+}
+/** Constant-time string comparison (used for HMAC signatures). */
+export function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i += 1) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return mismatch === 0;
+}
+export async function passwordHash(password: string, salt?: string) {
+  const s = salt || b64url(crypto.getRandomValues(new Uint8Array(16)));
+  const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: unb64url(s), iterations: PASSWORD_ITERATIONS }, key, 256);
+  return { salt: s, hash: b64url(bits) };
+}
+export async function passwordMatches(password: string, salt: string, expected: string): Promise<boolean> {
+  const actual = (await passwordHash(password, salt)).hash;
+  if (actual.length !== expected.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < actual.length; i += 1) mismatch |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+  return mismatch === 0;
+}
+// Uniform timing for login of unknown accounts. The real path runs a ~100ms
+// PBKDF2 derive before answering; without this, a missing-username attempt
+// returns instantly and leaks whether an account exists over a network link.
+// We burn the same derive against a fixed dummy credential so both paths cost
+// the same wall-clock time. The dummy entry is lazily derived once.
+export let dummyPasswordCredentials: { hash: string; salt: string } | null = null;
+export async function verifyDummyPassword(password: string): Promise<void> {
+  if (!dummyPasswordCredentials) dummyPasswordCredentials = await passwordHash("verify-dummy-password");
+  await passwordMatches(password, dummyPasswordCredentials.salt, dummyPasswordCredentials.hash);
+}
+export async function deriveFieldKey(rawKey: string, salt: Uint8Array): Promise<CryptoKey> {
+  const keyBytes = unb64url(rawKey);
+  if (keyBytes.length < 32) throw new Error("GEMINI_ENCRYPTION_KEY must be at least 32 bytes (base64url)");
+  const baseKey = await crypto.subtle.importKey("raw", keyBytes.slice(0, 32), "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt, info: encoder.encode("osler-field-encryption-v1") },
+    baseKey, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]
+  );
+}
+export async function encryptField(plaintext: string, encryptionKey?: string): Promise<string> {
+  if (!encryptionKey) throw new Error("GEMINI_ENCRYPTION_KEY is required to encrypt sensitive fields");
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveFieldKey(encryptionKey, salt);
+  const encoded = encoder.encode(plaintext);
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoded);
+  const combined = new Uint8Array(1 + salt.length + iv.length + ciphertext.byteLength);
+  combined[0] = 1;
+  combined.set(salt, 1);
+  combined.set(iv, 1 + salt.length);
+  combined.set(new Uint8Array(ciphertext), 1 + salt.length + iv.length);
+  return b64url(combined);
+}
+export async function decryptField(data: string | null | undefined, encryptionKey?: string): Promise<string | null> {
+  if (!encryptionKey) return data ?? null;
+  if (!data || typeof data !== "string") return data ?? null;
+  let raw: Uint8Array;
+  try { raw = unb64url(data); } catch { return data; }
+  if (raw.length < 1 + 16 + 12 + 1) return data;
+  const version = raw[0];
+  if (version !== 1) return data;
+  const salt = raw.slice(1, 1 + 16);
+  const iv = raw.slice(1 + 16, 1 + 16 + 12);
+  const ciphertext = raw.slice(1 + 16 + 12);
+  const key = await deriveFieldKey(encryptionKey, salt);
+  try {
+    const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+    return decoder.decode(decrypted);
+  } catch {
+    return null;
+  }
+}

@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { adminRateBucket } from "../index";
+import { adminRateBucket } from "../rate-limit";
 
 /** Every route that runs a bounded loop the client re-invokes. */
 const BULK_ROUTES = [

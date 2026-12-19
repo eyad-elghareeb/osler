@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import source from "../index.ts?raw";
+import source from "../http.ts?raw";
 
 /**
  * A custom request header always triggers a CORS preflight, and the browser

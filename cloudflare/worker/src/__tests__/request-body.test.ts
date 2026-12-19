@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { requestBodyText } from "../index";
+import { requestBodyText } from "../http";
 import { gzipString } from "../sync-docs";
 
 /** A Request whose body is a STREAM of the given chunks and which carries no
