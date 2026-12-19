@@ -48,11 +48,45 @@ export interface ItemStatsDeps {
    *  flag is on — the guard lives in the caller, so this module cannot write a
    *  point on an instance that never opted in. */
   emitLearningPoints?(points: LearningPoint[]): void;
+  /**
+   * Per-account contribution bound, supplied by the sync-push caller.
+   *
+   * The session records this module aggregates come from the student's own
+   * device, and there is no way to prove they describe a real sitting — the
+   * student's answers ARE the only source for per-question quality, so
+   * authenticating them harder would not help. What CAN be bounded is how much
+   * one account moves the aggregate: the caller caps sessions per account per
+   * day and per pack per day, so a single student cannot manufacture enough
+   * weight to flag a good question as broken (or a broken one as fine).
+   *
+   * Returning false skips that session — it is not counted and its source row
+   * is not written, so a later legit push of the same session still lands once
+   * the budget frees. Absent (the cron backfill path) means unbounded, because
+   * the backfill reads sessions that are already stored and is bounded by its
+   * own page size instead. */
+  allowSession?(packUid: string): Promise<boolean>;
 }
 
 /** Sessions aggregated per push. A client normally pushes one or two finished
  *  sessions; the cap bounds a bulk restore from a fresh device. */
 export const QQ_MAX_SESSIONS_PER_PUSH = 10;
+
+/** How many finished sessions ONE account may contribute to the aggregates per
+ *  day, and per pack per day.
+ *
+ *  The bound lives here, next to the contract it enforces (see
+ *  ItemStatsDeps.allowSession), because it is part of what this module promises
+ *  the numbers mean. It is a bound on INFLUENCE, not a security check: the
+ *  session records come from the student's own device, so there is nothing to
+ *  authenticate — and equally nothing stops a student fabricating sessions. One
+ *  account cannot be allowed to manufacture enough weight to flag a sound
+ *  question as broken for the teacher reading the panel.
+ *
+ *  Sized well above a heavy real study day (20–30 short sessions, usually across
+ *  two or three packs) and well below what it takes to dominate a pack's
+ *  per-question stats, which start at min-sample cohorts of other students. */
+export const QUESTION_QUALITY_SESSIONS_PER_USER_PER_DAY = 60;
+export const QUESTION_QUALITY_SESSIONS_PER_PACK_PER_DAY = 20;
 
 /** Answer-key cache: packs are re-read per push otherwise, and a class working
  *  through one pack would pay an R2 read per student. */
@@ -154,6 +188,13 @@ export async function ingestSessionItemStats(
     for (const { id, record } of fresh) {
       const deltas = sessionItemDeltas(record, keys);
       if (!deltas.length) { skipped += 1; continue; }
+      // Contribution bound (see ItemStatsDeps.allowSession): checked per
+      // session, after the answer-key check so a session that could not count
+      // anyway never spends the account's budget.
+      if (deps.allowSession) {
+        const packUid = typeof record.packUid === "string" && record.packUid ? record.packUid : (deltas[0]?.packUid ?? "");
+        if (!(await deps.allowSession(packUid))) { skipped += 1; continue; }
+      }
       usable.push({ id, deltas, record });
     }
     if (!usable.length) return empty;

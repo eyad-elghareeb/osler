@@ -82,7 +82,14 @@ import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
 import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
-import { ingestSessionItemStats, backfillQuestionItemStats, loadPackAnswerKey, type ItemStatsDeps } from "./question-quality-ingest";
+import {
+  ingestSessionItemStats,
+  backfillQuestionItemStats,
+  loadPackAnswerKey,
+  QUESTION_QUALITY_SESSIONS_PER_PACK_PER_DAY,
+  QUESTION_QUALITY_SESSIONS_PER_USER_PER_DAY,
+  type ItemStatsDeps,
+} from "./question-quality-ingest";
 import { itemMetrics, difficultyBand, discriminationBand, type ItemStatsRow } from "./question-quality";
 import {
   AE_SAMPLE_AT_RATIO,
@@ -4956,6 +4963,61 @@ const QUESTION_QUALITY_SOURCE_RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
 /** Daily logical-row budget name for the aggregates. */
 const QUESTION_QUALITY_COUNTER = "question_item_stats";
 
+/** How many finished sessions ONE account may contribute to the question-
+ *  quality aggregates per day, and per pack per day.
+ *
+ *  This is a bound on influence, not a security check: the session records
+ *  come from the student's own device and describe their own studying, so
+ *  there is nothing to authenticate — but nothing stops a student from
+ *  fabricating sessions either, and enough fabricated weight can flag a sound
+ *  question as broken (or a broken one as fine) for the teacher who reads these
+ *  numbers. Caps make that cost real work over real days instead of one script
+ *  in one afternoon.
+ *
+ *  Sized well above a heavy real student (a cram day of 20–30 short sessions,
+ *  usually across two or three packs) and well below what it takes to dominate
+ *  a pack's per-question stats, which start at min-sample cohorts of other
+ *  students. The counters are advisory (per-isolate cache, best-effort bump),
+ *  which is the right shape for a bound: a rare over-count costs a few extra
+ *  accepted sessions, never a blocked student.
+ *
+ *  The numbers themselves live in question-quality-ingest.ts, next to the
+ *  contract they bound (ItemStatsDeps.allowSession). */
+
+/** Counter names for the contribution bound. Both carry the user id, so one
+ *  account can only ever spend its own budget; the pack counter adds the pack
+ *  so a single account cannot pour its whole day into one pack. */
+function questionQualityUserCounter(userId: string): string {
+  return `question_quality_user:${userId}`;
+}
+function questionQualityPackCounter(userId: string, packUid: string): string {
+  return `question_quality_pack:${userId}:${packUid.slice(0, 96)}`;
+}
+
+/**
+ * Check-and-spend one account's contribution budget for one session.
+ *
+ * Checked BEFORE the aggregate is written and spent immediately, so a failed
+ * ingest still consumes the slot — the safe direction: the cap can only ever
+ * under-count a student's real study history, never let a flood through. The
+ * cron backfill does not go through here (see ItemStatsDeps.allowSession): it
+ * re-reads sessions that are already stored and is bounded by its own page
+ * size, and charging it against today's budget would starve real students.
+ *
+ * Exported for the regression test: the bound is the whole point of the fix,
+ * and a bound that is only reachable through a live sync push is a bound
+ * nobody will notice losing.
+ */
+export async function allowQuestionQualitySession(env: Env, userId: string, packUid: string): Promise<boolean> {
+  const userCounter = questionQualityUserCounter(userId);
+  if (!(await dailyWriteCountOk(env, userCounter, QUESTION_QUALITY_SESSIONS_PER_USER_PER_DAY))) return false;
+  const packCounter = packUid ? questionQualityPackCounter(userId, packUid) : "";
+  if (packCounter && !(await dailyWriteCountOk(env, packCounter, QUESTION_QUALITY_SESSIONS_PER_PACK_PER_DAY))) return false;
+  await bumpDailyCounter(env, userCounter, 1);
+  if (packCounter) await bumpDailyCounter(env, packCounter, 1);
+  return true;
+}
+
 /** Analytics Engine point budget for learning events (Workers Free ceiling).
  *  Reads multiply by _sample_interval, so sampling changes resolution, not the
  *  totals. */
@@ -5028,6 +5090,9 @@ async function recordQuestionQuality(env: Env, userId: string, records: Record<s
   if (!(await questionQualityEnabled(env))) return;
   if (!(await dailyWriteCountOk(env, QUESTION_QUALITY_COUNTER, planLimits().questionStatsDailyWriteCap))) return;
   const deps = questionStatsDeps(env);
+  // Per-account bound on how much this push can move the cohort's per-question
+  // numbers (see QUESTION_QUALITY_SESSIONS_PER_USER_PER_DAY).
+  deps.allowSession = (packUid: string) => allowQuestionQualitySession(env, userId, packUid);
   const emitLearningPoints = await learningEmitter(env);
   if (emitLearningPoints) deps.emitLearningPoints = emitLearningPoints;
   const result = await ingestSessionItemStats(deps, userId, records);
