@@ -220,14 +220,18 @@ describe("patch_draft_body", () => {
     expect(stored.get(`${OBJ.r2_key_base}/draft.json`)).toBe(PACK);
   });
 
-  it("inherits update_draft_body's pending-review refusal for a content_admin", async () => {
-    const { ctx } = makeCtx({ obj: { ...OBJ, status: "pending" }, draft: PACK });
-    const msg = await callError(ctx, "patch_draft_body", {
+  it("lets an author patch their own pending pack, and the candidate follows", async () => {
+    const { ctx, stored } = makeCtx({ obj: { ...OBJ, status: "pending" }, draft: PACK });
+    const r = await call(ctx, "patch_draft_body", {
       id: OBJ.id,
       ops: [{ op: "set", pointer: "/meta/v", value: 9 }],
       expectedUpdatedAt: 1730000000000,
     });
-    expect(msg).toContain("pending review");
+    expect(r.isError).toBeUndefined();
+    expect(r.structuredContent.duringReview).toBe(true);
+    // The draft and the review candidate are the same document afterwards.
+    expect(stored.get(`${OBJ.r2_key_base}/pending.json`)).toBe(stored.get(`${OBJ.r2_key_base}/draft.json`));
+    expect(JSON.parse(stored.get(`${OBJ.r2_key_base}/pending.json`)!).meta.v).toBe(9);
   });
 
   it("lets an admin patch a pending pack (the review-edit path)", async () => {

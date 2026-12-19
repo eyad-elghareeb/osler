@@ -398,11 +398,34 @@ async function resolveAssetPayload(ctx: McpCtx, asset: any): Promise<{ payload: 
   throw new ToolError("asset needs dataUri, text, or uploadId");
 }
 
+/**
+ * Write a draft body, keeping the review candidate in step.
+ *
+ * A submission's pending copy is a SNAPSHOT taken by submit_for_review. If an
+ * author edits their draft while that submission is under review and only the
+ * draft moves, the reviewer approves a candidate that is not what the author
+ * believes they submitted — the one outcome this must never produce. So an
+ * edit to a pending pack writes the draft AND the candidate, in that order, and
+ * a failure to write the candidate is reported as the divergence it is rather
+ * than passing as a normal save.
+ */
+async function writeDraftAndCandidate(ctx: McpCtx, obj: any, text: string): Promise<void> {
+  await ctx.r2Put(ctx.draftKey(obj.r2_key_base), text);
+  if (obj.status !== "pending") return;
+  try {
+    await ctx.r2Put(ctx.pendingKey(obj.r2_key_base), text);
+  } catch (e) {
+    throw new ToolError(
+      "The draft was saved but the copy under review could not be updated, so the reviewer would be looking at an older candidate. Re-call this edit (or submit_for_review again) before the review is decided; if it keeps failing, ask an admin to reject the pack back to draft.",
+    );
+  }
+}
+
 async function applyDraftBody(ctx: McpCtx, id: unknown, body: unknown, expectedUpdatedAt?: unknown) {
   const obj = await loadOwnedObject(ctx, id);
-  if (obj.status === "pending" && ctx.scope !== "admin") {
-    throw new ToolError("Object is pending review — ask an admin or use an admin-scoped token to reject it back to draft before editing");
-  }
+  // An author may edit their own submission while it is pending (a typo, a
+  // wrong option). The candidate moves with it — see writeDraftAndCandidate.
+  const duringReview = obj.status === "pending";
   const text = checkDraftBody(body);
   const stamp = now();
   const newTitle = draftTitle(text);
@@ -419,16 +442,16 @@ async function applyDraftBody(ctx: McpCtx, id: unknown, body: unknown, expectedU
       const fresh = await ctx.env.DB.prepare("SELECT updated_at FROM content_objects WHERE id = ?").bind(obj.id).first<any>();
       throw new ToolError(`This pack changed since you read it (your token ${want}, current ${fresh?.updated_at ?? "unknown"}). Re-read it with get_content_object and re-apply your edit on the fresh copy instead of overwriting it.`);
     }
-    await ctx.r2Put(ctx.draftKey(obj.r2_key_base), text);
-    await ctx.audit("mcp_update_draft", obj.id, { title: newTitle, via: "mcp" });
-    return { ok: true as const, id: obj.id, title: newTitle ?? obj.title, updatedAt: stamp };
+    await writeDraftAndCandidate(ctx, obj, text);
+    await ctx.audit("mcp_update_draft", obj.id, { title: newTitle, duringReview, via: "mcp" });
+    return { ok: true as const, id: obj.id, title: newTitle ?? obj.title, updatedAt: stamp, duringReview };
   }
-  await ctx.r2Put(ctx.draftKey(obj.r2_key_base), text);
+  await writeDraftAndCandidate(ctx, obj, text);
   await ctx.env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ?")
     .bind(newTitle, stamp, obj.id)
     .run();
-  await ctx.audit("mcp_update_draft", obj.id, { title: newTitle, via: "mcp" });
-  return { ok: true as const, id: obj.id, title: newTitle ?? obj.title, updatedAt: stamp };
+  await ctx.audit("mcp_update_draft", obj.id, { title: newTitle, duringReview, via: "mcp" });
+  return { ok: true as const, id: obj.id, title: newTitle ?? obj.title, updatedAt: stamp, duringReview };
 }
 
 async function submitPackForReview(ctx: McpCtx, id: unknown) {
@@ -1570,6 +1593,9 @@ export const TOOLS: ToolDef[] = [
         id: written.id,
         title: written.title,
         updatedAt: written.updatedAt,
+        // True when this edit landed on a submission under review — the review
+        // candidate moved with it, so the reviewer still sees this body.
+        duringReview: written.duringReview,
         applied: details,
         ...sizes,
         bodySha1,
