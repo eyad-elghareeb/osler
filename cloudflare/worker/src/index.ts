@@ -227,7 +227,7 @@ import {
   readUpgrades,
   recordVersion,
 } from "./instance-version";
-import { backupChunk, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
+import { abandonContentRestore, backupChunk, listContentBackups, restoreContentBackup, startContentBackup, verifyContentBackup } from "./content-backup";
 import {
   aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
   aeWebVitals, aeErrors, aeAiUsage, aeVisitorsNow, aeActiveSessions,
@@ -7358,6 +7358,20 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       }, log);
       return json({ ...verified, ok: true }, 200, origin, log);
     }
+    if (action === "restore-abandon") {
+      // The escape hatch for a restore that died: clear the marker on purpose,
+      // having said out loud that the objects already written are not reverted.
+      const abandoned = await abandonContentRestore(env);
+      if (!abandoned.ok) return json({ error: abandoned.message, reason: abandoned.reason }, 409, origin, log);
+      if (abandoned.abandoned) {
+        await auditLog(env, String(session.user.id), "content_restore_abandoned", null, {
+          runId: abandoned.abandoned.runId,
+          cursor: abandoned.abandoned.cursor,
+          restored: abandoned.abandoned.restored,
+        }, log);
+      }
+      return json({ ok: true, abandoned: abandoned.abandoned }, 200, origin, log);
+    }
     if (action === "restore" || action === "restore-dry-run") {
       const runId = typeof body?.runId === "string" ? body.runId : "";
       if (!runId) return json({ error: "runId is required" }, 400, origin, log);
@@ -7376,6 +7390,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           // the corrupt list is actionable, the same refusal without it is a
           // dead end.
           ...(restored.corrupted ? { corrupted: restored.corrupted, skipped: restored.skipped, restored: restored.restored, nextCursor: restored.nextCursor, done: restored.done, total: restored.total } : {}),
+          ...(restored.cursor !== undefined ? { cursor: restored.cursor, unfinishedRunId: restored.unfinishedRunId ?? null } : {}),
         }, 409, origin, log);
       }
       // A dry run is a question, not a change: it is not audited as one. A real

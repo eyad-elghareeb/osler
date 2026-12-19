@@ -12,6 +12,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { env as testEnv } from "cloudflare:test";
 import {
+  abandonContentRestore,
   backupChunk,
   readManifest,
   restoreContentBackup,
@@ -122,6 +123,8 @@ describe("an interrupted restore is visible and blocks a silent restart", () => 
     expect(restart.ok).toBe(false);
     if (restart.ok) return;
     expect(restart.reason).toBe("restore_unfinished");
+    expect(restart.cursor).toBe("1");
+    expect(restart.unfinishedRunId).toBe("run-m");
 
     // Finishing from the cursor clears the marker.
     let cursor = first.nextCursor;
@@ -132,6 +135,25 @@ describe("an interrupted restore is visible and blocks a silent restart", () => 
     }
     expect(cursor).toBeNull();
     expect(await backup().get("content-backup/restore-in-progress/default.json")).toBeNull();
+  });
+
+  it("can be abandoned on purpose, so the marker is never a dead end", async () => {
+    await content().put("qbank/a.json", "alpha");
+    await content().put("qbank/b.json", "beta");
+    await startContentBackup(env(), { runId: "run-ab", now: 1_000 });
+    await drain("run-ab", 2);
+    const first = await restoreContentBackup(env(), { runId: "run-ab", limit: 1 });
+    expect(first.ok).toBe(true);
+    expect(await backup().get("content-backup/restore-in-progress/default.json")).not.toBeNull();
+
+    const abandoned = await abandonContentRestore(env());
+    expect(abandoned.ok).toBe(true);
+    if (!abandoned.ok) return;
+    expect(abandoned.abandoned?.runId).toBe("run-ab");
+    expect(await backup().get("content-backup/restore-in-progress/default.json")).toBeNull();
+
+    const again = await restoreContentBackup(env(), { runId: "run-ab" });
+    expect(again.ok).toBe(true);
   });
 
   it("a dry run neither writes the marker nor is blocked by one", async () => {

@@ -181,19 +181,29 @@ export function InstanceSettingsSection() {
     setNote(null);
     try {
       let cursor: string | null = null;
-      let checked = 0, missing = 0, mismatched = 0;
+      let checked = 0, missing = 0, mismatched = 0, hashed = 0, sizeChecked = 0;
       for (let page = 0; page < 500; page++) {
-        const result: { checked?: number; missing?: string[]; mismatched?: string[]; complete?: boolean; done?: boolean; nextCursor?: string | null } =
+        const result: { checked?: number; hashed?: number; sizeChecked?: number; missing?: string[]; mismatched?: string[]; complete?: boolean; done?: boolean; nextCursor?: string | null } =
           await instanceApi.contentBackupAction({ action: "verify", runId: latest.runId, cursor });
         if (result.complete !== true) break;
         checked += result.checked ?? 0;
+        // Verification reads a sample back and hashes it, and size-checks the
+        // rest. Saying only "N verified" hides which is which — and a green
+        // result whose meaning depends on the reader knowing it was a size
+        // check is exactly the ambiguity the server change removed.
+        hashed += result.hashed ?? 0;
+        sizeChecked += result.sizeChecked ?? 0;
         missing += result.missing?.length ?? 0;
         mismatched += result.mismatched?.length ?? 0;
         // Workers with the previous API return one full result and no `done`.
         if (result.done !== false) {
           setNote(
             missing === 0 && mismatched === 0
-              ? t("admin.instance.backup.verified", { checked: String(checked) })
+              ? t("admin.instance.backup.verified", {
+                  checked: String(checked),
+                  hashed: String(hashed),
+                  sizeChecked: String(sizeChecked),
+                })
               : t("admin.instance.backup.verifyFailed", { missing: String(missing), mismatched: String(mismatched) }),
           );
           return;

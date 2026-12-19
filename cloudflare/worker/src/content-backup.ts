@@ -403,6 +403,34 @@ export async function listContentBackups(env: any): Promise<
 }
 
 /**
+ * Give up on an unfinished restore, on purpose.
+ *
+ * The marker exists so a half-restored bucket cannot be silently restarted, but
+ * a refusal with no way out is its own trap: an operator whose restore died
+ * would otherwise have to delete an object out of the backup bucket by hand.
+ * Abandoning says what it keeps (the objects already written are NOT reverted —
+ * nothing records what they replaced), clears the marker, and lets the next
+ * restore start.
+ */
+export async function abandonContentRestore(
+  env: any,
+): Promise<{ ok: true; abandoned: RestoreMarker | null } | { ok: false; reason: BackupRefusal; message: string }> {
+  const pair = bucketPair(env);
+  if ("refusal" in pair) return { ok: false, reason: pair.refusal, message: refusalMessage(pair.refusal) };
+  const markerKey = restoreMarkerKey(cohortOf(env));
+  const existing = await pair.backup.get(markerKey);
+  if (!existing) return { ok: true, abandoned: null };
+  let marker: RestoreMarker | null = null;
+  try {
+    marker = JSON.parse(await existing.text()) as RestoreMarker;
+  } catch {
+    marker = null;
+  }
+  await pair.backup.delete(markerKey);
+  return { ok: true, abandoned: marker };
+}
+
+/**
  * Put the backup back.
  *
  * Every object is verified against its recorded sha256 before it is written:
@@ -439,6 +467,9 @@ export async function restoreContentBackup(
       nextCursor?: string | null;
       done?: boolean;
       total?: number;
+      /** Where an unfinished restore stopped, and which run it was. */
+      cursor?: string | null;
+      unfinishedRunId?: string | null;
     }
 > {
   const pair = bucketPair(env);
@@ -462,7 +493,19 @@ export async function restoreContentBackup(
     const existing = await pair.backup.get(markerKey);
     if (existing) {
       const reason = "restore_unfinished";
-      return { ok: false, reason, message: refusalMessage(reason) };
+      // Hand back the cursor the unfinished restore stopped at: the person who
+      // meets this error is the one least able to go and read a JSON object out
+      // of the bucket, and "resume it" is not advice without a number.
+      let cursor: string | null = null;
+      let runId: string | null = null;
+      try {
+        const marker = JSON.parse(await existing.text()) as Partial<RestoreMarker>;
+        cursor = typeof marker.cursor === "string" ? marker.cursor : null;
+        runId = typeof marker.runId === "string" ? marker.runId : null;
+      } catch {
+        // A corrupt marker still blocks the restore; it just cannot say where.
+      }
+      return { ok: false, reason, message: refusalMessage(reason), cursor, unfinishedRunId: runId };
     }
   }
   let restored = 0;
