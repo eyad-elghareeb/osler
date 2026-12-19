@@ -62,14 +62,18 @@ describe("splitValidPushKinds", () => {
     expect(Object.keys(kindErrors).sort()).toEqual(["flashcards", "qbank"]);
   });
 
-  it("ignores unknown body keys and non-object entries entirely", () => {
+  it("ignores unknown body keys, and reports a known kind that is not an object", () => {
+    // An unknown key is not a kind, so it cannot be reported as one. A KNOWN
+    // kind carrying something that is not an object is a truncated or mangled
+    // payload, and skipping it in silence made the response say the push
+    // succeeded while that kind never synced.
     const { pushKinds, kindErrors } = splitValidPushKinds({
       garbage: { records: 42 },
       sessions: "not-an-object",
       settings: { records: {} },
     });
     expect(pushKinds).toEqual(["settings"]);
-    expect(kindErrors).toEqual({});
+    expect(Object.keys(kindErrors)).toEqual(["sessions"]);
   });
 
   it("reports every kind refused when nothing is valid", () => {

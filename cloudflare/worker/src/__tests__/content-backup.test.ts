@@ -177,8 +177,12 @@ describe("content restore, as a drill rather than a paragraph", () => {
     await backup().put("qbank/a.json", "alpha but not the same bytes");
 
     const step = await restoreContentBackup(env(), { runId: "drill-3" });
-    expect(step.ok).toBe(true);
-    if (!step.ok) return;
+    // A page that had work to do and wrote nothing is a refusal, not a
+    // success: `ok: true, restored: 0` read as "restore complete" to any
+    // caller that branched on ok. The detail rides the refusal.
+    expect(step.ok).toBe(false);
+    if (step.ok) return;
+    expect(step.reason).toBe("nothing_restored");
     expect(step.corrupted).toEqual(["qbank/a.json"]);
     expect(step.restored).toBe(0);
   });
@@ -202,12 +206,21 @@ describe("content restore, as a drill rather than a paragraph", () => {
 });
 
 describe("bounded content backup verification", () => {
-  it("rejects legacy partial verification and reads at most 128 HEADs per page", async () => {
+  it("rejects legacy partial verification and bounds what one page reads", async () => {
     const entries = Array.from({ length: 130 }, (_, i) => ({ key: `key-${i}`, size: 1, sha256: "ok", at: 1 }));
     await backup().put("content-backup/verify-pages/manifest.json", JSON.stringify({ runId: "verify-pages", complete: true, entries }));
+    // Verification now READS a sample back and hashes it (a HEAD compares two
+    // numbers the backup itself wrote, which cannot detect a corrupted body).
+    // The page budget still holds: at most 128 objects touched, of which the
+    // sample is fetched in full.
     let heads = 0;
+    let gets = 0;
     const bindings = { ...env(), CONTENT_BACKUP: {
-      get: (key: string) => backup().get(key),
+      get: async (key: string) => {
+        if (key.startsWith("content-backup/")) return backup().get(key);
+        gets++;
+        return { arrayBuffer: async () => new ArrayBuffer(1), size: 1 };
+      },
       head: async () => { heads++; return { size: 1, customMetadata: { sha256: "ok" } }; },
     } };
     expect(await verifyContentBackup(bindings, "verify-pages")).toMatchObject({ ok: false, reason: "verification_requires_paging" });
@@ -215,9 +228,11 @@ describe("bounded content backup verification", () => {
     expect(await verifyContentBackup(bindings, "verify-pages", { cursor: "not-a-cursor" })).toMatchObject({ ok: false, reason: "invalid_cursor" });
     expect(heads).toBe(0);
     expect(await verifyContentBackup(bindings, "verify-pages", { cursor: null, limit: 1e6 })).toMatchObject({ ok: true, checked: 128, done: false, nextCursor: "128" });
-    expect(heads).toBe(128);
+    expect(heads + gets).toBe(128);
+    expect(gets).toBeGreaterThan(0);
+    expect(gets).toBeLessThan(128);
     expect(await verifyContentBackup(bindings, "verify-pages", { cursor: "128" })).toMatchObject({ ok: true, checked: 2, done: true, nextCursor: null });
-    expect(heads).toBe(130);
+    expect(heads + gets).toBe(130);
   });
 
   it("does not accept an equal-length object without the recorded checksum", async () => {

@@ -19,8 +19,12 @@
 
 export const CONTENT_BACKUP_PREFIX = "content-backup/";
 
-export type BackupRefusal = "no_content_bucket" | "no_backup_bucket" | "missing_manifest" | "run_not_found" | "cohort_mismatch" | "verification_requires_paging" | "invalid_cursor";
+export type BackupRefusal = "no_content_bucket" | "no_backup_bucket" | "missing_manifest" | "run_not_found" | "cohort_mismatch" | "verification_requires_paging" | "invalid_cursor" | "nothing_restored" | "restore_unfinished" | "manifest_conflict";
 const VERIFY_PAGE_MAX = 128;
+/** How many objects per verification page are read back and hashed. The rest
+ *  are checked by size and recorded hash, which is cheap and catches a missing
+ *  or replaced object but NOT a corrupted body. */
+const VERIFY_HASH_SAMPLE = 8;
 
 export interface ContentBackupEntry {
   key: string;
@@ -52,6 +56,27 @@ export interface ContentBackupManifest {
 }
 
 const manifestKey = (runId: string) => `${CONTENT_BACKUP_PREFIX}${runId}/manifest.json`;
+
+/**
+ * The restore-in-progress marker, one per cohort.
+ *
+ * A restore writes object by object into the LIVE content bucket, so a restore
+ * that stops halfway leaves the bucket holding two different copies of the
+ * content with nothing recording that. The marker is written before the last
+ * page is reported and removed when the restore finishes; a later restore that
+ * starts at the beginning while it exists is refused, because "start over" on a
+ * half-restored bucket is a decision for the operator, not a default.
+ */
+const restoreMarkerKey = (cohort: string) => `${CONTENT_BACKUP_PREFIX}restore-in-progress/${encodeURIComponent(cohort)}.json`;
+
+interface RestoreMarker {
+  runId: string;
+  cohort: string;
+  startedAt: number;
+  cursor: string | null;
+  total: number;
+  restored: number;
+}
 
 /** The cohort this request's content bucket belongs to. A request that never
  *  went through withCohort() (a test, the cron) is the default cohort. */
@@ -94,6 +119,12 @@ export function refusalMessage(reason: BackupRefusal): string {
       return "This backup has too many objects to verify in one call. Use a client that verifies in pages.";
     case "invalid_cursor":
       return "The verification cursor is invalid. Restart verification from the first page.";
+    case "nothing_restored":
+      return "Nothing was restored: every object on that page was missing from the backup or failed its hash check. Nothing in the live bucket was overwritten. Read the corrupted and skipped lists before continuing.";
+    case "restore_unfinished":
+      return "An earlier restore of this bucket never finished (its marker is still in the backup bucket). Finishing or abandoning it matters: a half-restored bucket mixes two copies of the content. Resume the earlier restore with its cursor, or delete content-backup/restore-in-progress/<cohort>.json to start over knowing that.";
+    case "manifest_conflict":
+      return "Another backup chunk updated this run at the same time, so this chunk's page was not recorded. The objects it copied are in the backup bucket; re-run the chunk to record them. (Nothing is lost, but the manifest would have been if this write had been unconditional.)";
     case "cohort_mismatch":
       return "That backup was taken on a different cohort. Restoring it here would write one batch's content over another's, so it is refused: open the admin panel on the host it was taken on, or restore it into an instance that has no cohorts.";
   }
@@ -105,20 +136,41 @@ export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
 }
 
 export async function readManifest(backup: R2Bucket, runId: string): Promise<ContentBackupManifest | null> {
+  return (await readManifestWithEtag(backup, runId))?.manifest ?? null;
+}
+
+/** The manifest plus the ETag it was read at, so a write can be conditional. */
+async function readManifestWithEtag(
+  backup: R2Bucket,
+  runId: string,
+): Promise<{ manifest: ContentBackupManifest; etag: string } | null> {
   const object = await backup.get(manifestKey(runId));
   if (!object) return null;
   try {
     const parsed = JSON.parse(await object.text()) as ContentBackupManifest;
-    return { ...parsed, entries: Array.isArray(parsed.entries) ? parsed.entries : [] };
+    return { manifest: { ...parsed, entries: Array.isArray(parsed.entries) ? parsed.entries : [] }, etag: object.etag };
   } catch {
     return null;
   }
 }
 
-async function writeManifest(backup: R2Bucket, manifest: ContentBackupManifest): Promise<void> {
-  await backup.put(manifestKey(manifest.runId), JSON.stringify(manifest), {
+/**
+ * Write the manifest, optionally only if it has not changed since `etag`.
+ *
+ * A backup run is a read-modify-write of one JSON document per chunk, and the
+ * chunk is retried by whatever called it — a double-click, a second admin, a
+ * client retry while the first request is still going. An unconditional put
+ * makes the last writer win, and the loser's objects stay in the bucket while
+ * their entries vanish from the record: present, never verified, counted
+ * nowhere. Returns false when the precondition failed, so the caller can say so
+ * instead of silently dropping a page.
+ */
+async function writeManifest(backup: R2Bucket, manifest: ContentBackupManifest, etag?: string): Promise<boolean> {
+  const written = await backup.put(manifestKey(manifest.runId), JSON.stringify(manifest), {
     httpMetadata: { contentType: "application/json" },
+    ...(etag ? { onlyIf: { etagMatches: etag } } : {}),
   });
+  return written !== null;
 }
 
 export async function startContentBackup(
@@ -158,8 +210,9 @@ export async function backupChunk(
 > {
   const pair = bucketPair(env);
   if ("refusal" in pair) return { ok: false, reason: pair.refusal, message: refusalMessage(pair.refusal) };
-  const manifest = await readManifest(pair.backup, input.runId);
-  if (!manifest) return { ok: false, reason: "run_not_found", message: refusalMessage("run_not_found") };
+  const read = await readManifestWithEtag(pair.backup, input.runId);
+  if (!read) return { ok: false, reason: "run_not_found", message: refusalMessage("run_not_found") };
+  const manifest = read.manifest;
   // A chunk copies from THIS request's content bucket into the run's manifest,
   // so a run started on another cohort would be silently mixed with this one's
   // objects. Same rule as restore, for the same reason.
@@ -190,7 +243,13 @@ export async function backupChunk(
   manifest.cursor = done ? null : (page.cursor ?? null);
   manifest.complete = done;
   manifest.finishedAt = done ? input.now : null;
-  await writeManifest(pair.backup, manifest);
+  // Conditional on the ETag this chunk read: if another chunk recorded its page
+  // in the meantime, this write is refused rather than overwriting that record.
+  // The objects are already in the bucket, so re-running the chunk re-copies
+  // them (idempotent) and records them properly.
+  if (!(await writeManifest(pair.backup, manifest, read.etag))) {
+    return { ok: false, reason: "manifest_conflict", message: refusalMessage("manifest_conflict") };
+  }
   return { ok: true, processed, bytes, nextCursor: manifest.cursor, done, manifest };
 }
 
@@ -205,7 +264,19 @@ export async function verifyContentBackup(
   runId: string,
   page?: { cursor?: string | null; limit?: number },
 ): Promise<
-  | { ok: true; checked: number; missing: string[]; mismatched: string[]; complete: boolean; done: boolean; nextCursor: string | null }
+  | {
+      ok: true;
+      checked: number;
+      /** Objects whose BYTES were read back and hashed. */
+      hashed: number;
+      /** Objects checked by size + recorded hash only (no body read). */
+      sizeChecked: number;
+      missing: string[];
+      mismatched: string[];
+      complete: boolean;
+      done: boolean;
+      nextCursor: string | null;
+    }
   | { ok: false; reason: BackupRefusal; message: string }
 > {
   const pair = bucketPair(env);
@@ -232,23 +303,59 @@ export async function verifyContentBackup(
     ? Math.max(1, Math.min(VERIFY_PAGE_MAX, Math.floor(requested)))
     : VERIFY_PAGE_MAX;
   const end = Math.min(start + limit, manifest.entries.length);
+  const pageEntries = manifest.entries.slice(start, end);
   const missing: string[] = [];
   const mismatched: string[] = [];
   let checked = 0;
-  for (const entry of manifest.entries.slice(start, end)) {
+  let hashed = 0;
+  let sizeChecked = 0;
+  // Verification used to `head()` every object and compare the size plus the
+  // sha256 recorded in that object's OWN customMetadata — two numbers written
+  // by the same backup run, so a body corrupted after the write verified green.
+  // It now reads a sample back and hashes the bytes, and says how many of each
+  // it did, so a green result means "N objects hashed, M size-checked" rather
+  // than "verified" with a meaning only the reader supplies.
+  const step = Math.max(1, Math.ceil(pageEntries.length / VERIFY_HASH_SAMPLE));
+  for (let index = 0; index < pageEntries.length; index += 1) {
+    const entry = pageEntries[index];
+    if (index % step === 0) {
+      const object = await pair.backup.get(entry.key);
+      if (!object) {
+        missing.push(entry.key);
+        continue;
+      }
+      const buffer = await object.arrayBuffer();
+      checked += 1;
+      hashed += 1;
+      if (buffer.byteLength !== entry.size || (await sha256Hex(buffer)) !== entry.sha256) {
+        mismatched.push(entry.key);
+      }
+      continue;
+    }
     const head = await pair.backup.head(entry.key);
     if (!head) {
       missing.push(entry.key);
       continue;
     }
     checked += 1;
+    sizeChecked += 1;
     const recorded = head.customMetadata?.sha256 ?? null;
     if (head.size !== entry.size || recorded !== entry.sha256) {
       mismatched.push(entry.key);
     }
   }
   const done = end >= manifest.entries.length;
-  return { ok: true, checked, missing, mismatched, complete: manifest.complete, done, nextCursor: done ? null : String(end) };
+  return {
+    ok: true,
+    checked,
+    hashed,
+    sizeChecked,
+    missing,
+    mismatched,
+    complete: manifest.complete,
+    done,
+    nextCursor: done ? null : String(end),
+  };
 }
 
 export interface ContentBackupSummary {
@@ -321,7 +428,18 @@ export async function restoreContentBackup(
       done: boolean;
       total: number;
     }
-  | { ok: false; reason: BackupRefusal; message: string }
+  | {
+      ok: false;
+      reason: BackupRefusal;
+      message: string;
+      restored?: number;
+      wouldRestore?: string[];
+      skipped?: number;
+      corrupted?: string[];
+      nextCursor?: string | null;
+      done?: boolean;
+      total?: number;
+    }
 > {
   const pair = bucketPair(env);
   if ("refusal" in pair) return { ok: false, reason: pair.refusal, message: refusalMessage(pair.refusal) };
@@ -337,6 +455,16 @@ export async function restoreContentBackup(
   const limit = Math.min(40, Math.max(1, Math.floor(input.limit ?? 20)));
   const start = Math.max(0, Number.parseInt(String(input.cursor ?? "0"), 10) || 0);
   const slice = manifest.entries.slice(start, start + limit);
+  // A real restore of the whole bucket may only begin when no earlier one is
+  // still unfinished; a dry run changes nothing, so it is never blocked.
+  const markerKey = restoreMarkerKey(cohortOf(env));
+  if (!dryRun && start === 0) {
+    const existing = await pair.backup.get(markerKey);
+    if (existing) {
+      const reason = "restore_unfinished";
+      return { ok: false, reason, message: refusalMessage(reason) };
+    }
+  }
   let restored = 0;
   let skipped = 0;
   const corrupted: string[] = [];
@@ -362,8 +490,22 @@ export async function restoreContentBackup(
 
   const next = start + slice.length;
   const done = next >= manifest.entries.length;
-  return {
-    ok: true,
+  if (!dryRun) {
+    if (done) {
+      await pair.backup.delete(markerKey).catch(() => undefined);
+    } else {
+      const marker: RestoreMarker = {
+        runId: input.runId,
+        cohort: cohortOf(env),
+        startedAt: Date.now(),
+        cursor: String(next),
+        total: manifest.entries.length,
+        restored,
+      };
+      await pair.backup.put(markerKey, JSON.stringify(marker), { httpMetadata: { contentType: "application/json" } });
+    }
+  }
+  const envelope = {
     dryRun,
     restored,
     wouldRestore,
@@ -373,4 +515,12 @@ export async function restoreContentBackup(
     done,
     total: manifest.entries.length,
   };
+  // A page that had work to do and wrote nothing is not a success. It is
+  // reported as a refusal that still carries the detail, so a caller can show
+  // what was corrupt and decide whether to continue from `nextCursor`.
+  if (!dryRun && slice.length > 0 && restored === 0) {
+    const reason = "nothing_restored";
+    return { ok: false, reason, message: refusalMessage(reason), ...envelope };
+  }
+  return { ok: true, ...envelope };
 }

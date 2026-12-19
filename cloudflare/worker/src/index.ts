@@ -1173,7 +1173,16 @@ export function splitValidPushKinds(body: any): { pushKinds: SyncKind[]; kindErr
   const kindErrors: Record<string, string> = {};
   for (const kind of SYNC_KINDS) {
     const entry = body[kind];
-    if (!entry || typeof entry !== "object") continue;
+    // Absent (or null) means "this push does not carry that kind". Anything
+    // else that is not an object is a malformed payload — a truncated body, a
+    // stringified document — and silently skipping it made the response say
+    // the push succeeded while that kind never synced. It is reported as a
+    // per-kind error instead, which is what the client quarantines on.
+    if (entry === undefined || entry === null) continue;
+    if (typeof entry !== "object" || Array.isArray(entry)) {
+      kindErrors[kind] = "Invalid progress document: expected an object with a records field";
+      continue;
+    }
     const local = entry.records;
     if (local && typeof local === "object" && !Array.isArray(local)) pushKinds.push(kind);
     else kindErrors[kind] = "Invalid progress document: records must be a plain object";
@@ -1369,7 +1378,13 @@ export async function applySyncPush(
       });
     } else {
       const mergedBytes = encoder.encode(merged.json).length;
-      if (mergedBytes > MAX_DOCUMENT_BYTES) throw new SyncPushError(400, { error: "Progress document is too large after merge" });
+      // `kind` is load-bearing: without it the client cannot tell WHICH
+      // document is over the limit, so it re-sends the same body and fails
+      // identically forever — and the other kinds in that body never land.
+      // The structural refusals below name their kind for the same reason.
+      if (mergedBytes > MAX_DOCUMENT_BYTES) {
+        throw new SyncPushError(400, { error: "Progress document is too large after merge", kind, bytes: mergedBytes, limit: MAX_DOCUMENT_BYTES });
+      }
       changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + mergedBytes);
       pendingEncodes.push({ kind, updatedAt, plain: { mergedBytes, recordCount: Object.keys(merged.records).length }, encoded: gzipString(merged.json) });
     }
@@ -1390,7 +1405,15 @@ export async function applySyncPush(
       for (let i = 0; i < segments.length; i++) {
         const compressedB64 = compressed[i];
         if (compressedB64 === null) continue;
-        if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) throw new SyncPushError(400, { error: "Progress document is too large to store" });
+        if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) {
+          throw new SyncPushError(400, {
+            error: "Progress document is too large to store",
+            kind: pending.kind,
+            segment: segments[i].kind,
+            bytes: encoder.encode(compressedB64).length,
+            limit: MAX_STORED_PAYLOAD_BYTES,
+          });
+        }
         statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) SELECT ?, ?, ?, 1, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, segments[i].kind, compressedB64, segmentBytes[i], Object.keys(segments[i].records).length, pending.updatedAt, user.id, pending.kind, pending.updatedAt, user.id, pending.kind, pending.updatedAt));
       }
     } else {
@@ -1400,7 +1423,14 @@ export async function applySyncPush(
       // under D1's 2MB row limit for compressible progress data, but this
       // check guarantees it even for incompressible (e.g. already-encoded)
       // content that gzip can't shrink.
-      if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) throw new SyncPushError(400, { error: "Progress document is too large to store" });
+      if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) {
+        throw new SyncPushError(400, {
+          error: "Progress document is too large to store",
+          kind: pending.kind,
+          bytes: encoder.encode(compressedB64).length,
+          limit: MAX_STORED_PAYLOAD_BYTES,
+        });
+      }
       statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) SELECT ?, ?, ?, 1, ?, ?, ? WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at WHERE EXISTS (SELECT 1 FROM sync_document_snapshots WHERE user_id = ? AND kind = ? AND updated_at = ?)").bind(user.id, pending.kind, compressedB64, plainInfo.mergedBytes, plainInfo.recordCount, pending.updatedAt, user.id, pending.kind, pending.updatedAt, user.id, pending.kind, pending.updatedAt));
     }
   }
@@ -7262,6 +7292,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       await auditLog(env, String(session.user.id), verified.done && !page?.cursor ? "content_backup_verified" : "content_backup_verify_page", null, {
         runId,
         checked: verified.checked,
+        hashed: verified.hashed,
+        sizeChecked: verified.sizeChecked,
         missing: verified.missing.length,
         mismatched: verified.mismatched.length,
         cursor: page?.cursor ?? null,
@@ -7280,7 +7312,16 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         cursor: typeof body?.cursor === "string" ? body.cursor : null,
         limit: typeof body?.limit === "number" ? body.limit : undefined,
       });
-      if (!restored.ok) return json({ error: restored.message, reason: restored.reason }, 409, origin, log);
+      if (!restored.ok) {
+        return json({
+          error: restored.message,
+          reason: restored.reason,
+          // A refusal that knows what failed says so: "nothing restored" with
+          // the corrupt list is actionable, the same refusal without it is a
+          // dead end.
+          ...(restored.corrupted ? { corrupted: restored.corrupted, skipped: restored.skipped, restored: restored.restored, nextCursor: restored.nextCursor, done: restored.done, total: restored.total } : {}),
+        }, 409, origin, log);
+      }
       // A dry run is a question, not a change: it is not audited as one. A real
       // restore is, before it is reported as done.
       if (!dryRun) {
