@@ -181,6 +181,47 @@ export async function releaseLoginCode(db: D1Database, userId: string, purpose: 
     .catch(() => {});
 }
 
+/* ── when the proof cannot be asked for at all ───────────────────────────── */
+
+/** Shown when an address change needs a code the instance cannot send.
+ *
+ *  Deliberately "ask whoever runs this instance" rather than "an administrator
+ *  can change it": the admin routes can set a password but there is no route
+ *  that moves an address, so naming a screen would be the same broken promise
+ *  in a different place. */
+export const NO_PROVIDER_ADDRESS_MESSAGE =
+  "This instance has no email provider, so the address on this account cannot be changed from here. Ask whoever runs this instance.";
+
+/** The same wall, for the first password. */
+export const NO_PROVIDER_PASSWORD_MESSAGE =
+  "This instance has no email provider, so a password cannot be set here — an administrator has to set one for you.";
+
+/**
+ * Whether a proof of address can be asked for, and what to say when it cannot.
+ *
+ * The requirement itself is right and is not weakened here: an account with no
+ * password still has to prove the address it holds before the address moves or
+ * a password appears. What would be wrong is offering the button on an instance
+ * with no way to send the mail — the screen would promise a message that can
+ * never arrive and leave the person with no route forward. So the answer names
+ * who can do it instead.
+ *
+ * Kept as one function rather than inline in two handlers, so the address route
+ * and the password route cannot drift into disagreeing about when the wall is
+ * up.
+ */
+export function addressProofRefusal(input: {
+  providerReady: boolean;
+  hasPassword: boolean;
+  purpose: "address" | "password";
+}): { error: string; code: "address_change_needs_admin" | "password_needs_admin" } | null {
+  if (input.hasPassword) return null;
+  if (input.providerReady) return null;
+  return input.purpose === "address"
+    ? { error: NO_PROVIDER_ADDRESS_MESSAGE, code: "address_change_needs_admin" }
+    : { error: NO_PROVIDER_PASSWORD_MESSAGE, code: "password_needs_admin" };
+}
+
 export type SpendResult =
   | { ok: true }
   | { ok: false; reason: "missing" | "consumed" | "expired" | "exhausted" | "mismatch" };

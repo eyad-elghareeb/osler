@@ -14,6 +14,9 @@ import {
   LOGIN_CODE_MAX_ATTEMPTS,
   LOGIN_CODE_RESEND_MS,
   LOGIN_CODE_TTL_MS,
+  NO_PROVIDER_ADDRESS_MESSAGE,
+  NO_PROVIDER_PASSWORD_MESSAGE,
+  addressProofRefusal,
   codeVerdict,
   constantTimeEqual,
   generateLoginCode,
@@ -312,6 +315,26 @@ describe("POST /v1/auth/code/request", () => {
   });
 });
 
+describe("when the instance cannot send the code at all", () => {
+  it("lifts the wall only for an account that has a password", () => {
+    // Nothing to prove: the password is the proof.
+    expect(addressProofRefusal({ providerReady: false, hasPassword: true, purpose: "address" })).toBeNull();
+    // A provider: the code path handles it.
+    expect(addressProofRefusal({ providerReady: true, hasPassword: false, purpose: "address" })).toBeNull();
+  });
+
+  it("names who can act instead, and says it differently for each action", () => {
+    expect(addressProofRefusal({ providerReady: false, hasPassword: false, purpose: "address" })).toEqual({
+      error: NO_PROVIDER_ADDRESS_MESSAGE,
+      code: "address_change_needs_admin",
+    });
+    expect(addressProofRefusal({ providerReady: false, hasPassword: false, purpose: "password" })).toEqual({
+      error: NO_PROVIDER_PASSWORD_MESSAGE,
+      code: "password_needs_admin",
+    });
+  });
+});
+
 describe("POST /v1/auth/code/verify", () => {
   it("refuses an address with no account, a malformed code and a wrong code alike", async () => {
     await addUser("u1", "known@example.com");
@@ -337,5 +360,71 @@ describe("POST /v1/auth/code/verify", () => {
     expect(body.user?.id).toBe("u1");
     const replay = await post("/v1/auth/code/verify", { email: "known@example.com", code });
     expect(replay.status).toBe(401);
+  });
+});
+
+// ─── no provider: the wall stands, the promise does not ─────────────────────
+//
+// The requirement is not weakened on an instance with no way to send mail. What
+// changes is that nothing offers an action which cannot succeed, and the answer
+// says who can carry it out instead.
+
+const noProviderEnv = { ...routeEnv, RESEND_API_KEY: undefined, EMAIL_FROM: undefined } as any;
+
+/** A real session for the account, obtained the way a person would: by spending
+ *  a login code. */
+async function sessionFor(email: string): Promise<string> {
+  const issued = await issueLoginCode(db(), { userId: "u1", purpose: "login", nowMs: Date.now() });
+  const response = await post("/v1/auth/code/verify", { email, code: (issued as { code: string }).code });
+  const body = (await response.json()) as { token?: string };
+  expect(body.token).toBeTruthy();
+  return body.token as string;
+}
+
+function authed(path: string, method: string, body: unknown, token: string, envOverride: any = routeEnv): Promise<Response> {
+  return worker.fetch(
+    new Request(`https://school.example${path}`, {
+      method,
+      headers: { Origin: "http://localhost:3000", "content-type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    }),
+    envOverride,
+    ctx,
+  );
+}
+
+describe("an account with no password on an instance with no email provider", () => {
+  it("is told an administrator has to move the address, not handed a code button", async () => {
+    await addUser("u1", "known@example.com", 0);
+    const token = await sessionFor("known@example.com");
+
+    const ask = await authed("/v1/account/address-code", "POST", {}, token, noProviderEnv);
+    expect(ask.status).toBe(403);
+    expect(await ask.json()).toEqual({ error: NO_PROVIDER_ADDRESS_MESSAGE, code: "address_change_needs_admin" });
+
+    const patch = await authed("/v1/account", "PATCH", { displayName: "User u1", email: "new@example.com" }, token, noProviderEnv);
+    expect(patch.status).toBe(403);
+    expect(await patch.json()).toEqual({ error: NO_PROVIDER_ADDRESS_MESSAGE, code: "address_change_needs_admin" });
+    // The wall stands: the address did not move.
+    const row = await db().prepare("SELECT email FROM users WHERE id = ?").bind("u1").first<{ email: string }>();
+    expect(row!.email).toBe("known@example.com");
+  });
+
+  it("is told an administrator has to set the password, and no password appears", async () => {
+    await addUser("u1", "known@example.com", 0);
+    const token = await sessionFor("known@example.com");
+    const response = await authed("/v1/account/password", "POST", { password: "Passw0rd!x" }, token, noProviderEnv);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: NO_PROVIDER_PASSWORD_MESSAGE, code: "password_needs_admin" });
+    const row = await db().prepare("SELECT has_password FROM users WHERE id = ?").bind("u1").first<{ has_password: number }>();
+    expect(row!.has_password).toBe(0);
+  });
+
+  it("still asks for the code when a provider is configured", async () => {
+    await addUser("u1", "known@example.com", 0);
+    const token = await sessionFor("known@example.com");
+    const patch = await authed("/v1/account", "PATCH", { displayName: "User u1", email: "new@example.com" }, token);
+    expect(patch.status).toBe(401);
+    expect((await patch.json() as { code?: string }).code).toBe("address_code_required");
   });
 });

@@ -542,6 +542,8 @@ export const ar = {
     "settings.account.security": "الأمان وبيانات الدخول",
     "settings.account.changePassword": "تغيير كلمة المرور",
     "settings.account.setPassword": "تعيين كلمة المرور",
+    "settings.account.noEmailProviderAddress": "هذه النسخة لا تحتوي على مزوّد بريد، لذلك لا يمكن تغيير البريد المسجل على هذا الحساب من هنا. تواصل مع من يدير هذه النسخة.",
+    "settings.account.noEmailProviderPassword": "هذه النسخة لا تحتوي على مزوّد بريد، لذلك لا يمكن تعيين كلمة مرور من هنا — يجب أن يعيّنها لك المسؤول.",
     "settings.account.addressCode": "كود التأكيد",
     "settings.account.addressCodeHint": "هذا الحساب ليس له كلمة مرور، لذلك نرسل كودًا من ٦ أرقام إلى البريد المسجل عليه. اكتبه لتأكيد التغيير.",
     "settings.account.sendCode": "أرسل الكود",

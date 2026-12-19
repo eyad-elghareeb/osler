@@ -55,7 +55,7 @@ import {
   type LearningPoint,
 } from "./question-quality-ae";
 import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, loginCodeEmail, addressChangedEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
-import { LOGIN_CODE_TTL_MS, issueLoginCode, normalizeLoginCode, releaseLoginCode, spendLoginCode } from "./login-codes";
+import { LOGIN_CODE_TTL_MS, addressProofRefusal, issueLoginCode, normalizeLoginCode, releaseLoginCode, spendLoginCode } from "./login-codes";
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
@@ -13409,7 +13409,12 @@ export default {
       // whoever controls that mailbox can complete it.
       if (request.method === "POST" && url.pathname === "/v1/account/address-code") {
         if (!rateLimit(ip, "auth:code:request")) return json({ error: "Too many attempts" }, 429, origin, log);
-        if (!(await emailEnabled(env)) || !emailProviderReady(env)) return json({ error: "Email is disabled" }, 400, origin, log);
+        // An instance with no way to send mail cannot ask for this proof. Say
+        // who can act instead of offering a send that cannot succeed — the
+        // settings screen hides the button on the same signal, and this is the
+        // answer if a stale screen asks anyway.
+        const cannotProve = addressProofRefusal({ providerReady: emailProviderReady(env) && await emailEnabled(env), hasPassword: Number(session.user.has_password ?? 1) === 1, purpose: "address" });
+        if (cannotProve) return json(cannotProve, 403, origin, log);
         const address = String(session.user.email || "").trim().toLowerCase();
         if (!validEmail(address)) return json({ error: "This account has no email address to verify" }, 400, origin, log);
         const issued = await issueLoginCode(env.DB, { userId: session.user.id, purpose: "verify_address", nowMs: now() });
@@ -13457,6 +13462,8 @@ export default {
               return json({ error: "Current password is incorrect" }, 401, origin, log);
             }
           } else {
+            const cannotProve = addressProofRefusal({ providerReady: emailProviderReady(env) && await emailEnabled(env), hasPassword: false, purpose: "address" });
+            if (cannotProve) return json(cannotProve, 403, origin, log);
             const proof = await spendLoginCode(env.DB, { userId: session.user.id, purpose: "verify_address", code: normalizeLoginCode(body.addressCode), nowMs: now() });
             if (!proof.ok) return json({ error: "Enter the code we sent to your current email address", code: "address_code_required" }, 401, origin, log);
           }
@@ -13517,6 +13524,8 @@ export default {
           // way a stolen session becomes permanent: a password outlives the
           // session that set it. Prove the address first, the same way an
           // address change does.
+          const cannotProve = addressProofRefusal({ providerReady: emailProviderReady(env) && await emailEnabled(env), hasPassword: false, purpose: "password" });
+          if (cannotProve) return json(cannotProve, 403, origin, log);
           const proof = await spendLoginCode(env.DB, { userId: session.user.id, purpose: "verify_address", code: normalizeLoginCode(body.addressCode), nowMs: now() });
           if (!proof.ok) return json({ error: "Enter the code we sent to your email address", code: "address_code_required" }, 401, origin, log);
         }

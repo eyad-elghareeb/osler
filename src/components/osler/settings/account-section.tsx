@@ -10,7 +10,7 @@ import { CloudSyncStatusCard } from "@/components/osler/sync/cloud-sync-status";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
-import { readCloudSession, getCloudAccount, updateCloudAccount, changeCloudPassword, requestAccountPasswordReset, requestAddressCode, exportCloudAccount, deleteCloudAccount, logoutCloudAccount, cloudEnabled, CloudApiError, type CloudSession, type CloudAccount } from "@/lib/osler/cloud";
+import { readCloudSession, getCloudAccount, updateCloudAccount, changeCloudPassword, requestAccountPasswordReset, requestAddressCode, cloudEmailCodeEnabled, exportCloudAccount, deleteCloudAccount, logoutCloudAccount, cloudEnabled, CloudApiError, type CloudSession, type CloudAccount } from "@/lib/osler/cloud";
 import { getConfig } from "@/lib/osler/config";
 import { dailyGoal } from "@/lib/osler/storage";
 import { downloadBlob } from "@/lib/osler/download";
@@ -58,6 +58,10 @@ export function AccountSettingsSection() {
   const [addressCodeSent, setAddressCodeSent] = React.useState(false);
   const [addressCodeBusy, setAddressCodeBusy] = React.useState(false);
   const [addressCodeError, setAddressCodeError] = React.useState<string | null>(null);
+  // Whether the instance can send the code at all. `null` until the Worker
+  // answers: an unknown answer must not promise a message that may never
+  // arrive, and must not hide a working button either.
+  const [emailCodeAvailable, setEmailCodeAvailable] = React.useState<boolean | null>(null);
 
   // Password Form state
   const [currentPassword, setCurrentPassword] = React.useState("");
@@ -90,6 +94,13 @@ export function AccountSettingsSection() {
     let cancelled = false;
     void cloudEnabled().then((enabled) => {
       if (!cancelled) setCloudActive(enabled);
+      if (enabled) {
+        void cloudEmailCodeEnabled().then((available) => {
+          if (!cancelled) setEmailCodeAvailable(available);
+        }).catch(() => {
+          if (!cancelled) setEmailCodeAvailable(null);
+        });
+      }
     });
     if (session) {
       getCloudAccount(session)
@@ -133,6 +144,10 @@ export function AccountSettingsSection() {
   // before the save is refused.
   const profileNeedsAddressCode = !!account && emailChanged && !account.user.hasPassword;
   const passwordNeedsAddressCode = !!account && !account.user.hasPassword;
+  // The proof cannot be asked for on an instance with no email provider. The
+  // rule still stands — what changes is who can carry it out, and the screen
+  // says so instead of offering a send that would fail.
+  const proofUnavailable = emailCodeAvailable === false;
 
   React.useEffect(() => {
     if (passwordRequired) return;
@@ -186,6 +201,11 @@ export function AccountSettingsSection() {
       // not in a toast: it is one field away from fixed.
       if (err instanceof CloudApiError && err.code === "address_code_required") {
         setAddressCodeError(err.message);
+        haptic("error");
+        return;
+      }
+      if (err instanceof CloudApiError && err.code === "address_change_needs_admin") {
+        setProfileMsg({ text: t("settings.account.noEmailProviderAddress"), error: true });
         haptic("error");
         return;
       }
@@ -280,7 +300,9 @@ export function AccountSettingsSection() {
       // A rejected password is a field-level problem the form can point at;
       // a dead session or an unreachable Worker is not, so it goes to a toast.
       const fieldLevel = err instanceof CloudApiError && err.status >= 400 && err.status < 500;
-      if (err instanceof CloudApiError && err.code === "address_code_required") {
+      if (err instanceof CloudApiError && err.code === "password_needs_admin") {
+        setPasswordMsg({ text: t("settings.account.noEmailProviderPassword"), error: true });
+      } else if (err instanceof CloudApiError && err.code === "address_code_required") {
         // The code is the field to fix, so the message goes there rather than
         // under the password box the user just filled in correctly.
         setAddressCodeError(err.message);
@@ -607,7 +629,10 @@ export function AccountSettingsSection() {
               />
             </FormField>
           )}
-          {profileNeedsAddressCode && addressCodeField("account-address-code")}
+          {profileNeedsAddressCode && proofUnavailable && (
+            <FormNotice tone="warning" message={t("settings.account.noEmailProviderAddress")} />
+          )}
+          {profileNeedsAddressCode && emailCodeAvailable === true && addressCodeField("account-address-code")}
           {profileMsg && (
             <p className={cn("text-xs", profileMsg.error ? "text-destructive" : "text-success")}>
               {profileMsg.text}
@@ -680,13 +705,16 @@ export function AccountSettingsSection() {
                 className="w-full h-9 px-3 bg-background border border-border rounded-md text-sm outline-none focus:border-primary"
               />
             </FormField>
-            {passwordNeedsAddressCode && addressCodeField("password-address-code")}
+            {passwordNeedsAddressCode && proofUnavailable && (
+              <FormNotice tone="warning" message={t("settings.account.noEmailProviderPassword")} />
+            )}
+            {passwordNeedsAddressCode && emailCodeAvailable === true && addressCodeField("password-address-code")}
             {passwordMsg && (
               <p className={cn("text-xs", passwordMsg.error ? "text-destructive" : "text-success")}>
                 {passwordMsg.text}
               </p>
             )}
-            <Button type="submit" size="sm" variant="outline" disabled={passwordSaving} className="gap-1.5">
+            <Button type="submit" size="sm" variant="outline" disabled={passwordSaving || (passwordNeedsAddressCode && proofUnavailable)} className="gap-1.5">
               {passwordSaving ? <Loader2 className="size-3.5 animate-spin" /> : <KeyRound className="size-3.5" />}
               {account.user.hasPassword ? t("settings.account.changePassword") : t("settings.account.setPassword")}
             </Button>
