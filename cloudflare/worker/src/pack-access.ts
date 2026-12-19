@@ -1,0 +1,356 @@
+// ---------------------------------------------------------------------------
+// Who may read which published pack.
+//
+// Osler sells packs. The rule that decides "may this caller open this pack"
+// used to live in exactly one place — the `/v1/content/*` handler — which meant
+// every other door onto the same bytes (the search index, the MCP tools, the
+// manifests, the edit-event feed) handed out paid content to anyone the content
+// gate had let in for free. This module is that rule, once, and the mechanisms
+// that make a new door inherit it instead of having to remember it:
+//
+// 1. **One reader, resolved once.** `requestReader` turns a request into the
+//    identity the rule needs (staff, student, guest, media, anonymous). It is
+//    memoized per Request, so the content route, the paid verdict and the
+//    bucket guard all see one answer and one D1 read.
+//
+// 2. **One verdict.** `packAccessFor` is the only function that decides whether
+//    a pack may be opened, and every caller speaks its result — the same error
+//    codes the app already branches on.
+//
+// 3. **The bucket itself is guarded.** `paidGuardBucket` wraps the content
+//    binding for the duration of one request: a key under a paid pack that this
+//    reader has no grant for reads as missing, to every caller, including a
+//    route nobody has written yet. That is the fail-safe direction the whole
+//    design rests on — a forgotten check serves nothing, not everything. It
+//    costs nothing when the instance sells nothing (`paidPacks` empty returns
+//    the bucket untouched) and nothing until the first paid key is touched.
+//
+// The guard is deliberately NOT applied to the cron, which reads every pack to
+// build the search index and has no reader at all: it runs `withCohort(env)`
+// straight from `scheduled()`, never through `fetch()`.
+//
+// What this module cannot do by itself is *omit* rather than *refuse*: a
+// manifest, a search page and an edit-event feed are lists, and a list has to
+// drop the packs the caller cannot open rather than fail as a whole. Those
+// three call `filterManifestTree` / `blockedPacksFor` explicitly.
+// ---------------------------------------------------------------------------
+
+import { verifyGuestToken, verifyMediaToken, guestTokenFromRequest, mediaTokenFromRequest } from "./guest-credential";
+import { DEFAULT_COHORT, cohortClaimMatches, studentCohortAllowed } from "./tenant";
+import { billingSettings } from "./worker-plan";
+import { isPaidPack, packIdFromContentPath, readEntitlementsForUser, resolveAccess, type BillingSettings } from "./entitlements";
+
+/** The published-content key space. Only keys under this prefix are packs; the
+ *  manifests, the version stamp and the instance config live beside them and
+ *  are not paid anything. */
+export const CONTENT_FILES_PREFIX = "content-files/";
+
+/** Roles that read across everything. Staff never buy their own content. */
+const STAFF_ROLES = new Set(["admin", "content_admin"]);
+
+export type ReaderKind = "staff" | "student" | "guest" | "media" | "anonymous";
+
+/** What a request is, for the purposes of opening a pack. */
+export interface ContentReader {
+  kind: ReaderKind;
+  /** The account behind a session, or null for a guest, a media token or
+   *  nobody at all. A guest credential is a device: it carries no grants. */
+  userId: string | null;
+  role: string | null;
+  /** The cohort this identity belongs to: the account's cohort for a session,
+   *  the claim for a guest or media token, null when there is no identity. */
+  cohort: string | null;
+}
+
+export const ANONYMOUS_READER: ContentReader = { kind: "anonymous", userId: null, role: null, cohort: null };
+
+export function isStaffRole(role: string | null | undefined): boolean {
+  return STAFF_ROLES.has(role ?? "");
+}
+
+export function staffReader(userId: string | null, role: string | null, cohort: string | null): ContentReader {
+  return { kind: "staff", userId, role, cohort };
+}
+
+/** Structural subset of a session row this module needs. */
+export interface ReaderSession {
+  user: { id: string; role: string; cohort_id?: string | null };
+}
+
+/**
+ * Resolve the identity behind a request: a guest credential, then a media
+ * token, then a session bearer — the same order the content gate has always
+ * used, because a guest request never carries a session and a session request
+ * never carries a guest token, so the order only decides which one costs a
+ * D1 read.
+ *
+ * Memoized per Request: the content route, the paid verdict and the bucket
+ * guard each need this answer, and a paid content request must not pay three
+ * session reads for one page.
+ */
+const readerCache = new WeakMap<Request, Promise<ContentReader>>();
+
+export function requestReader(args: {
+  request: Request;
+  env: { JWT_SECRET?: string };
+  url: URL;
+  /** Resolves the session bearer, supplied by the Worker so this module does
+   *  not import the session machinery (and cannot drift from it). */
+  session: () => Promise<ReaderSession | null>;
+}): Promise<ContentReader> {
+  const cached = readerCache.get(args.request);
+  if (cached) return cached;
+  const resolved = resolveReader(args).catch((): ContentReader => ANONYMOUS_READER);
+  readerCache.set(args.request, resolved);
+  return resolved;
+}
+
+async function resolveReader(args: {
+  request: Request;
+  env: { JWT_SECRET?: string };
+  url: URL;
+  session: () => Promise<ReaderSession | null>;
+}): Promise<ContentReader> {
+  const guest = await verifyGuestToken(args.env, guestTokenFromRequest(args.request, args.url));
+  if (guest) return { kind: "guest", userId: null, role: null, cohort: guest.cohort };
+  const media = await verifyMediaToken(args.env, mediaTokenFromRequest(args.url));
+  if (media) return { kind: "media", userId: null, role: null, cohort: media.cohort };
+  const session = await args.session();
+  if (!session) return ANONYMOUS_READER;
+  const role = session.user.role ?? null;
+  return {
+    kind: isStaffRole(role) ? "staff" : "student",
+    userId: session.user.id,
+    role,
+    cohort: session.user.cohort_id ?? null,
+  };
+}
+
+/**
+ * Does this reader's credential belong to the cohort the request is for?
+ *
+ * Staff read across cohorts; a guest belongs to the cohort it was minted for;
+ * a student belongs to the cohort on their account. Anonymous reads nothing
+ * here — the content gate refuses it before this question matters.
+ */
+export function readerCoversCohort(reader: ContentReader, current: string, instanceDefault: string = DEFAULT_COHORT): boolean {
+  if (reader.kind === "staff") return true;
+  if (reader.kind === "guest" || reader.kind === "media") return cohortClaimMatches(reader.cohort, current, instanceDefault);
+  if (reader.kind === "student") return studentCohortAllowed(reader.cohort, current, instanceDefault);
+  return false;
+}
+
+/* ─────────────────────────────── the verdict ─────────────────────────────── */
+
+/** What a refused paid request is told. Two codes, because the person holding
+ *  a guest credential needs a different sentence from the one who is signed in
+ *  and simply has not bought the pack. */
+export const PACK_NEEDS_ACCOUNT = {
+  status: 403,
+  code: "pack_needs_account",
+  error: "This pack needs an account. Sign in to buy it.",
+} as const;
+
+export const PACK_REQUIRES_PURCHASE = {
+  status: 403,
+  code: "pack_requires_purchase",
+  error: "This pack is part of a paid plan",
+} as const;
+
+export interface PackAccess {
+  /** The pack id this path belongs to, when it is a pack at all. */
+  packId: string | null;
+  /** True when the pack is sold on its own (whether or not this reader may
+   *  open it). The content route uses it to decide that its response must not
+   *  enter the shared cache. */
+  paid: boolean;
+  allowed: boolean;
+  status?: number;
+  code?: string;
+  error?: string;
+}
+
+const OPEN_ACCESS: PackAccess = { packId: null, paid: false, allowed: true };
+
+/**
+ * May this reader open this content path?
+ *
+ * Runs no query when the instance sells nothing, none when the pack is free,
+ * and none for staff — which is what keeps an instance that never configured
+ * billing byte-for-byte on its old path.
+ */
+export async function packAccessFor(args: {
+  db: D1Database;
+  reader: ContentReader;
+  contentPath: string;
+  billing?: BillingSettings;
+  nowMs?: number;
+}): Promise<PackAccess> {
+  const billing = args.billing ?? billingSettings();
+  if (!billing.paidPacks.length) return OPEN_ACCESS;
+  const packId = packIdFromContentPath(args.contentPath);
+  if (!isPaidPack(billing, packId)) return { packId, paid: false, allowed: true };
+  if (args.reader.kind === "staff") return { packId, paid: true, allowed: true };
+  if (!args.reader.userId) return { packId, paid: true, allowed: false, ...PACK_NEEDS_ACCOUNT };
+  const rows = await readEntitlementsForUser(args.db, args.reader.userId, args.reader.cohort);
+  const access = resolveAccess(rows, billing, args.nowMs ?? Date.now());
+  if (access.packs.has(packId as string)) return { packId, paid: true, allowed: true };
+  return { packId, paid: true, allowed: false, ...PACK_REQUIRES_PURCHASE };
+}
+
+/**
+ * Every paid pack this reader may NOT open, as pack ids.
+ *
+ * This is what the list-shaped answers need: the search index has to leave a
+ * blocked pack's rows out of the query, and a manifest has to drop its node,
+ * because "redacted but present" is still a title, a path and a snippet of
+ * something someone is selling.
+ */
+export async function blockedPacksFor(args: {
+  db: D1Database;
+  reader: ContentReader;
+  billing?: BillingSettings;
+  nowMs?: number;
+}): Promise<Set<string>> {
+  const billing = args.billing ?? billingSettings();
+  if (!billing.paidPacks.length) return new Set();
+  if (args.reader.kind === "staff") return new Set();
+  if (!args.reader.userId) return new Set(billing.paidPacks);
+  const rows = await readEntitlementsForUser(args.db, args.reader.userId, args.reader.cohort);
+  const access = resolveAccess(rows, billing, args.nowMs ?? Date.now());
+  return new Set(billing.paidPacks.filter((packId) => !access.packs.has(packId)));
+}
+
+/* ───────────────────────────── list-shaped answers ───────────────────────── */
+
+/** A manifest node, as much of it as this module needs to look at. */
+interface ManifestNode {
+  path?: unknown;
+  items?: unknown;
+  [key: string]: unknown;
+}
+
+/**
+ * A manifest with every blocked pack's node removed.
+ *
+ * Branch nodes stay even when they end up empty: a category folder with no
+ * visible pack is an empty folder, not a missing one, and dropping it would
+ * make the tree change shape between readers (which the app's path-addressed
+ * navigation does not expect). The pack's node — title, uid, path, counts — is
+ * what must not travel.
+ *
+ * Returns the SAME object when nothing was blocked, so an instance with no paid
+ * packs pays neither a copy nor a walk.
+ */
+export function filterManifestTree<T>(manifest: T, category: string, blocked: Set<string>): { manifest: T; filtered: boolean } {
+  if (!blocked.size || !manifest || typeof manifest !== "object") return { manifest, filtered: false };
+  const root = manifest as { items?: unknown };
+  if (!Array.isArray(root.items)) return { manifest, filtered: false };
+  let filtered = false;
+  const walk = (nodes: unknown[]): unknown[] => {
+    const out: unknown[] = [];
+    for (const raw of nodes) {
+      if (!raw || typeof raw !== "object") {
+        out.push(raw);
+        continue;
+      }
+      const node = raw as ManifestNode;
+      const children = Array.isArray(node.items) ? node.items : null;
+      if (children) {
+        const kept = walk(children);
+        if (kept.length !== children.length) filtered = true;
+        out.push({ ...node, items: kept });
+        continue;
+      }
+      const path = typeof node.path === "string" ? node.path : "";
+      const packId = packIdFromContentPath(path ? `${category}/${path}` : category);
+      if (packId && blocked.has(packId)) {
+        filtered = true;
+        continue;
+      }
+      out.push(raw);
+    }
+    return out;
+  };
+  const items = walk(root.items);
+  if (!filtered) return { manifest, filtered: false };
+  return { manifest: { ...(manifest as object), items } as T, filtered: true };
+}
+
+/* ────────────────────────────── the bucket guard ─────────────────────────── */
+
+/** The pack a storage key belongs to, or null when the key is not a pack file
+ *  (manifests, the instance config, anything outside `content-files/`). */
+export function packIdOfKey(key: string): string | null {
+  if (typeof key !== "string" || !key.startsWith(CONTENT_FILES_PREFIX)) return null;
+  return packIdFromContentPath(key.slice(CONTENT_FILES_PREFIX.length));
+}
+
+/**
+ * The content binding, with paid packs this reader cannot open made invisible.
+ *
+ * Denied reads return null — the same answer a missing object gives — so a
+ * caller that forgot the verdict gets nothing rather than bytes, and no route
+ * has to learn a new error shape. Lists drop the denied keys and the denied
+ * prefixes; writes are left alone, because every content write in this Worker
+ * is staff-only and staff are never denied.
+ */
+export function paidGuardBucket(
+  bucket: R2Bucket,
+  args: {
+    db: D1Database;
+    reader: () => Promise<ContentReader>;
+    billing?: BillingSettings;
+    nowMs?: () => number;
+  },
+): R2Bucket {
+  const billing = args.billing ?? billingSettings();
+  if (!billing.paidPacks.length) return bucket;
+  // Resolved at most once per request, and only if a paid key is actually
+  // touched: a request that never reads content pays nothing.
+  let allowed: Promise<Set<string> | null> | null = null;
+  const blocked = (): Promise<Set<string> | null> => {
+    if (!allowed) {
+      allowed = args
+        .reader()
+        .then((reader) => blockedPacksFor({ db: args.db, reader, billing, nowMs: args.nowMs?.() }))
+        .catch(() => new Set(billing.paidPacks));
+    }
+    return allowed;
+  };
+  const denied = async (key: string): Promise<boolean> => {
+    const packId = packIdOfKey(key);
+    if (!packId || !isPaidPack(billing, packId)) return false;
+    const set = await blocked();
+    return set === null ? false : set.has(packId);
+  };
+  return new Proxy(bucket, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function") return value;
+      switch (prop) {
+        case "get":
+          return async (key: string, ...rest: unknown[]) => ((await denied(key)) ? null : value.call(target, key, ...rest));
+        case "head":
+          return async (key: string, ...rest: unknown[]) => ((await denied(key)) ? null : value.call(target, key, ...rest));
+        case "list":
+          return async (options: { prefix?: string } & Record<string, unknown> = {}) => {
+            const listed: any = await value.call(target, options);
+            const set = await blocked();
+            if (!set || !set.size) return listed;
+            const keep = (key: unknown) => {
+              const packId = packIdOfKey(String(key));
+              return !(packId && set.has(packId));
+            };
+            return {
+              ...listed,
+              objects: (listed?.objects ?? []).filter((o: { key?: unknown }) => keep(o?.key)),
+              delimitedPrefixes: (listed?.delimitedPrefixes ?? []).filter((p: unknown) => keep(`${String(p).replace(/\/?$/, "/")}`)),
+            };
+          };
+        default:
+          return value.bind(target);
+      }
+    },
+  });
+}
