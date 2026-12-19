@@ -44,6 +44,8 @@ const OBJ_AUTHOR_2027 = crypto.randomUUID();
 const OBJ_OTHER_AUTHOR_2027 = crypto.randomUUID();
 const EXAM_B = `exam-b-${crypto.randomUUID()}`;
 const ATTEMPT_B = `attempt-b-${crypto.randomUUID()}`;
+const ATTEMPT_C = `attempt-c-${crypto.randomUUID()}`;
+const ATTEMPT_D = `attempt-d-${crypto.randomUUID()}`;
 const BANK_2027 = `bank2027${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 
 const CONFIG = JSON.stringify({ site: { name: "Osler" }, worker: { access: { mode: "open" }, cohorts: { default: "default", hosts: { "d2027.example.com": "2027" } } } });
@@ -135,6 +137,12 @@ async function seed() {
   await testEnv.EXAMS_DB.prepare(`INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at, answers, answers_compressed, question_results, question_results_compressed, score_percent, correct_count, total_questions, auto_submitted, grading_status)
     VALUES (?,?,?, 1, 'submitted', ?, ?, ?, '{}', 0, ?, 0, 50, 0, 1, 0, 'pending')`)
     .bind(ATTEMPT_B, EXAM_B, principals.studentB.id, t, t + 1000, t, JSON.stringify([{ id: "q1", type: "written", pending: true, score: null }])).run();
+  await testEnv.EXAMS_DB.prepare(`INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at, answers, answers_compressed, question_results, question_results_compressed, score_percent, correct_count, total_questions, auto_submitted, grading_status)
+    VALUES (?,?,?, 1, 'in_progress', ?, ?, NULL, '{"q1":"c-answer"}', 0, '[]', 0, NULL, 0, 1, 0, 'auto')`)
+    .bind(ATTEMPT_C, EXAM, principals.studentC.id, t, t + 3_600_000).run();
+  await testEnv.EXAMS_DB.prepare(`INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at, answers, answers_compressed, question_results, question_results_compressed, score_percent, correct_count, total_questions, auto_submitted, grading_status)
+    VALUES (?,?,?, 2, 'in_progress', ?, ?, NULL, '{"q1":"a-answer"}', 0, '[]', 0, NULL, 0, 1, 0, 'auto')`)
+    .bind(ATTEMPT_D, EXAM, principals.studentA.id, t, t + 3_600_000).run();
   const results = [{ id: "q1", type: "written", pending: true, score: null }];
   await testEnv.EXAMS_DB.prepare(`INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at, answers, answers_compressed, question_results, question_results_compressed, score_percent, correct_count, total_questions, auto_submitted, grading_status)
     VALUES (?,?,?, 1, 'submitted', ?, ?, ?, '{}', 0, ?, 0, 100, 1, 1, 0, 'auto')`)
@@ -1169,5 +1177,95 @@ describe("exam routes that take a second id", () => {
     const body = JSON.parse(res.text);
     expect((body.errors ?? []).some((e: any) => e.attemptId === "attempt-does-not-exist")).toBe(true);
     expect(body.applied ?? 0).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("student-side attempt routes take an attempt id", () => {
+  beforeAll(async () => {
+    // The attempt read loads the exam pack before it answers, so a missing
+    // draft would turn every cell into a 503 and prove nothing.
+    await env.CONTENT.put("content-files/qbank/pack-a/draft.json", JSON.stringify({
+      prompts: [{ id: "q1", prompt: "Explain the mechanism", modelAnswer: "Because.", rubric: [] }],
+    }));
+  });
+
+  // The caller is studentC throughout; the victims are one student in another
+  // cohort (studentB, its own 2027 exam) and one in the SAME cohort who is not
+  // the caller (studentA, the default exam).
+  const others = [
+    { who: "studentB", attempt: ATTEMPT_B, exam: EXAM_B, note: "another cohort" },
+    { who: "studentA", attempt: ATTEMPT_D, exam: EXAM, note: "same cohort, another student" },
+  ];
+
+  for (const c of others) {
+    it(`${c.note}: the attempt read is refused`, async () => {
+      const res = await call(env, "studentC", "GET", `/v1/exams/${c.exam}/attempts/${c.attempt}`);
+      console.log(`[attempt] ${c.who}'s attempt read by studentC (${c.note}) -> ${res.status}`);
+      expect(res.status).toBe(404);
+    });
+
+    it(`${c.note}: progress autosave is refused and writes nothing`, async () => {
+      const before = await testEnv.EXAMS_DB.prepare("SELECT answers, status FROM exam_attempts WHERE id = ?").bind(c.attempt).first<any>();
+      const res = await call(env, "studentC", "PUT", `/v1/exams/${c.exam}/attempts/${c.attempt}/progress`, { answers: { q1: "hijacked" } });
+      console.log(`[attempt] ${c.who}'s progress written by studentC (${c.note}) -> ${res.status}`);
+      expect([403, 404, 409, 410]).toContain(res.status);
+      const after = await testEnv.EXAMS_DB.prepare("SELECT answers, status FROM exam_attempts WHERE id = ?").bind(c.attempt).first<any>();
+      console.log(`[attempt] answers after -> ${JSON.stringify(after?.answers)}`);
+      expect(JSON.stringify(after)).toBe(JSON.stringify(before));
+    });
+
+    it(`${c.note}: submit is refused, and the attempt is still open with its own answers`, async () => {
+      const before = await testEnv.EXAMS_DB.prepare("SELECT answers, status, submitted_at FROM exam_attempts WHERE id = ?").bind(c.attempt).first<any>();
+      const res = await call(env, "studentC", "POST", `/v1/exams/${c.exam}/attempts/${c.attempt}/submit`, {});
+      console.log(`[attempt] ${c.who}'s submit by studentC (${c.note}) -> ${res.status}`);
+      expect([403, 404, 409, 410]).toContain(res.status);
+      const after = await testEnv.EXAMS_DB.prepare("SELECT answers, status, submitted_at FROM exam_attempts WHERE id = ?").bind(c.attempt).first<any>();
+      console.log(`[attempt] ${c.who}'s attempt status after -> ${after?.status}`);
+      expect(JSON.stringify(after)).toBe(JSON.stringify(before));
+    });
+  }
+
+  it("the owner's own attempt read works, so the denies above are the binding", async () => {
+    const res = await call(env, "studentA", "GET", `/v1/exams/${EXAM}/attempts/${ATTEMPT_D}`);
+    console.log(`[attempt] owner reads own in-progress attempt -> ${res.status}`);
+    expect(res.status).toBe(200);
+  });
+
+  it("another student's result is not disclosed", async () => {
+    const res = await call(env, "studentC", "GET", `/v1/exams/${EXAM}/attempts/${ATTEMPT_A}/result`);
+    console.log(`[attempt] studentA's result read by studentC -> ${res.status} ${res.text.slice(0, 120)}`);
+    expect([403, 404]).toContain(res.status);
+  });
+
+  it("the owner's own result is served, so the deny above is the binding", async () => {
+    const res = await call(env, "studentA", "GET", `/v1/exams/${EXAM}/attempts/${ATTEMPT_A}/result`);
+    console.log(`[attempt] own result -> ${res.status} ${res.text.slice(0, 140)}`);
+    expect(res.status).toBe(200);
+  });
+
+  it("a guest credential reaches none of them", async () => {
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
+    const minted = await worker.fetch(new Request("https://worker.example/v1/guest/token", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" },
+      body: "{}",
+    }), env, ctx);
+    const body: any = await minted.json();
+    const guest = body?.token ?? body?.guestToken ?? body?.guest?.token;
+    const paths: Array<{ method: string; path: string; body?: unknown }> = [
+      { method: "GET", path: `/v1/exams/${EXAM}/attempts/${ATTEMPT_A}` },
+      { method: "PUT", path: `/v1/exams/${EXAM}/attempts/${ATTEMPT_A}/progress`, body: { answers: {} } },
+      { method: "POST", path: `/v1/exams/${EXAM}/attempts/${ATTEMPT_A}/submit`, body: {} },
+      { method: "GET", path: `/v1/exams/${EXAM}/attempts/${ATTEMPT_A}/result` },
+    ];
+    for (const p of paths) {
+      const res = await worker.fetch(new Request(`https://worker.example${p.path}`, {
+        method: p.method,
+        headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "x-osler-guest": guest, "content-type": "application/json" },
+        body: p.body === undefined ? undefined : JSON.stringify(p.body),
+      }), env, ctx);
+      console.log(`[attempt] guest ${p.method} ${p.path.split("/attempts/")[1]} -> ${res.status}`);
+      expect([401, 403]).toContain(res.status);
+    }
   });
 });
