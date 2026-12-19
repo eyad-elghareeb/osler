@@ -174,7 +174,22 @@ export function AccountSettingsSection() {
         // always had, so it cannot start failing.
         ...(needsPassword ? { currentPassword: profilePassword } : profileNeedsAddressCode ? { addressCode } : {}),
       });
-      setAccount(updated);
+      // A refused address change no longer takes the name down with it: the
+      // rest of the edit was saved and the refusal arrives in the body. Both
+      // halves are reported, and the typed address stays in the field so the
+      // proof can be finished without retyping it.
+      const { addressChange, ...savedAccount } = updated;
+      setAccount(savedAccount as CloudAccount);
+      if (addressChange) {
+        setProfileMsg({ text: t("settings.account.nameSavedAddressNot") });
+        setAddressCodeError(
+          addressChange.code === "address_change_needs_admin"
+            ? t("settings.account.noEmailProviderAddress")
+            : t("settings.account.addressCodeNeeded"),
+        );
+        haptic("warning");
+        return;
+      }
       setProfilePassword("");
       setAddressCode("");
       setAddressCodeSent(false);

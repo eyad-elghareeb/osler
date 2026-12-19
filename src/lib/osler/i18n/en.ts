@@ -542,6 +542,8 @@ export const en = {
     "settings.account.security": "Security & Credentials",
     "settings.account.changePassword": "Change Password",
     "settings.account.setPassword": "Set Password",
+    "settings.account.nameSavedAddressNot": "Name saved. The email address was not changed.",
+    "settings.account.addressCodeNeeded": "Enter the code we sent to your current email address to change it.",
     "settings.account.noEmailProviderAddress": "This instance has no email provider, so the address on this account cannot be changed from here. Ask whoever runs this instance.",
     "settings.account.noEmailProviderPassword": "This instance has no email provider, so a password cannot be set here — an administrator has to set one for you.",
     "settings.account.addressCode": "Confirmation code",

@@ -12674,20 +12674,45 @@ export default {
         // address — otherwise a Google-only account could be moved onto an
         // attacker's inbox with nothing but a stolen session, and once a code
         // login exists that address is a permanent way back in.
+        // A blocked address change must not take the name down with it. The
+        // person edited two things and one of them is fine to save; refusing
+        // the whole request is the "I changed my name and it didn't stick"
+        // bug. So the refusal is carried in the response instead of ending the
+        // request — and the address is left exactly as it was, never written
+        // and reported as written.
+        const nameChanged = displayName !== session.user.display_name;
+        let addressRefusal: { error: string; code: string } | null = null;
+        // The status travels with the refusal so an address-only request keeps
+        // the answer it always gave: 403 when the instance cannot send the code
+        // at all, 401 when it can and one is needed.
+        let addressRefusalStatus = 403;
         if (emailChanged) {
           if (Number(session.user.has_password ?? 1) === 1) {
+            // A wrong password is a mistyped field, not a blocked action: the
+            // person is mid-proof and will retype it, so nothing is saved and
+            // the whole request is refused as before.
             if (!await passwordMatches(String(body.currentPassword || body.password || ""), session.user.password_salt, session.user.password_hash)) {
               return json({ error: "Current password is incorrect" }, 401, origin, log);
             }
           } else {
             const cannotProve = addressProofRefusal({ providerReady: emailProviderReady(env) && await emailEnabled(env), hasPassword: false, purpose: "address" });
-            if (cannotProve) return json(cannotProve, 403, origin, log);
-            const proof = await spendLoginCode(env.DB, { userId: session.user.id, purpose: "verify_address", code: normalizeLoginCode(body.addressCode), nowMs: now() });
-            if (!proof.ok) return json({ error: "Enter the code we sent to your current email address", code: "address_code_required" }, 401, origin, log);
+            if (cannotProve) {
+              addressRefusal = cannotProve;
+            } else {
+              const proof = await spendLoginCode(env.DB, { userId: session.user.id, purpose: "verify_address", code: normalizeLoginCode(body.addressCode), nowMs: now() });
+              if (!proof.ok) {
+                addressRefusal = { error: "Enter the code we sent to your current email address", code: "address_code_required" };
+                addressRefusalStatus = 401;
+              }
+            }
           }
         }
-        try { await env.DB.prepare("UPDATE users SET display_name = ?, email = ?, email_verified_at = ?, updated_at = ? WHERE id = ?").bind(displayName, email, emailChanged ? null : session.user.email_verified_at ?? null, now(), session.user.id).run(); } catch { return json({ error: "That email is already in use" }, 409, origin, log); }
-        if (emailChanged) {
+        // Nothing else was asked for, so the refusal is the whole answer.
+        if (addressRefusal && !nameChanged) return json(addressRefusal, addressRefusalStatus, origin, log);
+        const nextEmail = addressRefusal ? previousEmail : email;
+        const nextVerifiedAt = emailChanged && !addressRefusal ? null : session.user.email_verified_at ?? null;
+        try { await env.DB.prepare("UPDATE users SET display_name = ?, email = ?, email_verified_at = ?, updated_at = ? WHERE id = ?").bind(displayName, nextEmail, nextVerifiedAt, now(), session.user.id).run(); } catch { return json({ error: "That email is already in use" }, 409, origin, log); }
+        if (emailChanged && !addressRefusal) {
           // The previous owner is told, and every other device is signed out:
           // moving the address moves who can recover the account. A failure to
           // deliver the notice must not undo a change that already landed, so
@@ -12706,7 +12731,12 @@ export default {
           // login — send the link now so the user isn't locked out without one.
           if (email) await issueVerifyEmail(env, session.user.id, email, true);
         }
-        return json(await accountPayload(env, await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>()), 200, origin, log);
+        const payload = await accountPayload(env, await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>());
+        // `addressChange` appears only when an address change was refused, so
+        // every other caller sees the shape it has always seen. A 200 with this
+        // field means exactly one thing: the rest was saved, the address was
+        // not, and here is why.
+        return json(addressRefusal ? { ...payload, addressChange: addressRefusal } : payload, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/account/reset/request") {
         if (!(await allowWithAppeal(env, ip, "auth:reset"))) return json({ error: "Too many reset attempts" }, 429, origin, log);

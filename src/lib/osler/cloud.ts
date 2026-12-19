@@ -801,11 +801,18 @@ export async function getCloudAccount(session: CloudSession): Promise<CloudAccou
   return request<CloudAccount>("/v1/auth/me", { method: "GET" }, session.token);
 }
 
-export async function updateCloudAccount(session: CloudSession, input: { displayName: string; email: string | null; currentPassword?: string; addressCode?: string }): Promise<CloudAccount> {
+export interface AccountUpdateResult extends CloudAccount {
+  /** Present only when an address change was refused: the rest of the edit was
+   *  saved, the address was not, and this says why. The account in the same
+   *  body already shows the old address, so nothing has to be inferred. */
+  addressChange?: { error: string; code?: string };
+}
+
+export async function updateCloudAccount(session: CloudSession, input: { displayName: string; email: string | null; currentPassword?: string; addressCode?: string }): Promise<AccountUpdateResult> {
   // `currentPassword` is only sent when the address changes on an account that
   // has a password: the Worker answers 401 without it, and an account without
   // one (Google/OTP sign-in) must not be asked for it at all.
-  return request<CloudAccount>("/v1/account", { method: "PATCH", body: JSON.stringify(input) }, session.token);
+  return request<AccountUpdateResult>("/v1/account", { method: "PATCH", body: JSON.stringify(input) }, session.token);
 }
 
 export async function changeCloudPassword(session: CloudSession, input: { currentPassword?: string; password: string; addressCode?: string }): Promise<CloudSession> {

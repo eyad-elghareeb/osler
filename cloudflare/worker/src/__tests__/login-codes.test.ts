@@ -35,6 +35,7 @@ beforeEach(async () => {
   await db().prepare("DROP TABLE IF EXISTS users").run();
   await db().prepare("DROP TABLE IF EXISTS sessions").run();
   await db().prepare("DROP TABLE IF EXISTS refresh_tokens").run();
+  await db().prepare("DROP TABLE IF EXISTS auth_identities").run();
   await db()
     .prepare(
       `CREATE TABLE users (
@@ -64,6 +65,13 @@ beforeEach(async () => {
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
         expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, revoked_at INTEGER,
         user_agent TEXT, last_seen_at INTEGER)`,
+    )
+    .run();
+  await db()
+    .prepare(
+      `CREATE TABLE auth_identities (
+        provider TEXT NOT NULL, provider_subject TEXT NOT NULL, user_id TEXT NOT NULL,
+        provider_email TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (provider, provider_subject))`,
     )
     .run();
   await db()
@@ -420,11 +428,70 @@ describe("an account with no password on an instance with no email provider", ()
     expect(row!.has_password).toBe(0);
   });
 
+  it("saves the name and reports the address separately, instead of losing both", async () => {
+    await addUser("u1", "known@example.com", 0);
+    const token = await sessionFor("known@example.com");
+
+    const patch = await authed("/v1/account", "PATCH", { displayName: "Renamed", email: "new@example.com" }, token, noProviderEnv);
+    expect(patch.status).toBe(200);
+    const body = (await patch.json()) as { addressChange?: { code?: string }; user?: { displayName?: string; email?: string } };
+    // The refusal travels in the body: the name saved, the address did not.
+    expect(body.addressChange?.code).toBe("address_change_needs_admin");
+    expect(body.user?.displayName).toBe("Renamed");
+    expect(body.user?.email).toBe("known@example.com");
+
+    const row = await db().prepare("SELECT display_name, email FROM users WHERE id = ?").bind("u1").first<{ display_name: string; email: string }>();
+    expect(row!.display_name).toBe("Renamed");
+    expect(row!.email).toBe("known@example.com");
+  });
+
   it("still asks for the code when a provider is configured", async () => {
     await addUser("u1", "known@example.com", 0);
     const token = await sessionFor("known@example.com");
     const patch = await authed("/v1/account", "PATCH", { displayName: "User u1", email: "new@example.com" }, token);
     expect(patch.status).toBe(401);
     expect((await patch.json() as { code?: string }).code).toBe("address_code_required");
+  });
+});
+
+describe("a name edit that rides along with a blocked address change", () => {
+  it("saves the name and says the address needs its code", async () => {
+    await addUser("u1", "known@example.com", 0);
+    const token = await sessionFor("known@example.com");
+
+    const patch = await authed("/v1/account", "PATCH", { displayName: "Renamed", email: "new@example.com" }, token);
+    expect(patch.status).toBe(200);
+    const body = (await patch.json()) as { addressChange?: { code?: string }; user?: { displayName?: string; email?: string } };
+    expect(body.addressChange?.code).toBe("address_code_required");
+    expect(body.user?.displayName).toBe("Renamed");
+    expect(body.user?.email).toBe("known@example.com");
+    const row = await db().prepare("SELECT display_name, email FROM users WHERE id = ?").bind("u1").first<{ display_name: string; email: string }>();
+    expect(row!.display_name).toBe("Renamed");
+    expect(row!.email).toBe("known@example.com");
+  });
+
+  it("leaves an address-only request refused, with nothing written", async () => {
+    await addUser("u1", "known@example.com", 0);
+    const token = await sessionFor("known@example.com");
+
+    // No name change to save, so the refusal is the whole answer — and it is
+    // still a refusal, not a 200 that quietly did nothing.
+    const patch = await authed("/v1/account", "PATCH", { displayName: "User u1", email: "new@example.com" }, token);
+    expect(patch.status).toBe(401);
+    const row = await db().prepare("SELECT email FROM users WHERE id = ?").bind("u1").first<{ email: string }>();
+    expect(row!.email).toBe("known@example.com");
+  });
+
+  it("still saves both when the code is right", async () => {
+    await addUser("u1", "known@example.com", 0);
+    const token = await sessionFor("known@example.com");
+    const issued = await issueLoginCode(db(), { userId: "u1", purpose: "verify_address", nowMs: Date.now() });
+
+    const patch = await authed("/v1/account", "PATCH", { displayName: "Renamed", email: "new@example.com", addressCode: (issued as { code: string }).code }, token);
+    expect(patch.status).toBe(200);
+    const body = (await patch.json()) as { addressChange?: unknown; user?: { displayName?: string; email?: string } };
+    expect(body.addressChange).toBeUndefined();
+    expect(body.user?.displayName).toBe("Renamed");
+    expect(body.user?.email).toBe("new@example.com");
   });
 });
