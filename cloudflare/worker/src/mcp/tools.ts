@@ -410,13 +410,33 @@ async function resolveAssetPayload(ctx: McpCtx, asset: any): Promise<{ payload: 
  * than passing as a normal save.
  */
 async function writeDraftAndCandidate(ctx: McpCtx, obj: any, text: string): Promise<void> {
-  await ctx.r2Put(ctx.draftKey(obj.r2_key_base), text);
-  if (obj.status !== "pending") return;
+  const draftKey = ctx.draftKey(obj.r2_key_base);
+  if (obj.status !== "pending") {
+    await ctx.r2Put(draftKey, text);
+    return;
+  }
+  const candidateKey = ctx.pendingKey(obj.r2_key_base);
+  // Order matters. The candidate goes first, so a failure there leaves the
+  // author's draft exactly as it was and nothing to explain. Writing the draft
+  // first would leave the reviewer on an older candidate while the author's
+  // copy had moved — the state this whole guard exists to prevent.
+  const previous = await ctx.r2Get(candidateKey);
   try {
-    await ctx.r2Put(ctx.pendingKey(obj.r2_key_base), text);
-  } catch (e) {
+    await ctx.r2Put(candidateKey, text);
+  } catch {
     throw new ToolError(
-      "The draft was saved but the copy under review could not be updated, so the reviewer would be looking at an older candidate. Re-call this edit (or submit_for_review again) before the review is decided; if it keeps failing, ask an admin to reject the pack back to draft.",
+      "Nothing was changed: the copy under review could not be updated, so this edit was not saved. Retry, or ask an admin to reject the pack back to draft if it keeps failing.",
+    );
+  }
+  try {
+    await ctx.r2Put(draftKey, text);
+  } catch {
+    // Put the candidate back so the reviewer is not looking at a body the
+    // author never saved.
+    if (previous !== null) await ctx.r2Put(candidateKey, previous).catch(() => {});
+    else await ctx.r2Delete(candidateKey).catch(() => {});
+    throw new ToolError(
+      "Nothing was changed: the draft could not be saved, and the copy under review was restored to what it was. Retry the edit.",
     );
   }
 }

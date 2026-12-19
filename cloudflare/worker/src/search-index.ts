@@ -178,6 +178,7 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
         dirty INTEGER NOT NULL DEFAULT 0,
         last_error TEXT,
         content_version TEXT,
+        capped_packs INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (cohort_id, category)
       )`,
     )
@@ -395,6 +396,25 @@ export function questionDoc(input: {
  *    `modelAnswer` and rubric are the answer. Indexing any of those would make
  *    the answer findable by searching for it, so they never reach `body`.
  */
+/**
+ * Strip cloze markup to a blank marker.
+ *
+ * A cloze card's stored text carries its answers inline:
+ * "…treated with {{c1::digoxin immune Fab}}". Indexing that text verbatim makes
+ * the hidden term findable — searching the answer returns the card that tests
+ * it, and the snippet shows it. So the markup is removed before the text can
+ * become a title, a body or a snippet.
+ *
+ * The pattern is the app's own cloze parser (`clozeIndices` in
+ * src/lib/osler/flashcard-card.ts), not a second dialect of it: same groups,
+ * same optional hint. A test pins the two against each other.
+ */
+const CLOZE_PATTERN = /\{\{c(\d+)::([\s\S]*?)(?:::([\s\S]*?))?\}\}/g;
+
+export function stripCloze(text: string): string {
+  return text.replace(CLOZE_PATTERN, "[…]");
+}
+
 export function deckItemDoc(input: {
   kind: "card" | "station";
   category: string;
@@ -441,8 +461,28 @@ export function extractPackDocuments(
   data: any,
   meta: { category: string; packUid: string; packTitle: string; lang: string | null },
 ): SearchDocInput[] {
+  return extractPackDocumentsDetailed(data, meta).docs;
+}
+
+/** How many indexable items a pack declares, before the per-pack cap. */
+function declaredItemCount(data: any): number {
+  const n = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+  return n(data?.questions) + n(data?.passages) + n(data?.cards) + n(data?.stations);
+}
+
+/**
+ * The extractor, with the cap reported rather than swallowed.
+ *
+ * `capped` is true when the pack declared more items than MAX_DOCS_PER_PACK, so
+ * the caller can record that part of this pack is not searchable. Without it
+ * the sweep looked complete while silently dropping the tail of a large deck.
+ */
+export function extractPackDocumentsDetailed(
+  data: any,
+  meta: { category: string; packUid: string; packTitle: string; lang: string | null },
+): { docs: SearchDocInput[]; capped: boolean } {
   // No path to the index from an excluded category — see SEARCH_EXCLUDED.
-  if ((SEARCH_EXCLUDED as readonly string[]).includes(meta.category)) return [];
+  if ((SEARCH_EXCLUDED as readonly string[]).includes(meta.category)) return { docs: [], capped: false };
   const docs: SearchDocInput[] = [];
   const push = (doc: SearchDocInput | null) => {
     if (!doc) return;
@@ -503,7 +543,10 @@ export function extractPackDocuments(
   // indexed.
   if (Array.isArray(data?.cards)) {
     data.cards.forEach((card: any, i: number) => {
-      const front = String(card?.front ?? card?.text ?? "");
+      // A cloze card's text is the only face it has, and it carries the answers
+      // in markup — strip them before anything is indexed (see stripCloze).
+      const face = String(card?.front ?? card?.text ?? "");
+      const front = card?.front != null ? face : stripCloze(face);
       push(
         deckItemDoc({
           kind: "card",
@@ -541,7 +584,7 @@ export function extractPackDocuments(
     });
   }
 
-  return docs;
+  return { docs, capped: declaredItemCount(data) > MAX_DOCS_PER_PACK };
 }
 
 /** Every leaf pack in a category manifest, with the data files it owns. */
@@ -581,6 +624,10 @@ export interface RefreshResult {
   deletedPacks: number;
   /** False when the op budget ran out; the category stays dirty. */
   complete: boolean;
+  /** Packs that declared more items than the per-pack cap and were indexed
+   *  partially. Non-zero means part of those packs is not searchable, and the
+   *  state row records it rather than reporting a clean sweep. */
+  cappedPacks: number;
   error?: string;
 }
 
@@ -729,7 +776,7 @@ export async function refreshCategory(
   opts?: { nowMs?: number; ledger?: OpLedger },
 ): Promise<RefreshResult> {
   const db = env?.DB as D1Database | undefined;
-  const result: RefreshResult = { category, packs: 0, documents: 0, deletedPacks: 0, complete: true };
+  const result: RefreshResult = { category, packs: 0, documents: 0, deletedPacks: 0, complete: true, cappedPacks: 0 };
   if (!db) return { ...result, complete: false, error: "no_database" };
   if (!env?.CONTENT) return { ...result, complete: false, error: "no_content_storage" };
   const nowMs = opts?.nowMs ?? Date.now();
@@ -758,7 +805,7 @@ export async function refreshCategory(
         await deletePackDocs(db, cohort, category, row.pack_uid);
         result.deletedPacks += 1;
       }
-      await writeState(db, cohort, category, nowMs, 0, null, false, null);
+      await writeState(db, cohort, category, nowMs, 0, null, false, null, 0);
       return result;
     }
     let manifest: any;
@@ -784,14 +831,15 @@ export async function refreshCategory(
       } catch {
         continue; // one broken file must not empty the category's index
       }
-      const docs = extractPackDocuments(data, {
+      const extracted = extractPackDocumentsDetailed(data, {
         category,
         packUid: pack.uid,
         packTitle: pack.title,
         lang: pack.lang,
       });
+      if (extracted.capped) result.cappedPacks += 1;
       result.packs += 1;
-      result.documents += await replacePackDocs(db, cohort, category, pack.uid, docs, nowMs);
+      result.documents += await replacePackDocs(db, cohort, category, pack.uid, extracted.docs, nowMs);
       seen.add(pack.uid);
     }
 
@@ -816,7 +864,7 @@ export async function refreshCategory(
         .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND category = ?`)
         .bind(cohort, category)
         .first<{ n: number }>();
-      await writeState(db, cohort, category, nowMs, Number(finalCount?.n ?? 0), null, false, version);
+      await writeState(db, cohort, category, nowMs, Number(finalCount?.n ?? 0), null, false, version, result.cappedPacks);
     } else {
       // Partial: what landed is real, but the category is still stale and the
       // last complete index time is the honest one to report.
@@ -852,19 +900,21 @@ async function writeState(
   lastError: string | null,
   dirty: boolean,
   contentVersion: string | null,
+  cappedPacks: number = 0,
 ): Promise<void> {
   await db
     .prepare(
-      `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version, capped_packs)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(cohort_id, category) DO UPDATE SET
          indexed_at = excluded.indexed_at,
          doc_count = excluded.doc_count,
          dirty = excluded.dirty,
          last_error = excluded.last_error,
-         content_version = excluded.content_version`,
+         content_version = excluded.content_version,
+         capped_packs = excluded.capped_packs`,
     )
-    .bind(cohort, category, indexedAt, docCount, dirty ? 1 : 0, lastError, contentVersion)
+    .bind(cohort, category, indexedAt, docCount, dirty ? 1 : 0, lastError, contentVersion, cappedPacks)
     .run();
 }
 
@@ -897,7 +947,7 @@ export async function refreshDirtyCategories(
     if (!(SEARCH_CATEGORIES as readonly string[]).includes(row.category)) continue;
     if (opts?.categories?.length && !row.dirty) continue;
     if (ledger.used >= ledger.cap - reserve) {
-      results.push({ category: row.category, packs: 0, documents: 0, deletedPacks: 0, complete: false, error: "budget" });
+      results.push({ category: row.category, packs: 0, documents: 0, deletedPacks: 0, complete: false, cappedPacks: 0, error: "budget" });
       continue;
     }
     results.push(await refreshCategory(env, row.category, { nowMs: opts?.nowMs, ledger }));
@@ -1206,7 +1256,7 @@ async function runMatch(
 
 /** Per-category state for the admin panel. */
 export async function searchStatus(db: D1Database, cohort: string = DEFAULT_COHORT): Promise<{
-  categories: Array<{ category: string; indexedAt: number | null; docCount: number; dirty: boolean; lastError: string | null }>;
+  categories: Array<{ category: string; indexedAt: number | null; docCount: number; dirty: boolean; lastError: string | null; cappedPacks: number }>;
   documents: number;
 }> {
   const state = await readState(db, cohort);
@@ -1224,6 +1274,9 @@ export async function searchStatus(db: D1Database, cohort: string = DEFAULT_COHO
       docCount: Number(s.doc_count ?? 0),
       dirty: s.dirty === 1,
       lastError: s.last_error ?? null,
+      // Non-zero means that many packs were too big to index whole; part of
+      // them is not searchable and the status says so.
+      cappedPacks: Number((s as any).capped_packs ?? 0),
     })),
     documents,
   };

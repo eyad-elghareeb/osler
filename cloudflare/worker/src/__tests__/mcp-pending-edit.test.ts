@@ -11,7 +11,7 @@ import { ledgerFrom } from "../backfill-scope";
 const OBJ = { id: "11111111-1111-4111-8111-111111111111", r2_key_base: "content/quiz/obj1", content_type: "quiz", title: "Cardio", language: "en", status: "pending", created_by: "user-1", updated_at: 1730000000000 };
 const PACK = JSON.stringify({ title: "Cardio", questions: [{ id: "q1", question: "2+2?", options: ["3", "4"], correct: 1 }] }, null, 2);
 
-function makeCtx(opts: { obj?: any; draft?: string; pending?: string; changes?: number; scope?: "admin" | "content_admin"; failPendingWrite?: boolean } = {}) {
+function makeCtx(opts: { obj?: any; draft?: string; pending?: string; changes?: number; scope?: "admin" | "content_admin"; failPendingWrite?: boolean; failDraftWrite?: boolean } = {}) {
   const stored = new Map<string, string>();
   const obj = opts.obj ?? OBJ;
   if (opts.draft !== undefined) stored.set(`${obj.r2_key_base}/draft.json`, opts.draft);
@@ -35,6 +35,7 @@ function makeCtx(opts: { obj?: any; draft?: string; pending?: string; changes?: 
     r2GetBinary: async () => null,
     r2Put: async (k: string, v: any) => {
       if (opts.failPendingWrite && k.endsWith("/pending.json")) throw new Error("R2 put failed");
+      if (opts.failDraftWrite && k.endsWith("/draft.json")) throw new Error("R2 put failed");
       stored.set(k, typeof v === "string" ? v : new TextDecoder().decode(v));
     },
     r2Delete: async (k: string) => void stored.delete(k),
@@ -89,14 +90,23 @@ describe("editing a submission that is under review", () => {
     expect(stored.get(`${OBJ.r2_key_base}/pending.json`)).toBe(PACK);
   });
 
-  it("says plainly when the candidate could not be written", async () => {
+  it("writes the candidate FIRST, so a candidate failure leaves nothing moved", async () => {
     const { ctx, stored } = makeCtx({ draft: PACK, pending: PACK, failPendingWrite: true });
     const r = await call(ctx, "update_draft_body", { id: OBJ.id, body: NEW_BODY, expectedUpdatedAt: OBJ.updated_at });
     expect(r.isError).toBe(true);
-    const msg = String(r.content[0].text);
-    expect(msg).toContain("reviewer would be looking at an older candidate");
-    // The draft did move; the message says so rather than pretending nothing happened.
-    expect(stored.get(`${OBJ.r2_key_base}/draft.json`)).toBe(NEW_BODY);
+    expect(String(r.content[0].text)).toContain("Nothing was changed");
+    // Neither file moved: the draft is exactly what the author had.
+    expect(stored.get(`${OBJ.r2_key_base}/draft.json`)).toBe(PACK);
+    expect(stored.get(`${OBJ.r2_key_base}/pending.json`)).toBe(PACK);
+  });
+
+  it("restores the candidate when the draft write fails, so the reviewer sees what was saved", async () => {
+    const { ctx, stored } = makeCtx({ draft: PACK, pending: PACK, failDraftWrite: true });
+    const r = await call(ctx, "update_draft_body", { id: OBJ.id, body: NEW_BODY, expectedUpdatedAt: OBJ.updated_at });
+    expect(r.isError).toBe(true);
+    expect(String(r.content[0].text)).toContain("Nothing was changed");
+    expect(stored.get(`${OBJ.r2_key_base}/draft.json`)).toBe(PACK);
+    // The candidate was written then rolled back to its previous bytes.
     expect(stored.get(`${OBJ.r2_key_base}/pending.json`)).toBe(PACK);
   });
 

@@ -333,6 +333,24 @@ Two more rules that keep a call small, both already enforced:
   `question_read` reads only the page window it was asked for — none of them
   return a set for the caller to sift.
 
+### Where the cost is now, so the next argument starts here
+
+Measured in this repo, not estimated:
+
+| Where | Size | Lever tried | What it bought |
+|---|---|---|---|
+| `tools/list` (96 tools, admin) | 71.7 KB (~17.9k tokens) | trimmed the five longest descriptions | ~158 tokens — the ceiling for a description-only pass |
+| — of which tool descriptions | 26.3 KB (~6.6k tokens) | | |
+| — of which schema prose | 17.2 KB (~4.3k tokens) | property-description pass, not done | ~500-700 tokens, by the count of pure restatements (2.8 KB) |
+| — of which schema structure | ~22.5 KB | nothing can remove it | |
+| `initialize` instructions | 25.4 KB (~6.3k tokens) | | |
+| every `tools/call` | payload sent twice (2.1x) | the opt-in switch below | 45% off every call |
+
+So the tool list is mostly the shape of the objects rather than words, and the
+one large, repeatable win was the response switch. If someone wants to attack
+the list itself, the honest target is the schemas — and the only thing that
+shrinks those is fewer tools or a narrower toolset, not better prose.
+
 The server also exposes **prompts** — these surface in the client's slash(`/`) menu (Claude, Cursor, Codex, …) as ready-made workflows:
 
 | Prompt | Purpose |
@@ -371,6 +389,19 @@ omission — do not "fix" it without asking:
   article-shaped document through it to prove it yields nothing.
 - `written` has no student route that opens a pack by uid, so a hit would have
   nowhere to go.
+
+A cloze card's stored text carries its answers inline
+(`…treated with {{c1::digoxin immune Fab}}`). The markup is stripped to `[…]`
+before the text can become a title, body or snippet, using the same pattern as
+the app's own `clozeIndices`, so searching the hidden term does not find the
+card that tests it. A malformed cloze is left exactly as the app leaves it —
+the student sees the raw text too, so indexing it leaks nothing.
+
+A pack with more items than the per-pack cap (2,000) is indexed partially, and
+that is now reported rather than silent: `RefreshResult.cappedPacks`, the
+`search_state.capped_packs` column (migration 0036) and the `cappedPacks` field
+on the search status endpoint, so "part of this deck is not searchable" is a
+fact the instance states.
 
 Measured cost: about 331 bytes of index per flashcard, 252 per OSCE station and
 260 per question, so a 100-card deck costs ~34 KB of `search_docs`.

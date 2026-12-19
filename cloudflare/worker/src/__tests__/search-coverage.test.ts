@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { SEARCH_CATEGORIES, SEARCH_EXCLUDED, extractPackDocuments, deckItemDoc } from "../search-index";
+import { SEARCH_CATEGORIES, SEARCH_EXCLUDED, extractPackDocuments, extractPackDocumentsDetailed, deckItemDoc, stripCloze, searchStatus } from "../search-index";
+import { clozeIndices } from "@/lib/osler/flashcard-card";
 
 // Slice: the index covers flashcards and OSCE stations as well as questions.
 // The guards that matter are (a) a hit says what it opens, because a card and a
@@ -37,10 +38,38 @@ describe("flashcards", () => {
     expect(docs[0].title).not.toContain("Beta blocker");
   });
 
-  it("uses the cloze text for a cloze card", () => {
+  it("strips the cloze answers out of the text before it is indexed", () => {
     const docs = extractPackDocuments(deck, meta("flashcard"));
     expect(docs[1].title).toContain("Digoxin toxicity");
     expect(docs[1].kind).toBe("card");
+    // The hidden term is the answer: searching it must not find this card.
+    const haystack = `${docs[1].title} ${docs[1].body} ${docs[1].snippet}`;
+    expect(haystack).not.toContain("digoxin immune Fab");
+    expect(haystack).not.toContain("{{");
+    expect(haystack).not.toContain("c1::");
+  });
+
+  it("uses the app's own cloze parser, not a second dialect", () => {
+    const samples = [
+      "treated with {{c1::digoxin immune Fab}}",
+      "{{c1::A::hint}} then {{c2::B}} and {{c12::C::another hint}}",
+      "no cloze here",
+      "malformed {{c1::unclosed",
+    ];
+    for (const text of samples) {
+      const appIndices = clozeIndices(text);
+      const stripped = stripCloze(text);
+      if (appIndices.length) {
+        // Every deletion the app renders is gone from the indexed text.
+        expect(stripped).toContain("[…]");
+        expect(stripped).not.toMatch(/\{\{c\d+::/);
+      } else {
+        // Unparseable markup is left exactly as the app leaves it: the student
+        // sees the raw text, so indexing the same raw text leaks nothing. This
+        // is parity, not an oversight — the two parsers agree on what counts.
+        expect(stripped).toBe(text);
+      }
+    }
   });
 });
 
@@ -102,9 +131,13 @@ describe("index size cost", () => {
     expect(stations).toHaveLength(20);
   });
 
-  it("caps a very large deck instead of indexing all of it", () => {
+  it("caps a very large deck and SAYS it capped it", () => {
     const huge = { cards: Array.from({ length: 2500 }, (_, i) => ({ id: `c${i}`, front: `front ${i}` })) };
-    expect(extractPackDocuments(huge, meta("flashcard"))).toHaveLength(2000);
+    const out = extractPackDocumentsDetailed(huge, meta("flashcard"));
+    expect(out.docs).toHaveLength(2000);
+    expect(out.capped).toBe(true);
+    const small = extractPackDocumentsDetailed({ cards: [{ id: "c", front: "f" }] }, meta("flashcard"));
+    expect(small.capped).toBe(false);
   });
 
   it("returns nothing for an empty face rather than a blank hit", () => {
@@ -138,5 +171,24 @@ describe("library stays title-only, by decision", () => {
     const docs = extractPackDocuments({ questions: [{ id: "q1", question: "Stem", body: "SECRET BODY", content: "SECRET CONTENT" }] }, meta("qbank"));
     const haystack = `${docs[0].title} ${docs[0].body} ${docs[0].snippet}`;
     expect(haystack).not.toContain("SECRET");
+  });
+});
+
+describe("the cap is visible to an operator", () => {
+  it("reports capped packs through searchStatus", async () => {
+    const db = {
+      prepare: (sql: string) => ({
+        bind: () => ({
+          all: async () => ({
+            results: [{ category: "flashcard", indexed_at: 1, doc_count: 2000, dirty: 0, last_error: null, content_version: "v1", capped_packs: 3 }],
+          }),
+          first: async () => ({ n: 2000 }),
+        }),
+        all: async () => ({ results: [] }),
+        first: async () => ({ n: 0 }),
+      }),
+    } as any;
+    const status = await searchStatus(db, "default");
+    expect(status.categories[0]).toMatchObject({ category: "flashcard", cappedPacks: 3 });
   });
 });
