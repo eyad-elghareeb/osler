@@ -2432,8 +2432,9 @@ export interface AdminAccessPreview {
     requestsOpen: boolean;
     emailRequired: boolean;
     /** Days a guest device may keep renewing before it has to be re-invited.
-     *  Optional so a Worker that predates the setting still parses. */
-    guestRenewalDays?: number;
+     *  null means the Worker's own default applies (DEFAULT_GUEST_RENEWAL_DAYS);
+     *  optional so a Worker that predates the setting still parses. */
+    guestRenewalDays?: number | null;
   };
   mode: "open" | "invite";
   /** Warning codes, not sentences: the panel writes them in the UI language. */

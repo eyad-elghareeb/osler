@@ -36,6 +36,10 @@ import {
 
 /** Dates follow the UI language, not the device: an Arabic UI on an English
  *  phone was printing English dates (see docs/numerals.md and dateLocale). */
+/** Mirrors DEFAULT_GUEST_RENEWAL_DAYS in the Worker: the horizon a guest gets
+ *  when the instance config leaves worker.access.guestRenewalDays unset. */
+const GUEST_RENEWAL_DEFAULT_DAYS = 180;
+
 function formatDate(ts: number | null, lang: Parameters<typeof dateLocale>[0]): string {
   if (!ts) return "—";
   return new Date(ts).toLocaleString(dateLocale(lang), { dateStyle: "medium", timeStyle: "short" });
@@ -244,7 +248,9 @@ export function AccessPanel() {
         {preview?.settings.guestRenewalDays !== undefined ? (
           <div className="mt-3 rounded-lg border border-border bg-muted/30 p-3">
             <p className="text-sm font-medium">
-              {t("admin.access.guestRenewal.label", { n: preview.settings.guestRenewalDays })}
+              {t("admin.access.guestRenewal.label", {
+                n: preview.settings.guestRenewalDays ?? GUEST_RENEWAL_DEFAULT_DAYS,
+              })}
             </p>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               {t("admin.access.guestRenewal.hint")}
