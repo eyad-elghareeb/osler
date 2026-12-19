@@ -3,7 +3,8 @@
 Commits: `9650ed35` (index), `903dfb02` (palette), `115807af` (withdrawal),
 `70d4e769` (raw-byte manifests), `91822bb2` (cohort slice), `956a328c` (cohort
 titles), `5062d791` and `24cd4d5e` (what may be indexed), `0fd53a22` and
-`8b636055` (cloze leak, capped packs), `8dda80aa` (test)
+`8b636055` (cloze leak, capped packs), `8dda80aa` (test), `8b7cd4a2` (a hit
+opens the question), `a24e0cb8` (the status reports the index's footprint)
 
 ## What it does now
 
@@ -121,10 +122,34 @@ Question hits merge into the same grouped list as the other kinds, with a
 "No results": matched nothing, not built, failed, and no Worker at all. A failed
 local index and a failed server search each get a line and a retry.
 
-A question result opens its pack. Jumping to the exact question inside the runner
-is not wired, because the route has no such parameter and inventing one would land
-the student at the top of a pack that ignored it. The row says which question it
-is.
+A question result opens that question, not the top of its pack (`8b7cd4a2`). The
+palette sends the question id with the pack (`?question=<q-id>` on the qbank
+route), and `src/lib/osler/qbank/jump.ts` resolves it against the final question
+pool — after the chapter, type, difficulty and progress filters, which is the pool
+the runner will actually show. The pack's own question id is matched first, and
+the indexed position is only a rescue for an id that has since left the pack: a
+stale position must not land the student on a neighbour's question. When neither
+resolves, the pack opens at its first question rather than at index 0, because a
+silent fallback to zero looks exactly like a jump that worked. An explicit jump
+also outranks a resumed position, and the session starts on that question instead
+of showing the launch dialog the student has already answered by clicking the
+result. `test:qbank-jump` pins the matching rules and the wiring, and it runs in
+the build chain.
+
+## The status reports the index's footprint
+
+`a24e0cb8`
+
+Search is the one part of this Worker that grows with what the owner publishes
+rather than with how many students use it, so it is the part that can walk an
+instance into a wall it cannot see. `GET /v1/admin/search/status` now answers with
+`documentBytes` (the text the index itself stores for the cohort, summed from the
+columns it writes), `databaseBytes` (the whole database as D1 reports it, which is
+what the ceiling applies to), `ceilingBytes` (500 MB by default, overridable with
+`D1_SIZE_CEILING_MB` on a paid instance), `usagePercent`, and a `warning` of `ok`,
+`approaching` (70%) or `critical` (90%) — null when the size could not be read at
+all, because a comforting zero is worse than an honest gap. No migration and no
+new dependency: the library text stays out of the index exactly as it was.
 
 ## Withdrawal, which was the leak
 

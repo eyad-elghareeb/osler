@@ -118,18 +118,37 @@ Two more specific ones:
 
 ## The document's own edge
 
-This record stops at `3fce7ebb`. A commit merged after that point is not described
+This record stops at `fe8b6ec5`. A commit merged after that point is not described
 here, and nothing in this file should be read as a claim about it. `git log
-3fce7ebb..dev` is the delta.
+fe8b6ec5..dev` is the delta.
 
 ## Documentation that is still behind the code
 
 `native-instance-manager/STATE.md` presents the in-place transition as the gate that
 must be closed before the Tauri app can go. The app is gone and the transition was
 deleted with it, so the table is evidence about a path that no longer exists. It is
-the one file in the repository that a reader can mistake for a current instruction;
-everything else that described the old app now opens with a Historical banner.
+the one file in the repository that a reader can mistake for a current instruction.
+
+The claim that *everything else* which described the old app now opens with a
+Historical banner was not true at `fe8b6ec5`. These current-facing pages still
+described the Tauri app as the thing that exists, with no banner:
+
+| File | What it still said |
+| --- | --- |
+| `SELF-HOSTING.ar.md` §5 | The desktop app is `tauri-admin/`; `cd tauri-admin` then `cargo tauri dev` / `cargo tauri build` |
+| `README.ar.md` | The app that automates setup and updates is "تطبيق Tauri" |
+| `docs/cloudflare-backend.md` | "One-Click Full Stack via Tauri Admin", under the Deploy tab |
+| `docs/security.md` §2 | The desktop app's GitHub sign-in is the Tauri app's PKCE flow and `build.rs` |
+| `docs/deployment.md` | `release.yml` "publishes the Tauri admin desktop app" |
+| `docs/hosting.md`, `docs/troubleshooting.md` | "the Tauri admin app deploys to Cloudflare only" |
+| `docs/troubleshooting.md` | "the Tauri admin's `validate.rs` can lint packs" — no `validate.rs` exists in the tree |
+| `docs/cloudflare-adoption.md`, `docs/rclone-direct-upload.md` | A rule that holds "in `tauri-admin`" |
+| `docs/study-tracker-plan.md` | The Curriculum tab is in the "Tauri admin panel" |
+| `docs/environment.md` §3 | An orphan table of `tauri.conf.json` keys left behind by the removal rewrite |
+
+A documentation sweep on branch `docs/accuracy-sweep` corrects all of them against
+the tree; until that branch lands, the table above is the accurate state.
 
 The `upgrade.run` row is a different kind of gap, and it is in
 `NOT-WIRED.md`'s historical record rather than in the tree: the control is drawn,
-its backend was deleted, and it has no implementation at `3fce7ebb`.
+its backend was deleted, and it has no implementation at `fe8b6ec5`.

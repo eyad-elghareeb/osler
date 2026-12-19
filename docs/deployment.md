@@ -1470,7 +1470,7 @@ Below are reference GitHub Actions workflows for each host. They are intentional
 
 ### Cloudflare Pages + Worker — example workflow
 
-The workflow below is a reference example you can save as `.github/workflows/deploy-cloudflare.yml`; it is not currently tracked in the repository. The tracked [`release.yml`](../.github/workflows/release.yml) publishes the Tauri admin desktop app, not the website. Required GitHub repository secrets for this example:
+The workflow below is a reference example you can save as `.github/workflows/deploy-cloudflare.yml`; it is not currently tracked in the repository. The tracked [`release.yml`](../.github/workflows/release.yml) builds and publishes the native Instance Manager's Windows setup, not the website. Required GitHub repository secrets for this example:
 
 | Secret | Purpose |
 |---|---|

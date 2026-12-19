@@ -54,7 +54,7 @@ curl -X PUT https://<worker>/v1/admin/config \
   -d '{"worker":{"cache":{"enabled":true,"kvConfig":false,"purgeOnPublish":true,"realtimePoke":true}}}'
 ```
 
-(That PUT replaces the whole section set — read the current config first and merge, or use the Content Studio editor.) After any write the Worker deletes the KV snapshot and clears its in-isolate flag cache, so a change takes effect on the next request. Direct R2 writes (rclone/Tauri) bypass that invalidation; the 60 s TTL bounds the delay.
+(That PUT replaces the whole section set — read the current config first and merge, or use the Content Studio editor.) After any write the Worker deletes the KV snapshot and clears its in-isolate flag cache, so a change takes effect on the next request. Direct R2 writes (rclone, or the desktop app's deploy scripts) bypass that invalidation; the 60 s TTL bounds the delay.
 
 Files touched: `cloudflare/worker/src/caching.ts` (new), `index.ts`, `realtime-hub.ts`, `wrangler.toml`, `src/lib/osler/cloud.ts`, `src/lib/osler/cloud/realtime.ts`.
 

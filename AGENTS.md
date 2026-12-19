@@ -781,7 +781,6 @@ The desktop app reads and writes the config through
 | `npm run dev` | Start dev server on port 3000 |
 | `npm run dev:worker` | Start Cloudflare Worker locally (port 8787) |
 | `npm run dev:full` | Start both frontend + Worker concurrently |
-| `npm run dev:turbo` | Dev with Turbopack |
 | `npm run build` | Production build + standalone output |
 | `npm run start` | Run standalone server (after build) |
 | `npm run lint` | ESLint check |
@@ -844,10 +843,10 @@ Scheduled exams are a **4th tab inside the QBank hub** (`HomeTab = "content" | "
 
 | View | Component | Handles |
 |---|---|---|
-| Quiz/Bank/Written | `QBankStudio.tsx` (~6190 lines) | Unified quiz engine, adaptive UI per type |
-| Flashcards | `FlashcardStudio.tsx` (~1350 lines) | Deck browser + spaced repetition |
-| OSCE | `OsceStudio.tsx` (~2470 lines) | Clinical OSCE simulator + AI voice interaction |
-| Videos | `VideosStudio.tsx` | Video player with YouTube/Plyr/Invidious |
+| Quiz/Bank/Written | `src/components/osler/qbank-studio.tsx` (2,244 lines, plus the tabs under `qbank/`) | Unified quiz engine, adaptive UI per type |
+| Flashcards | `src/components/osler/flashcard-studio.tsx` (2,560 lines) | Deck browser + spaced repetition |
+| OSCE | `src/components/osler/osce-studio.tsx` (2,844 lines) | Clinical OSCE simulator + AI voice interaction |
+| Videos | `src/components/osler/videos-studio.tsx` (2,332 lines) | Video player with YouTube/Plyr/Invidious |
 
 ### Viewport quirks
 
@@ -871,7 +870,7 @@ Scheduled exams are a **4th tab inside the QBank hub** (`HomeTab = "content" | "
 
 ### Offline content cache
 
-- Service worker (`src/app/sw.ts`, Serwist) precaches the app shell + runtime caches content on demand.
+- Service worker (`src/sw.ts`, esbuild-bundled by `scripts/build-sw.js` into `public/sw.js`) precaches the app shell and caches content on demand.
 - `useContentCache` hook (`src/hooks/use-content-cache.ts`) drives per-pack precaching: a leaf node's data files plus any `images/` URLs are computed via `nodeUrls` and pushed to the SW's runtime cache.
 - UI surfaces: `content-cache-button.tsx` (per-pack download/remove in QBank/Flashcard/OSCE/Videos hubs) and the Offline section in `settings.tsx`.
 - Images are always precached alongside their pack so decks/articles render fully offline.

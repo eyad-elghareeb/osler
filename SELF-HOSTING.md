@@ -113,7 +113,7 @@ database_id = "<paste-the-uuid-here>"
 
 **Verify:** `npx wrangler d1 list` shows `osler-cloud`.
 
-> R2 (optional, for the web-admin content workflow): `npx wrangler r2 bucket create osler-content` — the binding already exists in `wrangler.toml`. Skip it if you only ship static content packs; content-admin routes return 500 without it.
+> R2 (optional, for the web-admin content workflow): `npx wrangler r2 bucket create osler-content` — the binding already exists in `wrangler.toml`. Skip it if you only ship static content packs; the content routes answer 503 `Content storage not configured` without it.
 
 ### Step 3 — Point the Worker at your frontend
 

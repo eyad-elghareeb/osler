@@ -75,7 +75,8 @@ Three rules the loops depend on, all covered by tests:
 
 A manifest node's title **is** its folder name — that is the content convention
 (`scripts/generate-content-manifests.js`, the Worker's manifest builder, and the
-same rule in `tauri-admin`), and it is why a folder needs no metadata file.
+same rule in the desktop app's content screen), and it is why a folder needs no
+metadata file.
 
 So a misspelled or abbreviated folder (`qbank/Opthalmo`, missing the `h`) has
 only one obvious fix: rename the folder. **Do not, unless you accept the cost.**

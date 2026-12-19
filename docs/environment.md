@@ -298,7 +298,7 @@ In Google Cloud Console, configure:
 
 > **Security:** Never commit the secret to git. Never put it in `wrangler.toml`. Use `wrangler secret put` exclusively.
 
-### 2.3 Quick reference — all Worker variables
+### 2.3 Quick reference — the Worker variables you must set
 
 | Variable | Required | Set via | Default in `wrangler.toml` / `.env.example` |
 | --- | --- | --- | --- |
@@ -336,13 +336,6 @@ The instance's file wins when both exist. The shape is
 `{"token": "...", "login": "...", "name": "...", "avatar_url": "..."}`; the app
 writes it when someone signs in, and a script can write it directly. See
 `crates/osler-core/src/github.rs` for the reader.
-
---- | --- | --- |
-| `build.devUrl` | `http://localhost:1420` | Vite dev server URL during development. |
-| `build.frontendDist` | `../dist` | Built frontend assets path. |
-| `app.windows[0].title` | `Osler Admin` | Window title. |
-| `app.windows[0].width` / `height` | `1280` / `800` | Initial window size. |
-| `app.security.csp` | _(strict CSP)_ | Content Security Policy for the webview. |
 
 ---
 
@@ -620,32 +613,45 @@ To force a fresh fetch (e.g. after editing the file in dev): `localStorage.remov
 
 The Cloudflare Worker manifest lives at `cloudflare/worker/wrangler.toml`. It declares the Worker name, entry point, compatibility date, bindings (D1, R2), runtime variables (`[vars]`), and cron triggers.
 
-The full template:
+The required core of the file, which is what a fresh instance needs:
 
 ```toml
 name = "osler-cloud"
 main = "src/index.ts"
 compatibility_date = "2026-07-23"
-workers_dev = true
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
 
 [[d1_databases]]
 binding = "DB"
 database_name = "osler-cloud"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
 
-# Optional: R2 bucket for web-admin content storage.
+[[d1_databases]]
+binding = "EXAMS_DB"
+database_name = "osler-exams"
+migrations_dir = "migrations-exams"   # its ID comes from `wrangler d1 create osler-exams`
+
 [[r2_buckets]]
 binding = "CONTENT"
 bucket_name = "osler-content"
 
+[durable_objects]
+bindings = [{ name = "USER_SYNC_HUB", class_name = "UserSyncHub" }]
+
 [triggers]
-crons = ["0 * * * *"]
+crons = ["0 * * * *", "17 3 * * *"]
 
 [vars]
 ALLOWED_ORIGIN = "http://localhost:3000"
 TURNSTILE_ENABLED = "false"
 WORKER_URL = "http://localhost:8787"
 ```
+
+The tracked `cloudflare/worker/wrangler.toml` is the authority and is longer than
+this: it also carries the commented-out optional bindings (sync shards, telemetry,
+the config cache, the email queue, Analytics Engine, the AI and email service
+bindings), each with the reason to turn it on. §5.5 lists them.
 
 ### 5.1 Top-level fields
 
@@ -654,7 +660,7 @@ WORKER_URL = "http://localhost:8787"
 | `name` | `"osler-cloud"` | Worker name. Determines the default URL (`https://osler-cloud.<your-subdomain>.workers.dev`). |
 | `main` | `"src/index.ts"` | Entry point. Must export `default { fetch, scheduled }`. |
 | `compatibility_date` | `"2026-07-23"` | Workers runtime compatibility date. Pin to the date the Worker was last tested against — newer dates enable newer APIs but may change behavior. |
-| `workers_dev` | `true` | Whether the `*.workers.dev` subdomain URL is enabled. Set to `false` if you only want to expose the Worker via a custom route. |
+| `workers_dev` | `false` | Whether the `*.workers.dev` subdomain URL is enabled. It ships `false`: that hostname is a second public surface which bypasses any domain-scoped WAF, rate-limit or Access rule, and it is the hostname that ends up in logs. `wrangler dev` works locally without it. |
 
 ### 5.2 `[[d1_databases]]` — D1 binding
 
@@ -691,22 +697,29 @@ bucket_name = "osler-content"
 | `binding` | The name exposed on `env` inside the Worker. Osler's Worker code reads `env.CONTENT`. **Don't change this** without forking. |
 | `bucket_name` | R2 bucket name. Create with `npx wrangler r2 bucket create osler-content`. |
 
-> **Optional but recommended:** Without R2, the admin content-management routes (`/v1/admin/content/*`) return 500. Comment out this block only if you intentionally disable the admin content workflow.
+> **Optional but recommended:** Without R2, the admin content-management routes (`/v1/admin/content/*`) return 503 `Content storage not configured`. Comment out this block only if you intentionally disable the admin content workflow.
 
 ### 5.4 `[triggers]` — Cron triggers
 
 ```toml
 [triggers]
-crons = ["0 * * * *"]
+crons = ["0 * * * *", "17 3 * * *"]
 ```
 
-A list of standard cron expressions. The Worker's `scheduled` handler runs on each trigger. The free tier allows up to 5 crons per account.
+A list of standard cron expressions. The Worker's `scheduled` handler runs on each trigger and branches on the expression. The free tier allows up to 5 crons per account.
 
-The default `"0 * * * *"` runs at the top of every hour and triggers the cleanup job, which:
+`"0 * * * *"` is the hourly maintenance run. It cleans up, and it also does the work that has to converge:
 
 1. Deletes expired `oauth_states`, `auth_handoffs`, `password_reset_tokens`.
 2. Deletes expired or revoked `sessions`.
 3. Deletes `admin_audit` entries older than 1 year (`AUDIT_RETENTION_MS`).
+4. Rebuilds every search category a publish marked dirty, once per cohort, bounded by the bulk-op ledger so a run that hits the subrequest cap leaves the category dirty for the next hour instead of dying.
+5. Applies scheduled publishes and runs the exam sweeps.
+
+`"17 3 * * *"` is the daily rollup and does none of the above: it refreshes the
+question-stats cache and takes one page of stored sessions through the
+question-quality backfill, so an instance that upgraded mid-year fills its item
+history without a one-shot scan of every user.
 
 To verify cron is firing, check Cloudflare Dashboard → Workers → your Worker → Triggers → Cron Triggers.
 
@@ -724,6 +737,42 @@ WORKER_URL = "http://localhost:8787"
 The Worker reads these as `env.ALLOWED_ORIGIN`, `env.TURNSTILE_ENABLED`, `env.WORKER_URL`. See [§2](#2-cloudflare-worker-environment-variables--secrets) for what each one does.
 
 > **`APP_ORIGIN` and `EMAIL_FROM`:** These can be set as `[vars]` too (for password-reset email). They're not in the default `wrangler.toml` because they're only relevant when `RESEND_API_KEY` is configured. Add them when you enable email.
+
+### 5.5b Optional bindings and runtime variables
+
+Every binding below is read by the Worker and is optional except the first three.
+The commented blocks in `cloudflare/worker/wrangler.toml` say how to turn each one
+on.
+
+| Binding | Type | What it does | Without it |
+| --- | --- | --- | --- |
+| `DB` | D1 | The core database | Nothing works |
+| `EXAMS_DB` | D1 | The dedicated exams database | Every exam route answers 503 and the exam hubs show a "not configured" state; there is deliberately no core-DB fallback |
+| `CONTENT` | R2 | Content storage | The admin content routes answer 503 |
+| `CONTENT_BACKUP` | R2 | A second copy for content backups | `/v1/admin/instance/content-backup` reports the binding missing, and there is no second copy |
+| `CONFIG_CACHE` | KV | Caches the parsed config document for 60 s; writes delete the key | The Worker reads R2 on every request, exactly as before |
+| `DB_SYNC_1` … `DB_SYNC_6` | D1 | User-sync shards | Everything stays in `DB` |
+| `DB_TELEMETRY` | D1 | Telemetry and analytics tables | Those panels read the core database |
+| `USER_SYNC_HUB` | Durable Object | The realtime sync hub, and exam notifications | No live pokes; pulls still work |
+| `EMAIL_QUEUE` | Queue | Enqueues a batch instead of sending inline (needs `worker.async.emailQueue`) | Email is sent inline, one message at a time |
+| `TELEMETRY_AE`, `LEARNING_AE` | Analytics Engine | Telemetry and question-quality datasets | Those writes are skipped; the panels fall back to D1 |
+| `AI_SERVICE` | Service binding | The only path to the AI worker, which has no route of its own | Every `/v1/ai` route answers 503 and the app hides the AI features |
+| `EMAIL` | Service binding | The same-account email relay | Use the relay's URL, Resend, or Cloudflare Email Sending |
+| `ASSETS` | Static assets | The static export, when the Worker hosts the app | Set by the deploy script for worker-only hosting (see [`worker-only-hosting.md`](./worker-only-hosting.md)) |
+
+Runtime variables in the same class, read from `env`:
+
+| Variable | What it does |
+| --- | --- |
+| `COHORT` | The cohort of the host this invocation is serving |
+| `COHORT_DEFAULT` | The instance's default cohort (`default` when unset) |
+| `CONTENT_ONLY_MANAGED` | Managed-only mode: direct R2 operations are refused |
+| `EMAIL_PROVIDER` | Which provider to use, ahead of the automatic precedence |
+| `EMAIL_QUEUE_BYPASS` | Send inline even when `EMAIL_QUEUE` is bound |
+| `BUILD_VERSION` | Build identity, read back by the health endpoint |
+| `CF_ACCOUNT_ID`, `CF_ANALYTICS_TOKEN`, `CF_R2_BUCKET` | Live Cloudflare quota data for the admin analytics panel (see [`cloudflare-analytics.md`](./cloudflare-analytics.md)) |
+| `AI_WORKER_TOKEN` | The shared secret with the AI worker |
+| `QBANK_ANALYSIS_TOKENS_PER_MINUTE`, `QBANK_STATS_MIN_SAMPLE` | Pacing and sample-size knobs for the question-bank analysis |
 
 ### 5.6 `[env.production]` / `[env.staging]` — Environment overrides
 

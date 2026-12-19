@@ -295,6 +295,47 @@ create an admin by the side door.
 
 Admin-only tools (`admin` scope): `publish_content`, `approve_content` / `bulk_approve_content`, `reject_content` / `bulk_reject_content` (per-item reasons), `unpublish_content`, `delete_content_object` / `bulk_delete_content_objects` (two-step confirm), `update_published_content` (whole-body hotfix; the `bodySha1` concurrency guard is REQUIRED — read the file with `read_content_file` first and pass its `bodySha1` back as `expectedCurrentBody`), `patch_published_content` (surgical hotfix: JSON-pointer set/remove or unique find/replace instead of re-uploading the body; same required sha, and pointer ops refuse serializations the patcher cannot regenerate byte-exactly — fall back to replace ops there), both hotfix tools accept `silent: true` to skip the student "questions changed" alert (default: notify when edited questions are detected), `update_article_metadata`, `smart_update_manifest`, `read_config` / `update_config` (≤1 MB), `get_audit_trail`, `get_analytics_overview`, `get_js_errors`, `list_tickets` / `get_ticket` / `update_ticket` (support-ticket triage: read → fix → reply/resolve with version-guarded updates; the reply is mirrored into the student's support thread and a retried identical reply dedupes by content, while a failed mirror is reported as `threadSynced:false` with a warning instead of passing silently).
 
+### Bulk folders, offline bundles, and the rclone path
+
+| Tool | Purpose |
+|---|---|
+| `export_content_packs` | Export up to 10 packs as an offline-editable bundle (id, type, title, language, target path, published key, `updatedAt` token, draft body). `includeImages` bundles each pack's `images/` (and `media/` for video) as data URIs |
+| `import_content_packs` | Re-upload that bundle (max 10): updates packs matched by id (preferred) or published key, creates the rest. Validates before writing, a stale `expectedUpdatedAt` refuses per item, `dryRun` previews. Drafts only |
+| `download_folder` | A whole `content-files/` (or staging) folder as `{ key, contentType, size, dataUri }` entries, bounded at 200 files / 15 MB per call; excess and unreadable files are reported as skipped |
+| `sync_draft_from_published` | Copy a live student file's bytes into the draft slot, for a draft that fell behind its own publish. Live → draft only |
+| `verify_prefix` | **Admin.** Read-only preflight for the rclone-first path: what actually landed under one folder (data files, images, adopted count, sample keys) |
+| `backfill_folder` | **Admin.** Adopt raw `content-files/` packs from an rclone-uploaded folder into managed objects, copying sibling images; auto-loops up to `maxRuns` inside one call |
+| `adopt_folder` | **Admin.** One-shot rclone-first import: verify, adopt, then rebuild that folder's manifest branch. Re-call until `complete: true` |
+| `copy_prefix` | **Admin.** Server-side folder copy without round-tripping bytes through the client. Pure file op: D1 records are not repointed, so run the adopt/backfill path on the destination |
+| `regenerate_manifest_folder` | **Admin.** Rebuild one folder's manifest branch, rescanning the whole subtree, without touching other branches |
+
+Bulk runs are budget-bounded rather than time-bounded: every bulk tool spends from
+one per-invocation subrequest ledger (default 40; `BULK_OP_BUDGET` or
+`worker.paidPlan: true` raises it to 900). A run that hits the budget answers
+`complete: false` with work remaining — re-call it, and do not report success.
+
+### Exam tools (`admin` scope, and `EXAMS_DB` must be bound)
+
+Eleven tools over scheduled exams. Each one dispatches a request through the same
+`handleExamAdminRoutes` the admin console uses, so validation, audit entries,
+release emails and the dedicated-database contract are identical; every one of
+them requires the `admin` scope, and an instance without the `EXAMS_DB` binding
+answers with an error naming the binding rather than a partial result.
+
+| Tool | Purpose |
+|---|---|
+| `list_exams` | Every scheduled exam with aggregate attempt stats (attempts, distinct students, submitted, in progress, pending grading, average score) |
+| `get_exam` | One exam in full: schedule config, pack summary (item types and counts), per-question difficulty stats, attempts |
+| `create_exam` | Schedule an exam around an existing exam-type content pack (create the pack first with `create_content_draft` / `create_content_pack`, `contentType: "exam"`) |
+| `update_exam` | Edit schedule config (window, attempts, duration, pass mark, release policy, answer visibility). Affects new attempts only |
+| `exam_action` | Lifecycle actions: `close` stops accepting new attempts while in-flight ones finish |
+| `get_exam_attempt` | One attempt in full: every answer, per-question verdict, the answer key (admin view), written answers with grader feedback, timing, flags |
+| `list_grading_queue` | Submitted attempts whose written answers still await a grade, with the student's answer beside the model answer and rubric; oldest first, capped at 100 |
+| `export_grading_queue` | Export pending written answers for offline or model-assisted grading (`json` by default, or CSV) |
+| `import_grades` | Apply graded written answers in bulk — the return path for `export_grading_queue`: `grades[]` or the filled-in CSV text |
+| `grade_attempt` | Grade one attempt's written answers (`{ written: { [questionId]: { score (0–100), feedback } } }`); scores recompute immediately and the attempt re-releases per policy |
+| `export_exam_csv` | Scores as CSV text: with `examId`, the per-exam sheet (student, started/submitted, score, per-question verdicts, written feedback) |
+
 ## What a call costs
 
 Measured against this repo's own harness (`src/__tests__/mcp-surgical.test.ts`

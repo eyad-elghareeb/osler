@@ -63,7 +63,7 @@ Osler is a medical education platform. The assets we protect:
 
 ### Desktop GitHub OAuth
 
-The Tauri admin app uses the authorization-code flow with PKCE (`S256`) and a public client ID. The release workflow and `build.rs` do not accept or inject a GitHub client secret. GitHub's OAuth token endpoint still requires a client secret for OAuth Apps, so an operator may enter it at runtime in the admin app; it is stored in the user's OS config directory and is not protected from that user's local account. Any previously distributed build containing a client secret must be treated as exposed. The project owner must rotate that credential in GitHub manually; this change does not perform rotation.
+The desktop app (`native-instance-manager/`) carries no build-time OAuth client at all: it is one Rust binary with no `.env` compiled in and no `GH_OAUTH_CLIENT_SECRET`. GitHub access is a token, stored as JSON and read at run time from the instance's `.osler-admin/github.json` or the app's own config directory (`%APPDATA%\com.osler.admin` on Windows), the instance's file winning when both exist (`crates/osler-core/src/github.rs`). That file is readable by the local account and by any script running as it, which is the same trust boundary as any credential on a single-user machine. The old Tauri app did use the authorization-code flow with PKCE and a public client ID, and its builds did not inject a client secret; any previously distributed Tauri build that contained one must be treated as exposed, and the project owner rotates that credential in GitHub by hand.
 
 ### Session token format
 
@@ -228,7 +228,28 @@ To enable Cloudflare Access:
 
 ### Audit log
 
-Every administrative action is recorded in the `admin_audit` table:
+Every administrative action is recorded in the `admin_audit` table. The table
+below is the set an operator is most likely to go looking for. The worker writes
+many more action names than that, so read the table as the common ones rather than
+the complete list. The rest, by area:
+
+- **Accounts and access:** `verify_email`, `unverify_email`, `create_api_token`,
+  `revoke_api_token`, `create_invite`, `revoke_invite`, `redeem_invite`,
+  `approve_access_request`, `deny_access_request`, `revoke_guest_credentials`.
+- **AI keys:** `ai_key_set`, `ai_key_cleared`, `ai_instance_key_set`,
+  `ai_instance_key_cleared`, `ai_assistant_tool`, `clear_gemini_key`.
+- **Content pipeline:** `publish_staged`, `publish_batch`, `undo_publish_batch`,
+  `discard_staged`, `content_upload_file`, `content_dry_run`, `content_restored`,
+  `gc_orphans`, `regenerate_manifest`, `regenerate_manifest_prefix`,
+  `backfill_content`, `adopt_content`, `adopt_folder`, `copy_prefix`,
+  `import_content`, `sync_draft_from_live`, `upload_asset`, `schedule_content`,
+  `scheduled_publish`, `scheduled_unpublish`, `update_curriculum`, `update_config`.
+- **Exams:** `exam_create`, `exam_update`, `exam_delete`, `exam_close`,
+  `exam_release`, `exam_convert`, `exam_folder_create`, `exam_folder_update`,
+  `exam_folder_delete`, `exam_attempt_grade`, `exam_grading_import`.
+- **Instance:** `instance_version_recorded`, `search_reindex`,
+  `qbank_analysis_start`, `content_backup_started`, `content_backup_finished`,
+  `content_backup_verified`, `create_webhook`, `delete_webhook`.
 
 | Action | Logged when |
 | --- | --- |

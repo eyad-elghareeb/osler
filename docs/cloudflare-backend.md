@@ -17,19 +17,19 @@ For the **full HTTP API reference**, see [`api-reference.md`](./api-reference.md
 | `.env.example` | Same reference, suitable for documentation purposes. |
 | `README.md` | Quick deployment summary. |
 
-The Tauri Admin instance generator opt-in Cloudflare section writes `cloud` config to `public/osler.config.json` and scaffolds the Worker project, migrations, and backend guide.
+The desktop app's Instance Generator (its Cloudflare section) writes the `cloud` config to `public/osler.config.json` and scaffolds the Worker project, migrations and this guide.
 
 ## Deployment Options
 
-### Option A: One-Click Full Stack via Tauri Admin (Recommended)
+### Option A: One-Click Full Stack from the desktop app (Recommended)
 
-In **Tauri Admin** (under the **Deploy** tab):
-1. Enter your Cloudflare **API token** and **Account ID**.
-2. Click **Deploy**. Tauri Admin deploys **everything**:
-   - Cloudflare Pages (Frontend Web Application)
-   - Cloudflare Worker (Backend & Progress Sync API from `cloudflare/worker`)
+In the desktop app (`native-instance-manager/`), on an instance that was generated with the Cloudflare stack enabled:
+1. Enter your Cloudflare **API token** and **Account ID** on the deploy screen.
+2. Click **Deploy**. The app deploys **everything**:
+   - Cloudflare Pages (the static frontend)
+   - Cloudflare Worker (backend and progress sync API, from `cloudflare/worker`)
 
-Tauri Admin handles worker deployment via Wrangler CLI (or direct Cloudflare REST API fallback if Wrangler is uninstalled), with zero manual terminal commands required.
+The app runs the Worker deploy through the Wrangler CLI with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the child process's environment (`crates/osler-core/src/deploy.rs`), so Wrangler must be on the machine's PATH; there is no raw-API fallback, because a raw upload cannot carry the Worker's module graph or bindings.
 
 ### Option B: Manual CLI Deployment
 

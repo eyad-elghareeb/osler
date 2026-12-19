@@ -1392,7 +1392,7 @@ In `src/lib/osler/i18n/`:
 
 #### Step 4: Wire into the admin shell
 
-Add a "Content" tab to `src/components/admin/admin-shell.tsx` and render the publish button in the content editor view.
+Add a "Content" tab to `src/components/osler/admin/admin-shell.tsx` and render the publish button in the content editor view.
 
 ### Why this matters
 

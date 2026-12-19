@@ -5,13 +5,16 @@ honest, and it is also where a lot of this range's time went.
 
 ## What the suites are
 
-| Suite | How it runs | Size at `b98532bf` |
+| Suite | How it runs | Size at `fe8b6ec5` |
 | --- | --- | --- |
-| Worker | `vitest` under `@cloudflare/vitest-pool-workers` (workerd plus miniflare D1), 99 test files | 1,280 tests, 1 skipped (as recorded by `0fd53a22`) |
-| App | `node --test` over `src/`, 128 tests | 128 |
+| Worker | `vitest` under `@cloudflare/vitest-pool-workers` (workerd plus miniflare D1), 99 test files | 1,280 tests, 1 skipped as recorded by `0fd53a22`; the count has moved since and `package.json` is the source |
+| Root Node harnesses | `node scripts/test-*.mjs` and `node scripts/audit-*.mjs`, most wired into `prebuild` | 168 files, plus five `node --test` files (`deploy-guard`, `migrate-guard`, `run-reason`, `update-guard`, `worker-assets`, 38 tests) |
 | `osler-core` | `cargo test` | ~260 test functions |
 | Native app | `cargo test` in `native-instance-manager` | 44 test functions |
-| Root scripts | 168 `test-*.mjs` and `audit-*.mjs` files, most wired into `prebuild` | see `package.json` |
+
+There is no test suite that runs over `src/`: the app's own checks are the Node
+harnesses above (they import the real modules), `npx tsc --noEmit`, and
+`npm run lint`.
 
 `npm run build` runs the audits and the Node harnesses **before** Next, so a broken
 invariant fails the build rather than a review.
@@ -105,6 +108,9 @@ renders, measurements and nav icons side by side.
   disposable runner and then deliberately dropped, because the decision was to leave
   the renderer alone and the migration proof needs a machine with a real OpenGL
   stack.
+- `92404129`, `76076270`, `40ac71ed`: the native CI job runs from inside the crate
+  folder, where `.cargo/config.toml` sets `FASTFRAME_EGUI_BIDI`, and a push to dev
+  was used to prove the job actually starts there rather than only on a branch.
 
 ## The Windows fixture, which consumed a lot of commits
 

@@ -63,6 +63,18 @@ The native app carries its own set under `native-instance-manager/`: `AGENTS.md`
   longer exist and described the installers and portable jobs as what builds a
   release.
 
+## The content-authoring guide
+
+`fede03ba`, `fe8b6ec5`
+
+The guide the authoring agents themselves read — `docs/skills/osler-content-authoring.md`
+and `skills/osler-content-authoring/SKILL.md`, with `docs/README.md`'s index row —
+gained the question-quality rules, then the markdown, figure and explanation rules.
+It is docs only: no code, and it landed on dev by rebase because dev had moved
+twice since the branch was cut. A section that lives only on a branch changes
+nothing for anyone writing questions, which is why it went to dev rather than
+waiting.
+
 ## The audit records are marked as records
 
 `5ffdc77f`, `e0bbd27a`

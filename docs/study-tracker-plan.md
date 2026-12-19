@@ -92,7 +92,7 @@ Instance admins own a course plan in `osler.config.json` → `curriculum.courses
 to-dos, pre-attached links). Normalized on load (`normalizeCurriculum` in
 `config.ts`); editable two ways:
 
-- Tauri admin panel → Config Editor → **Curriculum tab** (structured course →
+- Desktop app → Config Editor → **Curriculum tab** (structured course →
   lecture → link/to-do editor, saved through `write_config`).
 - Raw JSON / any text editor (schema documented in `config.ts`).
 

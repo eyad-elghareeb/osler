@@ -3258,6 +3258,46 @@ place), and `GET /v1/config` overlays the file when present.
 | `GET` | `/v1/admin/curriculum` | admin + `content_admin` | Full stamped curriculum doc (`tracks`, `tree`, `updatedAt`, `updatedBy`). |
 | `PUT` | `/v1/admin/curriculum` | admin + `content_admin` | Replace the doc. Body is the curriculum object (`{ "tree": [...] }`); invalid shapes are refused with the validator's message (`400`). Success: `{ ok: true, updatedAt, lectures }`. |
 
+### Admin routes this reference does not describe yet
+
+The sections above describe the admin endpoints in prose. The Worker serves more
+than they cover, and this table is the verified remainder: `node
+scripts/extract-admin-routes.js` prints the live table from `index.ts`, and each
+row's purpose below was read from its handler. None of these has a curl example or
+a response schema in this document yet — the table exists so the gap is visible
+rather than implied to be empty.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/v1/admin/health` | The instance as it is right now (no cache): bindings, database, content. |
+| `GET` | `/v1/admin/question-banks` | The D1 question-bank registry and its per-bank routes (mounted as its own namespace). |
+| `GET` | `/v1/admin/search/status` | Per category: indexed-at, document count, dirty flag, last error, capped packs, and the index's size against the database ceiling (`documentBytes`, `databaseBytes`, `ceilingBytes`, `usagePercent`, `warning`). |
+| `POST` | `/v1/admin/search/reindex` | Rebuild one category, or every searchable one, and answer with what actually landed. |
+| prefix | `/v1/admin/qbank-analysis` | The analysis runs, banks and flags routes (mounted as a prefix; see [`updates/11-qbank-analysis.md`](./updates/11-qbank-analysis.md)). |
+| `GET` | `/v1/admin/analytics/question-quality` | Without `?pack=`, the packs that have question-level data; with it, one row per item with every metric and the problem rule already applied. |
+| `GET` | `/v1/admin/instance/version` | The recorded instance version, the schema version read from `d1_migrations`, and the last ten upgrade rows. |
+| `GET` | `/v1/admin/instance/content-backup` | Whether the `CONTENT_BACKUP` binding exists and the recorded backup runs. |
+| `POST` | `/v1/admin/instance/content-backup` | Start, or continue with a cursor, a content backup run. |
+| `POST` | `/v1/admin/content/upload-multipart` | R2 multipart upload in parts, so a large object never passes through a single request. |
+| `POST` | `/v1/admin/content/pipeline/dry-run` | What a publish would change and what it would refuse, writing nothing. |
+| `POST` | `/v1/admin/content/publish-batch` | Publish a batch of staged keys, copying each prior object to `content-batch-backup/<batch>/` before overwrite. |
+| `GET` | `/v1/admin/content/batches` | Publish batches with files, published and failed counts, status and undo time. |
+| `POST` | `/v1/admin/content/verify-prefix` | Read-only preflight for the rclone-first workflow: confirm what an out-of-band upload landed. |
+| `POST` | `/v1/admin/content/adopt-folder` | Verify, adopt and rebuild one folder's manifest branch; re-call until `complete: true`. |
+| `POST` | `/v1/admin/content/copy-prefix` | Server-side copy of every key under one `content-files/` folder to another path. |
+| `POST` | `/v1/admin/content/import` | Import packs from a bundle payload; resolves and validates without writing when previewing, one bad item fails inline. |
+| `GET` | `/v1/admin/access/preview` | What invite-only mode would mean for this instance now: active invites, pending requests, registered users. |
+| `GET` | `/v1/admin/invites` | Invite rows (hint, cohort, note, uses, expiry, revocation) — never the code. |
+| `POST` | `/v1/admin/invites` | Mint an invite; the code is returned once. |
+| `POST` | `/v1/admin/invites/revoke` | Revoke one invite by id. |
+| `GET` | `/v1/admin/access/requests` | The join-request queue (`?status=all` for decided rows too). |
+| `POST` | `/v1/admin/access/requests/decide` | Approve or deny one request; approving mints a single-use invite and returns its code once. |
+| `POST` | `/v1/admin/guest/revoke` | The guest kill switch: bumps `worker.guestEpoch` so every guest credential and media token is invalid at the next config refresh. Sessions are untouched. |
+
+Two of the script's rows are prefix mounts rather than endpoints of their own:
+`/v1/admin/search` (its two children are the rows above) and `/v1/admin/analytics/`
+(the panel's own aggregate route, which the analytics rows above cover).
+
 ---
 
 ## 7. Common error patterns & how to handle them
@@ -3428,6 +3468,7 @@ If a user reports "my progress was lost", check whether the same record was edit
 | --- | --- |
 | Initial | API reference extracted from `cloudflare/worker/src/index.ts`. Covers all 39 public, authenticated, sync, and admin endpoints. |
 | 2026-07-31 | Added the public R2 content endpoints (`GET /v1/content/<category>/<path>` and `GET /v1/content-manifests/<category>/manifest.json`), their `CORP: cross-origin` override, and the httpOnly route-gating cookie note. Covers 41 endpoints. |
+| 2026-12-19 | Added the table of admin routes the prose sections do not yet describe, verified against `node scripts/extract-admin-routes.js` and each route's handler. |
 | 2026-11-08 | Added the curriculum endpoints (`GET /v1/curriculum` public sheet, `GET/PUT /v1/admin/curriculum` on the dedicated R2 file) and the self-service MCP study-token routes (`GET/POST/DELETE /v1/account/mcp-tokens`, forced `student` scope). Documented the `/v1/config` curriculum overlay + config-PUT forwarding. |
 
 For the changelog of the Worker itself, see [`../CHANGELOG.md`](../CHANGELOG.md). For deployment-related changes (env vars, migrations, R2 binding), see [`cloudflare-backend.md`](./cloudflare-backend.md).

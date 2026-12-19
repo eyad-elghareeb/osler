@@ -3,15 +3,15 @@
 This directory records every change between `main` (`acfdc616`, "fix(written):
 restore list markers in the markdown preview") and one commit on `dev`.
 
-**Current as of `3fce7ebb`** ("Merge the search-state schema probe: ask the
-database, do not read an error"), 19 December 2026.
+**Current as of `fe8b6ec5`** ("docs(content-authoring): markdown, figure and
+explanation rules"), 19 December 2026.
 
 Later work on `dev` is not covered here: this file describes a fixed range, not a
 moving one, so a commit after that point is absent by definition rather than by
 oversight.
 
-- 535 commits, 706 files, +89,912 / -56,128 lines.
-- First commit in the range: `50bd56d0`, 14 December 2026. Last: `3fce7ebb`,
+- 544 commits, 733 files, +93,631 / -56,192 lines.
+- First commit in the range: `50bd56d0`, 14 December 2026. Last: `fe8b6ec5`,
   19 December 2026.
 - Nothing here is on `main` yet. This is the set of changes an upgrade from
   `main` would land.

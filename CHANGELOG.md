@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+> **Read this section as a running list, not as a description of the tree.** It
+> accumulated entries over many months and has not been re-verified line by line
+> against the current code. The authoritative, per-area account of everything
+> between `main` and `dev` is [`docs/updates/`](docs/updates/README.md), which is
+> checked against the commits it names. Two entries below are known to be
+> superseded and are marked as such.
+
 ### Accessibility and UI polish
 
 A batch-by-batch pass over the merged audit's UI/UX, accessibility and RTL
@@ -202,7 +209,7 @@ The defect is **CSS Flexbox §9.9.4**: a flex item with `overflow: visible` is *
 - **In-memory rate limiting** — auth endpoints (login, register, reset, google/consume, username-available) are now rate-limited per IP. Returns HTTP 429 when exceeded. Global per-IP cap of 240 requests/min across all rate-limited routes.
 - **Per-user session cap** — 12 concurrent sessions per user. The oldest is automatically revoked when a 13th is issued.
 - **Security headers** — every JSON response now includes `Strict-Transport-Security`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, `Permissions-Policy`, and `Cache-Control: no-store` (for authenticated responses).
-- **Hourly cron trigger** — `[triggers] crons = ["0 * * * *"]` in `wrangler.toml` runs the `scheduled` handler hourly to prune expired sessions, OAuth states, handoffs, reset tokens, and audit-log entries older than 1 year.
+- **Hourly cron trigger** — `[triggers] crons = ["0 * * * *", "17 3 * * *"]` in `wrangler.toml` runs the `scheduled` handler hourly to prune expired sessions, OAuth states, handoffs, reset tokens, and audit-log entries older than 1 year, plus a daily 03:17 rollup that refreshes the question-stats cache and advances the question-quality backfill.
 - **Audit log retention** — entries are pruned after 1 year (365 days) by the cron handler.
 - **D1 migration `0004_security_indexes.sql`** — adds indexes for session enumeration, audit-log reads by actor, and per-user content listing.
 - **Comprehensive docs** — new files in `docs/`: `hosting.md`, `forking.md`, `security.md`, `admin-guide.md`, `api-reference.md`, `troubleshooting.md`, `environment.md`, `deployment.md`, `contributing.md`, `desktop-app.md`. Updated `cloudflare-backend.md` to reference the new docs.
@@ -212,7 +219,7 @@ The defect is **CSS Flexbox §9.9.4**: a flex item with `overflow: visible` is *
 
 ### Changed
 
-- **Tauri admin is now purely an instance generator & manager** — the Content Studio (CMS) was removed (views, entrypoint, EasyMDE/Mermaid editors, manifest/validate Rust modules). The 5-step Instance Generator is now a full A-to-Z assisted setup: the Cloudflare pipeline provisions D1/R2/Worker/Pages with `JWT_SECRET` and patches `cloud.apiUrl`, optional **Google Sign-In** credentials are collected in the wizard and written to the Worker as secrets (the exact Authorized redirect URI is shown for the Google Cloud Console), the Ready step adds a backend **health check** and **first-admin promotion** (new `setup_*` Tauri commands). The desktop app no longer edits content.
+- **Tauri admin is now purely an instance generator & manager** *(superseded: the Tauri app was removed in 0.6.0 and replaced by the native Instance Manager in `native-instance-manager/`; see [`docs/desktop-app.md`](docs/desktop-app.md))* — the Content Studio (CMS) was removed (views, entrypoint, EasyMDE/Mermaid editors, manifest/validate Rust modules). The 5-step Instance Generator is now a full A-to-Z assisted setup: the Cloudflare pipeline provisions D1/R2/Worker/Pages with `JWT_SECRET` and patches `cloud.apiUrl`, optional **Google Sign-In** credentials are collected in the wizard and written to the Worker as secrets (the exact Authorized redirect URI is shown for the Google Cloud Console), the Ready step adds a backend **health check** and **first-admin promotion** (new `setup_*` Tauri commands). The desktop app no longer edits content.
 - **D1 storage limit corrected to 500 MB/database** — the quota panel and docs claimed a 5 GB ceiling; the D1 free tier allows 500 MB per database and, unlike the read/write row quotas, the storage ceiling does not pool across databases. With `D1 Read` added to the analytics token, the storage gauge shows real measured file size (REST `file_size` sum); otherwise it keeps the per-table estimates.
 - **Analytics daily write cap tightened to 10k rows/day** (was 25k) — sized for ~200 DAU with hours of headroom, reserving most of the account-wide 100k/day write budget for auth, sync, and content. Retention stays at 30 days (the admin overview derives "this month" metrics from `analytics_events`), and the safety-throttles panel rows render cap figures from the constants instead of hardcoded strings.
 - **Password policy** — now requires at least 2 character classes (lowercase / uppercase / digit / symbol) in addition to the existing minimum 10 characters. Enforced on registration, password change, password reset, and admin-initiated reset.

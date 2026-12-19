@@ -1,6 +1,6 @@
 # Osler Admin Guide
 
-This guide is the complete operator's manual for the Osler admin panel — the secure, role-gated back office that lets you manage users, content, the editorial review queue, and the audit trail. It covers the authentication flow, every page in the panel, the content lifecycle, common admin workflows, and the troubleshooting steps you'll need when something goes wrong.
+This guide is the operator's manual for the Osler admin panel — the secure, role-gated back office that lets you manage users, content, the editorial review queue, and the audit trail. It covers the authentication flow, the pages it walks through in detail (dashboard, users, content, review queue, audit log), the content lifecycle, common admin workflows, and the troubleshooting steps you'll need when something goes wrong. The panel has seventeen nav pages; §5 lists every one of them with what it does and which this guide describes in prose.
 
 The admin panel is reachable at `/admin` on any Osler deployment that has the Cloudflare backend enabled. It is intentionally hidden from the public site: there is no link in the main app's navigation, and `robots` is set to `noindex, nofollow`. You either know the URL, or you don't.
 
@@ -318,6 +318,41 @@ The Sign out button clears the per-tab access token and shared refresh token (`c
 The shell shows a centered spinner for the first ~200ms while it restores the session. If `cfEmail` is null in production, it shows a "Protected by Cloudflare Access" warning instead of the login prompt. If you sign in but your role doesn't include `manageContent`, you see an "Access Denied" screen with a Sign out button — this is the expected behaviour for `student` accounts that wander to `/admin`.
 
 ---
+
+The drawing above is the original five-item layout. The real sidebar carries up to
+seventeen, because several entries are gated on the role or on a feature switch; the
+table below is the full list, taken from
+`src/components/osler/admin/admin-shell.tsx`.
+
+### Every page in the panel
+
+| Page | Route | Who sees it | What it does |
+| --- | --- | --- | --- |
+| Dashboard | `/admin/dashboard` | `admin` | Counts, recent activity and quick actions; the landing page for a full admin |
+| Users | `/admin/users` | `admin` | Accounts, roles, sessions, password resets, email verification, deletion |
+| Content | `/admin/content` | every admin role | The Content Studio: drafts, review, publish, R2 browsing, imports and the converters |
+| Export | `/admin/export` | every admin role | A printable question booklet (PDF) or CSV from any selection of packs, filtered by topic |
+| Social Cards | `/admin/cards` | every admin role | Design a post for a platform and export it as a PNG |
+| Review Queue | `/admin/review` | `admin` | Pending submissions to approve or reject; the nav badge is the pending count |
+| Exams | `/admin/exams` | `admin`, and only when `engines.exam.enabled` | Schedule exams and read scores (needs the `EXAMS_DB` binding) |
+| Support Tickets | `/admin/tickets` | `admin` | Ticket triage, replies and status |
+| Pipeline | `/admin/pipeline` | `admin` | The safe publish loop: dry run, publish the batch, undo it |
+| Access | `/admin/access` | `admin` | Invites, the join-request queue, the mode preview and the guest kill switch |
+| Notifications | `/admin/notifications` | `admin` | Broadcast an announcement to every user; it lands in the notification center |
+| Health | `/admin/health` | `admin` | What the instance says about itself right now |
+| Curriculum | `/admin/curriculum` | `admin` | Courses, lectures and the content each lecture links to — the structure students import into the Study Tracker |
+| Analytics | `/admin/analytics` | `admin` | Nine panels of usage, performance, content and AI metrics |
+| Audit Log | `/admin/audit` | `admin` | The admin action trail, with the chain verification on `/v1/admin/audit/verify` |
+| Email | `/admin/email` | `admin` | Transactional email: provider status, delivery log, test sends |
+| Settings | `/admin/settings` | every admin role | Appearance, language, AI, access and the rest of the panel's own preferences |
+
+Two more pages exist outside the sidebar: `/admin/content/raw` (the raw file editor
+the Content Studio opens for a single object) and `/admin/mcp-authorize` (the MCP
+consent screen staff see when an agent asks for a token).
+
+Sections 6–10 walk through the Dashboard, Users, Content, Review Queue and Audit
+Log. The other twelve are covered here by the table and by their own pages; they do
+not have a prose walkthrough in this guide yet.
 
 ## 6. Dashboard
 

@@ -127,7 +127,7 @@ git lfs pull
 npm run generate-manifests
 ```
 
-**Fix.** Open the offending JSON file under `public/osler-content/<category>/<pack>.json` and fix the schema. See the README's "Content System" section for the expected shape per engine type. The Tauri admin's `validate.rs` can also lint packs.
+**Fix.** Open the offending JSON file under `public/osler-content/<category>/<pack>.json` and fix the schema. See the README's "Content System" section for the expected shape per engine type. Osler validates a pack against that schema on the server: `POST /v1/admin/content/validate` (the MCP `validate_content` tool runs the same check).
 
 ### 1.7 Build hangs at "Compiled" then never finishes
 
@@ -1002,7 +1002,7 @@ npm run build
 npx jsonlint public/osler-content/<category>/<pack>.json
 ```
 
-The Tauri admin's `validate.rs` also lints Osler-specific schema requirements.
+`POST /v1/admin/content/validate` also checks Osler-specific schema requirements (the MCP `validate_content` tool runs the same check).
 
 ---
 
@@ -1229,7 +1229,7 @@ export default {
 };
 ```
 
-The Tauri admin app deploys to Cloudflare only, so this has to be set by hand in the Next config before you build for GitHub Pages.
+The desktop app deploys to Cloudflare only, so this has to be set by hand in the Next config before you build for GitHub Pages.
 
 ### 10.10 Worker deploy succeeds but Turnstile still rejects all logins
 
