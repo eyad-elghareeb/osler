@@ -86,6 +86,16 @@ check verifies GitHub's own `sha256:` asset digest, not a Tauri signature. The
 A manual run of the workflow builds and proves the same way and creates no
 release, so use it to check the packaging and the asset name before tagging.
 
+Read a green `rehearse-install.ps1` for what it is. Since 0.6.0 the start step
+accepts an app that exits on launch when it printed `Error:` plus any of
+`Winit|EventLoop|context|display|OpenGL|adapter|GL`, because a CI runner has no
+display to draw on. That is a deliberate concession and it is weaker than the
+check it replaced: `context` and `GL` are broad enough to accept a real crash
+that happens to mention either. The window itself is proven by the native
+preview runs and the Linux renders, not by this rehearsal, so a green run here
+says the installed binary started from its installed path - not that it starts
+on a real desktop.
+
 ## 5. Check what the release page shows
 
 Installers for each platform, the portable archives, and the release marked
