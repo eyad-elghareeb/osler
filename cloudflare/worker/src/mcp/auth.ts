@@ -35,6 +35,10 @@ export interface McpEnv {
    *  routes' strict dedicated-DB contract). */
   EXAMS_DB?: D1Database;
   CONTENT?: R2Bucket;
+  /** Managed-only mode: the content tree is owned elsewhere and direct R2
+   *  writes are refused. Read by the admin tools that would otherwise write
+   *  straight to the bucket (batch undo), mirroring the HTTP routes. */
+  CONTENT_ONLY_MANAGED?: string | boolean;
   /** Realtime poke hub (realtime-hub.ts). Optional: an instance without the
    *  binding still resolves every tool — the ticket update just skips the
    *  live "you have a reply" poke and the student app polls as before. */

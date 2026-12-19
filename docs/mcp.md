@@ -267,6 +267,27 @@ Authoring surface (default `content_admin` scope):
 | `get_article_details` | Library article body + sidecar metadata |
 | `get_content_version` | Current cache-buster stamp |
 
+**People, access and batch recovery (admin only):**
+
+| Tool | Purpose |
+|---|---|
+| `list_users` / `get_user` | Accounts with the panel's filters, and one account in full (profile, password/key/verification flags, live sessions, recent content) |
+| `update_user` | Display name, cohort, or role — role limited to `student` / `content_admin`. Cannot create an admin, promote to admin, or change an existing admin's role; cannot demote the caller. Audited from → to |
+| `revoke_user_sessions` | Sign an account out everywhere (sessions + refresh tokens) |
+| `list_invites` / `create_invite` / `revoke_invite` | Invite metadata; mint a code returned exactly once (cohort, note, uses, expiry); stop one. An invite never carries a role |
+| `list_access_requests` / `decide_access_request` | Close a join request; approving mints a single-use invite and returns its code once |
+| `list_publish_batches` | The last 20 batches, or one batch's files with the etag it published and whether a backup exists |
+| `undo_publish_batch` | Restore what a batch overwrote, delete what it created, report what changed since as a conflict. Two-step confirm, partial runs stay open, manifests and the index rebuilt for the touched categories, refused in managed-only mode |
+
+Three rules hold this suite together. It is `admin` scope only. Every mutating
+tool re-reads the caller's role from the database and refuses if it is no longer
+`admin`, so a demotion lands before the next write rather than after it. And the
+role model is enforced, not approximated: no MCP tool can create an admin,
+promote anyone to admin, or change an existing admin's role — those stay in the
+panel, because a stolen admin token must not be able to mint successors or lock
+the real admins out. An invite cannot carry a role either, so minting one cannot
+create an admin by the side door.
+
 Admin-only tools (`admin` scope): `publish_content`, `approve_content` / `bulk_approve_content`, `reject_content` / `bulk_reject_content` (per-item reasons), `unpublish_content`, `delete_content_object` / `bulk_delete_content_objects` (two-step confirm), `update_published_content` (whole-body hotfix; the `bodySha1` concurrency guard is REQUIRED — read the file with `read_content_file` first and pass its `bodySha1` back as `expectedCurrentBody`), `patch_published_content` (surgical hotfix: JSON-pointer set/remove or unique find/replace instead of re-uploading the body; same required sha, and pointer ops refuse serializations the patcher cannot regenerate byte-exactly — fall back to replace ops there), both hotfix tools accept `silent: true` to skip the student "questions changed" alert (default: notify when edited questions are detected), `update_article_metadata`, `smart_update_manifest`, `read_config` / `update_config` (≤1 MB), `get_audit_trail`, `get_analytics_overview`, `get_js_errors`, `list_tickets` / `get_ticket` / `update_ticket` (support-ticket triage: read → fix → reply/resolve with version-guarded updates; the reply is mirrored into the student's support thread and a retried identical reply dedupes by content, while a failed mirror is reported as `threadSynced:false` with a warning instead of passing silently).
 
 ## What a call costs

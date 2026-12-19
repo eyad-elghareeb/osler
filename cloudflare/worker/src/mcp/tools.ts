@@ -18,6 +18,7 @@ import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
 import { EXAM_TOOLS } from "./exam-tools";
 import { STUDENT_TOOLS } from "./student-tools";
+import { ADMIN_TOOLS } from "./admin-tools";
 import { deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
 import { DEFAULT_COHORT } from "../tenant";
 
@@ -253,7 +254,7 @@ function confirmationToken(name: string, id: string): string {
   return (hash >>> 0).toString(36);
 }
 
-async function requireConfirmation(ctx: McpCtx, toolName: string, id: string, args: any, summary: string): Promise<void> {
+export async function requireConfirmation(ctx: McpCtx, toolName: string, id: string, args: any, summary: string): Promise<void> {
   if (args?.confirm === true && args?.continueToken === confirmationToken(toolName, id)) return;
   throw new ToolError(
     [
@@ -3624,6 +3625,6 @@ export function findTool(name: string): ToolDef | undefined {
   return ALL_TOOLS.find((t) => t.name === name);
 }
 
-/** The full catalog: content/sync/admin tools plus the exam-mode and
- *  student-scope suites. */
-export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS, ...STUDENT_TOOLS];
+/** The full catalog: content/sync/admin tools plus the exam-mode,
+ *  student-scope and admin-only (people, access, batch undo) suites. */
+export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS, ...STUDENT_TOOLS, ...ADMIN_TOOLS];
