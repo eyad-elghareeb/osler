@@ -36,8 +36,20 @@ export interface McpLog {
 }
 
 /** Everything a tool handler may touch — injected by the host worker. */
+/** How a tools/call result is shaped on the wire.
+ *
+ *  `both` is what every client gets today: the payload as text content AND as
+ *  structuredContent, which is ~2.1x the raw JSON. `text` drops the duplicate
+ *  structuredContent (any client can still parse the text). `structured` drops
+ *  the duplicated body and leaves a small digest in the text block, for clients
+ *  that read structuredContent. Opt-in only: unset means `both`. */
+export type McpResponseMode = "both" | "text" | "structured";
+
 export interface McpCtx {
   env: McpEnv;
+  /** Request-level response shape (see McpResponseMode). Set by the transport
+   *  from the client's header, overridden per call by `_meta`. */
+  responseMode?: McpResponseMode;
   userId: string;
   username: string;
   tokenId: string;
@@ -1287,7 +1299,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "get_content_object",
-    description: "Fetch one managed content object by id — metadata plus its body (draft, pending, or published copy). You can read the packs you created and any published pack; another author's draft or pending pack is refused. Bodies are capped at 20000 chars (truncated:true tells you); pass maxChars:0 for the full body. For a JSON body, pass jsonPointer to get ONE slice instead of the body — a single question, a chapter, one metadata field — which stays valid JSON and costs a fraction of the tokens on a large pack.",
+    description: "Fetch one managed content object by id — metadata plus its body (draft, pending or published copy). Your own packs and any published pack are readable; another author's draft or pending pack is refused. For a JSON body prefer jsonPointer: one slice, always valid JSON, a fraction of the tokens. maxChars truncates instead (20000 default, 0 = full) and a truncated JSON body cannot be parsed.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1500,7 +1512,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "patch_draft_body",
     description:
-      "Surgical edit of a DRAFT body: send JSON-pointer set/remove ops (or unique find/replace) instead of re-uploading the whole body. This is the cheap way to fix one question in a large pack — read the slice with get_content_object(jsonPointer), patch it here, and only the edited field changes. Preserves the body's own JSON indentation, so a one-field edit is a one-line diff. Pass the updated_at you read as expectedUpdatedAt (required): a patch based on a stale read is refused rather than applied over newer work. dryRun reports the diff and the resulting sha without writing. Draft only — nothing goes live until submit_for_review / publish_content.",
+      "Surgical edit of a DRAFT body: JSON-pointer set/remove (or unique find/replace) instead of re-uploading the whole body — the cheap way to fix one question in a large pack. Read the slice with get_content_object(jsonPointer) first; only the edited field changes, and the body's own indentation is preserved. A stale expectedUpdatedAt is refused rather than applied over newer work. dryRun previews. Draft only — nothing goes live until submit_for_review / publish_content.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2225,7 +2237,7 @@ export const TOOLS: ToolDef[] = [
 
   {
     name: "publish_content",
-    description: "Directly publish a draft or pending content object to student files and trigger smart manifest sync. Refuses to silently relocate the pack: if the destination differs from the current student-facing key, re-call with allowMove. Refuses with a divergence error when the live file changed since the last publish (direct hotfix) — sync the draft from the live file first, or re-call with force. (Admin only).",
+    description: "Publish a draft or pending object to student files, with smart manifest sync. Refuses to silently relocate the pack (re-call with allowMove if the destination moved) and refuses on live-file divergence — sync the draft from the live file first, or re-call with force. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
@@ -2488,7 +2500,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "update_published_content",
     description:
-      "Directly hotfix a student-facing published file (e.g. 'content-files/qbank/Cardiology/questions.json') and trigger smart manifest sync. Bypasses the draft→review pipeline — read the current file first (read_content_file) and pass its bodySha1 as the required expectedCurrentBody, and verify your edit with validate_content. The owning pack's published slot is synced automatically so editors keep showing what students see. (Admin only).",
+      "Whole-body hotfix of a published student file, with smart manifest sync. Bypasses the draft→review pipeline: read the file first and pass its bodySha1 as the required expectedCurrentBody. The owning pack's published slot is synced so editors show what students see. Prefer patch_published_content for one-field edits. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
@@ -2526,7 +2538,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "patch_published_content",
     description:
-      "Token-cheap hotfix of a published student file: send SURGICAL edits (JSON-pointer set/remove, or unique find/replace) instead of re-uploading the whole body — ideal for large question files. Only a JSON file may carry pointer ops; a markdown/HTML file uses the find/replace op. Read the target with read_content_file first and pass its bodySha1 as the REQUIRED expectedCurrentBody. Use update_published_content instead when you already hold the whole replacement body. (Admin only).",
+      "Surgical hotfix of a published student file: JSON-pointer set/remove, or unique find/replace, instead of re-uploading the body — ideal for large question files. Pointer ops need JSON; markdown/HTML takes find/replace. Read the file first and pass its bodySha1 as the REQUIRED expectedCurrentBody. Use update_published_content when you hold the whole replacement body. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {

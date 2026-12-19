@@ -138,8 +138,11 @@ export function createMcpCtx(args: {
   log: any;
   host: McpHost;
   identity: { userId: string; username: string; tokenId: string; scope: TokenScope; syncShard?: number | null };
+  /** Response shape for this request (from the client's header). Omitted means
+   *  the historical shape: text plus structuredContent. */
+  responseMode?: McpCtx["responseMode"];
 }): McpCtx {
-  const { env, log, host, identity } = args;
+  const { env, log, host, identity, responseMode } = args;
   const auth = {
     userId: identity.userId,
     username: identity.username,
@@ -150,6 +153,7 @@ export function createMcpCtx(args: {
   const mcpLedger: OpLedger = ledgerFrom(env as any);
   return {
     env,
+    responseMode,
     userId: auth.userId,
     username: auth.username,
     tokenId: auth.tokenId,
@@ -207,6 +211,15 @@ export function createMcpCtx(args: {
 }
 
 
+/** The response-shape header a client may send. Unrecognised values are
+ *  ignored (today's shape), so a typo cannot break a connection. */
+function headerResponseMode(request: Request): McpCtx["responseMode"] {
+  const raw = request.headers.get("x-osler-mcp-response");
+  if (!raw) return undefined;
+  const value = raw.trim().toLowerCase();
+  return value === "text" || value === "structured" || value === "both" ? (value as McpCtx["responseMode"]) : undefined;
+}
+
 export async function handleMcpRequest(request: Request, env: any & McpEnv, origin: string, log: any, host: McpHost): Promise<Response> {
   // Cheap check first: avoids a D1 round-trip (the auth lookup below) for
   // wrong-method scans/bots hitting this public path, which is the common
@@ -247,6 +260,9 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     log,
     host,
     identity: { userId: auth.userId, username: auth.username, tokenId: auth.tokenId, scope: auth.scope, syncShard: auth.syncShard },
+    // Opt-in only: a client that sends nothing gets exactly what it got before
+    // this existed. An unrecognised value is ignored rather than refused.
+    responseMode: headerResponseMode(request),
   });
 
   log.info("mcp_request", { tokenId: auth.tokenId, username: auth.username, scope: auth.scope });

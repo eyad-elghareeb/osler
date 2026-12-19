@@ -5,7 +5,7 @@
  */
 
 import { PROTOCOL_VERSION, PROMPTS, SERVER_INSTRUCTIONS, STUDENT_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION } from "./instructions";
-import { findTool, toolForScope, TOOLS, ALL_TOOLS, ToolError, type McpCtx } from "./tools";
+import { findTool, toolForScope, TOOLS, ALL_TOOLS, ToolError, type McpCtx, type McpResponseMode } from "./tools";
 
 const JSON_RPC_VERSION = "2.0";
 
@@ -51,6 +51,42 @@ function toolText(value: unknown): string {
   // its tokens for zero information. Machine-readable clients use
   // structuredContent, which keeps the parsed value.
   return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/** The `_meta` key a client may use to ask for a response shape per call. */
+export const RESPONSE_MODE_META = "osler/response";
+
+const RESPONSE_MODES: readonly McpResponseMode[] = ["both", "text", "structured"];
+
+function parseResponseMode(raw: unknown): McpResponseMode | null {
+  return typeof raw === "string" && (RESPONSE_MODES as readonly string[]).includes(raw) ? (raw as McpResponseMode) : null;
+}
+
+/** Per-call mode wins over the transport's header; anything unrecognised falls
+ *  back to today's behaviour rather than failing a call over a hint. */
+export function responseModeFor(ctx: McpCtx, params: any): McpResponseMode {
+  return parseResponseMode(params?._meta?.[RESPONSE_MODE_META]) ?? ctx.responseMode ?? "both";
+}
+
+/** Shape one successful tools/call result.
+ *
+ *  `both` (default): the payload twice — text for every client, structuredContent
+ *  for machine-readable ones. `text`: the payload once, no structuredContent.
+ *  `structured`: structuredContent once, and a digest in the text block naming
+ *  the size and top-level keys so a text-only reader can still tell what came
+ *  back. Both opt-in shapes are roughly half the wire size of `both`. */
+export function shapeCallResult(value: unknown, mode: McpResponseMode): Record<string, unknown> {
+  if (mode === "text") return { content: [{ type: "text", text: toolText(value) }] };
+  if (mode === "structured") {
+    const digest = {
+      compact: true,
+      bytes: toolText(value).length,
+      keys: value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value as Record<string, unknown>).slice(0, 20) : undefined,
+      note: "Full result is in structuredContent (this client asked for the compact shape).",
+    };
+    return { content: [{ type: "text", text: JSON.stringify(digest) }], structuredContent: value };
+  }
+  return { content: [{ type: "text", text: toolText(value) }], structuredContent: value };
 }
 
 /** Handles one batch-or-single JSON-RPC payload. Returns null for pure notifications (→ HTTP 202). */
@@ -142,9 +178,10 @@ async function dispatch(ctx: McpCtx, req: JsonRpcRequest): Promise<unknown> {
         value = { error: e.message };
         return { content: [{ type: "text", text: e.message }], structuredContent: value, isError: true };
       }
-      // Both shapes: text content for maximal client compatibility,
-      // structuredContent for clients that prefer machine-readable results.
-      return { content: [{ type: "text", text: toolText(value) }], structuredContent: value };
+      // Both shapes by default: text content for maximal client compatibility,
+      // structuredContent for clients that prefer machine-readable results. A
+      // client can ask for one or the other (see shapeCallResult).
+      return shapeCallResult(value, responseModeFor(ctx, req.params));
     }
     case "prompts/list":
       // Prompt templates drive authoring tour flows; the student scope gets an

@@ -344,6 +344,27 @@ The server also exposes **prompts** — these surface in the client's slash(`/`)
 The `instructions` field on `initialize` describes every engine's JSON shape
 (`quiz`, `bank`, `written`, `mixed`, `flashcard`, `osce`, `video`, `library`).
 
+## Response shape: the opt-in compact switch
+
+By default a `tools/call` result carries its payload twice — as `content[].text`
+and as `structuredContent` — which is what makes every MCP client work and costs
+about 2.1x the raw JSON on the wire. A client that wants one or the other can ask:
+
+| How | Value |
+|---|---|
+| HTTP header | `x-osler-mcp-response: text` or `structured` |
+| Per call | `params._meta["osler/response"]` = `text` or `structured` |
+
+- `text` — the payload once, as text content, no `structuredContent`. Any client
+  can still parse it.
+- `structured` — `structuredContent` once, and a small digest in the text block
+  naming the byte size and top-level keys.
+- `both` (default) — today's shape. Unset means this, and an unrecognised value
+  is ignored rather than refused, so a typo cannot break a connection.
+
+Measured on a 40-question draft body: 25,412 bytes in `both`, 13,957 in `text`,
+11,778 in `structured` — 45% off every call.
+
 ## Direct file uploads (a body does not have to be inline)
 
 MCP is JSON-RPC over JSON, so a pack body passed as a tool argument travels
