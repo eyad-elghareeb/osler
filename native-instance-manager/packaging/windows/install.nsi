@@ -40,6 +40,9 @@ Section "Install"
   ReadRegStr $ExistingProgram HKCU "${UNINST_KEY}" "MainBinaryName"
   ${If} $ExistingProgram == "osler-admin.exe"
   ${OrIf} $ExistingVersion == "0.5.0"
+    ; A silent run must not wait for a dialog nobody is there to close: the
+    ; exit code carries the refusal, and the rehearsal asserts on it.
+    IfSilent +2
     MessageBox MB_OK|MB_ICONEXCLAMATION "Osler Instance Manager 0.5.0 is already installed on this account. Close it, then use its own update to move to ${VERSION}: the update keeps your instances and settings. Nothing was changed."
     SetErrorLevel 2
     Quit
