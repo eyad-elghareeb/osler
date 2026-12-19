@@ -76,6 +76,7 @@ import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepE
 import { ensureExamSchema, examDb } from "./exams";
 import { handleQuestionBankRoutes, type QuestionBankCtx } from "./question-banks";
 import { syncPublishedState, resyncFromManifest, refreshCategory, refreshDirtyCategories, searchContent, searchStatus, SEARCH_CATEGORIES } from "./search-index";
+import { handleQbankAnalysisRoutes, type AnalysisCtx } from "./qbank-analysis";
 import { ACCOUNT_DELETION_ATTEMPTS_DELETED_SQL, ACCOUNT_DELETION_DONE_SQL, PENDING_ACCOUNT_DELETION_SQL, accountDeletionCompletionColumns, accountDeletionIntentAuditDetail, completeAccountDeletion, type AccountDeletionIntent, type AccountDeletionMode, type AccountDeletionOutcome } from "./account-deletion";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
@@ -7742,6 +7743,32 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       await auditLog(env, session!.user.id, "search_reindex", requested || null, { documents, categories, failed }, log);
       return json({ ok: failed === 0, results, documents }, 200, origin, log);
     }
+    return json({ error: "Not found" }, 404, origin, log);
+  }
+
+  /* ── Question-bank analysis (admin only): /v1/admin/qbank-analysis* ──
+   * Reads a D1 bank and the Decision model, nothing else: no content writes, no
+   * publishing, no instance reads. The model call reuses the admin's own Gemini
+   * key from the users table through the same decrypt path the proxy uses, and
+   * the same AI-gateway base, so an instance keeps its logs and limits. */
+  if (path.startsWith("/v1/admin/qbank-analysis")) {
+    const cfg = await readConfigForRequest<{ worker?: { ai?: { gatewayUrl?: unknown } } }>(env);
+    const rawGateway = cfg?.worker?.ai?.gatewayUrl;
+    const gatewayBase =
+      typeof rawGateway === "string" && rawGateway.trim()
+        ? rawGateway.trim().replace(/\/+$/, "")
+        : "https://generativelanguage.googleapis.com/v1beta";
+    const analysisCtx: AnalysisCtx = {
+      request, env, url, origin, log,
+      isAdmin: isAdmin(session),
+      userId: session?.user?.id ?? null,
+      json, readJson, auditLog, now,
+      newId: () => id(),
+      decryptField,
+      gatewayBase,
+    } as AnalysisCtx;
+    const analysisResponse = await handleQbankAnalysisRoutes(analysisCtx);
+    if (analysisResponse) return analysisResponse;
     return json({ error: "Not found" }, 404, origin, log);
   }
 

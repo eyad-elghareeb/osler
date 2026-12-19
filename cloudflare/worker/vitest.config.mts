@@ -26,6 +26,11 @@ export default defineConfig({
     // plugin instead of test.poolOptions.workers.
     cloudflareTest({
       wrangler: { configPath: wranglerToml },
+      // Test-only binding: the bank-analysis end-to-end test makes a real
+      // model call, and the Worker runtime has no process.env to read the key
+      // from. Empty when the variable is unset, and the test then asserts the
+      // "no key" path instead of pretending to have called the model.
+      miniflare: { bindings: { GEMINI_API_KEY: process.env.GEMINI_API_KEY ?? "" } },
     }),
   ],
   resolve: {

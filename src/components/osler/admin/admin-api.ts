@@ -525,6 +525,52 @@ async function loopBoundedRun<T>(
 // ── Public API surface ───────────────────────────────────────────────────────
 
 /** A D1-backed question bank, as the registry stores it. */
+export interface QbankAnalysisEstimate {
+  itemTotal: number;
+  estTokens: number;
+  estUsd: number;
+}
+
+export interface QbankAnalysisBank {
+  id: string;
+  slug: string;
+  name: string;
+  status: string;
+  questions: number;
+  estimate: QbankAnalysisEstimate;
+}
+
+export interface QbankAnalysisRun {
+  id: string;
+  bankId: string;
+  bankSlug: string;
+  bankName: string;
+  status: "running" | "paused" | "done" | "failed";
+  model: string;
+  classes: string[];
+  thresholds: Record<string, number>;
+  itemTotal: number;
+  itemDone: number;
+  tokensUsed: number;
+  estTokens: number | null;
+  estUsd: number | null;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+}
+
+export interface QbankAnalysisFlag {
+  question_id: string;
+  code: string;
+  probability: number | null;
+  margin: number | null;
+  reason: string;
+  payload: string | null;
+  status: "open" | "agreed" | "ignored";
+  updated_at: number;
+}
+
 export interface QuestionBankSummary {
   id: string;
   slug: string;
@@ -605,6 +651,46 @@ export const adminApi = {
   // Worker actually has, so the create form can only offer ones that exist -
   // a row naming a binding the Worker does not have is refused by the API.
   questionBanks:   ()                            => req<{ banks: QuestionBankSummary[]; availableBindings: string[] }>("/v1/admin/question-banks"),
+  // Question-bank analysis: the run is started only after the estimate has been
+  // shown, and it advances one batch per step call so a closed tab costs
+  // nothing - every question already looked at is recorded server-side.
+  qbankAnalysisBanks: () =>
+    req<{ banks: QbankAnalysisBank[]; model: string; tokensPerItem: number }>("/v1/admin/qbank-analysis/banks"),
+  qbankAnalysisStart: (bankId: string, confirm: boolean) =>
+    req<{ needsConfirm?: boolean; estimate?: QbankAnalysisEstimate; bank?: { id: string; name: string }; run?: QbankAnalysisRun }>(
+      "/v1/admin/qbank-analysis/runs",
+      "POST",
+      { bankId, confirm },
+    ),
+  qbankAnalysisRun: (runId: string) =>
+    req<{ run: QbankAnalysisRun; counts: { code: string; status: string; n: number }[] }>(
+      `/v1/admin/qbank-analysis/runs/${encodeURIComponent(runId)}`,
+    ),
+  qbankAnalysisStep: (runId: string) =>
+    req<{ run?: QbankAnalysisRun; added?: number; checked?: number; remaining?: number; tokensThisStep?: number; error?: string; retryAfterSec?: number }>(
+      `/v1/admin/qbank-analysis/runs/${encodeURIComponent(runId)}/step`,
+      "POST",
+      {},
+    ),
+  qbankAnalysisFlags: (runId: string, opts: { class?: string; status?: string; cursor?: string; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.class) params.set("class", opts.class);
+    if (opts.status) params.set("status", opts.status);
+    if (opts.cursor) params.set("cursor", opts.cursor);
+    if (opts.limit) params.set("limit", String(opts.limit));
+    const qs = params.toString();
+    return req<{ flags: QbankAnalysisFlag[]; nextCursor: string | null }>(
+      `/v1/admin/qbank-analysis/runs/${encodeURIComponent(runId)}/flags${qs ? `?${qs}` : ""}`,
+    );
+  },
+  qbankAnalysisSetFlag: (runId: string, questionId: string, code: string, status: "open" | "agreed" | "ignored") =>
+    req<{ ok: boolean; status: string }>(
+      `/v1/admin/qbank-analysis/runs/${encodeURIComponent(runId)}/flags/${encodeURIComponent(questionId)}/${encodeURIComponent(code)}`,
+      "PATCH",
+      { status },
+    ),
+  qbankAnalysisPause: (runId: string, action: "pause" | "resume") =>
+    req<{ run: QbankAnalysisRun }>(`/v1/admin/qbank-analysis/runs/${encodeURIComponent(runId)}/${action}`, "POST", {}),
   createQuestionBank: (input: { slug: string; name: string; tableName: string; dbBinding?: string }) =>
                                                     req<{ bank: QuestionBankSummary }>("/v1/admin/question-banks", "POST", input),
   updateQuestionBank: (id: string, patch: { status?: QuestionBankSummary["status"]; name?: string }) =>

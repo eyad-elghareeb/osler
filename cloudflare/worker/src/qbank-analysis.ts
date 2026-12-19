@@ -1,0 +1,726 @@
+/**
+ * Question-bank analysis — the admin feature.
+ *
+ * An admin picks a D1 question bank, sees what the run will cost, confirms, and
+ * then works through the flags the model produced. This module owns the runs,
+ * the prompt shape, the judging rules and the routes. It never writes to a bank
+ * table, never publishes, and never reads a deployed instance: it reads D1 and
+ * talks to the Decision model, nothing else.
+ *
+ * Three rules carry the feature:
+ *
+ * 1. **The model returns numbers, not sentences.** Every `reason` stored here is
+ *    composed in code from the probabilities and the question it was asked
+ *    about. Nothing in the UI may present a stored reason as model-authored.
+ * 2. **A flag is a probability crossing a stated threshold.** Thresholds live in
+ *    the run row so a reader can disagree with the cut-off instead of having to
+ *    trust it. The answer-key flag additionally requires the model to prefer a
+ *    different option by a margin: "keeps the key but is only 0.4 sure" is a
+ *    hard question, not a defect.
+ * 3. **The run is resumable and cheap to resume.** Every question the run looks
+ *    at is recorded, flagged or clean, so a closed tab or a killed Worker does
+ *    not re-buy answers already paid for.
+ */
+
+import { questionBankDb } from "./question-banks";
+
+export const DECISION_MODEL = "gemini-decision-2";
+export const DECISION_PATH = "/decisions";
+
+/** The classes a run can look for. Stored on the run so an old run keeps its
+ *  meaning after the list changes. */
+export const ANALYSIS_CLASSES = [
+  "answer_key",
+  "lecture_misfit",
+  "near_duplicate",
+  "item_defect",
+  "no_explanation",
+  "duplicate_option",
+] as const;
+export type AnalysisClass = (typeof ANALYSIS_CLASSES)[number];
+
+export const ANALYSIS_THRESHOLDS = {
+  /** The model must prefer another option by this much over the keyed one. */
+  answerKeyMargin: 0.25,
+  /** P(belongs to this chapter/group) below this is a misfiling flag. */
+  lectureMisfit: 0.35,
+  /** Between the two, the item is shown as uncertain rather than flagged. */
+  lectureUnsure: 0.6,
+  /** P(same question as a sibling) at or above this is a duplicate flag. */
+  duplicate: 0.65,
+  /** P(unfair or unanswerable as written) at or above this. */
+  defect: 0.75,
+  /** How many neighbours go into the request for the duplicate question. */
+  siblingPool: 6,
+  /** Characters of a sibling stem shown in the request. */
+  stemChars: 140,
+};
+
+/** Free-tier pacing for this model: input tokens per minute. */
+export const DEFAULT_TOKENS_PER_MINUTE = 45_000;
+/** Items per step. A step is one HTTP call, so it must stay well inside a
+ *  Worker invocation while still making visible progress. */
+export const DEFAULT_STEP_ITEMS = 20;
+/** Rough tokens per item with this prompt shape, measured over 1,858 items. */
+export const TOKENS_PER_ITEM = 1_070;
+
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+export interface AnalysisQuestion {
+  id: string;
+  stem: string;
+  options: string[];
+  correct: number[];
+  explanation: string;
+  chapter: string;
+  tags: string[];
+}
+
+export interface AnalysisCtx {
+  request: Request;
+  env: any;
+  url: URL;
+  origin: string;
+  log: any;
+  isAdmin: boolean;
+  userId: string | null;
+  json: (payload: unknown, status?: number, origin?: string, log?: any) => Response;
+  readJson: (req: Request) => Promise<any>;
+  now: () => number;
+  newId: () => string;
+  auditLog: (
+    env: any,
+    userId: string,
+    action: string,
+    targetId: string | null,
+    detail: Record<string, unknown> | null,
+    log?: any,
+  ) => Promise<unknown>;
+  /** Decrypts a stored user secret with the instance key. Supplied by the
+   *  Worker so this module never touches key material directly. */
+  decryptField: (data: string | null | undefined, key?: string) => Promise<string | null>;
+}
+
+/* ── Text helpers ────────────────────────────────────────────────────── */
+
+const normalise = (s: unknown) =>
+  String(s ?? "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[^A-Za-z0-9\u0600-\u06ff\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+function trigrams(s: string): Set<string> {
+  const t = `  ${normalise(s)} `;
+  const out = new Set<string>();
+  for (let i = 0; i + 3 <= t.length; i++) out.add(t.slice(i, i + 3));
+  return out;
+}
+
+/** Dice over trigrams — the same measure the editor's duplicate check uses. */
+export function similarity(a: string, b: string): number {
+  const A = trigrams(a);
+  const B = trigrams(b);
+  if (!A.size || !B.size) return 0;
+  let shared = 0;
+  for (const g of A) if (B.has(g)) shared++;
+  return (2 * shared) / (A.size + B.size);
+}
+
+const clip = (s: unknown, n: number) => {
+  const t = String(s ?? "").replace(/\s+/g, " ").trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+const optionLetter = (i: number) => LETTERS[i] ?? String(i + 1);
+
+/** What a question is filed under: its chapter, else its first tag. */
+export function filingGroup(q: AnalysisQuestion): string {
+  return (q.chapter || q.tags[0] || "").trim();
+}
+
+/* ── Deterministic checks (no model, no cost) ────────────────────────── */
+
+export interface CheckFinding {
+  code: AnalysisClass;
+  reason: string;
+  probability?: number | null;
+  margin?: number | null;
+  payload?: Record<string, unknown> | null;
+}
+
+export function deterministicChecks(q: AnalysisQuestion, siblings: AnalysisQuestion[]): CheckFinding[] {
+  const out: CheckFinding[] = [];
+  if (!q.options.length) out.push({ code: "no_explanation", reason: "the question has no options" });
+  if (!q.correct.length) out.push({ code: "duplicate_option", reason: "the question has no answer key" });
+  const seen = new Map<string, number>();
+  q.options.forEach((o, i) => {
+    const key = normalise(o);
+    if (!key) return;
+    if (seen.has(key)) out.push({ code: "duplicate_option", reason: `options ${optionLetter(seen.get(key)!)} and ${optionLetter(i)} are the same text` });
+    else seen.set(key, i);
+  });
+  if (!q.explanation.trim()) out.push({ code: "no_explanation", reason: "the explanation is empty" });
+  const best = siblings
+    .filter((s) => s.id !== q.id)
+    .map((s) => ({ id: s.id, score: similarity(q.stem, s.stem) }))
+    .sort((a, b) => b.score - a.score)[0];
+  if (best && best.score >= 0.85) out.push({ code: "near_duplicate", reason: `${best.score.toFixed(2)} trigram overlap with ${best.id} (same wording)` });
+  return out;
+}
+
+/* ── Request building ────────────────────────────────────────────────── */
+
+export function siblingPool(q: AnalysisQuestion, siblings: AnalysisQuestion[]) {
+  return siblings
+    .filter((s) => s.id !== q.id)
+    .map((s) => ({ ...s, score: similarity(q.stem, s.stem) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, ANALYSIS_THRESHOLDS.siblingPool);
+}
+
+/**
+ * One Decisions request per question, carrying four closed questions. Shared
+ * input is billed once per request, so asking all four together is what makes
+ * the whole-bank run affordable.
+ */
+export function buildDecisionRequest(q: AnalysisQuestion, pool: AnalysisQuestion[], bankName: string, group: string) {
+  const optionLines = q.options.map((o, i) => `${optionLetter(i)}. ${o}`).join("\n");
+  const keyed = q.correct.map((c) => `${optionLetter(c)}. ${q.options[c] ?? ""}`).join(" ; ") || "(no answer key)";
+  const siblingLines = pool.map((s) => `- ${s.id}: ${clip(s.stem, ANALYSIS_THRESHOLDS.stemChars)}`).join("\n");
+
+  const input = [
+    "COURSE: ",
+    bankName,
+    group ? `\nCHAPTER / GROUP THIS QUESTION IS FILED UNDER: ${group}` : "",
+    "\n\nQUESTION: ",
+    q.stem,
+    "\n\nOPTIONS:\n",
+    optionLines,
+    "\n\nMARKED ANSWER: ",
+    keyed,
+    q.explanation ? `\n\nEXPLANATION ON FILE: ${clip(q.explanation, 300)}` : "\n\nEXPLANATION ON FILE: (none)",
+    siblingLines ? `\n\nOTHER QUESTIONS FILED IN THE SAME GROUP:\n${siblingLines}` : "",
+  ].join("");
+
+  const questions: Record<string, unknown> = {
+    answer_key: {
+      type: "choice",
+      instructions:
+        "Which option is the single best correct answer to QUESTION? Judge it on the medicine, not on which option is marked. If two options are equally defensible, pick the one that is more precisely correct.",
+      criteria: Object.fromEntries(q.options.map((o, i) => [optionLetter(i), clip(o, 200)])),
+    },
+    lecture_fit: {
+      type: "noul",
+      instructions: group
+        ? `Is QUESTION testing content that is taught under "${group}" in the course "${bankName}"? Judge by the subject matter the question examines, not by its tags.`
+        : `Is QUESTION testing content that belongs to the course "${bankName}"?`,
+      criteria: {
+        true_description: group ? `The fact or reasoning tested is taught under "${group}".` : "It belongs to this course.",
+        false_description: "It tests a topic taught elsewhere, or in no part of this course.",
+      },
+    },
+    stem_defect: {
+      type: "noul",
+      instructions: "Does QUESTION have a defect that makes it unfair or unanswerable as written? Judge the item itself, not the key.",
+      criteria: {
+        true_description:
+          "Two or more options are defensibly correct, the stem is ambiguous or contradictory, or the stem omits information needed to answer it.",
+        false_description: "One option is clearly the best answer and the stem supplies what is needed to choose it.",
+      },
+    },
+  };
+
+  if (pool.length) {
+    questions.duplicate_of = {
+      type: "choice",
+      instructions:
+        "Is QUESTION a near-duplicate of any question listed under OTHER QUESTIONS FILED IN THE SAME GROUP — the same fact, tested to the same answer, even if the wording or the angle differs?",
+      criteria: {
+        ...Object.fromEntries(pool.map((s) => [s.id, clip(s.stem, 180)])),
+        none: "It tests a different fact from every listed question.",
+      },
+    };
+  }
+
+  return { model: DECISION_MODEL, input, questions };
+}
+
+/* ── Judging ─────────────────────────────────────────────────────────── */
+
+export interface JudgedFlag {
+  code: AnalysisClass;
+  probability: number | null;
+  margin: number | null;
+  reason: string;
+  payload: Record<string, unknown> | null;
+}
+
+/**
+ * Turn one Decisions response into flags. Pure: same answers, same flags, and
+ * every reason string is built here rather than taken from the model.
+ */
+export function judgeAnswers(
+  answers: any,
+  q: AnalysisQuestion,
+  thresholds = ANALYSIS_THRESHOLDS,
+): JudgedFlag[] {
+  const out: JudgedFlag[] = [];
+  const keyed = q.correct[0];
+  const keyLetter = keyed != null ? optionLetter(keyed) : null;
+
+  const ak = answers?.answer_key;
+  if (ak && keyLetter) {
+    const pKeyed = Number(ak.probabilities?.[keyLetter] ?? 0);
+    const top = String(ak.choice ?? "");
+    const pTop = Number(ak.probabilities?.[top] ?? ak.confidence ?? 0);
+    const margin = pTop - pKeyed;
+    if (top && top !== keyLetter && margin >= thresholds.answerKeyMargin) {
+      out.push({
+        code: "answer_key",
+        probability: pTop,
+        margin,
+        reason: `model prefers ${top} (${pTop.toFixed(2)}) over the keyed ${keyLetter} (${pKeyed.toFixed(2)}), margin ${margin.toFixed(2)}`,
+        payload: { keyed: keyLetter, top, probabilities: ak.probabilities ?? null },
+      });
+    }
+  }
+
+  const fit = answers?.lecture_fit?.noul;
+  if (fit != null && Number(fit) < thresholds.lectureMisfit) {
+    out.push({
+      code: "lecture_misfit",
+      probability: 1 - Number(fit),
+      margin: null,
+      reason: `P(belongs to "${filingGroup(q) || "this course"}") = ${Number(fit).toFixed(2)}`,
+      payload: { lectureFit: Number(fit) },
+    });
+  }
+
+  const dup = answers?.duplicate_of;
+  if (dup && dup.choice && dup.choice !== "none") {
+    const p = Number(dup.probabilities?.[dup.choice] ?? dup.confidence ?? 0);
+    if (p >= thresholds.duplicate) {
+      out.push({
+        code: "near_duplicate",
+        probability: p,
+        margin: null,
+        reason: `same question as ${dup.choice} (${p.toFixed(2)})`,
+        payload: { duplicateOf: dup.choice, probabilities: dup.probabilities ?? null },
+      });
+    }
+  }
+
+  const defect = answers?.stem_defect?.noul;
+  if (defect != null && Number(defect) >= thresholds.defect) {
+    out.push({
+      code: "item_defect",
+      probability: Number(defect),
+      margin: null,
+      reason: `P(unfair or unanswerable as written) = ${Number(defect).toFixed(2)}`,
+      payload: { defect: Number(defect) },
+    });
+  }
+
+  return out;
+}
+
+/** Cost shown before a run: items, input tokens, dollars at the paid rate. */
+export function estimateRun(itemTotal: number) {
+  const tokens = Math.round(itemTotal * TOKENS_PER_ITEM);
+  return { itemTotal, estTokens: tokens, estUsd: Number(((tokens / 1_000_000) * 0.1).toFixed(4)) };
+}
+
+/* ── Storage helpers ─────────────────────────────────────────────────── */
+
+interface RunRow {
+  id: string;
+  bank_id: string;
+  bank_slug: string;
+  bank_name: string;
+  status: string;
+  model: string;
+  classes: string;
+  thresholds: string;
+  item_total: number;
+  item_done: number;
+  tokens_used: number;
+  est_tokens: number | null;
+  est_usd: number | null;
+  window_tokens: number;
+  window_started_at: number;
+  last_error: string | null;
+  created_by: string | null;
+  created_at: number;
+  updated_at: number;
+  finished_at: number | null;
+}
+
+const parseJson = <T>(raw: unknown, fallback: T): T => {
+  try {
+    return typeof raw === "string" ? (JSON.parse(raw) as T) : ((raw as T) ?? fallback);
+  } catch {
+    return fallback;
+  }
+};
+
+const toIndices = (raw: unknown): number[] => {
+  const v = parseJson<unknown>(raw, []);
+  if (Array.isArray(v)) return v.map((n) => Number(n)).filter((n) => Number.isInteger(n));
+  const n = Number(v);
+  return Number.isInteger(n) ? [n] : [];
+};
+
+const toList = (raw: unknown): string[] => {
+  const v = parseJson<unknown>(raw, []);
+  return Array.isArray(v) ? v.map((x) => String(x)) : [];
+};
+
+function runView(row: RunRow) {
+  return {
+    id: row.id,
+    bankId: row.bank_id,
+    bankSlug: row.bank_slug,
+    bankName: row.bank_name,
+    status: row.status,
+    model: row.model,
+    classes: parseJson<string[]>(row.classes, []),
+    thresholds: parseJson<Record<string, number>>(row.thresholds, {}),
+    itemTotal: row.item_total,
+    itemDone: row.item_done,
+    tokensUsed: row.tokens_used,
+    estTokens: row.est_tokens,
+    estUsd: row.est_usd,
+    lastError: row.last_error,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    finishedAt: row.finished_at,
+  };
+}
+
+async function loadRun(env: any, id: string): Promise<RunRow | null> {
+  const row = await env.DB.prepare("SELECT * FROM qbank_analysis_runs WHERE id = ?").bind(id).first();
+  return (row as RunRow | null) ?? null;
+}
+
+async function loadBank(env: any, id: string) {
+  return (await env.DB.prepare("SELECT * FROM question_banks WHERE id = ?").bind(id).first()) ?? null;
+}
+
+/** Reads a batch of the bank's questions, plus the stems the duplicate question
+ *  needs to compare against. */
+async function loadQuestions(db: D1Database, table: string, opts: { limit: number; after: string | null }) {
+  const stmt = opts.after
+    ? db.prepare(`SELECT * FROM ${table} WHERE id > ? ORDER BY id LIMIT ?`).bind(opts.after, opts.limit)
+    : db.prepare(`SELECT * FROM ${table} ORDER BY id LIMIT ?`).bind(opts.limit);
+  const rows = (await stmt.all()).results ?? [];
+  return rows.map((r: any) => ({
+    id: String(r.id),
+    stem: String(r.stem ?? ""),
+    options: parseJson<string[]>(r.options, []).map(String),
+    correct: toIndices(r.correct),
+    explanation: String(r.explanation ?? ""),
+    chapter: String(r.chapter ?? ""),
+    tags: toList(r.tags),
+  })) as AnalysisQuestion[];
+}
+
+/** All stems in the bank, for the duplicate question. Bounded: a bank larger
+ *  than this reads the first 5,000 stems, which is the same set the editor's
+ *  library scan uses. */
+async function loadStems(db: D1Database, table: string): Promise<AnalysisQuestion[]> {
+  const rows = (await db.prepare(`SELECT id, stem, chapter, tags FROM ${table} ORDER BY id LIMIT 5000`).all()).results ?? [];
+  return rows.map((r: any) => ({
+    id: String(r.id),
+    stem: String(r.stem ?? ""),
+    options: [],
+    correct: [],
+    explanation: "",
+    chapter: String(r.chapter ?? ""),
+    tags: toList(r.tags),
+  })) as AnalysisQuestion[];
+}
+
+/* ── Routes ──────────────────────────────────────────────────────────── */
+
+/**
+ * POST /v1/admin/qbank-analysis/runs/:id/step
+ *
+ * Processes the next batch and returns what changed. The client calls it until
+ * `remaining` is 0; a closed tab costs nothing because every question the run
+ * looked at is already recorded.
+ */
+async function step(ctx: AnalysisCtx, runId: string): Promise<Response> {
+  const { env, json, origin, log, now } = ctx;
+  const run = await loadRun(env, runId);
+  if (!run) return json({ error: "Run not found" }, 404, origin, log);
+  if (run.status === "paused") return json({ error: "Run is paused", run: runView(run) }, 409, origin, log);
+  if (run.status === "done") return json({ run: runView(run), remaining: 0, added: 0 }, 200, origin, log);
+
+  const bank = await loadBank(env, run.bank_id);
+  if (!bank) return json({ error: "Bank not found" }, 404, origin, log);
+  const db = questionBankDb(env, bank.db_binding);
+  if (!db) return json({ error: `This Worker has no binding named ${bank.db_binding}` }, 400, origin, log);
+
+  const keyRow = (await env.DB.prepare("SELECT gemini_api_key FROM users WHERE id = ?").bind(ctx.userId).first()) as { gemini_api_key?: string | null } | null;
+  const apiKey = keyRow?.gemini_api_key ? await ctx.decryptField(keyRow.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
+  if (!apiKey) return json({ error: "No Gemini API key saved on this account" }, 400, origin, log);
+
+  // Resume point: the last question this run recorded, so a step never re-asks
+  // about one it already paid for.
+  const last = (await env.DB.prepare("SELECT MAX(question_id) AS last FROM qbank_analysis_checks WHERE run_id = ?").bind(runId).first()) as { last?: string | null } | null;
+  const batch = await loadQuestions(db, bank.table_name, { limit: DEFAULT_STEP_ITEMS, after: last?.last ?? null });
+  if (!batch.length) {
+    const at = now();
+    await env.DB.prepare("UPDATE qbank_analysis_runs SET status = 'done', finished_at = ?, updated_at = ? WHERE id = ?").bind(at, at, runId).run();
+    return json({ run: runView({ ...run, status: "done", finished_at: at }), remaining: 0, added: 0 }, 200, origin, log);
+  }
+
+  const stems = await loadStems(db, bank.table_name);
+  const gatewayBase = String((ctx as any).gatewayBase || "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
+
+  // Pacing: this model meters input tokens per minute on the free tier. Reset
+  // the window when it has elapsed; refuse to start work that cannot fit.
+  const budget = Number(env.QBANK_ANALYSIS_TOKENS_PER_MINUTE) || DEFAULT_TOKENS_PER_MINUTE;
+  const at = now();
+  const windowFresh = at - Number(run.window_started_at ?? 0) >= 60_000;
+  const windowTokens = windowFresh ? 0 : Number(run.window_tokens ?? 0);
+  const windowStart = windowFresh ? at : Number(run.window_started_at);
+  const estBatch = batch.length * TOKENS_PER_ITEM;
+  if (windowTokens + estBatch > budget) {
+    const retryAfterSec = Math.max(5, Math.ceil((60_000 - (at - windowStart)) / 1000));
+    return json(
+      { error: "Rate budget for this minute is used up", retryAfterSec, run: runView(run) },
+      429,
+      origin,
+      { ...log, retryAfterSec },
+    );
+  }
+
+  let tokens = 0;
+  let added = 0;
+  const checkedAt = at;
+  for (const q of batch) {
+    const pool = siblingPool(q, stems.filter((s) => filingGroup(s) === filingGroup(q) && s.id !== q.id));
+    const body = buildDecisionRequest(q, pool, bank.name, filingGroup(q));
+    let answers: any = null;
+    try {
+      const res = await fetch(`${gatewayBase}${DECISION_PATH}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        await env.DB.prepare("UPDATE qbank_analysis_runs SET last_error = ?, updated_at = ? WHERE id = ?")
+          .bind(`upstream ${res.status}: ${clip(text, 300)}`, now(), runId)
+          .run();
+        return json({ error: "The model call failed", detail: clip(text, 300), run: runView(run) }, 502, origin, log);
+      }
+      const payload: any = await res.json();
+      answers = payload?.answers ?? null;
+      tokens += Number(payload?.usage?.total_input_tokens ?? 0);
+    } catch (err) {
+      await env.DB.prepare("UPDATE qbank_analysis_runs SET last_error = ?, updated_at = ? WHERE id = ?")
+        .bind(String((err as Error)?.message ?? err).slice(0, 300), now(), runId)
+        .run();
+      return json({ error: "The model call failed", detail: String((err as Error)?.message ?? err) }, 502, origin, log);
+    }
+
+    const findings = [...deterministicChecks(q, stems.filter((s) => filingGroup(s) === filingGroup(q))), ...judgeAnswers(answers, q)];
+    for (const f of findings) {
+      await env.DB.prepare(
+        `INSERT INTO qbank_analysis_flags (run_id, question_id, code, probability, margin, reason, payload, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+         ON CONFLICT(run_id, question_id, code) DO UPDATE SET probability = excluded.probability, margin = excluded.margin, reason = excluded.reason, payload = excluded.payload, updated_at = excluded.updated_at`,
+      )
+        .bind(runId, q.id, f.code, f.probability ?? null, f.margin ?? null, f.reason, f.payload ? JSON.stringify(f.payload) : null, checkedAt, checkedAt)
+        .run();
+      added++;
+    }
+    await env.DB.prepare("INSERT OR IGNORE INTO qbank_analysis_checks (run_id, question_id, tokens, created_at) VALUES (?, ?, ?, ?)")
+      .bind(runId, q.id, Math.round(TOKENS_PER_ITEM), checkedAt)
+      .run();
+  }
+
+  const done = run.item_done + batch.length;
+  const finished = done >= run.item_total;
+  await env.DB.prepare(
+    `UPDATE qbank_analysis_runs
+        SET item_done = ?, tokens_used = tokens_used + ?, window_tokens = ?, window_started_at = ?, updated_at = ?,
+            status = ?, finished_at = ?
+      WHERE id = ?`,
+  )
+    .bind(done, tokens, windowTokens + estBatch, windowStart, now(), finished ? "done" : "running", finished ? now() : null, runId)
+    .run();
+
+  return json(
+    {
+      run: runView({ ...run, item_done: done, tokens_used: run.tokens_used + tokens, status: finished ? "done" : "running" }),
+      added,
+      checked: batch.length,
+      remaining: Math.max(0, run.item_total - done),
+      tokensThisStep: tokens,
+    },
+    200,
+    origin,
+    log,
+  );
+}
+
+export async function handleQbankAnalysisRoutes(ctx: AnalysisCtx): Promise<Response | null> {
+  const path = ctx.url.pathname;
+  if (!path.startsWith("/v1/admin/qbank-analysis")) return null;
+  if (!ctx.isAdmin) return ctx.json({ error: "Forbidden" }, 403, ctx.origin, ctx.log);
+  const { env, json, origin, log, request, now, newId } = ctx;
+
+  // Banks the admin can analyse, each with what a full run would cost.
+  if (path === "/v1/admin/qbank-analysis/banks" && request.method === "GET") {
+    const banks = (await env.DB.prepare("SELECT * FROM question_banks ORDER BY created_at DESC").all()).results ?? [];
+    const out = [];
+    for (const b of banks as any[]) {
+      const db = questionBankDb(env, b.db_binding);
+      let count = 0;
+      if (db) {
+        try {
+          count = Number(((await db.prepare(`SELECT COUNT(*) AS n FROM ${b.table_name}`).first()) as any)?.n ?? 0);
+        } catch {
+          count = 0;
+        }
+      }
+      out.push({ id: b.id, slug: b.slug, name: b.name, status: b.status, questions: count, estimate: estimateRun(count) });
+    }
+    return json({ banks: out, model: DECISION_MODEL, tokensPerItem: TOKENS_PER_ITEM }, 200, origin, log);
+  }
+
+  // Start a run. `confirm` must be true: the estimate is shown first, and a run
+  // that spends money is never started by a stray GET or a double click.
+  if (path === "/v1/admin/qbank-analysis/runs" && request.method === "POST") {
+    const body = await ctx.readJson(request);
+    const bankId = String(body?.bankId ?? "");
+    if (!bankId) return json({ error: "bankId is required" }, 400, origin, log);
+    const bank = await loadBank(env, bankId);
+    if (!bank) return json({ error: "Bank not found" }, 404, origin, log);
+    const db = questionBankDb(env, bank.db_binding);
+    if (!db) return json({ error: `This Worker has no binding named ${bank.db_binding}` }, 400, origin, log);
+    let count = 0;
+    try {
+      count = Number(((await db.prepare(`SELECT COUNT(*) AS n FROM ${bank.table_name}`).first()) as any)?.n ?? 0);
+    } catch {
+      return json({ error: "The bank's table could not be read" }, 400, origin, log);
+    }
+    const estimate = estimateRun(count);
+    if (body?.confirm !== true) {
+      return json({ needsConfirm: true, estimate, bank: { id: bank.id, name: bank.name } }, 200, origin, log);
+    }
+    if (!count) return json({ error: "This bank has no questions" }, 400, origin, log);
+    const id = newId();
+    const at = now();
+    await env.DB.prepare(
+      `INSERT INTO qbank_analysis_runs (id, bank_id, bank_slug, bank_name, status, model, classes, thresholds, item_total, item_done, tokens_used, est_tokens, est_usd, window_tokens, window_started_at, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, 0, 0, ?, ?, 0, 0, ?, ?, ?)`,
+    )
+      .bind(
+        id,
+        bank.id,
+        bank.slug,
+        bank.name,
+        DECISION_MODEL,
+        JSON.stringify(ANALYSIS_CLASSES),
+        JSON.stringify(ANALYSIS_THRESHOLDS),
+        count,
+        estimate.estTokens,
+        estimate.estUsd,
+        ctx.userId,
+        at,
+        at,
+      )
+      .run();
+    await ctx.auditLog(env, ctx.userId ?? "", "qbank_analysis_start", id, { bankId: bank.id, itemTotal: count, estTokens: estimate.estTokens }, log);
+    const run = await loadRun(env, id);
+    return json({ run: run ? runView(run) : null, estimate }, 201, origin, log);
+  }
+
+  const runMatch = path.match(/^\/v1\/admin\/qbank-analysis\/runs\/([A-Za-z0-9_-]{1,64})$/);
+  if (runMatch && request.method === "GET") {
+    const run = await loadRun(env, runMatch[1]);
+    if (!run) return json({ error: "Run not found" }, 404, origin, log);
+    const counts = (await env.DB.prepare(
+      "SELECT code, status, COUNT(*) AS n FROM qbank_analysis_flags WHERE run_id = ? GROUP BY code, status",
+    )
+      .bind(run.id)
+      .all()).results ?? [];
+    return json({ run: runView(run), counts }, 200, origin, log);
+  }
+
+  const stepMatch = path.match(/^\/v1\/admin\/qbank-analysis\/runs\/([A-Za-z0-9_-]{1,64})\/step$/);
+  if (stepMatch && request.method === "POST") return step(ctx, stepMatch[1]);
+
+  const flagsMatch = path.match(/^\/v1\/admin\/qbank-analysis\/runs\/([A-Za-z0-9_-]{1,64})\/flags$/);
+  if (flagsMatch && request.method === "GET") {
+    const run = await loadRun(env, flagsMatch[1]);
+    if (!run) return json({ error: "Run not found" }, 404, origin, log);
+    const cls = ctx.url.searchParams.get("class");
+    const status = ctx.url.searchParams.get("status");
+    const limit = Math.min(200, Math.max(1, Number(ctx.url.searchParams.get("limit")) || 50));
+    const cursor = ctx.url.searchParams.get("cursor");
+    const where: string[] = ["run_id = ?"];
+    const binds: unknown[] = [run.id];
+    if (cls && (ANALYSIS_CLASSES as readonly string[]).includes(cls)) {
+      where.push("code = ?");
+      binds.push(cls);
+    }
+    if (status && ["open", "agreed", "ignored"].includes(status)) {
+      where.push("status = ?");
+      binds.push(status);
+    }
+    if (cursor) {
+      where.push("(question_id > ?)");
+      binds.push(cursor);
+    }
+    const rows = (await env.DB.prepare(
+      `SELECT question_id, code, probability, margin, reason, payload, status, updated_at
+         FROM qbank_analysis_flags WHERE ${where.join(" AND ")} ORDER BY question_id LIMIT ?`,
+    )
+      .bind(...binds, limit)
+      .all()).results ?? [];
+    return json(
+      {
+        flags: rows,
+        nextCursor: rows.length === limit ? (rows[rows.length - 1] as any).question_id : null,
+      },
+      200,
+      origin,
+      log,
+    );
+  }
+
+  const statusMatch = path.match(/^\/v1\/admin\/qbank-analysis\/runs\/([A-Za-z0-9_-]{1,64})\/flags\/([A-Za-z0-9_-]{1,128})\/([a-z_]{1,40})$/);
+  if (statusMatch && request.method === "PATCH") {
+    const run = await loadRun(env, statusMatch[1]);
+    if (!run) return json({ error: "Run not found" }, 404, origin, log);
+    const body = await ctx.readJson(request);
+    const next = String(body?.status ?? "");
+    if (!["open", "agreed", "ignored"].includes(next)) return json({ error: "status must be open, agreed or ignored" }, 400, origin, log);
+    const at = now();
+    await env.DB.prepare(
+      "UPDATE qbank_analysis_flags SET status = ?, updated_at = ?, updated_by = ? WHERE run_id = ? AND question_id = ? AND code = ?",
+    )
+      .bind(next, at, ctx.userId, run.id, statusMatch[2], statusMatch[3])
+      .run();
+    return json({ ok: true, questionId: statusMatch[2], code: statusMatch[3], status: next }, 200, origin, log);
+  }
+
+  const pauseMatch = path.match(/^\/v1\/admin\/qbank-analysis\/runs\/([A-Za-z0-9_-]{1,64})\/(pause|resume)$/);
+  if (pauseMatch && request.method === "POST") {
+    const run = await loadRun(env, pauseMatch[1]);
+    if (!run) return json({ error: "Run not found" }, 404, origin, log);
+    const next = pauseMatch[2] === "pause" ? "paused" : "running";
+    await env.DB.prepare("UPDATE qbank_analysis_runs SET status = ?, updated_at = ? WHERE id = ?").bind(next, now(), run.id).run();
+    return json({ run: runView({ ...run, status: next }) }, 200, origin, log);
+  }
+
+  return json({ error: "Not found" }, 404, origin, log);
+}

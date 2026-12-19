@@ -69,6 +69,7 @@ import {
 import { buildUnifiedTree, countLeaves, keepR2Item } from "./unified-tree";
 import { CategoryRail } from "./category-rail";
 import { QuestionBanksPanel } from "@/components/osler/admin/question-banks-panel";
+import { QbankAnalysisPanel } from "@/components/osler/admin/qbank-analysis-panel";
 import {
   Dialog,
   DialogContent,
@@ -1620,6 +1621,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
           <DialogTitle className="sr-only">{t("admin.banks.title")}</DialogTitle>
           <div className="max-h-[80vh] overflow-y-auto">
             <QuestionBanksPanel />
+            <QbankAnalysisPanel />
           </div>
         </DialogContent>
       </Dialog>
