@@ -173,6 +173,8 @@ export function questionTableStatements(tableName: string): string[] {
       source_imported_at INTEGER,
       -- Sets: the parent question, the set variant, and the position parsed
       -- from the "Item N of M" marker (0 when the bank does not use one).
+      -- Written by the importer and read by nothing yet: no screen groups a
+      -- bank into sets, so these columns are storage, not a working feature.
       parent_q_id TEXT,
       question_type INTEGER NOT NULL DEFAULT 0,
       item_index INTEGER NOT NULL DEFAULT 0,
