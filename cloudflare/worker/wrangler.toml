@@ -139,11 +139,23 @@ bucket_name = "osler-content"
 # are free-tier eligible; the hub hibernates between pokes, so idle sockets
 # cost neither duration nor requests.
 [durable_objects]
-bindings = [{ name = "USER_SYNC_HUB", class_name = "UserSyncHub" }]
+bindings = [
+  { name = "USER_SYNC_HUB", class_name = "UserSyncHub" },
+  # The shared burst counter (rate-window.ts). One object per bucket+identity,
+  # consulted ONLY after the in-memory limiter has already refused a request,
+  # so normal traffic costs it nothing. Deleting this binding is a supported
+  # state: every call site falls back to the in-memory map, which is exactly
+  # the limiter this worker had before it existed.
+  { name = "RATE_LIMIT_WINDOW", class_name = "RateWindow" },
+]
 
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["UserSyncHub"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["RateWindow"]
 
 # Cron triggers — hourly cleanup (expired sessions, OAuth states, reset
 # tokens, 1-year audit rows), scheduled publish/unpublish and the exam

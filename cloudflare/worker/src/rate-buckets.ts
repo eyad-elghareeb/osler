@@ -14,6 +14,18 @@
 // A bucket is either spent with rateLimit(ip, bucket) or
 // rateLimitUser(userId, bucket); both increment the shared ip:global entry.
 
+/**
+ * Start of the fixed window containing `t`.
+ *
+ * Fixed windows, not sliding: the in-memory limiter and the shared counter in
+ * rate-window.ts must agree on where a window begins, or a caller refused at
+ * the end of one window would be refused again in the next one, where the
+ * local map has already given them a fresh allowance.
+ */
+export function windowStart(t: number, windowMs: number): number {
+  return Math.floor(t / windowMs) * windowMs;
+}
+
 export const RATE_LIMIT_MAX = {
   "auth:login": 12,
   "auth:register": 6,

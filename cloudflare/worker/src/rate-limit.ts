@@ -8,7 +8,7 @@
 // stuffing, because every isolate sees the same failure count.
 // ---------------------------------------------------------------------------
 
-import { RATE_LIMIT_MAX, type RateLimitBucket } from "./rate-buckets";
+import { RATE_LIMIT_MAX, windowStart, type RateLimitBucket } from "./rate-buckets";
 import { planLimits } from "./plan-limits";
 import { now } from "./core";
 import type { Env } from "./env";
@@ -105,6 +105,173 @@ export function rateLimitUser(userId: string, bucket: RateLimitBucket): boolean 
   if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
   return entry.count <= bucketCap(bucket);
 }
+// ---------------------------------------------------------------------------
+// The appeal: the only path in this file that spends a Durable Object request.
+//
+// `rateLimit` and `rateLimitUser` above are per isolate, so their ceiling is
+// not the ceiling enforced — each isolate keeps its own map and a recycled
+// instance forgets it. The appeal is how a call site asks the shared counter
+// (rate-window.ts) what this caller's TRUE count is, and it runs ONLY after
+// the local map has already refused the request. Normal traffic never reaches
+// it, which is the whole point: the free plan allows 100,000 Durable Object
+// requests a day across the account and the sync hub already spends some.
+//
+// Two properties keep that budget honest:
+//   * a verdict is memoised, so a caller who is already over the line costs one
+//     request for the rest of the window instead of one per request;
+//   * the memo is per isolate, so a caller spread across N isolates can cost up
+//     to N times as much. See the cost note on the TTLs below.
+// ---------------------------------------------------------------------------
+
+/** How long an "allowed" verdict is trusted. This is the number that bounds
+ *  the cost of a hostile caller: someone hammering while still under the true
+ *  ceiling is re-checked at most every two seconds, so one identity seen by
+ *  one isolate costs at most 30 Durable Object requests per 60-second window,
+ *  and can overshoot the ceiling by no more than two seconds of its own
+ *  traffic. A "denied" verdict is held until the window ends instead (one
+ *  request per window for the caller who is actually being throttled), because
+ *  the local map resets at that same boundary and holding it longer would
+ *  refuse a caller into a window they have a fresh allowance in. */
+export const RATE_LIMIT_APPEAL_ALLOW_TTL_MS = 2_000;
+/** An "unavailable" verdict is re-tried this soon: fast enough that a blip
+ *  does not stretch the local ceiling for long, slow enough that an outage
+ *  costs at most 12 requests per window per identity instead of one per
+ *  request. */
+export const RATE_LIMIT_APPEAL_OUTAGE_TTL_MS = 5_000;
+/** A Durable Object call that has not answered in this long is treated as an
+ *  outage. The object is in the same colo and does three small SQL statements,
+ *  so a healthy call is single-digit milliseconds; this rides out a cold start
+ *  without holding a student's request open. */
+export const RATE_LIMIT_APPEAL_TIMEOUT_MS = 100;
+/** What the local ceiling becomes while the shared counter is unreachable.
+ *
+ *  FAILING OPEN IS NOT A FREE PASS: the local gate has already refused this
+ *  request, so the appeal is an appeal, not the gate. Stretching the local
+ *  ceiling by half lets a legitimate burst through a Cloudflare blip, while a
+ *  caller who keeps going still hits a wall at 1.5x the configured ceiling on
+ *  each isolate — exactly the behaviour this file had before the appeal
+ *  existed, plus 50%. An outage therefore degrades the limiter to "advisory,
+ *  as today"; it never turns into an unlimited window, and it never locks a
+ *  student out of a route the local map would have let through. */
+export const RATE_LIMIT_OUTAGE_GRACE = 1.5;
+
+type AppealVerdict = "allowed" | "denied" | "unavailable";
+interface AppealMemo {
+  verdict: AppealVerdict;
+  until: number;
+}
+/** Verdicts keyed `${bucket}:${identity}`, per isolate. Bounded the same way
+ *  the bucket map is: expired entries first, then oldest-inserted. */
+export const RATE_LIMIT_APPEALS = new Map<string, AppealMemo>();
+export const RATE_LIMIT_MAX_APPEALS = 20_000;
+
+/** The shape of the binding, narrow enough that a test can pass a fake. */
+export interface RateLimitWindowNamespace {
+  getByName(name: string): { recordHit(windowMs: number): Promise<number> };
+}
+export interface RateLimitEnv {
+  RATE_LIMIT_WINDOW?: RateLimitWindowNamespace;
+}
+
+/** The local count for this caller, including the request being decided
+ *  (`rateLimit` increments before it checks). */
+function currentCount(identity: string, bucket: RateLimitBucket, user: boolean): number {
+  const key = user ? `user:${bucket}:${identity}` : `${bucket}:${identity}`;
+  return RATE_LIMIT_BUCKETS.get(key)?.count ?? 0;
+}
+
+function memoizeAppeal(key: string, verdict: AppealVerdict, until: number, at: number): void {
+  RATE_LIMIT_APPEALS.set(key, { verdict, until });
+  if (RATE_LIMIT_APPEALS.size <= RATE_LIMIT_MAX_APPEALS) return;
+  for (const [k, v] of RATE_LIMIT_APPEALS) {
+    if (v.until <= at) RATE_LIMIT_APPEALS.delete(k);
+  }
+  if (RATE_LIMIT_APPEALS.size > RATE_LIMIT_MAX_APPEALS) {
+    let i = 0;
+    for (const k of RATE_LIMIT_APPEALS.keys()) {
+      if (i >= 2000) break;
+      RATE_LIMIT_APPEALS.delete(k);
+      i += 1;
+    }
+  }
+}
+
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("rate_limit_appeal_timeout")), ms);
+    p.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}
+
+/**
+ * Ask the shared counter whether this caller is really over the line.
+ * Answers `true` (serve the request) or `false` (429), never throws.
+ */
+export async function appealRateLimit(
+  env: RateLimitEnv,
+  identity: string,
+  bucket: RateLimitBucket,
+  localCount: number,
+  cap: number,
+  at: number = now(),
+): Promise<boolean> {
+  const namespace = env.RATE_LIMIT_WINDOW;
+  // No binding → exactly today's behaviour: the local map is the only gate.
+  if (!namespace) return false;
+  const key = `${bucket}:${identity}`;
+  const memo = RATE_LIMIT_APPEALS.get(key);
+  if (memo && memo.until > at) {
+    if (memo.verdict === "denied") return false;
+    if (memo.verdict === "allowed") return true;
+    return localCount <= cap * RATE_LIMIT_OUTAGE_GRACE;
+  }
+  let count: number;
+  try {
+    count = await within(namespace.getByName(key).recordHit(RATE_LIMIT_WINDOW_MS), RATE_LIMIT_APPEAL_TIMEOUT_MS);
+  } catch (err) {
+    // Visible, and distinguishable from a granted appeal: a limiter that has
+    // quietly gone advisory for hours is exactly what nobody notices.
+    console.warn(JSON.stringify({
+      event: "rate_limit_appeal_unavailable",
+      bucket,
+      reason: err instanceof Error ? err.message : String(err),
+    }));
+    memoizeAppeal(key, "unavailable", at + RATE_LIMIT_APPEAL_OUTAGE_TTL_MS, at);
+    return localCount <= cap * RATE_LIMIT_OUTAGE_GRACE;
+  }
+  const allowed = count <= cap;
+  memoizeAppeal(
+    key,
+    allowed ? "allowed" : "denied",
+    allowed ? at + RATE_LIMIT_APPEAL_ALLOW_TTL_MS : windowStart(at, RATE_LIMIT_WINDOW_MS) + RATE_LIMIT_WINDOW_MS,
+    at,
+  );
+  return allowed;
+}
+
+/**
+ * The call site helper: spend the local budget, and appeal to the shared
+ * counter only when the local budget is gone. With no binding configured this
+ * returns exactly what `rateLimit`/`rateLimitUser` returned on their own, so
+ * an instance that has not been migrated keeps today's behaviour byte for
+ * byte.
+ */
+export async function allowWithAppeal(
+  env: RateLimitEnv,
+  identity: string,
+  bucket: RateLimitBucket,
+  opts?: { user?: boolean; at?: number },
+): Promise<boolean> {
+  const user = opts?.user === true;
+  const underLocal = user ? rateLimitUser(identity, bucket) : rateLimit(identity, bucket);
+  if (underLocal) return true;
+  const at = opts?.at ?? now();
+  return appealRateLimit(env, identity, bucket, currentCount(identity, bucket, user), bucketCap(bucket), at);
+}
+
 /** Entry ceiling for the in-memory rate-limit table, plus the cheap bounded
  * sweep that keeps it there. (The original sweep sorted the ENTIRE map —
  * O(n log n) — on every request once the table grew past its ceiling, which

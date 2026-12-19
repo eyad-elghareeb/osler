@@ -52,7 +52,7 @@ import {
 } from "./core";
 import type { Env, UserRow, SessionRow, Session, Logger } from "./env";
 import { SYNC_SHARD_COUNT, allSyncDbs, boundSyncDbs, d1ShardCount, D1_FREE_TIER_DB_BYTES, ensureShardSchema, syncDb, syncShardForUserId, telemetryDb, userSyncShard } from "./d1";
-import { RATE_LIMIT_WINDOW_MS, adminRateBucket, loginFailureClear, loginFailureRecord, loginLockoutCheck, LOGIN_LOCKOUT_MS, rateLimit, rateLimitUser } from "./rate-limit";
+import { RATE_LIMIT_WINDOW_MS, adminRateBucket, allowWithAppeal, loginFailureClear, loginFailureRecord, loginLockoutCheck, LOGIN_LOCKOUT_MS, rateLimit, rateLimitUser } from "./rate-limit";
 
 import {
   createLogger,
@@ -229,6 +229,7 @@ import {
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
+export { RateWindow } from "./rate-window";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // After a session token's JWT `exp` passes, it may still be rotated through
 /** Live/voice models the app offers (mirrors src/lib/osler/gemini-models.ts). */
@@ -10523,7 +10524,7 @@ export default {
         if (!(await contentAccessGranted(request, env, ctx, url))) return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
         // Its own bucket: a search fires per keystroke burst, and charging it to
         // `content` would let typing starve the manifest fetches behind it.
-        if (!rateLimit(clientIp(request), "content:search")) {
+        if (!(await allowWithAppeal(env, clientIp(request), "content:search"))) {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
         const rawQuery = (url.searchParams.get("q") ?? "").slice(0, 200);
@@ -11470,7 +11471,7 @@ export default {
       // keeps the password beside it, and this path never creates an account,
       // so it cannot become a way around an invite-only door.
       if (request.method === "POST" && url.pathname === "/v1/auth/code/request") {
-        if (!rateLimit(ip, "auth:code:request")) return json({ error: "Too many attempts" }, 429, origin, log);
+        if (!(await allowWithAppeal(env, ip, "auth:code:request"))) return json({ error: "Too many attempts" }, 429, origin, log);
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         // The same challenge every unauthenticated mail-triggering endpoint
@@ -11568,7 +11569,7 @@ export default {
 
       // ── Password reset ──
       if (request.method === "POST" && url.pathname === "/v1/auth/reset/request") {
-        if (!rateLimit(ip, "auth:reset")) return json({ error: "Too many reset attempts" }, 429, origin, log);
+        if (!(await allowWithAppeal(env, ip, "auth:reset"))) return json({ error: "Too many reset attempts" }, 429, origin, log);
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const email = String(body.email || "").trim().toLowerCase();
@@ -11604,7 +11605,7 @@ export default {
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/auth/reset/confirm") {
-        if (!rateLimit(ip, "auth:reset")) return json({ error: "Too many reset attempts" }, 429, origin, log);
+        if (!(await allowWithAppeal(env, ip, "auth:reset"))) return json({ error: "Too many reset attempts" }, 429, origin, log);
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         // Setting a new password is a high-value action — require a fresh
@@ -12452,7 +12453,7 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/realtime") {
         if (!env.USER_SYNC_HUB) return json({ error: "Realtime sync is not configured" }, 503, origin, log);
         if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return json({ error: "WebSocket upgrade required" }, 426, origin, log);
-        if (!rateLimit(ip, "realtime")) return json({ error: "Too many requests" }, 429, origin, log);
+        if (!(await allowWithAppeal(env, ip, "realtime"))) return json({ error: "Too many requests" }, 429, origin, log);
         const verified = await verifyRealtimeTicket(env, url.searchParams.get("ticket") ?? "");
         if (!verified) return json({ error: "Invalid realtime ticket" }, 401, origin, log);
         const row = await env.DB.prepare("SELECT user_id FROM sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?").bind(verified.sessionId, now()).first<{ user_id: string }>();
@@ -12499,7 +12500,7 @@ export default {
       if (request.method === "POST" && url.pathname === "/v1/pdf/text") {
         const pdfSession = await requireUser(request, env, ctx);
         if (!pdfSession) return json({ error: "Authentication required" }, 401, origin, log);
-        if (!rateLimit(ip, "pdf:text")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        if (!(await allowWithAppeal(env, ip, "pdf:text"))) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const declared = Number(request.headers.get("content-length") ?? "0");
         if (Number.isFinite(declared) && declared > MAX_PDF_BYTES) {
           return json({ error: `PDF too large — the limit is ${MAX_PDF_BYTES / 1e6} MB` }, 413, origin, log);
@@ -12549,7 +12550,7 @@ export default {
       // re-check the session row without the client exposing its bearer token
       // in a URL.
       if (request.method === "POST" && url.pathname === "/v1/realtime/ticket") {
-        if (!rateLimit(ip, "realtime")) return json({ error: "Too many requests" }, 429, origin, log);
+        if (!(await allowWithAppeal(env, ip, "realtime"))) return json({ error: "Too many requests" }, 429, origin, log);
         const { ticket, expiresAt } = await mintRealtimeTicket(env, session.sessionId, session.user.id);
         return json({ ticket, expiresAt, ttlMs: REALTIME_TICKET_TTL_MS }, 200, origin, log);
       }
@@ -12577,7 +12578,9 @@ export default {
           isAdmin: isAdmin(session),
           isAdminOrContent: isAdminOrContent(session),
           ip,
-          json, readJson, rateLimit, rateLimitUser,
+          json, readJson,
+          rateLimit: (callerIp: string, bucket: any) => allowWithAppeal(env, callerIp, bucket),
+          rateLimitUser: (userId: string, bucket: any) => allowWithAppeal(env, userId, bucket, { user: true }),
           readDailyCounter, bumpDailyCounter, sumDailyCounters, auditLog,
           waitUntil: (p) => ctx.waitUntil(p),
           readConfig: () => readConfigForRequest<Record<string, unknown>>(env),
@@ -12675,7 +12678,7 @@ export default {
       // having a password to offer. Sent to the address on the account, so only
       // whoever controls that mailbox can complete it.
       if (request.method === "POST" && url.pathname === "/v1/account/address-code") {
-        if (!rateLimit(ip, "auth:code:request")) return json({ error: "Too many attempts" }, 429, origin, log);
+        if (!(await allowWithAppeal(env, ip, "auth:code:request"))) return json({ error: "Too many attempts" }, 429, origin, log);
         // An instance with no way to send mail cannot ask for this proof. Say
         // who can act instead of offering a send that cannot succeed — the
         // settings screen hides the button on the same signal, and this is the
@@ -12758,7 +12761,7 @@ export default {
         return json(await accountPayload(env, await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>()), 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/account/reset/request") {
-        if (!rateLimit(ip, "auth:reset")) return json({ error: "Too many reset attempts" }, 429, origin, log);
+        if (!(await allowWithAppeal(env, ip, "auth:reset"))) return json({ error: "Too many reset attempts" }, 429, origin, log);
         if (!(await emailEnabled(env))) return json({ error: "Email is disabled" }, 400, origin, log);
         const address = String(session.user.email || "").trim().toLowerCase();
         if (!validEmail(address)) return json({ error: "No email address on this account" }, 400, origin, log);
@@ -13020,7 +13023,7 @@ export default {
         // Per-user budget first (one student's burst never eats the room's),
         // loose per-IP ceiling second (abuse). Both 429s carry Retry-After so
         // reconciling clients back off instead of re-hammering the window.
-        if (!rateLimitUser(session.user.id, "sync_user") || !rateLimit(ip, "sync_ip")) {
+        if (!(await allowWithAppeal(env, session.user.id, "sync_user", { user: true })) || !(await allowWithAppeal(env, ip, "sync_ip"))) {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
         const limitBytes = await userStorageLimit(env, session.user);
@@ -13046,7 +13049,7 @@ export default {
         }, 200, origin, log);
       }
       if (request.method === "PUT" && url.pathname === "/v1/sync") {
-        if (!rateLimitUser(session.user.id, "sync_user") || !rateLimit(ip, "sync_ip")) {
+        if (!(await allowWithAppeal(env, session.user.id, "sync_user", { user: true })) || !(await allowWithAppeal(env, ip, "sync_ip"))) {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
         let body: any;

@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import type { UserSyncHub } from "./realtime-hub";
+import type { RateWindow } from "./rate-window";
 import type { EmailJob } from "./queue";
 
 export interface Env {
@@ -56,6 +57,11 @@ export interface Env {
    *  that never applied the DO migration keep working — sync still runs over
    *  plain HTTP (push + foreground pull), just without instant pokes. */
   USER_SYNC_HUB?: DurableObjectNamespace<UserSyncHub>;
+  /** Shared burst counter (per bucket+identity Durable Object). Optional for
+   *  the same reason as the hub: an instance that has not applied the
+   *  migration keeps working, with the in-memory limiter as the only gate —
+   *  which is exactly what it has today. */
+  RATE_LIMIT_WINDOW?: DurableObjectNamespace<RateWindow>;
   JWT_SECRET: string;
   /** The version the running bundle was built from, set at deploy time by
    *  the deploy script. Absent on an instance deployed before this existed,
