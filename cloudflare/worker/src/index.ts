@@ -142,7 +142,7 @@ import {
   INVITE_REFUSED_MESSAGE,
   type InviteRow,
 } from "./access";
-import { batchBackupKey, planUndo, type BatchItemFacts } from "./content-batch-undo";
+import { batchBackupKey, planUndo, undoCategories, type BatchItemFacts } from "./content-batch-undo";
 import {
   DRY_RUN_ITEM_LIMIT,
   dryRunContent,
@@ -8942,6 +8942,26 @@ function parseAuditDetail(raw: unknown): unknown {
         for (const entry of [...plan.restore, ...plan.delete]) {
           await env.DB.prepare("UPDATE content_publish_batch_items SET status = 'undone' WHERE batch_id = ? AND dst_key = ?").bind(batchId, entry.dstKey).run();
         }
+        // An undo is a publish in reverse, so it goes through the same funnel:
+        // the category manifest is what says which files exist, and the search
+        // index is synced from it. Without this the tree still lists a file
+        // this undo deleted (a client requests it and gets nothing) and search
+        // still answers with a stem that is gone. Categories come from the keys
+        // the undo actually changed, so a batch spanning two categories
+        // rebuilds both and an untouched one rebuilds neither.
+        const touchedCategories = undoCategories([...plan.restore, ...plan.delete]);
+        let manifestStale = false;
+        for (const category of touchedCategories) {
+          try {
+            await regenerateManifestForCategory(env, category, undoLedger);
+          } catch (e) {
+            // Reported, not thrown: the bytes are already back, and a retried
+            // undo would find every item marked done. The next publish in that
+            // category rebuilds the tree anyway.
+            console.error("manifest regen after undo failed", { batchId, category, error: String(e) });
+            manifestStale = true;
+          }
+        }
         const remaining = Math.max(0, items.length - undoMax);
         if (remaining === 0 && plan.nothingToDo !== true) {
           await env.DB.prepare("UPDATE content_publish_batches SET status = 'undone', undone_at = ? WHERE id = ?").bind(now(), batchId).run();
@@ -8956,6 +8976,11 @@ function parseAuditDetail(raw: unknown): unknown {
           // A conflict is another admin's publish. Reported, never reverted.
           conflicts: plan.conflicts.map((i) => ({ dstKey: i.dstKey, reason: i.reason })),
           skipped: plan.skipped.map((i) => ({ dstKey: i.dstKey, reason: i.reason })),
+          // The categories whose tree was rebuilt, and whether any rebuild
+          // failed: the same shape publish-staged reports, so the panel can say
+          // "the files are back, the tree needs a retry" rather than guess.
+          categories: touchedCategories,
+          manifestStale,
           remaining,
           complete: remaining === 0,
         }, 200, origin, log);

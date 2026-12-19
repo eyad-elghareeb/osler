@@ -113,6 +113,30 @@ export function planUndo(items: Array<{ item: BatchItemFacts; current: Destinati
   return plan;
 }
 
+/**
+ * The categories an undo touched, derived from the keys it changed.
+ *
+ * An undo is a publish in reverse, and the manifest is what says what is
+ * published: the tree lists the files a category holds, and the search index is
+ * synced from that tree. Writing R2 and leaving the tree alone would leave the
+ * manifest describing a file this undo deleted — clients request it and get
+ * nothing — and the index still answering with a stem that is gone. So the
+ * caller regenerates the manifest for exactly these categories, which is the
+ * one funnel that also syncs the index (see regenerateManifestForCategory).
+ *
+ * Keys outside `content-files/<category>/` are not manifest material and are
+ * ignored rather than guessed at.
+ */
+export function undoCategories(entries: Array<{ dstKey: string }>): string[] {
+  const out: string[] = [];
+  for (const entry of entries) {
+    const match = /^content-files\/([^/]+)\//.exec(entry.dstKey);
+    const category = match?.[1];
+    if (category && !out.includes(category)) out.push(category);
+  }
+  return out;
+}
+
 /** Where a file's previous bytes are parked while a batch is in force. */
 export function batchBackupKey(batchId: string, relative: string): string {
   return `content-batch-backup/${batchId}/${relative}`;

@@ -75,6 +75,15 @@ reported and the file is left as it is.
 The screen leads with one of four verdicts — `clean`, `partial_conflict`,
 `all_conflict`, `nothing_to_undo` — and lists the conflicts by key.
 
+An undo is a publish in reverse, so it goes through the same funnel a publish
+does: for every category it actually changed, the category manifest is rebuilt
+from what is in the bucket now, and the search index is synced from that
+manifest. Without it the tree would still list a file the undo deleted — a
+client asks for it and gets nothing — and search would keep answering with a
+stem that is gone. The response names the categories it rebuilt and carries
+`manifestStale` if one of those rebuilds failed: the files are back either way,
+and the next publish in that category rebuilds the tree anyway.
+
 ## Migrations
 
 `0030_content_publish_batches.sql` (batches, and per-file prior and new state).
