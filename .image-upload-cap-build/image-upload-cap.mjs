@@ -108,6 +108,10 @@ check("a 1600\xD7900 image passes", imageTooLargeMessage(imageDimensions(pngHead
   const put = route.indexOf("env.CONTENT.put(");
   check("the route probes before it writes", probe !== -1 && probe < put, `probe=${probe} put=${put}`);
   check("the refusal is a 400, not a 500", /return json\(\{ error: tooLargeImage \}, 400/.test(route));
+  const multipart = source.slice(source.indexOf('path.startsWith("/v1/admin/content/upload-multipart")'));
+  const partProbe = multipart.indexOf("partNumber === 1");
+  const uploadPart = multipart.indexOf(".uploadPart(");
+  check("the multipart route probes part 1 before forwarding", partProbe !== -1 && partProbe < uploadPart, `probe=${partProbe} upload=${uploadPart}`);
 }
 if (failures.length) {
   for (const f of failures) console.error("FAIL: " + f);

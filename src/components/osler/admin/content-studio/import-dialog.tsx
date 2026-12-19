@@ -52,6 +52,7 @@ const PARSE_KEY: Record<BundleParseCode, string> = {
   brokenEntry: "admin.studio.bundleErr.brokenEntry",
   noBody: "admin.studio.bundleErr.noBody",
   tooLarge: "admin.studio.bundleErr.tooLarge",
+  badAssetPath: "admin.studio.bundleErr.badAssetPath",
   zipTooLarge: "admin.studio.bundleErr.zipTooLarge",
   zipTooManyEntries: "admin.studio.bundleErr.zipTooManyEntries",
   zipUnpacksTooLarge: "admin.studio.bundleErr.zipUnpacksTooLarge",

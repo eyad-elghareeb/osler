@@ -1375,6 +1375,7 @@ export const enAdmin = {
     "admin.studio.bundleErr.noBody": "Pack “{title}” has no body",
     "admin.studio.bundleErr.tooLarge": "Pack “{title}” is larger than 2 MB",
     "admin.studio.bundleErr.tooManyAssets": "Pack “{title}” holds more than {max} images",
+    "admin.studio.bundleErr.badAssetPath": "Asset path “{path}” holds a control character",
     "admin.studio.bundleErr.zipTooLarge": "That bundle is {size} MB (max {max} MB); split it and upload in parts",
     "admin.studio.bundleErr.zipTooManyEntries": "Bundle holds {count} files (max {max})",
     "admin.studio.bundleErr.zipUnpacksTooLarge": "Bundle unpacks to {size} MB (max {max} MB)",

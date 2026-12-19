@@ -47,6 +47,13 @@ check("a 1600×900 image passes", imageTooLargeMessage(imageDimensions(pngHeader
   const put = route.indexOf("env.CONTENT.put(");
   check("the route probes before it writes", probe !== -1 && probe < put, `probe=${probe} put=${put}`);
   check("the refusal is a 400, not a 500", /return json\(\{ error: tooLargeImage \}, 400/.test(route));
+
+  // The multipart route streams parts, but each part is read into memory before
+  // it is forwarded, so part 1 — which holds the header — can be probed.
+  const multipart = source.slice(source.indexOf('path.startsWith("/v1/admin/content/upload-multipart")'));
+  const partProbe = multipart.indexOf("partNumber === 1");
+  const uploadPart = multipart.indexOf(".uploadPart(");
+  check("the multipart route probes part 1 before forwarding", partProbe !== -1 && partProbe < uploadPart, `probe=${partProbe} upload=${uploadPart}`);
 }
 
 if (failures.length) {

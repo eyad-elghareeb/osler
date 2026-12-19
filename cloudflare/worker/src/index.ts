@@ -7974,6 +7974,13 @@ function parseAuditDetail(raw: unknown): unknown {
           return json({ error: "Part body exceeds the per-request limit" }, 413, origin, log);
         }
         if (bytes.byteLength === 0) return json({ error: "empty part" }, 400, origin, log);
+        // Part 1 begins the file, so the image header is in hand even though the
+        // upload is streamed: probe it before the bytes reach R2. Later parts
+        // are past the header and would tell us nothing.
+        if (partNumber === 1) {
+          const tooLargeImage = imageTooLargeMessage(imageDimensions(bytes));
+          if (tooLargeImage) return json({ error: tooLargeImage }, 400, origin, log);
+        }
         // Incremental total: the complete leg enforces the ceiling against the
         // staged sum, but a violator could otherwise stage hundreds of 64 MB
         // parts and only learn at the end. The replaced part number is

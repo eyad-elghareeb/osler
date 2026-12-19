@@ -11,6 +11,8 @@
  * t() so both languages ship together.
  */
 
+import { hasControlChars, stripUnsafeText } from "./text-safety";
+
 export const BUNDLE_FORMAT = "osler-content-bundle";
 export const BUNDLE_VERSION = 1;
 /** Per-body ceiling, matching the worker's 2 MB draft cap. */
@@ -103,6 +105,7 @@ export type BundleParseCode =
   | "brokenEntry"
   | "noBody"
   | "tooLarge"
+  | "badAssetPath"
   | "zipTooLarge"
   | "zipTooManyEntries"
   | "zipUnpacksTooLarge";
@@ -167,7 +170,9 @@ export function parseBundleFile(text: string): ContentBundle {
   for (const entry of bundle.packs) {
     if (!entry || typeof entry !== "object") throw new BundleParseError("brokenEntry");
     const e = entry as Record<string, unknown>;
-    const title = typeof e.title === "string" && e.title ? e.title : "?";
+    // A bidi override in a title makes the admin list lie about what a pack is
+    // called; controls are dropped the same way.
+    const title = stripUnsafeText(typeof e.title === "string" && e.title ? e.title : "?");
     if (typeof e.body !== "string" || !e.body) throw new BundleParseError("noBody", { title });
     if (e.body.length > BUNDLE_MAX_BODY_BYTES) throw new BundleParseError("tooLarge", { title });
     let assets: BundleAsset[] | undefined;
@@ -179,9 +184,17 @@ export function parseBundleFile(text: string): ContentBundle {
         if (!a || typeof a !== "object") throw new BundleParseError("brokenEntry");
         const r = a as Record<string, unknown>;
         if (typeof r.path !== "string" || !r.path) throw new BundleParseError("brokenEntry");
+        // A control character in a path would reach an R2 key, a DOM attribute
+        // and a log line; refuse it here rather than per-asset on the server.
+        if (hasControlChars(r.path)) {
+          throw new BundleParseError("badAssetPath", { path: r.path.slice(0, 80) });
+        }
+        // Bidi overrides are stripped rather than refused: they are a display
+        // trick, and the path itself is still the author's.
+        const safePath = stripUnsafeText(r.path);
         if (typeof r.dataUri !== "string" && typeof r.text !== "string") throw new BundleParseError("brokenEntry");
         assets.push({
-          path: r.path,
+          path: safePath,
           ...(typeof r.dataUri === "string" ? { dataUri: r.dataUri } : {}),
           ...(typeof r.text === "string" ? { text: r.text } : {}),
         });
@@ -190,7 +203,7 @@ export function parseBundleFile(text: string): ContentBundle {
     packs.push({
       id: typeof e.id === "string" ? e.id : "",
       contentType: typeof e.contentType === "string" ? e.contentType : "",
-      title: typeof e.title === "string" ? e.title : "",
+      title: typeof e.title === "string" ? stripUnsafeText(e.title) : "",
       language: e.language === "ar" ? "ar" : "en",
       targetPath: typeof e.targetPath === "string" ? e.targetPath : null,
       publishedKey: typeof e.publishedKey === "string" ? e.publishedKey : null,

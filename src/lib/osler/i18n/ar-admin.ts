@@ -1375,6 +1375,7 @@ export const arAdmin = {
     "admin.studio.bundleErr.noBody": "البند “{title}” بلا محتوى",
     "admin.studio.bundleErr.tooLarge": "البند “{title}” أكبر من 2 ميجابايت",
     "admin.studio.bundleErr.tooManyAssets": "يحتوي البند “{title}” على أكثر من {max} صورة",
+    "admin.studio.bundleErr.badAssetPath": "مسار الملف “{path}” يحتوي على محرف تحكم",
     "admin.studio.bundleErr.zipTooLarge": "حجم ملف الحزمة {size} ميجابايت (الحد الأقصى {max})؛ قسّمه وارفعه على أجزاء",
     "admin.studio.bundleErr.zipTooManyEntries": "يحتوي ملف الحزمة على {count} ملفًا (الحد الأقصى {max})",
     "admin.studio.bundleErr.zipUnpacksTooLarge": "يُفكّ ملف الحزمة إلى {size} ميجابايت (الحد الأقصى {max})",
