@@ -123,7 +123,7 @@ import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, cohortSettings, allowedOrigins } from "./worker-plan";
-import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, hostSetOf, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
+import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, contentSearchCohortScope, hostSetOf, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import {
   accessPreview,
   claimInviteUse,
@@ -4752,11 +4752,20 @@ async function handleSearch(request: Request, env: Env, session: Session, log: L
     // Non-admins never see an unpublished pack title here. A draft is staff
     // work in progress; a content admin may find his own (he can already list
     // them), and a student sees only what is published.
+    // A student searches the cohort they are reading, not every cohort the
+    // deployment holds: a pack title is content. Staff keep the cross-cohort
+    // view the Content Studio is built around.
+    const cohortScope = contentSearchCohortScope({
+      staff: isAdminOrContent(session),
+      userCohort: session.user.cohort_id,
+      current: env.COHORT ?? DEFAULT_COHORT,
+      instanceDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
+    });
     const contentScope = isAdmin(session)
       ? { clause: "", params: [] as unknown[] }
       : session.user.role === "content_admin"
         ? { clause: " AND (status = 'published' OR created_by = ?)", params: [session.user.id] as unknown[] }
-        : { clause: " AND status = 'published'", params: [] as unknown[] };
+        : { clause: " AND status = 'published'" + cohortScope.clause, params: cohortScope.params as unknown[] };
     queries.push((async () => {
       const rows = await env.DB.prepare("SELECT id as uid, title, content_type as type, status, updated_at FROM content_objects WHERE (title LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\')" + contentScope.clause + " ORDER BY updated_at DESC LIMIT 20").bind(like, like, ...contentScope.params).all();
       results.content = rows.results || [];

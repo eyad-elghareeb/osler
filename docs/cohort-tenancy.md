@@ -68,7 +68,12 @@ publication state cannot be read — still answers `503` with
 it as a retry line, never as "no results".
 
 The admin Content Studio lists every cohort's rows. Staff read across cohorts on
-purpose; only the publish paths and the index are cohort-scoped.
+purpose, and the quick search behind it (`GET /v1/search`) keeps that view for
+them. For a student it is cohort-scoped: a student searching on a cohort's host
+finds that cohort's published titles and no other's, and a student whose cohort
+is not that host's finds nothing there, which is the answer the content gate
+already gives them. On the default cohort the clause is empty, so a
+single-cohort deployment runs exactly the query it always ran.
 
 ## Subdomains
 

@@ -117,6 +117,39 @@ export function cohortClaimMatches(claimed: string | null | undefined, current: 
 }
 
 /**
+ * The cohort part of a content search's WHERE clause.
+ *
+ * `GET /v1/search` reads the content registry by title, and the registry is
+ * cohort-scoped: a row belongs to the cohort that published it. A student on
+ * one cohort's host must not be able to enumerate another cohort's titles —
+ * a pack title is content, and "2026 Final Exam" is a fact about a batch — so
+ * the clause is added for students and only for students.
+ *
+ * Staff keep the cross-cohort view: they already read across cohorts through
+ * the content gate, and the Content Studio is built around seeing everything.
+ *
+ * On the default cohort the clause is empty, so the query is exactly the one
+ * this endpoint has always run. Every row an instance without cohorts writes
+ * is `default`, so the answer is the same either way; the empty clause is
+ * there so the default deployment's SQL does not change.
+ */
+export function contentSearchCohortScope(input: {
+  staff: boolean;
+  userCohort: string | null | undefined;
+  current: string;
+  instanceDefault?: string;
+}): { clause: string; params: string[] } {
+  const instanceDefault = input.instanceDefault ?? DEFAULT_COHORT;
+  if (input.staff) return { clause: "", params: [] };
+  const current = normalizeCohort(input.current) ?? instanceDefault;
+  // A student whose cohort is not this host's cohort reads nothing here, the
+  // same answer the content gate gives them.
+  if (!studentCohortAllowed(input.userCohort, current, instanceDefault)) return { clause: " AND 0", params: [] };
+  if (current === instanceDefault) return { clause: "", params: [] };
+  return { clause: " AND cohort_id = ?", params: [current] };
+}
+
+/**
  * May a signed-in student read this request's content?
  *
  * On the default cohort the answer is yes for any student, which is exactly
