@@ -1682,9 +1682,7 @@ and delivery outcomes only — never message bodies or the links in them.
 **What it is for.** Scheduled, proctored exams: the schedule, the attempts, the
 written answers waiting for a human, and the grades once they are released. It needs
 the dedicated `EXAMS_DB` binding; without it the page says so and points at
-`npm run cloudflare:init` instead of pretending to work. (The screen's own message
-says `cloudflare-init`, with a dash; the script in `package.json` is
-`cloudflare:init`.)
+`npm run cloudflare:init` instead of pretending to work.
 
 **What you do.**
 

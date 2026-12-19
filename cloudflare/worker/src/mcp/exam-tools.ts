@@ -22,7 +22,7 @@ function examRouteCtx(ctx: McpCtx, request: Request): ExamRouteCtx {
   if (!ctx.env.EXAMS_DB) {
     throw new ToolError(
       "Exams are not configured on this instance: the dedicated EXAMS_DB binding is missing. " +
-        "Provision it with `npm run cloudflare-init` — the admin Exams console shows the same state."
+        "Provision it with `npm run cloudflare:init` — the admin Exams console shows the same state."
     );
   }
   const url = new URL(request.url);

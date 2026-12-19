@@ -2451,7 +2451,7 @@ export const enAdmin = {
     "admin.exams.gradingImportInvalid": "That file is not a valid grading file; expected the exported JSON with score and feedback per item",
     "admin.exams.gradingLlmHint": "Offline grading round-trip: export the pending answers as CSV (grade in Excel/Sheets) or JSON (feed an AI assistant), fill score + feedback per item against the model answer and rubric, then import the file back here.",
     "admin.exams.notConfiguredTitle": "Exams database not configured",
-    "admin.exams.notConfiguredBody": "Exam mode runs on the dedicated exams database (the worker's EXAMS_DB binding). Run `npm run cloudflare-init` to provision it and apply the exams migrations; until then, scheduled exams cannot be created.",
+    "admin.exams.notConfiguredBody": "Exam mode runs on the dedicated exams database (the worker's EXAMS_DB binding). Run `npm run cloudflare:init` to provision it and apply the exams migrations; until then, scheduled exams cannot be created.",
 
     /* ── Curriculum admin ─────────────────────────────────────────────────── */
     "admin.curriculum.title": "Curriculum",

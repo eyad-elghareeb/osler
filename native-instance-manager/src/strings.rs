@@ -797,7 +797,7 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("instance.engineDesc.osce", "Practice clinic stations with a virtual patient", "محطات عيادة تدريبية مع مريض افتراضي"),
     ("instance.engineDesc.library", "Reading articles and study notes", "مقالات قراءة وملخصات"),
     ("instance.engineDesc.video", "Video lessons", "دروس فيديو"),
-    ("instance.engineDesc.exam", "Proctored exams on a dedicated database — opt-in (needs cloudflare-init)", "اختبارات مراقَبة على قاعدة بيانات مخصصة — اختيارية (تتطلب cloudflare-init)"),
+    ("instance.engineDesc.exam", "Proctored exams on a dedicated database — opt-in (needs `npm run cloudflare:init`)", "اختبارات مراقَبة على قاعدة بيانات مخصصة — اختيارية (تتطلب `npm run cloudflare:init`)"),
     ("config.reset", "Undo my changes", "التراجع عن تغييراتي"),
     ("config.resetDone", "Reverted to on-disk config", "تمّت العودة إلى ملف الإعداد على القرص"),
     ("config.saved", "osler.config.json saved", "تم حفظ osler.config.json"),
