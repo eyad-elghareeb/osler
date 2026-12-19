@@ -1,0 +1,108 @@
+# Migrations since main
+
+Thirteen new files in `cloudflare/worker/migrations/`, 0024 to 0036. They apply in
+filename order through the existing `npm run db:migrate` / `db:migrate:local`
+path; nothing here needs a manual step.
+
+| # | File | What it does | Touches existing data |
+| --- | --- | --- | --- |
+| 0024 | `api_tokens_expiry_backfill.sql` | Gives OAuth-minted API tokens a deadline | Yes: backfills `expires_at` |
+| 0025 | `ai_assistant_proposals.sql` | One row per proposed write from the admin assistant | No |
+| 0026 | `ai_assistant_conversations.sql` | Admin assistant history, per admin per conversation | No |
+| 0027 | `instance_version.sql` | `instance_meta` plus an append-only `instance_upgrades` log | No |
+| 0028 | `invites.sql` | `invites`, `invite_uses`, `access_requests` | No |
+| 0029 | `oauth_state_invite.sql` | `oauth_states.invite_id`, nullable | No (additive column) |
+| 0030 | `content_publish_batches.sql` | Publish batches and the prior state of every file in one | No |
+| 0031 | `question_banks.sql` | The question-bank registry | No |
+| 0032 | `search.sql` | `search_docs`, `search_fts`, `search_vocab`, `search_state` | No |
+| 0033 | `cohort_scope.sql` | `content_objects.cohort_id`, and a new unique index | **Yes**: replaces a unique index from 0014 |
+| 0034 | `search_cohorts.sql` | `search_docs.cohort_id`, and `search_state` rebuilt with `(cohort_id, category)` as its key | **Yes**: drops and recreates `search_state` |
+| 0035 | `qbank_analysis.sql` | Analysis runs, per-question checks, flags | No |
+| 0036 | `search_capped.sql` | `search_state.capped_packs`, so a partially indexed pack is reported | No (additive column) |
+
+## The two that need care
+
+**0033 replaces a unique index.** Migration 0014 made
+`content_objects.published_r2_key` unique on its own. That key is the *logical*
+path (`content-files/qbank/cardiology/questions.json`), and two cohorts
+legitimately publish the same logical path. 0033 adds `cohort_id` (default
+`'default'`) and a unique index over `(cohort_id, published_r2_key)`. Every
+existing row lands in the default cohort, so the old constraint still holds for
+it, but the index name and shape change: anything that named the 0014 index
+needs updating, and the migration is not reversible by dropping a column.
+
+**0034 rebuilds `search_state`.** SQLite cannot change a primary key in place.
+The state table is one row per category per cohort, so the migration creates
+`search_state_cohort` keyed `(cohort_id, category)`, carries the existing rows
+across as the default cohort, drops the old table and renames the new one back to
+`search_state`. The name a reader sees afterwards is unchanged; only its key is. `search_docs.cohort_id` defaults to
+`'default'`, so no backfill is needed and an instance that never configures a
+cohort keeps exactly the index it had. `doc_key` stays UNIQUE, qualified with the
+cohort for non-default cohorts only, so the existing FTS rowids keep working.
+
+## The backfill, and its known limit
+
+**0024** exists because OAuth grants used to mint `api_tokens` rows with
+`expires_at NULL`: one consent click created a permanent bearer. The exchange
+sets an expiry now (60 days), and 0024 gives the older rows one (180 days from
+the migration). The schema has no column recording whether a token came from an
+OAuth exchange or from a person minting one by hand, and a hand-minted token can
+be permanent on purpose. The only durable signal is the name the exchange writes,
+`MCP · <client name>`, so the backfill matches that prefix. A hand-minted token
+deliberately named that way is caught too. The migration says so in its header.
+
+## Notes on the others
+
+- **0025** is also created on first use, so a fresh instance does not strictly
+  need it. It exists so an operator can apply it ahead of time. Same schema
+  either way.
+- **0026** is keyed by `(user_id, conversation_id)`; every read, save and delete
+  carries the admin's own user id, so the key is the access rule. Rows are pruned
+  30 days after their last change.
+- **0027** adds `instance_meta` (key/value, written at deploy time) and
+  `instance_upgrades` (append-only, one row per version change). The schema
+  version is *not* duplicated here: it is read from wrangler's own
+  `d1_migrations` table.
+- **0028** stores `code_hash` (SHA-256 of the normalised code) and `code_hint`
+  (last four characters) and never the code. An invite carries a cohort, so the
+  cohort is handed to the new account at registration rather than set afterwards.
+- **0029** is additive and nullable, written in a separate best-effort statement
+  so an instance that has not migrated still signs people in and then refuses to
+  create an account through Google rather than creating one without a key.
+- **0030** records, per file in a batch, the published object that was there
+  before (etag and size, or "nothing" for a file the batch created) and the object
+  the batch put there. A file that already had bytes is copied to
+  `content-batch-backup/<batch>/…` before it is overwritten, because an etag
+  cannot be turned back into an object.
+- **0031** names a `db_binding` per bank. A row naming a binding the Worker does
+  not have is refused by the API rather than falling back to the core database.
+- **0032** is the FTS5 half: `search_docs` holds the original text and its
+  provenance, `search_fts` the folded text with bm25 weights (stem above body),
+  `search_vocab` the typo candidates, `search_state` the per-category indexing
+  state. `search_fts` is a virtual table, which matters for backup and export;
+  see [`15-hosting-and-upgrades.md`](./15-hosting-and-upgrades.md).
+- **0035** numbers itself after 0034 and says why in its header: a branch carries
+  a `0032_question_bank_attempts` that never landed, and 0035 keeps the chain
+  linear in the real directory.
+
+**0036 is deploy-order tolerant, by asking the database.** The worker asks
+`pragma_table_info('search_state')` once per database handle, caches the answer for
+the isolate, and both the read selectors and the write upsert choose their column
+list from it (`searchStateHasCappedPacks`). `ensureSearchSchema` drops the cached
+answer because it may have just created the column. So the code and the migration
+can land in either order, and before the migration a capped pack is simply not
+counted. The first version of this decided the schema by retrying when an error's
+wording named `capped_packs`; that was a guess, because a constraint or trigger
+whose message mentioned the column would send an unrelated failure down the
+seven-column path and the caller would see the retry's error instead of the real
+one.
+
+## Ordering
+
+Apply the migrations with the deploy rather than after it. Two are tolerant of
+being absent: 0025 is created on first use, and 0027's reader treats a missing
+table as "no version recorded". The rest are read directly by the routes that
+own them, so a question-bank, search, cohort or analysis request that arrives
+before its tables exist fails as an error, not as an empty result. The search
+client is written to show a failed search rather than "no results" for exactly
+this reason, but the honest order is migrations first.

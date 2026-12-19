@@ -47,6 +47,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | [`cloudflare-backend.md`](./cloudflare-backend.md) | Operators / Developers | Worker backend overview, deployment steps, Google Sign-In config, environment variables, sync behavior. |
 | [`environment.md`](./environment.md) | Operators / Developers | Complete reference for all env vars, `osler.config.json` schema, `wrangler.toml` config, hardcoded constants, validation rules, precedence. |
 | [`instance-backup-and-restore.md`](./instance-backup-and-restore.md) | Operators | What an instance holds, how the D1 half and the R2 half are each backed up and restored, the scratch rehearsal that proves the procedure, and the rules that keep production out of a rehearsal. |
+| [`updates/`](./updates/README.md) | Operators / Contributors | Every change between `main` and `dev` up to `3fce7ebb`, by area: migrations, breaking changes, each new system, and what is still unproven. |
 | [`troubleshooting.md`](./troubleshooting.md) | Everyone | Symptom → cause → fix for ~80 common issues across build, deploy, auth, admin, sync, PWA, content, performance. |
 | [`desktop-app.md`](./desktop-app.md) | Operators | The desktop app: what replaced the Tauri one, what the Windows setup installs, and what a machine still on 0.5.0 does. |
 | [`contributing.md`](./contributing.md) | Contributors | Dev setup, coding conventions, i18n rule, git workflow, adding content packs / engine plugins / admin endpoints, releasing. |
