@@ -3,11 +3,18 @@
  * End-to-end proof that the diagram previews still work through the sandboxed
  * frame, in a real browser, under the real Content-Security-Policy.
  *
- * Not part of `prebuild`: it needs a Chrome binary and playwright-core, which
- * a minimal CI image may not have. Run it by hand after touching the frame, the
- * helper or the CSP:
+ * Run it after ANY change to the frame, the helper, the CSP blocks or the
+ * /vendor/* headers. It is the only test here that exercises the real browser
+ * boundary, and it is the one that caught four defects a green unit suite had
+ * missed: CORP: same-origin refusing an opaque origin, X-Frame-Options: DENY
+ * refusing the frame itself, a postMessage racing its own document load, and
+ * Mermaid's htmlLabels arriving as <foreignObject> markup the sanitiser strips.
+ * Every one of those would have shipped as "the preview renders nothing".
  *
- *   node scripts/e2e/mermaid-frame-e2e.mjs
+ * Needs playwright-core (a dev dependency) and a Chrome binary; set CHROME_PATH
+ * if it is not at /usr/bin/google-chrome. Not wired into `prebuild` for that
+ * reason. It serves the real public/_headers on a random port and exits
+ * non-zero on any of the failures above.
  *
  * What it proves, in order:
  *   1. a page under the app-level policy (NO 'unsafe-eval') loads and runs;

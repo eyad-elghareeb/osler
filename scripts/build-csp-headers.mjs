@@ -193,7 +193,7 @@ function main() {
   const blocks = renderGeneratedBlocks({
     apiUrl: config?.cloud?.apiUrl ?? "",
     invidiousHost: process.env.NEXT_PUBLIC_INVIDIOUS_HOST ?? "",
-    imageHosts: config?.content?.imageHosts ?? [],
+    imageHosts: config?.cloud?.imageHosts ?? config?.content?.imageHosts ?? [],
   });
   const before = readFileSync(headersPath, "utf8");
   const after = applyBlocks(before, blocks);

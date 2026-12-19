@@ -505,7 +505,8 @@
     "syncQbank": true,
     "syncFlashcards": true,
     "syncContent": true,
-    "turnstileSiteKey": ""
+    "turnstileSiteKey": "",
+    "imageHosts": []
   },
   "wizard": {
     "completed": false,

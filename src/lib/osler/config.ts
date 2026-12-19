@@ -232,6 +232,17 @@ export interface CloudConfig {
   apiUrl: string;
   /** Optional public Turnstile site key used to protect authentication forms. */
   turnstileSiteKey?: string;
+  /** Hosts the app may load images from, for the Content-Security-Policy.
+   *
+   *  Question and flashcard images normally live in the content pack, which the
+   *  Worker serves — those are always allowed. An authored image that points at
+   *  an absolute URL on some other host is allowed too, and that is what this
+   *  list is for: name the hosts your content actually uses and
+   *  scripts/build-csp-headers.mjs will pin `img-src` to them, closing the
+   *  `https:` fallback that otherwise lets an injected image reach any server.
+   *  Leave it out and images keep loading from anywhere over https, which is
+   *  the safe default for an instance that has not audited its content. */
+  imageHosts?: string[];
   /** Sync only the requested learning data, keeping D1 writes small. */
   syncQbank: boolean;
   syncFlashcards: boolean;

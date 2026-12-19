@@ -103,7 +103,7 @@ check(helper.includes("event.source !== created.iframe.contentWindow"), "and che
 const blocks = renderGeneratedBlocks({
   apiUrl: JSON.parse(readFileSync(join(root, "public/osler.config.json"), "utf8"))?.cloud?.apiUrl ?? "",
   invidiousHost: process.env.NEXT_PUBLIC_INVIDIOUS_HOST ?? "",
-  imageHosts: JSON.parse(readFileSync(join(root, "public/osler.config.json"), "utf8"))?.content?.imageHosts ?? [],
+  imageHosts: (() => { const c = JSON.parse(readFileSync(join(root, "public/osler.config.json"), "utf8")); return c?.cloud?.imageHosts ?? c?.content?.imageHosts ?? []; })(),
 });
 const begin = headersText.indexOf(BEGIN_MARKER);
 const end = headersText.indexOf(END_MARKER);
