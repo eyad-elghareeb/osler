@@ -75,6 +75,9 @@ jobs:
           $code = $LASTEXITCODE
           if ($code -ne 2) { throw "A bad command line exited $code, not 2." }
           if (!((Get-Content -Raw $env:TEMP\osler-cli-err.txt) -match '--instance')) { throw 'The refusal did not name --instance.' }
+          # The refusal above is the expected non-zero exit; without this the
+          # step inherits it and reports a failure for a proof that passed.
+          exit 0
 
       - name: Prove it on a clean user, and prove the refusal
         shell: pwsh

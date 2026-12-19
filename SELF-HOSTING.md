@@ -6,7 +6,7 @@ Osler is fully open-source and designed to be self-hosted by anyone — a medica
 >
 > [العربية](SELF-HOSTING.ar.md) · English
 >
-> The deployment walkthrough in **§4** is the canonical step sequence — the Tauri admin app's Setup Wizard automates exactly these steps, and future automation builds on the same contract.
+> The deployment walkthrough in **§4** is the canonical step sequence — the desktop app's Setup Wizard automates exactly these steps, and future automation builds on the same contract.
 
 ---
 
@@ -56,7 +56,7 @@ Every white-label decision lives in **`public/osler.config.json`** (schema: [`sr
 
 **Engine plugins are admin-controlled**: the instance admin decides which of `quiz | bank | written | flashcard | osce | library | video` ship; end users see read-only badges. Disabling an engine hides it and skips its content loading — nothing is deleted.
 
-You can hand-edit the file, or use the Tauri admin's **Config Editor** / **Setup Wizard** (§5).
+You can hand-edit the file, or use the desktop app's **Config Editor** / **Setup Wizard** (§5).
 
 **Lab reference values are configured separately**, not in `osler.config.json`. An instance ships its own copy at **`public/osler-content/labs/labs.json`** (the manifest generator ignores the folder, so it rides along with your content tree without touching the content pipeline). The file is an *upsert overlay* over the built-in defaults (`src/lib/osler/labs.ts`) — items match on trimmed `name`, omitted fields keep the built-in value, and anything failed-shape is skipped with a console warning rather than breaking the panel:
 
@@ -167,7 +167,7 @@ commit its value. For every later release, run `npm run deploy`; it refuses to d
 required secret is missing. Apply database migrations separately using the confirmed sequence
 in [`docs/deployment.md`](docs/deployment.md) before enabling the instance for students.
 
-Optional secrets (set later, each documented in [`docs/environment.md`](docs/environment.md)): `AUDIT_HMAC_KEY` (tamper-evident audit chain), `TURNSTILE_SECRET_KEY` (bot protection — then set `TURNSTILE_ENABLED = "true"` in `[vars]`), `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (Google Sign-In — the Tauri wizard can configure these for you), `CF_ANALYTICS_TOKEN` (live quota panel; add **D1 → Read** to that token for measured storage numbers).
+Optional secrets (set later, each documented in [`docs/environment.md`](docs/environment.md)): `AUDIT_HMAC_KEY` (tamper-evident audit chain), `TURNSTILE_SECRET_KEY` (bot protection — then set `TURNSTILE_ENABLED = "true"` in `[vars]`), `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (Google Sign-In — the desktop app's wizard can configure these for you), `CF_ANALYTICS_TOKEN` (live quota panel; add **D1 → Read** to that token for measured storage numbers).
 
 **Transaction email (password-reset / verification)** needs one of two providers:
 
@@ -189,7 +189,7 @@ In `public/osler.config.json`:
 }
 ```
 
-`cloud.apiUrl` is the recommended way to set the backend URL (it wins over the `NEXT_PUBLIC_CLOUD_API_URL` env var and can be changed post-build via the Tauri admin without rebuilding).
+`cloud.apiUrl` is the recommended way to set the backend URL (it wins over the `NEXT_PUBLIC_CLOUD_API_URL` env var and can be changed post-build in the desktop app without rebuilding).
 
 ### Step 8 — Build and deploy the frontend
 
@@ -229,19 +229,27 @@ npx wrangler d1 execute osler-cloud --remote \
 
 ---
 
-## 5. The Tauri admin suite (automates §3–§4)
+## 5. The desktop app (automates §3–§4)
 
-The desktop app in [`tauri-admin/`](tauri-admin/) is an **instance generator and manager** — it wraps the manual steps above into guided flows and adds the post-deploy finishing touches (Google Sign-In secrets, first-admin promotion, backend health check):
+The desktop app in [`native-instance-manager/`](native-instance-manager/) is an
+**instance generator and manager**: it wraps the manual steps above into guided
+flows and adds the post-deploy finishing touches (Google Sign-In secrets,
+first-admin promotion, backend health check). It is a Rust window with no
+webview, installed for the current user from the release page.
 
-| App | What it does |
+| Screen | What it does |
 |---|---|
-| **Osler Instance Manager** (`instance-manager.html`) | 5-step A-to-Z generator (prerequisites → identity & engines → Cloudflare config incl. optional Google Sign-In → automated deployment pipeline → finish setup), prerequisites auto-installer, D1/R2/Worker/Pages provisioning with `JWT_SECRET` management, 1-click deploys, and an update engine with backups (`.osler-backup/`) |
+| **Instance Generator** | 5-step A-to-Z generator (prerequisites → identity & engines → Cloudflare config incl. optional Google Sign-In → automated deployment pipeline → finish setup), prerequisite checks that install what this computer can install and name the manual step for what it cannot, D1/R2/Worker/Pages provisioning with `JWT_SECRET` management, and 1-click deploys |
+| **Instance Updater** | compares an instance with an upstream checkout or release, previews file diffs, snapshots into `.osler-backup/`, merges core updates while protecting your content, branding and secrets, and rolls back |
+| **Migrations** | reads a D1 database's status and saves a restore point; the controls that would change a live database refuse on purpose in 0.6.0 and say why |
 
 ```bash
-cd tauri-admin
-cargo tauri dev      # development
-cargo tauri build    # release installer
+cd native-instance-manager
+cargo run --release           # development
 ```
+
+The `osler` command line ships in the same folder as the window. It is not on
+PATH: run it from there, as [`docs/cli.md`](docs/cli.md) describes.
 
 Content authoring is intentionally **not** part of the admin app — do it in the deployed web app or your editor of choice.
 
@@ -278,7 +286,7 @@ Every pack can declare `lang: "en" | "ar"` so content renders RTL inside an Engl
 
 ## 8. Keeping your instance up to date
 
-**Option A — Tauri Instance Updater (recommended):** open the Instance Manager → **Check for Updates**. It previews file diffs, snapshots your instance into `.osler-backup/`, merges core updates while protecting your content, branding, and secrets, and supports 1-click rollback.
+**Option A — the desktop app's Instance Updater (recommended):** open the Instance Manager → **Check for Updates**. It previews file diffs, snapshots your instance into `.osler-backup/`, merges core updates while protecting your content, branding, and secrets, and supports 1-click rollback.
 
 **Option B — Git:**
 

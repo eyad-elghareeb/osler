@@ -8,6 +8,13 @@ cannot behave differently.
 Everything here acts on an instance folder that the app already knows. Run
 `osler --help` for the short version.
 
+The command ships inside the desktop app, in the same folder as the window
+(`%LOCALAPPDATA%\Programs\Osler Instance Manager` on Windows), and it is not
+put on PATH: run it from there, or add the folder yourself if you want it
+everywhere. It is a separate executable because the window is built as a GUI
+program with no console, so its output would go nowhere when started from a
+shell.
+
 ## Commands
 
 ```
