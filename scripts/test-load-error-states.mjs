@@ -505,7 +505,7 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 
 
 // --- a shared video link that opens nothing must say so -------------------
-const videosStudio = read("src/components/osler/videos-studio.tsx");
+const videosStudio = read("src/components/osler/videos-studio/index.tsx");
 check(!/if \(found\) openVideo\(found\);\s*\n\s*\}\)\s*\n\s*\.catch\(\(\) => \{\}\)/.test(videosStudio), "the video deep link must not fail silently");
 check(/videos\.linkNotFound/.test(videosStudio), "the video deep link must say the video could not be opened");
 for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
@@ -599,7 +599,7 @@ for (const dict of ["src/lib/osler/i18n/en.ts", "src/lib/osler/i18n/ar.ts"]) {
 
 // --- deck reset: "reset" is only true once the tombstones landed ----------
 {
-  const studio = read("src/components/osler/flashcard-studio.tsx");
+  const studio = read("src/components/osler/flashcard-studio/index.tsx");
   check(
     /async function resetDeckProgress\(\)/.test(studio),
     "resetDeckProgress must be async so it can await the deck tombstones",
