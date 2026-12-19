@@ -79,6 +79,10 @@ async function seed() {
   for (const t of ["users", "sessions", "content_objects", "entitlements", "content_edit_events"]) await db.prepare(`DROP TABLE IF EXISTS ${t}`).run();
   await db.prepare(`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, display_name TEXT, role TEXT, email TEXT, cohort_id TEXT, sync_shard INTEGER, created_at INTEGER, updated_at INTEGER, has_password INTEGER DEFAULT 1, email_verified_at INTEGER)`).run();
   await db.prepare(`CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, token_hash TEXT, expires_at INTEGER, created_at INTEGER, revoked_at INTEGER, user_agent TEXT, last_seen_at INTEGER)`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS mcp_oauth_clients (client_id TEXT PRIMARY KEY, client_name TEXT, redirect_uris TEXT, created_at INTEGER)`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS mcp_oauth_codes (code_hash TEXT PRIMARY KEY, client_id TEXT, user_id TEXT, scope TEXT, redirect_uri TEXT, code_challenge TEXT, expires_at INTEGER, created_at INTEGER, used_at INTEGER)`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS auth_identities (id TEXT PRIMARY KEY, provider TEXT, provider_subject TEXT, user_id TEXT, provider_email TEXT, created_at INTEGER)`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS refresh_tokens (id TEXT PRIMARY KEY, user_id TEXT, token_hash TEXT, session_id TEXT, expires_at INTEGER, created_at INTEGER, revoked_at INTEGER, user_agent TEXT, last_used_at INTEGER)`).run();
   await db.prepare(`CREATE TABLE api_tokens (id TEXT PRIMARY KEY, user_id TEXT, name TEXT, prefix TEXT, token_hash TEXT, scopes TEXT, created_at INTEGER, expires_at INTEGER, revoked_at INTEGER, last_used_at INTEGER)`).run();
   await db.prepare(`CREATE TABLE content_objects (id TEXT PRIMARY KEY, r2_key_base TEXT NOT NULL, content_type TEXT NOT NULL, title TEXT, status TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, published_r2_key TEXT, target_path TEXT, cohort_id TEXT NOT NULL DEFAULT 'default', language TEXT, published_body_sha1 TEXT)`).run();
   const t = Date.now();
@@ -625,5 +629,264 @@ describe("question-bank routes take an id", () => {
     const viaAll = await call(env, "admin", "PATCH", `/v1/admin/question-banks/${BANK_2027}?cohort=all`, { name: "renamed by staff" });
     console.log(`[bank] admin PATCH ?cohort=all -> ${viaAll.status}`);
     expect(viaAll.status).toBe(200);
+  });
+});
+
+describe("/v1/account mutations and /v1/me/plan", () => {
+  const accountRoutes: Array<{ method: string; path: string; body?: unknown; note: string }> = [
+    { method: "POST", path: "/v1/account/mcp-tokens", body: { name: "guest token" }, note: "guest mints an MCP token" },
+    { method: "DELETE", path: "/v1/account", note: "guest deletes an account" },
+    { method: "PATCH", path: "/v1/account", body: { displayName: "guest" }, note: "guest patches an account" },
+    { method: "POST", path: "/v1/account/sessions/revoke-others", body: {}, note: "guest revokes sessions" },
+    { method: "GET", path: "/v1/me/plan", note: "guest reads a plan" },
+    { method: "GET", path: "/v1/account/mcp-tokens", note: "guest lists MCP tokens" },
+  ];
+
+  it("a guest credential reaches no account route", async () => {
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
+    const before = await testEnv.DB.prepare("SELECT COUNT(*) AS n FROM api_tokens").first<any>();
+    const minted = await worker.fetch(new Request("https://worker.example/v1/guest/token", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" },
+      body: "{}",
+    }), env, ctx);
+    const body: any = await minted.json();
+    const guest = body?.token ?? body?.guestToken ?? body?.guest?.token;
+    expect(guest).toBeTruthy();
+    for (const r of accountRoutes) {
+      const res = await worker.fetch(new Request(`https://worker.example${r.path}`, {
+        method: r.method,
+        headers: {
+          origin: ALLOWED,
+          "cf-connecting-ip": "203.0.113.9",
+          "x-osler-guest": guest,
+          ...(r.body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        body: r.body === undefined ? undefined : JSON.stringify(r.body),
+      }), env, ctx);
+      console.log(`[account] ${r.method} ${r.path} as guest -> ${res.status}`);
+      expect([401, 403]).toContain(res.status);
+    }
+    // The guest credential must not have minted a token on the way.
+    const after = await testEnv.DB.prepare("SELECT COUNT(*) AS n FROM api_tokens").first<any>();
+    expect(after?.n ?? 0).toBe(before?.n ?? 0);
+  });
+
+  it("a student cannot revoke another student's session by id", async () => {
+    const victimSession = `s-${principals.studentB.id}`;
+    const res = await call(env, "studentA", "DELETE", `/v1/account/sessions/${victimSession}`);
+    console.log(`[account] studentA DELETE another's session -> ${res.status}`);
+    expect(res.status).toBe(404);
+    const row = await testEnv.DB.prepare("SELECT revoked_at FROM sessions WHERE id = ?").bind(victimSession).first<any>();
+    expect(row?.revoked_at ?? null).toBeNull();
+    const stillIn = await call(env, "studentB", "GET", "/v1/auth/me");
+    expect(stillIn.status).toBe(200);
+  });
+
+  it("revoke-others leaves another account's sessions alone", async () => {
+    await call(env, "studentA", "POST", "/v1/account/sessions/revoke-others", {});
+    const row = await testEnv.DB.prepare("SELECT revoked_at FROM sessions WHERE id = ?").bind(`s-${principals.studentB.id}`).first<any>();
+    expect(row?.revoked_at ?? null).toBeNull();
+    const stillIn = await call(env, "studentB", "GET", "/v1/auth/me");
+    console.log(`[account] studentB after studentA revoke-others -> ${stillIn.status}`);
+    expect(stillIn.status).toBe(200);
+  });
+
+  it("a student cannot revoke another student's MCP token by id", async () => {
+    await mcpToken(principals.studentB.id, "student");
+    const tok = await testEnv.DB.prepare("SELECT id FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC LIMIT 1").bind(principals.studentB.id).first<any>();
+    const res = await call(env, "studentA", "DELETE", `/v1/account/mcp-tokens/${tok!.id}`);
+    console.log(`[account] studentA DELETE another's mcp token -> ${res.status}`);
+    expect(res.status).toBe(404);
+    const row = await testEnv.DB.prepare("SELECT revoked_at FROM api_tokens WHERE id = ?").bind(tok!.id).first<any>();
+    expect(row?.revoked_at ?? null).toBeNull();
+  });
+
+  it("PATCH /v1/account cannot set a role, a cohort or a plan", async () => {
+    const res = await call(env, "studentA", "PATCH", "/v1/account", {
+      displayName: "Still A",
+      role: "admin",
+      cohort_id: "2027",
+      plan: "pro",
+      email_verified_at: Date.now(),
+    });
+    console.log(`[account] PATCH with role/cohort/plan -> ${res.status} ${res.text.slice(0, 120)}`);
+    expect(res.status).toBe(200);
+    const row = await testEnv.DB.prepare("SELECT role, cohort_id, display_name FROM users WHERE id = ?").bind(principals.studentA.id).first<any>();
+    expect(row.role).toBe(principals.studentA.role);
+    expect(row.cohort_id).toBe("default");
+    expect(row.display_name).toBe("Still A");
+    const me = await call(env, "studentA", "GET", "/v1/admin/users");
+    console.log(`[account] studentA GET /v1/admin/users after the patch -> ${me.status}`);
+    expect(me.status).toBe(403);
+  });
+
+  it("a self-service MCP token is student-scope even for an admin", async () => {
+    const res = await call(env, "admin", "POST", "/v1/account/mcp-tokens", { name: "self service" });
+    console.log(`[account] admin mints a self-service token -> ${res.status}`);
+    expect([201, 200]).toContain(res.status);
+    const minted = JSON.parse(res.text).token as string;
+    expect(minted).toBeTruthy();
+    const out = await mcpCall(minted, "publish_content", { id: OBJ_ADMIN });
+    console.log(`[account] self-service admin token publish -> ${out.text.slice(0, 160)}`);
+    expect(out.text).not.toMatch(/"published"/);
+    expect(out.text).toMatch(/different token scope|Unknown tool|not authorized|admin/i);
+  });
+});
+
+describe("MCP OAuth consent and realtime tickets", () => {
+  const CLIENT = "client-matrix-1";
+  const REDIRECT = "https://app.example/callback";
+  const FOREIGN = "https://collector.example/cb";
+
+  async function pkce() {
+    const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
+    return { verifier, challenge: b64url(digest) };
+  }
+
+  async function form(path: string, fields: Record<string, string>, who: string | null, host?: string) {
+    const res = await worker.fetch(new Request(`https://${host ?? "worker.example"}${path}`, {
+      method: "POST",
+      headers: {
+        origin: ALLOWED,
+        "cf-connecting-ip": "203.0.113.9",
+        "content-type": "application/x-www-form-urlencoded",
+        ...(who ? { authorization: `Bearer ${tokens[who]}` } : {}),
+      },
+      body: new URLSearchParams(fields).toString(),
+    }), env, ctx);
+    return { status: res.status, text: await res.text() };
+  }
+
+  beforeAll(async () => {
+    await testEnv.DB.prepare("INSERT OR REPLACE INTO mcp_oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?,?,?,?)")
+      .bind(CLIENT, "Matrix client", JSON.stringify([REDIRECT, FOREIGN]), Date.now()).run();
+  });
+
+  async function authorize(who: string, scope: string, redirectUri = REDIRECT, extra: Record<string, string> = {}) {
+    const { verifier, challenge } = await pkce();
+    const out = await form("/v1/mcp/oauth/authorize", {
+      client_id: CLIENT, redirect_uri: redirectUri, state: "st", scope, code_challenge: challenge, code_challenge_method: "S256", ...extra,
+    }, who);
+    const code = out.text.match(/[?&]code=([^&"]+)/)?.[1] ?? null;
+    return { status: out.status, text: out.text, code, verifier, challenge };
+  }
+
+  async function exchange(code: string, verifier: string, redirectUri = REDIRECT) {
+    return form("/v1/mcp/oauth/token", { grant_type: "authorization_code", code, code_verifier: verifier, client_id: CLIENT, redirect_uri: redirectUri }, null);
+  }
+
+  it("a student asking for content_admin gets a student token, not a staff one", async () => {
+    const a = await authorize("studentA", "content_admin");
+    console.log(`[oauth] student approves content_admin -> ${a.status} ${a.text.slice(0, 120)}`);
+    expect(a.status).toBe(200);
+    expect(a.code).toBeTruthy();
+    const t = await exchange(decodeURIComponent(a.code!), a.verifier);
+    console.log(`[oauth] exchange -> ${t.status} ${t.text.slice(0, 160)}`);
+    expect(t.status).toBe(200);
+    const body = JSON.parse(t.text);
+    expect(body.scope).toBe("student");
+    const out = await mcpCall(body.access_token, "publish_content", { id: OBJ_ADMIN });
+    console.log(`[oauth] student oauth token publish -> ${out.text.slice(0, 140)}`);
+    expect(out.text).not.toMatch(/"published"/);
+  });
+
+  it("a student cannot approve admin scope", async () => {
+    const a = await authorize("studentA", "admin");
+    console.log(`[oauth] student approves admin -> ${a.status}`);
+    expect(a.status).toBe(403);
+    expect(a.code).toBeNull();
+  });
+
+  it("a content_admin cannot approve admin scope", async () => {
+    const a = await authorize("contentAdmin", "admin");
+    console.log(`[oauth] content_admin approves admin -> ${a.status}`);
+    expect(a.status).toBe(403);
+    expect(a.code).toBeNull();
+  });
+
+  it("a staff scope for a foreign redirect host needs the typed host, and the refusal mints nothing", async () => {
+    const a = await authorize("contentAdmin", "content_admin", FOREIGN);
+    console.log(`[oauth] content_admin foreign host, no confirmation -> ${a.status} ${a.text.slice(0, 140)}`);
+    expect(a.status).toBe(400);
+    expect(a.code).toBeNull();
+    const row = await testEnv.DB.prepare("SELECT COUNT(*) AS n FROM mcp_oauth_codes WHERE redirect_uri = ?").bind(FOREIGN).first<any>();
+    expect(row?.n ?? 0).toBe(0);
+  });
+
+  it("an authorization code is single-use", async () => {
+    const a = await authorize("studentA", "student");
+    expect(a.status).toBe(200);
+    const first = await exchange(decodeURIComponent(a.code!), a.verifier);
+    expect(first.status).toBe(200);
+    const second = await exchange(decodeURIComponent(a.code!), a.verifier);
+    console.log(`[oauth] replay -> ${second.status} ${second.text.slice(0, 100)}`);
+    expect(second.status).toBe(400);
+  });
+
+  it("the token endpoint refuses a code with the wrong verifier", async () => {
+    const a = await authorize("studentA", "student");
+    const other = await pkce();
+    const bad = await exchange(decodeURIComponent(a.code!), other.verifier);
+    console.log(`[oauth] wrong verifier -> ${bad.status}`);
+    expect(bad.status).toBe(400);
+  });
+
+  it("an anonymous caller cannot approve anything", async () => {
+    const { challenge } = await pkce();
+    const out = await form("/v1/mcp/oauth/authorize", {
+      client_id: CLIENT, redirect_uri: REDIRECT, state: "st", scope: "student", code_challenge: challenge, code_challenge_method: "S256",
+    }, null);
+    console.log(`[oauth] anonymous authorize -> ${out.status}`);
+    expect(out.status).toBe(401);
+  });
+
+  it("a guest credential cannot mint a realtime ticket", async () => {
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
+    const minted = await worker.fetch(new Request("https://worker.example/v1/guest/token", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" },
+      body: "{}",
+    }), env, ctx);
+    const body: any = await minted.json();
+    const guest = body?.token ?? body?.guestToken ?? body?.guest?.token;
+    const res = await worker.fetch(new Request("https://worker.example/v1/realtime/ticket", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "x-osler-guest": guest, "content-type": "application/json" },
+      body: "{}",
+    }), env, ctx);
+    console.log(`[realtime] guest ticket -> ${res.status}`);
+    expect([401, 403]).toContain(res.status);
+  });
+
+  it("a ticket stops working once the session behind it is revoked", async () => {
+    // The ticket travels as ?ticket= and the upgrade is forwarded to the user's
+    // hub DO. Without a stub the route 503s before it verifies anything, so a
+    // deny there would prove nothing about the ticket.
+    const hub = { getByName: () => ({ fetch: async () => new Response("upgraded", { status: 200 }) }) };
+    const hubEnv = { ...env, USER_SYNC_HUB: hub } as any;
+    const upgrade = (ticket: string) => worker.fetch(new Request(`https://worker.example/v1/realtime?ticket=${encodeURIComponent(ticket)}`, {
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", upgrade: "websocket" },
+    }), hubEnv, ctx);
+
+    const res = await call(env, "studentC", "POST", "/v1/realtime/ticket", {});
+    expect(res.status).toBe(200);
+    const ticket = JSON.parse(res.text).ticket as string;
+    expect(ticket).toBeTruthy();
+
+    const live = await upgrade(ticket);
+    console.log(`[realtime] upgrade with a live session -> ${live.status}`);
+    expect(live.status).toBe(200);
+
+    const forged = await upgrade("not.a.ticket");
+    console.log(`[realtime] upgrade with a forged ticket -> ${forged.status}`);
+    expect(forged.status).toBe(401);
+
+    await testEnv.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").bind(Date.now(), `s-${principals.studentC.id}`).run();
+    const dead = await upgrade(ticket);
+    console.log(`[realtime] upgrade after revocation -> ${dead.status}`);
+    expect(dead.status).toBe(401);
+    await testEnv.DB.prepare("UPDATE sessions SET revoked_at = NULL WHERE id = ?").bind(`s-${principals.studentC.id}`).run();
   });
 });
