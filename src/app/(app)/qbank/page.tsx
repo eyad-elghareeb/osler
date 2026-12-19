@@ -19,6 +19,7 @@ import { HubSkeleton } from "@/components/osler/ui-primitives";
  *   - `?resume=1`            force-resume the active in-progress session.
  *   - `?review=<sessionId>`  open a saved session in read-only review mode.
  *   - `?retake=<sessionId>`  restart a saved session with only its wrong questions.
+ *   - `?question=<q-id>`     open the pack ON that question (a search hit).
  *   - `?folder=<node-uid>`   open the Content tab inside the given folder.
  *   - `?tab=exams&exam=<id>&attempt=<id>`  land on the Exams tab focused on a
  *     released attempt (notifications, tracker, post-submit result handoff).
@@ -43,6 +44,7 @@ function QBankView() {
   const examLaunch = params.get("examLaunch") === "1";
   const exam = params.get("exam");
   const attempt = params.get("attempt");
+  const question = params.get("question");
   return (
     <QBankStudio
       uid={uid ?? null}
@@ -52,6 +54,7 @@ function QBankView() {
       reviewSessionId={reviewSessionId ?? null}
       retakeSessionId={retakeSessionId ?? null}
       examLaunch={examLaunch}
+      question={question ?? null}
       examFocus={(exam || attempt) && tab === "exams" ? { examId: exam, attemptId: attempt } : null}
     />
   );

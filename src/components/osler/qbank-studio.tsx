@@ -10,6 +10,7 @@ import { loadContentByUid, loadNodeByUid, nodeUrls, contentVersionForUid } from 
 import { currentContentVersion } from "@/lib/osler/content-version";
 import { toast } from "@/hooks/use-toast";
 import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, getChapters, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
+import { questionJumpIndex } from "@/lib/osler/qbank/jump";
 import type { AnyContent, EngineType, ContentTreeNode, ProgressResolution } from "@/lib/osler/types";
 import { RetakeResolutionDialog } from "@/components/osler/qbank/retake-resolution-dialog";
 import { storage, sessions, quizSettings as quizSettingsStore, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
@@ -63,6 +64,8 @@ interface QBankStudioProps {
    *  When set, the studio loads the pack content itself and feeds it through
    *  the same activeItem/activeContent machinery instead of the page swapping
    *  component types (which unmounted the whole hub and reloaded its data). */
+  /** A search hit: open the pack ON this question id rather than at its top. */
+  question?: string | null;
   uid?: string | null;
   /** Deep-linked folder node (?folder=<uid>) — opens the Content tab inside
    *  that folder so "back from a session" restores the exact browsing spot. */
@@ -110,6 +113,7 @@ export function QBankStudio({
   onOpenPack: propOnOpenPack,
   forceResume = false,
   uid,
+  question = null,
   folder,
   tab,
   reviewSessionId,
@@ -915,7 +919,7 @@ export function QBankStudio({
     async (
       item: ContentTreeNode,
       content: AnyContent,
-      options: { maxQuestions?: number; order?: SessionOrder; mode?: SessionMode; timerMinutes?: number; onlyMode?: OnlyMode; progressResolution?: ProgressResolution; chapters?: string[]; questionType?: "all" | "mcq" | "written"; difficulty?: "all" | "easy" | "medium" | "hard"; autoBlocks?: boolean } = {},
+      options: { maxQuestions?: number; order?: SessionOrder; mode?: SessionMode; timerMinutes?: number; onlyMode?: OnlyMode; progressResolution?: ProgressResolution; chapters?: string[]; questionType?: "all" | "mcq" | "written"; difficulty?: "all" | "easy" | "medium" | "hard"; autoBlocks?: boolean; focus?: { itemId: string | null; index: number | null } } = {},
     ) => {
       let questions = contentToQuestions(content, item.uid, item.title, item);
       if (questions.length === 0) return;
@@ -949,6 +953,11 @@ export function QBankStudio({
       if (options.maxQuestions && options.maxQuestions > 0 && options.maxQuestions < questions.length) {
         questions = pickQuestions(questions, options.maxQuestions, options.order ?? "sequential");
       }
+      // Where a search hit wants the runner to open. Resolved against the FINAL
+      // pool (after every filter), because a filtered session may not contain
+      // the question at all - in which case the jump is dropped rather than
+      // landing the student on a neighbour (see lib/osler/qbank/jump.ts).
+      const focusIndex = options.focus ? questionJumpIndex(questions as PoolQuestion[], options.focus) : null;
       const totalTime = (options.timerMinutes ?? questions.length) * 60;
       const sessionId = `${item.uid}-${Date.now()}`;
 
@@ -973,7 +982,10 @@ export function QBankStudio({
           Date.now() - (active.startedAt ?? 0) < 7 * 24 * 60 * 60 * 1000
         ) {
           restoreBlockedRef.current = true;
-          setSession(active);
+          // An explicit jump outranks the saved position: the student asked for
+          // THIS question, and resuming them three questions earlier would look
+          // like the click did nothing.
+          setSession(focusIndex != null ? { ...active, current: focusIndex } : active);
           setTestMode(active.mode);
           setMode("quiz");
           precacheSessionPack(active.itemId, active.engine);
@@ -999,7 +1011,7 @@ export function QBankStudio({
         multiAnswers: {},
         revealed: {},
         flagged: {},
-        current: 0,
+        current: focusIndex ?? 0,
         startedAt: Date.now(),
         examTimeRemaining: totalTime,
         timeEndsAt: sessionMode === "timed" ? Date.now() + totalTime * 1000 : undefined,
@@ -1075,6 +1087,14 @@ export function QBankStudio({
   React.useEffect(() => {
     if (activeItem && activeContent) {
       if ((activeContent.type === "quiz" || activeContent.type === "bank" || activeContent.type === "written" || activeContent.type === "mixed") && !session && mode === "home") {
+        if (question) {
+          // A search hit names one question, so the pack opens on it rather
+          // than on the launch dialog: the student already made the choice the
+          // dialog would ask for.
+          if (startPromptUid !== activeItem.uid) setStartPromptUid(activeItem.uid);
+          startSession(activeItem, activeContent, { focus: { itemId: question, index: null } });
+          return;
+        }
         if (startPromptUid !== activeItem.uid) {
           setStartPromptUid(activeItem.uid);
           setStartDialogOpen(true);
@@ -1114,7 +1134,7 @@ export function QBankStudio({
       setStartDialogOpen(false);
       setStartPromptUid(null);
     }
-  }, [activeItem?.uid, activeContent?.meta.uid, activeContent?.type, startPromptUid, startSession]);
+  }, [activeItem?.uid, activeContent?.meta.uid, activeContent?.type, startPromptUid, startSession, question]);
 
   // ── Exam launch ───────────────────────────────────────────────────────
   // /qbank?examLaunch=1 — restore the locally persisted exam attempt and run

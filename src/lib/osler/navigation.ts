@@ -97,6 +97,8 @@ export interface OslerRouteParams {
   note?: string;
   /** QBank hub tab to land on ("content" | "create" | "tracker" | "exams"). */
   tab?: string;
+  /** Open a pack ON one question (a search hit): the pack's own question id. */
+  question?: string;
   article?: string;
   /** A PDF opened at a page, so a note made from a mark lands where it was made. */
   page?: number;
@@ -145,6 +147,8 @@ export function routeFor(
       if (params?.examLaunch) q.set("examLaunch", "1");
       if (params?.review) q.set("review", params.review);
       if (params?.retake) q.set("retake", params.retake);
+      // A question search hit opens the pack at that question, not at its top.
+      if (params?.question) q.set("question", params.question);
       // Exam focus params are only meaningful with the Exams tab; emit them
       // whenever present so blank-focus navigations still surface the tab.
       if (params?.exam || params?.attempt) {

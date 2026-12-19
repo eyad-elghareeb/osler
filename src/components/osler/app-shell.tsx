@@ -456,12 +456,11 @@ export function AppShell({ children }: AppShellProps) {
     // a search result and a tracker link open the same thing.
     switch (r.payload.type) {
       case "question": {
-        // A question hit opens its pack. Jumping to the exact question inside
-        // the runner is not wired yet: the route has no question parameter, and
-        // inventing one here would land the student at the top of a pack that
-        // silently ignored it. The row itself says which question it is.
+        // A question hit opens its pack AND that question. The id is what the
+        // runner matches on; the position is only a fallback for a pack that
+        // changed since the index was built (see lib/osler/qbank/jump.ts).
         const route = linkToRoute({ kind: "qbank", uid: r.payload.packUid, title: "" });
-        if (route) navigate(route.view, route.params);
+        if (route) navigate(route.view, { ...route.params, question: r.payload.itemId ?? undefined });
         return;
       }
       case "article": {
