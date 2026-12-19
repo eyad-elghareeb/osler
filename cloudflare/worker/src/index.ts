@@ -185,6 +185,7 @@ import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaT
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, billingSettings, cohortSettings, allowedOrigins, emailProviderChoice } from "./worker-plan";
 import { DEFAULT_ALLOWANCE, capWindows, geminiEndpointAllowed } from "./ai-policy";
+import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
@@ -7694,16 +7695,43 @@ function parseAuditDetail(raw: unknown): unknown {
         if (targetId === session.user.id && body.role && body.role !== "admin") return json({ error: "You cannot demote yourself" }, 400, origin, log);
         const newRole = body.role && validRoles.has(body.role) ? body.role : user.role;
         const newName = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 80) || user.display_name : user.display_name;
-        let cohortId = user.cohort_id?.trim() || "default";
+        const fromCohort = user.cohort_id?.trim() || "default";
+        let cohortId = fromCohort;
         if (body.cohortId !== undefined) {
           if (body.cohortId === null) cohortId = "default";
           else if (typeof body.cohortId === "string" && body.cohortId.trim().length > 0 && body.cohortId.trim().length <= 80) cohortId = body.cohortId.trim();
           else return json({ error: "cohortId must be null or contain 1–80 characters" }, 400, origin, log);
         }
+        // A cohort change is not a role edit with one more column: everything
+        // in the instance resolves against the CURRENT cohort, so the move has
+        // to be checked before the column moves. An in-progress attempt on an
+        // exam in the old cohort blocks it (the student could no longer submit
+        // it, and expiring it would grade their mark for them), and the admin is
+        // told which grants the move adds and drops rather than finding out from
+        // a support ticket. See src/cohort-move.ts.
+        const cohortChanged = cohortId !== fromCohort;
+        let cohortMove: CohortMoveEntitlements | null = null;
+        if (cohortChanged) {
+          if (env.EXAMS_DB) await ensureExamSchema(env);
+          const move = await planCohortMove({
+            db: env.DB,
+            examsDb: env.EXAMS_DB ? examDb(env) : null,
+            billing: billingSettings(),
+            nowMs: now(),
+            userId: targetId,
+            fromCohort,
+            toCohort: cohortId,
+          });
+          if (!move.ok) return json({ error: move.error, code: move.code, exams: move.exams }, 409, origin, log);
+          cohortMove = move.entitlements;
+        }
+        const reason = typeof body.reason === "string" && body.reason.trim() ? body.reason.trim().slice(0, 200) : null;
         await env.DB.prepare("UPDATE users SET role = ?, display_name = ?, cohort_id = ?, updated_at = ? WHERE id = ?").bind(newRole, newName, cohortId, now(), targetId).run();
-        await auditLog(env, session.user.id, "change_role", targetId, { from: user.role, to: newRole, displayName: newName, cohortId }, log);
+        await auditLog(env, session.user.id, "change_role", targetId, cohortChanged
+          ? { from: user.role, to: newRole, displayName: newName, cohortId, cohortFrom: fromCohort, cohortTo: cohortId, reason, entitlements: cohortMove }
+          : { from: user.role, to: newRole, displayName: newName, cohortId }, log);
         const updated = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
-        return json(adminPublicUser(updated), 200, origin, log);
+        return json(cohortChanged ? { ...adminPublicUser(updated), cohortMove } : adminPublicUser(updated), 200, origin, log);
       }
       if (request.method === "DELETE") {
         if (targetId === session.user.id) return json({ error: "Cannot delete your own account" }, 400, origin, log);

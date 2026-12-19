@@ -1458,11 +1458,17 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   /* GET /v1/exams — every exam visible to this student. Drafts are the
    *  author's workspace (never student-visible) and converted exams have
    *  rejoined the QBank as practice packs; both stay off the list. Closed
-   *  exams remain listed so released results stay reviewable. */
+   *  exams remain listed so released results stay reviewable.
+   *
+   *  An exam this student has already sat stays listed even when its cohort
+   *  is no longer theirs: moving a student between cohorts does not un-take
+   *  their exams, and a sitting that vanishes from the hub reads as a lost
+   *  result. The extra row is read-only by construction — /start still gates
+   *  on the CURRENT cohort, so it can only be opened, never retaken. */
   if (request.method === "GET" && path === "/v1/exams") {
     const rows = await examDb(env).prepare(
-      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE e.status IN ('active','closed') AND COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ? ORDER BY e.created_at DESC LIMIT 200"
-    ).bind(session.user.cohort_id?.trim() || "default").all<any>();
+      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE e.status IN ('active','closed') AND (COALESCE(NULLIF(trim(e.cohort_id), ''), 'default') = ? OR e.id IN (SELECT exam_id FROM exam_attempts WHERE user_id = ?)) ORDER BY e.created_at DESC LIMIT 200"
+    ).bind(session.user.cohort_id?.trim() || "default", session.user.id).all<any>();
     const exams = rows.results ?? [];
     let mine: any[] = [];
     if (exams.length > 0) {
