@@ -1,8 +1,16 @@
 name: CI
 
 on:
+  # dev is where everything lands, so a push to it has to be tested without
+  # anyone remembering to dispatch this by hand. That is roughly seven runner
+  # minutes per push: about two for the frontend (npm ci, lint, typecheck and
+  # next build, whose prebuild is 141 steps), under one for the worker, and
+  # three to four for the native job (core tests, app tests, a release build and
+  # the command-line proof). Nothing here needs a secret, so nothing is excluded
+  # by condition; a run superseded by a newer push is cancelled by the
+  # concurrency group below.
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
