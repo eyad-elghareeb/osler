@@ -124,7 +124,6 @@ export const RATE_LIMIT_MAX = {
   // start/submit per attempt. 240/min is sized for an exam hall sharing one
   // isolate — the per-USER key means one student can never crowd out another.
   "exam_user": 240,
-  "search": 30,
   // Per-MCP-token budget, checked in addition to the shared per-IP "admin"
   // bucket below. The IP bucket alone means every agent token that happens
   // to call out from the same egress IP (a hosted agent platform, a shared

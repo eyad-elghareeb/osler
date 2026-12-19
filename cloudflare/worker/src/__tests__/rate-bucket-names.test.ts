@@ -52,7 +52,6 @@ const SPENT: RateLimitBucket[] = [
   "qstats_read",
   "qstats_user",
   "realtime",
-  "search",
   "sync_ip",
   "sync_user",
   "ticket",

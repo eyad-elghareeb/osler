@@ -3913,53 +3913,6 @@ async function regenerateManifestForScope(
  * worker imports, so unit tests exercise the real implementation directly. */
 
 /* validateContent is imported from ./content-validation.ts — see above. */
-/* ── Search handler (M8) ── */
-async function handleSearch(request: Request, env: Env, session: Session, log: Logger): Promise<Response> {
-  const q = (new URL(request.url).searchParams.get("q") || "").trim();
-  if (!q || q.length < 2) return json({ error: "Query must be at least 2 characters" }, 400, "", log);
-  const types = (new URL(request.url).searchParams.get("types") || "content,users,audit").split(",");
-  const results: Record<string, any[]> = {};
-  const like = `%${escapeLike(q)}%`;
-  const queries: Array<Promise<void>> = [];
-  if (types.includes("content")) {
-    // Non-admins never see an unpublished pack title here. A draft is staff
-    // work in progress; a content admin may find his own (he can already list
-    // them), and a student sees only what is published.
-    // A student searches the cohort they are reading, not every cohort the
-    // deployment holds: a pack title is content. Staff keep the cross-cohort
-    // view the Content Studio is built around.
-    const cohortScope = contentSearchCohortScope({
-      staff: isAdminOrContent(session),
-      userCohort: session.user.cohort_id,
-      current: env.COHORT ?? DEFAULT_COHORT,
-      instanceDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
-    });
-    const contentScope = isAdmin(session)
-      ? { clause: "", params: [] as unknown[] }
-      : session.user.role === "content_admin"
-        ? { clause: " AND (status = 'published' OR created_by = ?)", params: [session.user.id] as unknown[] }
-        : { clause: " AND status = 'published'" + cohortScope.clause, params: cohortScope.params as unknown[] };
-    queries.push((async () => {
-      const rows = await env.DB.prepare("SELECT id as uid, title, content_type as type, status, updated_at FROM content_objects WHERE (title LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\')" + contentScope.clause + " ORDER BY updated_at DESC LIMIT 20").bind(like, like, ...contentScope.params).all();
-      results.content = rows.results || [];
-    })());
-  }
-  if (types.includes("users")) {
-    queries.push((async () => {
-      const rows = await env.DB.prepare("SELECT id, username, display_name, role, created_at FROM users WHERE username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 20").bind(like, like, like).all();
-      results.users = rows.results || [];
-    })());
-  }
-  if (types.includes("audit")) {
-    queries.push((async () => {
-      const rows = await env.DB.prepare("SELECT a.id, a.action, a.target_id, a.created_at, u.username as actor_username FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id WHERE a.action LIKE ? ESCAPE '\\' OR a.target_id LIKE ? ESCAPE '\\' ORDER BY a.created_at DESC LIMIT 20").bind(like, like).all();
-      results.audit = rows.results || [];
-    })());
-  }
-  await Promise.all(queries);
-  return json(results, 200, "", log);
-}
-
 /* ── Analytics helpers ── */
 
 /** What a caller is told when the credential it presented belongs to another
@@ -11505,20 +11458,6 @@ export default {
           return json({ error: "This verification link is invalid or expired" }, 400, origin, log);
         }
         return json({ ok: true, verified: true }, 200, origin, log);
-      }
-
-      // ── Search (M8) ──
-      if (request.method === "GET" && url.pathname === "/v1/search") {
-        const session = await requireUser(request, env, ctx);
-        if (!session) return json({ error: "Authentication required" }, 401, origin, log);
-        // users/audit scopes are privileged recon — students get content only.
-        const requestedTypes = (url.searchParams.get("types") || "content").split(",");
-        const privileged = isAdmin(session);
-        const types = requestedTypes.filter((t) => t === "content" || (privileged && (t === "users" || t === "audit")));
-        if (!types.includes("content")) url.searchParams.set("types", privileged ? requestedTypes.join(",") : "");
-        else url.searchParams.set("types", types.join(","));
-        if (!rateLimit(ip, "search")) return json({ error: "Too many requests" }, 429, origin, log);
-        return handleSearch(request, env, session, log);
       }
 
       // ── Guest content credential (pre-auth) ──

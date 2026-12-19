@@ -106,14 +106,22 @@ equal(
 
 /* ── 5. The handler asks ────────────────────────────────────────────────── */
 
+// The route that serves /v1/search is the content-search handler: it authorizes
+// through the same gate as the content files, then hands the request to
+// search-index.ts. That module is where the cohort filter is applied, so this
+// section reads both files rather than one dead copy of the query.
 const worker = readFileSync("cloudflare/worker/src/index.ts", "utf8");
-const searchAt = worker.indexOf("async function handleSearch(");
-check("the search handler exists", searchAt >= 0);
-const searchBody = searchAt >= 0 ? worker.slice(searchAt, worker.indexOf("\n/* ── Analytics helpers ──", searchAt)) : "";
-check("the handler builds a cohort scope", searchBody.includes("contentSearchCohortScope("));
-check("the handler passes the request's cohort", searchBody.includes("env.COHORT ?? DEFAULT_COHORT"));
-check("the handler passes the student's cohort", searchBody.includes("userCohort: session.user.cohort_id"));
-check("the student branch appends the clause", searchBody.includes('" AND status = \'published\'" + cohortScope.clause'));
+const routeAt = worker.indexOf('url.pathname === "/v1/search"');
+check("the Worker registers GET /v1/search", routeAt >= 0);
+const routeBody = routeAt >= 0 ? worker.slice(routeAt, routeAt + 1800) : "";
+check("the route authorizes before it searches", routeBody.includes("contentAccessGranted("));
+check("the route runs the index query", routeBody.includes("searchContent(env, { query"));
+check("there is exactly one /v1/search route", worker.split('url.pathname === "/v1/search"').length - 1 === 1);
+
+const index = readFileSync("cloudflare/worker/src/search-index.ts", "utf8");
+check("the index resolves the request's cohort", index.includes("COHORT ?? DEFAULT_COHORT"));
+check("every index read filters on cohort_id", (index.match(/cohort_id = \?/g) || []).length >= 3);
+check("the state key is per cohort", index.includes("PRIMARY KEY (cohort_id, category)"));
 
 /* ── The page that documents this must describe what the code does ──────── */
 
