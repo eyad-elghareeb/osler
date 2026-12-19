@@ -972,6 +972,24 @@ function attemptPublicScoped(row: any, released: boolean) {
   return released ? pub : { ...pub, scorePercent: null, correctCount: null, totalQuestions: null };
 }
 
+/** The same gate for a score that is not an attempt row — the list routes'
+ *  "best result" card and the tracker's result rows. Those two used to carry
+ *  scorePercent/correctCount/totalQuestions straight out of the attempt row,
+ *  so a student who submitted could read their own score from
+ *  GET /v1/exams/results or GET /v1/exams while the exam was still unreleased,
+ *  even though the submit response and /result both withheld it. One gate,
+ *  applied to every student-facing score, is what keeps that from drifting
+ *  again: a new list surface either goes through here or it is a bug.
+ *
+ *  Everything that is NOT the score survives, so the client can still say
+ *  "submitted, results pending": attemptId, submittedAt, gradingStatus and the
+ *  release flag all stay. */
+function releaseScopedScore<
+  T extends { scorePercent: number | null; correctCount: number | null; totalQuestions: number | null },
+>(value: T, released: boolean): T {
+  return released ? value : { ...value, scorePercent: null, correctCount: null, totalQuestions: null };
+}
+
 /* ── Database routing (dedicated exams DB ONLY) ────────────────────────── */
 
 /**
@@ -1430,7 +1448,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
         .filter((a) => (a.status === "submitted" || a.status === "expired") && a.score_percent != null)
         .sort((a, b) => Number(b.score_percent) - Number(a.score_percent));
       const best = scored.length > 0
-        ? {
+        ? releaseScopedScore({
             attemptId: scored[0].id,
             scorePercent: Number(scored[0].score_percent),
             correctCount: Number(scored[0].correct_count),
@@ -1438,7 +1456,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
             submittedAt: Number(scored[0].submitted_at ?? scored[0].started_at),
             passingPercent: row.passing_percent == null ? null : Number(row.passing_percent),
             gradingStatus: scored[0].grading_status ?? "auto",
-          }
+          }, row.released_at != null)
         : null;
       return examPublic(row, { attempts: mineAttempts.length, active: active ? { id: active.id, deadlineAt: Number(active.deadline_at), startedAt: Number(active.started_at), attemptNumber: Number(active.attempt_number) } : null, best });
     });
@@ -1461,7 +1479,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
        WHERE a.user_id = ? AND a.status != 'abandoned' AND e.status != 'draft' AND e.status != 'converted'
        ORDER BY COALESCE(a.submitted_at, a.started_at) DESC LIMIT 200`
     ).bind(session.user.id).all<any>();
-    const results = (rows.results ?? []).map((r) => ({
+    const results = (rows.results ?? []).map((r) => releaseScopedScore({
       attemptId: r.id,
       examId: r.exam_id,
       title: r.exam_title,
@@ -1479,7 +1497,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
       gradingStatus: r.grading_status ?? "auto",
       status: r.status as "in_progress" | "submitted" | "expired",
       examReleased: !!Number(r.exam_released),
-    }));
+    }, !!Number(r.exam_released)));
     return json({ results, serverTime: ctx.now() }, 200, origin, log);
   }
 
