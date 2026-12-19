@@ -2357,6 +2357,9 @@ export interface AdminBillingPlan {
   id: string;
   name: string;
   priceLabel: string;
+  /** The AI promise in the unit the admin types: answers a day. The Worker maps
+   *  it to a token budget; this screen never sends one. */
+  answersPerDay?: number;
   aiAllowance?: { tokensPerDay?: number; usdPerDay?: number };
   storageBytes?: number;
   packIds?: string[];
