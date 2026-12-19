@@ -12,17 +12,46 @@ What replaced what:
 | Tauri window + `frontend/` HTML | egui window, one binary |
 | `src/bin/osler.rs`, the console program | `src/bin/osler.rs`, the same command, shipped in the same crate and inside the same Windows setup |
 | `cargo tauri build` installers (deb, AppImage, rpm, msi, setup.exe, macOS portable) | `packaging/windows/build-installer.ps1`, a per-user Windows setup named `osler-native-<version>-windows-x64-setup.exe` |
-| Tauri updater with a signed installer | the app's own update check (`crates/osler-core/src/desktop_update.rs`), which verifies the asset's SHA-256 from the GitHub API |
+| Tauri updater that downloads and opens a release asset | Settings > About checks for a newer release and opens its page; it does not download, verify or install the setup |
 
 The shared logic the Tauri app used to carry a copy of lives in
 [`crates/osler-core/`](../crates/osler-core/): prerequisites, GitHub, instances,
 D1 and R2, the content pipeline, and the CLI's parser.
 
-Two consequences worth knowing:
+## Moving from Tauri on Windows
 
-- The installer refuses a machine that still has the 0.5.0 app registered.
-  Uninstall it from Settings > Apps first; the instance list in
-  `%APPDATA%\com.osler.admin\instances.json` is read by the native app
-  unchanged, so nothing is lost.
-- There is no settings migration path. The 0.5.0 app's own preferences are not
-  imported; the instance list and the instance folders are what carry over.
+The native setup is a first-install installer. It refuses when Windows still
+registers the old Tauri app; it does not offer an in-place updater. Close the old
+app, keep an independent copy of `%APPDATA%\com.osler.admin\instances.json`,
+then uninstall it through Windows Settings > Apps and run the native setup.
+If the uninstaller asks whether to delete app data, keep it. Do not move or
+rename instance folders for the app upgrade. The instance list uses the same
+file and the folders are not replaced. The separate Tauri window preferences
+are not imported. The native uninstaller also leaves app data and project
+folders in place.
+
+### Saved credentials
+
+On Windows, when this build first uses a valid legacy GitHub credential
+(`%APPDATA%\osler-admin\github.json` or the selected project's
+`.osler-admin\github.json`) or Cloudflare deploy settings
+(`.osler-admin\deploy.json`), it stores and verifies the document in Windows
+Credential Manager. It then replaces that file with a marker, not another
+plaintext copy. If the save or marker replacement fails, the legacy file is
+kept and the affected operation is refused. A pre-existing marker is read
+without rewriting it. A project credential does not fall back to a different
+saved account if its own file is damaged or its Windows entry is unavailable.
+
+This is per file, not a system-wide cleanup. Old files in other projects and an
+unused global credential are not migrated until that path is used. A legacy
+`%APPDATA%\osler-admin\oauth-config.json` can still contain an OAuth client
+secret and is not used or changed by native. After retiring Tauri, review and
+rotate old credentials if they may have been backed up, synced, shared or
+committed. Replacing the live file does not erase old copies or revoke a token.
+Never attach or copy a plaintext credential file into a migration report.
+
+### Release trust
+
+Settings > About opens a release page only. A SHA-256 digest from that same
+release feed lets a downloader check that bytes arrived unchanged; it is not an
+independent publisher signature. A packaged in-place updater is not enabled.

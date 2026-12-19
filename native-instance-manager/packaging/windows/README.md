@@ -16,9 +16,12 @@ and the uninstall entry the app, the update check and Windows all read.
 
 It refuses a machine that already has the old Tauri admin app registered
 (`DisplayVersion 0.5.0`, `MainBinaryName osler-admin.exe`), because two apps
-that own the same instances is worse than a refusal. The message says to
-uninstall the old one first; the instance list it left behind is read by this
-app unchanged.
+that own the same instances is worse than a refusal. Close the old app, save
+`%APPDATA%\com.osler.admin\instances.json`, then uninstall through Windows
+Settings > Apps, keeping app data if asked. Run the native setup afterward.
+The installer does not migrate settings or credentials. The native app can
+read the same instance registry and handles saved credentials on first use;
+see [Moving from Tauri](../../../docs/desktop-app.md#moving-from-tauri-on-windows).
 
 ## Proving it
 

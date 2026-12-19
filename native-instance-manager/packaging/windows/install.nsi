@@ -3,8 +3,8 @@
 ;
 ; It is the shape the published v0.5.0 setup used - per user, no elevation, one
 ; entry under HKCU's uninstall key - so a machine that has the Tauri app is
-; recognised and left alone: that machine upgrades through the transition
-; bridge, not through a second copy beside the first.
+; recognised and left alone. This installer does not perform an in-place
+; transition. The old app must be uninstalled before first install.
 ;
 ; It writes what the rest of the app reads: InstallLocation (the folder the
 ; instance registry and the updater work from), DisplayVersion, MainBinaryName,
@@ -43,7 +43,7 @@ Section "Install"
     ; A silent run must not wait for a dialog nobody is there to close: the
     ; exit code carries the refusal, and the rehearsal asserts on it.
     IfSilent +2
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Osler Instance Manager 0.5.0 is already installed on this account. Close it, then use its own update to move to ${VERSION}: the update keeps your instances and settings. Nothing was changed."
+    MessageBox MB_OK|MB_ICONEXCLAMATION "The older Osler Instance Manager is installed. Close it, back up instances.json, then uninstall the old app from Windows Settings > Apps and run this installer again. Keep app data if asked. This installer did not remove or migrate anything."
     SetErrorLevel 2
     Quit
   ${EndIf}
