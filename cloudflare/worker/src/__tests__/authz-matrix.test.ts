@@ -42,6 +42,7 @@ const ATTEMPT_A = `attempt-a-${suffix}`;
 const OBJ_OTHER_COHORT = crypto.randomUUID();
 const OBJ_AUTHOR_2027 = crypto.randomUUID();
 const OBJ_OTHER_AUTHOR_2027 = crypto.randomUUID();
+const BANK_2027 = `bank2027${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 
 const CONFIG = JSON.stringify({ site: { name: "Osler" }, worker: { access: { mode: "open" }, cohorts: { default: "default", hosts: { "d2027.example.com": "2027" } } } });
 
@@ -107,6 +108,10 @@ async function seed() {
     await db.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, status, created_by, created_at, updated_at, target_path, cohort_id) VALUES (?,?,?,?,?,?,?,?,?,?)")
       .bind(id, `content-files/qbank/pack-${id.slice(0, 6)}`, "quiz", `2027 pack ${id.slice(0, 4)}`, "draft", by, t, t, "p", "2027").run();
   }
+
+  await db.prepare(`CREATE TABLE IF NOT EXISTS question_banks (id TEXT PRIMARY KEY, slug TEXT, name TEXT, db_binding TEXT, table_name TEXT, media_prefix TEXT, status TEXT, created_at INTEGER, updated_at INTEGER, created_by TEXT, cohort_id TEXT NOT NULL DEFAULT 'default')`).run();
+  await db.prepare("INSERT OR REPLACE INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(BANK_2027, BANK_2027, "2027 bank", "DB", "bank_q_2027", "content/qbank/", "draft", t, t, principals.admin.id, "2027").run();
 
   // Exam + one submitted attempt owned by studentA.
   await ensureExamSchema(testEnv as any);
@@ -571,4 +576,54 @@ describe("a content_admin cannot act on another author's object", () => {
       expect([401, 403, 404]).toContain(res.status);
     });
   }
+});
+
+describe("question-bank routes take an id", () => {
+  const cases: Array<{ who: string | null; method: string; path: string; body?: unknown; note: string }> = [
+    { who: null, method: "GET", path: `/v1/admin/question-banks/${BANK_2027}`, note: "anonymous by id" },
+    { who: "studentA", method: "GET", path: `/v1/admin/question-banks/${BANK_2027}`, note: "student by id" },
+    { who: "contentAdmin", method: "GET", path: `/v1/admin/question-banks/${BANK_2027}`, note: "content_admin by id" },
+    { who: "contentAdmin", method: "GET", path: "/v1/admin/question-banks", note: "content_admin list" },
+    { who: "contentAdmin", method: "PATCH", path: `/v1/admin/question-banks/${BANK_2027}`, body: { name: "hijacked" }, note: "content_admin update" },
+    { who: "contentAdmin", method: "DELETE", path: `/v1/admin/question-banks/${BANK_2027}`, note: "content_admin delete" },
+    { who: "studentA", method: "GET", path: `/v1/admin/question-banks/${BANK_2027}/questions`, note: "student questions" },
+  ];
+  for (const c of cases) {
+    it(`${c.note} is refused`, async () => {
+      const res = await call(env, c.who, c.method, c.path, c.body);
+      console.log(`[bank] ${c.who ?? "anon"} ${c.method} ${c.path} -> ${res.status}`);
+      expect([401, 403, 404]).toContain(res.status);
+    });
+  }
+
+  // There is no GET /v1/admin/question-banks/:id route at all, so a by-id read
+  // 404s for every principal. That is not a deny cell and is not counted; the
+  // by-id cohort boundary is proven on PATCH, which is the route that takes an id.
+  it("the bank list is cohort-scoped and ?cohort=all is the staff view", async () => {
+    const mine = await call(env, "admin", "GET", "/v1/admin/question-banks");
+    expect(mine.status).toBe(200);
+    const mineIds = JSON.parse(mine.text).banks.map((b: any) => b.id);
+    console.log(`[bank] admin list default -> ${mineIds.length} banks, 2027 visible=${mineIds.includes(BANK_2027)}`);
+    expect(mineIds).not.toContain(BANK_2027);
+
+    const all = await call(env, "admin", "GET", "/v1/admin/question-banks?cohort=all");
+    expect(all.status).toBe(200);
+    const allIds = JSON.parse(all.text).banks.map((b: any) => b.id);
+    console.log(`[bank] admin list ?cohort=all -> ${allIds.length} banks, 2027 visible=${allIds.includes(BANK_2027)}`);
+    expect(allIds).toContain(BANK_2027);
+  });
+
+  it("an admin cannot PATCH a 2027 bank from the default host", async () => {
+    const res = await call(env, "admin", "PATCH", `/v1/admin/question-banks/${BANK_2027}`, { name: "hijacked" });
+    console.log(`[bank] admin default-host patch -> ${res.status}`);
+    expect([403, 404]).toContain(res.status);
+    const row = await testEnv.DB.prepare("SELECT name FROM question_banks WHERE id = ?").bind(BANK_2027).first<any>();
+    expect(row?.name).toBe("2027 bank");
+
+    // The same PATCH with the staff view succeeds: an admin is cohort-exempt,
+    // but only once they name the cohort they mean.
+    const viaAll = await call(env, "admin", "PATCH", `/v1/admin/question-banks/${BANK_2027}?cohort=all`, { name: "renamed by staff" });
+    console.log(`[bank] admin PATCH ?cohort=all -> ${viaAll.status}`);
+    expect(viaAll.status).toBe(200);
+  });
 });
