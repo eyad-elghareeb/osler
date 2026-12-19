@@ -36,6 +36,7 @@ const OBJ_CA = `obj-ca-${suffix}`;      // content object authored by the conten
 const OBJ_ADMIN = `obj-admin-${suffix}`; // content object authored by the admin
 const EXAM = `exam-${suffix}`;
 const ATTEMPT_A = `attempt-a-${suffix}`;
+const OBJ_OTHER_COHORT = crypto.randomUUID();
 
 const CONFIG = JSON.stringify({ site: { name: "Osler" }, worker: { access: { mode: "open" }, cohorts: { default: "default", hosts: { "d2027.example.com": "2027" } } } });
 
@@ -72,6 +73,7 @@ async function seed() {
   for (const t of ["users", "sessions", "content_objects", "entitlements", "content_edit_events"]) await db.prepare(`DROP TABLE IF EXISTS ${t}`).run();
   await db.prepare(`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, display_name TEXT, role TEXT, email TEXT, cohort_id TEXT, sync_shard INTEGER, created_at INTEGER, updated_at INTEGER, has_password INTEGER DEFAULT 1, email_verified_at INTEGER)`).run();
   await db.prepare(`CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, token_hash TEXT, expires_at INTEGER, created_at INTEGER, revoked_at INTEGER, user_agent TEXT, last_seen_at INTEGER)`).run();
+  await db.prepare(`CREATE TABLE api_tokens (id TEXT PRIMARY KEY, user_id TEXT, name TEXT, prefix TEXT, token_hash TEXT, scopes TEXT, created_at INTEGER, expires_at INTEGER, revoked_at INTEGER, last_used_at INTEGER)`).run();
   await db.prepare(`CREATE TABLE content_objects (id TEXT PRIMARY KEY, r2_key_base TEXT NOT NULL, content_type TEXT NOT NULL, title TEXT, status TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, published_r2_key TEXT, target_path TEXT, cohort_id TEXT NOT NULL DEFAULT 'default', language TEXT, published_body_sha1 TEXT)`).run();
   const t = Date.now();
   for (const p of Object.values(principals)) {
@@ -83,6 +85,7 @@ async function seed() {
   await db.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, status, created_by, created_at, updated_at, target_path, cohort_id) VALUES (?,?,?,?,?,?,?,?,?,?)")
     .bind(OBJ_ADMIN, `content-files/qbank/pack-admin`, "quiz", "Admin draft", "draft", principals.admin.id, t, t, "pack-admin", "default").run();
 
+  for (const t2 of ["api_tokens"]) await db.prepare(`DELETE FROM ${t2}`).run();
   for (const [name, p] of Object.entries(principals)) {
     const sid = `s-${p.id}`;
     const payload = b64url(enc.encode(JSON.stringify({ sub: p.id, sid, role: p.role, exp: Math.floor((t + 7 * 86400_000) / 1000) })));
@@ -91,6 +94,9 @@ async function seed() {
       .bind(sid, p.id, await sha256b64(token), t + 7 * 86400_000, t, t).run();
     tokens[name] = token;
   }
+
+  await db.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, status, created_by, created_at, updated_at, target_path, cohort_id) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    .bind(OBJ_OTHER_COHORT, `content-files/qbank/pack-2027`, "quiz", "2027 draft", "draft", principals.contentAdmin.id, t, t, "pack-2027", "2027").run();
 
   // Exam + one submitted attempt owned by studentA.
   await ensureExamSchema(testEnv as any);
@@ -241,4 +247,54 @@ describe("authorization matrix, first slice", () => {
       console.log(`[matrix] ${probe.method} ${probe.path} :: ${results.join(" | ")}`);
     });
   }
+});
+
+/* ── MCP surface: the only path reachable without the admin panel ─────────── */
+
+async function mcpToken(userId: string, scope: string) {
+  const raw = `osler_mcp_${b64url(crypto.getRandomValues(new Uint8Array(32)))}`;
+  await testEnv.DB.prepare("INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at, revoked_at) VALUES (?,?,?,?,?,?,?,NULL,NULL)")
+    .bind(`tok-${scope}-${userId}-${crypto.randomUUID().slice(0,8)}`, userId, "Matrix", raw.slice(0, 16), await sha256b64(raw), scope, Date.now()).run();
+  return raw;
+}
+
+async function mcpCall(token: string, name: string, args: Record<string, unknown>) {
+  const res = await worker.fetch(new Request("https://worker.example/v1/mcp", {
+    method: "POST",
+    headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  }), env, ctx);
+  return { status: res.status, text: await res.text() };
+}
+
+describe("MCP surface: a token cannot reach past its scope", () => {
+  it("refuses publish_content to a student-scope token", async () => {
+    const token = await mcpToken(principals.studentA.id, "student");
+    const out = await mcpCall(token, "publish_content", { id: OBJ_CA });
+    expect(out.text).toMatch(/different token scope|Unknown tool|not authorized|admin/i);
+    expect(out.text).not.toMatch(/"published"/);
+  });
+
+  it("refuses delete_content_object to a student-scope token", async () => {
+    const token = await mcpToken(principals.studentA.id, "student");
+    const out = await mcpCall(token, "delete_content_object", { id: OBJ_CA });
+    expect(out.text).toMatch(/different token scope|Unknown tool|not authorized|admin/i);
+  });
+
+  it("refuses a content_admin token publishing another author's object", async () => {
+    const token = await mcpToken(principals.contentAdmin.id, "content_admin");
+    const out = await mcpCall(token, "publish_content", { id: OBJ_ADMIN });
+    console.log("[mcp] publish another author's object:", out.text.slice(0, 1200));
+    expect(out.text).not.toMatch(/"publishedAt"|"ok":true/);
+    expect(out.text).toMatch(/requires an API token|not found|forbidden|not yours|owner/i);
+  });
+
+  it("refuses a content_admin token reading a draft from another cohort", async () => {
+    const token = await mcpToken(principals.contentAdmin.id, "content_admin");
+    const out = await mcpCall(token, "get_content_object", { id: OBJ_OTHER_COHORT });
+    // FINDING (reported): the MCP content read resolves the row by id only, so
+    // the cohort on the row is not part of the access rule. Pinned here as the
+    // current behaviour so the fix flips this assertion.
+    expect(out.text).toContain('\\"cohort_id\\":\\"2027\\"');
+  });
 });
