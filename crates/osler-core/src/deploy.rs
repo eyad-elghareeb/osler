@@ -1017,7 +1017,7 @@ mod job_tests {
     use super::*;
 
     /// The slot is process-wide, so the tests that touch it take turns.
-    fn serial() -> std::sync::MutexGuard<'static, ()> {
+    pub(super) fn serial() -> std::sync::MutexGuard<'static, ()> {
         static M: OnceLock<Mutex<()>> = OnceLock::new();
         M.get_or_init(|| Mutex::new(()))
             .lock()
@@ -1107,6 +1107,12 @@ mod job_tests {
         clear_logs();
         assert!(lock().logs.is_empty());
         assert!(stop_requested());
+        // Put the process back the way it was found. The flag is global, so a
+        // test that leaves it set makes every later `run()` in this binary
+        // answer "Deploy cancelled by user" - a failure with nothing to do
+        // with the test that reports it.
+        lock().reset("cloudflare_pages");
+        assert!(!stop_requested(), "the stop flag does not outlive the test");
     }
 }
 
@@ -1192,6 +1198,10 @@ mod trigger_tests {
 #[cfg(test)]
 mod orchestration_tests {
     use super::*;
+    // One guard for the whole process-wide deploy slot: the stop flag lives in
+    // it, and a test that leaves it set makes the next `run()` answer
+    // "Deploy cancelled by user" whatever it was asked to do.
+    use super::job_tests::serial;
 
     fn cfg() -> Value {
         json!({
@@ -1246,6 +1256,12 @@ mod orchestration_tests {
 
     #[test]
     fn an_unsupported_provider_is_named_rather_than_silently_ignored() {
+        // The stop flag is process-wide and `run()` refuses while it is set,
+        // so this test takes the same guard as every other test that touches
+        // the slot. Without it, a stop test running alongside turns the answer
+        // into "Deploy cancelled by user" instead of the provider message, and
+        // the suite reds at random for no reason in the code under test.
+        let _turn = serial();
         let msg = unsupported_provider_message("vercel");
         assert!(msg.contains("vercel"), "{msg}");
         let root = std::env::temp_dir();
