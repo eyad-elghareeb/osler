@@ -4713,7 +4713,14 @@ async function serveCachedAdminJson(
 const CONTENT_ANALYTICS_CACHE_TTL_MS = 60_000;
 const contentAnalyticsCache = new Map<string, { at: number; data: unknown }>();
 
-async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
+/** The logical kinds this rollup aggregates. Named once so the scan predicate
+ *  and the row classification cannot drift apart. */
+const ANALYTICS_PROGRESS_KINDS = ["qbank", "flashcards"] as const;
+
+/** Exported for the regression test: the scan it builds is the thing that
+ *  broke, and a rollup only reachable through an admin route is a rollup whose
+ *  silence nobody notices. */
+export async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
   const limit = clampInt(url.searchParams.get("limit"), 20, 100);
   // Optional activity window for "top monthly learners" cards. 0 (default)
   // keeps the historical all-time panel unchanged.
@@ -4735,8 +4742,17 @@ async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
     env.DB.prepare("SELECT id, username, display_name FROM users").all<{ id: string; username: string | null; display_name: string | null }>(),
     // Segmented kinds store their records across "qbank:N" rows — records
     // are disjoint across segments, so scanning every segment row covers the
-    // whole logical kind.
-    Promise.all(syncPool.map((db) => db.prepare("SELECT user_id, kind, payload, compressed FROM progress_documents WHERE kind = 'flashcards' OR kind = 'qbank' OR kind LIKE 'qbank:%'").all<{ user_id: string; kind: string; payload: string; compressed: number }>()))
+    // whole logical kind. The predicate comes from kindRowsPredicate: written
+    // by hand it was `kind = 'flashcards' OR kind = 'qbank' OR kind LIKE
+    // 'qbank:%'`, which handled qbank's segments and silently missed every
+    // `flashcards:N` row — so this rollup undercounted flashcards for as long
+    // as flashcards has been segmented.
+    Promise.all(syncPool.map((db) => {
+      const scan = kindRowsPredicate(ANALYTICS_PROGRESS_KINDS);
+      return db.prepare(`SELECT user_id, kind, payload, compressed FROM progress_documents WHERE ${scan.sql}`)
+        .bind(...scan.binds)
+        .all<{ user_id: string; kind: string; payload: string; compressed: number }>();
+    }))
       .then((parts) => ({ results: parts.flatMap((part) => part.results || []) })),
   ]);
 
@@ -4758,7 +4774,8 @@ async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
       const json = row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
       records = JSON.parse(json);
     } catch { continue; }
-    const isFlashcard = row.kind === "flashcards";
+    // The row is `flashcards` or `flashcards:N`; compare the LOGICAL kind.
+    const isFlashcard = baseKindOfRow(row.kind) === "flashcards";
     for (const [key, rec] of Object.entries(records || {})) {
       if (!rec || typeof rec !== "object") continue;
       let packUid: string | null;
