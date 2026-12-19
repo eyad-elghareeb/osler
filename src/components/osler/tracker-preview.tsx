@@ -266,7 +266,6 @@ export function TrackerPreviewSheet({
                     selected={selectedKeys.has(it.key)}
                     onToggle={() => onToggleRecord(it.key)}
                     t={t}
-                    locale={dateLocale(lang)}
                     lang={lang}
                   />
                 ))
