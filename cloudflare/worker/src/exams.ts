@@ -146,7 +146,12 @@ export const EXAM_RATE_BUCKET: RateLimitBucket = "exam_user";
 export const EXAM_WRITTEN_MAX_CHARS = 20_000;
 /** Choice indexes (MCQ / EMQ stem / passage question). EMQ sets can carry
  *  long shared option lists, so the cap sits well above the usual 5. */
-const EXAM_OPTION_MAX = 64;
+/** Upper bound on a question's option count, and therefore on the answer index
+ *  the routes will record. The two must be the same number: a question with more
+ *  options than this can never be answered, because normalizeAnswerMap() drops
+ *  the index before grading sees it. The parser enforces the same bound, so a
+ *  pack cannot contain a question nobody can answer. */
+const EXAM_OPTION_MAX = 200;
 /** Parsed-pack cache: per-isolate, short TTL, small. An exam hall of
  *  starts/resumes/autosaves would otherwise re-read + re-parse the draft
  *  from R2 on every request. */
@@ -335,7 +340,7 @@ export function parseExamPack(body: string | null): ExamItem[] | null {
   /* Flat MCQ questions. */
   for (const q of Array.isArray(parsed.questions) ? parsed.questions : []) {
     if (!q || typeof q !== "object" || typeof q.id !== "string") continue;
-    if (!Array.isArray(q.options) || q.options.length < 2) continue;
+    if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > EXAM_OPTION_MAX) continue;
     if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= q.options.length) continue;
     const question = validString(q.question) ?? validString(q.stem) ?? "";
     if (!question) continue;
@@ -357,7 +362,7 @@ export function parseExamPack(body: string | null): ExamItem[] | null {
     if (!set || typeof set !== "object" || typeof set.id !== "string") continue;
     const options = Array.isArray(set.options) ? set.options.filter((o: unknown) => typeof o === "string") : [];
     const stems = Array.isArray(set.stems) ? set.stems : [];
-    if (options.length < 2 || stems.length === 0) continue;
+    if (options.length < 2 || options.length > EXAM_OPTION_MAX || stems.length === 0) continue;
     const theme = validString(set.theme) ?? "";
     const instruction = validString(set.instruction);
     const setImages = validImages(set.images);
@@ -389,7 +394,7 @@ export function parseExamPack(body: string | null): ExamItem[] | null {
     const passageImages = validImages(passage.images);
     for (const q of passage.questions) {
       if (!q || typeof q !== "object" || typeof q.id !== "string") continue;
-      if (!Array.isArray(q.options) || q.options.length < 2) continue;
+      if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > EXAM_OPTION_MAX) continue;
       if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= q.options.length) continue;
       const question = validString(q.question) ?? validString(q.stem) ?? "";
       if (!question) continue;
