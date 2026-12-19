@@ -1,5 +1,7 @@
 # Osler release summary
 
+> **Historical: 7 December 2026.** This describes the branch as it stood on that date, not today's `dev`. For what has changed since, see [`updates/`](./updates/README.md).
+
 ## What is in this release
 
 This branch hardens session and account lifecycle handling, applies per-cohort

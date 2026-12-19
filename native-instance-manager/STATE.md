@@ -1,5 +1,7 @@
 # State of the transition gate
 
+> **Historical.** This describes the in-place transition that 0.6.0 removed with the Tauri app. It is kept as the record of the audit that justified that gate, not as a guide to the code that exists now; for that, see [`docs/desktop-app.md`](../docs/desktop-app.md).
+
 Updated 18 Dec 2026. Every claim here is tied to a CI run id, a commit, or a test
 name. Anything without one is reasoning, not evidence, and is marked as such.
 
