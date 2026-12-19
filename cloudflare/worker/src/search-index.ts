@@ -797,7 +797,7 @@ async function insertPackDocs(
 export async function refreshCategory(
   env: any,
   category: string,
-  opts?: { nowMs?: number; ledger?: OpLedger },
+  opts?: { nowMs?: number; ledger?: OpLedger; wall?: number },
 ): Promise<RefreshResult> {
   const db = env?.DB as D1Database | undefined;
   const result: RefreshResult = { category, packs: 0, documents: 0, deletedPacks: 0, complete: true, cappedPacks: 0 };
@@ -806,6 +806,10 @@ export async function refreshCategory(
   const nowMs = opts?.nowMs ?? Date.now();
   const ledger = opts?.ledger ?? ledgerFrom(env);
   const reserve = opReserve(ledger.cap);
+  // How far this pass may spend. The default is the ledger's own wall; a
+  // caller sweeping several categories passes a smaller one so a single large
+  // category cannot eat the whole sweep (see refreshDirtyCategories).
+  const wall = opts?.wall ?? ledger.cap - reserve;
   const cohort = cohortOf(env);
   const previous = await readStateRow(db, cohort, category);
 
@@ -841,8 +845,26 @@ export async function refreshCategory(
     const packs = manifestPacks(manifest, category);
     const seen = new Set<string>();
 
+    // The op budget is a hard wall — 40 subrequests on the free plan — so a
+    // category with more packs than one pass can read would re-read the same
+    // head every hour, never reach the tail, and never finish: the index stays
+    // permanently partial, dirty stays set, and the packs past the wall are
+    // never searchable. Rotate the starting point by the hour so successive
+    // runs cover different packs and the category converges over a few runs.
+    // The order carries no meaning, and a pack outside the window keeps the
+    // rows its last pass wrote.
+    // Only when the pass cannot reach the end: a category that fits keeps the
+    // manifest's own order, so a failing pack still fails on the same run as
+    // its neighbours and nothing about a normal refresh changes.
+    const capacity = Math.max(0, wall - ledger.used);
+    if (packs.length > capacity && packs.length > 1) {
+      const hour = Math.floor(nowMs / 3_600_000);
+      const offset = (((hour * 7) % packs.length) + packs.length) % packs.length;
+      if (offset > 0) packs.push(...packs.splice(0, offset));
+    }
+
     for (const pack of packs) {
-      if (ledger.used >= ledger.cap - reserve) {
+      if (ledger.used >= wall) {
         result.complete = false;
         break;
       }
@@ -1025,6 +1047,13 @@ export async function refreshDirtyCategories(
     return [];
   }
   const results: RefreshResult[] = [];
+  // One category can be bigger than the whole sweep's budget. With a single
+  // shared wall the first category in row order spent it, and every category
+  // behind it answered "budget" and stayed dirty — every hour, for good, so
+  // their indexes never moved again. Each dirty category now gets an equal
+  // share of what is left, so all of them make progress on every run and the
+  // per-category rotation in refreshCategory carries each one to the end.
+  const share = Math.max(1, Math.floor(Math.max(0, ledger.cap - reserve - ledger.used) / Math.max(1, rows.length)));
   for (const row of rows) {
     if (!(SEARCH_CATEGORIES as readonly string[]).includes(row.category)) continue;
     if (opts?.categories?.length && !row.dirty) continue;
@@ -1032,7 +1061,8 @@ export async function refreshDirtyCategories(
       results.push({ category: row.category, packs: 0, documents: 0, deletedPacks: 0, complete: false, cappedPacks: 0, error: "budget" });
       continue;
     }
-    results.push(await refreshCategory(env, row.category, { nowMs: opts?.nowMs, ledger }));
+    const wall = Math.min(ledger.used + share, ledger.cap - reserve);
+    results.push(await refreshCategory(env, row.category, { nowMs: opts?.nowMs, ledger, wall }));
   }
   return results;
 }
