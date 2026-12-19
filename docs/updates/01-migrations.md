@@ -1,8 +1,10 @@
 # Migrations since main
 
-Fifteen new files in `cloudflare/worker/migrations/`, 0024 to 0038. They apply in
+Sixteen new files in `cloudflare/worker/migrations/`, 0024 to 0039. They apply in
 filename order through the existing `npm run db:migrate` / `db:migrate:local`
 path; nothing here needs a manual step.
+
+The exams database is separate and has its own five files - see the last section.
 
 | # | File | What it does | Touches existing data |
 | --- | --- | --- | --- |
@@ -21,6 +23,7 @@ path; nothing here needs a manual step.
 | 0036 | `search_capped.sql` | `search_state.capped_packs`, so a partially indexed pack is reported | No (additive column) |
 | 0037 | `entitlements.sql` | Paid access: grants held by a user or a cohort, with expiry and revocation, and a partial unique index so a replayed grant extends rather than stacks | No (new table) |
 | 0038 | `question_banks_cohort.sql` | `question_banks.cohort_id`, with slug uniqueness moved to `(cohort_id, slug)` | **Yes**: rebuilds the table, because SQLite cannot drop the old `slug` UNIQUE constraint |
+| 0039 | `login_codes.sql` | `login_codes`, one row per one-time code, and its `login_codes_active` index | No (new table). Codes for signing in without a password and for proving an address before it moves. Additive, so it can apply before or after the Worker; a missing table only makes the code routes fail, never the rest. |
 
 ## The three that need care
 
@@ -60,6 +63,38 @@ OAuth exchange or from a person minting one by hand, and a hand-minted token can
 be permanent on purpose. The only durable signal is the name the exchange writes,
 `MCP · <client name>`, so the backfill matches that prefix. A hand-minted token
 deliberately named that way is caught too. The migration says so in its header.
+
+## The exams database
+
+Exam mode uses a second D1 database (`EXAMS_DB`), and it has its own migration
+folder, `cloudflare/worker/migrations-exams/`. Five files, applied in filename
+order to that database only - never the core folder to the exams database, and
+never this one to the core.
+
+| # | File | What it does | Touches existing data |
+| --- | --- | --- | --- |
+| 0001 | `exams.sql` | `exams`, `exam_attempts` and their indexes | Creates the schema on first install |
+| 0002 | `exam_folders.sql` | `exam_folders`, `exams.folder_id` | No (additive) |
+| 0003 | `exam_cohort_id.sql` | `exams.cohort_id` and its index | No (additive column) |
+| 0004 | `default_cohort_backfill.sql` | Fills `cohort_id` on existing exam rows | Yes: a data write |
+| 0005 | `exam_attempt_answer_key.sql` | `exam_attempts.answer_key`, the key an attempt was graded against | No (additive column) |
+
+**0005 needs care, and for a different reason than 0033, 0034 or 0038: it is an
+unguarded `ALTER TABLE ... ADD COLUMN`.** SQLite has no `ADD COLUMN IF NOT
+EXISTS`, so the file fails with "duplicate column name: answer_key" if the column
+is already there. The Worker creates that column itself on first use -
+`ensureExamSchema` reads `PRAGMA table_info(exam_attempts)` and runs the same
+`ALTER` when it is missing - so the two collide in exactly one order:
+
+- **Migrations first, then the Worker** (the order `docs/deployment.md` already
+  gives): 0005 adds the column, `ensureExamSchema` finds it and skips. Nothing to
+  do.
+- **Worker first**: the Worker adds the column, and the later `migrations apply`
+  fails on 0005. The database is then behind a migration that cannot be applied,
+  and the repair is a hand edit of the migration history, not a re-run.
+
+So on an instance with exam mode on, apply the exams migrations before deploying
+the Worker that needs them.
 
 ## Notes on the others
 
