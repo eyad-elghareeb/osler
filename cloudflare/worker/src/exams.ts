@@ -768,6 +768,32 @@ async function decodeBlob(data: unknown, compressed: unknown): Promise<any | nul
 /** Validate + normalize a client-supplied answer map: choice indexes for
  *  auto-graded items, capped strings for written items. Unknown keys and
  *  bad shapes are dropped — a hostile payload must never reach grading. */
+/** The slice of a pack grading needs, frozen onto the attempt at start. Only
+ *  the id, type and key travel — never the stem, options or explanation — so
+ *  the column is not a second copy of the paper. */
+function pinnedAnswerKey(pack: ExamItem[]): string {
+  return JSON.stringify(pack.map((item) => ({ id: item.id, type: item.type, correct: item.correct ?? null })));
+}
+
+function parsePinnedAnswerKey(raw: unknown): ExamItem[] | null {
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    const items = parsed
+      .filter((item: any) => item && typeof item.id === "string" && typeof item.type === "string")
+      .map((item: any) => ({
+        id: item.id,
+        type: item.type,
+        question: "",
+        correct: typeof item.correct === "number" ? item.correct : undefined,
+      }));
+    return items.length > 0 ? (items as ExamItem[]) : null;
+  } catch {
+    return null;
+  }
+}
+
 function normalizeAnswerMap(raw: unknown): Record<string, number | string> {
   const out: Record<string, number | string> = {};
   if (!raw || typeof raw !== "object") return out;
@@ -1144,6 +1170,11 @@ export function ensureExamSchema(env: ExamEnv): Promise<void> {
       const attemptCols = await db.prepare(EXAM_ATTEMPT_COLUMNS).all<any>();
       if (!(attemptCols.results ?? []).some((c) => c.name === "option_order")) {
         await db.prepare("ALTER TABLE exam_attempts ADD COLUMN option_order TEXT").run();
+      }
+      // 0005: the key an attempt started with, so a mid-attempt edit cannot
+      // re-grade answers that were right when they were given.
+      if (!(attemptCols.results ?? []).some((c) => c.name === "answer_key")) {
+        await db.prepare("ALTER TABLE exam_attempts ADD COLUMN answer_key TEXT").run();
       }
     })().then(() => undefined);
     examSchemaReady.catch(() => {
@@ -1562,8 +1593,8 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     // winner got; anything else still throws.
     try {
       await examDb(env).prepare(
-        "INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, question_order, option_order) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?, ?)"
-      ).bind(attemptId, exam.id, session.user.id, priorCount + 1, t, deadline, JSON.stringify(order), optionOrder ? JSON.stringify(optionOrder) : null).run();
+        "INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, question_order, option_order, answer_key) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?, ?, ?)"
+      ).bind(attemptId, exam.id, session.user.id, priorCount + 1, t, deadline, JSON.stringify(order), optionOrder ? JSON.stringify(optionOrder) : null, pinnedAnswerKey(pack)).run();
     } catch (error: any) {
       if (/UNIQUE constraint failed/i.test(String(error?.message ?? ""))) {
         const raced = await examDb(env).prepare(
@@ -1584,7 +1615,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const attempt = {
       id: attemptId, exam_id: exam.id, user_id: session.user.id, attempt_number: priorCount + 1,
       status: "in_progress", started_at: t, deadline_at: deadline, question_order: JSON.stringify(order),
-      option_order: optionOrder ? JSON.stringify(optionOrder) : null,
+      option_order: optionOrder ? JSON.stringify(optionOrder) : null, answer_key: pinnedAnswerKey(pack),
       answers: null, answers_compressed: null, question_results: null, question_results_compressed: null,
       score_percent: null, correct_count: null, total_questions: null, time_spent_ms: null,
       submitted_at: null, auto_submitted: 0, grading_status: "auto", graded_at: null, graded_by: null,
@@ -1657,7 +1688,24 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   /* POST /v1/exams/:id/attempts/:attemptId/submit — final submit + grading. */
   const submitMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)\/submit$/);
   if (request.method === "POST" && submitMatch) {
-    const body = await ctx.readJson(request).catch(() => ({}));
+    /* An absent body is a deliberate "submit what you have" — the client sends
+     * one when the last autosave is the final answer. A body that is present
+     * and unparseable is NOT that: treating it as empty grades the autosave
+     * and closes the attempt, so a truncated final payload would cost the
+     * student their last answers and still answer 200. Refuse it and leave the
+     * attempt open so the client can retry. */
+    const rawBody = await request.text().catch(() => "");
+    let body: any = {};
+    if (rawBody.trim()) {
+      try {
+        body = JSON.parse(rawBody);
+      } catch {
+        return json({ error: "Malformed request body" }, 400, origin, log);
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return json({ error: "Malformed request body" }, 400, origin, log);
+      }
+    }
     const exam = await getExam(ctx, submitMatch[1]);
     if (!exam) return json({ error: "Attempt not found" }, 404, origin, log);
     const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND user_id = ? AND exam_id = ?")
@@ -1786,9 +1834,12 @@ async function gradeAndStore(
   const exam = await getExam(ctx, attempt.exam_id);
   const loaded = exam ? await loadExamPack(ctx, exam) : null;
   const pack = loaded?.pack ?? [];
-  // A pack that vanished or broke after attempts started grades as 0 rather
-  // than stranding the attempt forever.
-  const verdict = gradeAttempt(pack, answers);
+  // The paper the student actually sat: the key frozen at start wins over the
+  // live pack, so an edit made while the attempt was running cannot re-grade it
+  // and cannot shrink its total. A pack that vanished or broke after attempts
+  // started still grades as 0 rather than stranding the attempt forever.
+  const pinned = parsePinnedAnswerKey(attempt.answer_key);
+  const verdict = gradeAttempt(pinned ?? pack, answers);
   const gradingStatus = verdict.writtenPending > 0 ? "pending" : "auto";
   const t = ctx.now();
   const answersBlob = await encodeBlob(answers);
