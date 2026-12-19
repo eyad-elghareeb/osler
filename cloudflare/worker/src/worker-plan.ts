@@ -31,6 +31,8 @@ export const FREE_SAFE_BUDGET = 40;
 export const PAID_BUDGET = 900;
 export const MAX_BUDGET = 900;
 const PLAN_TTL_MS = 60_000;
+const PLAN_FAILURE_RETRY_MS = 5_000;
+let retryPlanAt = 0;
 
 let planMemory: { paid: boolean; guestEpoch: number; access: AccessSettings; cohorts: CohortSettings; origins: Set<string>; emailProvider: EmailProviderChoice | null; billing: BillingSettings; at: number } | null = null;
 
@@ -60,13 +62,17 @@ export function parseEmailProvider(raw: unknown): EmailProviderChoice | null {
  *  per isolate. */
 export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
   const now = Date.now();
-  if (planMemory && now - planMemory.at < PLAN_TTL_MS) return;
+  if (planMemory && (now < retryPlanAt || now - planMemory.at < PLAN_TTL_MS)) return;
   try {
     const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown; guestEpoch?: unknown; access?: unknown; cohorts?: unknown; origins?: unknown; email?: unknown; billing?: unknown } }>(env);
     // readWorkerConfig returns null on ANY read failure. Keep the last known
     // plan in that case instead of silently dropping a paid instance to the
     // 40-op free ledger for a minute.
-    if (cfg === null && planMemory) return;
+    if (cfg === null && planMemory) {
+      retryPlanAt = Date.now() + PLAN_FAILURE_RETRY_MS;
+      return;
+    }
+    retryPlanAt = 0;
     const epoch = Number(cfg?.worker?.guestEpoch);
     planMemory = {
       paid: cfg?.worker?.paidPlan === true,
@@ -94,7 +100,9 @@ export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
       at: now,
     };
   } catch {
-    // A failed read must not change the last known plan (fail-safe).
+    // Keep the last known plan and avoid re-reading R2 on every API request
+    // while the config is unavailable. Never skip the first lookup.
+    if (planMemory) retryPlanAt = Date.now() + PLAN_FAILURE_RETRY_MS;
   }
 }
 
@@ -163,6 +171,7 @@ export function workerOpBudget(env: PlanEnv): number {
 
 /** Drop the cached flag after an admin config write. */
 export function invalidateWorkerPlan(): void {
+  retryPlanAt = 0;
   planMemory = null;
 }
 

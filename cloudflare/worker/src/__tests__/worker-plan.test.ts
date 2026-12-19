@@ -52,6 +52,28 @@ describe("plan-aware budgets", () => {
     }
   });
 
+  it("backs off failed refreshes without dropping the last known plan", async () => {
+    const now = Date.now();
+    await refreshWorkerPlan(env({ worker: { paidPlan: true } }));
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 120_000);
+    try {
+      const broken = env({});
+      const get = vi.fn(async () => { throw new Error("R2 down"); });
+      broken.CONTENT.get = get;
+      await refreshWorkerPlan(broken);
+      const initial = get.mock.calls.length;
+      expect(initial).toBeGreaterThan(0);
+      await refreshWorkerPlan(broken);
+      expect(get).toHaveBeenCalledTimes(initial);
+      expect(isPaidPlan()).toBe(true);
+      clock.mockReturnValue(now + 126_000);
+      await refreshWorkerPlan(env({}));
+      expect(isPaidPlan()).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("an admin invalidation makes the next read re-resolve the flag", async () => {
     await refreshWorkerPlan(env({ worker: { paidPlan: true } }));
     invalidateWorkerPlan();
