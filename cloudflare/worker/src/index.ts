@@ -122,6 +122,7 @@ import {
   type ChoiceCountRow,
   type ChoiceCounts,
   groupChoiceRows,
+  readLiveChoiceRows,
   qstatsMinSample,
   toPercentages,
 } from "./question-stats-aggregate";
@@ -4545,21 +4546,16 @@ async function handleQuestionStatsGet(url: URL, env: Env, origin: string, log: L
     log.warn("choice stats cache read failed — falling back to live", { error: String(error) });
   }
 
-  // Fallback for fresh installs / first 12h before the first cron run: the
-  // historical live aggregation, still gated by the min-sample rule.
-  interface StatsRow { qid: string; choice: number; options_count: number; count: number }
-  let rows: StatsRow[];
+  // Fresh installs have no cron snapshot yet. This indexed read has a
+  // fixed row budget, even though old aggregates are retained indefinitely.
   try {
-    ({ results: rows } = await telemetryDb(env).prepare(
-      "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ?"
-    ).bind(uid).all<StatsRow>());
+    const { rows, truncated } = await readLiveChoiceRows(telemetryDb(env), uid);
+    const stats = groupChoiceRows(rows, qstatsMinSample(env));
+    return json({ stats, percentages: toPercentages(stats), source: "live", truncated }, 200, origin, log);
   } catch (error: any) {
     log.error("choice stats read failed", { error: error.message });
     return json({ error: "Failed to read choice stats" }, 500, origin, log);
   }
-
-  const stats = groupChoiceRows(rows || [], qstatsMinSample(env));
-  return json({ stats, percentages: toPercentages(stats), source: "live" }, 200, origin, log);
 }
 
 /* ── Analytics read (admin only) ──

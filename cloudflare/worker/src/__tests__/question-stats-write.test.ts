@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ensureShardSchema, telemetryDb } from "../d1";
 import type { Env } from "../env";
 import { writeQuestionStats } from "../question-stats-write";
+import { readLiveChoiceRows } from "../question-stats-aggregate";
 
 async function setup(cap = 2_000) {
   const workerEnv = env as unknown as Env;
@@ -54,5 +55,24 @@ describe("choice-stat report economics (local D1)", () => {
     expect(results.sort()).toEqual([0, 1]);
     expect((await counts()).results).toHaveLength(1);
     expect(await counter()).toBe(2);
+  });
+});
+
+describe("choice-stat live fallback", () => {
+  it("keeps complete distributions only when its read page ends mid-question", async () => {
+    const { db, report } = await setup();
+    for (const [n, answers] of [
+      [1, [["a", 0, 4], ["b", 0, 4], ["c", 0, 4]]],
+      [2, [["b", 1, 4]]],
+    ] as const) {
+      await writeQuestionStats(db, { ...report, aid: `${report.aid}-${n}`, answers: [...answers] });
+    }
+    const short = await readLiveChoiceRows(db, report.uid, 2);
+    expect(short.truncated).toBe(true);
+    expect(short.rows.map((r) => r.qid)).toEqual(["a"]);
+    const exact = await readLiveChoiceRows(db, report.uid, 3);
+    expect(exact.truncated).toBe(true);
+    expect(exact.rows.map((r) => r.qid)).toEqual(["a", "b", "b"]);
+    expect(await readLiveChoiceRows(db, report.uid, 5)).toMatchObject({ truncated: false });
   });
 });

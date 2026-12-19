@@ -79,3 +79,21 @@ export function toPercentages(stats: Record<string, ChoiceCounts>): Record<strin
   }
   return out;
 }
+
+export const QBANK_STATS_LIVE_MAX_ROWS = 4096;
+
+/** The primary key is ordered by (uid, qid, choice). Read one extra row to
+ * detect truncation, and never return a question with only some choices read. */
+export async function readLiveChoiceRows(db: D1Database, uid: string, maxRows = QBANK_STATS_LIVE_MAX_ROWS): Promise<{
+  rows: ChoiceCountRow[];
+  truncated: boolean;
+}> {
+  const { results = [] } = await db.prepare(
+    "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ? ORDER BY qid, choice LIMIT ?",
+  ).bind(uid, maxRows + 1).all<ChoiceCountRow>();
+  if (results.length <= maxRows) return { rows: results, truncated: false };
+  const boundary = results[maxRows].qid;
+  const prefix = results.slice(0, maxRows);
+  while (prefix.at(-1)?.qid === boundary) prefix.pop();
+  return { rows: prefix, truncated: true };
+}
