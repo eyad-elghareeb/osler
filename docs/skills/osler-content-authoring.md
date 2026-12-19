@@ -5,7 +5,7 @@
 > carries the same content for human readers of the docs. Update BOTH when the
 > guide changes.
 
-This guide provides complete schemas, authoring patterns, MCP tool workflows, safety safeguards, and edge-case handling for creating and managing Osler medical education content.
+This guide provides complete schemas, authoring patterns, question-quality rules (§6), MCP tool workflows, safety safeguards, and edge-case handling for creating and managing Osler medical education content.
 
 ---
 
@@ -36,7 +36,7 @@ This guide provides complete schemas, authoring patterns, MCP tool workflows, sa
       ],
       "correct": 1,
       "explanation": "ST depressions in V1-V3 with tall R waves and upright T waves represent reciprocal changes of an acute posterior STEMI (LCx or RCA occlusion). Posterior leads V7-V9 should be obtained.",
-      "difficulty": "medium",
+      "difficulty": 3,
       "tags": ["ECG", "STEMI"]
     }
   ]
@@ -232,7 +232,7 @@ This guide provides complete schemas, authoring patterns, MCP tool workflows, sa
       "options": ["A", "B", "C", "D", "E"],
       "correct": 2,
       "explanation": "…",
-      "difficulty": "medium",
+      "difficulty": 3,
       "tags": ["Cardiology"]
     }
   ],
@@ -510,7 +510,104 @@ The editors resolve pack-relative images against the R2 key they are editing (dr
 
 ---
 
-## 6. Authoring Workflows for Agents
+## 6. Best practices for high-yield questions
+
+These rules govern every item this skill **composes**: new packs, rewritten items, adapted remixes, and topic requests. A verbatim import keeps its source wording (§3 #4); this section is the checklist for what we write, and the standard to resolve an unreadable, ambiguous or unkeyed import against.
+
+The user's rules come first and are not negotiable here: questions come **only from the curriculum**, repetition rates are the **real ones measured from the papers**, explanations carry **book-cropped figures** wherever a figure earns its place, and **MCQ only** where the user has asked for MCQ only. This section says how to execute those rules well. It never replaces them.
+
+It is worth the discipline because a question bank is a learning intervention, not only a measurement. Practice testing is one of only two study techniques rated high-utility across learners, materials and retention intervals (Dunlosky et al. 2013), and test-enhanced learning holds across health professions education (BEME Guide No. 48). A badly written item teaches the wrong answer as efficiently as a good one teaches the right one.
+
+### A. Item quality: ten checks every item passes
+
+1. **One testing point per item.** Decide the single concept the item assesses before writing the stem; if two points are tangled, split them into two items. The testing point comes from the blueprint, not from whatever the vignette happens to contain. *(NBME Rule 1.)*
+2. **Application, not recall of an isolated fact.** Put the fact inside a clinical or experimental scenario and ask for a decision. A one-line "which drug lowers preload" item measures recall only, and cannot reach the higher levels of Bloom's taxonomy. *(NBME Rule 2; Gottlieb et al. 2023.)*
+3. **Cover test.** With the five options covered, a prepared learner must be able to answer from the stem and lead-in alone. If the item is only answerable once the options are visible, it is cueing recognition, not testing knowledge. *(NBME Rule 3; BMJ.)*
+4. **Representative case, nothing decorative.** Build the vignette from a typical presentation for the learner's level, in a fixed order (age and sex, presenting complaint, history, examination, investigations), with every detail needed by some option and no detail included only because real life has it. Do not build an item around an atypical one-off patient: the item stops generalising. *(NBME Rule 2; BMJ stem structure; Gottlieb et al. on succinctness and cognitive load.)*
+5. **Closed, positive, single-question lead-in.** "Which of the following is the most likely diagnosis?" not "The diagnosis is:". No "EXCEPT", no "least likely", no "which statement is correct": negatives add cognitive load and usually fail the cover test. *(NBME Rules 3 and 5; BMJ; Gottlieb et al.)*
+6. **Five options, one domain, parallel form.** All options answer the same question (all diagnoses, or all next steps), in the same grammar, voice and tense, at similar length and specificity. The house count is five, the schema's standard and the format the mocks rehearse; write the fifth as a real misconception, never as filler. If a fifth genuinely plausible option cannot be written, ship four and say so in the review note: the evidence says three options cost almost nothing psychometrically, so plausibility is the constraint and the count is not. *(NBME Rule 4; BMJ; Rodriguez 2005 via Gottlieb et al.)*
+7. **One unambiguously best answer, defensible from the curriculum or a current guideline.** If two options are defensible, the item is broken, not hard. Never silently re-key a verbatim import: flag it (§3 #4). *(BMJ.)*
+8. **No technical flaws.** Every item is re-read once for the flaw table below before it is submitted. Flaws add difficulty that has nothing to do with the testing point, or let a testwise learner answer without knowing the content. *(NBME Ch. 3; BMJ; Naidoo 2023.)*
+
+   | Flaw | Fix |
+   |---|---|
+   | Vague frequency words ("usually", "often") | Replace with a number or a definite statement |
+   | Absolute terms ("always", "never") in options | Remove; they mark the option as wrong |
+   | Long, non-parallel or unevenly detailed options | Move shared wording into the lead-in; equalise length and detail |
+   | Mixed numeric formats or overlapping ranges | One format, ordered, non-overlapping |
+   | Grammatical cue (option does not fit the lead-in) | Closed lead-in; read every option directly after the stem |
+   | Word repeated from stem in the key (clang clue) | Reword; or repeat the word in every option |
+   | Collectively exhaustive subset of options | Replace one option so the subset no longer covers everything |
+   | Convergence (key components appear most often) | Balance the terms across options |
+   | "All of the above" / "None of the above" | Delete; write specific options |
+   | Negative stem ("Each of the following EXCEPT") | Rewrite positive |
+
+9. **Key position carries no information.** Order options alphabetically or numerically (or in one logical order the whole pack follows), spread the key across positions, and never place the key where a testwise learner expects it (middle of a numeric list, the longest option, the opposite pair). When the same item is served again, randomise option order. *(BMJ; Gottlieb et al.)*
+10. **The explanation teaches.** Structure it as: why the key is right, tied to the discriminating feature in the vignette; why each distractor is wrong, in option order; the rule or guideline that settles it; and a book-cropped figure wherever a figure carries the point better than words. Aim the explanation at the next question on the topic, not at this one. *(Gottlieb et al.; BMJ explanation structure; UWorld's per-option rationale is the commercial convention.)* An explanation is not decoration: practice without feedback can strengthen the wrong option, and multiple-choice practice without feedback has been shown to increase later intrusions of the false alternatives (Butler & Roediger 2008, summarised in Dunlosky et al. 2013).
+
+### B. Difficulty: easy, medium and hard
+
+- **Field and filter.** `difficulty` is an integer **1-5** on every MCQ (quiz question, EMQ stem, mixed question), rendered as `n/5`. The session filter buckets it **easy = 1-2, medium = 3, hard = 4-5** (§1). Author the integer: a word such as `"medium"` still filters, but the pool renders it as "medium/5".
+- **Difficulty is set by reasoning steps and the closeness of the distractors, never by obscurity.** The scale:
+
+  | Level | What the learner must do | Expected facility | Shape |
+  |---|---|---|---|
+  | 1-2 easy | Retrieve one fact and apply it in a familiar frame | ≥ 0.80 | One step; the key is obvious to anyone who studied the objective |
+  | 3 medium | Interpret a finding, then decide; two options stay defensible until the last step | 0.50-0.80 | Two steps; the discriminating detail sits in the vignette |
+  | 4-5 hard | Three or more steps, or a discrimination between near-identical options separated by one feature | < 0.50 | 5 = strong students still miss it often |
+
+- **The bands are house bands over the literature's usable range**, not a natural law. Preferred facility is roughly 0.3-0.8 (Naidoo 2023), and items with p above .95 or below .30 carry little information about a cohort (NBME Ch. 4). An "easy" item that everyone gets right tells you nothing; keep it only where the objective needs a foothold.
+- **Irrelevant difficulty is a defect, not a level.** Obscure content, missing data, tricky wording, long options, inconsistent units and negatives make an item hard for reasons unrelated to the testing point. A hard item is hard because the reasoning is hard. *(NBME Ch. 3.)*
+- **The label is a prediction, and the data corrects it.** On an instance with real attempts, check the question-quality metrics (n ≥ 30 to judge, n ≥ 50 plus distractor evidence before calling a distractor dead) and relabel what the cohort disagrees with. AMBOSS derives its 1-5 hammers from student performance the same way; a label nobody validates is a guess.
+- **Mix.** House default per pack: **25-35% easy, 45-55% medium, 15-25% hard**. Where the real paper's observed mix is known, that mix wins, because the pack is a rehearsal of that paper. Never ship an all-hard pack: it discriminates poorly and it teaches students that they are failing.
+- **Difficulty is per item, not per pack.** The session filter only earns its place if the labels are honest.
+
+### C. Versatility: one item, many uses
+
+- **Tag every item with system and topic, and place it in a block or chapter.** Tags drive filtering, chapters drive sessions, and both make the item findable when a later pack needs it (§1 Blocks; §Mixed Packs).
+- **Write the key as a concept, not a citation.** Not "as stated on page 412", and not an answer that depends on one book's figure. The item has to stay true when the source is reprinted or the cohort changes.
+- **Keep the vignette representative (A.4)** so the item stays valid across cohorts and is not a one-off that only works for one sitting.
+- **One vignette can carry several items:** diagnosis, next step, mechanism, complication. Write them as separate items with different lead-ins, never stacked into one stem, and never as near-duplicates of the same testing point.
+- **EMQ:** agree the shared option list first (homogeneous, at least 4 by the schema, typically 6-12), then write the stems without the lead-in, then add the lead-in. That is the order the source practice recommends, and the only order that keeps the list unbiased by any single stem. Every stem still needs its own explanation.
+- **Randomise option order when an item is served again** (repeat exposure, mastery retakes), so the answer is not remembered by position.
+- **Make the explanation self-contained enough to serve as a flashcard back or a teaching note.** That is the second life of every item you write.
+- **Avoid time-bound answers.** Where the answer depends on a guideline or a drug that will change, name the guideline in the explanation so the item can be re-checked. Re-check on the review cycle (every 2 years, sooner when the curriculum changes; Naidoo 2023).
+
+### D. Coverage: the whole curriculum, weighted like the paper
+
+- **Blueprint before writing.** List the curriculum's topics and objectives, then allocate items to them. A workable weighting is impact = frequency × implication: how often the condition appears, multiplied by how much it matters, with immediately life-threatening scoring highest. *(Naidoo 2023.)*
+- **Real repetition rates set the repeated share.** Where the finals' measured repetition is known, it decides how much of the pack is repeated material; never inflate it. *(User's rule; the rates are measured from the papers being rehearsed, in the exam analysis that sits with the exam work.)*
+- **One objective per item, recorded in tags, then count.** Every curriculum objective has at least one item, and no objective is weighted beyond its blueprint share. A coverage map is the deliverable, not a feeling.
+- **Nothing from outside the curriculum.** An item whose answer is not in the curriculum is out, even if it is true and even if it is high-yield elsewhere. *(User's rule.)*
+- **No near-duplicates.** Two items testing the same point in different words is one item with two ids: it inflates the count and misleads coverage. The analysis tool flags near-duplicates; clear those flags before submitting.
+- **Every chapter and block gets items, and block slices stay contiguous over the combined pool order** (§1 Blocks; §7 conduct rule 5).
+- **Review the coverage map, not the item count, before submitting.** N items that all test three topics is not coverage.
+
+### E. Active recall: make the learner retrieve, not recognise
+
+- **The cover test is the recall test (A.3).** If the learner can only answer by reading the options, the item measures recognition. Write the stem so the answer is formed before the options are read.
+- **Spend the difficulty in the stem's reasoning, not in the options' trickiness.** A two-step vignette with clean options forces retrieval; a one-line stem with clever distractors tests test-taking.
+- **Serve the same content in the format that demands more retrieval where the product allows it.** With corrective feedback, short-answer retrieval produced better long-term retention than multiple choice (Kang, McDermott & Roediger 2007); the explanation is the feedback that makes either format work. Keep MCQ for exam fidelity, and use written prompts and flashcards to add the harder retrieval.
+- **Feedback is not optional.** The explanation is the intervention (A.10). Practice without it can teach the wrong answer.
+- **Give the learner more than one meeting with the objective.** Spacing is the other high-utility technique (Dunlosky et al. 2013), and a bank can only space what it covers more than once (D). Do not duplicate items to achieve this: write distinct items on the same objective.
+- **No recognition shortcuts.** No cueing by grammar, length, position, repeated words or convergence, and no "all/none of the above". Each of these lets a learner answer without retrieving (A.8).
+- **Ask the question the learner will meet in practice:** "what is the most likely diagnosis", "what is the next step", "which finding is expected". Decisions, not definitions.
+
+### F. Sources
+
+- NBME, *Item-Writing Guide: Constructing Written Test Questions for the Health Sciences*, 6th ed., October 2024. Rules 1-5 (Ch. 5), technical flaws (Ch. 3), item analysis (Ch. 4). https://info.nbme.org/rs/552-QHC-046/images/NBME_Item-Writing-Guide.pdf
+- Gottlieb M, Bailitz J, Fix M, Shappell E, Wagner MJ. Educator's blueprint: A how-to guide for developing high-quality multiple-choice questions. *AEM Educ Train*. 2023;7(1):e10836. https://pmc.ncbi.nlm.nih.gov/articles/PMC9873868/
+- Hussain F, Smith P. Tips for clinicians on writing single best answer questions. *BMJ Careers*, updated 16 December 2024. https://www.bmj.com/careers/article/tips-for-clinicians-on-writing-single-best-answer-questions
+- Naidoo M. The pearls and pitfalls of setting high-quality multiple choice questions for clinical medicine. *S Afr Fam Pract*. 2023;65(1):a5726. https://pmc.ncbi.nlm.nih.gov/articles/PMC10244925/
+- Dunlosky J, Rawson KA, Marsh EJ, Nathan MJ, Willingham DT. Improving students' learning with effective learning techniques: promising directions from cognitive and educational psychology. *Psychol Sci Public Interest*. 2013;14(1):4-58. https://doi.org/10.1177/1529100612453266
+- Kang SHK, McDermott KB, Roediger HL. Test format and corrective feedback modify the effect of testing on long-term retention. *Eur J Cogn Psychol*. 2007;19(4-5):528-558. https://doi.org/10.1080/09541440601056620
+- Green ML, Moeller JJ, Spak JM. Test-enhanced learning in health professions education: a systematic review. BEME Guide No. 48. *Med Teach*. 2018;40(4):337-350. https://pubmed.ncbi.nlm.nih.gov/29390949/
+- Rodriguez MC. Three options are optimal for multiple-choice items: a meta-analysis of 80 years of research. *Educ Meas Issues Pract*. 2005;24(2):3-13. https://doi.org/10.1111/j.1745-3992.2005.00006.x
+- Commercial conventions checked: UWorld USMLE Step 1 QBank, physician-written items mapped to the NBME blueprint with every option explained and content kept current (https://medical.uworld.com/usmle/usmle-step-1/); AMBOSS Qbank, psychometric review of difficulty and discrimination on every item (https://blog.amboss.com/us/amboss-qbank-psychometric-analysis), a 1-5 hammer rating derived from student performance (https://webflow.amboss.com/us/usmle/step1), and an 8-eyes editorial policy (https://support.amboss.com/hc/en-us/articles/6365572887188-AMBOSS-Content-Policy).
+
+---
+
+## 7. Authoring Workflows for Agents
 
 ### Workflow 1 — Verbatim import from a PDF (quiz/bank)
 1. `parse_pdf` on the source (or read the returned text directly when the layout is standard); transcribe EXACTLY (see safeguard #4).
@@ -521,7 +618,7 @@ The editors resolve pack-relative images against the R2 key they are editing (dr
 6. Report: item counts, errors table (if any), `warnings` you resolved, and what you did NOT transcribe (missing key, unreadable page).
 
 ### Workflow 2 — Authoring a fresh pack (explicit instruction to compose)
-Same shape as Workflow 1 but: write for the exam's house style (clinical-vignette stems, one-best-answer 5 options, explanations that teach the discriminating feature AND why the closest distractor is wrong, tagged by system + topic), difficulty spread biased to the user's stage (preclinical → mostly 1–3; clerkship → 2–4), and EMQ sets when the user asks for pattern-recognition drills. Everything still flows through `validate_content` → draft → submit.
+Same shape as Workflow 1 but: write to §6 (the ten checks in A, the difficulty scale in B), so clinical-vignette stems, one-best-answer 5 options, explanations that teach the discriminating feature AND why the closest distractor is wrong, tagged by system + topic, difficulty spread biased to the user's stage (preclinical → mostly 1–3; clerkship → 2–4) inside the mix §6 B sets, and EMQ sets when the user asks for pattern-recognition drills. Everything still flows through `validate_content` → draft → submit.
 
 ### Workflow 3 — Editing an existing pack
 1. `get_content_object` (or `get_object_diff` to see all three slots side by side); note `updated_at`.
@@ -551,10 +648,11 @@ Adding folders/files under `public/osler-content/` directly (not via MCP)? Re-ru
 3. **Never place assets outside the pack folder** the pack publishes from — students resolve bare filenames against THAT folder.
 4. **State ownership**: on a shared instance, note in your reply which objects you created/edited and their ids, so review traffic is traceable.
 5. **Respect the blocks rule every time**: it is the ONE house standard rejected by review; re-slice after every structural edit to a >20-item pack.
+6. **Run the §6 checklist before you submit**: cover test, five plausible options, one testing point, no flaw from the A.8 table, an explanation that teaches. A flagged flaw is fixed, not shipped.
 
 ---
 
-## 7. Troubleshooting & Edge Cases
+## 8. Troubleshooting & Edge Cases
 
 | Symptom | Cause | Fix |
 |---|---|---|
