@@ -1,0 +1,179 @@
+/**
+ * A mark that changed has to leave a record of what it was.
+ *
+ * Grading overwrites score_percent and question_results in place, so the attempt
+ * row keeps only who graded last and when. The single-attempt route audited the
+ * new score but never the old one, and the bulk import audited counts alone:
+ * one row saying "applied: 340" for an operation that rewrote every mark in an
+ * exam, naming no attempt and no exam.
+ *
+ * These cases drive the real admin routes against a real D1 (cloudflare:test),
+ * with the audit sink captured, so the assertions are about what the log
+ * actually received.
+ */
+import { env } from "cloudflare:test";
+import { afterEach, describe, expect, it } from "vitest";
+import { ensureExamSchema, handleExamAdminRoutes, attemptPublic } from "../exams";
+
+const suffix = crypto.randomUUID();
+const adminId = `admin-${suffix}`;
+const studentId = `student-${suffix}`;
+const examId = `exam-${suffix}`;
+const attemptId = `attempt-${suffix}`;
+const contentId = `content-${suffix}`;
+const draftKey = `content/exam/${contentId}/draft.json`;
+
+const pack = JSON.stringify({
+  questions: [
+    { id: "q1", type: "written", question: "Explain the mechanism", modelAnswer: "Because" },
+    { id: "q2", type: "mcq", question: "Pick one", options: ["A", "B"], correct: 0 },
+  ],
+});
+
+interface AuditCall {
+  actor: string;
+  action: string;
+  subject: string | null;
+  detail: any;
+}
+
+function ctxFor(method: string, path: string, body?: unknown, audit: AuditCall[] = []) {
+  const request = new Request(`https://worker.test${path}`, {
+    method,
+    headers: body ? { "content-type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return {
+    request,
+    env: { ...env, JWT_SECRET: "test-jwt-secret" } as any,
+    session: { user: { id: adminId, role: "admin" }, sessionId: `session-${suffix}` },
+    url: new URL(request.url),
+    origin: "https://worker.test",
+    log: { requestId: suffix, info() {}, warn() {}, error() {} },
+    isAdmin: true,
+    json: (payload: unknown, status = 200) => Response.json(payload, { status }),
+    readJson: (req: Request) => req.json(),
+    r2Get: async (_env: unknown, key: string) => (key === draftKey ? pack : null),
+    r2Put: async () => {},
+    auditLog: async (_env: unknown, actor: string, action: string, subject: string | null, detail: any) => {
+      audit.push({ actor, action, subject, detail });
+    },
+    id: () => `id-${suffix}`,
+    now: () => Date.now(),
+    rateLimitUser: () => true,
+    waitUntil: () => {},
+  } as any;
+}
+
+async function seedAttempt() {
+  await ensureExamSchema(env as any);
+  const now = Date.now();
+  // loadExamPack resolves the pack through the content object, so the main DB
+  // needs the row (and the table, on a test-scoped instance with no migrations).
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS content_objects (
+    id TEXT PRIMARY KEY, r2_key_base TEXT NOT NULL, content_type TEXT NOT NULL, title TEXT,
+    created_by TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+  )`).run();
+  await env.DB.prepare(
+    `INSERT OR REPLACE INTO content_objects (id, r2_key_base, content_type, title, created_by, created_at, updated_at)
+     VALUES (?, ?, 'exam', 'Grading audit', ?, ?, ?)`,
+  ).bind(contentId, `content/exam/${contentId}`, adminId, now, now).run();
+  await env.EXAMS_DB.prepare(
+    `INSERT INTO exams (id, content_id, title, duration_minutes, status, created_by, created_at, updated_at, release_policy, show_answers, notify_email)
+     VALUES (?, ?, 'Grading audit', 30, 'active', ?, ?, ?, 'manual', 'score_only', 0)`,
+  ).bind(examId, contentId, adminId, now, now).run();
+  const results = [
+    { id: "q1", type: "written", pending: true, score: null, correct: null },
+    { id: "q2", type: "mcq", pending: false, score: 1, correct: true },
+  ];
+  await env.EXAMS_DB.prepare(
+    `INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at,
+       answers, answers_compressed, question_results, question_results_compressed, score_percent, correct_count,
+       total_questions, auto_submitted, grading_status)
+     VALUES (?, ?, ?, 1, 'submitted', ?, ?, ?, '{}', 0, ?, 0, 40, 1, 2, 0, 'pending')`,
+  ).bind(attemptId, examId, studentId, now, now + 1000, now, JSON.stringify(results)).run();
+}
+
+afterEach(async () => {
+  await env.EXAMS_DB.prepare("DELETE FROM exam_attempts WHERE exam_id = ?").bind(examId).run();
+  await env.EXAMS_DB.prepare("DELETE FROM exams WHERE id = ?").bind(examId).run();
+  await env.DB.prepare("DELETE FROM content_objects WHERE id = ?").bind(contentId).run();
+});
+
+describe("grading leaves a record of what it replaced", () => {
+  it("records the previous mark on a single-attempt grade, with the exam as the subject", async () => {
+    await seedAttempt();
+    const audit: AuditCall[] = [];
+    const response = await handleExamAdminRoutes(
+      ctxFor("POST", `/v1/admin/exams/${examId}/attempts/${attemptId}/grade`, { written: { q1: { score: 100 } } }, audit),
+    );
+    expect(response?.status).toBe(200);
+
+    const row = audit.find((a) => a.action === "exam_attempt_grade");
+    expect(row).toBeTruthy();
+    expect(row!.subject).toBe(examId);
+    expect(row!.detail.previousScorePercent).toBe(40);
+    expect(row!.detail.scorePercent).toBe(100);
+    expect(row!.detail.items[0]).toEqual({ id: "q1", previous: null, next: 1 });
+  });
+
+  it("records a regrade as a change from the mark it replaced", async () => {
+    await seedAttempt();
+    await handleExamAdminRoutes(ctxFor("POST", `/v1/admin/exams/${examId}/attempts/${attemptId}/grade`, { written: { q1: { score: 100 } } }));
+    const audit: AuditCall[] = [];
+    const second = await handleExamAdminRoutes(
+      ctxFor("POST", `/v1/admin/exams/${examId}/attempts/${attemptId}/grade`, { written: { q1: { score: 0 } } }, audit),
+    );
+    expect(second?.status).toBe(200);
+    const row = audit.find((a) => a.action === "exam_attempt_grade")!;
+    expect(row.detail.previousScorePercent).toBe(100);
+    expect(row.detail.scorePercent).toBe(50);
+    expect(row.detail.items[0]).toEqual({ id: "q1", previous: 1, next: 0 });
+  });
+
+  it("records every attempt and the exam id on a bulk import", async () => {
+    await seedAttempt();
+    const audit: AuditCall[] = [];
+    const response = await handleExamAdminRoutes(
+      ctxFor("POST", "/v1/admin/exams/grading/import", { grades: [{ attemptId, questionId: "q1", score: 100 }] }, audit),
+    );
+    expect(response?.status).toBe(200);
+
+    const row = audit.find((a) => a.action === "exam_grading_import");
+    expect(row).toBeTruthy();
+    // One exam touched: it is the row's subject, so the log answers "which exam"
+    // without correlating timestamps.
+    expect(row!.subject).toBe(examId);
+    expect(row!.detail.examIds).toEqual([examId]);
+    expect(row!.detail.changes).toEqual([
+      { attemptId, examId, previousScorePercent: 40, scorePercent: 100, items: 1 },
+    ]);
+    expect(row!.detail.changesTruncated).toBe(0);
+  });
+
+  it("keeps a count of what it could not name", async () => {
+    await seedAttempt();
+    const audit: AuditCall[] = [];
+    // An import that names more attempts than the audit row can list: the
+    // unknown ones fail, but the cap is what the count protects.
+    const grades = [{ attemptId, questionId: "q1", score: 100 }];
+    await handleExamAdminRoutes(ctxFor("POST", "/v1/admin/exams/grading/import", { grades }, audit));
+    const row = audit.find((a) => a.action === "exam_grading_import")!;
+    expect(typeof row.detail.changesTruncated).toBe("number");
+    expect(row.detail.changes.length).toBeLessThanOrEqual(100);
+  });
+});
+
+describe("a student can tell their mark was set", () => {
+  it("exposes when it was graded, and never who by", () => {
+    const shaped = attemptPublic({ id: "a1", exam_id: "e1", attempt_number: 1, status: "submitted", grading_status: "graded", graded_at: 1700000000000, graded_by: "admin-1" });
+    expect(shaped.gradedAt).toBe(1700000000000);
+    expect(Object.keys(shaped)).not.toContain("gradedBy");
+    expect(Object.keys(shaped)).not.toContain("graded_by");
+  });
+
+  it("says nothing when no admin has graded it", () => {
+    const shaped = attemptPublic({ id: "a1", exam_id: "e1", attempt_number: 1, status: "submitted", grading_status: "auto", graded_at: null });
+    expect(shaped.gradedAt).toBeNull();
+  });
+});

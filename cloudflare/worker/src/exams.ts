@@ -161,6 +161,11 @@ const GRADING_EXPORT_MAX_ATTEMPTS = 500;
 /** Written grading import: hard caps per call (split larger files). */
 const GRADING_IMPORT_MAX_ATTEMPTS = 200;
 const GRADING_IMPORT_MAX_GRADES = 5000;
+/** How many per-attempt before/after records one import's audit row carries.
+ *  Past this the row keeps the count (changesTruncated) instead of the list, so
+ *  a large import still says how many marks it changed without writing a row
+ *  nobody can read. */
+const GRADING_IMPORT_MAX_AUDIT_CHANGES = 100;
 
 async function hmacHex(value: string, secret: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -934,7 +939,7 @@ function parseCohortId(value: unknown): { ok: true; value: string } | { ok: fals
   return { ok: true, value: cohortId };
 }
 
-function attemptPublic(row: any) {
+export function attemptPublic(row: any) {
   return {
     id: row.id,
     examId: row.exam_id,
@@ -951,6 +956,11 @@ function attemptPublic(row: any) {
     /** 'auto' | 'pending' | 'graded' — pending means written answers are
      *  still awaiting an admin's manual grade, so the score is provisional. */
     gradingStatus: row.grading_status ?? "auto",
+    /** When an admin last set this mark. A score can be revised after a
+     *  student has already seen it, and without this the API gave them no way
+     *  to tell that the number changed rather than their memory of it.
+     *  graded_by is deliberately absent: that is a staff id. */
+    gradedAt: row.graded_at == null ? null : Number(row.graded_at),
   };
 }
 
@@ -2123,9 +2133,27 @@ async function persistWrittenGrades(
   results: ExamVerdictItem[],
   grades: Record<string, { score: number; feedback?: string }>,
   gradedBy: string,
-): Promise<{ verdict: ExamVerdict; gradedIds: string[] }> {
+): Promise<{
+  verdict: ExamVerdict;
+  gradedIds: string[];
+  /** What this pass replaced. A grading pass overwrites score_percent and
+   *  question_results in place, so unless the caller records these the previous
+   *  mark is gone: the attempt row keeps only who graded last and when. */
+  previous: { scorePercent: number | null; items: Array<{ id: string; previous: number | null; next: number }> };
+}> {
   const { verdict, gradedIds } = applyWrittenGrades(results ?? [], grades);
-  if (gradedIds.length === 0) return { verdict, gradedIds };
+  const previous = {
+    scorePercent: attempt?.score_percent == null ? null : Number(attempt.score_percent),
+    items: gradedIds.map((id) => ({
+      id,
+      previous: (() => {
+        const before = (results ?? []).find((r) => r.id === id) as any;
+        return before && typeof before.score === "number" ? before.score : null;
+      })(),
+      next: Number((verdict.results.find((r) => r.id === id) as any)?.score ?? 0),
+    })),
+  };
+  if (gradedIds.length === 0) return { verdict, gradedIds, previous };
   const t = ctx.now();
   const resultsBlob = await encodeBlob(verdict.results);
   await examDb(ctx.env).prepare(
@@ -2148,7 +2176,7 @@ async function persistWrittenGrades(
     else adjust.push({ id, prevScore: prev.score ?? 0, nextScore: verdict.results.find((r) => r.id === id)?.score ?? 0 });
   }
   await applyQuestionStats(ctx.env, examId, verdict.results, { settleIds, adjust });
-  return { verdict, gradedIds };
+  return { verdict, gradedIds, previous };
 }
 
 /** Shared item collection for the written-grading exporters (JSON + CSV):
@@ -2752,6 +2780,8 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const touchedExams = new Set<string>();
     const errors: Array<{ attemptId: string; error: string }> = [];
     const db = examDb(env);
+    const changes: Array<{ attemptId: string; examId: string; previousScorePercent: number | null; scorePercent: number; items: number }> = [];
+    let changesTruncated = 0;
     for (const attemptId of attemptIds) {
       const attempt = await db.prepare("SELECT * FROM exam_attempts WHERE id = ?").bind(attemptId).first<any>();
       if (!attempt) {
@@ -2773,7 +2803,7 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
         continue;
       }
       const results = (await decodeBlob(attempt.question_results, attempt.question_results_compressed)) ?? [];
-      const { verdict, gradedIds } = await persistWrittenGrades(ctx, exam.id, attempt, results, byAttempt.get(attemptId)!, session.user.id);
+      const { verdict, gradedIds, previous } = await persistWrittenGrades(ctx, exam.id, attempt, results, byAttempt.get(attemptId)!, session.user.id);
       if (gradedIds.length === 0) {
         errors.push({ attemptId, error: "no_written_items_matched" });
         continue;
@@ -2781,6 +2811,15 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       applied += gradedIds.length;
       stillPendingTotal += verdict.writtenPending;
       touchedExams.add(exam.id);
+      // The import overwrites every mark it touches in place, so this list is
+      // the only record of what they were. Bounded, with the count kept for
+      // whatever falls past the cap: an import of a thousand attempts must
+      // still say how many marks it changed, even when it cannot name them all.
+      if (changes.length < GRADING_IMPORT_MAX_AUDIT_CHANGES) {
+        changes.push({ attemptId, examId: exam.id, previousScorePercent: previous.scorePercent, scorePercent: verdict.scorePercent, items: previous.items.length });
+      } else {
+        changesTruncated += 1;
+      }
     }
     // Immediate-release exams fire when their LAST written item settles —
     // checked across the whole exam, not just the imported attempts.
@@ -2790,7 +2829,20 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       const pending = await db.prepare("SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND grading_status = 'pending'").bind(examId).first<any>();
       if (Number(pending?.n ?? 0) === 0) await releaseExamInternal(ctx, fresh);
     }
-    await ctx.auditLog(env, session.user.id, "exam_grading_import", null, { applied, attempts: attemptIds.length, invalid: invalid + csvInvalid, errors: errors.length, stillPending: stillPendingTotal }, log);
+    // The exam id goes on the row: someone reading the log a term later needs
+    // to know which exam a change belongs to without correlating timestamps.
+    // One exam is the subject; a multi-exam import names them in the detail.
+    const auditExams = [...touchedExams];
+    await ctx.auditLog(env, session.user.id, "exam_grading_import", auditExams.length === 1 ? auditExams[0] : null, {
+      applied,
+      attempts: attemptIds.length,
+      invalid: invalid + csvInvalid,
+      errors: errors.length,
+      stillPending: stillPendingTotal,
+      examIds: auditExams,
+      changes,
+      changesTruncated,
+    }, log);
     return json({
       ok: true,
       applied,
@@ -3022,9 +3074,16 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const loaded = await loadExamPack(ctx, exam);
     if (!loaded) return json({ error: "The exam pack is unavailable" }, 503, origin, log);
     const results = (await decodeBlob(attempt.question_results, attempt.question_results_compressed)) ?? [];
-    const { verdict, gradedIds } = await persistWrittenGrades(ctx, examId, attempt, results, grades, session.user.id);
+    const { verdict, gradedIds, previous } = await persistWrittenGrades(ctx, examId, attempt, results, grades, session.user.id);
     if (gradedIds.length === 0) return json({ error: "None of those question ids are written items" }, 400, origin, log);
-    await ctx.auditLog(env, session.user.id, "exam_attempt_grade", examId, { attemptId: attempt.id, graded: gradedIds.length, scorePercent: verdict.scorePercent, stillPending: verdict.writtenPending }, log);
+    await ctx.auditLog(env, session.user.id, "exam_attempt_grade", examId, {
+      attemptId: attempt.id,
+      graded: gradedIds.length,
+      scorePercent: verdict.scorePercent,
+      previousScorePercent: previous.scorePercent,
+      items: previous.items,
+      stillPending: verdict.writtenPending,
+    }, log);
     // Immediate policy: the release fires when the LAST pending written item
     // across the WHOLE exam settles — the same whole-exam check the bulk
     // import uses. Grading one student must not leak the class's scores
