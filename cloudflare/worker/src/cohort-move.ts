@@ -84,13 +84,18 @@ export async function planCohortMove(input: {
       .map((row) => String(row.title ?? "an exam"));
     if (blocking.length > 0) {
       const named = blocking.slice(0, 3).join(", ");
+      // The refusal has to leave the admin with a next step, not just a no:
+      // ask the student to submit, or wait for the deadline and let the sweep
+      // close it. Both routes clear the block on their own.
+      const tail =
+        "Nothing was changed. Ask the student to submit, or wait for the attempt's deadline: the exam sweep closes it and the block clears on its own.";
       return {
         ok: false,
         code: "attempt_in_progress",
         error:
           blocking.length === 1
-            ? `This student has an exam attempt in progress (${named}). It must be submitted before the cohort changes, or it will be expired and graded from the last autosave.`
-            : `This student has ${blocking.length} exam attempts in progress (${named}). They must be submitted before the cohort changes, or they will be expired and graded from the last autosave.`,
+            ? `This student has an exam attempt in progress on ${named}, so the cohort cannot change yet. ${tail}`
+            : `This student has ${blocking.length} exam attempts in progress (${named}), so the cohort cannot change yet. ${tail}`,
         exams: blocking,
       };
     }
