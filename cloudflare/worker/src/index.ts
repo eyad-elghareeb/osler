@@ -2999,7 +2999,7 @@ function compareManifestNodes(a: any, b: any): number {
   return String(a?.title ?? "").localeCompare(String(b?.title ?? ""));
 }
 
-async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger): Promise<any> {
+export async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger): Promise<any> {
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
@@ -3278,7 +3278,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
  *  A path with a file in it collapses to its parent; a bare folder path is
  *  already the folder. Strips both keyspaces so a staged key addresses the
  *  same node it will occupy once published. */
-function manifestFolderFor(category: string, raw: string): string {
+export function manifestFolderFor(category: string, raw: string): string {
   let clean = raw.trim().replace(/^\/+|\/+$/g, "");
   for (const p of [`content-files/${category}/`, `content-staging/${category}/`]) {
     if (clean.startsWith(p)) { clean = clean.slice(p.length); break; }
@@ -3306,7 +3306,7 @@ function manifestFolderFor(category: string, raw: string): string {
 }
 
 /** The file name a touched path contributes, or null for folder-only paths. */
-function manifestFileNameFor(raw: string): string | null {
+export function manifestFileNameFor(raw: string): string | null {
   let clean = raw.trim().replace(/^\/+|\/+$/g, "");
   for (const p of ["content-files/", "content-staging/"]) {
     if (clean.startsWith(p)) { clean = clean.slice(p.length); break; }
@@ -3314,6 +3314,38 @@ function manifestFileNameFor(raw: string): string | null {
   const name = clean.split("/").pop();
   if (!name || !name.includes(".")) return null;
   return name;
+}
+
+/**
+ * Which folder must be rebuilt for a touched path, or null when the
+ * incremental result already represents it.
+ *
+ * Pure on purpose: the only non-pure part is the R2 probe, injected as
+ * `existsInR2`. That is what lets the decision be tested against the shipped
+ * function rather than a copy of it — the previous tests re-implemented this
+ * rule, and the two copies had already drifted apart (one still lacked the
+ * asset-folder handling the real one grew).
+ *
+ * The rule: a touched file that its node does not list is only a miss if the
+ * object is still in R2. Gone from R2 means the incremental pass is already
+ * correct — that is what a delete looks like.
+ */
+export type ManifestEscalation = { escalate: false } | { escalate: true; folder: string };
+
+export async function manifestEscalationFolder(
+  category: string,
+  raw: string,
+  nodes: Map<string, { files?: string[]; images?: string[] }>,
+  existsInR2: (key: string) => Promise<boolean>,
+): Promise<ManifestEscalation> {
+  const name = manifestFileNameFor(raw);
+  if (!name || isArticleMetaFileName(name)) return { escalate: false };
+  const folder = manifestFolderFor(category, raw);
+  const node = nodes.get(folder);
+  // Represented: correct, and the happy path pays no R2 subrequest.
+  if (node && ((node.files || []).includes(name) || (node.images || []).includes(name))) return { escalate: false };
+  const onDisk = await existsInR2(`content-files/${category}/${folder ? `${folder}/` : ""}${name}`);
+  return onDisk ? { escalate: true, folder } : { escalate: false };
 }
 
 /** Per-run R2 metadata budget shared across folders (one GET per file). */
@@ -3505,7 +3537,7 @@ async function buildFolderNode(
   return { node, stale };
 }
 
-async function updateManifestIncremental(env: Env, category: string, touchedPaths?: string[], ledger?: OpLedger): Promise<any> {
+export async function updateManifestIncremental(env: Env, category: string, touchedPaths?: string[], ledger?: OpLedger): Promise<any> {
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
@@ -3635,23 +3667,20 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
   // exists on disk but is absent from the manifest. That is the real failure
   // this check exists for. The HEAD costs nothing on the happy path, because
   // a represented file returns before any R2 call is made.
+  if (!env.CONTENT) return null;
+  const content = env.CONTENT;
   for (const raw of touchedPaths) {
-    const name = manifestFileNameFor(raw);
-    if (!name || isArticleMetaFileName(name)) continue;
-    const folder = manifestFolderFor(category, raw);
-    const node = flatNodes.get(folder);
-    if (node && ((node.files || []).includes(name) || (node.images || []).includes(name))) {
-      continue;
-    }
-    if (!env.CONTENT) return;
-    const onDisk = await env.CONTENT.head(`content-files/${category}/${folder ? `${folder}/` : ""}${name}`);
-    // Gone from R2: the incremental result is already correct. Leave it alone.
-    if (!onDisk) continue;
+    // One implementation of the rule, shared with its tests: the decision is
+    // manifestEscalationFolder, and this loop only acts on its answer. The
+    // result is a discriminated object rather than a folder-or-null so the
+    // category root (folder "") cannot be mistaken for "no escalation".
+    const verdict = await manifestEscalationFolder(category, raw, flatNodes, (key) => content.head(key).then((obj) => !!obj));
+    if (!verdict.escalate) continue;
     console.warn(
       `updateManifestIncremental: ${raw} exists in R2 but is absent from the ${category} manifest ` +
         `after the incremental pass; rebuilding its folder subtree`,
     );
-    await regenerateManifestForScope(env, category, folder, undefined, log);
+    await regenerateManifestForScope(env, category, verdict.folder, undefined, log);
     return;
   }
 
@@ -3682,7 +3711,7 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
 /** Rebuild the manifest tree from a flattened path→node map and persist it.
  *  Shared finalize for the incremental updater and the scoped rebuilder: reset
  *  child lists, reattach parents, roll up counts, bump the content version. */
-async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, contentOrderOverride?: Record<string, number> | null): Promise<any> {
+export async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, contentOrderOverride?: Record<string, number> | null): Promise<any> {
   if (!env.CONTENT) return null;
   const manifestKey = `content-manifests/${category}/manifest.json`;
   const parentType = CATEGORY_TYPE_MAP[category] || null;
