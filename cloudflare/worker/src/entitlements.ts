@@ -1,0 +1,417 @@
+// ---------------------------------------------------------------------------
+// Paid access: plans, entitlements and the rules that resolve them.
+//
+// Osler's access model was already two-dimensional — a deployment holds
+// cohorts, a cohort holds people, and everything a batch owns (content tree,
+// search slice, exams, invites, guest credentials) hangs off the cohort. This
+// module adds the third dimension, and nothing else: **what a person or a
+// batch has been given**, as rows, with an expiry.
+//
+// The rules, and why they are shaped this way (see docs/paid-access.md):
+//
+// 1. **Terms live in the instance config, never in a row and never in a
+//    request.** A grant names a plan id. The plan's AI allowance, storage size
+//    and price label are read from `worker.billing.plans`, which only an admin
+//    can write. A student cannot propose an allowance, a price or a plan.
+// 2. **Resolution is pure.** Given rows, the config and a clock, the answer is
+//    computed by functions with no I/O, so the rules are testable without a
+//    database and the Worker cannot grow a second, drifting copy of them.
+// 3. **Nothing costs anything until it is configured.** An instance that never
+//    sets `worker.billing` gets `EMPTY_BILLING`, every resolver returns the
+//    free defaults, and no query is made — so an install that does not sell
+//    anything behaves exactly as it did before this module existed.
+// 4. **Revocation is a column.** A revoked grant stays in the table for the
+//    audit trail and stops resolving immediately.
+// ---------------------------------------------------------------------------
+
+import type { AiAllowance } from "./ai-policy";
+
+/** A tier an operator sells. The price is a label, not a number this code
+ *  charges: payments are not wired yet, and an admin takes the money by hand
+ *  and grants the plan. Keeping it a string means no rounding, no currency
+ *  assumptions, and no code path that could bill the wrong amount. */
+export interface PlanDef {
+  id: string;
+  name: string;
+  /** Free text shown to students and to the admin, such as "2 USD / month". */
+  priceLabel: string;
+  /** What the plan raises the student's daily AI ceiling to. Absent means the
+   *  instance default applies unchanged. */
+  aiAllowance?: Partial<AiAllowance>;
+  /** What the plan raises the per-user sync budget to. Absent means the
+   *  instance default applies unchanged. */
+  storageBytes?: number;
+  /** Packs included in the plan, so a tier can bundle content without a second
+   *  grant per pack. */
+  packIds?: string[];
+}
+
+/**
+ * What a paid page does about copying, printing, selecting and the context
+ * menu. An operator's choice, not a fixed behaviour: a tutor who wants students
+ * to quote a paid pack into their notes turns these off.
+ *
+ * None of this stops a screenshot. The browser offers no way to block capture
+ * of text or a PDF (see docs/paid-access.md), so these are friction, and the
+ * only honest claim is that they make casual copying a deliberate act.
+ */
+export interface ProtectionSettings {
+  blockCopy: boolean;
+  blockPrint: boolean;
+  blockSelect: boolean;
+  blockContextMenu: boolean;
+}
+
+/** On by default for a paid pack: an operator who turns paid content on is
+ *  asking for it to be treated as paid. */
+export const DEFAULT_PROTECTION: ProtectionSettings = { blockCopy: true, blockPrint: true, blockSelect: true, blockContextMenu: true };
+
+export interface BillingSettings {
+  plans: PlanDef[];
+  /** Content packs sold on their own. A path under one of these needs an
+   *  entitlement; every other pack stays open to any student, exactly as now. */
+  paidPacks: string[];
+  protection: ProtectionSettings;
+}
+
+export const EMPTY_BILLING: BillingSettings = { plans: [], paidPacks: [], protection: DEFAULT_PROTECTION };
+
+/** Bounds on what an operator can configure, so a typo cannot mint a plan that
+ *  hands out a petabyte or an unlimited model budget. */
+export const MAX_PLANS = 12;
+export const MAX_PAID_PACKS = 200;
+export const MAX_PLAN_ID = 40;
+export const MAX_PRICE_LABEL = 60;
+export const MAX_PACK_ID = 160;
+/** 8 GiB. Above this a single user's sync documents no longer fit the D1
+ *  budget the pool is sized for, whatever the plan says. */
+export const MAX_PLAN_STORAGE_BYTES = 8 * 1024 * 1024 * 1024;
+
+const PLAN_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+function text(value: unknown, max: number): string {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function finiteNumber(value: unknown): number | null {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  return Number.isFinite(n) ? n : null;
+}
+
+/** A pack id is a content path prefix: `<category>/<pack>`. Both segments are
+ *  compared exactly, so `qbank/a` never matches `qbank/ab`. */
+function normalizePackId(value: unknown): string | null {
+  const raw = text(value, MAX_PACK_ID).replace(/^\/+/, "").replace(/\/+$/, "");
+  if (!raw || raw.includes("..") || raw.includes("\\") || raw.includes("//")) return null;
+  return raw;
+}
+
+/**
+ * Read `worker.billing` out of the instance config.
+ *
+ * Every failure is a fallback to "nothing is for sale", never a throw: a
+ * malformed plan must not take the Worker down, and the safe direction for a
+ * mistake in a payment config is to sell nothing rather than to give away
+ * everything. The same rule invite mode and the cohort map follow.
+ */
+export function parseBillingSettings(raw: unknown): BillingSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return EMPTY_BILLING;
+  const source = raw as { plans?: unknown; paidPacks?: unknown };
+  const plans: PlanDef[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(source.plans)) {
+    for (const entry of source.plans.slice(0, MAX_PLANS)) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const plan = entry as Record<string, unknown>;
+      const id = text(plan.id, MAX_PLAN_ID).toLowerCase();
+      if (!PLAN_ID.test(id) || seen.has(id)) continue;
+      seen.add(id);
+      const allowanceRaw = plan.aiAllowance && typeof plan.aiAllowance === "object" && !Array.isArray(plan.aiAllowance) ? (plan.aiAllowance as Record<string, unknown>) : null;
+      const tokensPerDay = allowanceRaw ? finiteNumber(allowanceRaw.tokensPerDay) : null;
+      const usdPerDay = allowanceRaw ? finiteNumber(allowanceRaw.usdPerDay) : null;
+      const aiAllowance: Partial<AiAllowance> = {};
+      if (tokensPerDay !== null && tokensPerDay > 0) aiAllowance.tokensPerDay = Math.floor(tokensPerDay);
+      if (usdPerDay !== null && usdPerDay > 0) aiAllowance.usdPerDay = usdPerDay;
+      const storage = finiteNumber(plan.storageBytes);
+      const packIds = Array.isArray(plan.packIds)
+        ? plan.packIds.map(normalizePackId).filter((value): value is string => value !== null).slice(0, MAX_PAID_PACKS)
+        : undefined;
+      plans.push({
+        id,
+        name: text(plan.name, 40) || id,
+        priceLabel: text(plan.priceLabel, MAX_PRICE_LABEL),
+        ...(aiAllowance.tokensPerDay || aiAllowance.usdPerDay ? { aiAllowance } : {}),
+        ...(storage !== null && storage > 0 ? { storageBytes: Math.min(Math.floor(storage), MAX_PLAN_STORAGE_BYTES) } : {}),
+        ...(packIds && packIds.length ? { packIds } : {}),
+      });
+    }
+  }
+  const paidPacks: string[] = [];
+  if (Array.isArray(source.paidPacks)) {
+    for (const entry of source.paidPacks.slice(0, MAX_PAID_PACKS)) {
+      const id = normalizePackId(entry);
+      if (id && !paidPacks.includes(id)) paidPacks.push(id);
+    }
+  }
+  return { plans, paidPacks, protection: parseProtection((source as { protection?: unknown }).protection) };
+}
+
+/** Read the four protection switches. Absent means on, for the reason above;
+ *  an explicit `false` is the only way to turn one off, so a typo cannot
+ *  quietly disable protection on a paid pack. */
+export function parseProtection(raw: unknown): ProtectionSettings {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return DEFAULT_PROTECTION;
+  const value = raw as Record<string, unknown>;
+  return {
+    blockCopy: value.blockCopy !== false,
+    blockPrint: value.blockPrint !== false,
+    blockSelect: value.blockSelect !== false,
+    blockContextMenu: value.blockContextMenu !== false,
+  };
+}
+
+/** The `x-osler-protect` value: the switches that are on, or `none`. The app
+ *  reads it from the content response itself, so the setting travels with the
+ *  bytes it applies to and a student cannot ask for a different answer. */
+export function protectionHeaderValue(protection: ProtectionSettings): string {
+  const on = [
+    protection.blockCopy ? "copy" : null,
+    protection.blockPrint ? "print" : null,
+    protection.blockSelect ? "select" : null,
+    protection.blockContextMenu ? "menu" : null,
+  ].filter((entry): entry is string => entry !== null);
+  return on.length ? on.join(",") : "none";
+}
+
+/** True when this instance sells anything at all. The hot paths check this
+ *  first so an install with no billing configured pays neither a query nor a
+ *  branch it did not have before. */
+export function billingEnabled(billing: BillingSettings): boolean {
+  return billing.plans.length > 0 || billing.paidPacks.length > 0;
+}
+
+/**
+ * The pack a content path belongs to: the first two path segments.
+ *
+ * `qbank/2026-cardio/01.json` is the pack `qbank/2026-cardio`; a path with a
+ * single segment is its own pack. Returns null for anything that is not a
+ * well-formed path, which the caller treats as "not a paid pack" and lets the
+ * existing 404 handling deal with.
+ */
+export function packIdFromContentPath(path: string): string | null {
+  const clean = (path || "").replace(/^\/+/, "");
+  if (!clean || clean.includes("..")) return null;
+  const segments = clean.split("/").filter(Boolean);
+  if (!segments.length) return null;
+  return segments.length === 1 ? segments[0] : `${segments[0]}/${segments[1]}`;
+}
+
+/** Whether a pack is sold on its own. Exact match, never a prefix: a paid pack
+ *  must not accidentally gate a sibling whose id merely starts with its own. */
+export function isPaidPack(billing: BillingSettings, packId: string | null): boolean {
+  return !!packId && billing.paidPacks.includes(packId);
+}
+
+export interface EntitlementRow {
+  id: string;
+  subject_type: "user" | "cohort";
+  subject_id: string;
+  kind: "plan" | "pack";
+  item_key: string;
+  source: string;
+  note: string | null;
+  granted_by: string | null;
+  granted_at: number;
+  expires_at: number | null;
+  revoked_at: number | null;
+  revoked_by: string | null;
+}
+
+/** A grant is live when it was not revoked and has not expired. A missing
+ *  expiry is "no expiry", which is what a permanent pack purchase looks like. */
+export function isLive(row: EntitlementRow, nowMs: number): boolean {
+  if (row.revoked_at) return false;
+  return row.expires_at === null || row.expires_at > nowMs;
+}
+
+export function liveRows(rows: EntitlementRow[], nowMs: number): EntitlementRow[] {
+  return rows.filter((row) => isLive(row, nowMs));
+}
+
+export interface ResolvedAccess {
+  /** The plan in force, or null for the free tier. */
+  plan: PlanDef | null;
+  /** Pack ids this person may open, whether granted directly or by the plan. */
+  packs: Set<string>;
+  /** When the current plan lapses, or null for a plan with no expiry. */
+  planExpiresAt: number | null;
+}
+
+export const NO_ACCESS: ResolvedAccess = { plan: null, packs: new Set<string>(), planExpiresAt: null };
+
+/**
+ * The access a person holds, from their own rows and their cohort's.
+ *
+ * One plan can be in force at a time. When several are live — a cohort plan
+ * and a personal upgrade, say — the one with the larger token allowance wins,
+ * and a tie goes to the newer grant, so the answer is deterministic and does
+ * not depend on row order.
+ */
+export function resolveAccess(rows: EntitlementRow[], billing: BillingSettings, nowMs: number): ResolvedAccess {
+  const live = liveRows(rows, nowMs);
+  if (!live.length) return { plan: null, packs: new Set<string>(), planExpiresAt: null };
+  const byId = new Map(billing.plans.map((plan) => [plan.id, plan]));
+  let chosen: { plan: PlanDef; row: EntitlementRow } | null = null;
+  const packs = new Set<string>();
+  for (const row of live) {
+    if (row.kind === "pack") {
+      packs.add(row.item_key);
+      continue;
+    }
+    const plan = byId.get(row.item_key);
+    // A grant that names a plan the operator has since deleted grants nothing:
+    // the config is the only source of terms, so a row cannot outlive them.
+    if (!plan) continue;
+    const tokens = plan.aiAllowance?.tokensPerDay ?? 0;
+    const best = chosen ? chosen.plan.aiAllowance?.tokensPerDay ?? 0 : -1;
+    if (!chosen || tokens > best || (tokens === best && row.granted_at > chosen.row.granted_at)) chosen = { plan, row };
+  }
+  if (chosen) {
+    for (const packId of chosen.plan.packIds ?? []) packs.add(packId);
+  }
+  return { plan: chosen?.plan ?? null, packs, planExpiresAt: chosen?.row.expires_at ?? null };
+}
+
+/** Whether a paid pack may be opened by this person. */
+export function packAllowed(access: ResolvedAccess, packId: string): boolean {
+  return access.packs.has(packId);
+}
+
+/** The per-user sync budget: the instance default, raised by a plan that says
+ *  so. A plan can only raise it, never lower it, so a misconfigured tier cannot
+ *  shrink a student's storage below what the free instance gives everyone. */
+export function storageLimitFor(base: number, access: ResolvedAccess): number {
+  const granted = access.plan?.storageBytes ?? 0;
+  return granted > base ? Math.min(granted, MAX_PLAN_STORAGE_BYTES) : base;
+}
+
+/** The daily AI ceiling: the plan's values where it sets them, the instance
+ *  default everywhere else. A plan is the only thing that can raise it. */
+export function allowanceForPlan(base: AiAllowance, access: ResolvedAccess): AiAllowance {
+  const override = access.plan?.aiAllowance ?? {};
+  return {
+    tokensPerDay: Math.max(base.tokensPerDay, override.tokensPerDay ?? 0),
+    usdPerDay: Math.max(base.usdPerDay, override.usdPerDay ?? 0),
+  };
+}
+
+/* ─────────────────────────────── storage ─────────────────────────────────── */
+
+/**
+ * Every live grant that could affect this person: their own, plus their
+ * cohort's. One statement, because this runs on request paths that already
+ * make a D1 read.
+ */
+export async function readEntitlementsForUser(db: D1Database, userId: string, cohortId: string | null): Promise<EntitlementRow[]> {
+  const cohort = (cohortId ?? "").trim();
+  const rows = await db
+    .prepare(
+      "SELECT * FROM entitlements WHERE revoked_at IS NULL AND (subject_type = 'user' AND subject_id = ?" +
+        (cohort ? " OR (subject_type = 'cohort' AND subject_id = ?)" : "") +
+        ")",
+    )
+    .bind(...(cohort ? [userId, cohort] : [userId]))
+    .all<EntitlementRow>();
+  return rows.results ?? [];
+}
+
+export interface GrantInput {
+  subjectType: "user" | "cohort";
+  subjectId: string;
+  kind: "plan" | "pack";
+  itemKey: string;
+  note: string | null;
+  expiresAt: number | null;
+}
+
+export const MAX_GRANT_DAYS = 730;
+
+/**
+ * Validate a grant an admin asked for. The plan id must exist in the current
+ * config — the config is the only place terms live, so a grant naming a plan
+ * that does not exist would be a row that silently grants nothing.
+ */
+export function parseGrant(body: unknown, billing: BillingSettings, nowMs: number): { ok: true; value: GrantInput } | { ok: false; error: string } {
+  const raw = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const subjectType = raw.subjectType === "cohort" ? "cohort" : raw.subjectType === "user" ? "user" : null;
+  if (!subjectType) return { ok: false, error: "subjectType must be user or cohort" };
+  const subjectId = text(raw.subjectId, 80);
+  if (!subjectId) return { ok: false, error: "subjectId is required" };
+  const kind = raw.kind === "pack" ? "pack" : raw.kind === "plan" ? "plan" : null;
+  if (!kind) return { ok: false, error: "kind must be plan or pack" };
+  const itemKey = kind === "plan" ? text(raw.planId, MAX_PLAN_ID).toLowerCase() : normalizePackId(raw.packId) ?? "";
+  if (!itemKey) return { ok: false, error: kind === "plan" ? "planId is required" : "packId is required" };
+  if (kind === "plan" && !billing.plans.some((plan) => plan.id === itemKey)) return { ok: false, error: "Unknown plan" };
+  let expiresAt: number | null = null;
+  const days = finiteNumber(raw.expiresInDays);
+  if (days !== null && days > 0) {
+    if (days > MAX_GRANT_DAYS) return { ok: false, error: `expiresInDays must be at most ${MAX_GRANT_DAYS}` };
+    expiresAt = nowMs + Math.floor(days * 86_400_000);
+  }
+  const note = text(raw.note, 200) || null;
+  return { ok: true, value: { subjectType, subjectId, kind, itemKey, note, expiresAt } };
+}
+
+/**
+ * Write a grant, extending the live row if one already exists for the same
+ * subject and item.
+ *
+ * Extending rather than inserting is what makes a retried admin action and a
+ * replayed payment webhook harmless: the second call moves the expiry, it does
+ * not create a second source of access. A revoked row is history and is never
+ * revived — a new grant gets a new row, so the audit trail shows both.
+ */
+export async function grantEntitlement(
+  db: D1Database,
+  input: GrantInput,
+  meta: { id: string; actorId: string; source?: string; nowMs: number },
+): Promise<{ id: string; extended: boolean }> {
+  const existing = await db
+    .prepare("SELECT id FROM entitlements WHERE subject_type = ? AND subject_id = ? AND kind = ? AND item_key = ? AND revoked_at IS NULL")
+    .bind(input.subjectType, input.subjectId, input.kind, input.itemKey)
+    .first<{ id: string }>();
+  if (existing) {
+    await db
+      .prepare("UPDATE entitlements SET expires_at = ?, granted_by = ?, granted_at = ?, note = ? WHERE id = ?")
+      .bind(input.expiresAt, meta.actorId, meta.nowMs, input.note, existing.id)
+      .run();
+    return { id: existing.id, extended: true };
+  }
+  await db
+    .prepare(
+      "INSERT INTO entitlements (id, subject_type, subject_id, kind, item_key, source, note, granted_by, granted_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(meta.id, input.subjectType, input.subjectId, input.kind, input.itemKey, meta.source ?? "manual", input.note, meta.actorId, meta.nowMs, input.expiresAt)
+    .run();
+  return { id: meta.id, extended: false };
+}
+
+/** Revoke one grant. The row stays; `revoked_at` stops it resolving. */
+export async function revokeEntitlement(db: D1Database, id: string, actorId: string, nowMs: number): Promise<boolean> {
+  const result = await db
+    .prepare("UPDATE entitlements SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL")
+    .bind(nowMs, actorId, id)
+    .run();
+  return (result.meta?.changes ?? 0) > 0;
+}
+
+/** Every grant for one subject, live and historical, newest first, for the
+ *  admin screen. Bounded: a subject with thousands of rows is a bug, not a
+ *  view. */
+export async function listEntitlements(db: D1Database, subjectType: "user" | "cohort", subjectId: string, limit = 100): Promise<EntitlementRow[]> {
+  const rows = await db
+    .prepare("SELECT * FROM entitlements WHERE subject_type = ? AND subject_id = ? ORDER BY granted_at DESC LIMIT ?")
+    .bind(subjectType, subjectId, Math.min(Math.max(limit, 1), 200))
+    .all<EntitlementRow>();
+  return rows.results ?? [];
+}

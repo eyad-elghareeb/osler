@@ -1,0 +1,163 @@
+# Paid access: the security design
+
+What this document covers: how Osler decides that a person may open a paid pack or
+use a paid AI allowance, what an operator can turn on around that, and what this
+design does **not** defend against. The first slice of the feature is on branch
+`feat/entitlements`; the rules below are the ones that slice already enforces.
+
+## The honest part: screenshots
+
+On the open web, capture of text and PDF cannot be prevented. The browser APIs
+that can black out a screen (`FairPlay`, `Widevine`, `EME` in general) cover
+protected **video and audio** only, they need a licensed pipeline per title, and
+iOS Safari exposes no equivalent for an arbitrary page. A student with a phone
+camera and a paid page has already won, and no amount of JavaScript changes that.
+
+So this design does not claim to stop copying. It does three things instead:
+
+1. **It makes the bytes hard to get without the session.** Every paid request is
+   authorised server-side, and paid bytes never sit in a shared cache.
+2. **It makes casual copying a deliberate act.** Copy, print, selection and the
+   context menu can be suppressed on a paid page, per instance.
+3. **It keeps the answer where it can be revoked.** A grant is a row; revoking it
+   takes effect on the next request, not on the next deploy.
+
+There is **no watermark** in this design. It was considered and rejected by the
+operator: a visible per-student mark on every page is a permanent tax on reading
+for a leak that a determined student leaks anyway.
+
+Detection of screen recording exists only in a native shell (`WKWebView`'s
+`isCaptured`, Android's `FLAG_SECURE`). The web app has no such signal, so
+nothing in this slice pretends to detect capture.
+
+## Threat model
+
+| Attacker | What they want | What stops them here |
+| --- | --- | --- |
+| A student who did not pay | The pack's bytes | The content gate refuses before any cache lookup; there is no unauthenticated URL |
+| A paying student | To hand the pack to their class | Paid bytes are never cached and never carry a long-lived URL; the account is the unit of access, and revocation is immediate |
+| A student in cohort A | Cohort B's paid pack | The cohort claim is checked on the credential, and the entitlement is resolved against the requester's own cohort |
+| A student with the browser console | To grant themselves a plan | Terms come from the instance config, never from the request; grants are admin-only rows |
+| A hostile admin session | To grant quietly | Every grant, extension and revoke is written to the hash-chained `admin_audit` log with the actor, the item and the expiry |
+
+## Server-side authority
+
+Every decision is made in the Worker, from data the Worker already owns:
+
+- **A request names, it never prices.** The only inputs are a plan id or a pack
+  id. The AI allowance, the storage size and the price label come from
+  `worker.billing.plans`, which only an admin can write (`PUT
+  /v1/admin/billing/plans`). A client that sends `tokensPerDay` is ignored,
+  because no code path reads it from a request.
+- **The plan is resolved on the server, per call.** `/v1/ai/chat` resolves the
+  caller's access before it checks the budget, and `/v1/content/*` resolves it
+  before it reads a byte. The browser is told the outcome, never asked for it.
+- **The refusal is a code, not a hint.** `pack_requires_purchase`,
+  `pack_needs_account`, `ai_allowance_reached`, `ai_cap_reached`. The client
+  turns each into one sentence; none of them is trusted to gate anything.
+
+## Where resolution sits
+
+The Worker already resolves a cohort on the first line of every request, from a
+config read cached for a minute per isolate (`worker-plan.ts`). Paid access rides
+the same read: `worker.billing` is parsed into that cached snapshot, so the
+content gate knows which packs are sold without a second R2 read on the hot path.
+
+The grants themselves are one indexed D1 read per request
+(`readEntitlementsForUser`: the caller's own rows plus their cohort's). It is
+skipped entirely when the instance sells nothing, so an install that never
+configures billing pays neither the query nor a new branch.
+
+Resolution is a pure function (`resolveAccess`) over rows, config and a clock, so
+the rules have one shape and a test can drive them without a database.
+
+## The order of the gate
+
+```
+credential (session | guest | media token)  →  cohort match  →  entitlement  →  cache
+```
+
+The order is the security property. `contentAccessGranted` runs before any cache
+lookup, and the paid check runs immediately after it, still before the cache. A
+cached paid pack is the one mistake that gives the product away, so:
+
+- a paid request **never reads** the shared edge cache, and
+- a paid request **never populates** it (`useEdgeCache = false`).
+
+This is not a setting. It is a correctness rule, and it is the reason the gate
+sits where it does rather than in the client.
+
+## Failure modes this design answers
+
+| Failure | Answer |
+| --- | --- |
+| A cached copy served to a non-payer | Paid paths bypass the cache in both directions; the response is `private, no-store` |
+| A revoked grant still working | Resolution ignores revoked rows on every request; nothing is cached long enough to outlive it |
+| A grant replayed (retried admin action, replayed webhook) | A partial unique index on live rows, and a grant that finds a live row extends it instead of inserting a second |
+| A student reaching another cohort's paid pack | The credential's cohort must match the request's, as it already must for any content; grants are read for the requester's own cohort only |
+| An expired subscription still working | `expires_at` is compared to the request clock on every resolution |
+| A plan deleted while grants exist | A grant names a plan id; a plan that is no longer configured grants nothing, so terms can never outlive the config |
+| A guest credential reaching a paid pack | Guests hold no grants; they get `pack_needs_account` and a sign-in prompt |
+| Staff locked out of their own paid content | `admin` and `content_admin` read across packs, as they already read across cohorts |
+| A malformed billing config | Parsing falls back to "nothing is for sale", never to "everything is free" |
+
+## The manual grant is a money path
+
+The operator's model is that a gateway is not available to every instance, so an
+admin takes payment outside the app (bank transfer, InstaPay, cash) and flips the
+entitlement by hand. That makes `POST /v1/admin/entitlements` a payment endpoint
+in everything but name, and it is treated as one:
+
+- **Admin only.** `isAdmin(session)`, the same check the config route uses.
+- **Audited.** `grant_entitlement`, `extend_entitlement` and `revoke_entitlement`
+  are written to `admin_audit`, the hash-chained log, with the actor, the
+  subject, the plan or pack, the expiry and the note. A grant with no record is
+  the failure this prevents.
+- **Bounded.** An expiry is optional but capped at 730 days; a plan id must exist
+  in the config; a pack id must be a real path.
+- **Reversible.** Revoking is a column write, so the row stays in the audit trail
+  while access stops immediately.
+
+What it does **not** yet have, and should before a gateway is wired: an
+`orders` table keyed by the provider reference with a unique constraint, so a
+replayed webhook cannot grant twice; a refund path that revokes; and a
+reconciliation screen.
+
+## What an operator can turn on
+
+`worker.billing.protection` carries four switches: `blockCopy`, `blockPrint`,
+`blockSelect`, `blockContextMenu`. They are on by default for a paid pack, an
+explicit `false` is the only way to turn one off, and the enabled set travels on
+the content response itself as `x-osler-protect` — so the setting cannot be
+changed by the browser, and a paid page and its policy always agree.
+
+## What is not defended
+
+- **Screenshots and screen recording.** Impossible on the web, by construction.
+- **A determined student who copies text by hand, or photographs the page.**
+- **A compromised Worker secret.** Whoever holds `JWT_SECRET` can mint a session;
+  the same is true of every other gate in this Worker.
+- **Payment fraud.** No gateway is wired in this slice, so there is nothing to
+  defraud yet; when one is, the webhook HMAC and idempotency rules above become
+  the control.
+- **Storage add-ons beyond the pool.** A plan can raise a user's sync budget, but
+  the D1 pool underneath is a fixed size (six shards, about 2.5 GB usable on the
+  free tier). Selling more storage than the pool holds is selling something the
+  instance cannot deliver; the operator has to size the pool first.
+
+## The first slice, in this branch
+
+- `migrations/0037_entitlements.sql`: the grant table, with the partial unique
+  index that makes a replay a no-op.
+- `src/entitlements.ts`: config parsing, pure resolution, grant/revoke/list.
+- `worker-plan.ts`: `worker.billing` parsed into the cached config read.
+- `index.ts`: the paid-pack gate and cache bypass on `/v1/content/*`, per-user
+  storage limits on sync, and four admin routes (plans, access view, grant,
+  revoke).
+- `ai.ts`: the plan's allowance replaces the default for an instance-funded call,
+  the per-student cap stops applying to a subscriber, and `/v1/ai/usage` reports
+  the plan.
+- Tests: `src/__tests__/entitlements.test.ts`.
+
+Not in this slice: the admin screen, the client-side protection hook, invites
+carrying a grant, and any payment provider.
