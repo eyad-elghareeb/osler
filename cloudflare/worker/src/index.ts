@@ -81,6 +81,7 @@ import { instanceHealth } from "./instance-health";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
+import { contentServeDecision } from "./content-serve";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import {
   SEGMENTED_KINDS,
@@ -9795,14 +9796,17 @@ function parseAuditDetail(raw: unknown): unknown {
         const buf = await asset.arrayBuffer();
         // Executable content types must download, never render inline —
         // mirrors the public /v1/content/ endpoint's force-download rule.
-        const assetExt = rel.split(".").pop()?.toLowerCase() ?? "";
-        const assetForceDownload = ["html", "htm", "svg", "js", "mjs", "xml", "xhtml"].includes(assetExt);
+        // What the object may be served as is decided here, on the serve path,
+        // because the stored type is the uploader's and this object can be
+        // reached by more than one route.
+        const assetServe = contentServeDecision(asset.httpMetadata?.contentType, rel, guessImageContentType(rel));
         return new Response(buf, {
           status: 200,
           headers: {
-            "content-type": asset.httpMetadata?.contentType ?? guessImageContentType(rel),
+            "content-type": assetServe.contentType,
             "cache-control": "no-cache",
-            ...(assetForceDownload ? { "content-disposition": `attachment; filename="${rel.split("/").pop()?.replace(/[^\w.-]/g, "_") || "download"}"` } : {}),
+            ...(assetServe.contentDisposition ? { "content-disposition": assetServe.contentDisposition } : {}),
+            ...(assetServe.contentSecurityPolicy ? { "content-security-policy": assetServe.contentSecurityPolicy } : {}),
             ...cors(origin),
             ...SECURITY_HEADERS,
           } as any,
@@ -10936,9 +10940,9 @@ export default {
             : ext === "m3u8" ? "application/vnd.apple.mpegurl" : ext === "epub" ? "application/epub+zip"
             : ext === "css" ? "text/css" : ext === "js" ? "application/javascript"
             : "application/octet-stream";
-          const forceRangeDownload = ["html", "htm", "svg", "js", "mjs", "xml", "xhtml"].includes(ext);
+          const rangeServe = contentServeDecision(rangeContentType, ext, rangeContentType);
           const rangeHeaders: Record<string, string> = {
-            "content-type": rangeContentType,
+            "content-type": rangeServe.contentType,
             "cache-control": cacheable
               ? "private, max-age=86400, immutable"
               : versionedJson
@@ -10948,7 +10952,8 @@ export default {
                   : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, stale-while-revalidate=300`,
             "accept-ranges": "bytes",
             ...(etagHeader ? { etag: etagHeader } : {}),
-            ...(forceRangeDownload ? { "content-disposition": `attachment; filename="${contentPath.split("/").pop()?.replace(/[^\w.-]/g, "_") || "download"}"` } : {}),
+            ...(rangeServe.contentDisposition ? { "content-disposition": rangeServe.contentDisposition } : {}),
+            ...(rangeServe.contentSecurityPolicy ? { "content-security-policy": rangeServe.contentSecurityPolicy } : {}),
             ...(range
               ? {
                   "content-range": `bytes ${range.start}-${range.end}/${objectSize}`,
@@ -11025,7 +11030,7 @@ export default {
         // endpoint's CSP). Force them to download instead of render so a
         // malicious/compromised content upload can never turn the Worker into
         // a script host. Images, PDFs and data files stay inline.
-        const forceDownload = ["html", "htm", "svg", "js", "mjs", "xml", "xhtml"].includes(ext);
+        const serve = contentServeDecision(contentType, ext, contentType);
         const cacheControl = cacheable
           ? "private, max-age=86400, immutable"
           : versionedJson
@@ -11034,13 +11039,14 @@ export default {
               ? `private, max-age=${ANNOUNCEMENTS_EDGE_TTL_MS / 1000}`
               : `private, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, stale-while-revalidate=300`;
         const contentHeaders: Record<string, string> = {
-          "content-type": contentType,
+          "content-type": serve.contentType,
           "cache-control": cacheControl,
           // Advertise seeking support on full responses so players issue
           // Range requests with confidence instead of downloading whole files.
           "accept-ranges": "bytes",
           ...(objEtagHeader ? { etag: objEtagHeader } : {}),
-          ...(forceDownload ? { "content-disposition": `attachment; filename="${contentPath.split("/").pop()?.replace(/[^\w.-]/g, "_") || "download"}"` } : {}),
+          ...(serve.contentDisposition ? { "content-disposition": serve.contentDisposition } : {}),
+          ...(serve.contentSecurityPolicy ? { "content-security-policy": serve.contentSecurityPolicy } : {}),
           ...cors(origin),
           ...SECURITY_HEADERS,
           ...paidHeaders,

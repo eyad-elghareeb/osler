@@ -82,6 +82,9 @@ lite/.verify/
 .pdf-inflate-cap-build/
 .epub-body-cap-build/
 .epub-remote-resources-build/
+.bundle-paths-build/
+.bundle-zip-budget-build/
+.image-upload-cap-build/
 
 # Copied from node_modules by scripts/copy-mermaid-vendor.mjs (5.7 MB).
 public/vendor/mermaid.min.js
