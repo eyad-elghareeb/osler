@@ -81,3 +81,31 @@ export function setObjectMeta(key: string, size: number, etag: string | null, t:
 export function clearObjectMetaCache(): void {
   cache.clear();
 }
+
+export type RangeMetadata =
+  | { kind: "ready"; meta: ObjectMeta; charged: boolean }
+  | { kind: "missing" }
+  | { kind: "throttled" };
+
+/** Never spend an R2 HEAD on the range path without debiting the miss budget.
+ * A cold request reuses that debit for its GET; a warm slice cache hit stays
+ * free. Length-prefixing the cohort keeps memory keys separate even when
+ * two hosts serve the same relative path. */
+export async function rangeMetadata(args: {
+  bucket: Pick<R2Bucket, "head">;
+  key: string;
+  cohort: string;
+  at: number;
+  allowMiss: () => boolean;
+}): Promise<RangeMetadata> {
+  const key = `${args.cohort.length}:${args.cohort}${args.key}`;
+  const cached = getObjectMeta(key, args.at);
+  if (cached) return { kind: "ready", meta: cached, charged: false };
+  if (!args.allowMiss()) return { kind: "throttled" };
+  const head = await args.bucket.head(args.key);
+  if (!head) return { kind: "missing" };
+  const etag = typeof head.etag === "string" && head.etag
+    ? (head.etag.startsWith('"') ? head.etag : `"${head.etag}"`)
+    : null;
+  return { kind: "ready", meta: setObjectMeta(key, head.size, etag, args.at), charged: true };
+}

@@ -126,7 +126,7 @@ import {
   toPercentages,
 } from "./question-stats-aggregate";
 import { parseHttpRange } from "./http-range";
-import { getObjectMeta, setObjectMeta } from "./media-meta";
+import { rangeMetadata } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, clearExamAssetAccessCache, type ExamRouteCtx } from "./exams";
 import { ensureExamSchema, examDb } from "./exams";
@@ -10707,7 +10707,8 @@ export default {
         // miss is a real billable read.
         // Non-range misses share the `content` budget — metered AFTER the edge
         // lookup above, so pure edge hits cost nothing. Range slices are
-        // metered separately, after their own slice-cache lookup below: one
+        // metered separately. A cold range pays before fetching metadata;
+        // a warm range pays only after its slice-cache lookup: one
         // student's video is a request storm (probe + seeks + stall
         // re-probes), and metering repeat slices would 429 a lecture hall
         // watching the same file.
@@ -10723,30 +10724,25 @@ export default {
           // cache removes the duplicate head: the first seek in an isolate reads
           // metadata once, every later seek reuses it, and `If-None-Match` can
           // 304 without touching R2 at all. See media-meta.ts.
-          const cachedMeta = getObjectMeta(r2Key, Date.now());
-          let objectSize: number;
-          let etagHeader: string | null;
-          if (cachedMeta) {
-            objectSize = cachedMeta.size;
-            etagHeader = cachedMeta.etag;
-          } else {
-            const head = await env.CONTENT.head(r2Key);
-            if (!head) {
-              const nf = json({ error: "Not found" }, 404, origin, log);
-              try {
-                const neg = new Response(nf.clone().body, {
-                  status: 404,
-                  headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `private, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
-                });
-                if (edgeEnabled) ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
-              } catch {}
-              return stampServerTiming(nf, log.startedAt, "MISS", origin);
-            }
-            objectSize = head.size;
-            const headEtag = (head as unknown as { etag?: unknown }).etag;
-            etagHeader = typeof headEtag === "string" && headEtag ? (headEtag.startsWith('"') ? headEtag : `"${headEtag}"`) : null;
-            setObjectMeta(r2Key, objectSize, etagHeader, Date.now());
+          const lookup = await rangeMetadata({
+            bucket: env.CONTENT, key: r2Key, cohort: cohortOf(env), at: Date.now(),
+            allowMiss: () => rateLimit(ip, "media"),
+          });
+          if (lookup.kind === "throttled") {
+            return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
           }
+          if (lookup.kind === "missing") {
+            const nf = json({ error: "Not found" }, 404, origin, log);
+            if (edgeEnabled && useEdgeCache) {
+              const neg = new Response(nf.clone().body, {
+                status: 404,
+                headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `private, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` },
+              });
+              ctx.waitUntil(caches.default.put(contentCacheKey, neg).catch(() => {}));
+            }
+            return stampServerTiming(nf, log.startedAt, "MISS", origin);
+          }
+          const { size: objectSize, etag: etagHeader } = lookup.meta;
           if (etagHeader && ifNoneMatch && (ifNoneMatch.trim() === "*" || ifNoneMatch.split(",").map((s) => s.trim()).includes(etagHeader))) {
             return stampServerTiming(
               new Response(null, {
@@ -10787,7 +10783,7 @@ export default {
               if (sliceHit) return stampServerTiming(sliceHit, log.startedAt, "HIT", origin);
             } catch {}
           }
-          if (!rateLimit(ip, "media")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+          if (!lookup.charged && !rateLimit(ip, "media")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
           // Malformed/multi-range → full 200 below (one GET); satisfiable →
           // one ranged GET for the bytes. The size that framed the range came
           // from the metadata cache above, so this is a SINGLE R2 operation on

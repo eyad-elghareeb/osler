@@ -4,6 +4,7 @@ import {
   MEDIA_META_TTL_MS,
   clearObjectMetaCache,
   getObjectMeta,
+  rangeMetadata,
   setObjectMeta,
 } from "../media-meta";
 
@@ -58,5 +59,29 @@ describe("object metadata cache", () => {
     // k1 is now the oldest, not k0.
     expect(getObjectMeta("k0", 0)!.size).toBe(999);
     expect(getObjectMeta("k1", 0)).toBeNull();
+  });
+});
+
+describe("range metadata economy", () => {
+  it("never sends a cold HEAD once the media budget is spent", async () => {
+    let reads = 0;
+    const head = async () => { reads++; return null; };
+    const lookup = await rangeMetadata({ bucket: { head }, key: "file", cohort: "default", at: 0, allowMiss: () => false });
+    expect(lookup).toEqual({ kind: "throttled" });
+    expect(reads).toBe(0);
+  });
+
+  it("debits one cold read and keeps warm metadata separate by cohort", async () => {
+    clearObjectMetaCache();
+    let reads = 0, charges = 0;
+    const base = {
+      key: "shared-path", at: 0,
+      bucket: { head: async () => ({ size: ++reads, etag: "v1" }) as R2Object },
+      allowMiss: () => { charges++; return true; },
+    };
+    expect(await rangeMetadata({ ...base, cohort: "first" })).toMatchObject({ kind: "ready", charged: true, meta: { size: 1, etag: '"v1"' } });
+    expect(await rangeMetadata({ ...base, cohort: "first" })).toMatchObject({ kind: "ready", charged: false, meta: { size: 1 } });
+    expect(await rangeMetadata({ ...base, cohort: "second" })).toMatchObject({ kind: "ready", charged: true, meta: { size: 2 } });
+    expect([reads, charges]).toEqual([2, 2]);
   });
 });
