@@ -37,7 +37,7 @@ function stubDb(opts: StubDbOpts = {}) {
       bind: (...args: unknown[]) => ({
         first: async () => {
           if (sql.startsWith("SELECT client_name, redirect_uris FROM mcp_oauth_clients")) {
-            return { client_name: "TestApp", redirect_uris: JSON.stringify([CALLBACK]) };
+            return { client_name: "TestApp", redirect_uris: JSON.stringify([CALLBACK, "https://app.example/mcp/callback"]) };
           }
           if (sql.startsWith("UPDATE mcp_oauth_codes SET used_at")) {
             if (claimRow === null) return null;
@@ -181,14 +181,66 @@ describe("MCP OAuth scope grants", () => {
 
   it("defaults a staff approver's unscoped request to content_admin", async () => {
     let stored: unknown;
-    const res = await handleAuthorizePost(postJson(await authParams()), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("content_admin"));
+    const res = await handleAuthorizePost(
+      postJson({ ...(await authParams()), confirm_host: "claude.ai" }),
+      stubDb({ onCodesInsert: (s) => (stored = s) }),
+      "",
+      "127.0.0.1",
+      stubHost("content_admin"),
+    );
     expect(res.status).toBe(200);
     expect(stored).toBe("content_admin");
   });
 
   it("defaults to content_admin when no scope is requested", async () => {
     let stored: unknown;
-    const res = await handleAuthorizePost(postJson(await authParams()), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("content_admin"));
+    const res = await handleAuthorizePost(
+      postJson({ ...(await authParams()), confirm_host: "claude.ai" }),
+      stubDb({ onCodesInsert: (s) => (stored = s) }),
+      "",
+      "127.0.0.1",
+      stubHost("content_admin"),
+    );
+    expect(res.status).toBe(200);
+    expect(stored).toBe("content_admin");
+  });
+
+  it("requires the same typed confirmation for content_admin, not only for admin", async () => {
+    // content_admin is not the lesser ask: it reads drafts and answer keys
+    // across the instance. Leaving the typed confirmation to `admin` alone made
+    // the cheaper-looking consent the one worth phishing for.
+    let stored: unknown = "not-written";
+    const refused = await handleAuthorizePost(
+      postJson(await authParams("content_admin")),
+      stubDb({ onCodesInsert: (s) => (stored = s) }),
+      "",
+      "127.0.0.1",
+      stubHost("content_admin"),
+    );
+    expect(refused.status).toBe(400);
+    expect(stored).toBe("not-written");
+
+    const confirmed = await handleAuthorizePost(
+      postJson({ ...(await authParams("content_admin")), confirm_host: "claude.ai" }),
+      stubDb({ onCodesInsert: (s) => (stored = s) }),
+      "",
+      "127.0.0.1",
+      stubHost("content_admin"),
+    );
+    expect(confirmed.status).toBe(200);
+    expect(stored).toBe("content_admin");
+  });
+
+  it("does not ask for a typed host when the redirect stays on this instance", async () => {
+    const own = "https://app.example/mcp/callback";
+    let stored: unknown;
+    const res = await handleAuthorizePost(
+      postJson({ client_id: "osler_mc_test", redirect_uri: own, state: "st-1", code_challenge: await b64urlChallenge("verifier-123"), code_challenge_method: "S256", scope: "content_admin" }),
+      { ...stubDb({ onCodesInsert: (s) => (stored = s) }), ALLOWED_ORIGIN: "https://app.example" } as any,
+      "https://app.example",
+      "127.0.0.1",
+      stubHost("content_admin"),
+    );
     expect(res.status).toBe(200);
     expect(stored).toBe("content_admin");
   });

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import source from "../index.ts?raw";
+import indexSource from "../index.ts?raw";
+import accessSource from "../pack-access.ts?raw";
 
 /**
  * A media token is the weakest credential the worker issues: it lives in a URL,
@@ -11,6 +12,13 @@ import source from "../index.ts?raw";
  * These guards are structural on purpose: the risk is not that the check is
  * wrong today, it is that someone later adds `verifyMediaToken` to a route where
  * a URL-borne token is not good enough.
+ *
+ * The credential ladder moved out of the content handler and into
+ * `requestReader` (pack-access.ts) when the paid verdict started needing the
+ * same identity the gate does. That is a move, not a widening: there is still
+ * exactly one place in the Worker that accepts a media token, and it is still
+ * the ladder that decides who may read content. These tests follow the ladder
+ * to its new home rather than pinning it to a file name.
  */
 /**
  * The body of `async function <name>(`, from its declaration to the closing
@@ -22,39 +30,65 @@ import source from "../index.ts?raw";
  * credential ladder it exists to protect. Measuring the function itself keeps
  * the guard pointed at the thing it is about, however much the gate grows.
  */
-function functionBody(name: string): string {
+function functionBody(source: string, name: string): string {
   const start = source.indexOf(`async function ${name}(`);
-  if (start === -1) throw new Error(`index.ts has no async function ${name}`);
+  if (start === -1) throw new Error(`no async function ${name}`);
   // Nested blocks close with an indented brace; only the function's own end is
   // flush left, which is what the file's style guarantees.
   const end = source.indexOf("\n}\n", start);
-  if (end === -1) throw new Error(`could not find the end of ${name} in index.ts`);
+  if (end === -1) throw new Error(`could not find the end of ${name}`);
   return source.slice(start, end + 3);
 }
 
+/** Every Worker source file that could plausibly carry a credential check —
+ *  the route handlers and the MCP server. Test files are excluded: they drive
+ *  the verifier directly to prove it works, which is not an acceptance path. */
+const workerSources = import.meta.glob(["../*.ts", "../mcp/*.ts"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+function filesMatching(needle: RegExp): string[] {
+  return Object.entries(workerSources)
+    .filter(([, text]) => needle.test(text))
+    .map(([path]) => path.replace("../", ""))
+    .sort();
+}
+
 describe("media token scope", () => {
-  it("is accepted in exactly one place: the content access gate", () => {
-    const calls = source.match(/verifyMediaToken\(/g) ?? [];
-    // One call site (inside contentAccessGranted) plus the import line.
-    expect(calls.length).toBe(1);
-    expect(functionBody("contentAccessGranted")).toContain("verifyMediaToken(");
+  it("is accepted in exactly one place: the reader resolver", () => {
+    // Two files mention the verifier at all: the module that defines it and the
+    // one place that accepts it. A third file appearing here is the bug this
+    // test exists for.
+    expect(filesMatching(/verifyMediaToken\(/)).toEqual(["guest-credential.ts", "pack-access.ts"]);
+    expect(functionBody(accessSource, "resolveReader")).toContain("verifyMediaToken(");
+    // And the content handler no longer reaches for a credential itself: it
+    // asks for the reader, so there is one answer per request.
+    expect(indexSource).not.toContain("verifyMediaToken(");
   });
 
   it("is minted by exactly one route", () => {
-    const mints = source.match(/mintMediaToken\(/g) ?? [];
+    // The module that defines the minter, and the one route that calls it.
+    expect(filesMatching(/mintMediaToken\(/)).toEqual(["guest-credential.ts", "index.ts"]);
+    const mints = indexSource.match(/mintMediaToken\(/g) ?? [];
     expect(mints.length).toBe(1);
-    expect(source).toContain('url.pathname === "/v1/media/token"');
+    expect(indexSource).toContain('url.pathname === "/v1/media/token"');
   });
 
-  it("never authorizes the edit feed's siblings: the gate is the only entry", () => {
-    // contentAccessGranted itself must keep the credential ladder in the order
-    // that keeps the cheap checks first: guest, media, session.
-    const body = functionBody("contentAccessGranted");
+  it("keeps the credential ladder in the order that puts the cheap checks first", () => {
+    const body = functionBody(accessSource, "resolveReader");
     const guest = body.indexOf("verifyGuestToken(");
     const media = body.indexOf("verifyMediaToken(");
-    const session = body.indexOf("requireUser(");
+    const session = body.indexOf("args.session(");
     expect(guest).toBeGreaterThan(-1);
     expect(media).toBeGreaterThan(guest);
     expect(session).toBeGreaterThan(media);
+  });
+
+  it("keeps the content gate asking the resolver rather than a credential", () => {
+    const body = functionBody(indexSource, "contentAccessGranted");
+    expect(body).toContain("requestReader(");
+    expect(body).not.toContain("verifyGuestToken(");
+    expect(body).not.toContain("verifyMediaToken(");
+    // The session resolver is handed TO requestReader rather than consulted
+    // here, which is what keeps one identity per request.
+    expect(body).toContain("session: () => requireUser(request, env, ctx)");
   });
 });

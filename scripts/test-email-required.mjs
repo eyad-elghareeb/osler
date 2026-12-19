@@ -72,7 +72,7 @@ equal("invite mode alone does not require an address", parseAccessSettings({ mod
 equal(
   "turning it on does not disturb the other keys",
   parseAccessSettings({ mode: "invite", allowGuests: true, requestsOpen: false, requireEmail: true }),
-  { mode: "invite", guestsAllowed: true, requestsOpen: false, emailRequired: true },
+  { mode: "invite", guestsAllowed: true, requestsOpen: false, emailRequired: true, guestRenewalDays: null },
 );
 
 /* ── 2. The refusal ─────────────────────────────────────────────────────── */

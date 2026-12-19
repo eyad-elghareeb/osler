@@ -221,8 +221,9 @@ ok(/return \{ ok: false, error:/.test(workerSearch), "a query failure is returne
 // is not enough — the first can fail silently, the second is the promise.
 ok(/syncPublishedState\(env, category, publishedUids/.test(workerIndex), "the manifest write hands the published pack list to the index");
 ok(/syncPublishedState\(env, category, publishedUids,[\s\S]{0,200}?\.catch\(\(\) => \{\}\)/.test(workerIndex), "a search failure cannot fail the publish that triggered it");
-ok(/const sets = await publishedSets\(env, relevant\);/.test(workerSearch), "a search reads the current publication state");
-ok(/if \(!sets\) \{[\s\S]{0,400}return \{ ok: false/.test(workerSearch), "an unreadable publication state fails the search instead of serving it");
+ok(/const published = await publishedSets\(env, relevant\);/.test(workerSearch), "a search reads the current publication state");
+ok(/if \(!published\) \{[\s\S]{0,400}return \{ ok: false/.test(workerSearch), "an unreadable publication state fails the search instead of serving it");
+ok(/const sets = visibleSets\(published, access\.blockedPacks/.test(workerSearch), "the packs this caller cannot open are taken out of the published set before the query runs");
 ok((workerSearch.match(/\$\{filter\.sql\}/g) || []).length >= 2, "the published-pack filter is applied to the count AND the page, so a total cannot count withdrawn rows");
 ok(/raw\.status === "missing"[\s\S]{0,900}deletePackDocs/.test(workerSearch), "a missing manifest clears its rows instead of leaving them behind a zero count");
 ok(/previous\?\.indexed_at \?\? null, Number\(count\?\.n \?\? 0\), "partial"/.test(workerSearch), "a partial refresh keeps the last complete index time and says it was partial");
