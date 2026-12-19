@@ -81,6 +81,7 @@ import { instanceHealth } from "./instance-health";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
+import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import {
   SEGMENTED_KINDS,
   splitSegmentKind,
@@ -7863,6 +7864,10 @@ function parseAuditDetail(raw: unknown): unknown {
         const binary = atob(b64);
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        // Refuse the absurd before it reaches storage: a small PNG can
+        // declare gigapixels, and every reader's browser then pays for it.
+        const tooLargeImage = imageTooLargeMessage(imageDimensions(bytes));
+        if (tooLargeImage) return json({ error: tooLargeImage }, 400, origin, log);
         content = bytes;
         ct = raw.slice(5, raw.indexOf(";")) || "application/octet-stream";
       } else { content = raw; ct = guessImageContentType(key); }
