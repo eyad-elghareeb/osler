@@ -278,11 +278,10 @@ fn run_inner(request: &Request, config_dir: Option<&Path>) -> Result<Outcome, St
         ));
     }
 
-    let registry = config_dir
-        .map(|dir| dir.join("instances.json"))
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .map(|text| instances::parse_registry(&text))
-        .unwrap_or_default();
+    let registry = match config_dir {
+        Some(dir) => instances::registry_at(&dir.join("instances.json")).map_err(|error| error.to_string())?,
+        None => instances::Registry::default(),
+    };
     let entry = instances::find_instance(&registry.instances, &request.instance);
     let remote_url = git_remote_url(&folder);
     let (repo, git_ref) = target(entry.as_ref(), remote_url.as_deref(), request.git_ref.as_deref())?;

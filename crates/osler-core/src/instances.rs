@@ -2,10 +2,8 @@
 //
 // Copied from the Tauri app's `instances.rs`, which was removed in 0.6.0, with
 // two changes: the Tauri commands became plain functions that take a `Ctx`, and
-// the registry lives wherever `Platform::config_dir` says. The registry file,
-// its field names, its tolerances (a corrupt file is an empty list, not an
-// error) and the refusal sentences are kept exactly as the old app had them,
-// because an install that came from 0.5.0 still reads the same `instances.json`.
+// the registry lives wherever `Platform::config_dir` says. Keep the legacy
+// JSON shape, but require an unambiguous, readable file before acting on it.
 //
 // `core_version` is the commit recorded in the instance's `.osler-core.json`,
 // which is the marker the updater writes when it lands a set of files. Absent
@@ -13,6 +11,9 @@
 // and `None` is the honest answer rather than an empty string.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use crate::ctx::Ctx;
@@ -91,26 +92,49 @@ pub fn set_instance_repo(list: &mut [InstanceEntry], path: &str, repo: &str, bra
 /// The whole registry file.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Registry {
-    #[serde(default)]
     pub instances: Vec<InstanceEntry>,
 }
 
-/// A registry file that is missing, empty or unreadable is an empty list, not
-/// an error: a corrupt file must not stop the app from opening.
-pub fn parse_registry(text: &str) -> Registry {
-    serde_json::from_str::<Registry>(text).unwrap_or_default()
+/// Strict parsing for operations that depend on the instance identity.
+/// A malformed file remains on disk for the user to recover, untouched.
+pub fn parse_registry(text: &str) -> Result<Registry, OslerError> {
+    let registry: Registry = serde_json::from_str(text).map_err(|e| {
+        OslerError::new("registry-invalid", format!("instances.json is not valid. It was not changed: {e}"))
+    })?;
+    if registry.instances.len() > 2_000 {
+        return Err(OslerError::new("registry-invalid", "instances.json contains too many records. It was not changed."));
+    }
+    let mut paths = HashSet::new();
+    for entry in &registry.instances {
+        if !Path::new(&entry.path).is_absolute() {
+            return Err(OslerError::new("registry-invalid", "instances.json contains a path that is not absolute. It was not changed."));
+        }
+        if !paths.insert(path_identity(&entry.path)) {
+            return Err(OslerError::new("registry-duplicate", "Two instance entries point at the same folder. Reconcile instances.json before continuing; it was not changed."));
+        }
+    }
+    Ok(registry)
 }
 
-/// Two paths name the same instance when they differ only in case or in which
-/// slash was used. Windows paths come back both ways depending on who wrote
-/// them, and a duplicate row is worse than a missed one.
-pub fn same_path(a: &str, b: &str) -> bool {
-    fn norm(p: &str) -> String {
-        p.replace('\\', "/")
-            .trim_end_matches('/')
-            .to_ascii_lowercase()
+fn path_identity(path: &str) -> String {
+    let canonical = Path::new(path).canonicalize().ok();
+    let path = canonical.as_deref().and_then(Path::to_str).unwrap_or(path);
+    let windows_path = cfg!(windows) || path.as_bytes().get(1) == Some(&b':');
+    if windows_path {
+        let spelling = path.replace('\\', "/");
+        let spelling = spelling.strip_prefix("//?/UNC/")
+            .map(|s| format!("//{s}"))
+            .unwrap_or_else(|| spelling.strip_prefix("//?/").unwrap_or(&spelling).to_owned());
+        spelling.trim_end_matches('/').to_lowercase()
+    } else {
+        path.trim_end_matches('/').to_owned()
     }
-    norm(a) == norm(b)
+}
+
+/// Use physical identity for existing folders (including aliases), with a
+/// platform-aware spelling fallback so a deleted entry can still be removed.
+pub fn same_path(a: &str, b: &str) -> bool {
+    path_identity(a) == path_identity(b)
 }
 
 /// The entry for one path, if the list has it.
@@ -174,30 +198,43 @@ pub struct InstanceRow {
     pub branch: String,
 }
 
-/// The registry as it is on disk. A missing file, or one this build cannot
-/// read, is an empty list.
-pub fn registry(ctx: &Ctx) -> Registry {
-    let path = registry_file_in(&ctx.platform().config_dir());
-    match std::fs::read_to_string(path) {
-        Ok(text) => parse_registry(&text),
-        Err(_) => Registry::default(),
+const MAX_REGISTRY_BYTES: u64 = 1_048_576;
+
+fn registry_error(err: io::Error) -> OslerError {
+    OslerError::new("registry-file", format!("Could not access instances.json. It was not changed: {err}"))
+}
+
+pub fn registry_at(path: &Path) -> Result<Registry, OslerError> {
+    if !crate::local_file::regular_or_missing(path).map_err(registry_error)? {
+        return Ok(Registry::default());
     }
+    let mut text = String::new();
+    fs::File::open(path).map_err(registry_error)?.take(MAX_REGISTRY_BYTES + 1)
+        .read_to_string(&mut text).map_err(registry_error)?;
+    if text.len() as u64 > MAX_REGISTRY_BYTES {
+        return Err(OslerError::new("registry-invalid", "instances.json is too large. It was not changed."));
+    }
+    parse_registry(&text)
+}
+
+pub fn registry(ctx: &Ctx) -> Result<Registry, OslerError> {
+    registry_at(&registry_file_in(&ctx.platform().config_dir()))
+}
+
+fn lock_registry(ctx: &Ctx) -> Result<fs::File, OslerError> {
+    let dir = ctx.platform().config_dir();
+    fs::create_dir_all(&dir).map_err(registry_error)?;
+    crate::local_file::lock(&registry_file_in(&dir)).map_err(registry_error)
 }
 
 fn write_registry(ctx: &Ctx, registry: &Registry) -> Result<(), OslerError> {
-    let dir = ctx.platform().config_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| {
-        OslerError::new(
-            "config-dir",
-            format!("Could not create the app's config folder: {e}"),
-        )
-    })?;
     let text = serde_json::to_string_pretty(registry).map_err(|e| {
         OslerError::new("registry-write", format!("Could not write the instance list: {e}"))
     })?;
-    std::fs::write(registry_file_in(&dir), text).map_err(|e| {
-        OslerError::new("registry-write", format!("Could not write the instance list: {e}"))
-    })
+    if text.len() as u64 > MAX_REGISTRY_BYTES || registry.instances.len() > 2_000 {
+        return Err(OslerError::new("registry-write", "The instance list has reached its size limit."));
+    }
+    crate::local_file::replace(&registry_file_in(&ctx.platform().config_dir()), &text).map_err(registry_error)
 }
 
 fn now_secs() -> u64 {
@@ -219,8 +256,8 @@ pub fn read_core_marker(root: &Path) -> Option<String> {
         .map(|commit| commit.to_string())
 }
 
-pub fn list(ctx: &Ctx) -> Vec<InstanceRow> {
-    registry(ctx)
+pub fn list_checked(ctx: &Ctx) -> Result<Vec<InstanceRow>, OslerError> {
+    Ok(registry(ctx)?
         .instances
         .into_iter()
         .map(|e| {
@@ -237,13 +274,17 @@ pub fn list(ctx: &Ctx) -> Vec<InstanceRow> {
                 branch: e.branch,
             }
         })
-        .collect()
+        .collect())
+}
+
+pub fn list(ctx: &Ctx) -> Vec<InstanceRow> {
+    list_checked(ctx).unwrap_or_default()
 }
 
 /// Add a folder the owner picked. The folder must already be an instance.
 pub fn add(ctx: &Ctx, path: &str) -> Result<InstanceEntry, OslerError> {
     let dir = PathBuf::from(path);
-    if !dir.is_dir() {
+    if !dir.is_absolute() || !dir.is_dir() {
         return Err(OslerError::new(
             "instance-not-folder",
             format!("{path} is not a folder on this computer."),
@@ -257,7 +298,8 @@ pub fn add(ctx: &Ctx, path: &str) -> Result<InstanceEntry, OslerError> {
             ),
         ));
     }
-    let mut registry = registry(ctx);
+    let _held = lock_registry(ctx)?;
+    let mut registry = registry(ctx)?;
     let entry = InstanceEntry {
         path: dir.to_string_lossy().to_string(),
         name: folder_name(&dir),
@@ -276,7 +318,8 @@ pub fn add(ctx: &Ctx, path: &str) -> Result<InstanceEntry, OslerError> {
 
 /// Forget an instance. The folder and its files are never touched.
 pub fn remove(ctx: &Ctx, path: &str) -> Result<(), OslerError> {
-    let mut registry = registry(ctx);
+    let _held = lock_registry(ctx)?;
+    let mut registry = registry(ctx)?;
     if !remove_instance(&mut registry.instances, path) {
         return Err(OslerError::new(
             "instance-missing",
@@ -288,7 +331,8 @@ pub fn remove(ctx: &Ctx, path: &str) -> Result<(), OslerError> {
 
 /// Link an instance to the repository that holds it, or clear the link.
 pub fn set_repo(ctx: &Ctx, path: &str, repo: &str, branch: &str) -> Result<InstanceEntry, OslerError> {
-    let mut registry = registry(ctx);
+    let _held = lock_registry(ctx)?;
+    let mut registry = registry(ctx)?;
     if !set_instance_repo(&mut registry.instances, path, repo, branch) {
         return Err(OslerError::new(
             "instance-repo-refused",
@@ -343,8 +387,9 @@ mod tests {
 
     #[test]
     fn a_registry_file_is_read_and_written_in_the_shape_the_app_uses() {
-        let text = r#"{"instances":[{"path":"/srv/a","name":"a","added_at":7,"repo":"me/a","branch":"dev"}]}"#;
-        let registry = parse_registry(text);
+        let (root, _) = scratch("json-shape");
+        let text = serde_json::json!({"instances":[{"path":root,"name":"a","added_at":7,"repo":"me/a","branch":"dev"}]}).to_string();
+        let registry = parse_registry(&text).unwrap();
         assert_eq!(registry.instances.len(), 1);
         assert_eq!(registry.instances[0].repo, "me/a");
         assert_eq!(registry.instances[0].branch, "dev");
@@ -353,9 +398,46 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_registry_is_an_empty_list_not_an_error() {
-        assert_eq!(parse_registry("{ not json").instances.len(), 0);
-        assert_eq!(parse_registry("").instances.len(), 0);
+    fn a_broken_registry_refuses_instead_of_becoming_an_empty_list() {
+        assert!(parse_registry("{ not json").is_err());
+        assert!(parse_registry("").is_err());
+    }
+
+    #[test]
+    fn a_mutation_never_overwrites_a_corrupt_registry() {
+        let (root, ctx) = scratch("corrupt");
+        let file = registry_file_in(&root);
+        fs::write(&file, "{ truncated").unwrap();
+        let dir = make_instance(&root, "school");
+        assert!(add(&ctx, &dir.to_string_lossy()).is_err());
+        assert!(list_checked(&ctx).is_err());
+        assert_eq!(fs::read_to_string(file).unwrap(), "{ truncated");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn aliases_of_an_existing_folder_cannot_register_as_different_instances() {
+        let (root, ctx) = scratch("physical-duplicate");
+        let original = make_instance(&root, "school");
+        let alias = root.join("also-school");
+        std::os::unix::fs::symlink(&original, &alias).unwrap();
+        add(&ctx, &original.to_string_lossy()).unwrap();
+        assert_eq!(add(&ctx, &alias.to_string_lossy()).unwrap_err().code, "instance-duplicate");
+        let mut written = registry(&ctx).unwrap();
+        written.instances.push(InstanceEntry { path: alias.to_string_lossy().into_owned(), ..InstanceEntry::default() });
+        fs::write(registry_file_in(&root), serde_json::to_string(&written).unwrap()).unwrap();
+        assert_eq!(list_checked(&ctx).unwrap_err().code, "registry-duplicate");
+    }
+
+    #[test]
+    fn a_locked_registry_does_not_lose_another_processs_change() {
+        let (root, ctx) = scratch("held-lock");
+        let dir = make_instance(&root, "school");
+        let held = lock_registry(&ctx).unwrap();
+        assert!(add(&ctx, &dir.to_string_lossy()).is_err());
+        assert!(!registry_file_in(&root).exists());
+        drop(held);
+        assert!(add(&ctx, &dir.to_string_lossy()).is_ok());
     }
 
     #[test]

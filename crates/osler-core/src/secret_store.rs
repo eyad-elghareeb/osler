@@ -1,148 +1,298 @@
-//! Secrets at rest.
-//!
-//! Lives in the core because both windows must read and write the same sealed
-//! file: a token written by one app and unreadable by the other is how two
-//! stores for the same secret start. The file stays the index and the secret
-//! stays in the Credential Manager, exactly as it was.
-//!
-//! Two files in this app hold standing credentials: `.osler-admin/github.json`
-//! (a GitHub token with `repo user` scope — read and write on every repo the
-//! user can reach) and `.osler-admin/deploy.json` (a Cloudflare API token that
-//! deploys the worker, runs migrations and touches R2). Both were written as
-//! plaintext JSON with a `0o600` tightening that only exists under
-//! `#[cfg(unix)]`, so on Windows the only thing standing between the token and
-//! any other process running as that user was the profile ACL.
-//!
-//! On Windows the secret material now goes to the Credential Manager, which
-//! encrypts it with DPAPI under the logged-in user's key — a copy of the file
-//! (or of the disk) is useless on another machine or another account. The file
-//! stays as the index: it holds the non-secret metadata plus a `sealed` marker,
-//! so existence checks, the `.gitignore` entry and the on-disk layout are
-//! unchanged.
-//!
-//! On Unix nothing changes: the caller still writes the file and applies 0600.
-//!
-//! Reads are backward compatible. A file written before this change has no
-//! marker, so it is returned as-is and gets sealed the next time the caller
-//! writes it — no migration step, and an interrupted upgrade cannot lose a
-//! token.
+//! Standing GitHub and Cloudflare credentials on Windows live in the user's
+//! Credential Manager. The JSON path remains as a marker for the prior app's
+//! layout. Unix stores retain the existing per-user plaintext contract.
 
-use std::path::Path;
+use crate::local_file;
+use std::{
+    fs,
+    io::{self, Read},
+    path::Path,
+};
 
-/// Service name all entries live under in the Credential Manager.
 #[cfg(windows)]
 const SERVICE: &str = "osler-admin";
-
-/// The Credential Manager caps a generic credential's blob at 2560 bytes.
-/// Both files are a few hundred bytes; anything past this limit is refused
-/// loudly rather than quietly written to disk in the clear.
+#[cfg(any(windows, test))]
+const MARKER: &str = "{\n  \"sealed\": true,\n  \"v\": 1\n}\n";
+#[cfg(windows)]
 const MAX_SEALED_BYTES: usize = 2000;
+const MAX_DOC_BYTES: u64 = 65_536;
 
-/// Marker written to the file in place of the secret.
-#[cfg(windows)]
-fn marker() -> String {
-    // `v` so a future format change can be told apart from this one.
-    "{\n  \"sealed\": true,\n  \"v\": 1\n}\n".to_string()
+fn read_body(path: &Path) -> Result<Option<String>, String> {
+    if !local_file::regular_or_missing(path).map_err(state_error)? {
+        return Ok(None);
+    }
+    // Reject the .osler-admin directory itself being a link or junction. A
+    // selected checkout may be elsewhere, but not its private settings folder.
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Missing credential directory.".to_string())?;
+    let meta = fs::symlink_metadata(parent).map_err(state_error)?;
+    if !meta.is_dir() || local_file::is_link(&meta) {
+        return Err("The credential directory is not a regular directory.".to_string());
+    }
+    let mut body = String::new();
+    fs::File::open(path)
+        .map_err(state_error)?
+        .take(MAX_DOC_BYTES + 1)
+        .read_to_string(&mut body)
+        .map_err(state_error)?;
+    if body.len() as u64 > MAX_DOC_BYTES {
+        return Err("The credential file is too large.".to_string());
+    }
+    Ok(Some(body))
 }
 
-/// Stable per-file entry name: the absolute path, hashed, so two projects —
-/// or the project-local copy and the global fallback — never share an entry.
+fn state_error(err: io::Error) -> String {
+    format!("Could not access the credential file: {err}")
+}
+
+#[cfg(any(windows, test))]
+fn is_marker(body: &str) -> Result<bool, String> {
+    let Ok(doc) = serde_json::from_str::<serde_json::Value>(body) else {
+        return Ok(false);
+    };
+    if doc.get("sealed").and_then(|v| v.as_bool()) != Some(true) {
+        return Ok(false);
+    }
+    if doc.get("v").and_then(|v| v.as_u64()) != Some(1) {
+        return Err("The credential marker has an unsupported version.".to_string());
+    }
+    Ok(true)
+}
+
 #[cfg(windows)]
-fn entry_name(path: &Path) -> String {
+fn entry_names(path: &Path) -> Result<Vec<String>, String> {
     use sha2::{Digest, Sha256};
-    let key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let mut hasher = Sha256::new();
-    hasher.update(key.to_string_lossy().to_lowercase().as_bytes());
-    let digest = hasher.finalize();
-    let hex: String = digest.iter().map(|b| format!("{:02x}", b)).collect();
-    hex[..32].to_string()
-}
-
-#[cfg(windows)]
-fn entry(path: &Path) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(SERVICE, &entry_name(path)).map_err(|e| e.to_string())
-}
-
-/// Read a secret document. `None` when the file is absent, when it is sealed
-/// and the credential store no longer has the secret, or when the read fails.
-#[cfg(windows)]
-pub fn read(path: &Path) -> Option<String> {
-    let body = std::fs::read_to_string(path).ok()?;
-    let is_marker = serde_json::from_str::<serde_json::Value>(&body)
-        .ok()
-        .and_then(|v| v.get("sealed").and_then(|s| s.as_bool()))
-        .unwrap_or(false);
-    if !is_marker {
-        // Legacy plaintext file — still readable, sealed on its next write.
-        return Some(body);
+    let parent = path.parent().ok_or("Missing credential directory.")?;
+    let name = path.file_name().ok_or("Missing credential file name.")?;
+    // Resolve the parent even when the marker does not exist yet. Old Tauri
+    // hashed the full path on success and the original spelling on failure,
+    // so its first write may be registered under the older non-verbatim path.
+    let stable = parent.canonicalize().map_err(state_error)?.join(name);
+    let canonical = stable.to_string_lossy();
+    let original = path.to_string_lossy();
+    let mut spellings = vec![canonical.to_string(), original.to_string()];
+    if let Some(unc) = canonical.strip_prefix(r"\\?\UNC\") {
+        spellings.push(format!(r"\\{unc}"));
+    } else if let Some(path) = canonical.strip_prefix(r"\\?\") {
+        spellings.push(path.to_owned());
     }
-    entry(path).ok()?.get_password().ok()
+    let mut names = Vec::new();
+    for spelling in spellings {
+        let hex = format!("{:x}", Sha256::digest(spelling.to_lowercase().as_bytes()));
+        let name = hex[..32].to_owned();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 
-/// Write a secret document. On Windows the body goes to the Credential
-/// Manager and the file keeps only the marker; on Unix the caller's own
-/// 0600 handling is untouched.
-///
-/// Ordering matters and is the whole point of this function. The secret is set
-/// FIRST and the marker second, because a marker without a secret reads as
-/// "sealed, and the store has nothing" (a lost credential the user is asked to
-/// re-enter) while a secret without a marker reads as the old plaintext file
-/// still being live — a copy of a real credential left on disk next to a live
-/// one. So if the marker cannot be written, the secret is rolled back to what
-/// it was, any plaintext file is removed, and the call fails loudly: nothing is
-/// left that is half-migrated.
 #[cfg(windows)]
-pub fn write(path: &Path, body: &str) -> Result<(), String> {
-    if body.len() > MAX_SEALED_BYTES {
-        return Err(format!(
-            "This configuration is {} bytes, past the {}-byte limit for encrypted storage. Split it, or remove unused fields, rather than storing it unencrypted.",
-            body.len(),
-            MAX_SEALED_BYTES
-        ));
+fn entry(name: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(SERVICE, name)
+        .map_err(|err| format!("Could not open Credential Manager: {err}"))
+}
+
+#[cfg(windows)]
+fn saved(e: &keyring::Entry) -> Result<Option<String>, String> {
+    match e.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(err) => Err(format!("Could not read Credential Manager: {err}")),
     }
-    let e = entry(path)?;
-    // What the store held before this write, so a failed marker write can put
-    // it back instead of leaving the new secret behind an index that does not
-    // describe it.
-    let previous = e.get_password().ok();
-    e.set_password(body).map_err(|err| format!("Could not store the secret: {err}"))?;
-    if let Err(err) = std::fs::write(path, marker()) {
-        let rolled_back = match previous {
-            Some(old) => e.set_password(&old).is_ok(),
-            None => e.delete_credential().is_ok(),
+}
+
+#[cfg(windows)]
+fn read_sealed(path: &Path) -> Result<String, String> {
+    for name in entry_names(path)? {
+        if let Some(text) = saved(&entry(&name)?)? {
+            return Ok(text);
+        }
+    }
+    Err(
+        "The Windows credential is missing. Restore it or sign in again; the marker was kept."
+            .to_string(),
+    )
+}
+
+/// Read a recognized credential. On Windows migrate legacy JSON the first
+/// time it is used. Failed or unrecognized migration leaves the old file
+/// untouched and refuses the operation rather than falling back to another
+/// account or pretending its credential was stored.
+pub(crate) fn read_migrating<T>(
+    path: &Path,
+    parse: impl Fn(&str) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    let Some(body) = read_body(path)? else {
+        return Ok(None);
+    };
+    #[cfg(windows)]
+    {
+        if is_marker(&body)? {
+            return parse(&read_sealed(path)?).map(Some);
+        }
+        let _held = local_file::lock(path).map_err(state_error)?;
+        // The reader before us might have finished migration while we waited.
+        let Some(latest) = read_body(path)? else {
+            return Ok(None);
         };
-        // Never leave a plaintext copy behind: without the marker, read() would
-        // hand it back as if it were current.
-        let _ = std::fs::remove_file(path);
-        return Err(format!(
-            "Could not write the sealed marker at {}: {err}. The stored secret was {}. Sign in again to store it.",
-            path.display(),
-            if rolled_back { "rolled back" } else { "left in place, because the rollback also failed" }
-        ));
+        if is_marker(&latest)? {
+            return parse(&read_sealed(path)?).map(Some);
+        }
+        let parsed = parse(&latest)?;
+        write_held(path, &latest)?;
+        return Ok(Some(parsed));
     }
-    Ok(())
+    #[cfg(not(windows))]
+    parse(&body).map(Some)
 }
 
-/// Forget a secret: the credential store entry and the marker file.
+/// The marker must never replace the plaintext until the OS store confirms
+/// the exact bytes. A failure leaves the old file intact. Rollback uses the
+/// previous *protected* copy, never rewrites the original as plaintext.
+#[cfg(any(windows, test))]
+fn commit_sealed(
+    body: &str,
+    previous: Option<&str>,
+    set: impl Fn(&str) -> Result<(), String>,
+    get: impl Fn() -> Result<Option<String>, String>,
+    clear: impl Fn() -> Result<(), String>,
+    replace_marker: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    set(body)?;
+    let finish = get().and_then(|actual| {
+        if actual.as_deref() == Some(body) {
+            replace_marker()
+        } else {
+            Err("Credential Manager did not return the saved credential.".to_string())
+        }
+    });
+    match finish {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            let undo = match previous {
+                Some(before) => set(before),
+                None => clear(),
+            };
+            if undo.is_err() {
+                Err(format!(
+                    "{err} The previous file was kept; the credential-store rollback also failed."
+                ))
+            } else {
+                Err(err)
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
-pub fn forget(path: &Path) {
-    if let Ok(e) = entry(path) {
-        let _ = e.delete_credential();
+fn write_held(path: &Path, body: &str) -> Result<(), String> {
+    if body.len() > MAX_SEALED_BYTES {
+        return Err(format!("The credential file exceeds the {MAX_SEALED_BYTES}-byte limit for encrypted storage; the old file was kept."));
     }
-    let _ = std::fs::remove_file(path);
+    let name = entry_names(path)?
+        .into_iter()
+        .next()
+        .ok_or("Missing credential name.")?;
+    let e = entry(&name)?;
+    let previous = saved(&e)?;
+    commit_sealed(
+        body,
+        previous.as_deref(),
+        |v| {
+            e.set_password(v)
+                .map_err(|err| format!("Could not store the credential: {err}"))
+        },
+        || saved(&e),
+        || match e.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(err) => Err(format!("Could not clean up the credential: {err}")),
+        },
+        || local_file::replace(path, MARKER).map_err(state_error),
+    )
 }
 
-#[cfg(not(windows))]
-pub fn read(path: &Path) -> Option<String> {
-    std::fs::read_to_string(path).ok()
+/// Save a credential document using the same path contract as older versions.
+#[cfg(windows)]
+pub fn write(path: &Path, body: &str) -> Result<(), String> {
+    let _held = local_file::lock(path).map_err(state_error)?;
+    write_held(path, body)
 }
 
 #[cfg(not(windows))]
 pub fn write(path: &Path, body: &str) -> Result<(), String> {
-    std::fs::write(path, body).map_err(|e| e.to_string())
+    let _held = local_file::lock(path).map_err(state_error)?;
+    local_file::replace(path, body).map_err(state_error)
 }
 
-#[cfg(not(windows))]
-pub fn forget(path: &Path) {
-    let _ = std::fs::remove_file(path);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn only_a_supported_marker_is_treated_as_sealed() {
+        assert_eq!(is_marker(MARKER), Ok(true));
+        assert_eq!(is_marker(r#"{"token":"fixture"}"#), Ok(false));
+        assert!(is_marker(r#"{"sealed":true,"v":999}"#).is_err());
+    }
+
+    #[test]
+    fn a_successful_verified_move_replaces_plaintext_with_only_a_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("fixture.json");
+        fs::write(&file, "legacy fixture").unwrap();
+        let store = RefCell::new(None);
+        commit_sealed(
+            "legacy fixture",
+            None,
+            |data| {
+                *store.borrow_mut() = Some(data.to_owned());
+                Ok(())
+            },
+            || Ok(store.borrow().clone()),
+            || {
+                *store.borrow_mut() = None;
+                Ok(())
+            },
+            || local_file::replace(&file, MARKER).map_err(state_error),
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(file).unwrap(), MARKER);
+        assert_eq!(store.into_inner().as_deref(), Some("legacy fixture"));
+    }
+
+    #[test]
+    fn a_failed_or_unverified_move_preserves_the_plaintext_and_rolls_back_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("fixture.json");
+        fs::write(&file, "legacy fixture").unwrap();
+        for verify_ok in [true, false] {
+            let store = RefCell::new(Some("old protected fixture".to_owned()));
+            let moved = commit_sealed(
+                "legacy fixture",
+                Some("old protected fixture"),
+                |data| {
+                    *store.borrow_mut() = Some(data.to_owned());
+                    Ok(())
+                },
+                || {
+                    Ok(if verify_ok {
+                        store.borrow().clone()
+                    } else {
+                        None
+                    })
+                },
+                || {
+                    *store.borrow_mut() = None;
+                    Ok(())
+                },
+                || Err("marker replacement failed".to_owned()),
+            );
+            assert!(moved.is_err());
+            assert_eq!(fs::read_to_string(&file).unwrap(), "legacy fixture");
+            assert_eq!(store.into_inner().as_deref(), Some("old protected fixture"));
+        }
+    }
 }

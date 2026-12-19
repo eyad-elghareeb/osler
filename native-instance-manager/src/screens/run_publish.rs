@@ -131,6 +131,8 @@ pub struct RunPublish {
     /// deploy is running: the same slot the Tauri app fills.
     deploy_snapshot: Option<(String, bool, bool, String, String, Vec<String>)>,
     deploy_asked: bool,
+    deploy_review: Option<osler_core::deploy::PagesReview>,
+    provider_job: Option<(std::path::PathBuf, std::sync::mpsc::Receiver<Result<String, String>>)>,
 }
 
 impl Default for RunPublish {
@@ -175,17 +177,16 @@ impl Default for RunPublish {
             deploy_link: String::new(),
             deploy_snapshot: None,
             deploy_asked: false,
+            deploy_review: None,
+            provider_job: None,
         }
     }
 }
 
 impl RunPublish {
     pub fn ui(&mut self, ui: &mut egui::Ui, lang: Lang, theme: Theme, ctx: Arc<Ctx>) {
-        let root = ctx.root();
-        if root != self.root {
-            self.root = root.clone();
-            self.reload();
-        }
+        self.change_root(ctx.root());
+        self.poll_provider_job(lang);
 
         ui.with_layout(column(lang), |ui| {
             ui.add(Label::new(i18n::t(lang, "runPublish.title")).font(TextRole::Title));
@@ -220,6 +221,21 @@ impl RunPublish {
         });
     }
 
+    fn change_root(&mut self, root: Option<std::path::PathBuf>) {
+        if root == self.root { return; }
+        self.root = root;
+        self.account_id.clear();
+        self.project_name.clear();
+        self.worker_name.clear();
+        self.deploy_review = None;
+        self.deploy_test.clear();
+        self.deploy_link.clear();
+        self.script_msg.clear();
+        self.deploy_snapshot = None;
+        self.deploy_asked = false;
+        self.reload();
+    }
+
     /// Read what the project itself says: the origin, the branch, the working
     /// tree, and which credentials its config holds. Called on project change
     /// and by the git tab's refresh.
@@ -244,9 +260,6 @@ impl RunPublish {
             })
             .unwrap_or_default();
 
-        let config = std::fs::read_to_string(root.join("public").join("osler.config.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
         // The token is not a config key: both windows read it from the store
         // osler-core owns (github::read_stored_token), which is why asking the
         // config file for `github_token` would always answer "none saved" while
@@ -263,25 +276,12 @@ impl RunPublish {
                 self.github_scopes.clear();
             }
         }
-        if let Some(config) = config.as_ref() {
-            let deploy = config.get("deploy").cloned().unwrap_or(Value::Null);
-            let cf = deploy.get("cloudflare_pages").cloned().unwrap_or(Value::Null);
-            let api = cf.get("api_token").and_then(|v| v.as_str()).unwrap_or("");
-            self.deploy_token_set = !api.trim().is_empty();
-            // The fields shown come from the sealed settings, falling back to
-            // the instance config; the token only ever reports that it exists.
-            let settings = osler_core::deploy::read_config(&root);
+        if let Ok(settings) = osler_core::deploy::read_config_checked(&root) {
             let fields = osler_core::deploy::display_fields(&root, &settings);
             self.deploy_token_set = fields["token_set"].as_bool().unwrap_or(false);
-            if self.account_id.is_empty() {
-                self.account_id = text_of(&fields, "account_id");
-            }
-            if self.project_name.is_empty() {
-                self.project_name = text_of(&fields, "project_name");
-            }
-            if self.worker_name.is_empty() {
-                self.worker_name = text_of(&fields, "worker_name");
-            }
+            if self.account_id.is_empty() { self.account_id = text_of(&fields, "account_id"); }
+            if self.project_name.is_empty() { self.project_name = text_of(&fields, "project_name"); }
+            if self.worker_name.is_empty() { self.worker_name = text_of(&fields, "worker_name"); }
         }
     }
 
@@ -1124,8 +1124,8 @@ impl RunPublish {
                 }
                 // The reference's third button in this row: the provider deploy,
                 // which pushes the branch, then Pages, then the Worker.
-                if primary_button(ui, theme, i18n::t(lang, "deploy.deployNow")) {
-                    pressed = Some("deploy_now");
+                if self.provider_job.is_none() && primary_button(ui, theme, i18n::t(lang, "deploy.deployNow")) {
+                    pressed = Some("review_deploy");
                 }
             });
             ui.add_space(8.0);
@@ -1134,6 +1134,25 @@ impl RunPublish {
                     .text_size(11.0)
                     .color(theme.muted()),
             );
+            if let Some(review) = &self.deploy_review {
+                ui.add_space(8.0);
+                ui.add(Label::new(i18n::t(lang, "deploy.reviewTarget")).text_size(12.0).color(theme.text()));
+                crate::text::label_ltr(ui, review.root.display().to_string(), 12.0, theme.text());
+                crate::text::label_ltr(ui, format!("{} / {} / {}", review.account, review.project, review.branch), 12.0, theme.text());
+                crate::text::label_ltr(ui, review.origin.clone(), 12.0, theme.muted());
+                crate::text::label_ltr(ui, review.revision.clone(), 12.0, theme.muted());
+                if let Some(worker) = &review.worker {
+                    crate::text::label_ltr(ui, worker.display().to_string(), 12.0, theme.muted());
+                }
+                row_ui(ui, lang, 34.0, |ui| {
+                    if primary_button(ui, theme, i18n::t(lang, "deploy.confirmTarget")) {
+                        pressed = Some("deploy_now");
+                    }
+                    if secondary_button(ui, theme, i18n::t(lang, "common.cancel")) {
+                        pressed = Some("cancel_deploy_review");
+                    }
+                });
+            }
             // What the connection test or the deployment said, in this card.
             if !self.deploy_test.is_empty() {
                 ui.add_space(8.0);
@@ -1287,7 +1306,9 @@ impl RunPublish {
                 "test_deploy_connection" => self.test_cloudflare(lang),
                 "set_deploy_config" => self.save_deploy_settings(lang),
                 "deploy_status" => self.read_deploy_status(),
-                "deploy_now" => self.deploy_now(lang),
+                "review_deploy" => self.review_deploy(lang),
+                "cancel_deploy_review" => self.deploy_review = None,
+                "deploy_now" => self.deploy_now(lang, ui.ctx().clone()),
                 "deploy_pages_cli" => {
                     self.deploy_script(lang, "cloudflare_pages_cli", "deploy.pagesScript.started")
                 }
@@ -1370,15 +1391,11 @@ impl RunPublish {
         }
     }
 
-    /// The Cloudflare fields this project holds, as the core wants them.
-    fn cloudflare_fields(&self, root: &std::path::Path) -> Value {
-        // The sealed settings, the same file the Tauri app reads: the token
-        // never lives in the project published tree.
-        osler_core::deploy::read_config(root)
-            .get("deploy")
-            .and_then(|d| d.get("cloudflare_pages"))
+    fn cloudflare_fields(root: &std::path::Path) -> Result<Value, String> {
+        Ok(osler_core::deploy::read_config_checked(root)?
+            .pointer("/deploy/cloudflare_pages")
             .cloned()
-            .unwrap_or(Value::Null)
+            .unwrap_or(Value::Null))
     }
 
     /// Save the Cloudflare fields into the sealed settings file. The token is
@@ -1391,10 +1408,14 @@ impl RunPublish {
             self.deploy_test = i18n::t(lang, "build.noProject").to_string();
             return;
         };
-        let mut cfg = osler_core::deploy::read_config(&root);
-        if !cfg.is_object() {
-            cfg = serde_json::json!({});
-        }
+        self.deploy_review = None;
+        let mut cfg = match osler_core::deploy::read_config_checked(&root) {
+            Ok(cfg) => cfg,
+            Err(error) => {
+                self.deploy_test = i18n::t(lang, "deploy.saveFailed").replace("{why}", &error);
+                return;
+            }
+        };
         let mut block = cfg
             .get("deploy")
             .and_then(|d| d.get("cloudflare_pages"))
@@ -1418,29 +1439,73 @@ impl RunPublish {
         }
     }
 
-    /// The provider deploy: push the branch, then Pages, then the Worker, in the
-    /// same order and through the same core function the Tauri app calls.
-    fn deploy_now(&mut self, lang: Lang) {
-        self.note = None;
+    fn review_deploy(&mut self, lang: Lang) {
+        self.deploy_review = None;
         self.deploy_test.clear();
-        self.deploy_link.clear();
-        let Some(root) = self.root.clone() else {
+        let Some(root) = &self.root else {
             self.deploy_test = i18n::t(lang, "build.noProject").to_string();
             return;
         };
-        let cf = self.cloudflare_fields(&root);
-        let cfg = serde_json::json!({ "deploy": { "cloudflare_pages": cf } });
-        osler_core::deploy::lock().reset("cloudflare_pages");
-        match osler_core::deploy::run("cloudflare_pages", &root, &cfg) {
+        let reviewed = Self::cloudflare_fields(root).and_then(|cf| {
+            let cfg = serde_json::json!({ "deploy": { "cloudflare_pages": cf } });
+            osler_core::deploy::review_pages("cloudflare_pages", root, &cfg)
+        });
+        match reviewed {
+            Ok(review) if self.form_matches(&review) => self.deploy_review = Some(review),
+            Ok(_) => self.deploy_test = i18n::t(lang, "deploy.saveBeforeReview").to_string(),
+            Err(error) => self.deploy_test = i18n::t(lang, "deploy.full.failed").replace("{why}", &error),
+        }
+    }
+
+    fn form_matches(&self, review: &osler_core::deploy::PagesReview) -> bool {
+        self.account_id.trim() == review.account && self.project_name.trim() == review.project
+    }
+
+    /// Run outside the frame thread, with the reviewed root frozen. Results
+    /// for a previous root are not shown as results for a newly opened one.
+    fn deploy_now(&mut self, lang: Lang, egui: egui::Context) {
+        self.note = None;
+        self.deploy_test.clear();
+        self.deploy_link.clear();
+        let (Some(expected), Some(root)) = (self.deploy_review.take(), self.root.clone()) else { return; };
+        if !self.form_matches(&expected) || root.canonicalize().ok().as_ref() != Some(&expected.root) {
+            self.deploy_test = i18n::t(lang, "deploy.saveBeforeReview").to_string();
+            return;
+        }
+        {
+            let mut slot = osler_core::deploy::lock();
+            if self.provider_job.is_some() || slot.running {
+                self.deploy_test = i18n::t(lang, "deploy.alreadyRunning").to_string();
+                return;
+            }
+            slot.reset("cloudflare_pages");
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.provider_job = Some((root.clone(), rx));
+        std::thread::spawn(move || {
+            let result = Self::cloudflare_fields(&root).and_then(|cf| {
+                let cfg = serde_json::json!({ "deploy": { "cloudflare_pages": cf } });
+                osler_core::deploy::run_reviewed(expected, &cfg)
+            });
+            osler_core::deploy::lock().finish(result.clone());
+            let _ = tx.send(result);
+            egui.request_repaint();
+        });
+        self.read_deploy_status();
+    }
+
+    fn poll_provider_job(&mut self, lang: Lang) {
+        let Some((root, rx)) = &self.provider_job else { return; };
+        let Ok(result) = rx.try_recv() else { return; };
+        let same_root = self.root.as_ref() == Some(root);
+        self.provider_job = None;
+        if !same_root { return; }
+        match result {
             Ok(url) => {
-                osler_core::deploy::lock().finish(Ok(url.clone()));
                 self.deploy_test = i18n::t(lang, "deploy.full.started").to_string();
                 self.deploy_link = url;
             }
-            Err(why) => {
-                osler_core::deploy::lock().finish(Err(why.clone()));
-                self.deploy_test = i18n::t(lang, "deploy.full.failed").replace("{why}", &why);
-            }
+            Err(error) => self.deploy_test = i18n::t(lang, "deploy.full.failed").replace("{why}", &error),
         }
         self.read_deploy_status();
     }
@@ -1498,7 +1563,13 @@ impl RunPublish {
             self.deploy_test = i18n::t(lang, "build.noProject").to_string();
             return;
         };
-        let cf = self.cloudflare_fields(&root);
+        let cf = match Self::cloudflare_fields(&root) {
+            Ok(cf) => cf,
+            Err(error) => {
+                self.deploy_test = i18n::t(lang, "deploy.test.failed").replace("{why}", &error);
+                return;
+            }
+        };
         let token = text_of(&cf, "api_token");
         let account = if self.account_id.trim().is_empty() {
             text_of(&cf, "account_id")
@@ -1761,4 +1832,22 @@ fn button(
 mod tests {
     // The git reads this screen shows are tested where they live now:
     // crates/osler-core/src/git.rs, against real repositories.
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn changing_the_selected_folder_clears_the_previous_deploy_form() {
+        let mut view = RunPublish::default();
+        view.root = Some(std::path::PathBuf::from("first-fixture"));
+        view.account_id = "first-account".to_owned();
+        view.project_name = "first-project".to_owned();
+        view.worker_name = "first-worker".to_owned();
+        view.deploy_link = "first-finished-deploy".to_owned();
+        view.change_root(None);
+        assert!(view.account_id.is_empty() && view.project_name.is_empty() && view.worker_name.is_empty());
+        assert!(view.deploy_link.is_empty() && view.deploy_review.is_none());
+    }
 }

@@ -173,10 +173,10 @@ pub fn clear_logs() {
     lock().logs.clear();
 }
 
-/// Where the Cloudflare API lives. `OSLER_CF_API_BASE` exists so a test or a
-/// local stub can answer instead of Cloudflare; the app never sets it.
-pub fn api_base() -> String {
-    std::env::var("OSLER_CF_API_BASE").unwrap_or_else(|_| CF_API_BASE.to_string())
+/// Bearer-authenticated Pages operations always go to the public API.
+/// Tests exercise request construction without redirecting real credentials.
+pub fn api_base() -> &'static str {
+    CF_API_BASE
 }
 
 /// The project a Cloudflare Pages connection test asks about.
@@ -288,6 +288,16 @@ pub fn require_pages_fields(
     if project.trim().is_empty() {
         return Err(DeployError::MissingField("Project name"));
     }
+    let account = account_id.trim();
+    let project = project.trim();
+    if account.len() != 32 || !account.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(DeployError::Refused("Account ID must be 32 hexadecimal characters.".to_owned()));
+    }
+    if project.len() > 63 || project.starts_with('-') || project.ends_with('-')
+        || !project.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(DeployError::Refused("The Pages project name is not a valid project slug.".to_owned()));
+    }
     Ok(())
 }
 
@@ -304,6 +314,7 @@ pub fn test_pages_connection(
         .timeout_connect(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(15))
         .user_agent("osler-instance-manager")
+        .redirects(0)
         .build();
     let resp = agent
         .get(&url)
@@ -414,6 +425,7 @@ pub fn trigger_pages_deployment(
         .timeout_connect(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(300))
         .user_agent("osler-instance-manager")
+        .redirects(0)
         .build();
     let resp = agent
         .post(&url)
@@ -453,16 +465,40 @@ pub fn config_path(root: &std::path::Path) -> std::path::PathBuf {
     admin_dir(root).join("deploy.json")
 }
 
-/// The deploy settings, or an empty object when nothing has been saved.
+/// Read deploy settings and migrate a recognized Windows plaintext document
+/// once. A bad file is not an empty configuration and should not be overwritten.
+pub fn read_config_checked(root: &std::path::Path) -> Result<Value, String> {
+    let parsed = crate::secret_store::read_migrating(&config_path(root), |text| {
+        let mut value: Value = serde_json::from_str(text)
+            .map_err(|_| "The saved deploy settings are not a recognized JSON document.".to_string())?;
+        let object = value.as_object_mut()
+            .ok_or_else(|| "The saved deploy settings are not a JSON object.".to_string())?;
+        // v0.5.0 and the last Tauri code stored the provider at the top level.
+        // Carry it forward without letting two shapes select different targets.
+        if let Some(legacy) = object.remove("cloudflare_pages") {
+            if !legacy.is_object() {
+                return Err("The legacy Cloudflare settings are not a JSON object.".to_string());
+            }
+            let deploy = object.entry("deploy").or_insert_with(|| json!({}));
+            let providers = deploy.as_object_mut()
+                .ok_or_else(|| "The saved deploy provider list is invalid.".to_string())?;
+            if providers.get("cloudflare_pages").is_some_and(|saved| saved != &legacy) {
+                return Err("The file contains two different Cloudflare targets. Reconcile them before continuing.".to_string());
+            }
+            providers.insert("cloudflare_pages".to_string(), legacy);
+        }
+        if object.get("deploy").is_some_and(|deploy| !deploy.is_object()) {
+            return Err("The saved deploy provider list is invalid.".to_string());
+        }
+        Ok(value)
+    })?;
+    Ok(parsed.unwrap_or_else(|| json!({})))
+}
+
+/// An informational screen can render an unconfigured state on error. Mutating
+/// or credential-bearing actions should use `read_config_checked` instead.
 pub fn read_config(root: &std::path::Path) -> Value {
-    let path = config_path(root);
-    if !path.is_file() {
-        return json!({});
-    }
-    match crate::secret_store::read(&path) {
-        Some(text) => serde_json::from_str(&text).unwrap_or_else(|_| json!({})),
-        None => json!({}),
-    }
+    read_config_checked(root).unwrap_or_else(|_| json!({}))
 }
 
 /// Save the deploy settings. The token goes through the sealed store, so it is
@@ -627,6 +663,10 @@ pub fn worker_deploy(
         .current_dir(dir)
         .env("CLOUDFLARE_API_TOKEN", token.trim())
         .env("CLOUDFLARE_ACCOUNT_ID", account_id.trim())
+        .env("CLOUDFLARE_API_BASE_URL", CF_API_BASE)
+        .env_remove("CF_API_BASE_URL")
+        .env("WRANGLER_API_ENVIRONMENT", "production")
+        .env("CLOUDFLARE_COMPLIANCE_REGION", "public")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     #[cfg(windows)]
@@ -872,79 +912,115 @@ fn which(name: &str) -> Option<std::path::PathBuf> {
     None
 }
 
-/// Run a whole deploy: push the branch, then hand it to the provider.
-///
-/// The steps are the Tauri app's, in its order, because a deploy that behaves
-/// differently in the two windows would be worse than one that is only wired in
-/// one of them.
-pub fn run(provider: &str, root: &std::path::Path, cfg: &Value) -> Result<String, String> {
-    log("info", &format!("Starting {provider} deploy"));
-    if stop_requested() {
-        return Err(stopped_error());
+/// The local/remote identity shown before dispatch. No credential is copied
+/// into the review. A changed checkout or changed target requires a fresh review.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PagesReview {
+    pub root: std::path::PathBuf,
+    pub account: String,
+    pub project: String,
+    pub branch: String,
+    pub revision: String,
+    pub origin: String,
+    pub worker: Option<std::path::PathBuf>,
+}
+
+fn valid_branch(name: &str) -> bool {
+    !name.is_empty() && name != "HEAD" && name.len() <= 200 && !name.starts_with('-')
+        && name.bytes().all(|b| !b.is_ascii_control())
+}
+
+fn production_git_remote(raw: &str) -> Option<String> {
+    let mut lines = raw.lines();
+    let one = lines.next()?.trim();
+    if lines.next().is_some() || one.len() > 512 {
+        return None;
     }
-
-    log(
-        "info",
-        "Pushing current branch to remote... (capped at 20s; non-blocking)",
-    );
-    if stop_requested() {
-        return Err(stopped_error());
+    let path = ["https://github.com/", "git@github.com:", "ssh://git@github.com/",
+                "https://gitlab.com/", "git@gitlab.com:", "ssh://git@gitlab.com/"]
+        .into_iter().find_map(|base| one.strip_prefix(base))?;
+    let parts: Vec<_> = path.trim_end_matches('/').split('/').collect();
+    if parts.len() < 2 || parts.iter().any(|part| part.is_empty() || *part == "." || *part == ".."
+        || !part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))) {
+        return None;
     }
-    match crate::git::push_timeout(root, 20) {
-        Ok(_) => log("success", "Git push complete."),
-        Err(f) => log(
-            "warn",
-            &format!(
-                "Git push skipped or failed (continuing with deploy anyway): {}",
-                f.english()
-            ),
-        ),
+    Some(one.to_owned())
+}
+
+/// Local checks only. No push, provider read or other network I/O.
+pub fn review_pages(provider: &str, root: &std::path::Path, cfg: &Value) -> Result<PagesReview, String> {
+    if !matches!(provider, "cloudflare_pages" | "cloudflare") {
+        return Err(unsupported_provider_message(provider));
     }
-
-    log("info", &format!("Phase: dispatching to provider '{provider}'"));
-    if stop_requested() {
-        return Err(stopped_error());
+    let field = |key, label| require_config_field(cfg, "cloudflare_pages", key, label).map_err(|e| e.english());
+    let token = field("api_token", "API token")?;
+    let account = field("account_id", "Account ID")?;
+    let project = field("project_name", "Project name")?;
+    require_pages_fields(&token, &account, &project).map_err(|e| e.english())?;
+    let root = root.canonicalize().map_err(|_| "The selected project folder is no longer available.".to_owned())?;
+    if !crate::instances::is_instance_dir(&root) {
+        return Err("The selected folder is not an Osler instance.".to_owned());
     }
-    match provider {
-        "cloudflare_pages" | "cloudflare" => {
-            let token = require_config_field(cfg, "cloudflare_pages", "api_token", "API token")
-                .map_err(|e| e.english())?;
-            let account_id =
-                require_config_field(cfg, "cloudflare_pages", "account_id", "Account ID")
-                    .map_err(|e| e.english())?;
-            let project =
-                require_config_field(cfg, "cloudflare_pages", "project_name", "Project name")
-                    .map_err(|e| e.english())?;
-            let branch = config_field(cfg, "cloudflare_pages", "branch")
-                .or_else(|| crate::git::branch(root).ok().filter(|b| !b.is_empty()))
-                .unwrap_or_else(|| "main".to_string());
-
-            log(
-                "info",
-                &format!("--- Step 1/2: Deploying Cloudflare Pages (Frontend) ---"),
-            );
-            log(
-                "info",
-                &format!("Triggering Cloudflare Pages deploy for '{project}' (branch {branch})..."),
-            );
-            let deployment = trigger_pages_deployment(&token, &account_id, &project, &branch)
-                .map_err(|e| e.english())?;
-            log(
-                "success",
-                &format!("Cloudflare deployment created (id: {})", deployment.id),
-            );
-
-            log(
-                "info",
-                "--- Step 2/2: Deploying Cloudflare Worker (Backend & Sync) ---",
-            );
-            worker_deploy(&token, &account_id, &worker_dir(root))
-                .map_err(|e| e.english())?;
-
-            Ok(deployment.url)
+    let repo = crate::git::run(&root, &["rev-parse", "--show-toplevel"])?;
+    if std::path::Path::new(repo.trim()).canonicalize().ok().as_deref() != Some(root.as_path()) {
+        return Err("The selected folder is not the root of the Git checkout.".to_owned());
+    }
+    let branch = crate::git::branch(&root)?;
+    if !valid_branch(&branch) || config_field(cfg, "cloudflare_pages", "branch").is_some_and(|value| value != branch) {
+        return Err("The checked-out branch does not match the Cloudflare deploy settings. No push or deploy ran.".to_owned());
+    }
+    let revision = crate::git::run(&root, &["rev-parse", "--verify", "HEAD"])?.trim().to_owned();
+    let raw_origin = crate::git::run(&root, &["remote", "get-url", "--push", "--all", "origin"])
+        .map_err(|_| "This checkout has no Git origin to review. No push or deploy ran.".to_string())?;
+    let origin = production_git_remote(&raw_origin)
+        .ok_or_else(|| "Pages requires one supported GitHub or GitLab origin without embedded credentials. No push or deploy ran.".to_string())?;
+    let candidate = worker_dir(&root);
+    let worker = match std::fs::symlink_metadata(&candidate) {
+        Ok(_) => {
+            let physical = candidate.canonicalize().map_err(|_| "Could not resolve the Worker's folder.".to_owned())?;
+            if !physical.is_dir() || !physical.starts_with(&root) {
+                return Err("The Worker's folder is outside the selected instance.".to_owned());
+            }
+            Some(physical)
         }
-        other => Err(unsupported_provider_message(other)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("Could not inspect the Worker's folder: {e}")),
+    };
+    Ok(PagesReview { root, account, project, branch, revision, origin, worker })
+}
+
+/// Push and deploy only the reviewed instance. Errors stop the sequence rather
+/// than dispatching Pages against an old commit after a failed Git push.
+pub fn run_reviewed(expected: PagesReview, cfg: &Value) -> Result<String, String> {
+    let fresh = review_pages("cloudflare_pages", &expected.root, cfg)?;
+    if expected != fresh {
+        return Err("The checkout or Cloudflare target changed. Review it again before deploying.".to_owned());
     }
+    let token = require_config_field(cfg, "cloudflare_pages", "api_token", "API token").map_err(|e| e.english())?;
+    if stop_requested() { return Err(stopped_error()); }
+    log("info", "Pushing the reviewed Git branch before deploying...");
+    let refspec = format!("{}:refs/heads/{}", fresh.revision, fresh.branch);
+    let pushed = crate::git::run_timed(&fresh.root, &["push", "--", &fresh.origin, &refspec], 20)?;
+    if !pushed.status.success() {
+        return Err(crate::git::describe_failure("push", &pushed).english());
+    }
+    if stop_requested() { return Err(stopped_error()); }
+    log("success", "Git push complete.");
+    log("info", &format!("Triggering Pages for '{}' (branch {})...", fresh.project, fresh.branch));
+    let deployment = trigger_pages_deployment(&token, &fresh.account, &fresh.project, &fresh.branch)
+        .map_err(|e| e.english())?;
+    log("success", &format!("Pages deployment created (id: {}).", deployment.id));
+    if let Some(dir) = fresh.worker {
+        if stop_requested() { return Err(stopped_error()); }
+        worker_deploy(&token, &fresh.account, &dir).map_err(|e| e.english())?;
+    }
+    Ok(deployment.url)
+}
+
+/// Shared callers without a UI can still get the same no-side-effects-first
+/// validation. Native confirms the displayed review and calls run_reviewed.
+pub fn run(provider: &str, root: &std::path::Path, cfg: &Value) -> Result<String, String> {
+    run_reviewed(review_pages(provider, root, cfg)?, cfg)
 }
 
 /// The details a successful test reports, in the shape the Tauri command sends.
@@ -1217,6 +1293,44 @@ mod orchestration_tests {
     }
 
     #[test]
+    fn only_a_single_known_provider_origin_can_be_reviewed() {
+        assert!(production_git_remote("git@gitlab.com:group/subgroup/repo.git").is_some());
+        assert!(production_git_remote("https://example.test/owner/repo.git").is_none());
+        assert!(production_git_remote("https://github.com/owner/repo\nhttps://github.com/other/repo").is_none());
+        assert!(production_git_remote("https://account@github.com/owner/repo").is_none());
+    }
+
+    #[test]
+    fn invalid_target_refuses_before_any_git_or_provider_work() {
+        let root = std::path::Path::new("missing-local-fixture");
+        assert!(run("unsupported-provider", root, &json!({})).unwrap_err().contains("unsupported-provider"));
+        assert!(run("cloudflare_pages", root, &json!({})).unwrap_err().contains("API token"));
+        assert!(run("cloudflare_pages", root, &cfg()).unwrap_err().contains("Account ID"));
+    }
+
+    #[test]
+    fn a_review_binds_the_git_root_branch_and_revision_without_network() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir(root.join("public")).unwrap();
+        std::fs::write(root.join("package.json"), "{}").unwrap();
+        std::fs::write(root.join("public/osler.config.json"), "{}").unwrap();
+        crate::git::run(root, &["init", "-b", "dev"]).unwrap();
+        crate::git::run(root, &["remote", "add", "origin", "https://github.com/fixture/repo.git"]).unwrap();
+        crate::git::run(root, &["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "fixture"]).unwrap();
+        let mut settings = cfg();
+        settings["deploy"]["cloudflare_pages"]["account_id"] = json!("00112233445566778899aabbccddeeff");
+        let reviewed = review_pages("cloudflare_pages", root, &settings).unwrap();
+        assert_eq!(reviewed.branch, "dev");
+        assert_eq!(reviewed.origin, "https://github.com/fixture/repo.git");
+        assert!(reviewed.revision.len() >= 40);
+        settings["deploy"]["cloudflare_pages"]["project_name"] = json!("other-site");
+        assert!(run_reviewed(reviewed, &settings).unwrap_err().contains("changed"));
+        settings["deploy"]["cloudflare_pages"]["branch"] = json!("different-branch");
+        assert!(review_pages("cloudflare_pages", root, &settings).unwrap_err().contains("branch"));
+    }
+
+    #[test]
     fn a_config_field_is_read_from_the_provider_block_or_refused_by_name() {
         assert_eq!(config_field(&cfg(), "cloudflare_pages", "project_name"), Some("site".to_string()));
         assert_eq!(config_field(&cfg(), "cloudflare_pages", "branch"), Some("dev".to_string()));
@@ -1309,6 +1423,30 @@ mod config_tests {
         let back = read_config(&root);
         assert_eq!(back["deploy"]["cloudflare_pages"]["project_name"], json!("site"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_provider_shape_is_read_without_discarding_the_token() {
+        let root = project("legacy-provider");
+        std::fs::create_dir_all(admin_dir(&root)).unwrap();
+        std::fs::write(config_path(&root), r#"{"cloudflare_pages":{"api_token":"fixture","account_id":"id"}}"#).unwrap();
+        let cfg = read_config_checked(&root).unwrap();
+        assert_eq!(config_field(&cfg, "cloudflare_pages", "api_token"), Some("fixture".to_owned()));
+        #[cfg(windows)]
+        assert!(!std::fs::read_to_string(config_path(&root)).unwrap().contains("fixture"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn ambiguous_legacy_target_preserves_the_file_and_refuses() {
+        let root = project("legacy-conflict");
+        std::fs::create_dir_all(admin_dir(&root)).unwrap();
+        let body = r#"{"cloudflare_pages":{"project_name":"old"},"deploy":{"cloudflare_pages":{"project_name":"new"}}}"#;
+        std::fs::write(config_path(&root), body).unwrap();
+        let error = read_config_checked(&root).unwrap_err();
+        assert!(error.contains("two different Cloudflare targets"));
+        assert_eq!(std::fs::read_to_string(config_path(&root)).unwrap(), body);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

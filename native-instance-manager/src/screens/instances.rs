@@ -173,13 +173,19 @@ impl Instances {
     /// Read the list. Called on boot and from the Refresh button; the Tauri
     /// screen does the same, and its "busy" flag exists for the same reason.
     pub fn load(&mut self, ctx: &osler_core::Ctx) {
-        self.rows = instances::list(ctx);
+        self.error = None;
+        self.rows = match instances::list_checked(ctx) {
+            Ok(rows) => rows,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                Vec::new()
+            }
+        };
         self.default_root = directories::BaseDirs::new().map(|dirs| {
             instances::default_root(dirs.home_dir())
                 .to_string_lossy()
                 .to_string()
         });
-        self.error = None;
         self.loaded = true;
         self.edits = self
             .rows

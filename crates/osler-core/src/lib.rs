@@ -46,6 +46,7 @@ pub mod health;
 pub mod instances;
 pub mod migrations;
 pub mod patch_backups;
+mod local_file;
 pub mod local_patch;
 pub mod platform;
 pub mod prereq;

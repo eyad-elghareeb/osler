@@ -19,18 +19,18 @@ pub const UPDATE_WORKFLOW_FILE: &str = "update.yml";
 const ADMIN_DIR: &str = ".osler-admin";
 const GH_TOKEN_FILE: &str = "github.json";
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct StoredToken {
     pub token: String,
     #[serde(default)]
     pub login: String,
     #[serde(default)]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, alias = "avatarUrl")]
     pub avatar_url: String,
     #[serde(default)]
     pub scopes: Vec<String>,
-    #[serde(default)]
+    #[serde(default, alias = "savedAt")]
     pub saved_at: u64,
 }
 
@@ -95,20 +95,32 @@ fn project_token_path(root: &Path) -> PathBuf {
     root.join(ADMIN_DIR).join(GH_TOKEN_FILE)
 }
 
-/// The saved credential: the instance's own first, then the global one. `None`
-/// means nobody has signed in, which the updater treats as "no token" rather
-/// than as an error.
-pub fn read_stored_token(project_root: Option<&Path>) -> Option<StoredToken> {
+fn parse_stored_token(text: &str) -> Result<StoredToken, String> {
+    let token: StoredToken = serde_json::from_str(text)
+        .map_err(|_| "The saved GitHub credential is not a recognized document.".to_string())?;
+    if token.token.trim().is_empty() {
+        return Err("The saved GitHub credential has no token.".to_string());
+    }
+    Ok(token)
+}
+
+/// A project credential takes precedence. Read (and on Windows migrate) both
+/// the Tauri JSON and its Credential Manager marker. A damaged or unavailable
+/// project credential must never quietly switch accounts via the global file.
+pub fn try_read_stored_token(project_root: Option<&Path>) -> Result<Option<StoredToken>, String> {
     if let Some(root) = project_root {
-        if let Ok(text) = std::fs::read_to_string(project_token_path(root)) {
-            if let Ok(token) = serde_json::from_str::<StoredToken>(&text) {
-                return Some(token);
-            }
+        if let Some(stored) = crate::secret_store::read_migrating(&project_token_path(root), parse_stored_token)? {
+            return Ok(Some(stored));
         }
     }
-    let path = global_token_path()?;
-    let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str::<StoredToken>(&text).ok()
+    match global_token_path() {
+        Some(path) => crate::secret_store::read_migrating(&path, parse_stored_token),
+        None => Ok(None),
+    }
+}
+
+pub fn read_stored_token(project_root: Option<&Path>) -> Option<StoredToken> {
+    try_read_stored_token(project_root).ok().flatten()
 }
 
 /// The token the updater uses, or `None` when nobody signed in.
@@ -118,9 +130,9 @@ pub fn read_token_for_sync() -> Option<String> {
 
 /// The token, or the sentence that says why there is none.
 pub fn require_token(project_root: Option<&Path>) -> Result<String, String> {
-    read_stored_token(project_root)
+    try_read_stored_token(project_root)?
         .map(|stored| stored.token)
-        .ok_or_else(|| "Not signed in to GitHub. Open the GitHub view and click Sign in.".to_string())
+        .ok_or_else(|| "Not signed in to GitHub. No saved GitHub token was found.".to_string())
 }
 
 /// `owner/repo` as the workflow payloads want it, refusing anything that is not
@@ -1049,6 +1061,15 @@ mod tests {
         assert!(update_inputs("owner/name", "feature/x").is_ok());
         assert!(update_inputs("owner/name", "../etc").is_err());
         assert!(update_inputs("not a repo", "main").is_err());
+    }
+
+    #[test]
+    fn legacy_github_metadata_is_parsed_without_losing_the_account() {
+        let parsed = parse_stored_token(r#"{"token":"fixture","login":"student","avatarUrl":"https://example.test/icon","savedAt":123}"#).unwrap();
+        assert_eq!(parsed.login, "student");
+        assert_eq!(parsed.saved_at, 123);
+        assert_eq!(parsed.avatar_url, "https://example.test/icon");
+        assert!(parse_stored_token(r#"{"token":"   "}"#).is_err());
     }
 
     #[test]

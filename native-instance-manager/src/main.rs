@@ -54,11 +54,7 @@ impl TransitionProbe {
         let staged = stage.join("new-settings.json");
         let settings = if staged.is_file() { settings::load_value(&staged)? } else { settings::load_value(&config.join(settings::FILE))? };
         let registry_path = osler_core::instances::registry_file_in(&config);
-        match std::fs::read(&registry_path) {
-            Ok(bytes) => { let _: osler_core::instances::Registry = serde_json::from_slice(&bytes).map_err(|_| "Invalid existing instance registry.")?; }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.to_string()),
-        }
+        osler_core::instances::registry_at(&registry_path).map_err(|error| error.to_string())?;
         Ok(Self { settings: Some(settings), frames: 0, marker })
     }
 
