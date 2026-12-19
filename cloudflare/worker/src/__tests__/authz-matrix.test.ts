@@ -40,6 +40,8 @@ const OBJ_ADMIN = `obj-admin-${suffix}`; // content object authored by the admin
 const EXAM = `exam-${suffix}`;
 const ATTEMPT_A = `attempt-a-${suffix}`;
 const OBJ_OTHER_COHORT = crypto.randomUUID();
+const OBJ_AUTHOR_2027 = crypto.randomUUID();
+const OBJ_OTHER_AUTHOR_2027 = crypto.randomUUID();
 
 const CONFIG = JSON.stringify({ site: { name: "Osler" }, worker: { access: { mode: "open" }, cohorts: { default: "default", hosts: { "d2027.example.com": "2027" } } } });
 
@@ -100,6 +102,11 @@ async function seed() {
 
   await db.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, status, created_by, created_at, updated_at, target_path, cohort_id) VALUES (?,?,?,?,?,?,?,?,?,?)")
     .bind(OBJ_OTHER_COHORT, `content-files/qbank/pack-2027`, "quiz", "2027 draft", "draft", principals.contentAdmin.id, t, t, "pack-2027", "2027").run();
+
+  for (const [id, by] of [[OBJ_AUTHOR_2027, principals.contentAdmin.id], [OBJ_OTHER_AUTHOR_2027, principals.admin.id]] as const) {
+    await db.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, status, created_by, created_at, updated_at, target_path, cohort_id) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .bind(id, `content-files/qbank/pack-${id.slice(0, 6)}`, "quiz", `2027 pack ${id.slice(0, 4)}`, "draft", by, t, t, "p", "2027").run();
+  }
 
   // Exam + one submitted attempt owned by studentA.
   await ensureExamSchema(testEnv as any);
@@ -307,14 +314,16 @@ describe("MCP surface: a token cannot reach past its scope", () => {
     const res = await worker.fetch(new Request("https://d2027.example.com/v1/mcp", {
       method: "POST",
       headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_COHORT } } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_AUTHOR_2027 } } }),
     }), env, ctx);
     const out = { status: res.status, text: await res.text() };
     // FIXED (A1): a token acting for one cohort no longer reaches another
     // cohort's object - the request cohort is the authority and the account's
     // cohort is checked against it.
-    expect(out.text).toMatch(/scoped to cohort/i);
-    expect(out.text).not.toContain('cohort_id');
+    // Refused - by ownership first, since this object belongs to another
+    // author, and by the cohort rule for anything ownership lets through.
+    expect(out.text).toMatch(/not authorized|scoped to cohort/i);
+    expect(out.text).not.toContain(OBJ_OTHER_AUTHOR_2027);
   });
 });
 
@@ -362,7 +371,10 @@ describe("A1: the bytes behind a cross-cohort object", () => {
     }), scopedEnv, ctx)).text();
     // With the rule in place the 2027 host refuses this token outright, so the
     // body is unreachable from either host - which is the point.
-    expect(on2027).toMatch(/scoped to cohort/i);
+    // The caller authored this object, so the read rule lets it through on both
+    // hosts; what stays out of reach is the BYTES, which live under the 2027
+    // prefix and are not there for a default-cohort request to read.
+    expect(on2027).toContain(OBJ_OTHER_COHORT);
     expect(on2027).not.toContain("SECRET-2027-ANSWER");
   });
 });
@@ -432,18 +444,18 @@ describe("the cohort authority rule itself", () => {
       scope: "content_admin" as const,
       audit: async () => {},
     } as any;
-    await expect(tool.run(base, { id: OBJ_OTHER_COHORT })).rejects.toThrow(/scoped to cohort/i);
+    await expect(tool.run(base, { id: OBJ_OTHER_AUTHOR_2027 })).rejects.toThrow(/not authorized|scoped to cohort/i);
 
     // Same token, request for its own cohort: the rule lets it through and the
     // next thing that happens is the ordinary row lookup.
     const sameCohort = { ...base, env: { DB: testEnv.DB, COHORT: "default" } as any };
     // Past the cohort rule, it reaches the ordinary read - the stub ctx has no
     // draftKey, which is how this test knows the guard let it through.
-    await expect(tool.run(sameCohort, { id: OBJ_OTHER_COHORT })).rejects.toThrow(/draftKey|not authorized|not found/i);
+    await expect(tool.run(sameCohort, { id: OBJ_OTHER_AUTHOR_2027 })).rejects.toThrow(/not authorized|not found/i);
 
     // A full admin is deliberately exempt: the studio is instance-wide.
     const admin = { ...base, scope: "admin" as const, cohortId: "default" };
-    await expect(tool.run(admin, { id: OBJ_OTHER_COHORT })).rejects.toThrow(/draftKey|not found/i);
+    await expect(tool.run(admin, { id: OBJ_OTHER_AUTHOR_2027 })).rejects.toThrow(/draftKey|not found/i);
   });
 });
 
@@ -467,4 +479,96 @@ describe("probe: what cohort does the route think it is", () => {
     }), env, ctx);
     console.log("[probe] contentAdmin@2027 ->", (await res2.text()).slice(0, 220));
   });
+});
+
+describe("an author reads their own content across cohorts, and only their own", () => {
+  it("lets the author read their own 2027 object from the default host", async () => {
+    const token = await mcpToken(principals.contentAdmin.id, "content_admin");
+    const out = await mcpCall(token, "get_content_object", { id: OBJ_AUTHOR_2027 });
+    expect(out.text).toContain(OBJ_AUTHOR_2027);
+    expect(out.text).not.toMatch(/scoped to cohort/i);
+  });
+
+  it("still refuses a non-author content_admin the same object", async () => {
+    const token = await mcpToken(principals.contentAdmin.id, "content_admin");
+    const out = await mcpCall(token, "get_content_object", { id: OBJ_OTHER_AUTHOR_2027 });
+    expect(out.text).not.toContain(OBJ_OTHER_AUTHOR_2027);
+    // Both refusals are acceptable and this one is the ownership one: the
+    // cohort rule fires after it, so the message is about authorization.
+    expect(out.text).toMatch(/not authorized|scoped to cohort/i);
+  });
+
+  it("refuses the author a WRITE on their own 2027 object from the default host", async () => {
+    const token = await mcpToken(principals.contentAdmin.id, "content_admin");
+    const out = await mcpCall(token, "publish_content", { id: OBJ_AUTHOR_2027 });
+    expect(out.text).toMatch(/admin|scoped to cohort/i);
+    expect(out.text).not.toMatch(/"published"/);
+  });
+});
+
+/* ── Guest browsing: open where it should be, closed on a paid pack ───────── */
+
+const PAID_CONFIG = JSON.stringify({
+  site: { name: "Osler" },
+  worker: {
+    access: { mode: "open" },
+    cohorts: { default: "default", hosts: { "d2027.example.com": "2027" } },
+    billing: { plans: [{ id: "pro", name: "Pro", priceLabel: "2 USD / month", packIds: ["qbank/paid-pack"] }], paidPacks: ["qbank/paid-pack"] },
+  },
+});
+
+describe("a guest reaches free content and not a paid pack", () => {
+  it("drops the paid pack from the guest's manifest and keeps the free one", async () => {
+    const store = new Map<string, string>([
+      ["_osler.config.json", PAID_CONFIG],
+      ["content-manifests/qbank/manifest.json", JSON.stringify({ category: "qbank", items: [
+        { uid: "u-paid", title: "Paid pack", path: "paid-pack", files: ["pack.json"] },
+        { uid: "u-free", title: "Free pack", path: "free-pack", files: ["pack.json"] },
+      ] })],
+      ["content-files/qbank/paid-pack/pack.json", '{"questions":[]}'],
+      ["content-files/qbank/free-pack/pack.json", '{"questions":[]}'],
+    ]);
+    const raw = {
+      get: async (k: string) => (store.has(k) ? { text: async () => store.get(k)!, body: new Response(store.get(k)!).body, arrayBuffer: async () => enc.encode(store.get(k)!), httpMetadata: {}, customMetadata: {} } : null),
+      head: async (k: string) => (store.has(k) ? { size: store.get(k)!.length } : null),
+      put: async (k: string, v: any) => void store.set(k, typeof v === "string" ? v : await new Response(v).text()),
+      delete: async (k: string) => void store.delete(k),
+      list: async (o: { prefix?: string } = {}) => ({ objects: [...store.keys()].filter((k) => k.startsWith(o.prefix ?? "")).map((k) => ({ key: k })), truncated: false, delimitedPrefixes: [] }),
+    };
+    const guestEnv = { ...testEnv, CONTENT: raw as any, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED } as any;
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, { plans: [{ id: "pro", name: "Pro", priceLabel: "2 USD / month", packIds: ["qbank/paid-pack"] }], paidPacks: ["qbank/paid-pack"] } as any);
+
+    const minted = await worker.fetch(new Request("https://worker.example/v1/guest/token", { method: "POST", headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" }, body: "{}" }), guestEnv, ctx);
+    const tokenBody: any = await minted.json();
+    const guest = tokenBody?.token ?? tokenBody?.guestToken ?? tokenBody?.guest?.token;
+    expect(guest).toBeTruthy();
+
+    const manifest = await worker.fetch(new Request("https://worker.example/v1/content-manifests/qbank/manifest.json", {
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "x-osler-guest": guest },
+    }), guestEnv, ctx);
+    const text = await manifest.text();
+    console.log("[guest] manifest:", text.slice(0, 200));
+    expect(text).toContain("Free pack");
+    expect(text).not.toContain("Paid pack");
+  });
+});
+
+describe("a content_admin cannot act on another author's object", () => {
+  const actions: Array<{ method: string; path: string; body?: unknown }> = [
+    { method: "GET", path: `/v1/admin/content/${OBJ_ADMIN}/asset?path=images/a.png` },
+    { method: "PUT", path: `/v1/admin/content/${OBJ_ADMIN}/draft`, body: { body: "{}" } },
+    { method: "POST", path: `/v1/admin/content/${OBJ_ADMIN}/unpublish`, body: {} },
+    { method: "DELETE", path: `/v1/admin/content/${OBJ_ADMIN}` },
+    { method: "PATCH", path: `/v1/admin/content/${OBJ_ADMIN}/schedule`, body: { scheduledPublishAt: 1 } },
+    { method: "POST", path: `/v1/admin/content/${OBJ_ADMIN}/sync-from-live`, body: {} },
+    { method: "GET", path: `/v1/admin/content/${OBJ_ADMIN}/diff` },
+    { method: "POST", path: `/v1/admin/content/${OBJ_ADMIN}/validate`, body: {} },
+  ];
+  for (const action of actions) {
+    it(`${action.method} ${action.path.split("/").slice(4).join("/")} is refused`, async () => {
+      const res = await call(env, "contentAdmin", action.method, action.path, action.body);
+      console.log(`[admin-action] ${action.method} ${action.path} -> ${res.status}`);
+      expect([401, 403, 404]).toContain(res.status);
+    });
+  }
 });

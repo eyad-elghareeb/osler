@@ -187,17 +187,12 @@ function requireAdmin(ctx: McpCtx, actionName: string = "This action") {
   }
 }
 
-async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false) {
+async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false, mode: "read" | "write" = "write") {
   // allowPublished is for two callers only: the read path that makes remix work
   // (loadAccessibleObject) and writes gated by requireAdmin. A non-admin write
   // helper that passes it lets any content_admin act on another author's
   // published pack, which is what bulk_set_titles did.
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new ToolError("Valid object id required");
-  // The cohort the row carries is part of the access rule, not decoration: a
-  // token acting for one batch does not reach another batch's rows. The request
-  // cohort is the authority (see authoringCohort), so an admin is exempt and a
-  // non-admin whose account lives elsewhere is refused before the row is read.
-  authoringCohort(ctx, "This content object");
   const obj = await ctx.env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(id).first<any>();
   if (!obj) throw new ToolError("Content object not found");
   const isOwner = obj.created_by === ctx.userId;
@@ -205,6 +200,19 @@ async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false)
   if (!isOwner && !isAdmin && !(allowPublished && obj.status === "published")) {
     throw new ToolError("Not authorized to access this content object");
   }
+  // The cohort the row carries is part of the access rule, not decoration: a
+  // token acting for one batch does not reach another batch's rows. The request
+  // cohort is the authority (see authoringCohort) and an admin is exempt.
+  //
+  // One exception, and only on the read side: an AUTHOR keeps reading what they
+  // authored after their account moves cohort. The rows do not move with them,
+  // and a rule that hides a person's own work from them because their cohort
+  // changed is a regression, not a boundary. It is read-only on purpose - the
+  // bytes live under the old cohort's prefix, which a request acting for the
+  // new one cannot write, so every state change stays confined to the request
+  // cohort.
+  if (mode === "read" && isOwner) return obj;
+  authoringCohort(ctx, "This content object");
   return obj;
 }
 
@@ -214,7 +222,7 @@ async function loadAccessibleObject(ctx: McpCtx, id: unknown) {
   // Drafts and pending packs stay with their creator (or a full admin), which
   // is what keeps an exam pack's answer key — exams are never published — out
   // of another content admin's reach.
-  return loadOwnedObject(ctx, id, true);
+  return loadOwnedObject(ctx, id, true, "read");
 }
 
 function checkType(contentType: unknown): string {
