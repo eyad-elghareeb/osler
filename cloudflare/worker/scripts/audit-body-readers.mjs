@@ -26,21 +26,94 @@
  *   3. `.catch(…)` attached to the call (the body is optional there),
  *   4. an inline try/catch that answers a 4xx.
  * All four are recognised — an audit that flags correct code stops being read.
+ *
+ * ── Why this reads every source file, one file at a time ────────────────────
+ *
+ * It used to read only index.ts. When the body readers moved to http.ts, the
+ * guard it validates (readBodyOrNull) could no longer be found, so the audit
+ * silently reported 1 of 7 reads guarded — a false alarm, and the opposite of
+ * what it exists for. Appending the new file to one big buffer is not the fix:
+ * http.ts's own helper definitions match the call-site pattern, so the walk
+ * then counts a definition as a route read.
+ *
+ * So each file is parsed on its own. A call site is a line in that file's text;
+ * a route is the nearest `url.pathname` above it *in the same file*; and a
+ * helper body is resolved by looking for its declaration in whichever file
+ * declares it. Calls inside the readers themselves (readJson → readJsonBody →
+ * requestBodyText, readBodyOrNull → readJson) are plumbing, not call sites, and
+ * are skipped by name. That keeps the audit correct as handlers move between
+ * modules, without loosening what it accepts.
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const IN_SCOPE = [/^\/v1\/auth\//, /^\/v1\/account/, /^\/v1\/guest\//, /^\/v1\/admin\/tickets/, /^\/v1\/support\//, /^\/v1\/sync$/];
 
-const src = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
-const lines = src.split(/\r?\n/);
+/** The throwing readers. A read inside one of these is that reader's own
+ *  plumbing, never a route that forgot a guard. readBodyOrNull is deliberately
+ *  NOT here: it is a validated helper, so the read inside it is counted as one
+ *  of the guarded helper reads, which is what it is. */
+const READER_FUNCTIONS = new Set(["readJson", "readJsonBody", "readJsonLarge"]);
+
+const SRC = fileURLToPath(new URL("../src/", import.meta.url));
+
+/** Every TypeScript source the Worker ships, tests excluded. */
+function sources(dir = SRC) {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== "__tests__") out.push(...sources(full));
+    } else if (entry.name.endsWith(".ts")) {
+      out.push(full);
+    }
+  }
+  return out.sort();
+}
+
+/** One source file, split once. */
+function load(file) {
+  const lines = readFileSync(file, "utf8").split(/\r?\n/);
+  // Top-level function ranges, by declaration line. Used to tell a helper's own
+  // body from a call site, and to name the function a call sits inside.
+  const functions = [];
+  const decl = /^(?:export\s+)?(?:async\s+)?function\s+(\w+)\s*\(/;
+  for (let i = 0; i < lines.length; i++) {
+    const match = decl.exec(lines[i]);
+    if (match) functions.push({ name: match[1], start: i, end: lines.length });
+  }
+  for (let i = 0; i < functions.length - 1; i++) functions[i].end = functions[i + 1].start;
+  return { file, lines, functions };
+}
+
+const files = sources().map(load);
+
+/** The function a line sits inside, if any. */
+function enclosingFunction(file, idx) {
+  let found = null;
+  for (const fn of file.functions) {
+    if (fn.start <= idx && idx < fn.end) found = fn;
+  }
+  return found;
+}
 
 /** The route string nearest above `idx`, for a readable failure message. */
-function routeFor(idx) {
+function routeFor(file, idx) {
   for (let i = idx; i >= 0 && i > idx - 400; i--) {
-    const m = /url\.pathname === "([^"]+)"|path === "([^"]+)"|path\.startsWith\("([^"]+)"\)/.exec(lines[i]);
+    const m = /url\.pathname === "([^"]+)"|path === "([^"]+)"|path\.startsWith\("([^"]+)"\)/.exec(file.lines[i]);
     if (m) return m[1] ?? m[2] ?? m[3];
   }
   return "(unresolved)";
+}
+
+/** The body of a named function, from whichever file declares it. */
+function functionBody(name) {
+  for (const file of files) {
+    const fn = file.functions.find((candidate) => candidate.name === name);
+    if (fn) return file.lines.slice(fn.start, fn.end).join("\n");
+  }
+  return "";
 }
 
 const CALL = /await (readJsonLarge|readJsonBody|readJson)\(request(?:,\s*[^)]+)?\)/;
@@ -55,24 +128,6 @@ const GUARDED_HELPERS = new Map([
   ["handleSupportTicketCreate", /try\s*\{\s*body = await readJsonBody\(request, TICKET_BODY_MAX_BYTES\);\s*\}\s*catch[\s\S]*?tooLarge \? 413 : 400/],
 ]);
 
-function enclosingFunction(idx) {
-  for (let i = idx; i >= 0; i--) {
-    const match = /^async function (\w+)\s*\(/.exec(lines[i]);
-    if (match) return match[1];
-  }
-  return null;
-}
-
-function functionBody(name) {
-  const start = lines.findIndex((line) => new RegExp(`^async function ${name}\\s*\\(`).test(line));
-  if (start < 0) return "";
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (/^async function \w+\s*\(/.test(lines[i])) { end = i; break; }
-  }
-  return lines.slice(start, end).join("\n");
-}
-
 const validatedHelpers = new Set();
 for (const [name, guard] of GUARDED_HELPERS) {
   const body = functionBody(name);
@@ -84,44 +139,53 @@ for (const [name, guard] of GUARDED_HELPERS) {
   }
 }
 
-for (let i = 0; i < lines.length; i++) {
-  const line = lines[i];
-  const call = CALL.exec(line);
-  if (!call) continue;
+for (const file of files) {
+  const { lines } = file;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const call = CALL.exec(line);
+    if (!call) continue;
 
-  const route = routeFor(i);
-  // The audit reads the route string NEAREST ABOVE each call, so a handler
-  // function defined far from its dispatch block (support handlers sit
-  // thousands of lines from their route matches) resolves to nothing — those
-  // calls must stay visible rather than silently scoping themselves out.
-  if (route === "(unresolved)") {
-    const helper = enclosingFunction(i);
-    if (validatedHelpers.has(helper)) {
-      checkedHelpers++;
+    // The readers call each other. That is their implementation, not a route.
+    const owner = enclosingFunction(file, i);
+    if (owner && READER_FUNCTIONS.has(owner.name)) continue;
+
+    const route = routeFor(file, i);
+    // The audit reads the route string NEAREST ABOVE each call, so a handler
+    // function defined far from its dispatch block (support handlers sit
+    // thousands of lines from their route matches) resolves to nothing — those
+    // calls must stay visible rather than silently scoping themselves out.
+    if (route === "(unresolved)") {
+      if (owner && validatedHelpers.has(owner.name)) {
+        checkedHelpers++;
+        continue;
+      }
+      unresolved.push(`${file.file.slice(SRC.length)} L${i + 1}: ${call[1]}`);
       continue;
     }
-    unresolved.push(`L${i + 1}: ${call[1]}`);
+    if (!IN_SCOPE.some((re) => re.test(route))) continue;
+    // A path.startsWith block reports its prefix; anything under it is in scope
+    // only if that prefix matches.
+    checked++;
+
+    const reader = call[1];
+
+    const attachedCatch = /await \w+\(request\)\s*\.catch\(/.test(line);
+    // A following `if (!body)` only guards a reader that RETURNS null. Every
+    // call this pattern matches is a THROWING reader (readBodyOrNull never
+    // matches CALL), so a null check after one is not a guard at all: the throw
+    // escapes before it runs. Counting it was how a broken site could pass.
+    const nullGuard = false;
+    const inlineCatch = new RegExp(
+      `try\\s*\\{[^}]*await ${reader}\\(request(?:,\\s*[^)]+)?\\)[\\s\\S]{0,200}?catch[\\s\\S]{0,900}?\\b4\\d\\d\\b`,
+    ).test([lines[i - 2] ?? "", lines[i - 1] ?? "", line, ...lines.slice(i + 1, i + 14)].join("\n"));
+
+    if (attachedCatch || nullGuard || inlineCatch) continue;
+
+    failures.push(
+      `${route} (${file.file.slice(SRC.length)} L${i + 1}) calls the throwing ${reader} with no guard — a malformed body answers 500`,
+    );
   }
-  if (!IN_SCOPE.some((re) => re.test(route))) continue;
-  // A path.startsWith block reports its prefix; anything under it is in scope
-  // only if that prefix matches.
-  checked++;
-
-  const reader = call[1];
-  const name = /const (\w+) =/.exec(line)?.[1] ?? "body";
-  const window = [line, ...lines.slice(i + 1, i + 3)].join("\n");
-
-  const attachedCatch = /await \w+\(request\)\s*\.catch\(/.test(line);
-  const nullGuard = new RegExp(`if \\(!${name}\\b`).test(window);
-  const inlineCatch = new RegExp(
-    `try\\s*\\{[^}]*await ${reader}\\(request(?:,\\s*[^)]+)?\\)[\\s\\S]{0,200}?catch[\\s\\S]{0,900}?\\b4\\d\\d\\b`,
-  ).test([lines[i - 2] ?? "", lines[i - 1] ?? "", line, ...lines.slice(i + 1, i + 14)].join("\n"));
-
-  if (attachedCatch || nullGuard || inlineCatch) continue;
-
-  failures.push(
-    `${route} (L${i + 1}) calls the throwing ${reader} with no guard — a malformed body answers 500`,
-  );
 }
 
 if (failures.length) {
