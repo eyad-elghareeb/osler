@@ -126,6 +126,12 @@ pub fn require_token(project_root: Option<&Path>) -> Result<String, String> {
 
 /// `owner/repo` as the workflow payloads want it, refusing anything that is not
 /// two plain segments.
+/// The migration workflow the command line dispatches.
+pub const MIGRATE_WORKFLOW_FILE: &str = "migrate.yml";
+
+/// The sentence every GitHub transport failure turns into.
+pub const NETWORK_ERROR: &str = "Could not reach GitHub. Check this computer's connection and try again.";
+
 pub fn update_inputs(upstream: &str, branch: &str) -> Result<Value, String> {
     let upstream = if upstream.trim().is_empty() {
         crate::core_sync::DEFAULT_REPO
@@ -768,6 +774,266 @@ pub fn gh_dispatch_update(
     };
     let inputs = update_inputs(upstream.unwrap_or(""), branch.unwrap_or(""))?;
     dispatch_workflow(&token, owner, repo, &git_ref, UPDATE_WORKFLOW_FILE, inputs)
+}
+
+// The command line dispatches the migration workflow and reads its run status;
+// these came across with it from the Tauri app, which kept its own copy until
+// that app was removed.
+
+fn authed_post(url: &str, token: &str, body: &Value) -> Result<ureq::Response, String> {
+    agent()
+        .post(url)
+        .set("Authorization", &format!("token {}", token))
+        .set("Accept", "application/vnd.github+json")
+        .set("X-GitHub-Api-Version", "2022-11-28")
+        .set("User-Agent", "osler-admin-tauri")
+        .set("Content-Type", "application/json")
+        .send_string(&body.to_string())
+        .map_err(|e| request_failure("POST", e))
+}
+
+/// The inputs one migration run is dispatched with.
+///
+/// Built here rather than at the call site so the same checks run for every
+/// caller: an unknown action, a database name that is not a plain name, or a
+/// restore without a bookmark is refused before anything is sent to GitHub.
+pub fn migration_inputs(action: &str, database: &str, bookmark: &str) -> Result<Value, String> {
+    let action = action.trim();
+    if !["plan", "apply", "bookmark", "restore"].contains(&action) {
+        return Err(format!(
+            "{} is not a migration action. Use plan, apply, bookmark or restore.",
+            action
+        ));
+    }
+    let database = database.trim();
+    let named = !database.is_empty()
+        && database.len() <= 63
+        && database
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !named {
+        return Err(format!(
+            "{} is not a database name. Use the name as it appears in wrangler.toml.",
+            database
+        ));
+    }
+    let bookmark = bookmark.trim();
+    if action == "restore" && !crate::d1_bookmarks::looks_like_bookmark(bookmark) {
+        return Err(
+            "A restore needs the Time Travel bookmark to restore to, so nothing was started."
+                .to_string(),
+        );
+    }
+    Ok(json!({
+        "action": action,
+        "database": database,
+        "bookmark": bookmark,
+    }))
+}
+
+/// The bookmark a migration run published on its commit, if it published one.
+///
+/// The workflow writes it as a commit status with a fixed context, because a
+/// job log is a zip the app cannot read. The newest matching status wins, and
+/// anything that is not shaped like a bookmark is ignored.
+/// The sentence a guard published when it refused to run anything. The app
+/// cannot read a job log, so this is the only way the reason reaches the window:
+/// the same commit-status list that carries the D1 bookmark.
+pub fn parse_run_reason(statuses: &Value) -> Option<String> {
+    let list = statuses.as_array()?;
+    // Newest first is the API's own order; the first one wins.
+    for status in list {
+        let context = status.get("context").and_then(|c| c.as_str()).unwrap_or("");
+        if context != "osler/run-reason" {
+            continue;
+        }
+        let description = status
+            .get("description")
+            .and_then(|d| d.as_str())
+            .unwrap_or("")
+            .trim();
+        if !description.is_empty() {
+            return Some(description.to_string());
+        }
+    }
+    None
+}
+
+pub fn parse_bookmark_status(statuses: &Value) -> Option<String> {
+    let list = statuses.as_array()?;
+    for status in list {
+        let context = status.get("context").and_then(|c| c.as_str()).unwrap_or("");
+        if context != "osler/d1-bookmark" {
+            continue;
+        }
+        let description = status
+            .get("description")
+            .and_then(|d| d.as_str())
+            .unwrap_or("")
+            .trim();
+        if crate::d1_bookmarks::looks_like_bookmark(description) {
+            return Some(description.to_string());
+        }
+    }
+    None
+}
+
+/// The newest run of one workflow on a branch, its jobs, and the bookmark a
+/// run published on its commit (if it published one).
+pub fn workflow_run_status(
+    token: &str,
+    owner: &str,
+    repo: &str,
+    workflow: &str,
+    git_ref: Option<&str>,
+) -> Result<Value, String> {
+    let mut url = format!(
+        "{}/repos/{}/{}/actions/workflows/{}/runs?event=workflow_dispatch&per_page=20",
+        api_base(), owner, repo, workflow
+    );
+    if let Some(reference) = git_ref.map(str::trim).filter(|r| !r.is_empty()) {
+        url.push_str(&format!("&branch={}", reference));
+    }
+    let runs: Value = response_to_json(authed_get(&url, token)?)?;
+    let run = match pick_latest_run(&runs, git_ref) {
+        Some(run) => run,
+        None => return Ok(json!({ "found": false })),
+    };
+    let run_id = run.get("id").and_then(|i| i.as_u64()).unwrap_or(0);
+    let jobs_url = format!(
+        "{}/repos/{}/{}/actions/runs/{}/jobs",
+        api_base(), owner, repo, run_id
+    );
+    let jobs = match authed_get(&jobs_url, token) {
+        Ok(resp) => response_to_json(resp).map(|j| compact_jobs(&j)).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    // A run that GitHub refused before it started has a job with no steps at
+    // all: the environment's branch policy rejects it before the runner is
+    // assigned, so there is no log to read and nothing for the window to show.
+    // Saying so is the difference between "failed, no idea why" and a sentence
+    // a person can act on.
+    let no_steps = jobs.is_empty()
+        || jobs.iter().all(|job| {
+            job.get("steps")
+                .and_then(Value::as_array)
+                .map(|steps| steps.is_empty())
+                .unwrap_or(true)
+        });
+    let head_sha = run
+        .get("head_sha")
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut bookmark = None;
+    let mut reason = None;
+    if !head_sha.is_empty() {
+        let url = format!(
+            "{}/repos/{}/{}/commits/{}/statuses?per_page=100",
+            api_base(), owner, repo, head_sha
+        );
+        if let Some(statuses) = authed_get(&url, token)
+            .ok()
+            .and_then(|resp| response_to_json(resp).ok())
+        {
+            bookmark = parse_bookmark_status(&statuses);
+            reason = parse_run_reason(&statuses);
+        }
+    }
+    Ok(json!({
+        "found": true,
+        "run": compact_run(&run),
+        "jobs": jobs,
+        "noSteps": no_steps,
+        "headSha": head_sha,
+        "bookmark": bookmark,
+        // Why the run refused to do anything, when the guard said so.
+        "reason": reason,
+    }))
+}
+
+/// A failed request is either "GitHub answered with a status", which callers
+/// already turn into a plain sentence, or "GitHub was never reached".
+fn request_failure(verb: &str, error: ureq::Error) -> String {
+    match error {
+        ureq::Error::Status(_, _) => format!("GitHub {} failed: {}", verb, error),
+        ureq::Error::Transport(_) => NETWORK_ERROR.to_string(),
+    }
+}
+fn authed_get(url: &str, token: &str) -> Result<ureq::Response, String> {
+    agent()
+        .get(url)
+        .set("Authorization", &format!("token {}", token))
+        .set("Accept", "application/vnd.github+json")
+        .set("X-GitHub-Api-Version", "2022-11-28")
+        .set("User-Agent", "osler-admin-tauri")
+        .call()
+        .map_err(|e| request_failure("GET", e))
+}
+fn response_to_json(resp: ureq::Response) -> Result<Value, String> {
+    resp.into_json::<Value>().map_err(|e| format!("Failed to parse GitHub response: {}", e))
+}
+/// GitHub returns runs newest-first. When a branch is given, only that
+/// branch's runs count, so a dispatch on `dev` never shows `main`'s run.
+fn pick_latest_run(runs: &Value, git_ref: Option<&str>) -> Option<Value> {
+    let arr = runs.get("workflow_runs")?.as_array()?;
+    let wanted = git_ref.filter(|r| !r.is_empty());
+    arr.iter()
+        .find(|run| match wanted {
+            None => true,
+            Some(reference) => run.get("head_branch").and_then(|b| b.as_str()) == Some(reference),
+        })
+        .cloned()
+}
+
+/// Reduce the run's jobs to name, state and per-step state, which is what a
+/// person needs to see where a deploy stopped without opening the web UI.
+fn compact_jobs(jobs: &Value) -> Vec<Value> {
+    let arr = match jobs.get("jobs").and_then(|j| j.as_array()) {
+        Some(a) => a,
+        None => return Vec::new(),
+    };
+    arr.iter()
+        .map(|job| {
+            let steps: Vec<Value> = job
+                .get("steps")
+                .and_then(|s| s.as_array())
+                .map(|s| {
+                    s.iter()
+                        .map(|step| {
+                            json!({
+                                "name": step.get("name").cloned().unwrap_or(json!("")),
+                                "status": step.get("status").cloned().unwrap_or(json!("")),
+                                "conclusion": step.get("conclusion").cloned().unwrap_or(json!(null)),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            json!({
+                "name": job.get("name").cloned().unwrap_or(json!("")),
+                "status": job.get("status").cloned().unwrap_or(json!("")),
+                "conclusion": job.get("conclusion").cloned().unwrap_or(json!(null)),
+                "htmlUrl": job.get("html_url").cloned().unwrap_or(json!("")),
+                "steps": steps,
+            })
+        })
+        .collect()
+}
+/// Reduce one workflow run to the fields the Deploy view shows.
+fn compact_run(run: &Value) -> Value {
+    json!({
+        "id": run.get("id").cloned().unwrap_or(json!(null)),
+        "status": run.get("status").cloned().unwrap_or(json!("")),
+        "conclusion": run.get("conclusion").cloned().unwrap_or(json!(null)),
+        "htmlUrl": run.get("html_url").cloned().unwrap_or(json!("")),
+        "branch": run.get("head_branch").cloned().unwrap_or(json!("")),
+        "event": run.get("event").cloned().unwrap_or(json!("")),
+        "createdAt": run.get("created_at").cloned().unwrap_or(json!("")),
+        "updatedAt": run.get("updated_at").cloned().unwrap_or(json!("")),
+        "title": run.get("display_title").cloned().unwrap_or(json!("")),
+        "number": run.get("run_number").cloned().unwrap_or(json!(null)),
+    })
 }
 
 #[cfg(test)]

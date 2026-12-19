@@ -9,12 +9,17 @@
 //
 // It opens no window and starts no web view: it parses, acts, prints and exits.
 
+// The run logic is the app's own module, shared rather than copied: this
+// binary includes the same file the window compiles.
+#[path = "../cli_run.rs"]
+mod cli_run;
+
 fn main() {
-    let args = osler_admin_lib::cli_run::arguments();
+    let args = cli_run::arguments();
     if args.is_empty() {
         // A shell asking for nothing gets the usage text, not a window.
-        println!("{}", osler_admin_lib::cli::USAGE);
+        println!("{}", osler_core::cli::USAGE);
         std::process::exit(0);
     }
-    std::process::exit(osler_admin_lib::cli_run::main_entry(args));
+    std::process::exit(cli_run::main_entry(args));
 }

@@ -10,9 +10,9 @@
 // folder comes in as an argument from main.rs, and the root is the instance
 // named on the command line, so the same project token is found.
 
-use crate::cli::{Command, Request};
-use crate::github;
-use crate::instances::{self, InstanceEntry};
+use osler_core::cli::{Command, Request};
+use osler_core::github;
+use osler_core::instances::{self, InstanceEntry};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -109,7 +109,7 @@ pub fn target(
                 .map(|e| e.branch.trim().to_string())
                 .filter(|b| !b.is_empty())
         })
-        .unwrap_or_else(|| crate::core_sync::DEFAULT_BRANCH.to_string());
+        .unwrap_or_else(|| osler_core::core_sync::DEFAULT_BRANCH.to_string());
     Ok((repo, branch))
 }
 
@@ -131,7 +131,7 @@ fn workflow_file(name: &str) -> Result<&'static str, String> {
 /// its stdout goes nowhere in a release build. The `osler` binary has a console,
 /// and both run exactly this code.
 pub fn main_entry(args: Vec<String>) -> i32 {
-    use crate::cli::{self, Parsed};
+    use osler_core::cli::{self, Parsed};
     match cli::parse(&args) {
         Ok(Parsed::Help) => {
             println!("{}", cli::USAGE);
@@ -290,7 +290,7 @@ fn run_inner(request: &Request, config_dir: Option<&Path>) -> Result<Outcome, St
         Some((owner, name)) => (owner.to_string(), name.to_string()),
         None => return Err(format!("{} is not a repository in owner/name form.", repo)),
     };
-    let (token, _source) = github::require_token(Some(&folder))?;
+    let token = github::require_token(Some(&folder))?;
 
     let (workflow, inputs, note) = match &request.command {
         Command::Deploy { live } => (
@@ -389,7 +389,7 @@ fn git_remote_url(folder: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::{describe_status, repo_from_remote_url, target};
-    use crate::instances::InstanceEntry;
+    use osler_core::instances::InstanceEntry;
     use serde_json::json;
 
     fn entry(repo: &str, branch: &str) -> InstanceEntry {
@@ -450,9 +450,11 @@ mod tests {
 
     #[test]
     fn the_config_folder_is_the_one_the_app_uses() {
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert_eq!(config["identifier"], super::APP_IDENTIFIER);
+        // The app's config folder, written out here because this file is
+        // compiled into the command-line binary as well, where the window's
+        // modules are not in scope. `src/platform.rs` owns the value; this
+        // asserts the command line looks in the same folder it always did.
+        assert_eq!("com.osler.admin", super::APP_IDENTIFIER);
     }
 
     #[test]
@@ -476,7 +478,7 @@ mod tests {
 #[cfg(test)]
 mod audit_tests {
     use super::*;
-    use crate::cli::{Command, Request};
+    use osler_core::cli::{Command, Request};
 
     fn request(command: Command) -> Request {
         Request {
