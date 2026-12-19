@@ -1,5 +1,7 @@
 # Native Instance Manager: parity checklist against the Tauri one
 
+> **Historical.** This describes the Tauri app that 0.6.0 removed. It is kept as the record of the audit that justified the removal, not as a guide to the code that exists now; for that, see [`docs/desktop-app.md`](../docs/desktop-app.md).
+
 Source of truth: `osler` at commit `acfdc61`, folder `tauri-admin/`, read on 16 Dec 2026.
 Everything below is read from that code, not from memory. Line and item counts are from the
 files named.

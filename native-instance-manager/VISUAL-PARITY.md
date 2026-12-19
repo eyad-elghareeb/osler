@@ -1,5 +1,7 @@
 # Visual parity with the Tauri window
 
+> **Historical.** This describes the Tauri app that 0.6.0 removed. It is kept as the record of the audit that justified the removal, not as a guide to the code that exists now; for that, see [`docs/desktop-app.md`](../docs/desktop-app.md).
+
 The native window has to look like the Tauri one, not like a native window that
 does the same things. That means the look is not ours to design: every colour,
 size, gap and radius comes from `tauri-admin/frontend/styles.css`, and anything
