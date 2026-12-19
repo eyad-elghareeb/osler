@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { SEARCH_CATEGORIES, SEARCH_EXCLUDED, extractPackDocuments, extractPackDocumentsDetailed, deckItemDoc, stripCloze, searchStatus } from "../search-index";
+import { SEARCH_CATEGORIES, SEARCH_EXCLUDED, extractPackDocuments, extractPackDocumentsDetailed, deckItemDoc, stripCloze, searchStatus, searchStateHasCappedPacks } from "../search-index";
 import { clozeIndices } from "@/lib/osler/flashcard-card";
 
 // Slice: the index covers flashcards and OSCE stations as well as questions.
@@ -202,5 +202,43 @@ describe("the cap is visible to an operator", () => {
     } as any;
     const status = await searchStatus(db, "default");
     expect(status.categories[0]).toMatchObject({ category: "flashcard", cappedPacks: 3 });
+  });
+});
+
+describe("the schema question is asked once, not parsed out of an error", () => {
+  const dbWith = (columns: string[] | "throw") => {
+    let prepared = 0;
+    const db = {
+      prepare: (sql: string) => {
+        prepared += 1;
+        return {
+          all: async () => {
+            if (columns === "throw") throw new Error("boom");
+            return { results: columns.map((name) => ({ name })) };
+          },
+        };
+      },
+    } as any;
+    return { db, prepared: () => prepared };
+  };
+
+  it("reports the column as present only when the table has it", async () => {
+    const legacy = dbWith(["cohort_id", "category", "indexed_at", "doc_count", "dirty", "last_error", "content_version"]);
+    expect(await searchStateHasCappedPacks(legacy.db)).toBe(false);
+    const migrated = dbWith(["cohort_id", "category", "indexed_at", "doc_count", "dirty", "last_error", "content_version", "capped_packs"]);
+    expect(await searchStateHasCappedPacks(migrated.db)).toBe(true);
+  });
+
+  it("asks the database once per handle, not once per write", async () => {
+    const migrated = dbWith(["capped_packs"]);
+    await searchStateHasCappedPacks(migrated.db);
+    await searchStateHasCappedPacks(migrated.db);
+    await searchStateHasCappedPacks(migrated.db);
+    expect(migrated.prepared()).toBe(1);
+  });
+
+  it("assumes the current schema when the probe itself fails, rather than throwing", async () => {
+    const broken = dbWith("throw");
+    await expect(searchStateHasCappedPacks(broken.db)).resolves.toBe(true);
   });
 });

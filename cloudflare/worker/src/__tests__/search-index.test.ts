@@ -10,6 +10,7 @@ import {
   syncPublishedState,
   refreshCategory,
   refreshDirtyCategories,
+  searchStateHasCappedPacks,
   searchContent,
   searchStatus,
 } from "../search-index";
@@ -159,6 +160,44 @@ async function reset() {
 beforeEach(async () => {
   await reset();
   clearPublishedCache();
+});
+
+describe("the state table's columns are asked for, not guessed", () => {
+  it("finds capped_packs on a real migrated database", async () => {
+    await ensureSearchSchema(env.DB);
+    expect(await searchStateHasCappedPacks(env.DB)).toBe(true);
+  });
+
+  it("records the capped pack count on a real database", async () => {
+    // The reviewer's shape: 2,500 questions nested inside a single passage.
+    const huge: PackSpec = {
+      uid: "quiz-huge-passage",
+      title: "Huge Passage",
+      path: "huge/",
+      file: "questions.json",
+      data: {
+        type: "questions",
+        passages: [
+          {
+            id: "p1",
+            content: "A long passage about heart failure.",
+            questions: Array.from({ length: 2500 }, (_, i) => ({ id: `hq${i}`, question: `Nested question ${i} about heart failure`, options: ["a", "b"], correct: 0 })),
+          },
+        ],
+      },
+    };
+    await env.CONTENT.put(`content-files/${CATEGORY}/${huge.path}${huge.file}`, JSON.stringify(huge.data));
+    try {
+      await publish([huge]);
+      const result = await refreshCategory(env, CATEGORY);
+      expect(result.cappedPacks).toBe(1);
+      const state = await env.DB.prepare("SELECT doc_count, capped_packs FROM search_state WHERE category = ?").bind(CATEGORY).first<any>();
+      expect(state.doc_count).toBe(2000);
+      expect(state.capped_packs).toBe(1);
+    } finally {
+      await env.CONTENT.delete(`content-files/${CATEGORY}/${huge.path}${huge.file}`);
+    }
+  });
 });
 
 describe("build", () => {
