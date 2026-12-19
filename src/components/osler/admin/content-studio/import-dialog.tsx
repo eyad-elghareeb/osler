@@ -35,6 +35,8 @@ import type { BundleImportResult } from "@/components/osler/admin/admin-api";
 import {
   parseBundleFile,
   BundleParseError,
+  assertZipArchiveSize,
+  assertZipBudget,
   type BundlePack,
   type BundleParseCode,
 } from "./bundle";
@@ -50,6 +52,9 @@ const PARSE_KEY: Record<BundleParseCode, string> = {
   brokenEntry: "admin.studio.bundleErr.brokenEntry",
   noBody: "admin.studio.bundleErr.noBody",
   tooLarge: "admin.studio.bundleErr.tooLarge",
+  zipTooLarge: "admin.studio.bundleErr.zipTooLarge",
+  zipTooManyEntries: "admin.studio.bundleErr.zipTooManyEntries",
+  zipUnpacksTooLarge: "admin.studio.bundleErr.zipUnpacksTooLarge",
 };
 
 const ZIP_MIME: Record<string, string> = {
@@ -82,6 +87,9 @@ function blobToDataUri(blob: Blob, mime: string): Promise<string> {
 
 /** Unpack a zip bundle: bundle.json plus assets/<packId>/<rel> files. */
 async function readZipBundle(file: File): Promise<{ packs: BundlePack[]; assetsSkipped: number }> {
+  // Budget first: jszip inflates whole entries, so a size check after
+  // `async("blob")` is a check that has already lost.
+  assertZipArchiveSize(file.size);
   const mod = await import("jszip");
   const JSZip = (mod as { default?: unknown }).default ?? mod;
   let zip: any;
@@ -90,6 +98,13 @@ async function readZipBundle(file: File): Promise<{ packs: BundlePack[]; assetsS
   } catch {
     throw new BundleParseError("notBundle");
   }
+  const entryCount = Object.keys(zip.files).length;
+  let uncompressedBytes = 0;
+  for (const key of Object.keys(zip.files)) {
+    const data = (zip.files[key] as { _data?: { uncompressedSize?: number } })._data;
+    uncompressedBytes += data?.uncompressedSize ?? 0;
+  }
+  assertZipBudget({ entryCount, uncompressedBytes });
   const manifest = zip.file("bundle.json");
   if (!manifest) throw new BundleParseError("notBundle");
   const bundle = parseBundleFile(await manifest.async("string"));

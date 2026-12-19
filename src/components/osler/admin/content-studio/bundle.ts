@@ -20,6 +20,18 @@ export const BUNDLE_MAX_PACKS = 200;
 /** Per-pack image ceiling, matching the server's asset cap. */
 export const BUNDLE_MAX_ASSETS = 50;
 
+/**
+ * Zip budget — checked against the archive's own directory *before* anything
+ * is inflated. A bundle is an admin's own tab, so this is proportionate
+ * rather than paranoid: enough headroom for a large real bundle, and a loud
+ * refusal for an archive that would expand into gigabytes (a few hundred KB
+ * of zip can declare 4 GB). jszip inflates an entry into memory in one go, so
+ * a cap applied after `async()` is a cap that runs too late.
+ */
+export const BUNDLE_MAX_ZIP_BYTES = 200_000_000;
+export const BUNDLE_MAX_ZIP_ENTRIES = 10_000;
+export const BUNDLE_MAX_UNCOMPRESSED_BYTES = 1_000_000_000;
+
 export interface BundleAsset {
   path: string;
   dataUri?: string;
@@ -90,7 +102,10 @@ export type BundleParseCode =
   | "tooManyAssets"
   | "brokenEntry"
   | "noBody"
-  | "tooLarge";
+  | "tooLarge"
+  | "zipTooLarge"
+  | "zipTooManyEntries"
+  | "zipUnpacksTooLarge";
 
 export class BundleParseError extends Error {
   constructor(
@@ -99,6 +114,34 @@ export class BundleParseError extends Error {
   ) {
     super(`bundle:${code}`);
     this.name = "BundleParseError";
+  }
+}
+
+const mb = (bytes: number): string => (bytes / 1e6).toFixed(1);
+
+/** The archive itself, before jszip reads its directory. */
+export function assertZipArchiveSize(bytes: number): void {
+  if (bytes > BUNDLE_MAX_ZIP_BYTES) {
+    throw new BundleParseError("zipTooLarge", { size: mb(bytes), max: mb(BUNDLE_MAX_ZIP_BYTES) });
+  }
+}
+
+/**
+ * Entry count and declared unpacked size, both from the central directory —
+ * no inflation needed, and the numbers in the message are the archive's own.
+ */
+export function assertZipBudget(input: { entryCount: number; uncompressedBytes: number }): void {
+  if (input.entryCount > BUNDLE_MAX_ZIP_ENTRIES) {
+    throw new BundleParseError("zipTooManyEntries", {
+      count: String(input.entryCount),
+      max: String(BUNDLE_MAX_ZIP_ENTRIES),
+    });
+  }
+  if (input.uncompressedBytes > BUNDLE_MAX_UNCOMPRESSED_BYTES) {
+    throw new BundleParseError("zipUnpacksTooLarge", {
+      size: mb(input.uncompressedBytes),
+      max: mb(BUNDLE_MAX_UNCOMPRESSED_BYTES),
+    });
   }
 }
 
