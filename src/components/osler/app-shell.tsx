@@ -23,6 +23,7 @@ import {
 import Link from "next/link";
 import { OslerMark } from "@/components/osler/osler-mark";
 import { applyExperimentFromUrl } from "@/lib/osler/experimental";
+import { usePaidProtection } from "@/lib/osler/paid-protection";
 
 import { getSyncStatus, readCloudSession, syncGeminiKeyFromCloud, type CloudSession, type CloudSyncStatus } from "@/lib/osler/cloud";
 
@@ -186,6 +187,10 @@ export function AppShell({ children }: AppShellProps) {
   // Window Controls Overlay: publishes the data-wco flag on <html> so the
   // WCO-capable top bars can absorb the OS title area (see globals.css).
   useWindowControlsOverlay();
+  // A paid pack carries its own copy policy on the response; this applies it for
+  // as long as that pack is on screen. It stops copy, print, selection and the
+  // context menu. It does not stop a screenshot, and nothing here claims to.
+  usePaidProtection();
 
   // The experiment link: `?exp=annotations` turns the feature on for this
   // device and reloads, `?exp=` turns it off. A visit without the parameter

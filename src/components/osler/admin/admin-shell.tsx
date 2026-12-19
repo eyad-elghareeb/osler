@@ -5,28 +5,7 @@ import Link from "next/link";
 import { OslerMark } from "@/components/osler/osler-mark";
 import { usePathname, useRouter } from "next/navigation";
 import { m as Motion } from "framer-motion";
-import {
-  LayoutDashboard,
-  Users,
-  FileText,
-  ClipboardList,
-  FileBadge,
-  LifeBuoy,
-  Megaphone,
-  ScrollText,
-  LogOut,
-  Moon,
-  Sun,
-  Settings as SettingsIcon,
-  ChevronDown,
-  ChevronRight,
-  Home,
-  BarChart3,
-  Mail,
-  Search,
-  GraduationCap,
-  FileDown,
-  Share2, KeyRound, GitBranch, Activity } from "lucide-react";
+import { Activity, BarChart3, ChevronDown, ChevronRight, ClipboardList, CreditCard, FileBadge, FileDown, FileText, GitBranch, GraduationCap, Home, KeyRound, LayoutDashboard, LifeBuoy, LogOut, Mail, Megaphone, Moon, ScrollText, Search, Settings as SettingsIcon, Share2, Sun, Users } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
 import {
   DropdownMenu,
@@ -321,6 +300,12 @@ function AdminShellInner({ children }: AdminShellProps) {
     // endpoints to a content_admin.
     ...(isAdmin
       ? ([{ href: "/admin/access", icon: KeyRound, labelKey: "admin.nav.access" }] satisfies NavItemDef[])
+      : []),
+    // Paid access is where an instance sells a plan or a pack, and where the
+    // admin grants one by hand when there is no payment provider. Admin-only:
+    // a grant is a money path and the Worker refuses it to a content_admin.
+    ...(isAdmin
+      ? ([{ href: "/admin/billing", icon: CreditCard, labelKey: "admin.nav.billing" }] satisfies NavItemDef[])
       : []),
     ...(isAdmin
       ? [{ href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications" }]

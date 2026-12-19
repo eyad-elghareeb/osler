@@ -38,6 +38,7 @@ import {
   packBasePath as resolvePackBasePath,
   cacheBust,
 } from "./content-url";
+import { notePaidResponse } from "./paid-protection";
 import { ensureGuestCredential, contentRequestHeaders } from "./guest-credential";
 import { ensureMediaToken, withMediaToken } from "./media-token";
 
@@ -120,11 +121,11 @@ async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): 
       await ensureMediaToken(true);
       response = await fetchWithStallBound(withMediaToken(primaryUrl), CONTENT_FETCH_STALL_MS, contentRequestHeaders());
     }
-    if (response.ok) return response;
+    if (response.ok) { notePaidResponse(response); return response; }
     // If primary returned a non-ok status (e.g. 404) and fallback is distinct, try fallback
     if (primaryUrl !== fallbackUrl) {
       const fallbackRes = await fetchWithStallBound(fallbackUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders());
-      if (fallbackRes.ok) return fallbackRes;
+      if (fallbackRes.ok) { notePaidResponse(fallbackRes); return fallbackRes; }
     }
     return response;
   } catch (error) {
@@ -132,7 +133,7 @@ async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): 
     if (primaryUrl !== fallbackUrl) {
       try {
         const fallbackRes = await fetchWithStallBound(fallbackUrl, CONTENT_FETCH_STALL_MS, contentRequestHeaders());
-        if (fallbackRes.ok) return fallbackRes;
+        if (fallbackRes.ok) { notePaidResponse(fallbackRes); return fallbackRes; }
       } catch {
         // Both failed
       }

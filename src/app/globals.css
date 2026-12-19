@@ -939,6 +939,15 @@
  * them in place of `text-emerald-500` / `text-amber-500` / `text-red-500`. */
 
 
+/* ── Paid content: selection ─────────────────────────────────────────── */
+/* The server sends the policy on the response and the shell applies it. This
+ * only covers the selection switch; copy, print and the context menu are
+ * blocked in the listener, because CSS cannot stop them. */
+[data-osler-no-select] {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 /* ── Highlight spans (QBank + Library) ──────────────────────────────── */
 [data-osler-hl-id] {
   cursor: pointer;
