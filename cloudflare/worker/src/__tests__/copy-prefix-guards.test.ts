@@ -17,6 +17,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { env as testEnv } from "cloudflare:test";
 import { resetCacheFlags } from "../caching";
+import { findTool, type McpCtx } from "../mcp/tools";
+import { ledgerFrom } from "../backfill-scope";
 import { invalidateWorkerPlan } from "../worker-plan";
 import worker from "../index";
 
@@ -230,5 +232,93 @@ describe("a half-finished copy cannot be published", () => {
     const body = await (await post(env, token, "/v1/admin/content/copy-prefix", { from: `${SRC}/`, to: `${DEST}/`, limit: 5 })).json<any>();
     expect(body.complete).toBe(true);
     expect(content.store.has(`${DEST}/.copy-incomplete`)).toBe(false);
+  });
+});
+
+/**
+ * The MCP surface is the one an assistant reaches without opening the admin
+ * panel, so it gets the same three cases as the HTTP route. Both loops were
+ * changed identically; this drives the other one.
+ */
+function mcpCtx(content: ReturnType<typeof makeContent>, audits: any[] = []): McpCtx {
+  return {
+    env: { DB: testEnv.DB as any, CONTENT: content.bucket } as any,
+    userId: "u-admin",
+    username: "admin1",
+    tokenId: "tok-admin",
+    scope: "admin",
+    role: "admin",
+    cohortId: "default",
+    log: { info() {}, warn() {}, error() {} } as any,
+    audit: async (action: string, subject: string | null, detail: any) => void audits.push({ action, subject, detail }),
+    r2Get: async () => null,
+    r2GetBinary: async () => null,
+    r2Put: async () => {},
+    r2Delete: async () => {},
+    r2List: async () => ({ keys: [], truncated: false }),
+    ledger: ledgerFrom({}),
+    draftKey: (base: string) => `${base}/draft.json`,
+    pendingKey: (base: string) => `${base}/pending.json`,
+    publishedKey: (base: string) => `${base}/published.json`,
+    validateContent: () => [],
+    uuid: () => "u1",
+  } as unknown as McpCtx;
+}
+
+async function mcpCopy(content: ReturnType<typeof makeContent>, args: Record<string, unknown>, audits: any[] = []) {
+  const tool = findTool("copy_prefix")!;
+  const out: any = await tool.run(mcpCtx(content, audits), args);
+  return JSON.parse(JSON.stringify(out));
+}
+
+describe("copy_prefix through the MCP surface", () => {
+  it("leaves an existing destination key alone and counts it", async () => {
+    const content = makeContent({
+      [`${SRC}/pack.json`]: '{"questions":[{"id":"new"}]}',
+      [`${DEST}/pack.json`]: '{"questions":[{"id":"LIVE"}]}',
+    });
+    const audits: any[] = [];
+    const out = await mcpCopy(content, { from: `${SRC}/`, to: `${DEST}/`, limit: 5 }, audits);
+
+    expect(out.copied).toBe(0);
+    expect(out.skippedExisting).toBe(1);
+    expect(out.warning).toMatch(/already existed/i);
+    expect(content.store.get(`${DEST}/pack.json`)).toContain("LIVE");
+    expect(audits[0].detail.skippedExisting).toBe(1);
+    expect(audits[0].detail.overwrite).toBe(false);
+  });
+
+  it("replaces it only with the overwrite flag, and records the count", async () => {
+    const content = makeContent({
+      [`${SRC}/pack.json`]: '{"questions":[{"id":"new"}]}',
+      [`${DEST}/pack.json`]: '{"questions":[{"id":"LIVE"}]}',
+    });
+    const audits: any[] = [];
+    const out = await mcpCopy(content, { from: `${SRC}/`, to: `${DEST}/`, limit: 5, overwrite: true }, audits);
+
+    expect(out.copied).toBe(1);
+    expect(out.overwritten).toBe(1);
+    expect(out.skippedExisting).toBe(0);
+    expect(content.store.get(`${DEST}/pack.json`)).toContain('"new"');
+    expect(audits[0].detail.overwritten).toBe(1);
+    expect(audits[0].detail.overwrite).toBe(true);
+  });
+
+  it("copies a fresh key and clears its in-flight marker when it finishes", async () => {
+    const content = makeContent({ [`${SRC}/pack.json`]: '{"questions":[]}' });
+    const out = await mcpCopy(content, { from: `${SRC}/`, to: `${DEST}/`, limit: 5 });
+    expect(out.complete).toBe(true);
+    expect(out.copied).toBe(1);
+    expect(content.store.has(`${DEST}/pack.json`)).toBe(true);
+    expect(content.store.has(`${DEST}/.copy-incomplete`)).toBe(false);
+  });
+
+  it("leaves the marker behind when it stops halfway, so the category cannot be rebuilt", async () => {
+    const source: Record<string, string> = {};
+    for (let i = 0; i < 40; i++) source[`${SRC}/pack-${i}.json`] = `{"questions":[{"id":"q${i}"}]}`;
+    const content = makeContent(source);
+    const out = await mcpCopy(content, { from: `${SRC}/`, to: `${DEST}/`, limit: 5 });
+    expect(out.complete).toBe(false);
+    expect(content.store.has(`${DEST}/.copy-incomplete`)).toBe(true);
   });
 });
