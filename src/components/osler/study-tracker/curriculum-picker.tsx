@@ -269,7 +269,7 @@ function LectureRow(props: { node: Extract<CurriculumNode, { type: "lecture" }>;
     <div
       className={cn(
         "rounded-lg border p-2.5 transition-colors",
-        props.imported ? "border-border/60 opacity-70" : "border-border bg-card hover:border-primary/40",
+        props.imported ? "border-border opacity-70" : "border-border bg-card hover:border-primary/40",
       )}
     >
       <div className="flex items-start gap-2">

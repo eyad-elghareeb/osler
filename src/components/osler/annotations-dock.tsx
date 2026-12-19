@@ -93,7 +93,7 @@ function AnnotationCard({
   return (
     <div className="rounded-xl border border-border bg-card p-3 flex flex-col gap-2">
       {stale && staleLabel ? (
-        <p className="text-[10px] font-medium uppercase tracking-wide text-warning">{staleLabel}</p>
+        <p className="text-2xs font-medium uppercase tracking-wide text-warning">{staleLabel}</p>
       ) : null}
       {quote ? (
         <p className="text-xs text-muted-foreground border-s-2 border-primary/40 ps-2 line-clamp-3">

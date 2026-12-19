@@ -728,7 +728,7 @@ export function Dashboard({
                   whileTap={{ scale: 0.99 }}
                   onClick={() => onOpenPack?.(node)}
                   {...ctxLinkAttrs(routeForContentNode(node), node.title)}
-                  className="text-start osler-card--default osler-motion-card group hover:border-primary/40 hover:shadow-e2"
+                  className="text-start osler-card--default osler-motion-card group hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   <div className="flex items-start gap-3">
                     <div
@@ -947,7 +947,7 @@ function QuickAction({
       variants={fadeUp}
       whileHover={{ y: -2 }}
       whileTap={{ scale: 0.99 }}
-      className="text-start osler-card--default osler-motion-card group flex items-center gap-3 hover:border-primary/40 hover:shadow-e2"
+      className="text-start osler-card--default osler-motion-card group flex items-center gap-3 hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       <div className="w-10 h-10 rounded-lg bg-primary-soft text-primary flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
         <Icon className="size-5" />

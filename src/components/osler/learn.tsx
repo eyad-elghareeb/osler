@@ -304,7 +304,8 @@ function ModuleCard({
       onClick={onOpen}
       variants={fadeUp}
       whileHover={{ y: -2 }}
-      className="group relative text-start bg-card border border-border rounded-xl p-5 md:p-6 overflow-hidden transition-colors hover:border-primary/40"
+      whileTap={{ scale: 0.99 }}
+      className="group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       <div className="flex items-start gap-4">
         {/* Icon chip — themed via ENGINE_META so custom palettes and the
@@ -362,7 +363,8 @@ function TrackerCard({ onOpen }: { onOpen: () => void }) {
       onClick={onOpen}
       variants={fadeUp}
       whileHover={{ y: -2 }}
-      className="group relative text-start bg-card border border-border rounded-xl p-5 md:p-6 overflow-hidden transition-colors hover:border-primary/40"
+      whileTap={{ scale: 0.99 }}
+      className="group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       <div className="flex items-start gap-4">
         <div className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-primary/10 text-primary">
@@ -393,7 +395,8 @@ function NotesCard({ onOpen, count }: { onOpen: () => void; count: number | null
       onClick={onOpen}
       variants={fadeUp}
       whileHover={{ y: -2 }}
-      className="group relative text-start bg-card border border-border rounded-xl p-5 md:p-6 overflow-hidden transition-colors hover:border-primary/40"
+      whileTap={{ scale: 0.99 }}
+      className="group relative text-start osler-card--default osler-motion-card overflow-hidden hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       <div className="flex items-start gap-4">
         <div className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-primary/10 text-primary">

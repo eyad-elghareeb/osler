@@ -68,7 +68,7 @@ function Donut({ pct, tone }: { pct: number; tone: "success" | "warning" | "dest
       </svg>
       <span
         className={cn(
-          "absolute inset-0 flex items-center justify-center text-[10px] font-bold tabular-nums",
+          "absolute inset-0 flex items-center justify-center text-2xs font-bold tabular-nums",
           tone === "success" && "text-success",
           tone === "warning" && "text-warning",
           tone === "destructive" && "text-destructive",
@@ -237,7 +237,7 @@ function InsightRow({
                     )}
                     <span className="text-xs font-medium tabular-nums">Q{p.index + 1}</span>
                     {bucketSlowest && bucketSlowest.index === p.index && (p.ms ?? 0) > 0 && (
-                      <span className="text-[10px] font-medium text-warning shrink-0">
+                      <span className="text-2xs font-medium text-warning shrink-0">
                         {t("qbank.results.slowest")}
                       </span>
                     )}

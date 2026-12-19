@@ -736,7 +736,7 @@ function SessionsSheet({
   onExport,
   onDelete,
 }: SessionsSheetProps) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   // Cap the initial render: a heavy pack can hold hundreds of saved sessions
   // and every row is a full action card. Page in 30 at a time instead of
   // mounting them all — the count label above still reports the total.

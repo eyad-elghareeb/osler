@@ -339,7 +339,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
           </div>
           <div className="text-xl font-semibold tabular-nums truncate" dir="ltr">
             {display}
-            {angle === "rad" && <span className="ms-1.5 text-[10px] font-medium text-muted-foreground uppercase">rad</span>}
+            {angle === "rad" && <span className="ms-1.5 text-2xs font-medium text-muted-foreground uppercase">rad</span>}
           </div>
         </div>
         {tapeOpen && (

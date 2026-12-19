@@ -130,7 +130,7 @@ export function MyWorkButton({
         >
           {React.createElement(icon, { className: "size-3.5" })}
           {actionCount > 0 && (
-            <span className="absolute -top-0.5 -end-0.5 flex min-w-[15px] items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-bold leading-[15px] text-destructive-foreground">
+            <span className="absolute -top-0.5 -end-0.5 flex min-w-[15px] items-center justify-center rounded-full bg-destructive px-1 text-2xs font-bold leading-[15px] text-destructive-foreground">
               {actionCount > 9 ? "9+" : actionCount}
             </span>
           )}
