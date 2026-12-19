@@ -208,7 +208,7 @@ bearer_token_env_var = "OSLER_MCP_TOKEN"
 | `tracker_organize` | Bulk planner edits: move between lanes / set status / set due date / set subject / set field value / rename / notes / tick a checklist row / promote a row to its own card / delete (tombstone cascade), pushed through the sync write path |
 | `notes_search` | Full-text search over the owner's own notes |
 | `content_search` | Content catalog search over manifest indexes — titles, paths, counts; never bodies |
-| `search_published_questions` | Full-text search over published question text (stems, options, explanations, tags) through the instance's own search index — the one the app's search box uses. Typo-tolerant, one snippet per hit, ≤20 hits per call, published manifests only. Reports `built`/`stale` so "not indexed yet" never reads as "not published" |
+| `search_published_questions` | Full-text search over published study content through the instance's own search index — the one the app's search box uses: question stems/options/explanations/tags, flashcard fronts, OSCE station titles and tasks. Each hit carries `kind` and `opens`, because a card or a station lands on its deck rather than on a page of its own. Answer sides are never indexed. Typo-tolerant, one snippet per hit, ≤20 hits per call, published manifests only. Reports `built`/`stale` so "not indexed yet" never reads as "not published" |
 | `question_read` | Read up to 5 stems of ONE pack (`2` default per call); `correct`/`explanation` redacted unless `reveal: true`, and reveal only reflects what the owner already attempted |
 | `attempt_summary` | The owner's own session history: accuracy, tutor/timed mode, duration; per-attempt rows + aggregates |
 
@@ -343,6 +343,24 @@ The server also exposes **prompts** — these surface in the client's slash(`/`)
 
 The `instructions` field on `initialize` describes every engine's JSON shape
 (`quiz`, `bank`, `written`, `mixed`, `flashcard`, `osce`, `video`, `library`).
+
+## What the search index covers
+
+`qbank`, `flashcard` and `osce`. A hit says what it opens: a question opens
+inside its pack, a card or an OSCE station opens the deck it belongs to — those
+have no page of their own, so the result says so rather than implying it is the
+item. Only the face a student sees before answering is indexed: a flashcard's
+back, an OSCE station's hidden profile and rubric, and a written prompt's model
+answer never enter the index, so a station cannot be found by searching its
+diagnosis.
+
+Two categories are deliberately out. `library` needs a chunking decision — a
+long article split into chunks changes what a hit opens and what a snippet
+means. `written` has no student route that opens a pack by uid, so a hit would
+have nowhere to go.
+
+Measured cost: about 331 bytes of index per flashcard, 252 per OSCE station and
+260 per question, so a 100-card deck costs ~34 KB of `search_docs`.
 
 ## Response shape: the opt-in compact switch
 

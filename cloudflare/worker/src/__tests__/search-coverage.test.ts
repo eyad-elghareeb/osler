@@ -1,0 +1,113 @@
+import { describe, it, expect } from "vitest";
+import { SEARCH_CATEGORIES, extractPackDocuments, deckItemDoc } from "../search-index";
+
+// Slice: the index covers flashcards and OSCE stations as well as questions.
+// The guards that matter are (a) a hit says what it opens, because a card and a
+// station have no page of their own, and (b) the answer side never enters the
+// index — a station must not be findable by searching its diagnosis.
+
+const meta = (category: string) => ({ category, packUid: "pk-1", packTitle: "Cardio deck", lang: "en" });
+
+describe("categories covered", () => {
+  it("indexes qbank, flashcard and osce, and not the ones with no answer yet", () => {
+    expect([...SEARCH_CATEGORIES]).toEqual(["qbank", "flashcard", "osce"]);
+    expect([...SEARCH_CATEGORIES]).not.toContain("library");
+    expect([...SEARCH_CATEGORIES]).not.toContain("written");
+  });
+});
+
+describe("flashcards", () => {
+  const deck = {
+    cards: [
+      { id: "c1", front: "Drug of choice for atrial fibrillation rate control?", back: "Beta blocker", tags: ["cardio"] },
+      { id: "c2", type: "cloze", text: "Digoxin toxicity is treated with {{c1::digoxin immune Fab}}", extra: "Check potassium first" },
+    ],
+  };
+
+  it("indexes the front as the title and tags as ranking material", () => {
+    const docs = extractPackDocuments(deck, meta("flashcard"));
+    expect(docs).toHaveLength(2);
+    expect(docs[0]).toMatchObject({ kind: "card", title: "Drug of choice for atrial fibrillation rate control?", itemId: "c1", itemIndex: 1 });
+    expect(docs[0].body).toContain("cardio");
+  });
+
+  it("never indexes the back face — that is the answer", () => {
+    const docs = extractPackDocuments(deck, meta("flashcard"));
+    expect(docs[0].body).not.toContain("Beta blocker");
+    expect(docs[0].title).not.toContain("Beta blocker");
+  });
+
+  it("uses the cloze text for a cloze card", () => {
+    const docs = extractPackDocuments(deck, meta("flashcard"));
+    expect(docs[1].title).toContain("Digoxin toxicity");
+    expect(docs[1].kind).toBe("card");
+  });
+});
+
+describe("osce stations", () => {
+  const pack = {
+    stations: [
+      {
+        id: "s1",
+        title: "Chest pain consultation",
+        type: "history",
+        specialty: "Cardiology",
+        task: "Take a focused history from this patient",
+        patient: { name: "Mr X", age: 58, gender: "male", avatarSeed: "x", opening: "I have this crushing pain" },
+        hiddenProfile: { diagnosis: "Acute myocardial infarction", keySymptoms: ["crushing pain"], redFlags: [], pastHistory: [] },
+        rubric: { sections: [{ title: "History", items: [{ criterion: "Asks about radiation", points: 1 }] }] },
+      },
+    ],
+  };
+
+  it("indexes title and task, and says the hit opens the deck", () => {
+    const docs = extractPackDocuments(pack, meta("osce"));
+    expect(docs).toHaveLength(1);
+    expect(docs[0]).toMatchObject({ kind: "station", title: "Chest pain consultation", itemId: "s1" });
+    expect(docs[0].body).toContain("focused history");
+    expect(docs[0].body).toContain("Cardiology");
+  });
+
+  it("never indexes the hidden profile, the patient's opening or the rubric", () => {
+    const docs = extractPackDocuments(pack, meta("osce"));
+    const haystack = `${docs[0].title} ${docs[0].body} ${docs[0].snippet}`;
+    expect(haystack).not.toContain("myocardial infarction");
+    expect(haystack).not.toContain("crushing pain");
+    expect(haystack).not.toContain("Asks about radiation");
+  });
+});
+
+describe("qbank is unchanged", () => {
+  it("still indexes questions and passages as kind question", () => {
+    const docs = extractPackDocuments({ questions: [{ id: "q1", question: "2+2?", options: ["3", "4"], correct: 1, explanation: "four" }] }, meta("qbank"));
+    expect(docs[0]).toMatchObject({ kind: "question", title: "2+2?" });
+    expect(docs[0].body).toContain("four");
+  });
+});
+
+describe("index size cost", () => {
+  it("measures rows and bytes per item for each indexed kind", () => {
+    const b = (v: unknown) => Buffer.byteLength(JSON.stringify(v), "utf8");
+    const deck = { cards: Array.from({ length: 100 }, (_, i) => ({ id: `c${i}`, front: `Card front number ${i} about rate control in atrial fibrillation`, back: `Answer ${i}`, tags: ["cardio"] })) };
+    const cards = extractPackDocuments(deck, meta("flashcard"));
+    const perCard = b(cards[0]);
+    const stations = extractPackDocuments(
+      { stations: Array.from({ length: 20 }, (_, i) => ({ id: `s${i}`, title: `Station ${i}`, task: `Task ${i} for the candidate`, specialty: "Medicine" })) },
+      meta("osce"),
+    );
+    const perStation = b(stations[0]);
+    const perQuestion = b(extractPackDocuments({ questions: [{ id: "q1", question: "A stem about digoxin", options: ["a", "b", "c", "d"], explanation: "because" }] }, meta("qbank"))[0]);
+    console.log(`SIZECOST perCard=${perCard} perStation=${perStation} perQuestion=${perQuestion} deck100=${b(cards)}`);
+    expect(cards).toHaveLength(100);
+    expect(stations).toHaveLength(20);
+  });
+
+  it("caps a very large deck instead of indexing all of it", () => {
+    const huge = { cards: Array.from({ length: 2500 }, (_, i) => ({ id: `c${i}`, front: `front ${i}` })) };
+    expect(extractPackDocuments(huge, meta("flashcard"))).toHaveLength(2000);
+  });
+
+  it("returns nothing for an empty face rather than a blank hit", () => {
+    expect(deckItemDoc({ kind: "card", category: "flashcard", packUid: "p", packTitle: "t", itemId: "c", itemIndex: 1, title: "   " })).toBeNull();
+  });
+});

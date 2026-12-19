@@ -28,8 +28,23 @@ import { foldAligned, foldText, closestTerms, fuzzyAnchor, indexText, parseQuery
 import { ledgerFrom, opReserve, type OpLedger } from "./backfill-scope";
 import { DEFAULT_COHORT } from "./tenant";
 
-/** Categories whose packs carry question text today. */
-export const SEARCH_CATEGORIES = ["qbank"] as const;
+/** Categories the index covers.
+ *
+ *  qbank was the first slice because a stem match is the strongest signal a
+ *  student gave us. flashcard and osce followed once their deep-link question
+ *  was answered: a card or a station cannot be opened directly, so a hit there
+ *  lands on its deck and the result says so (see `opens` on the hit) rather
+ *  than pretending the hit is the item.
+ *
+ *  Deliberately absent:
+ *  - `library` — a long article has to be chunked to be indexed, and chunking
+ *    changes what a hit opens and what a snippet means. That is a product
+ *    decision, not an indexing one.
+ *  - `written` — there is no student route that opens a written pack by uid, so
+ *    a hit would have nowhere to go.
+ *  - `video` / `mixed` / `exam` — no item text of this shape, and exam packs are
+ *    never public content. */
+export const SEARCH_CATEGORIES = ["qbank", "flashcard", "osce"] as const;
 export type SearchCategory = (typeof SEARCH_CATEGORIES)[number];
 
 /** Per-pack ceilings. A pack larger than this is indexed up to the cap and the
@@ -352,6 +367,53 @@ export function questionDoc(input: {
 }
 
 /**
+ * One flashcard or OSCE station as the index sees it.
+ *
+ * Same document shape as a question, with two differences that matter:
+ *
+ * 1. `kind` names the item type, because a card or a station cannot be opened
+ *    directly — its hit lands on the deck. Consumers use it to say so instead of
+ *    implying the result IS the item.
+ * 2. Only the face a student sees before answering is indexed. A flashcard's
+ *    back is the answer; an OSCE station's `hiddenProfile` (the diagnosis and
+ *    key symptoms) and its rubric are the scoring key; a written prompt's
+ *    `modelAnswer` and rubric are the answer. Indexing any of those would make
+ *    the answer findable by searching for it, so they never reach `body`.
+ */
+export function deckItemDoc(input: {
+  kind: "card" | "station";
+  category: string;
+  packUid: string;
+  packTitle: string;
+  itemId: string | null;
+  itemIndex: number | null;
+  title: string;
+  extra?: Array<string | null | undefined>;
+  lang?: string | null;
+}): SearchDocInput | null {
+  const title = clip(input.title, MAX_TITLE_CHARS).trim();
+  if (!title) return null;
+  const body = clip(
+    [...(input.extra ?? []).filter((v): v is string => Boolean(v && String(v).trim())), input.packTitle].join(" \n"),
+    MAX_BODY_CHARS,
+  );
+  const identity = input.itemId ?? `#${input.itemIndex ?? 0}`;
+  return {
+    docKey: `${input.kind}:${input.category}:${input.packUid}:${identity}`,
+    kind: input.kind,
+    category: input.category,
+    packUid: input.packUid,
+    packTitle: input.packTitle,
+    itemId: input.itemId,
+    itemIndex: input.itemIndex,
+    lang: input.lang ?? (looksArabic(title) ? "ar" : "en"),
+    title,
+    body,
+    snippet: clip(title, 1200),
+  };
+}
+
+/**
  * Documents from one published pack file.
  *
  * Only `questions` and `passages[].questions` are read in this slice. Written
@@ -416,6 +478,49 @@ export function extractPackDocuments(
           }),
         );
       });
+    });
+  }
+
+  // Flashcards: the front face (or the cloze text) is the title, the tags and
+  // subdeck are ranking material. The BACK face is the answer and is never
+  // indexed.
+  if (Array.isArray(data?.cards)) {
+    data.cards.forEach((card: any, i: number) => {
+      const front = String(card?.front ?? card?.text ?? "");
+      push(
+        deckItemDoc({
+          kind: "card",
+          category: meta.category,
+          packUid: meta.packUid,
+          packTitle: meta.packTitle,
+          itemId: card?.id != null ? String(card.id) : null,
+          itemIndex: i + 1,
+          title: front,
+          extra: [asStringList(card?.tags).join(" ")],
+          lang: meta.lang,
+        }),
+      );
+    });
+  }
+
+  // OSCE stations: title plus the task the candidate is given. The hidden
+  // profile, the patient's opening and the rubric are the answer and are never
+  // indexed — a station must not be findable by searching its diagnosis.
+  if (Array.isArray(data?.stations)) {
+    data.stations.forEach((station: any, i: number) => {
+      push(
+        deckItemDoc({
+          kind: "station",
+          category: meta.category,
+          packUid: meta.packUid,
+          packTitle: meta.packTitle,
+          itemId: station?.id != null ? String(station.id) : null,
+          itemIndex: i + 1,
+          title: String(station?.title ?? ""),
+          extra: [station?.task, station?.specialty, station?.type],
+          lang: meta.lang,
+        }),
+      );
     });
   }
 

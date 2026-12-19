@@ -1512,7 +1512,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "patch_draft_body",
     description:
-      "Surgical edit of a DRAFT body: JSON-pointer set/remove (or unique find/replace) instead of re-uploading the whole body — the cheap way to fix one question in a large pack. Read the slice with get_content_object(jsonPointer) first; only the edited field changes, and the body's own indentation is preserved. A stale expectedUpdatedAt is refused rather than applied over newer work. dryRun previews. Draft only — nothing goes live until submit_for_review / publish_content.",
+      "Surgical edit of a DRAFT body: JSON-pointer set/remove (or unique find/replace) instead of re-uploading the whole body — the cheap way to fix one question in a large pack. Read the slice with get_content_object(jsonPointer) first; only the edited field changes, and the body's own indentation is preserved. expectedUpdatedAt is REQUIRED (the updated_at you read): a stale one is refused rather than applied over newer work. dryRun previews. Draft only — nothing goes live until submit_for_review / publish_content.",
     inputSchema: {
       type: "object",
       properties: {
