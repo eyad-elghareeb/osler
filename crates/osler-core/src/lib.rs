@@ -20,10 +20,9 @@
 //      The Tauri app appends events to the buffer its views poll; the native
 //      app forwards them to its frame loop. One implementation, two deliveries.
 //
-// The extraction ladder that fills this crate is in
-// native-instance-manager/CRATE-SPLIT.md. Until the last commit of that ladder
-// lands, `tauri-admin/` still holds its own copy of the modules already moved
-// here, and each of those files says so at the top.
+// The extraction ladder that filled this crate is recorded in
+// native-instance-manager/CRATE-SPLIT.md. The Tauri app it was extracted from
+// was removed in 0.6.0, so every module here is the only copy.
 
 pub mod cli;
 pub mod config_edit;
@@ -50,7 +49,6 @@ pub mod patch_backups;
 pub mod local_patch;
 pub mod platform;
 pub mod prereq;
-pub mod profile_bridge;
 pub mod proc;
 pub mod r2_index;
 pub mod restore_proof;

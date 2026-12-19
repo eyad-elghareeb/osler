@@ -1,5 +1,7 @@
 # Crate split: tauri-admin into osler-core plus an adapter
 
+> **Historical.** This describes the Tauri app that 0.6.0 removed. It is kept as the record of the audit that justified the removal, not as a guide to the code that exists now; for that, see [`docs/desktop-app.md`](../docs/desktop-app.md).
+
 Goal: the native app and the Tauri app share one implementation of everything that is not UI, so
 they cannot drift on the instance registry, the update preserve-list, the D1 safety rules, the
 GitHub workflow payloads, or the 210 error sentences.

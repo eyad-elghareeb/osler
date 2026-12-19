@@ -289,8 +289,8 @@ says so.
 The numbers are his, not placeholders: 60,000 tokens and $0.25 a day per
 student, $8 a day and $120 a month for the instance. They are the defaults on
 the screen and stay editable.
-- A machine with the Rust toolchain and the Linux/macOS webview libraries, to
-  run `cargo check` and `cargo test` on `tauri-admin`.
+- A machine with the Rust toolchain, to run `cargo check` and `cargo test` on
+  `native-instance-manager` and `crates/osler-core`.
 
 ## Testing
 

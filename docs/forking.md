@@ -79,12 +79,13 @@ npm run dev:full        # frontend + worker concurrently
 npm run dev:worker      # worker only on http://localhost:8787
 ```
 
-### Do you need `tauri-admin/`?
+### Do you need the desktop app?
 
-No — unless you maintain the desktop tooling itself. `tauri-admin/` is the Rust source of the desktop admin app. An instance runs on Node.js alone: nothing in `src/`, `scripts/`, `cloudflare/`, or `package.json` references it at build or runtime.
-
-- **Generator-made instances** never contain it — the generator only copies `src/`, `scripts/`, and `cloudflare/`, and explicitly excludes maintainer-only trees.
-- **Forks** do contain it (you cloned the whole repo). Leaving it alone is the zero-friction option: it is never built or deployed with your instance, and `target/` (the multi-gigabyte Rust build tree) is already gitignored, so clones stay light. If you want a lean repo and never sync framework updates via git merge, `git rm -r tauri-admin` is safe — the desktop admin and the instance updater both run from upstream regardless.
+No. The desktop app lives in `native-instance-manager/` and an instance runs on
+Node.js alone: nothing in `src/`, `scripts/`, `cloudflare/` or `package.json`
+references it at build or runtime, and the Instance Generator only copies those
+trees into a new instance. A fork can leave it alone; it is never built or
+deployed with your instance.
 
 ---
 
@@ -157,9 +158,9 @@ Every white-label decision lives in **`public/osler.config.json`**. The schema i
 
 You have three options, in order of convenience:
 
-1. **Tauri admin app** — Run the admin (see `tauri-admin/README.md`) and use the **Config Editor** view for a structured form, or the **Setup Wizard** for a 6-step first-time flow.
+1. **Desktop app** — Run it (see [`desktop-app.md`](./desktop-app.md)) and use the **Configure** screen for a structured form, or the **Setup Wizard** for a first-time flow.
 2. **Hand-edit** — Open `public/osler.config.json` in any editor, save, reload the app.
-3. **Instance generator** — Use the admin's **New Instance** view to scaffold a brand-new project folder with a fresh config + content stubs + README.
+3. **Instance generator** — Use the desktop app's **Instance Generator** to scaffold a brand-new project folder with a fresh config, content stubs and a README.
 
 ---
 
@@ -334,9 +335,11 @@ The AI assistant uses Gemini by default. To use a different provider, edit `src/
 
 The sync system is pluggable. Existing transports: Cloudflare Worker, Network (WebRTC), QR, File. To add a new transport, implement the interface in `src/lib/osler/sync/sync-protocol.ts` and register it in `src/lib/osler/sync/index.ts`.
 
-### Forking the Tauri admin
+### Forking the desktop app
 
-The admin app at `tauri-admin/` is a separate Rust + HTML/JS project. If you want to bundle custom commands or change the UI significantly, fork it as a sibling repo and adjust the build paths.
+The desktop app at `native-instance-manager/` is a Rust project of its own. If you
+want to change its screens or bundle extra commands, fork it as a sibling repo
+and adjust the build paths in `packaging/windows/build-installer.ps1`.
 
 ---
 

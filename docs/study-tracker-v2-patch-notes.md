@@ -1,5 +1,8 @@
 # Study Tracker V2 Patch — UI polish, scheduling, advanced to-dos, curriculum
 
+> **Historical.** The paths this note names under `tauri-admin/` belong to the Tauri app that 0.6.0 removed; the note is kept as the record of that change, not as a description of the tree now.
+
+
 Drop-in patch for the **osler-study-tracker** project. No new dependencies, no
 database migrations, **no Cloudflare Worker changes** — the worker keeps running
 exactly as deployed; only the Next.js app (and the optional Tauri admin panel)

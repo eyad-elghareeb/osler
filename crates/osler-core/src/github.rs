@@ -1,10 +1,9 @@
 // github.rs — the GitHub calls the desktop apps make.
 //
-// Ported from `tauri-admin/src/github.rs`, narrowed to what the instance list
-// and the updater need: the saved credential, the workflow dispatch that starts
-// an "update from main" run, and the sentences a refused dispatch produces. The
-// Tauri app still holds the rest (OAuth, device flow, deploy, migration) and
-// keeps working; this module is the part both apps must not drift on.
+// Ported from the Tauri app's `github.rs`, which was removed in 0.6.0: the
+// saved credential, the workflow dispatch that starts a deploy, migration or
+// update run, the run status the command line reads, and the sentences a
+// refused dispatch produces. This is the only copy.
 //
 // The client is `ureq`, blocking, with a timeout. The crate is plain
 // synchronous by design, so a full async runtime would be paid for by whichever
@@ -780,17 +779,6 @@ pub fn gh_dispatch_update(
 // these came across with it from the Tauri app, which kept its own copy until
 // that app was removed.
 
-fn authed_post(url: &str, token: &str, body: &Value) -> Result<ureq::Response, String> {
-    agent()
-        .post(url)
-        .set("Authorization", &format!("token {}", token))
-        .set("Accept", "application/vnd.github+json")
-        .set("X-GitHub-Api-Version", "2022-11-28")
-        .set("User-Agent", "osler-admin-tauri")
-        .set("Content-Type", "application/json")
-        .send_string(&body.to_string())
-        .map_err(|e| request_failure("POST", e))
-}
 
 /// The inputs one migration run is dispatched with.
 ///

@@ -582,7 +582,7 @@ The UI language selector and the content-language filter both derive their optio
 - `src/hooks/` — shared React hooks: `useContentTree`, `useArticleHighlighter`, `useGestures`, `useContentCache`, `useQuizSettings`, `useResizableSidebar`, `useShortcuts` (`useShortcutBindings` / `useShortcutListener` / `useShortcutSequenceReset`), `useSwipeBackDismiss`, `useSwipeTabs`, `useToast`, `usePlatform`, `useMobile`, `useNative`, `useCountUp`
 - `public/osler-content/` — folder-based content (see Content system)
 - `scripts/` — manifest generator and build helpers
-- `tauri-admin/` — separate Tauri desktop admin panel (Rust)
+- `native-instance-manager/` — the desktop app (Rust, egui); `crates/osler-core/` — the logic it shares with the Worker tooling
 
 ### Code style
 
@@ -724,9 +724,8 @@ are each treated as a toggleable plugin. Disabling an engine:
 engines to include is made by the instance admin via `osler.config.json` and
 applies to every user of the instance. There is no end-user UI to toggle
 plugins — the in-app Settings → About section shows the enabled plugins as
-read-only badges with an explicit "Admin-controlled" tag. Only the Tauri
-admin app (Setup Wizard, Instance Generator, Config Editor) writes plugin
-state.
+read-only badges with an explicit "Admin-controlled" tag. Only the desktop
+app (Setup Wizard, Instance Generator, Config Editor) writes plugin state.
 
 Per-engine overrides (label, color, icon) are surfaced through
 `getEngineMeta(type)` (override-aware); import `ENGINE_META` directly only when
@@ -747,35 +746,29 @@ custom theme, scoped to `.theme-<id>`. Switching to a custom theme adds both
 `.theme-<id>` and the variant class to `<html>` so existing `.dark` / `.light`
 checks (e.g. Mermaid) keep working.
 
-### Tauri admin integration
+### Desktop app integration
 
-The Tauri admin app reads/writes the config via three commands in
-`tauri-admin/src/config.rs`:
+The desktop app reads and writes the config through
+`crates/osler-core/src/config_edit.rs` and the screens in
+`native-instance-manager/src/screens/`:
 
-- `read_config` — returns the parsed JSON (errors if file missing)
-- `write_config` — pretty-prints and writes the file
-- `config_exists` — boolean check used by the auto-wizard
-- `generate_instance` — scaffolds a brand-new Osler project into a target
-  directory with the user's site identity, engines, and theme patched into a
-  fresh `osler.config.json`
-
-The admin frontend exposes three new views (registered in
-`tauri-admin/frontend/main.js`):
-
-- **Setup Wizard** (`views/wizard.js`) — 6-step first-time setup, auto-launches
-  when no config exists on project bind.
-- **Instance Generator** (`views/instance.js`) — scaffolds new Osler projects.
-- **Config Editor** (`views/config.js`) — structured editor for every section
-  of `osler.config.json`, with a raw-JSON tab for power users.
+- reading returns the parsed JSON and errors if the file is missing;
+- writing pretty-prints the file and keeps its key order;
+- the Instance Generator scaffolds a brand-new Osler project into a target
+  directory with the user's site identity, engines and theme patched into a
+  fresh `osler.config.json`;
+- the Configure screen is the structured editor for every section of
+  `osler.config.json`, with a raw-JSON tab for power users.
 
 ### Adding a new engine plugin
 
 1. Add the id to `EngineType` in `src/lib/osler/types.ts`.
 2. Add a default entry to `ENGINE_META` in `src/lib/osler/content.ts`.
 3. Add the id to `ENGINE_PLUGIN_IDS` and `DEFAULT_CONFIG.engines` in `src/lib/osler/config.ts`.
-4. Add the id to the `ENGINES` list in `tauri-admin/frontend/views/wizard.js`
-   and `tauri-admin/frontend/views/config.js` (so the admin UI surfaces it).
-5. Add the id to the bundled template in `tauri-admin/default-osler-config.json`.
+4. Add the id to the engine list the desktop app's wizard and Configure screens
+   read, so the admin UI surfaces it.
+5. Add the id to the bundled template in
+   `native-instance-manager/src/screens/instance_gen.rs`.
 6. Add rendering support (a studio component + a branch in `page.tsx`).
 7. Add i18n keys for the new engine's labels (both `en` and `ar`).
 
@@ -949,12 +942,14 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## Native Instance Manager (Rust)
 
-`native-instance-manager/` is a native rebuild of the Tauri Instance Manager, and
-`crates/osler-core/` is the logic both apps share. Rules for that work live in
-`native-instance-manager/AGENTS.md`; the two that matter most:
+`native-instance-manager/` is the desktop app - it replaced the Tauri app in
+0.6.0 - and `crates/osler-core/` is the logic it shares with the Worker tooling.
+Rules for that work live in `native-instance-manager/AGENTS.md`; the two that
+matter most:
 
 - **Never lay out text by hand.** Arabic is only correct through fastframe-ui's
   `bidi::layout_job` / `bidi::layout_field` on the patched egui fork. A hand-made galley
   renders Arabic sentences in the wrong order and looks perfect in English.
-- **`tauri-admin/` is the shipped app.** Nothing in the native work changes its build, its
-  releases or its behaviour; parity is counted in `native-instance-manager/PARITY.md`.
+- **`native-instance-manager/` is the shipped app.** Its Windows setup is built
+  by `native-instance-manager/packaging/windows/build-installer.ps1` and published
+  from `.github/workflows/release.yml`; `PARITY.md` there records what it covers.

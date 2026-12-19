@@ -1,9 +1,9 @@
 // core_sync.rs — the policy half of the core updater.
 //
-// Ported from `tauri-admin/src/core_sync.rs`, which is the shipped
-// implementation, with the network taken out: this module decides WHAT an
-// update may touch and WHEN it counts as done, and the fetching lives beside it
-// once the HTTP client is in this crate. Everything here is a pure function of
+// Ported from the Tauri app's `core_sync.rs` - which was removed in 0.6.0, so
+// this is the only copy - with the network taken out: this module decides WHAT
+// an update may touch and WHEN it counts as done, and the fetching lives beside
+// it once the HTTP client is in this crate. Everything here is a pure function of
 // its arguments, so the four rules the updater was audited against are tests in
 // this file rather than claims in a comment.
 //
@@ -155,7 +155,6 @@ pub fn is_protected_path(rel: &str) -> bool {
         || r.starts_with(".git")
         || r.starts_with(".osler-backup")
         || r.starts_with(".osler-admin")
-        || r.starts_with("tauri-admin")
         || r.starts_with("node_modules")
         || r.starts_with(".next")
         || r.starts_with("out")

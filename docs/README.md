@@ -21,7 +21,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | Use the admin panel | [`admin-guide.md`](./admin-guide.md) |
 | Integrate against the Worker API | [`api-reference.md`](./api-reference.md) |
 | Configure environment variables | [`environment.md`](./environment.md) |
-| Operate the Tauri admin desktop app | [`tauri-admin.md`](./tauri-admin.md) |
+| Operate the desktop app | [`desktop-app.md`](./desktop-app.md) |
 
 ## Document index
 
@@ -48,7 +48,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | [`environment.md`](./environment.md) | Operators / Developers | Complete reference for all env vars, `osler.config.json` schema, `wrangler.toml` config, hardcoded constants, validation rules, precedence. |
 | [`instance-backup-and-restore.md`](./instance-backup-and-restore.md) | Operators | What an instance holds, how the D1 half and the R2 half are each backed up and restored, the scratch rehearsal that proves the procedure, and the rules that keep production out of a rehearsal. |
 | [`troubleshooting.md`](./troubleshooting.md) | Everyone | Symptom → cause → fix for ~80 common issues across build, deploy, auth, admin, sync, PWA, content, performance. |
-| [`tauri-admin.md`](./tauri-admin.md) | Operators | Tauri desktop admin app: build, first-run, setup wizard, config editor, instance generator, content editor, build runner, git ops, deployment providers, troubleshooting. |
+| [`desktop-app.md`](./desktop-app.md) | Operators | The desktop app: what replaced the Tauri one, what the Windows setup installs, and what a machine still on 0.5.0 does. |
 | [`contributing.md`](./contributing.md) | Contributors | Dev setup, coding conventions, i18n rule, git workflow, adding content packs / engine plugins / admin endpoints, releasing. |
 | [`design-library-roadmap.md`](./design-library-roadmap.md) | Designers / Contributors | Decision framework and integration rules for bringing curated motion, form, analytics, and marketing components into Osler without fragmenting its design system. |
 | [`routing-migration-plan.md`](./routing-migration-plan.md) | Developers | Historical v0.2 routing and cookie-auth migration notes. Current static-export routing and sessions are documented in [`cloudflare-static-worker.md`](./cloudflare-static-worker.md) and [`security.md`](./security.md). |
@@ -66,7 +66,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | [`../CHANGELOG.md`](../CHANGELOG.md) | Release notes. |
 | [`../LICENSE`](../LICENSE) | MIT license. |
 | [`../cloudflare/worker/README.md`](../cloudflare/worker/README.md) | Worker-specific deployment summary. |
-| [`../tauri-admin/README.md`](../tauri-admin/README.md) | Tauri admin quick start. |
+| [`../native-instance-manager/STATE.md`](../native-instance-manager/STATE.md) | What the desktop app has proven, and what it has not. |
 
 ## Quick links to common tasks
 

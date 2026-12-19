@@ -3914,7 +3914,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     const info = folders.get(fp)!;
     // Uid = <type>-<segments> (no category prefix) — must match the local
     // manifest generator (scripts/generate-content-manifests.js) and its Rust
-    // port (tauri-admin/src/manifest.rs) so progress/cache keys stay stable
+    // port (in the Tauri app's `tauri-admin/src/manifest.rs`, removed in 0.6.0) so progress/cache keys stay stable
     // across sources. buildFolderNode derives it from the resolved type.
     const built = await buildFolderNode(env, category, fp, info, { oldNode: oldNodes.get(fp), metaBudget });
     const rank = contentOrder?.[contentOrderKey(category, fp)];
@@ -3961,7 +3961,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
   // "medical-board-review" (subfolders only, no direct JSON) would otherwise
   // have no node and its children would flatten to the category root. The
   // local generator (scripts/generate-content-manifests.js) and its Rust port
-  // (tauri-admin/src/manifest.rs) both emit branch nodes whenever a folder has
+  // (in the Tauri app's `tauri-admin/src/manifest.rs`, removed in 0.6.0) both emit branch nodes whenever a folder has
   // subfolders — mirror that here so an R2 upload of a nested pack preserves
   // the parent deck.
   for (const fp of [...nodes.keys()]) {

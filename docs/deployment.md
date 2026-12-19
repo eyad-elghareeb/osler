@@ -6,7 +6,7 @@ If you just want the short version of "which host should I pick?", read [`hostin
 
 > **Source repository:** <https://github.com/eyad-elghareeb/osler>
 > **License:** MIT — see [LICENSE](../LICENSE).
-> **Related guides:** [`hosting.md`](./hosting.md) · [`forking.md`](./forking.md) · [`environment.md`](./environment.md) · [`tauri-admin.md`](./tauri-admin.md) · [`security.md`](./security.md)
+> **Related guides:** [`hosting.md`](./hosting.md) · [`forking.md`](./forking.md) · [`environment.md`](./environment.md) · [`desktop-app.md`](./desktop-app.md) · [`security.md`](./security.md)
 
 ---
 

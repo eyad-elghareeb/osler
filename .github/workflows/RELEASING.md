@@ -1,103 +1,94 @@
-# Cutting an admin app release
+# Cutting a release
 
-A release is one tag, `admin-v<major>.<minor>.<patch>`, pushed at the merge commit
-that carries the version bump on `dev`. Pushing the tag is what publishes.
+A release is one tag, `admin-v<major>.<minor>.<patch>`, pushed at a commit on
+`dev`. Pushing the tag is what publishes. The tag name is not decorative: the
+app's own update check (`crates/osler-core/src/desktop_update.rs`) reads only
+`admin-v*` tags, ignores drafts and prereleases, and looks for one asset whose
+name it computes - `osler-native-<version>-windows-x64-setup.exe`.
 
-## 1. Bump the version in five places
+## 1. The version lives in one place
 
-All five, in one commit:
+`native-instance-manager/Cargo.toml`:
 
-| File | What to change |
-| --- | --- |
-| `tauri-admin/tauri.conf.json` | `"version"` |
-| `tauri-admin/Cargo.toml` | `[package]` `version` |
-| `tauri-admin/Cargo.lock` | the `name = "osler-admin"` entry |
-| `tauri-admin/frontend/index.html` | `<div class="version" id="app-version">vX.Y.Z</div>` |
-| `tauri-admin/frontend/instance-manager.html` | the same line |
-
-The two windows are the ones that get missed: the app builds and the tag goes out
-while the sidebar still shows the old number. The lock file is the other one -
-editing `Cargo.toml` alone leaves it stale.
-
-## 2. Check the five before pushing
-
-```
-node --test tauri-admin/scripts/check-version-parity.test.mjs
+```toml
+[package]
+name = "osler-instance-manager"
+version = "0.6.0"
 ```
 
-It compares all five and also refuses a version a tag cannot name cleanly: plain
-`X.Y.Z` only, no `-beta.1`, no build metadata.
+That number is what the window shows, what the setup registers as
+`DisplayVersion`, what the asset name carries, and what `next.config.ts` bakes
+into the site as `NEXT_PUBLIC_OSLER_VERSION` for the About panel. There is
+nothing else to bump: the Tauri app and its five-place bump went with the app.
 
-## 3. Tag the merge commit, not the bump commit
+Change it in its own commit on `dev` before the tag.
 
-Merge the bump PR into `dev` with a merge commit, then tag that merge commit:
+## 2. Check the tree before tagging
 
+```bash
+cargo test --manifest-path crates/osler-core/Cargo.toml --release
+cargo test --manifest-path native-instance-manager/Cargo.toml --release
+cargo build --manifest-path native-instance-manager/Cargo.toml --release --locked
+(cd cloudflare/worker && npm test)
 ```
+
+The release job also asserts that the tag and the manifest agree, and stops if
+they do not.
+
+## 3. Write the notes
+
+`native-instance-manager/RELEASE-NOTES.md` is published verbatim as the release
+body. Update its heading and its contents in the same commit as the version.
+Keep two lines in it, every release:
+
+- that the installer is unsigned, so Windows SmartScreen may warn once;
+- what the Migrations controls refuse and why, until they no longer do.
+
+## 4. Tag a commit on `dev`
+
+```bash
 git checkout dev && git pull
-git tag -a admin-vX.Y.Z -m "Admin app vX.Y.Z" <merge-commit-sha>
-git push origin admin-vX.Y.Z
+git tag -a admin-v0.6.0 -m "Osler Instance Manager 0.6.0"
+git push origin admin-v0.6.0
 ```
 
-The build runs on whatever the tag points at. A tag on the bump branch's own
-commit names a commit that never landed on `dev`, so the release is built from
-something nobody reviewed as part of `dev`.
+## 5. Watch the run
 
-## 4. Watch the run
+`.github/workflows/release.yml` is one job. It builds the setup, proves the
+command line inside it answers a shell and refuses a bad command line with exit
+2, proves the setup on a clean Windows user and against a machine that already
+has v0.5.0 registered, uploads the setup as an artifact, and on a tag creates the
+release with that one asset.
 
-`.github/workflows/release.yml` starts on the tag push:
+A manual run (`workflow_dispatch`) does everything except create the release, so
+use it to check the packaging and the asset name before tagging.
 
-- `installers` builds and publishes the release, and only runs for a tag.
-- the portable jobs attach their archives to the release it created.
-- the packaged Windows build proves `osler` from the command line.
+If the job fails after the release exists, the asset that was already attached
+stays published: fix the job, then re-run it. Do not delete the release and
+re-tag it.
 
-A green run is the finish line. If a job fails after the release exists, the
-assets that were already attached stay published: fix the workflow, then re-run
-the failed job. Do not delete the release and re-tag it.
+## 6. Check the release page
 
-To check the packaging without publishing anything, run the workflow manually
-(`workflow_dispatch`): it builds and proves the same way and creates no release.
+One asset, `osler-native-<version>-windows-x64-setup.exe`, on a release marked
+neither draft nor prerelease. That is what an installed app will offer its user
+on the next check.
 
-## 4b. The native installer
+## Signing
 
-Since 0.6.0 the release also carries the native Instance Manager's first-install
-Windows setup. It is not optional: the app's own update check
-(`crates/osler-core/src/desktop_update.rs`) accepts only a release tagged
-`admin-v<version>`, marked neither draft nor prerelease, carrying an asset named
-exactly `osler-native-<version>-windows-x64-setup.exe`. A release without that
-asset updates nobody.
-
-The `native-installer` job in `release.yml` builds it with
-`native-instance-manager/packaging/windows/build-installer.ps1`, proves it with
-`rehearse-install.ps1` on a clean user and on a machine that already has v0.5.0,
-uploads it as an Actions artifact, and on a tag attaches it to the release.
-
-The job never signs. The setup is unsigned until the key holder signs it:
+The job does not sign. If the build should arrive signed, sign it before the tag
+(or sign the artifact and re-upload it):
 
 ```
 signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a osler-native-<version>-windows-x64-setup.exe
 ```
 
-Run it before the tag if the release must be signed on arrival; a manual
-`workflow_dispatch` run produces the same file and publishes nothing, which is
-where to get it from. There is no `.sig` beside this asset: the native update
-check verifies GitHub's own `sha256:` asset digest, not a Tauri signature. The
-`.sig` on the release belongs to the Tauri app's updater and stays as it is.
+There is no `.sig` beside this asset: the app verifies the SHA-256 digest GitHub
+returns for the file, not a Tauri signature.
 
-A manual run of the workflow builds and proves the same way and creates no
-release, so use it to check the packaging and the asset name before tagging.
+## A machine that still has 0.5.0
 
-Read a green `rehearse-install.ps1` for what it is. Since 0.6.0 the start step
-accepts an app that exits on launch when it printed `Error:` plus any of
-`Winit|EventLoop|context|display|OpenGL|adapter|GL`, because a CI runner has no
-display to draw on. That is a deliberate concession and it is weaker than the
-check it replaced: `context` and `GL` are broad enough to accept a real crash
-that happens to mention either. The window itself is proven by the native
-preview runs and the Linux renders, not by this rehearsal, so a green run here
-says the installed binary started from its installed path - not that it starts
-on a real desktop.
-
-## 5. Check what the release page shows
-
-Installers for each platform, the portable archives, and the release marked
-neither draft nor prerelease. If a platform's archive is missing, the job that
-should have attached it failed - look there, not at the build.
+The setup refuses to install beside the old Tauri app rather than leaving two
+windows that disagree about the same instances. Uninstall the old app from
+Settings > Apps first. The instance list it kept in
+`%APPDATA%\com.osler.admin\instances.json` is read by the native app unchanged,
+so the instances and their folders stay where they are.

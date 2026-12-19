@@ -41,7 +41,7 @@ There is also an opt-in **Exams** plugin (`engines.exam.enabled`, off by default
 | i18n | Custom flat-dictionary system (en/ar) + RTL |
 | Sync | Cloud (Workers/D1) · PeerJS WebRTC + MQTT · QR (LZ-string + CRC32) · `.osler-backup` files |
 | AI | Gemini API (configurable model, user-supplied key) |
-| Desktop admin | Tauri 2 (Rust) — instance generator, config editor, deploy pipelines, updater |
+| Desktop app | Rust, no webview (`native-instance-manager/`) — instance generator, config editor, deploy pipelines, updater, Migrations, and the `osler` command line |
 
 ## Repository layout
 
@@ -55,7 +55,7 @@ src/                        Next.js app (App Router, components, hooks, lib)
 public/osler-content/       Folder-based content (qbank/, flashcard/, osce/, library/, videos/)
 public/osler.config.json    Instance configuration (branding, plugins, themes, cloud)
 cloudflare/worker/          Cloudflare Worker backend (D1 + R2 + realtime hub + cron)
-tauri-admin/                Desktop admin suite (Rust + JS): wizard, generator, config editor
+native-instance-manager/    Desktop app (Rust): wizard, generator, config editor, updater
 scripts/                    Manifest generation, build and deploy helpers
 docs/                       Full documentation set
 ```

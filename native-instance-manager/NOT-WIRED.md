@@ -1,5 +1,7 @@
 # Drawn but not wired
 
+> **Historical.** This describes the Tauri app that 0.6.0 removed. It is kept as the record of the audit that justified the removal, not as a guide to the code that exists now; for that, see [`docs/desktop-app.md`](../docs/desktop-app.md).
+
 Every control in the native window that is on screen, can be pressed, and answers that the
 command behind it lives in the Tauri backend. This is the list the shared-backend decision
 unblocks: each row is a command that has to move into `osler-core` (or be exposed some other way)

@@ -5,9 +5,9 @@
 // because the next step, which does not exist yet, would write into the site's
 // own content folder.
 //
-// It is a port of `tauri-admin/frontend/content-validate.js`, kept to the same
-// rules and the same codes so the two windows say the same thing about the same
-// file. Pure: no filesystem, no commands, tested on its own.
+// It came from the Tauri app's `content-validate.js` and keeps that file's rules
+// and codes exactly, so an answer given here matches the answer the old window
+// gave about the same file. Pure: no filesystem, no commands, tested on its own.
 
 use serde_json::Value;
 

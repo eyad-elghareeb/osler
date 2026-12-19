@@ -1,5 +1,7 @@
 # Tauri retirement gate
 
+> **Historical.** This describes the Tauri app that 0.6.0 removed. It is kept as the record of the audit that justified the removal, not as a guide to the code that exists now; for that, see [`docs/desktop-app.md`](../docs/desktop-app.md).
+
 **Open. Do not remove `tauri-admin` yet.** The latest verified native preview at
 assessment time is `322af8c295544e02cf0141b2b74401c5793f4734` (17 December 2026).
 A native preview build, matching tokens, or a single working screen cannot close

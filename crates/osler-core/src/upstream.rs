@@ -1,6 +1,6 @@
-// NOTE: until the extraction commits land (native-instance-manager/CRATE-SPLIT.md),
-// tauri-admin/src/upstream.rs still holds the copy the app builds. Keep the two identical.
-// This copy is the one that will survive; the app's goes away when it depends on this crate.
+// The only copy: the Tauri app that held a duplicate of this module was removed
+// in 0.6.0, so there is nothing left to keep in step with. `CRATE-SPLIT.md` is
+// the record of how the module got here.
 
 // upstream.rs — has the Osler core branch moved since an instance took it?
 //

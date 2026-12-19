@@ -18,7 +18,7 @@
 | استخدام لوحة الإدارة | [`admin-guide.md`](./admin-guide.md) |
 | التكامل مع واجهة Worker | [`api-reference.md`](./api-reference.md) |
 | ضبط متغيرات البيئة | [`environment.md`](./environment.md) |
-| تشغيل تطبيق الإدارة على سطح المكتب | [`tauri-admin.md`](./tauri-admin.md) |
+| تشغيل تطبيق الإدارة على سطح المكتب | [`desktop-app.md`](./desktop-app.md) |
 
 ## فهرس المستندات
 
@@ -41,7 +41,7 @@
 | [`privacy-policy.md`](./privacy-policy.md) | الجميع | سياسة الخصوصية. |
 | [`terms-of-service.md`](./terms-of-service.md) | الجميع | شروط الخدمة. |
 | [`troubleshooting.md`](./troubleshooting.md) | الجميع | تشخيص حوالي 80 مشكلة شائعة. |
-| [`tauri-admin.md`](./tauri-admin.md) | المديرون | دليل تطبيق سطح المكتب. |
+| [`desktop-app.md`](./desktop-app.md) | المديرون | دليل تطبيق سطح المكتب. |
 | [`contributing.md`](./contributing.md) | المساهمون | إعداد التطوير والاتفاقيات والإصدارات. |
 | [`forking.md`](./forking.md) | مديرو النسخ | سير العمل مع Fork والمزامنة مع المصدر. |
 
