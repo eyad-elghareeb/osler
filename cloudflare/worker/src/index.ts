@@ -2111,25 +2111,32 @@ export async function runScheduledBatch<T extends { id?: string }>(
 }
 
 // M3: Content scheduling — part of the cron handler
-async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
+export async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
   const log = _log || createLogger();
   try {
     const t = now();
+    // The cron runs this once per cohort with a storage-scoped env, but the
+    // scheduled rows live in one table for the whole instance, so every query
+    // here has to name the cohort it is acting for. Without it the first pass
+    // publishes every cohort's due pack into its own bucket - the pack's body
+    // lands under another batch's prefix and its row is stamped published, so
+    // the cohort it was scheduled for never gets it and the wrong students do.
+    const cohort = cohortOf(env);
     // Both stamps elapsed: clear them without publishing, otherwise the
     // unpublish pass would flip a manual publish immediately afterwards.
     const elapsed = await env.DB.prepare(
-      "SELECT id FROM content_objects WHERE status = 'draft' AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "SELECT id FROM content_objects WHERE status = 'draft' AND cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
       "AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ?"
-    ).bind(t, t).all<{ id: string }>();
+    ).bind(cohort, t, t).all<{ id: string }>();
     for (const row of elapsed.results || []) {
       await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL, scheduled_unpublish_at = NULL WHERE id = ?").bind(row.id).run();
     }
     // A window already fully elapsed must not be published at all — the
     // unpublish pass below would immediately revert it, flapping every hour.
     const toPublish = await env.DB.prepare(
-      "SELECT * FROM content_objects WHERE scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "SELECT * FROM content_objects WHERE cohort_id = ? AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
       "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft'"
-    ).bind(t, t).all<any>();
+    ).bind(cohort, t, t).all<any>();
     await runScheduledBatch(toPublish.results || [], "publish", async (obj) => {
       // Bare status updates never reached R2 or the manifest, so students
       // could not see scheduled content. Use the real publish path.
@@ -2139,8 +2146,8 @@ async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
       log.info("scheduled publish", { contentId: obj.id, title: obj.title });
     }, log);
     const toUnpublish = await env.DB.prepare(
-      "SELECT * FROM content_objects WHERE scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published'"
-    ).bind(t).all<any>();
+      "SELECT * FROM content_objects WHERE cohort_id = ? AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published'"
+    ).bind(cohort, t).all<any>();
     await runScheduledBatch(toUnpublish.results || [], "unpublish", async (obj) => {
       await unpublishContentObject(env, obj.id, obj.created_by || "system");
       await env.DB.prepare("UPDATE content_objects SET scheduled_unpublish_at = NULL WHERE id = ?").bind(obj.id).run();
