@@ -3332,7 +3332,7 @@ const CATEGORY_TYPE_TO_TYPE: Record<string, string[]> = {
 
 /** Publish-location tables live in r2-keys.ts (resolvePublishDestination). */
 
-async function hybridPublish(env: Env, obj: any, body: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assets: AssetCopyResult }> {
+export async function hybridPublish(env: Env, obj: any, body: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string; assets: AssetCopyResult }> {
   const category = CONTENT_TYPE_TO_CATEGORY[obj.content_type] ?? obj.content_type;
   // One resolver for derivation, guards, and the write itself — the key the
   // guards check is always the key the publish writes (see r2-keys.ts).
@@ -3416,9 +3416,35 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
     await env.DB.prepare("UPDATE content_objects SET published_r2_key = ?, published_body_sha1 = ? WHERE id = ?").bind(r2Key, await sha1Hex(body), obj.id).run();
   } catch (e) {
     console.error("published_r2_key update failed:", e);
+    let landed = false;
     try {
       await env.DB.prepare("UPDATE content_objects SET published_r2_key = ? WHERE id = ?").bind(r2Key, obj.id).run();
-    } catch {}
+      landed = true;
+    } catch (e2) {
+      console.error("published_r2_key update failed twice:", e2);
+    }
+    if (!landed) {
+      // Both writes failed, so the body is live at r2Key and no row claims it.
+      // Two things follow from that and both are silent: the ownership guard
+      // above only sees published_r2_key, so the next pack whose derived key
+      // lands here is told the key is free and overwrites this body; and this
+      // object's row still points at the previous key, so the admin panel and
+      // the student-side resolver disagree about where the pack lives.
+      // Read the row back before believing the error, then fail the publish
+      // rather than answer "published" over a half-applied write.
+      let recorded: any = null;
+      try {
+        recorded = await env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE id = ?").bind(obj.id).first<any>();
+      } catch (readError) {
+        console.error("published_r2_key readback failed:", readError);
+      }
+      if (recorded?.published_r2_key !== r2Key) {
+        throw new Error(
+          `Publish half-applied: the body is live at "${r2Key}" but the database did not record it (row still says "${recorded?.published_r2_key ?? previousKey ?? "nothing"}"). ` +
+          `The key is now unowned, so another pack may publish over it, and this pack's row points at the old location. Re-publish this pack once the database is writable.`,
+        );
+      }
+    }
   }
 
   const hybridKeys: string[] = [r2Key];

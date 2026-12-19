@@ -19,7 +19,7 @@
 
 export const CONTENT_BACKUP_PREFIX = "content-backup/";
 
-export type BackupRefusal = "no_content_bucket" | "no_backup_bucket" | "missing_manifest" | "run_not_found";
+export type BackupRefusal = "no_content_bucket" | "no_backup_bucket" | "missing_manifest" | "run_not_found" | "cohort_mismatch";
 
 export interface ContentBackupEntry {
   key: string;
@@ -30,6 +30,16 @@ export interface ContentBackupEntry {
 
 export interface ContentBackupManifest {
   runId: string;
+  /** The cohort this backup was taken on. Absent on a manifest written before
+   *  cohorts existed, which is read as the default cohort — the only cohort
+   *  such a backup can have come from.
+   *
+   *  This is the difference between "a copy of the instance" and "a copy of one
+   *  batch": the content bucket is prefixed per cohort, and the prefix is
+   *  stripped on the way in, so a manifest is full of unprefixed keys that mean
+   *  a different thing on every host. Restoring one on the wrong host writes
+   *  that batch's tree over this one's, silently. */
+  cohort: string;
   startedAt: number;
   finishedAt: number | null;
   /** True once the listing has been walked to its end. */
@@ -41,6 +51,26 @@ export interface ContentBackupManifest {
 }
 
 const manifestKey = (runId: string) => `${CONTENT_BACKUP_PREFIX}${runId}/manifest.json`;
+
+/** The cohort this request's content bucket belongs to. A request that never
+ *  went through withCohort() (a test, the cron) is the default cohort. */
+function cohortOf(env: any): string {
+  const id = typeof env?.COHORT === "string" ? env.COHORT.trim() : "";
+  return id || "default";
+}
+
+/**
+ * Whether this manifest may be restored into this request's cohort.
+ *
+ * A manifest written before the field existed is the default cohort's, which is
+ * the only cohort it can have come from. Everything else has to match exactly:
+ * "close enough" here means writing one batch's packs over another's.
+ */
+function cohortRefusal(manifest: ContentBackupManifest, env: any): { ok: false; reason: BackupRefusal; message: string } | null {
+  const recorded = typeof manifest.cohort === "string" && manifest.cohort.trim() ? manifest.cohort.trim() : "default";
+  if (recorded === cohortOf(env)) return null;
+  return { ok: false, reason: "cohort_mismatch", message: refusalMessage("cohort_mismatch") };
+}
 
 function bucketPair(env: any): { content: R2Bucket; backup: R2Bucket } | { refusal: BackupRefusal } {
   if (!env?.CONTENT) return { refusal: "no_content_bucket" };
@@ -59,6 +89,8 @@ export function refusalMessage(reason: BackupRefusal): string {
       return "That backup has no manifest, so it cannot be verified. Start a new one.";
     case "run_not_found":
       return "That backup run is not in the backup bucket.";
+    case "cohort_mismatch":
+      return "That backup was taken on a different cohort. Restoring it here would write one batch's content over another's, so it is refused: open the admin panel on the host it was taken on, or restore it into an instance that has no cohorts.";
   }
 }
 
@@ -92,6 +124,7 @@ export async function startContentBackup(
   if ("refusal" in pair) return { ok: false, reason: pair.refusal, message: refusalMessage(pair.refusal) };
   const manifest: ContentBackupManifest = {
     runId: input.runId,
+    cohort: cohortOf(env),
     startedAt: input.now,
     finishedAt: null,
     complete: false,
@@ -122,6 +155,11 @@ export async function backupChunk(
   if ("refusal" in pair) return { ok: false, reason: pair.refusal, message: refusalMessage(pair.refusal) };
   const manifest = await readManifest(pair.backup, input.runId);
   if (!manifest) return { ok: false, reason: "run_not_found", message: refusalMessage("run_not_found") };
+  // A chunk copies from THIS request's content bucket into the run's manifest,
+  // so a run started on another cohort would be silently mixed with this one's
+  // objects. Same rule as restore, for the same reason.
+  const chunkMismatch = cohortRefusal(manifest, env);
+  if (chunkMismatch) return chunkMismatch;
 
   const limit = Math.min(40, Math.max(1, Math.floor(input.limit ?? 20)));
   const page = await pair.content.list({ limit, cursor: input.cursor ?? manifest.cursor ?? undefined });
@@ -168,6 +206,8 @@ export async function verifyContentBackup(
   if ("refusal" in pair) return { ok: false, reason: pair.refusal, message: refusalMessage(pair.refusal) };
   const manifest = await readManifest(pair.backup, runId);
   if (!manifest) return { ok: false, reason: "missing_manifest", message: refusalMessage("missing_manifest") };
+  const verifyMismatch = cohortRefusal(manifest, env);
+  if (verifyMismatch) return verifyMismatch;
 
   const missing: string[] = [];
   const mismatched: string[] = [];
@@ -189,6 +229,9 @@ export async function verifyContentBackup(
 
 export interface ContentBackupSummary {
   runId: string;
+  /** Which cohort the run was taken on, so the panel can say so before an
+   *  operator restores it on the wrong host. */
+  cohort: string;
   startedAt: number;
   finishedAt: number | null;
   complete: boolean;
@@ -216,6 +259,7 @@ export async function listContentBackups(env: any): Promise<
     if (!manifest) continue;
     runs.push({
       runId: manifest.runId,
+      cohort: typeof manifest.cohort === "string" && manifest.cohort.trim() ? manifest.cohort.trim() : "default",
       startedAt: manifest.startedAt,
       finishedAt: manifest.finishedAt,
       complete: manifest.complete,
@@ -259,6 +303,11 @@ export async function restoreContentBackup(
   if ("refusal" in pair) return { ok: false, reason: pair.refusal, message: refusalMessage(pair.refusal) };
   const manifest = await readManifest(pair.backup, input.runId);
   if (!manifest) return { ok: false, reason: "missing_manifest", message: refusalMessage("missing_manifest") };
+  // The whole point: a restore writes every manifest key into THIS request's
+  // content bucket, and the keys carry no cohort. Refuse a manifest from
+  // another cohort rather than overwrite one batch with another's tree.
+  const restoreMismatch = cohortRefusal(manifest, env);
+  if (restoreMismatch) return restoreMismatch;
 
   const dryRun = input.dryRun === true;
   const limit = Math.min(40, Math.max(1, Math.floor(input.limit ?? 20)));
