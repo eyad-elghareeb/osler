@@ -57,6 +57,35 @@ the failed job. Do not delete the release and re-tag it.
 To check the packaging without publishing anything, run the workflow manually
 (`workflow_dispatch`): it builds and proves the same way and creates no release.
 
+## 4b. The native installer
+
+Since 0.6.0 the release also carries the native Instance Manager's first-install
+Windows setup. It is not optional: the app's own update check
+(`crates/osler-core/src/desktop_update.rs`) accepts only a release tagged
+`admin-v<version>`, marked neither draft nor prerelease, carrying an asset named
+exactly `osler-native-<version>-windows-x64-setup.exe`. A release without that
+asset updates nobody.
+
+The `native-installer` job in `release.yml` builds it with
+`native-instance-manager/packaging/windows/build-installer.ps1`, proves it with
+`rehearse-install.ps1` on a clean user and on a machine that already has v0.5.0,
+uploads it as an Actions artifact, and on a tag attaches it to the release.
+
+The job never signs. The setup is unsigned until the key holder signs it:
+
+```
+signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /a osler-native-<version>-windows-x64-setup.exe
+```
+
+Run it before the tag if the release must be signed on arrival; a manual
+`workflow_dispatch` run produces the same file and publishes nothing, which is
+where to get it from. There is no `.sig` beside this asset: the native update
+check verifies GitHub's own `sha256:` asset digest, not a Tauri signature. The
+`.sig` on the release belongs to the Tauri app's updater and stays as it is.
+
+A manual run of the workflow builds and proves the same way and creates no
+release, so use it to check the packaging and the asset name before tagging.
+
 ## 5. Check what the release page shows
 
 Installers for each platform, the portable archives, and the release marked

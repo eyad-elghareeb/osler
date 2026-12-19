@@ -79,6 +79,80 @@ jobs:
   # Portable builds: a folder you can unzip and run, plus the console binary
   # beside the app. Built on every run so the packaging can be proved before a
   # tag exists.
+  # The native Instance Manager's first-install Windows setup.
+  #
+  # The app's own update check looks for a release tagged admin-v<version>,
+  # marked neither draft nor prerelease, carrying an asset named exactly
+  # osler-native-<version>-windows-x64-setup.exe (crates/osler-core/src/
+  # desktop_update.rs). This job produces that file, proves it on a clean user
+  # and on a machine that already has v0.5.0, and attaches it to the release
+  # the installers job created. A manual run builds and proves the same thing
+  # and publishes nothing.
+  native-installer:
+    needs: installers
+    if: always() && !cancelled() && (startsWith(github.ref, 'refs/tags/admin-v') || github.event_name == 'workflow_dispatch')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: native-instance-manager
+
+      - name: Install the pinned NSIS compiler
+        shell: pwsh
+        run: |
+          choco install nsis --version=3.11.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS install failed.' }
+          Join-Path ${env:ProgramFiles(x86)} 'NSIS' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Resolve the version the tag and the app agree on
+        id: version
+        shell: pwsh
+        run: |
+          $manifest = (Get-Content tauri-admin/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF -like 'refs/tags/admin-v*') {
+            $tagged = $env:GITHUB_REF_NAME.Substring('admin-v'.Length)
+            if ($tagged -ne $manifest) { throw "The tag says $tagged and the app says $manifest." }
+          }
+          "version=$manifest" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Build the first-install setup
+        id: candidate
+        shell: pwsh
+        run: |
+          $candidate = & ./native-instance-manager/packaging/windows/build-installer.ps1 -Version ${{ steps.version.outputs.version }} -OutputDirectory (Join-Path $env:RUNNER_TEMP 'osler-native-candidate') | Select-Object -Last 1
+          if (!$candidate.Setup -or !$candidate.NativeExeSha256) { throw 'The packaged candidate did not provide its identity.' }
+          "setup=$($candidate.Setup)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "native-sha=$($candidate.NativeExeSha256)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Prove it on a clean user, and prove the refusal
+        shell: pwsh
+        env:
+          CANDIDATE_SETUP: ${{ steps.candidate.outputs.setup }}
+          CANDIDATE_NATIVE_SHA: ${{ steps.candidate.outputs['native-sha'] }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./native-instance-manager/packaging/windows/rehearse-install.ps1 -CandidateSetup $env:CANDIDATE_SETUP -NativeExeSha256 $env:CANDIDATE_NATIVE_SHA -Version $env:VERSION -DisposableWindowsVm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-installer
+          path: ${{ steps.candidate.outputs.setup }}
+          if-no-files-found: error
+
+      - name: Attach it to the release
+        if: startsWith(github.ref, 'refs/tags/admin-v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        shell: pwsh
+        run: gh release upload "$env:GITHUB_REF_NAME" "${{ steps.candidate.outputs.setup }}" --clobber
+
   portable:
     # A tag gives the version; a dispatch run names the branch, which can
     # contain a slash, so the file name comes from here rather than from
