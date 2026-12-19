@@ -124,6 +124,7 @@ let checkedHelpers = 0;
 
 const GUARDED_HELPERS = new Map([
   ["readBodyOrNull", /try\s*\{\s*return await readJson\(request\);\s*\}\s*catch\s*\{\s*return null;/s],
+  ["readTelemetryBody", /try\s*\{[\s\S]*?await readJsonBody\(request, TELEMETRY_BODY_MAX_BYTES\)[\s\S]*?catch[\s\S]*?413 : 400/],
   ["handleSupportThreadsList", /const body = await readJson\(request\)\.catch\(\(\) => \(\{\}\)\);/],
   ["handleSupportTicketCreate", /try\s*\{\s*body = await readJsonBody\(request, TICKET_BODY_MAX_BYTES\);\s*\}\s*catch[\s\S]*?tooLarge \? 413 : 400/],
 ]);

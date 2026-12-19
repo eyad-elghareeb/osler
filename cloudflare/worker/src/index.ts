@@ -4212,29 +4212,27 @@ function sanitizeAnalyticsDetail(raw: unknown): string | null {
  * This is enough to count distinct sessions without identifying anyone.
  * Abuse is bounded by the per-IP rate limit and the global daily write cap.
  */
-async function handleAnalyticsIngest(request: Request, env: Env, origin: string, log: Logger, ctx?: ExecutionContext): Promise<Response> {
-  await ensureShardSchema(env, "telemetry");
-  // Pre-check Content-Length to avoid parsing a huge body that we'll reject
-  // anyway. 20 events * ~1KB each ≈ 20KB; reject anything over 100KB to
-  // leave headroom for JSON overhead.
-  const contentLength = Number(request.headers.get("content-length") || "0");
-  if (contentLength > 100_000) {
-    return json({ error: "Request body too large" }, 413, origin, log);
+const TELEMETRY_BODY_MAX_BYTES = 100_000;
+async function readTelemetryBody(request: Request): Promise<{ body: any; status: 200 | 400 | 413 }> {
+  try {
+    return { body: await readJsonBody(request, TELEMETRY_BODY_MAX_BYTES), status: 200 };
+  } catch (error) {
+    return { body: null, status: error instanceof Error && /too large/i.test(error.message) ? 413 : 400 };
   }
+}
 
-  // NOTE: the daily write cap is deliberately NOT enforced as an early blanket
-  // 429 here. It used to be, before the body was parsed, which made presence
-  // pings and real measurements die together — see the ping-dropping logic at
-  // the end of this function, which spends the budget on measurements first.
-  // Non-throwing read: a malformed beacon is a lost batch, never a 500 that
-  // pollutes the error log from the highest-traffic route on the instance.
-  const body = await readBodyOrNull(request);
+async function handleAnalyticsIngest(request: Request, env: Env, origin: string, log: Logger, ctx?: ExecutionContext): Promise<Response> {
+  // Bound decoded bytes even when Content-Length is absent or describes gzip.
+  const parsed = await readTelemetryBody(request);
+  if (parsed.status !== 200) return json({ error: parsed.status === 413 ? "Request body too large" : "Missing events array" }, parsed.status, origin, log);
+  const body = parsed.body;
   const events = Array.isArray(body?.events) ? body.events : null;
   if (!events) return json({ error: "Missing events array" }, 400, origin, log);
   if (events.length > ANALYTICS_MAX_BATCH) {
     return json({ error: `Too many events (max ${ANALYTICS_MAX_BATCH} per batch)` }, 413, origin, log);
   }
   if (events.length === 0) return json({ ok: true, accepted: 0 }, 200, origin, log);
+  await ensureShardSchema(env, "telemetry");
 
   // Privacy: NEVER fall back to session.sessionId (the D1 sessions.id row id).
   // That would let an admin JOIN analytics_events → sessions → users and
@@ -4243,40 +4241,30 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   // back to a user. The client is expected to send a rotated per-tab id.
   const clientSessionId = sanitizeAnalyticsString(body?.sessionId, 64) || id();
   const t = now();
-  const candidates: ShedCandidate<D1PreparedStatement>[] = [];
+  const candidates: ShedCandidate<D1PreparedStatement | null>[] = [];
   // Parallel metadata for the optional Analytics Engine mirror. Keyed by the
   // prepared statement so only events D1 actually KEPT are mirrored — the two
   // stores must not drift on shed decisions.
   const aeByStatement = new Map<D1PreparedStatement, AeEvent>();
   let jsErrorCount = 0;
-  let pingCount = 0;
+  let latestPing: AeEvent | undefined;
 
   for (const ev of events) {
     if (!ev || typeof ev !== "object") continue;
     const eventType = sanitizeAnalyticsString((ev as any).type, 32, ANALYTICS_VALID_EVENT_TYPES);
     if (!eventType) continue;
-    // A ping is pure presence: it never becomes an analytics_events row.
-    // It upserts one row into analytics_presence instead - 1 billed write
-    // (no index maintenance to pay for) vs ~4 for an event row, and "visitors
-    // now" reads a couple hundred live rows rather than scanning raw events.
+    // All pings in this envelope refer to the same tab. The server-time touch
+    // below already advances that row at least as far as any of their times.
+    // Keep markers for shedding counts, but never build one D1 upsert per ping.
     if (eventType === "ping") {
-      pingCount += 1;
-      // Client may send its own ts (epoch ms); clamp to the last hour like
-      // real events - MAX() then keeps the presence row monotonic across
-      // late-arriving batches.
       const clientTs = typeof (ev as any).ts === "number" && isFinite((ev as any).ts)
         ? Math.min(t, Math.max(t - 60 * 60 * 1000, (ev as any).ts as number))
         : t;
-      const pingStmt = telemetryDb(env).prepare(
-        `INSERT INTO analytics_presence (session_id, last_seen) VALUES (?, ?)
-         ON CONFLICT(session_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`
-      ).bind(clientSessionId, clientTs);
-      aeByStatement.set(pingStmt, {
-        eventType: "ping", path: "", metricName: "", value: 0,
-        browser: "", device: "", connection: "", detail: "",
-        createdAt: clientTs, sessionId: clientSessionId,
-      });
-      candidates.push({ item: pingStmt, cls: "ping" });
+      if (!latestPing || latestPing.createdAt < clientTs) {
+        latestPing = { eventType: "ping", path: "", metricName: "", value: 0,
+          browser: "", device: "", connection: "", detail: "", createdAt: clientTs, sessionId: clientSessionId };
+      }
+      candidates.push({ item: null, cls: "ping" });
       continue;
     }
     const path = sanitizeAnalyticsPath((ev as any).path);
@@ -4348,8 +4336,9 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   // write per batch (batches are far rarer than events), skipped when the
   // presence budget is spent.
   const touchPresence = !presenceAtCap;
-  const presenceWrites = pingCount - droppedPings + (touchPresence ? 1 : 0);
-  const eventWritten = kept.length - (pingCount - droppedPings);
+  const eventStatements = kept.filter((row): row is D1PreparedStatement => row !== null);
+  const presenceWrites = touchPresence ? 1 : 0;
+  const eventWritten = eventStatements.length;
 
   if (kept.length === 0 && !touchPresence) {
     // Nothing may be stored. Answer 200 with the shed counts rather than 429:
@@ -4358,7 +4347,7 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
     return json({ ok: true, accepted: 0, droppedPings, droppedJsErrors, droppedEvents }, 200, origin, log);
   }
 
-  const stmts = [...kept];
+  const stmts = [...eventStatements];
   if (touchPresence) {
     stmts.push(telemetryDb(env).prepare(
       `INSERT INTO analytics_presence (session_id, last_seen) VALUES (?, ?)
@@ -4392,7 +4381,9 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   // cannot affect the response, and every AE read falls back to D1.
   const aeWork = telemetryAnalyticsEnabled(env).then((on) => {
     if (!on) return;
-    writeAeEvents(env, kept.map((stmt) => aeByStatement.get(stmt)).filter((e): e is AeEvent => !!e));
+    const events = eventStatements.map((stmt) => aeByStatement.get(stmt)).filter((e): e is AeEvent => !!e);
+    if (latestPing && kept.includes(null)) events.push(latestPing);
+    writeAeEvents(env, events);
   }).catch(() => {});
   if (ctx) ctx.waitUntil(aeWork);
   return json({ ok: true, accepted: eventWritten, droppedPings, droppedJsErrors, droppedEvents }, 200, origin, log);
@@ -4418,20 +4409,10 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
  */
 
 async function handleQuestionStatsReport(request: Request, env: Env, session: Session | null, guest: GuestIdentity | null, origin: string, log: Logger): Promise<Response> {
-  await ensureShardSchema(env, "telemetry");
   if (!session && !guest) return json({ error: "Guest credential required" }, 401, origin, log);
-  const contentLength = Number(request.headers.get("content-length") || "0");
-  if (contentLength > 100_000) {
-    return json({ error: "Request body too large" }, 413, origin, log);
-  }
-  if (!(await dailyWriteCountOk(env, "qstats", planLimits().qbankStatsDailyWriteCap))
-    || !(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCapFor(!!session)))) {
-    return json({ error: "Choice stats daily write cap reached" }, 429, origin, log);
-  }
-
-  // Non-throwing read: the `!uid || !answers` 400 below already handles the
-  // null body a malformed payload produces.
-  const body = await readBodyOrNull(request);
+  const parsed = await readTelemetryBody(request);
+  if (parsed.status !== 200) return json({ error: parsed.status === 413 ? "Request body too large" : "Missing uid or answers" }, parsed.status, origin, log);
+  const body = parsed.body;
   const uid = sanitizeStatsId(body?.uid);
   const answers = Array.isArray(body?.answers) ? body.answers : null;
   if (!uid || !answers) return json({ error: "Missing uid or answers" }, 400, origin, log);
@@ -4440,6 +4421,11 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
     return json({ error: `Too many answers (max ${QBANK_STATS_MAX_BATCH} per report)` }, 413, origin, log);
   }
   if (answers.length === 0) return json({ ok: true, accepted: 0 }, 200, origin, log);
+  await ensureShardSchema(env, "telemetry");
+  if (!(await dailyWriteCountOk(env, "qstats", planLimits().qbankStatsDailyWriteCap))
+    || !(await dailyWriteCountOk(env, "unauth", unauthWriteDailyCapFor(!!session)))) {
+    return json({ error: "Choice stats daily write cap reached" }, 429, origin, log);
+  }
 
   // Contributor id — the dedup key that makes each user count exactly once
   // per question regardless of retakes, cleared progress, or extra devices:

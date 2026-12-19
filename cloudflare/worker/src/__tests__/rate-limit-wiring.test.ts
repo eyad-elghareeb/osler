@@ -83,3 +83,13 @@ it("streams PDF uploads through the byte cap before parsing", () => {
   expect(route).toContain("readBinaryBody(request, MAX_PDF_BYTES)");
   expect(route).not.toContain("request.arrayBuffer()");
 });
+
+it("checks decoded telemetry size and builds at most one presence upsert per envelope", () => {
+  const start = indexSource.indexOf("const TELEMETRY_BODY_MAX_BYTES");
+  const end = indexSource.indexOf("/* ── QBank choice stats", start);
+  const handler = indexSource.slice(start, end);
+  expect(handler).toContain("readJsonBody(request, TELEMETRY_BODY_MAX_BYTES)");
+  expect(handler.match(/INSERT INTO analytics_presence/g)).toHaveLength(1);
+  expect(handler).toContain('candidates.push({ item: null, cls: "ping" })');
+  expect(handler).toContain("const presenceWrites = touchPresence ? 1 : 0");
+});
