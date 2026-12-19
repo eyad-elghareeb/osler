@@ -39,6 +39,9 @@ export type { SavedEpubPosition } from "./position";
 
 export type { EpubThemePalette } from "./theme";
 
+export { installRemoteResourceBlock, stripRemoteResources } from "./remote";
+export type { StripResult } from "./remote";
+
 export {
   EPUB_CHAPTERS_TIMEOUT_MS,
   EPUB_DISPLAY_TIMEOUT_MS,

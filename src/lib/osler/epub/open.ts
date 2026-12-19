@@ -16,6 +16,7 @@
 
 import type { Book } from "epubjs";
 import { chaptersFromNav, chaptersFromSpine } from "./manifest";
+import { installRemoteResourceBlock } from "./remote";
 import { EPUB_CHAPTERS_TIMEOUT_MS, EPUB_RTL_LANGS } from "./tokens";
 import { EpubOpenError, type EpubMetadata, type EpubTocEntry, type OpenEpubBook } from "./types";
 
@@ -129,6 +130,10 @@ export async function openEpubBook(
   const ePub = await loadEpubFactory();
   const book = ePub(data);
   installTolerantSectionParser(book);
+  // A book is untrusted: remote images, stylesheets and fonts are blocked
+  // before a section reaches the iframe (see remote.ts for why the CSP is not
+  // the place for this).
+  installRemoteResourceBlock(book);
 
   try {
     await book.ready;
