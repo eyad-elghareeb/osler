@@ -930,12 +930,19 @@ export async function reportQuestionStats(uid: string, aid: string, answers: Arr
   await request("/v1/qbank/stats", { method: "POST", body: JSON.stringify({ uid, aid, answers }) }, session.token);
 }
 
-/** Fetch aggregated choice stats for every question in a pack. Throws on failure. */
+/** Fetch aggregated choice stats for every question in a pack. Throws on failure.
+ *
+ * The worker gates this read exactly like the pack itself (a session or a guest
+ * credential), because the distributions are content-derived. A guest therefore
+ * has to present the credential it already holds for every other content fetch;
+ * mint one first if this device has none yet, or the call comes back 401 and
+ * review mode loses its peer percentages for no visible reason. */
 export async function fetchQuestionStats(uid: string): Promise<Record<string, QuestionChoiceStats>> {
   const session = readCloudSession();
+  if (!session && !guestCredentialHeaders()["x-osler-guest"]) await ensureGuestCredential();
   const result = await request<QuestionStatsResponse>(
     `/v1/qbank/stats?uid=${encodeURIComponent(uid)}`,
-    { method: "GET" },
+    session ? { method: "GET" } : { method: "GET", headers: guestCredentialHeaders() },
     session?.token,
   );
   // Fold the precomputed percentages into each stat so every consumer gets

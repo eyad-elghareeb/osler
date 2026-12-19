@@ -4510,6 +4510,30 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
   }
 }
 
+/**
+ * The read gate for GET /v1/qbank/stats.
+ *
+ * The payload is derived from published content — which choice each student
+ * picked, how many options a question has, how many answered it — so it is
+ * content in miniature, and it used to be the one content-derived read that
+ * needed no credential at all: a pack uid was enough. It now asks the same
+ * question every other content read asks (contentAccessGranted: guest
+ * credential, media token or session, cohort-checked), which keeps the rule
+ * "content is for students only" from having an exception that depends on
+ * which route you knock on.
+ *
+ * The min-sample rule stays where it is, inside the handler: this decides who
+ * may ask, not how much they may see.
+ */
+export async function questionStatsReadAllowed(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext | undefined,
+  url: URL,
+): Promise<boolean> {
+  return contentAccessGranted(request, env, ctx, url);
+}
+
 async function handleQuestionStatsGet(url: URL, env: Env, origin: string, log: Logger): Promise<Response> {
   await ensureShardSchema(env, "telemetry");
   const uid = sanitizeStatsId(url.searchParams.get("uid"));
@@ -11768,6 +11792,15 @@ export default {
       }
       if (request.method === "GET" && url.pathname === "/v1/qbank/stats") {
         if (!rateLimit(ip, "qstats_read")) return json({ error: "Too many requests" }, 429, origin, log);
+        // The numbers are content-derived: per-question choice distributions,
+        // option counts and how many students answered each one. That is the
+        // pack's own material in miniature, so it follows the pack's rule — a
+        // student session or a guest credential, never an anonymous caller who
+        // happens to hold a pack uid. Same gate, same order (before any read),
+        // as /v1/content and the search index.
+        if (!(await questionStatsReadAllowed(request, env, ctx, url))) {
+          return json({ error: "Content requires a student session or guest credential" }, 401, origin, log);
+        }
         return handleQuestionStatsGet(url, env, origin, log);
       }
 
