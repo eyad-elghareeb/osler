@@ -96,7 +96,7 @@ if ($window) {
     $printed = ((Get-Content -LiteralPath $stderr -Raw -ErrorAction SilentlyContinue) + (Get-Content -LiteralPath $stdout -Raw -ErrorAction SilentlyContinue))
     if ($printed -notmatch 'Error:') { throw "The installed app exited on start with code $stopped and printed nothing this rehearsal can read." }
     if ($printed -notmatch 'Winit|EventLoop|context|display|OpenGL|adapter|GL') {
-        throw "The installed app exited on start with code $stopped: $(($printed -split "`n")[0])"
+        throw "The installed app exited on start with code ${stopped}: $(($printed -split "`n")[0])"
     }
     Write-Output ('PASS: the installed app started from its installed path and stopped because this machine has no display it can draw on (exit ' + $stopped + '): ' + (($printed -split "`n")[0]).Trim())
 } else {
