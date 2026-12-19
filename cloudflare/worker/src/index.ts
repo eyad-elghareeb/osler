@@ -3633,9 +3633,27 @@ export async function updateManifestIncremental(env: Env, category: string, touc
       const built = await buildFolderNode(env, category, fp, { files: directFiles, images: directImages, sizes, etags }, { oldNode: flatNodes.get(fp), metaBudget });
       flatNodes.set(fp, built.node);
     } else {
+      // The folder was just listed and holds no data files. That is not the
+      // same as "nothing changed": if it is kept as it was, its `files` array
+      // keeps advertising the file that was just deleted, the post-condition
+      // below then reads that name as represented, and the manifest serves a
+      // 404 forever. Re-derive the folder's own lists from the listing.
       const existing = flatNodes.get(fp);
-      if (existing && (!existing.items || existing.items.length === 0)) {
-        flatNodes.delete(fp);
+      if (existing) {
+        const images = [...directImages].sort();
+        const kept: any = { ...existing, files: [], images };
+        if (kept.fileMeta && typeof kept.fileMeta === "object") {
+          // Cached per-file metadata is keyed by file name: drop the entries
+          // for files that are gone, keep the rest (a re-add of the same name
+          // would otherwise have to re-download it).
+          const present = new Set([...directFiles, ...images]);
+          const trimmed = Object.fromEntries(Object.entries(kept.fileMeta).filter(([name]) => present.has(name)));
+          if (Object.keys(trimmed).length) kept.fileMeta = trimmed;
+          else delete kept.fileMeta;
+        }
+        const hasChildren = Array.isArray(kept.items) && kept.items.length > 0;
+        if (hasChildren || images.length > 0) flatNodes.set(fp, kept);
+        else flatNodes.delete(fp);
       }
     }
   }

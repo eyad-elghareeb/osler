@@ -194,15 +194,12 @@ describe("manifest writers agree", () => {
     expect(root?.files).toContain("alpha-two.md");
   });
 
-  // KNOWN DIVERGENCE, found by this test on 2026-12-19 and reported rather
-  // than fixed here: deleting the last direct file of a folder that still has
-  // subfolders leaves the deleted file listed. The incremental pass only
-  // rebuilds a folder node when it still has direct files; otherwise it keeps
-  // the old node, so `files` is never re-derived, and the post-condition then
-  // sees the deleted name as "represented" and does not escalate. The manifest
-  // keeps advertising a file that is gone, and opening it 404s.
-  // Flip this to `it` when the fix lands.
-  it.fails("a delete removes the file and does not rebuild the category", async () => {
+  // Regression, found by this test on 2026-12-19: deleting the last direct
+  // file of a folder that still has subfolders used to leave the deleted file
+  // listed, because the incremental pass kept the old node when the folder had
+  // no direct files left and the post-condition then read the stale name as
+  // "represented".
+  it("a delete removes the file and does not rebuild the category", async () => {
     const bucket = fakeBucket(tree());
     await fullRebuild(bucket, "library");
     bucket.store.delete("content-files/library/notes/beta.md");
