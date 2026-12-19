@@ -230,7 +230,7 @@ export function BillingPanel() {
                     />
                     {plan.answersPerDay ? (
                       <p className="text-xs text-muted-foreground">
-                        {t("admin.billing.plan.answersHint", { tokens: (plan.answersPerDay * 1800).toLocaleString() })}
+                        {t("admin.billing.plan.answersHint", { tokens: String(plan.answersPerDay * 1800) })}
                       </p>
                     ) : null}
                   </div>
