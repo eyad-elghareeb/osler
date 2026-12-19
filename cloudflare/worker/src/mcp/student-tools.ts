@@ -1002,7 +1002,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
     name: "search_published_questions",
     scopes: ["admin", "content_admin", "student"],
     description:
-      "Full-text search over PUBLISHED question text — stems, options, explanations, tags — through the instance's own search index, the same one the app's search box uses. One call answers \"which packs cover digoxin toxicity\" with a snippet per hit and the pack it came from, instead of downloading manifests and guessing from titles. Typo-tolerant: `corrected` names the terms it matched instead of what was typed. Read the three states apart — built:false means this instance never indexed anything, stale:true means a publish landed since the last rebuild, and a normal ok with total:0 means nothing matched. Snippets are capped per hit and hits are capped per call; this is a finding tool, not an extraction path — follow a hit with question_read.",
+      "Full-text search over PUBLISHED study content — question stems, options, explanations and tags; flashcard fronts; OSCE station titles and tasks — through the instance's own search index, the same one the app's search box uses. One call answers \"which packs cover digoxin toxicity\" with a snippet per hit, instead of downloading manifests and guessing from titles. Each hit carries `kind` and `opens`: a question opens inside its pack, a card or a station opens its deck (those have no page of their own), so do not promise a student the card itself. Answer sides are never indexed — no flashcard back, no OSCE hidden profile or rubric. Typo-tolerant: `corrected` names the terms it matched instead of what was typed. Read the three states apart — built:false means this instance never indexed anything, stale:true means a publish landed since the last rebuild, and a normal ok with total:0 means nothing matched. Snippets and hits are capped; this is a finding tool, not an extraction path — follow a hit with question_read.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1043,6 +1043,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
         indexedAt: page.indexedAt,
         ...(page.corrected.length ? { corrected: page.corrected } : {}),
         results: page.items.map((h) => ({
+          kind: h.kind,
           packUid: h.packUid,
           packTitle: h.packTitle,
           category: h.category,
@@ -1050,6 +1051,10 @@ export const STUDENT_TOOLS: ToolDef[] = [
           itemIndex: h.itemIndex,
           title: h.title,
           snippet: h.snippet,
+          // What tapping this hit actually opens. A question has a page of its
+          // own; a flashcard or an OSCE station does not, so its hit lands on
+          // the deck — said here rather than left for the reader to discover.
+          opens: h.kind === "question" ? "the question inside its pack" : h.kind === "card" ? "the flashcard deck this card belongs to" : h.kind === "station" ? "the OSCE deck this station belongs to" : "the pack this item belongs to",
         })),
         ...(page.built
           ? page.stale

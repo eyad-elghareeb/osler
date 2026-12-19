@@ -76,12 +76,26 @@ describe("response mode", () => {
     expect(structured.structuredContent.value.id).toBe("q3");
   });
 
-  it("tool errors keep their shape in every mode", async () => {
+  it("pins today's default shape byte for byte, not just structurally", async () => {
+    const ctx = makeCtx();
+    const r: any = await handleRpc(ctx, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ.id, jsonPointer: "/questions/3" } } });
+    // The exact expression this returned before the switch existed. A refactor
+    // that changes the default shape in any way fails here.
+    const expected = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(r.result.structuredContent) }], structuredContent: r.result.structuredContent } });
+    expect(JSON.stringify(r)).toBe(expected);
+  });
+
+  it("applies the switch to errors too, and never drops the message", async () => {
     for (const mode of [undefined, "text", "structured"] as const) {
       const r = await call(makeCtx(mode), { id: "not-an-id" });
       expect(r.isError).toBe(true);
-      expect(String(r.content[0].text).length).toBeGreaterThan(0);
+      expect(String(r.content[0].text)).toContain("Valid object id required");
     }
+    // text mode: no duplicated payload on an error either.
+    const textMode = await call(makeCtx("text"), { id: "not-an-id" });
+    expect(textMode.structuredContent).toBeUndefined();
+    const both = await call(makeCtx(), { id: "not-an-id" });
+    expect(both.structuredContent).toBeDefined();
   });
 
   it("measures the saving on a realistic body", async () => {

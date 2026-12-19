@@ -28,8 +28,38 @@ import { foldAligned, foldText, closestTerms, fuzzyAnchor, indexText, parseQuery
 import { ledgerFrom, opReserve, type OpLedger } from "./backfill-scope";
 import { DEFAULT_COHORT } from "./tenant";
 
-/** Categories whose packs carry question text today. */
-export const SEARCH_CATEGORIES = ["qbank"] as const;
+/** Categories the index covers.
+ *
+ *  qbank was the first slice because a stem match is the strongest signal a
+ *  student gave us. flashcard and osce followed once their deep-link question
+ *  was answered: a card or a station cannot be opened directly, so a hit there
+ *  lands on its deck and the result says so (see `opens` on the hit) rather
+ *  than pretending the hit is the item.
+ *
+ *  Deliberately absent:
+ *  - `library` — a long article has to be chunked to be indexed, and chunking
+ *    changes what a hit opens and what a snippet means. That is a product
+ *    decision, not an indexing one.
+ *  - `written` — there is no student route that opens a written pack by uid, so
+ *    a hit would have nowhere to go.
+ *  - `video` / `mixed` / `exam` — no item text of this shape, and exam packs are
+ *    never public content. */
+export const SEARCH_CATEGORIES = ["qbank", "flashcard", "osce"] as const;
+
+/**
+ * Categories that are NEVER indexed, whatever their documents contain.
+ *
+ * This is a decision, not an omission: library articles are searchable by TITLE
+ * only (the manifest title, which the app already matches client-side), and his
+ * reason is that indexing an article body would mean chunking a long document,
+ * which changes what a hit opens and what a snippet means.
+ *
+ * The check is deliberately at the top of extractPackDocuments rather than
+ * inside each extractor: it must hold even if someone later adds an extractor
+ * that would happily read an article's `content`, `body` or `markdown` field.
+ * A category listed here produces no documents by any path.
+ */
+export const SEARCH_EXCLUDED = ["library", "written"] as const;
 export type SearchCategory = (typeof SEARCH_CATEGORIES)[number];
 
 /** Per-pack ceilings. A pack larger than this is indexed up to the cap and the
@@ -148,6 +178,7 @@ export async function ensureSearchSchema(db: D1Database): Promise<void> {
         dirty INTEGER NOT NULL DEFAULT 0,
         last_error TEXT,
         content_version TEXT,
+        capped_packs INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (cohort_id, category)
       )`,
     )
@@ -352,6 +383,72 @@ export function questionDoc(input: {
 }
 
 /**
+ * One flashcard or OSCE station as the index sees it.
+ *
+ * Same document shape as a question, with two differences that matter:
+ *
+ * 1. `kind` names the item type, because a card or a station cannot be opened
+ *    directly — its hit lands on the deck. Consumers use it to say so instead of
+ *    implying the result IS the item.
+ * 2. Only the face a student sees before answering is indexed. A flashcard's
+ *    back is the answer; an OSCE station's `hiddenProfile` (the diagnosis and
+ *    key symptoms) and its rubric are the scoring key; a written prompt's
+ *    `modelAnswer` and rubric are the answer. Indexing any of those would make
+ *    the answer findable by searching for it, so they never reach `body`.
+ */
+/**
+ * Strip cloze markup to a blank marker.
+ *
+ * A cloze card's stored text carries its answers inline:
+ * "…treated with {{c1::digoxin immune Fab}}". Indexing that text verbatim makes
+ * the hidden term findable — searching the answer returns the card that tests
+ * it, and the snippet shows it. So the markup is removed before the text can
+ * become a title, a body or a snippet.
+ *
+ * The pattern is the app's own cloze parser (`clozeIndices` in
+ * src/lib/osler/flashcard-card.ts), not a second dialect of it: same groups,
+ * same optional hint. A test pins the two against each other.
+ */
+const CLOZE_PATTERN = /\{\{c(\d+)::([\s\S]*?)(?:::([\s\S]*?))?\}\}/g;
+
+export function stripCloze(text: string): string {
+  return text.replace(CLOZE_PATTERN, "[…]");
+}
+
+export function deckItemDoc(input: {
+  kind: "card" | "station";
+  category: string;
+  packUid: string;
+  packTitle: string;
+  itemId: string | null;
+  itemIndex: number | null;
+  title: string;
+  extra?: Array<string | null | undefined>;
+  lang?: string | null;
+}): SearchDocInput | null {
+  const title = clip(input.title, MAX_TITLE_CHARS).trim();
+  if (!title) return null;
+  const body = clip(
+    [...(input.extra ?? []).filter((v): v is string => Boolean(v && String(v).trim())), input.packTitle].join(" \n"),
+    MAX_BODY_CHARS,
+  );
+  const identity = input.itemId ?? `#${input.itemIndex ?? 0}`;
+  return {
+    docKey: `${input.kind}:${input.category}:${input.packUid}:${identity}`,
+    kind: input.kind,
+    category: input.category,
+    packUid: input.packUid,
+    packTitle: input.packTitle,
+    itemId: input.itemId,
+    itemIndex: input.itemIndex,
+    lang: input.lang ?? (looksArabic(title) ? "ar" : "en"),
+    title,
+    body,
+    snippet: clip(title, 1200),
+  };
+}
+
+/**
  * Documents from one published pack file.
  *
  * Only `questions` and `passages[].questions` are read in this slice. Written
@@ -364,10 +461,34 @@ export function extractPackDocuments(
   data: any,
   meta: { category: string; packUid: string; packTitle: string; lang: string | null },
 ): SearchDocInput[] {
+  return extractPackDocumentsDetailed(data, meta).docs;
+}
+
+/**
+ * The extractor, with the cap reported rather than swallowed.
+ *
+ * `capped` is true when the pack declared more items than MAX_DOCS_PER_PACK, so
+ * the caller can record that part of this pack is not searchable. Without it
+ * the sweep looked complete while silently dropping the tail of a large deck.
+ */
+export function extractPackDocumentsDetailed(
+  data: any,
+  meta: { category: string; packUid: string; packTitle: string; lang: string | null },
+): { docs: SearchDocInput[]; capped: boolean } {
+  // No path to the index from an excluded category — see SEARCH_EXCLUDED.
+  if ((SEARCH_EXCLUDED as readonly string[]).includes(meta.category)) return { docs: [], capped: false };
   const docs: SearchDocInput[] = [];
+  // The flag is set WHERE the drop happens, not re-derived from a count
+  // alongside the extractor: a passage's questions are flattened into the same
+  // document list, so any outside count gets the shape wrong (a pack of 2,500
+  // questions inside one passage is 2,500 documents, not one).
+  let capped = false;
   const push = (doc: SearchDocInput | null) => {
     if (!doc) return;
-    if (docs.length >= MAX_DOCS_PER_PACK) return;
+    if (docs.length >= MAX_DOCS_PER_PACK) {
+      capped = true;
+      return;
+    }
     docs.push(doc);
   };
 
@@ -419,7 +540,53 @@ export function extractPackDocuments(
     });
   }
 
-  return docs;
+  // Flashcards: the front face (or the cloze text) is the title, the tags and
+  // subdeck are ranking material. The BACK face is the answer and is never
+  // indexed.
+  if (Array.isArray(data?.cards)) {
+    data.cards.forEach((card: any, i: number) => {
+      // A cloze card's text is the only face it has, and it carries the answers
+      // in markup — strip them before anything is indexed (see stripCloze).
+      const face = String(card?.front ?? card?.text ?? "");
+      const front = card?.front != null ? face : stripCloze(face);
+      push(
+        deckItemDoc({
+          kind: "card",
+          category: meta.category,
+          packUid: meta.packUid,
+          packTitle: meta.packTitle,
+          itemId: card?.id != null ? String(card.id) : null,
+          itemIndex: i + 1,
+          title: front,
+          extra: [asStringList(card?.tags).join(" ")],
+          lang: meta.lang,
+        }),
+      );
+    });
+  }
+
+  // OSCE stations: title plus the task the candidate is given. The hidden
+  // profile, the patient's opening and the rubric are the answer and are never
+  // indexed — a station must not be findable by searching its diagnosis.
+  if (Array.isArray(data?.stations)) {
+    data.stations.forEach((station: any, i: number) => {
+      push(
+        deckItemDoc({
+          kind: "station",
+          category: meta.category,
+          packUid: meta.packUid,
+          packTitle: meta.packTitle,
+          itemId: station?.id != null ? String(station.id) : null,
+          itemIndex: i + 1,
+          title: String(station?.title ?? ""),
+          extra: [station?.task, station?.specialty, station?.type],
+          lang: meta.lang,
+        }),
+      );
+    });
+  }
+
+  return { docs, capped };
 }
 
 /** Every leaf pack in a category manifest, with the data files it owns. */
@@ -459,6 +626,10 @@ export interface RefreshResult {
   deletedPacks: number;
   /** False when the op budget ran out; the category stays dirty. */
   complete: boolean;
+  /** Packs that declared more items than the per-pack cap and were indexed
+   *  partially. Non-zero means part of those packs is not searchable, and the
+   *  state row records it rather than reporting a clean sweep. */
+  cappedPacks: number;
   error?: string;
 }
 
@@ -607,7 +778,7 @@ export async function refreshCategory(
   opts?: { nowMs?: number; ledger?: OpLedger },
 ): Promise<RefreshResult> {
   const db = env?.DB as D1Database | undefined;
-  const result: RefreshResult = { category, packs: 0, documents: 0, deletedPacks: 0, complete: true };
+  const result: RefreshResult = { category, packs: 0, documents: 0, deletedPacks: 0, complete: true, cappedPacks: 0 };
   if (!db) return { ...result, complete: false, error: "no_database" };
   if (!env?.CONTENT) return { ...result, complete: false, error: "no_content_storage" };
   const nowMs = opts?.nowMs ?? Date.now();
@@ -636,7 +807,7 @@ export async function refreshCategory(
         await deletePackDocs(db, cohort, category, row.pack_uid);
         result.deletedPacks += 1;
       }
-      await writeState(db, cohort, category, nowMs, 0, null, false, null);
+      await writeState(db, cohort, category, nowMs, 0, null, false, null, 0);
       return result;
     }
     let manifest: any;
@@ -662,14 +833,15 @@ export async function refreshCategory(
       } catch {
         continue; // one broken file must not empty the category's index
       }
-      const docs = extractPackDocuments(data, {
+      const extracted = extractPackDocumentsDetailed(data, {
         category,
         packUid: pack.uid,
         packTitle: pack.title,
         lang: pack.lang,
       });
+      if (extracted.capped) result.cappedPacks += 1;
       result.packs += 1;
-      result.documents += await replacePackDocs(db, cohort, category, pack.uid, docs, nowMs);
+      result.documents += await replacePackDocs(db, cohort, category, pack.uid, extracted.docs, nowMs);
       seen.add(pack.uid);
     }
 
@@ -694,31 +866,41 @@ export async function refreshCategory(
         .prepare(`SELECT COUNT(*) AS n FROM search_docs WHERE cohort_id = ? AND category = ?`)
         .bind(cohort, category)
         .first<{ n: number }>();
-      await writeState(db, cohort, category, nowMs, Number(finalCount?.n ?? 0), null, false, version);
+      await writeState(db, cohort, category, nowMs, Number(finalCount?.n ?? 0), null, false, version, result.cappedPacks);
     } else {
       // Partial: what landed is real, but the category is still stale and the
       // last complete index time is the honest one to report.
-      await writeState(db, cohort, category, previous?.indexed_at ?? null, Number(count?.n ?? 0), "partial", true, previous?.content_version ?? version);
+      await writeState(db, cohort, category, previous?.indexed_at ?? null, Number(count?.n ?? 0), "partial", true, previous?.content_version ?? version, result.cappedPacks);
     }
     return result;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // The rows that were there are still there: keep the count and the time the
     // last complete pass finished, and record why this one did not.
-    await writeState(db, cohort, category, previous?.indexed_at ?? null, previous?.doc_count ?? 0, message, true, previous?.content_version ?? null).catch(() => {});
+    await writeState(db, cohort, category, previous?.indexed_at ?? null, previous?.doc_count ?? 0, message, true, previous?.content_version ?? null, Number(previous?.capped_packs ?? 0)).catch(() => {});
     return { ...result, complete: false, error: message };
   }
 }
 
-async function readStateRow(db: D1Database, cohort: string, category: string): Promise<StateRow | null> {
+/** Run a state read, falling back to the pre-0036 column list when the
+ *  instance has not applied that migration yet. */
+async function selectState<T>(run: (cols: string) => Promise<T>): Promise<T | null> {
   try {
-    return await db
-      .prepare(`SELECT category, indexed_at, doc_count, dirty, last_error, content_version FROM search_state WHERE cohort_id = ? AND category = ?`)
-      .bind(cohort, category)
-      .first<StateRow>();
+    return await run(STATE_COLUMNS);
   } catch {
-    return null;
+    try {
+      return await run(STATE_COLUMNS_LEGACY);
+    } catch {
+      return null;
+    }
   }
+}
+
+async function readStateRow(db: D1Database, cohort: string, category: string): Promise<StateRow | null> {
+  const out = await selectState<StateRow | null>((cols) =>
+    db.prepare(`SELECT ${cols} FROM search_state WHERE cohort_id = ? AND category = ?`).bind(cohort, category).first<StateRow>(),
+  );
+  return out ?? null;
 }
 
 async function writeState(
@@ -730,20 +912,44 @@ async function writeState(
   lastError: string | null,
   dirty: boolean,
   contentVersion: string | null,
+  cappedPacks: number = 0,
 ): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(cohort_id, category) DO UPDATE SET
-         indexed_at = excluded.indexed_at,
-         doc_count = excluded.doc_count,
-         dirty = excluded.dirty,
-         last_error = excluded.last_error,
-         content_version = excluded.content_version`,
-    )
-    .bind(cohort, category, indexedAt, docCount, dirty ? 1 : 0, lastError, contentVersion)
-    .run();
+  const base = [cohort, category, indexedAt, docCount, dirty ? 1 : 0, lastError, contentVersion];
+  try {
+    await db
+      .prepare(
+        `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version, capped_packs)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(cohort_id, category) DO UPDATE SET
+           indexed_at = excluded.indexed_at,
+           doc_count = excluded.doc_count,
+           dirty = excluded.dirty,
+           last_error = excluded.last_error,
+           content_version = excluded.content_version,
+           capped_packs = excluded.capped_packs`,
+      )
+      .bind(...base, cappedPacks)
+      .run();
+  } catch (e) {
+    // An instance that has not applied migration 0036 has no capped_packs
+    // column. Reading tolerates that, so writing must too: a Worker deployed
+    // before the migration lands must not fail every refresh. The count is
+    // simply not recorded until the column exists.
+    if (!/capped_packs/i.test(String((e as Error)?.message ?? ""))) throw e;
+    await db
+      .prepare(
+        `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(cohort_id, category) DO UPDATE SET
+           indexed_at = excluded.indexed_at,
+           doc_count = excluded.doc_count,
+           dirty = excluded.dirty,
+           last_error = excluded.last_error,
+           content_version = excluded.content_version`,
+      )
+      .bind(...base)
+      .run();
+  }
 }
 
 /** Rebuild every category that a publish has marked dirty. */
@@ -775,7 +981,7 @@ export async function refreshDirtyCategories(
     if (!(SEARCH_CATEGORIES as readonly string[]).includes(row.category)) continue;
     if (opts?.categories?.length && !row.dirty) continue;
     if (ledger.used >= ledger.cap - reserve) {
-      results.push({ category: row.category, packs: 0, documents: 0, deletedPacks: 0, complete: false, error: "budget" });
+      results.push({ category: row.category, packs: 0, documents: 0, deletedPacks: 0, complete: false, cappedPacks: 0, error: "budget" });
       continue;
     }
     results.push(await refreshCategory(env, row.category, { nowMs: opts?.nowMs, ledger }));
@@ -817,6 +1023,13 @@ export function makeSnippet(original: string, tokens: string[], maxLen = 170): s
 
 /* ────────────────────────────── query ──────────────────────────────────── */
 
+/** Columns every read wants. `capped_packs` arrived in migration 0036, so a
+ *  read that names it fails on an instance that has not applied it — the
+ *  selectors below fall back to the pre-0036 column list rather than treating
+ *  a missing column as "no index". */
+const STATE_COLUMNS = "category, indexed_at, doc_count, dirty, last_error, content_version, capped_packs";
+const STATE_COLUMNS_LEGACY = "category, indexed_at, doc_count, dirty, last_error, content_version";
+
 interface StateRow {
   category: string;
   indexed_at: number | null;
@@ -824,20 +1037,17 @@ interface StateRow {
   dirty: number;
   last_error?: string | null;
   content_version?: string | null;
+  /** Added by migration 0036; absent on an instance that has not applied it. */
+  capped_packs?: number | null;
 }
 
 async function readState(db: D1Database, cohort: string): Promise<StateRow[]> {
-  try {
-    const rows = await db
-      .prepare(`SELECT category, indexed_at, doc_count, dirty, last_error, content_version FROM search_state WHERE cohort_id = ?`)
-      .bind(cohort)
-      .all<StateRow>();
-    return rows.results ?? [];
-  } catch {
-    // No table: the migration has not been applied on this instance. That is
-    // "not built", never an error the student has to understand.
-    return [];
-  }
+  const rows = await selectState<{ results?: StateRow[] }>((cols) =>
+    db.prepare(`SELECT ${cols} FROM search_state WHERE cohort_id = ?`).bind(cohort).all<StateRow>(),
+  );
+  // No table at all: the migration has not been applied on this instance. That
+  // is "not built", never an error the student has to understand.
+  return rows?.results ?? [];
 }
 
 /** Candidate terms from the index's own vocabulary, anchored on the token's
@@ -1084,7 +1294,7 @@ async function runMatch(
 
 /** Per-category state for the admin panel. */
 export async function searchStatus(db: D1Database, cohort: string = DEFAULT_COHORT): Promise<{
-  categories: Array<{ category: string; indexedAt: number | null; docCount: number; dirty: boolean; lastError: string | null }>;
+  categories: Array<{ category: string; indexedAt: number | null; docCount: number; dirty: boolean; lastError: string | null; cappedPacks: number }>;
   documents: number;
 }> {
   const state = await readState(db, cohort);
@@ -1102,6 +1312,9 @@ export async function searchStatus(db: D1Database, cohort: string = DEFAULT_COHO
       docCount: Number(s.doc_count ?? 0),
       dirty: s.dirty === 1,
       lastError: s.last_error ?? null,
+      // Non-zero means that many packs were too big to index whole; part of
+      // them is not searchable and the status says so.
+      cappedPacks: Number((s as any).capped_packs ?? 0),
     })),
     documents,
   };

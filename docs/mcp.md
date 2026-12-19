@@ -49,6 +49,11 @@ counter, so a runaway agent hits the real edge limit.
 | edit, submit, and delete own non-published objects | touch users, stats, sessions |
 | submit own drafts to the review queue | |
 
+A submitted pack's pending copy is a snapshot. An author editing their own
+submission while it is under review moves that snapshot with the draft, in the
+same call; if the snapshot cannot be written the call fails with a reason rather
+than leaving the reviewer on an older candidate.
+
 Submitted packs land in `status = "pending"` and must be approved by an admin
 (role `admin`) through the web admin panel's review queue before students see
 anything — **for a content_admin-scoped token**. Prefer the bulk siblings
@@ -208,7 +213,7 @@ bearer_token_env_var = "OSLER_MCP_TOKEN"
 | `tracker_organize` | Bulk planner edits: move between lanes / set status / set due date / set subject / set field value / rename / notes / tick a checklist row / promote a row to its own card / delete (tombstone cascade), pushed through the sync write path |
 | `notes_search` | Full-text search over the owner's own notes |
 | `content_search` | Content catalog search over manifest indexes — titles, paths, counts; never bodies |
-| `search_published_questions` | Full-text search over published question text (stems, options, explanations, tags) through the instance's own search index — the one the app's search box uses. Typo-tolerant, one snippet per hit, ≤20 hits per call, published manifests only. Reports `built`/`stale` so "not indexed yet" never reads as "not published" |
+| `search_published_questions` | Full-text search over published study content through the instance's own search index — the one the app's search box uses: question stems/options/explanations/tags, flashcard fronts, OSCE station titles and tasks. Each hit carries `kind` and `opens`, because a card or a station lands on its deck rather than on a page of its own. Answer sides are never indexed. Typo-tolerant, one snippet per hit, ≤20 hits per call, published manifests only. Reports `built`/`stale` so "not indexed yet" never reads as "not published" |
 | `question_read` | Read up to 5 stems of ONE pack (`2` default per call); `correct`/`explanation` redacted unless `reveal: true`, and reveal only reflects what the owner already attempted |
 | `attempt_summary` | The owner's own session history: accuracy, tutor/timed mode, duration; per-attempt rows + aggregates |
 
@@ -255,7 +260,7 @@ Authoring surface (default `content_admin` scope):
 | `validate_content` | Server-side schema validation (all 8 engine types), inline, staged, or stored |
 | `bulk_validate` | Validate up to 20 stored drafts with per-pack content counts |
 | `duplicate_content_object` | Remix any readable pack into your own new draft (body + assets) |
-| `submit_for_review` / `bulk_submit_for_review` | Draft(s) → pending approval queue (up to 20 in bulk) |
+| `submit_for_review` / `bulk_submit_for_review` | Draft(s) → pending approval queue (up to 20 in bulk). Editing a pack that is already pending is allowed for its author: the edit writes the draft AND the review candidate in the same call (`duringReview: true`), so a reviewer never approves a candidate that differs from what the author submitted |
 | `get_object_diff` | Draft vs pending vs published side by side (capped per slot, `maxChars: 0` for full text) |
 | `list_review_queue` | Pending (or rejected) items awaiting triage |
 | `parse_pdf` | Extract page-by-page text from an inline PDF (base64, ≤20 MB) |
@@ -328,6 +333,24 @@ Two more rules that keep a call small, both already enforced:
   `question_read` reads only the page window it was asked for — none of them
   return a set for the caller to sift.
 
+### Where the cost is now, so the next argument starts here
+
+Measured in this repo, not estimated:
+
+| Where | Size | Lever tried | What it bought |
+|---|---|---|---|
+| `tools/list` (96 tools, admin) | 71.7 KB (~17.9k tokens) | trimmed the five longest descriptions | ~158 tokens — the ceiling for a description-only pass |
+| — of which tool descriptions | 26.3 KB (~6.6k tokens) | | |
+| — of which schema prose | 17.2 KB (~4.3k tokens) | property-description pass, not done | ~500-700 tokens, by the count of pure restatements (2.8 KB) |
+| — of which schema structure | ~22.5 KB | nothing can remove it | |
+| `initialize` instructions | 25.4 KB (~6.3k tokens) | | |
+| every `tools/call` | payload sent twice (2.1x) | the opt-in switch below | 45% off every call |
+
+So the tool list is mostly the shape of the objects rather than words, and the
+one large, repeatable win was the response switch. If someone wants to attack
+the list itself, the honest target is the schemas — and the only thing that
+shrinks those is fewer tools or a narrower toolset, not better prose.
+
 The server also exposes **prompts** — these surface in the client's slash(`/`) menu (Claude, Cursor, Codex, …) as ready-made workflows:
 
 | Prompt | Purpose |
@@ -343,6 +366,45 @@ The server also exposes **prompts** — these surface in the client's slash(`/`)
 
 The `instructions` field on `initialize` describes every engine's JSON shape
 (`quiz`, `bank`, `written`, `mixed`, `flashcard`, `osce`, `video`, `library`).
+
+## What the search index covers
+
+`qbank`, `flashcard` and `osce`. A hit says what it opens: a question opens
+inside its pack, a card or an OSCE station opens the deck it belongs to — those
+have no page of their own, so the result says so rather than implying it is the
+item. Only the face a student sees before answering is indexed: a flashcard's
+back, an OSCE station's hidden profile and rubric, and a written prompt's model
+answer never enter the index, so a station cannot be found by searching its
+diagnosis.
+
+Two categories are deliberately out, and this is a decision rather than an
+omission — do not "fix" it without asking:
+
+- `library` is **titles only**. Articles are not in the full-text index, by
+  decision: indexing an article body means chunking a long document, which
+  changes what a hit opens and what a snippet means. A library search result
+  stays a title match, which is what the app already does. `SEARCH_EXCLUDED` in
+  `search-index.ts` refuses the category at the top of the extractor, so no
+  future extractor can index article text by accident, and a test feeds an
+  article-shaped document through it to prove it yields nothing.
+- `written` has no student route that opens a pack by uid, so a hit would have
+  nowhere to go.
+
+A cloze card's stored text carries its answers inline
+(`…treated with {{c1::digoxin immune Fab}}`). The markup is stripped to `[…]`
+before the text can become a title, body or snippet, using the same pattern as
+the app's own `clozeIndices`, so searching the hidden term does not find the
+card that tests it. A malformed cloze is left exactly as the app leaves it —
+the student sees the raw text too, so indexing it leaks nothing.
+
+A pack with more items than the per-pack cap (2,000) is indexed partially, and
+that is now reported rather than silent: `RefreshResult.cappedPacks`, the
+`search_state.capped_packs` column (migration 0036) and the `cappedPacks` field
+on the search status endpoint, so "part of this deck is not searchable" is a
+fact the instance states.
+
+Measured cost: about 331 bytes of index per flashcard, 252 per OSCE station and
+260 per question, so a 100-card deck costs ~34 KB of `search_docs`.
 
 ## Response shape: the opt-in compact switch
 

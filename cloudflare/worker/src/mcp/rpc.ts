@@ -75,6 +75,13 @@ export function responseModeFor(ctx: McpCtx, params: any): McpResponseMode {
  *  `structured`: structuredContent once, and a digest in the text block naming
  *  the size and top-level keys so a text-only reader can still tell what came
  *  back. Both opt-in shapes are roughly half the wire size of `both`. */
+/** Shape one failed tools/call result. The message is never dropped: it is the
+ *  only thing a text-only client can act on. */
+export function shapeErrorResult(message: string, value: unknown, mode: McpResponseMode): Record<string, unknown> {
+  if (mode === "text") return { content: [{ type: "text", text: message }], isError: true };
+  return { content: [{ type: "text", text: message }], structuredContent: value, isError: true };
+}
+
 export function shapeCallResult(value: unknown, mode: McpResponseMode): Record<string, unknown> {
   if (mode === "text") return { content: [{ type: "text", text: toolText(value) }] };
   if (mode === "structured") {
@@ -176,7 +183,12 @@ async function dispatch(ctx: McpCtx, req: JsonRpcRequest): Promise<unknown> {
       } catch (e) {
         if (!(e instanceof ToolError)) throw e;
         value = { error: e.message };
-        return { content: [{ type: "text", text: e.message }], structuredContent: value, isError: true };
+        // Errors follow the same switch: the message always travels as text
+        // (it is the part every client shows), and structuredContent rides
+        // along unless the client asked for text only. In `structured` mode the
+        // message IS the whole payload, so it stays verbatim rather than being
+        // replaced by a digest of itself.
+        return shapeErrorResult(e.message, value, responseModeFor(ctx, req.params));
       }
       // Both shapes by default: text content for maximal client compatibility,
       // structuredContent for clients that prefer machine-readable results. A
