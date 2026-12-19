@@ -72,6 +72,7 @@ This is the complete HTTP API reference for the Osler Cloud Worker backend (`clo
    - [Email endpoints](#email-endpoints)
    - [Analytics endpoints](#analytics-endpoints)
    - [Instance endpoints](#instance-endpoints)
+   - [Additional admin endpoints](#additional-admin-endpoints)
    - [Curriculum endpoints](#curriculum-endpoints)
 7. [Common error patterns & how to handle them](#7-common-error-patterns--how-to-handle-them)
 8. [Revision history](#8-revision-history)
@@ -3258,45 +3259,680 @@ place), and `GET /v1/config` overlays the file when present.
 | `GET` | `/v1/admin/curriculum` | admin + `content_admin` | Full stamped curriculum doc (`tracks`, `tree`, `updatedAt`, `updatedBy`). |
 | `PUT` | `/v1/admin/curriculum` | admin + `content_admin` | Replace the doc. Body is the curriculum object (`{ "tree": [...] }`); invalid shapes are refused with the validator's message (`400`). Success: `{ ok: true, updatedAt, lectures }`. |
 
-### Admin routes this reference does not describe yet
+### Additional admin endpoints
 
-The sections above describe the admin endpoints in prose. The Worker serves more
-than they cover, and this table is the verified remainder: `node
-scripts/extract-admin-routes.js` prints the live table from `index.ts`, and each
-row's purpose below was read from its handler. None of these has a curl example or
-a response schema in this document yet — the table exists so the gap is visible
-rather than implied to be empty.
+Everything below is served by `cloudflare/worker/src/index.ts` (and the two
+modules it mounts, `question-banks.ts` and `qbank-analysis.ts`) and was missing
+from the prose above. Each entry was read from its handler: the fields are the
+ones the handler reads, the responses are the objects it returns, and the errors
+are the statuses it can answer. `node scripts/extract-admin-routes.js` prints the
+live route table, which is how this list was found.
 
-| Method | Path | Purpose |
+All of them require an admin session (`role: "admin"`); a `content_admin` token
+gets `403 {"error":"Forbidden"}` unless an entry says otherwise. The generic
+`401`, `403` and `429` cases in [§7](#7-common-error-patterns--how-to-handle-them)
+apply on top of the per-route errors listed here.
+
+#### GET /v1/admin/health
+
+What the instance says about itself right now. Never cached, and nothing here
+throws: each probe catches its own error and reports `ok: false`, because a health
+check that fails as a whole says nothing about which dependency went down.
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Worker build id when the platform supplies one (`CF_VERSION_METADATA`), else `null` |
+| `database` | `{ ok, users, invites }` — D1 reachable, plus the two counts that say whether it holds a real instance (`null` when a count could not be read) |
+| `storage` | `{ ok, bound }` — the `CONTENT` bucket answered a one-object list |
+| `now` | The server clock, so a client with a wrong clock can compare |
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" https://api.example.com/v1/admin/health
+```
+
+```json
+{
+  "version": "3fce7ebb",
+  "database": { "ok": true, "users": 412, "invites": 3 },
+  "storage": { "ok": true, "bound": true },
+  "now": 1766156400000
+}
+```
+
+This is not `/v1/health`: that one is public, unauthenticated, and answers only
+"is this instance reachable, and are Google and Turnstile on".
+
+#### GET /v1/admin/instance/version
+
+Three numbers, because they answer three questions: the recorded version is the
+release tag that was deployed, `codeVersion` is what the running bundle was built
+from, and the schema version is the last migration Wrangler applied.
+
+```json
+{
+  "instanceVersion": "0.6.0",
+  "recordedAt": 1766156400000,
+  "codeVersion": "3fce7ebb",
+  "schemaVersion": "0036",
+  "schemaMigrations": 36,
+  "upgrades": [{ "fromVersion": "0.5.0", "toVersion": "0.6.0", "recordedAt": 1766000000000, "actor": "admin", "status": "ok", "detail": null }]
+}
+```
+
+`upgrades` is the last ten rows of `instance_upgrades` (append-only).
+
+#### PUT /v1/admin/instance/version
+
+Records the version this instance is on, and appends an upgrade row when it
+changed. Audited as `instance_version_recorded` with the previous version.
+
+| Field | Type | Notes |
 | --- | --- | --- |
-| `GET` | `/v1/admin/health` | The instance as it is right now (no cache): bindings, database, content. |
-| `GET` | `/v1/admin/question-banks` | The D1 question-bank registry and its per-bank routes (mounted as its own namespace). |
-| `GET` | `/v1/admin/search/status` | Per category: indexed-at, document count, dirty flag, last error, capped packs, and the index's size against the database ceiling (`documentBytes`, `databaseBytes`, `ceilingBytes`, `usagePercent`, `warning`). |
-| `POST` | `/v1/admin/search/reindex` | Rebuild one category, or every searchable one, and answer with what actually landed. |
-| prefix | `/v1/admin/qbank-analysis` | The analysis runs, banks and flags routes (mounted as a prefix; see [`updates/11-qbank-analysis.md`](./updates/11-qbank-analysis.md)). |
-| `GET` | `/v1/admin/analytics/question-quality` | Without `?pack=`, the packs that have question-level data; with it, one row per item with every metric and the problem rule already applied. |
-| `GET` | `/v1/admin/instance/version` | The recorded instance version, the schema version read from `d1_migrations`, and the last ten upgrade rows. |
-| `GET` | `/v1/admin/instance/content-backup` | Whether the `CONTENT_BACKUP` binding exists and the recorded backup runs. |
-| `POST` | `/v1/admin/instance/content-backup` | Start, or continue with a cursor, a content backup run. |
-| `POST` | `/v1/admin/content/upload-multipart` | R2 multipart upload in parts, so a large object never passes through a single request. |
-| `POST` | `/v1/admin/content/pipeline/dry-run` | What a publish would change and what it would refuse, writing nothing. |
-| `POST` | `/v1/admin/content/publish-batch` | Publish a batch of staged keys, copying each prior object to `content-batch-backup/<batch>/` before overwrite. |
-| `GET` | `/v1/admin/content/batches` | Publish batches with files, published and failed counts, status and undo time. |
-| `POST` | `/v1/admin/content/verify-prefix` | Read-only preflight for the rclone-first workflow: confirm what an out-of-band upload landed. |
-| `POST` | `/v1/admin/content/adopt-folder` | Verify, adopt and rebuild one folder's manifest branch; re-call until `complete: true`. |
-| `POST` | `/v1/admin/content/copy-prefix` | Server-side copy of every key under one `content-files/` folder to another path. |
-| `POST` | `/v1/admin/content/import` | Import packs from a bundle payload; resolves and validates without writing when previewing, one bad item fails inline. |
-| `GET` | `/v1/admin/access/preview` | What invite-only mode would mean for this instance now: active invites, pending requests, registered users. |
-| `GET` | `/v1/admin/invites` | Invite rows (hint, cohort, note, uses, expiry, revocation) — never the code. |
-| `POST` | `/v1/admin/invites` | Mint an invite; the code is returned once. |
-| `POST` | `/v1/admin/invites/revoke` | Revoke one invite by id. |
-| `GET` | `/v1/admin/access/requests` | The join-request queue (`?status=all` for decided rows too). |
-| `POST` | `/v1/admin/access/requests/decide` | Approve or deny one request; approving mints a single-use invite and returns its code once. |
-| `POST` | `/v1/admin/guest/revoke` | The guest kill switch: bumps `worker.guestEpoch` so every guest credential and media token is invalid at the next config refresh. Sessions are untouched. |
+| `version` | string | Required. A release tag or a commit id — anything else is a `400` |
+| `note` | string | Optional, truncated to 500 characters |
 
-Two of the script's rows are prefix mounts rather than endpoints of their own:
-`/v1/admin/search` (its two children are the rows above) and `/v1/admin/analytics/`
-(the panel's own aggregate route, which the analytics rows above cover).
+```json
+{ "version": "0.6.0", "note": "cut from fe8b6ec5" }
+```
+
+`200` answers `{ "ok": true, "changed": true, "version": "0.6.0", "previous": "0.5.0" }`.
+Re-recording the same version answers `changed: false` and appends no row.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `400` | `{"error":"version must be a release tag or a commit id"}` | `version` missing or not a version string |
+| `405` | `{"error":"Method not allowed"}` | Any method other than `GET` or `PUT` |
+
+#### GET /v1/admin/instance/content-backup
+
+Whether the second copy exists, and what runs are recorded. The content bucket has
+no Time Travel and no export, so this is the only undo for R2.
+
+With the `CONTENT_BACKUP` binding absent, this answers `200` with a setup block
+rather than an error — the bucket is the operator's to create:
+
+```json
+{
+  "ok": true,
+  "binding": false,
+  "runs": [],
+  "setup": {
+    "command": "npx wrangler r2 bucket create osler-content-backup",
+    "config": "[[r2_buckets]]\nbinding = \"CONTENT_BACKUP\"\nbucket_name = \"osler-content-backup\"",
+    "note": "Create the bucket, add that block to cloudflare/worker/wrangler.toml, and redeploy. Until then content has no second copy."
+  }
+}
+```
+
+Bound, it answers `{ "ok": true, "binding": true, "runs": [ ... ] }`. A `409`
+with `{ error, reason }` means the backup bucket could not be listed.
+
+#### POST /v1/admin/instance/content-backup
+
+A backup runs in chunks: one request cannot walk a bucket. Every action is audited
+(`content_backup_started`, `content_backup_finished`, `content_backup_verified`,
+`content_restored`), except the dry run.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `action` | string | `start` (default), `chunk`, `verify`, `restore`, `restore-dry-run` |
+| `runId` | string | Required for every action except `start` |
+| `cursor` | string | `chunk` and `restore`: continue where the last call stopped |
+| `limit` | number | `chunk` and `restore`: objects this call may process |
+
+- `start` → `{ "ok": true, "runId": "…", "cursor": null, "done": false, "objects": 0, "bytes": 0 }`
+- `chunk` → `{ "ok": true, "runId", "processed", "bytes", "cursor", "done", "objects", "totalBytes" }`
+- `verify` → the verification result plus `ok: true`: the objects checked, and the missing and mismatched keys it found
+- `restore` / `restore-dry-run` → `{ "runId", ...restored }`: what was restored, what was corrupt, what was skipped. The dry run writes nothing and is not audited as a change.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `400` | `{"error":"runId is required"}` | `chunk`, `verify` or a restore without a run id |
+| `400` | `{"error":"action must be start, chunk, verify, restore or restore-dry-run"}` | Unknown action |
+| `409` | `{ "error": "...", "reason": "..." }` | The backup bucket refused: missing binding, unreadable manifest, or a restore the backup cannot prove |
+
+#### GET /v1/admin/search/status
+
+Per category: when it was indexed, how many documents, whether it is dirty, the
+last error, and how many packs were too big to index whole. Plus the index's
+footprint against the database ceiling — search is the one part of the Worker that
+grows with what the owner publishes rather than with how many students use it.
+
+```json
+{
+  "categories": [
+    { "category": "qbank", "indexedAt": 1766156000000, "docCount": 4210, "dirty": false, "lastError": null, "cappedPacks": 1 }
+  ],
+  "documents": 4210,
+  "documentBytes": 1094600,
+  "databaseBytes": 41230336,
+  "ceilingBytes": 524288000,
+  "usagePercent": 7.9,
+  "warning": "ok"
+}
+```
+
+`ceilingBytes` is the free plan's 500 MB unless `D1_SIZE_CEILING_MB` is set.
+`warning` is `ok`, `approaching` (70%) or `critical` (90%) — and `null`, with
+`databaseBytes` and `usagePercent` also `null`, when the size could not be read.
+`documentBytes` counts the text the index itself stores for the cohort.
+
+#### POST /v1/admin/search/reindex
+
+Rebuilds one category, or every searchable one, and answers with what actually
+landed. This is the "now" button: the index otherwise rebuilds itself on the
+hourly cron from the dirty flag a publish sets. Audited as `search_reindex`.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `category` | string | Optional. `qbank`, `flashcard` or `osce`; anything else comes back in the results as `not_searchable`. Omit for all three |
+
+```json
+{
+  "ok": true,
+  "results": [{ "category": "qbank", "documents": 4210, "deletedPacks": 0, "cappedPacks": 1 }],
+  "documents": 4210
+}
+```
+
+`ok` is `false` when any category in the run reported an `error`. A run is bounded
+by the invocation's subrequest ledger; a category that did not finish stays dirty
+for the next run, and its entry says so.
+
+#### Question banks — `/v1/admin/question-banks`
+
+The D1 question-bank registry. A bank is a table (or a small set of tables) inside a
+database the Worker already has a binding for; nothing hardcodes a table name at
+compile time, and a row naming a binding this instance does not have is refused
+rather than falling back to the core database. Admin only.
+
+| Method | Path | Does |
+| --- | --- | --- |
+| `GET` | `/v1/admin/question-banks` | Every bank with its question count, plus `availableBindings` |
+| `POST` | `/v1/admin/question-banks` | Create a bank |
+| `PATCH` | `/v1/admin/question-banks/:id` | Change its `status` or `name` |
+| `GET` | `/v1/admin/question-banks/:id/questions` | Paginated questions (`?page=`, `?limit=`) |
+| `POST` | `/v1/admin/question-banks/:id/questions` | Add one question |
+| `PATCH` | `/v1/admin/question-banks/:id/questions/:questionId` | Edit one question |
+| `POST` | `/v1/admin/question-banks/:id/backfill/preview` | What a backfill would insert, with the signature an apply must send |
+| `POST` | `/v1/admin/question-banks/:id/backfill/apply` | Apply that plan |
+
+A bank row is
+`{ id, slug, name, dbBinding, tableName, mediaPrefix, status, createdAt, updatedAt }`.
+
+Create takes:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `slug` | string | Required, 2–41 characters, lowercase letters, digits and dashes |
+| `name` | string | Required, 2–120 characters |
+| `dbBinding` | string | Optional, defaults to `DB`. Must name a binding this instance actually has |
+| `tableName` | string | Required, `bank_` followed by lowercase letters, digits and underscores |
+| `mediaPrefix` | string | Optional |
+
+`201` answers `{ "bank": { ...row, "questionCount": 0 } }`. Errors carry a `code`:
+`invalid_slug`, `invalid_name`, `invalid_table`, `unknown_binding`,
+`unusable_binding`, `slug_taken` (`409`), `no_binding` (`500`).
+
+A question body is
+`{ stem, options[], correct[], explanation?, tags?, difficulty?, chapter?, parentQId?, questionType?, itemIndex?, status? }`;
+`201`/`200` answer `{ "question": { ...candidate, "id": "…" } }`, and a question that
+cannot be saved as it stands answers `400` with a `code`.
+
+A backfill body names its source:
+`{ "source": { "kind": "pack", "key": "content-files/qbank/…" } }` or
+`{ "source": { "kind": "questions", "questions": [ … ] } }`. The preview answers the
+plan's summary and a `signature`; the apply must send that signature back
+(`{"signature": "…"}`) or it is refused with `signature_required`, and a bank that
+changed since the preview is refused with `plan_changed` and a fresh preview. A
+successful apply answers
+`{ "applied": { "inserted", "skipped", "failed", "signature" } }`.
+
+#### QBank analysis — `/v1/admin/qbank-analysis`
+
+Runs the decision model over a bank. Reads a bank and the model, nothing else: no
+content writes, no publishing. The model call uses the admin's own Gemini key
+through the same decrypt path the proxy uses, so the instance keeps its logs and
+its limits. Admin only.
+
+| Method | Path | Does |
+| --- | --- | --- |
+| `GET` | `/v1/admin/qbank-analysis/banks` | Banks that can be analysed, each with what a full run would cost: `{ banks: [{ id, slug, name, status, questions, estimate }], model, tokensPerItem }` |
+| `POST` | `/v1/admin/qbank-analysis/runs` | Start a run |
+| `GET` | `/v1/admin/qbank-analysis/runs/:id` | The run and its counts: `{ run, counts }` |
+| `POST` | `/v1/admin/qbank-analysis/runs/:id/step` | Analyse one bounded batch and answer `{ run, remaining, added }` |
+| `GET` | `/v1/admin/qbank-analysis/runs/:id/flags` | `{ flags, nextCursor }`, filterable by `?class=`, `?status=` (`open`, `agreed`, `ignored`), `?limit=` (max 200) and `?cursor=` |
+| `PATCH` | `/v1/admin/qbank-analysis/runs/:id/flags/:questionId/:code` | Set one flag's status. Body: `{ "status": "open" }`, `"agreed"` or `"ignored"` |
+| `POST` | `/v1/admin/qbank-analysis/runs/:id/pause` | Park the run (`paused`) |
+| `POST` | `/v1/admin/qbank-analysis/runs/:id/resume` | Set it back to `running` |
+
+Starting a run is two steps on purpose, because it spends money: without
+`confirm: true` the answer is `200 { "needsConfirm": true, "estimate": { … }, "bank": { "id", "name" } }`,
+and with it the answer is `201 { "run": { … }, "estimate": { … } }`. A run view is
+`{ id, bankId, bankSlug, bankName, status, model, classes, thresholds, itemTotal, itemDone, tokensUsed, estTokens, estUsd, lastError, createdAt, updatedAt, finishedAt }`.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `400` | `{"error":"bankId is required"}` | No bank id |
+| `400` | `{"error":"Bank not found"}` / `404` | Unknown bank |
+| `400` | `{"error":"This Worker has no binding named …"}` | The bank's binding is missing |
+| `400` | `{"error":"The bank's table could not be read"}` | The table is unusable |
+| `400` | `{"error":"This bank has no questions"}` | Nothing to analyse |
+| `400` | `{"error":"No Gemini API key saved on this account"}` | A step with no key on the calling admin's account |
+| `409` | `{"error":"Run is paused","run":{…}}` | Stepping a paused run |
+
+A step that finds no more questions marks the run `done` and answers
+`{ run, remaining: 0, added: 0 }`.
+
+#### GET /v1/admin/analytics/question-quality
+
+Per-item difficulty, discrimination and distractor behaviour, read from
+`question_item_stats`, which the sync path maintains from finished sessions. The
+problem rule is applied server-side, so the panel never recomputes a threshold.
+
+Without `?pack=` it lists the packs that have data:
+
+```json
+{ "packs": [{ "uid": "qbank/cardiology/questions", "items": 42, "attempts": 380, "correct": 271, "skipped": 9, "updatedAt": 1766156000000 }] }
+```
+
+With `?pack=<uid>&limit=<1-500, default 200>` it returns one row per item:
+
+```json
+{
+  "pack": "qbank/cardiology/questions",
+  "timingSource": "d1",
+  "items": [
+    { "itemId": "q-12", "attempts": 40, "correct": 22, "difficulty": 0.55, "discrimination": 0.31,
+      "p50Ms": 41000, "p90Ms": 88000, "timingSource": "d1", "answers24h": null,
+      "difficultyBand": "moderate", "discriminationBand": "good" }
+  ]
+}
+```
+
+`p50Ms`/`p90Ms` come from Analytics Engine when it is configured (`timingSource: "ae"`)
+and from the stored histogram otherwise. `answers24h` is `null` when that path is
+off. The endpoint is cached at the edge for the analytics TTL, like the other
+`/v1/admin/analytics/*` routes.
+
+#### POST /v1/admin/content/pipeline/dry-run
+
+What a batch publish would change and what it would refuse, writing nothing.
+Audited as `content_dry_run`.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `keys` | string[] | Staged keys to check. Omit to check what is staged under `content-staging/` (the answer says `discovered: true`) |
+
+```json
+{
+  "ok": true,
+  "checked": 12,
+  "discovered": false,
+  "partial": false,
+  "verdict": "ready",
+  "counts": { "total": 12, "publishable": 11, "blocked": 1, "new": 4, "changed": 6, "unchanged": 1 },
+  "items": [{ "key": "content-staging/qbank/cardio/questions.json", "dstKey": "content-files/qbank/cardio/questions.json", "category": "qbank", "kind": "changed", "block": null, "errors": [] }],
+  "blocks": ["invalid_content"],
+  "categories": ["qbank"],
+  "truncated": false
+}
+```
+
+`verdict` is `ready`, `nothing_to_publish` or `blocked_only`. A block code is one of
+`invalid_key`, `unknown_category`, `missing_object`, `invalid_content`. `partial` is
+true when the invocation's ledger stopped the run short — the screen says so rather
+than implying the tree was checked whole. `truncated` is about the item list, not
+the run.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `403` | `{"error":"Direct R2 operations disabled in managed-only mode"}` | `CONTENT_ONLY_MANAGED` is on |
+| `503` | `{"error":"Content storage not configured"}` | No `CONTENT` binding |
+
+#### POST /v1/admin/content/publish-batch
+
+Publishes a set of staged files and records what was there before each one, so the
+batch can be undone. Every file that already had bytes is copied to
+`content-batch-backup/<batch>/` **before** it is overwritten — an etag cannot be
+turned back into an object. Audited as `publish_batch` with the batch id.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `keys` | string[] | Required. Staged keys (`content-staging/…`); non-staged keys are dropped, and duplicates are collapsed |
+
+```json
+{
+  "ok": true,
+  "batchId": "batch_01J…",
+  "published": ["content-files/qbank/cardio/questions.json"],
+  "failed": 0,
+  "failedKeys": [],
+  "skippedKeys": [],
+  "remaining": 0,
+  "complete": true,
+  "categories": ["qbank"]
+}
+```
+
+`remaining` counts keys the ledger did not reach plus whatever the copy itself left;
+`complete` is true only when both are zero. The category manifests are rebuilt
+afterwards, and the search index is marked dirty from them.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `400` | `{"error":"keys required"}` | No usable staged key |
+| `403` | managed-only mode | `CONTENT_ONLY_MANAGED` |
+| `503` | `{"error":"Content storage not configured"}` | No `CONTENT` binding |
+
+#### GET /v1/admin/content/batches
+
+The last twenty publish batches, newest first:
+`{ "batches": [{ "id", "actor_id", "created_at", "files", "published", "failed", "status", "undone_at" }] }`.
+`status` is `open` until every item is handled, then `undone` after a complete undo.
+
+#### POST /v1/admin/content/batches/:batchId/undo
+
+Puts a batch back. For each item it restores the parked bytes, or deletes the file
+the batch created, and it refuses to touch a file another admin has published since
+— that is reported as a conflict, never reverted. Audited as `undo_publish_batch`.
+
+```json
+{
+  "ok": true,
+  "batchId": "batch_01J…",
+  "verdict": "complete",
+  "restored": ["content-files/qbank/cardio/questions.json"],
+  "deleted": [],
+  "conflicts": [{ "dstKey": "content-files/…", "reason": "changed since the batch" }],
+  "skipped": [],
+  "categories": ["qbank"],
+  "manifestStale": false,
+  "remaining": 0,
+  "complete": true
+}
+```
+
+`manifestStale` is the "the files are back, the tree needs a retry" signal: the
+categories whose manifest rebuild failed. `remaining` is non-zero when the ledger
+stopped the undo short; re-call to continue.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `404` | `{"error":"No such batch"}` | Unknown batch id |
+| `409` | `{"error":"That batch is already undone"}` | Second undo of a finished batch |
+
+#### POST /v1/admin/content/upload-multipart
+
+The single-request upload cannot carry a large file: the body is base64 (about 33%
+inflation), it is capped by the JSON reader, and Cloudflare caps the request body at
+100 MB — so the practical limit was ~22 MB. This path sends raw binary parts and the
+ceiling becomes R2's 5 GB object size. Six actions:
+
+| Action | Request | Answer |
+| --- | --- | --- |
+| `POST /upload-multipart` | `{ "key": "content-files/…", "size": 123456 }` | `{ ok, key, uploadId, partBytes, minPartBytes, maxParts }` |
+| `PUT /upload-multipart/part?key=&uploadId=&partNumber=` | Raw bytes in the body | `{ ok, partNumber, etag }` |
+| `GET /upload-multipart/status?key=&uploadId=` | — | `{ ok, key, uploadId, declaredSize, partBytes, minPartBytes, maxParts, parts: [{ partNumber, size }] }` |
+| `POST /upload-multipart/complete` | `{ "key", "uploadId", "parts": [{ "partNumber", "etag" }] }` | `{ ok: true, key }` |
+| `POST /upload-multipart/abort` | `{ "key", "uploadId" }` | `{ ok: true }` |
+| other paths under the prefix | — | `404` |
+
+`uploadId` may travel in an `x-upload-id` header on the part upload instead of the
+query string, so it stays out of access logs. The upload is tracked per admin, which
+is what makes the rest work: an upload this server is not tracking is a `404
+"unknown upload"`, a part staged under a different key than the upload's is a `400`,
+and the per-admin in-flight cap is enforced inside the insert, so two racing inits
+cannot both take the last slot (`429 "too many in-flight uploads"`, with
+`retryAfterSec`).
+
+Parts are validated against **server-observed** sizes, not the client's claims:
+`413` when a part or the running total passes the upload ceiling, `400` for a part
+number out of range, an empty part or an invalid parts payload. A completed upload
+goes through `propagateContentWrite` like any other content write, and is audited as
+`content_upload_file` with `multipart: true`.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `400` | `{"error":"<key problem>"}` | The key is not a writable content key |
+| `400` | `{"error":"Invalid JSON body"}` | Unparseable body on init, complete or abort |
+| `404` | `{"error":"unknown upload"}` | The id is not one this admin started |
+| `500` | `{"error":"could not complete upload"}` | R2 refused the completion; the staged parts are aborted and the tracking dropped so a retry starts clean |
+| `503` | `{"error":"upload tracking unavailable"}` | The D1 tracking write failed — fails closed rather than staging untracked parts |
+
+#### POST /v1/admin/content/verify-prefix
+
+Read-only preflight for the rclone-first workflow: what actually landed under a
+folder before anything is adopted. It walks the prefix within the invocation's
+ledger, so it can never be the call that exhausts a run.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `prefix` | string | Required, a category folder such as `content-files/qbank/cardio/` |
+
+```json
+{
+  "ok": true,
+  "scope": "content-files/qbank/cardio/",
+  "category": "qbank",
+  "keys": 128,
+  "dataFiles": 96,
+  "imageFiles": 31,
+  "adopted": 0,
+  "truncated": false,
+  "sample": ["content-files/qbank/cardio/questions.json"]
+}
+```
+
+`adopted` is `null` when the count could not be read — a preflight that reports "0
+adopted" over a failed query would invite a duplicate backfill. `truncated` is true
+only when the walk stopped with R2 pages unseen, not merely because it took several
+pages.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `400` | `{"error":"prefix required, e.g. content-files/qbank/cardio/"}` | No prefix |
+| `400` | `{"error":"<parser message>"}` | A prefix outside the content tree |
+| `503` | `{"error":"Content storage not configured"}` | No `CONTENT` binding |
+
+#### POST /v1/admin/content/adopt-folder
+
+The one-shot import: verify the folder, adopt the packs the registry does not have,
+then rebuild just that folder's manifest branch. Re-call with the same prefix until
+`complete: true` — every run is bounded by the subrequest ledger, so a free instance
+adopts a few files at a time and converges instead of failing mid-way. Audited as
+`adopt_folder`.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `prefix` | string | Required |
+| `limit` | number | Files adopted in this run, 1–40, default 20 |
+| `cursor` | string | Resume a listing that stopped early (the answer's `nextCursor`) |
+
+```json
+{
+  "ok": true,
+  "scope": "content-files/qbank/cardio/",
+  "category": "qbank",
+  "nextCursor": null,
+  "verified": { "keys": 128, "dataFiles": 96, "imageFiles": 31, "truncated": false },
+  "backfilled": 96,
+  "errors": [],
+  "manifest": "ok",
+  "manifestPartial": false,
+  "complete": true,
+  "remaining": 0
+}
+```
+
+`manifest` is `ok`, `empty`, `partial`, `skipped` or `error: <message>`. `complete`
+is true only when the listing exhausted, every candidate was adopted and the
+manifest is not partial; `remaining` is then 0.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `400` | `{"error":"prefix required, e.g. content-files/qbank/cardio/"}` | No prefix |
+| `500` | `{"error":"DB write failed for <scope>: …", "backfilled": n}` | The registry batch write failed; the run is reported rather than half-silent |
+
+#### POST /v1/admin/content/copy-prefix
+
+Server-side `rclone copy`: duplicate every key under one folder to another path
+without the bytes passing through the client. A pure file operation — D1 rows are
+**not** repointed, so run the adopt/backfill path on the destination to adopt the
+copies. Both touched categories' manifests are regenerated.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `from` | string | Required, a `content-files/` prefix |
+| `to` | string | Required, a `content-files/` prefix |
+
+```json
+{ "ok": true, "from": "content-files/qbank/cardio/", "to": "content-files/qbank/cardio-2027/", "copied": 128, "skippedLongKeys": 0, "complete": true, "remaining": 0, "cursor": null, "manifestStale": false }
+```
+
+| Status | Body | When |
+| --- | --- | --- |
+| `400` | `{"error":"<parser message>"}` | A prefix that does not start with `content-files/`, is not under a content category, is too long, or nests with the other (`from and to must not nest`) |
+| `403` | managed-only mode | `CONTENT_ONLY_MANAGED` |
+| `503` | `{"error":"Content storage not configured"}` | No `CONTENT` binding |
+
+#### POST /v1/admin/content/import
+
+Imports packs from a bundle payload — the HTTP half of the MCP round-trip. It
+updates packs matched by id (preferred) or published key, and creates the rest.
+Drafts only: publishing stays an explicit step. One bad item fails inline without
+aborting the rest.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `packs` | object[] | Required, 1–10 entries: `{ id? , publishedKey?, body, contentType?, title?, language?, targetPath?, assets?[], expectedUpdatedAt? }` |
+| `validateFirst` | boolean | Default `true`; validates each body before writing |
+| `dryRun` | boolean | Preview the match and the validation without writing |
+
+```json
+{
+  "total": 2,
+  "succeeded": 1,
+  "failed": 1,
+  "results": [
+    { "ok": true, "id": "obj_01J…", "action": "updated", "title": "Cardiology", "updatedAt": 1766156400000, "assetsUploaded": 2 },
+    { "ok": false, "id": "obj_01K…", "error": "expectedUpdatedAt is stale" }
+  ]
+}
+```
+
+A stale `expectedUpdatedAt` refuses that item instead of reverting it. Created packs
+answer `action: "created"` and carry `failedAssets` when an asset did not land.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `400` | `{"error":"packs must be an array of 1-10 bundle entries"}` | Wrong shape or count |
+| `413` | `{"error":"Request body exceeds the 12MB limit — import in smaller batches"}` | Body too large |
+| `503` | `{"error":"Content storage not configured"}` | No `CONTENT` binding |
+
+This route accepts a `content_admin` session as well as `admin`.
+
+#### GET /v1/admin/access/preview
+
+What invite-only mode would mean for this instance, before it is switched on. The
+mode itself lives in the instance config (`worker.access.mode`), so turning it on is
+a config write; this is the dry run around it.
+
+```json
+{
+  "settings": { "mode": "open", "guestsAllowed": true, "requestsOpen": true, "emailRequired": false },
+  "mode": "open",
+  "counts": { "activeInvites": 3, "pendingRequests": 1, "registeredUsers": 412 },
+  "warnings": ["guests_closed_email_required"]
+}
+```
+
+Warnings are `no_usable_invites`, `guests_closed` (both only in invite mode) and
+`guests_closed_email_required` (independent of the mode: an email requirement closes
+the anonymous tier wherever it is on).
+
+#### GET /v1/admin/invites · POST /v1/admin/invites
+
+`GET` lists the newest 200 invites:
+`{ "invites": [{ "id", "code_hint", "cohort_id", "note", "max_uses", "uses", "expires_at", "revoked_at", "created_by", "created_at" }] }`.
+The code itself is never stored — `code_hint` is its last four characters.
+
+`POST` mints one. The plaintext code is returned **once**, in this response; nothing
+can read it back later, which is the point. Audited as `create_invite`.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `cohortId` | string | Optional, defaults to `default`; 1–80 characters |
+| `note` | string | Optional, truncated to 200 characters |
+| `maxUses` | number | Optional, 1–500, default 1 |
+| `expiresInDays` | number | Optional, 1–365; omit for no expiry |
+
+`201` answers `{ "ok": true, "id", "code", "cohortId", "maxUses", "expiresAt" }`.
+Validation failures are `400 { "error": "<field> must be …" }`. An invite cannot
+carry a role.
+
+#### POST /v1/admin/invites/revoke
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string | Required |
+
+`200 { "ok": true }`. Audited as `revoke_invite`.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `400` | `{"error":"id is required"}` | No id |
+| `404` | `{"error":"No such invite, or it is already revoked"}` | Nothing to revoke |
+
+#### GET /v1/admin/access/requests
+
+The join-request queue, newest first, capped at 200. `?status=all` includes decided
+rows; anything else shows only pending ones.
+
+```json
+{ "requests": [{ "id": "req_01J…", "name": "…", "email": "…", "note": null, "status": "pending", "created_at": 1766156400000 }] }
+```
+
+#### POST /v1/admin/access/requests/decide
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | string | Required. The request row |
+| `decision` | string | Required. `approve` or `deny` |
+
+Approving mints a single-use invite in the default cohort and returns its code once,
+so the admin can paste it into the reply they are already writing — nothing is
+emailed from here, because a private instance may have no relay at all. Audited as
+`approve_access_request` or `deny_access_request`.
+
+```json
+{ "ok": true, "decision": "approve", "inviteId": "inv_01J…", "code": "OSLER-7F2K-9QX4" }
+```
+
+A deny answers `{ "ok": true, "decision": "deny" }`.
+
+| Status | Body | When |
+| --- | --- | --- |
+| `400` | `{"error":"id and decision (approve or deny) are required"}` | Missing field or an unknown decision |
+| `404` | `{"error":"No pending request with that id"}` | Not a pending request |
+
+#### POST /v1/admin/guest/revoke
+
+The kill switch for guest credentials. Every guest credential and media token
+carries the epoch it was minted under; this bumps `worker.guestEpoch` in the
+instance config, and all of them are invalid at the next config refresh (a minute
+per isolate at most) with no per-request lookup and no D1 row per guest. **Sessions
+are untouched** — this revokes the anonymous tier only. Audited as
+`revoke_guest_credentials`.
+
+```json
+{ "ok": true, "guestEpoch": 4 }
+```
+
+| Status | Body | When |
+| --- | --- | --- |
+| `500` | `{"error":"Corrupt config"}` | The stored config is not a JSON object; nothing is bumped |
+| `503` | `{"error":"Content storage not configured"}` | No `CONTENT` binding — the config lives in R2 |
 
 ---
 
@@ -3468,7 +4104,7 @@ If a user reports "my progress was lost", check whether the same record was edit
 | --- | --- |
 | Initial | API reference extracted from `cloudflare/worker/src/index.ts`. Covers all 39 public, authenticated, sync, and admin endpoints. |
 | 2026-07-31 | Added the public R2 content endpoints (`GET /v1/content/<category>/<path>` and `GET /v1/content-manifests/<category>/manifest.json`), their `CORP: cross-origin` override, and the httpOnly route-gating cookie note. Covers 41 endpoints. |
-| 2026-12-19 | Added the table of admin routes the prose sections do not yet describe, verified against `node scripts/extract-admin-routes.js` and each route's handler. |
+| 2026-12-19 | Added [Additional admin endpoints](#additional-admin-endpoints): request fields, responses and error cases for the 24 admin routes the prose sections did not cover, read from each handler and checked against `node scripts/extract-admin-routes.js`. Includes the sub-routes of the two mounted namespaces (question banks, qbank analysis) and `PUT /v1/admin/instance/version` and `POST /v1/admin/content/batches/:id/undo`, which the earlier table missed. |
 | 2026-11-08 | Added the curriculum endpoints (`GET /v1/curriculum` public sheet, `GET/PUT /v1/admin/curriculum` on the dedicated R2 file) and the self-service MCP study-token routes (`GET/POST/DELETE /v1/account/mcp-tokens`, forced `student` scope). Documented the `/v1/config` curriculum overlay + config-PUT forwarding. |
 
 For the changelog of the Worker itself, see [`../CHANGELOG.md`](../CHANGELOG.md). For deployment-related changes (env vars, migrations, R2 binding), see [`cloudflare-backend.md`](./cloudflare-backend.md).

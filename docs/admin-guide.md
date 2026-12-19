@@ -1,6 +1,6 @@
 # Osler Admin Guide
 
-This guide is the operator's manual for the Osler admin panel — the secure, role-gated back office that lets you manage users, content, the editorial review queue, and the audit trail. It covers the authentication flow, the pages it walks through in detail (dashboard, users, content, review queue, audit log), the content lifecycle, common admin workflows, and the troubleshooting steps you'll need when something goes wrong. The panel has seventeen nav pages; §5 lists every one of them with what it does and which this guide describes in prose.
+This guide is the operator's manual for the Osler admin panel — the secure, role-gated back office that lets you manage users, content, the editorial review queue, and the audit trail. It covers the authentication flow, the pages it walks through in detail (dashboard, users, content, review queue, audit log), the content lifecycle, common admin workflows, and the troubleshooting steps you'll need when something goes wrong. The panel has seventeen nav pages; §5 lists every one of them with what it does, and §17 walks through the twelve that §6–§10 do not cover.
 
 The admin panel is reachable at `/admin` on any Osler deployment that has the Cloudflare backend enabled. It is intentionally hidden from the public site: there is no link in the main app's navigation, and `robots` is set to `noindex, nofollow`. You either know the URL, or you don't.
 
@@ -28,6 +28,7 @@ The admin panel is reachable at `/admin` on any Osler deployment that has the Cl
 14. [D1 SQL cheatsheet for operators](#14-d1-sql-cheatsheet-for-operators)
 15. [Troubleshooting](#15-troubleshooting)
 16. [Best practices](#16-best-practices)
+17. [The other twelve pages](#17-the-other-twelve-pages)
 
 ---
 
@@ -351,8 +352,7 @@ the Content Studio opens for a single object) and `/admin/mcp-authorize` (the MC
 consent screen staff see when an agent asks for a token).
 
 Sections 6–10 walk through the Dashboard, Users, Content, Review Queue and Audit
-Log. The other twelve are covered here by the table and by their own pages; they do
-not have a prose walkthrough in this guide yet.
+Log. The other twelve have their own walkthroughs in §17.
 
 ## 6. Dashboard
 
@@ -1571,6 +1571,247 @@ The admin panel uses the same Osler session as the main app, but the Worker enfo
 - **Don't** grant `admin` to "test" accounts. Even if you intend to demote them later, you'll forget.
 - **Don't** copy R2 objects between content ids by hand. The `r2_key_base` is the source of truth; if you copy `published.json` to a different base, the app won't find it.
 - **Don't** leave the admin tab open on a shared computer. Sign out when you walk away. `sessionStorage` survives page refreshes.
+
+---
+
+## 17. The other twelve pages
+
+Sections 6–10 cover the five pages an admin lives in. These twelve are the rest of
+the panel: what each is for, what you actually do on it, and the one action on it
+that is hard or impossible to undo. Each was written from the screen and the
+handlers behind it.
+
+### Access — `/admin/access`
+
+**What it is for.** Running invite-only mode. The mode itself is a config value
+(`worker.access.mode`), not a switch on this page, because turning it on changes
+who can join the instance. What lives here is everything around it: the keys, the
+queue of people asking for one, and the dry run that says what the mode would mean.
+
+**What you do.**
+
+- Read the summary: the mode, how many invites are still usable, how many requests
+  are pending, and how many existing accounts the gate does not touch (it applies to
+  new registrations only).
+- **Mint an invite**: cohort (default `default`), uses (1–500), expiry in days
+  (optional), and a note for yourself. The code is shown **once** and cannot be
+  recovered — the server keeps only its hash and the last four characters.
+- **Revoke** an invite that should stop working.
+- Work the request queue: **Approve** mints a single-use invite in the default
+  cohort and shows its code once, so you can paste it into the reply you are already
+  writing; **Deny** closes the request. Nothing is emailed from here, because a
+  private instance may have no relay at all.
+- Toggle between pending-only and the decided history.
+
+**The dangerous one.** Approving is minting a real key: anyone holding that code can
+create an account. Revoking is immediate and cannot be undone — the holder's code
+simply stops working. Both are in the audit log as `approve_access_request`,
+`deny_access_request`, `create_invite` and `revoke_invite`.
+
+### Analytics — `/admin/analytics`
+
+**What it is for.** What people did, how the platform behaved, and how students are
+doing — three themes rather than one long page. Each theme loads only its own
+endpoints on first visit and keeps them cached, so switching back is instant.
+
+**What you do.** Pick a theme and read:
+
+- **Usage** — traffic and events over the range, top pages, the error list, live
+  visitors.
+- **Performance** — web vitals, API timings, the Cloudflare quota panel (live when
+  `CF_ANALYTICS_TOKEN` and `CF_ACCOUNT_ID` are set, estimated otherwise), and the
+  safety-throttle rows.
+- **Progress** — content engagement, question stats, question quality (per item
+  difficulty, discrimination, distractors and the problem rule already applied), and
+  AI usage and spend.
+
+The range filter at the top applies to the panels that take one.
+
+**The dangerous one.** None: the page is read-only. The cost to watch is quota —
+every panel is a read against D1 or Analytics Engine, which is why *Load sections
+automatically* in Settings is off by default on tight plans.
+
+### Social Cards — `/admin/cards`
+
+**What it is for.** Designing a post for a platform and exporting it as a PNG,
+without leaving the panel.
+
+**What you do.** Pick a template (square, slide, story or link), write the copy
+(title, accent line, supporting line), choose a published pack to fill the device
+frames — the studio shows the pack's question count and applies it in one click —
+and export. The preview is the painter, so the downloaded PNG is what you saw.
+
+**The dangerous one.** None. The file is written into your own browser, and the
+studio only reads the published content index (titles and counts, never pack
+bodies).
+
+### Curriculum — `/admin/curriculum`
+
+**What it is for.** Editing the curriculum document — the courses, their folders and
+lectures, the to-dos a lecture pre-seeds, and the quick links to Osler content.
+Students import a lecture as a tracker card, which is why the name becomes the card
+title and the subject and date carry over.
+
+**What you do.** Add a course or folder, add a lecture (name, subject, optional due
+date), reorder with the up/down controls, filter the tree, attach Osler content with
+**From Osler**, edit or delete a lecture, delete a folder. Saving writes the whole
+document to `_osler.curriculum.json` in R2 through `PUT /v1/admin/curriculum`, which
+replaces it and stamps `updatedAt` and `updatedBy`.
+
+**The dangerous one.** Deleting a folder does not delete its lectures — they move up
+into the parent. Deleting a lecture only stops **future** imports: students who
+already imported it keep their cards, so the deletion is not a way to take work back.
+There is no per-change undo; the previous document is only recoverable from a backup.
+
+### Email — `/admin/email`
+
+**What it is for.** Transactional email: which provider is in use, whether the relay
+is healthy, what has been sent, and a test send.
+
+**What you do.** Read the provider row — Cloudflare Email Sending, a Gmail relay over
+a service binding, a Gmail relay over a URL, or Resend — and whether it is
+configured and healthy. Send a test (leave the address blank to send it to your own
+account). Page through the delivery log.
+
+**The dangerous one.** Nothing here is destructive; the one thing to be careful with
+is the test send, which goes to a real inbox. The log records recipients, subjects
+and delivery outcomes only — never message bodies or the links in them.
+
+### Exams — `/admin/exams`
+
+**What it is for.** Scheduled, proctored exams: the schedule, the attempts, the
+written answers waiting for a human, and the grades once they are released. It needs
+the dedicated `EXAMS_DB` binding; without it the page says so and points at
+`npm run cloudflare:init` instead of pretending to work. (The screen's own message
+says `cloudflare-init`, with a dash; the script in `package.json` is
+`cloudflare:init`.)
+
+**What you do.**
+
+- **New exam**, around an existing exam-type pack (create the pack in Content first,
+  type `exam`). The dialog sets the attempt policy (one attempt, or up to N — blank means
+  unlimited), the window (opens and closes), the duration in minutes (1–600), the
+  pass mark, whether questions and answer choices shuffle, what students see after
+  release, when grades release (manually, or automatically at a time you set), and
+  whether students with a verified address get a "results are out" email.
+- Organise exams into folders.
+- Work the **grading queue**: every submitted attempt with written answers, gradable
+  inline with a score and feedback. Bulk grading goes through **Import grades** with
+  the CSV the queue exports.
+- Open **Scores** for one exam: who tried, per-question analytics, one attempt in
+  full with the answer key, and the per-exam CSV. **Gradebook CSV** exports every
+  exam at once.
+
+**The dangerous one.** Closing an exam stops new attempts but lets in-flight ones
+finish; deleting an exam removes it **and every attempt** with it, and that is not
+reversible. Converting an exam back into a normal pack rewrites the pack, flips its
+content type and publishes it into the student QBank — a publish, with everything a
+publish means.
+
+### Export — `/admin/export`
+
+**What it is for.** Turning a selection of questions into something printable or
+spreadsheet-shaped: a PDF booklet or a CSV, from the same selection.
+
+**What you do.** Pick the sources (published packs or drafts, grouped by category,
+searchable), narrow them with the clinical tag filter, then set the document's shape
+— cover, contents, answer key and where it goes, columns, page size, font, language,
+and how questions are grouped — plus the branding (a cover logo up to 2 MB as PNG or
+JPEG, a footer note, a collaboration line). Then **Generate PDF** or **Download
+spreadsheet**. The selection and the tag filter are shared by both formats, so you
+narrow the content once.
+
+**The dangerous one.** None for the instance — the file lands in your own browser.
+The one to check before sharing a booklet is the **answer key** option: a booklet
+with it in is a different document from one without, and the two look alike until
+someone turns the page.
+
+### Health — `/admin/health`
+
+**What it is for.** A diagnosis, not a status page: what a running instance can say
+about itself in one call, with each row naming the dependency rather than saying
+"unhealthy".
+
+**What you do.** Read the build id, the database row (users and invites, or
+*unavailable* when the count could not be read), the content storage row (answering,
+bound but refusing, or not bound), and the server clock against your device's.
+**Check again** re-runs it.
+
+**The dangerous one.** None. The page is read-only on purpose: nothing on it changes
+the instance, and it is never cached, because the point of asking is to see the
+instance as it is now.
+
+### Notifications — `/admin/notifications`
+
+**What it is for.** Broadcasting an announcement to every user, and choosing whether
+new published packs announce themselves.
+
+**What you do.** Compose a title and a message (Arabic title and message are optional, and the
+history shows them beside the English when present), optionally name a target
+user, and **Publish** — it appears in every student's notification centre
+immediately. The history below lists what was published, and each row can be deleted.
+The **New-content alerts** toggle decides whether publishing a pack notifies users
+with a link to it, or publishes silently.
+
+**The dangerous one.** Publishing is instant and cannot be recalled; deleting an
+announcement is the only way back, and it removes it for everyone. A *targeted*
+announcement is filtered on the device, but the file itself is public — never put
+private or sensitive content in one. For a private message, reply in the person's
+support ticket instead.
+
+### Pipeline — `/admin/pipeline`
+
+**What it is for.** The safe publish loop: look before publishing, publish, and be
+able to take it back.
+
+**What you do.**
+
+1. **Dry run** — reads what is staged, compares it with what is published, validates
+   the packs, and reports what a publish would change, what it would refuse and why,
+   and how many files it would move. If the subrequest budget stopped the run short,
+   the screen says so; run it again for the rest.
+2. **Publish N** — sends the publishable files. The result says how many landed and
+   how many are left to send, because a free instance moves a batch at a time.
+3. **Recent batches** — every publish records what it changed, so each row can be
+   **Undone**.
+
+**The dangerous one.** Publish is the moment content reaches students. The undo is
+real but conservative: it restores what the batch overwrote, removes what it created,
+and **leaves alone** any file another admin has published since — reported as a
+conflict rather than reverted. If the manifest rebuild failed after an undo, the row
+says `manifestStale`: the files are back, the tree needs a retry.
+
+### Settings — `/admin/settings`
+
+**What it is for.** The panel's own preferences, stored in this browser. This is not
+the instance configuration — site identity, engines and themes live in the config file
+and the Content screen.
+
+**What you do.** Set appearance and language, the AI section, and the behaviour knobs:
+the default landing page, the page size for Users, Support Tickets and Audit Log,
+whether deferred pages load their data automatically, whether drafts auto-save,
+whether advanced metadata (file paths, internal ids, audit timestamps) is shown in
+editors, and reduced motion. **About** shows the account, its role, the version and
+where storage lives.
+
+**The dangerous one.** **Reset to defaults** discards every admin panel preference in
+this browser, with no undo. It changes nothing for students — but it also does not
+touch the instance config, so do not reach for it expecting to reset the site.
+
+### Support Tickets — `/admin/tickets`
+
+**What it is for.** Triage: what students are reporting, with enough context to fix it
+where it broke.
+
+**What you do.** Filter (the default is active: open plus in progress), open a ticket
+and read the reported card or question next to the student's message. Jump to the
+source — **Edit this question**, **Edit this card**, **Open this article** — fix it,
+then reply (the reply is mirrored into the student's support thread) and set the
+status. Updates are version-guarded, so a second admin saving over you gets a refusal
+rather than a silent overwrite.
+
+**The dangerous one.** **Delete** removes the ticket and its reply permanently, and it
+is offered only for resolved tickets. Everything else on the page is reversible.
 
 ---
 
