@@ -50,6 +50,11 @@ Section "Install"
 
   SetOutPath "$INSTDIR"
   File "/oname=osler-instance-manager.exe" "${CANDIDATE_GUI}"
+  ; The command line ships with the window: one program to install, and the
+  ; same `osler` a script already calls. It is not put on PATH - the Tauri
+  ; install never was either, and a setup that silently edits PATH is a change
+  ; nobody asked for.
+  File "/oname=osler.exe" "${CANDIDATE_CLI}"
   FileOpen $0 "$INSTDIR\BUILD-COMMIT.txt" w
   FileWrite $0 "${BUILD_COMMIT}$\r$\n"
   FileClose $0
@@ -79,6 +84,7 @@ SectionEnd
 
 Section "Uninstall"
   Delete "$INSTDIR\osler-instance-manager.exe"
+  Delete "$INSTDIR\osler.exe"
   Delete "$INSTDIR\BUILD-COMMIT.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

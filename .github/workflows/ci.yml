@@ -4,30 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
-  # The macOS job is manual-only (see admin-macos), so the workflow needs a way
-  # to be started by hand.
   workflow_dispatch:
-    inputs:
-      windows-transition:
-        description: Run the offline installed v0.5.0 to native Windows rehearsal (no upload)
-        type: boolean
-        default: false
-      windows-legacy-only:
-        description: Diagnose the exact published legacy GUI and WebView fixture without building a candidate
-        type: boolean
-        default: false
-      windows-legacy-probe:
-        description: Diagnose the old app's close behaviour and project-root picker on the runner desktop (no candidate, no upload)
-        type: boolean
-        default: false
-      windows-refuse-probe:
-        description: Prove the transition installer refuses machines it was not built for (no window needed, no upload)
-        type: boolean
-        default: false
 
 concurrency:
-  # A manual desktop fixture run must not cancel ordinary CI on the branch.
-  group: ci-${{ github.ref }}${{ (inputs['windows-transition'] || inputs['windows-legacy-only'] || inputs['windows-legacy-probe'] || inputs['windows-refuse-probe']) && '-desktop-fixture' || '' }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -103,8 +83,12 @@ jobs:
   # ran when someone remembered to run them locally, so a broken command could
   # merge silently. Tauri links WebKitGTK even for `cargo test`, because the
   # binary target compiles main.rs and its generate_context! macro.
-  admin:
-    name: "Admin app: tests, build, i18n parity"
+
+  # The native Instance Manager replaced the Tauri app, so this is the desktop
+  # job now: its tests, and the command line answering a shell from the binary
+  # that ships.
+  native:
+    name: "Native Instance Manager"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -113,326 +97,35 @@ jobs:
 
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: tauri-admin -> target
-
-      - name: Install Tauri system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
-            libxdo-dev libssl-dev libgtk-3-dev patchelf
-
-      # tauri-admin cannot be compiled on a development box at all: glib-sys
-      # needs the GTK headers, so a Tauri-side change to the shared crate is
-      # unverifiable until this job runs. crates/tauri-call-sites mirrors every
-      # osler-core call the app makes and checks it, and fails when the app uses
-      # a call that is not mirrored. Three batches once shipped with osler-core
-      # never declared in tauri-admin/Cargo.toml; this is the check that would
-      # have caught them without a runner.
-      - name: Tauri-side core calls resolve
-        run: cargo test --manifest-path crates/tauri-call-sites/Cargo.toml
-
-      - name: Tests
-        run: cargo test --manifest-path tauri-admin/Cargo.toml --all-targets
-
-      # --locked fails fast if Cargo.lock no longer matches Cargo.toml, which is
-      # exactly the drift a release build would otherwise discover.
-      - name: Build
-        run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
-
-      # The command-line binary is the one that can print to a shell. Prove it
-      # answers, refuses a bad command line with a non-zero exit, and says why.
-      - name: Command line binary answers a shell
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo build --manifest-path tauri-admin/Cargo.toml --bin osler
-          BIN=tauri-admin/target/debug/osler
-          OUT="$("$BIN" --help)"
-          echo "$OUT" | head -4
-          echo "$OUT" | grep -q "Commands:"
-          set +e
-          "$BIN" deploy >/tmp/osler-out.txt 2>/tmp/osler-err.txt
-          CODE=$?
-          set -e
-          echo "exit=$CODE"
-          cat /tmp/osler-err.txt
-          test "$CODE" -eq 2
-          grep -q -- "--instance" /tmp/osler-err.txt
-
-      # The app ships an English + Arabic dictionary; the two tables must stay
-      # key-for-key identical or one language silently loses a label.
-      - name: i18n parity
-        run: node tauri-admin/scripts/check-i18n-parity.mjs
-
-      # The Deploy view must lead with the path that needs no credential on this
-      # computer, with the local commands behind one closed disclosure. Moving
-      # one appendChild undoes that, so the order is checked.
-      - name: Deploy view order
-        run: node --test tauri-admin/scripts/check-deploy-order.test.mjs
-
-      # The Instances badge has to be asked for when the window opens, and the
-      # list has to redraw when the answer lands. Both are one deleted line from
-      # a badge that only appears if the list happens to be open at the time.
-      - name: Upstream badge is asked for on launch
-        run: node --test tauri-admin/scripts/check-upstream-badge.test.mjs
-
-      # A restore the backend refused must be put to the owner, not silently
-      # skipped or blindly retried.
-      - name: A refused restore is put to the owner
-        run: node --test tauri-admin/scripts/check-restore-stale.test.mjs
-
-      # Nothing is put back until a restore has been proved on a scratch
-      # database, so both restore paths must run the check and honour a refusal.
-      - name: A restore is only offered after it is proved
-        run: node --test tauri-admin/scripts/check-restore-proof.test.mjs
-
-      # One date format in the window, with the month named, and Western digits
-      # in Arabic. A numeric date reads as two different days.
-      - name: One date format across the window
-        run: node --test tauri-admin/scripts/check-date-format.test.mjs
-
-      # Cloud copies are pruned only after the count is shown, and the app never
-      # creates a bucket on his account.
-      - name: Cloud copies ask before pruning
-        run: node --test tauri-admin/scripts/check-cloud-backups.test.mjs
-
-      # The wizard's step chips must read in the window's language, not print
-      # their constant English labels.
-      - name: The wizard's steps are translated
-        run: node --test tauri-admin/scripts/check-wizard-labels.test.mjs
-
-      # The release tag names a version, and the installer and the window must
-      # report that same one. Drift here ships a download that disagrees with
-      # itself.
-      - name: One version across the manifest, the crate and the lock file
-        run: node --test tauri-admin/scripts/check-version-parity.test.mjs
-
-      # The release proof runs the packaged command line from PowerShell. It
-      # needs actions: read to ask GitHub anything, and it has to keep its
-      # evidence when a check fails.
-      - name: The release proof can read what it asks for
-        run: node --test tauri-admin/scripts/check-cli-proof.test.mjs
-
-      # A brand-new window has to say what to do next, in both languages.
-      - name: The first-run panel offers real steps
-        run: node --test tauri-admin/scripts/check-first-run.test.mjs
-
-      # The update card reports a newer version and installs nothing: no key,
-      # no updater plugin, no claim that it updates itself.
-      - name: The update card only reports
-        run: node --test tauri-admin/scripts/check-app-update.test.mjs
-
-      - name: The content view reports and changes nothing
-        run: node --test tauri-admin/scripts/check-content.test.mjs
-
-      - name: An instance carries the workflows the app starts
-        run: node --test tauri-admin/scripts/check-instance-workflows.test.mjs
-
-      - name: A refused run says why it was refused
-        run: node --test tauri-admin/scripts/check-run-explanation.test.mjs
-
-      - name: The instance updater speaks the window's language
-        run: node --test tauri-admin/scripts/check-updater-words.test.mjs
-      - name: A lost connection reads as a lost connection
-        run: node --test tauri-admin/scripts/check-network-errors.test.mjs
-
-      - name: A write that stops halfway says what was already saved
-        run: node --test tauri-admin/scripts/check-partial-writes.test.mjs
-
-      - name: Every Cloud services field says where its value comes from
-        run: node --test tauri-admin/scripts/check-cloud-services-help.test.mjs
-
-      - name: The Cloud services page is groups, not a numbered wizard
-        run: node --test tauri-admin/scripts/check-cloud-services-sections.test.mjs
-
-      - name: The four borrowed words are explained once, where they first matter
-        run: node --test tauri-admin/scripts/check-first-use-terms.test.mjs
-
-      - name: The migrations page says nothing is broken before it asks for anything
-        run: node --test tauri-admin/scripts/check-migrations-plain.test.mjs
-
-      - name: The buttons that reach outside the window ask first
-        run: node --test tauri-admin/scripts/check-view-guards.test.mjs
-
-      - name: A plain label leads and the technical name stays beside it
-        run: node --test tauri-admin/scripts/check-plain-labels.test.mjs
-
-      - name: Every site field says what it feeds and what an empty one costs
-        run: node --test tauri-admin/scripts/check-config-field-help.test.mjs
-
-      - name: The git words and the setup banner explain themselves
-        run: node --test tauri-admin/scripts/check-first-use-git.test.mjs
-
-      - name: Field labels are sentence case everywhere
-        run: node --test tauri-admin/scripts/check-label-case.test.mjs
-
-      - name: The content import check reads, and refuses rather than guesses
-        run: node --test tauri-admin/scripts/check-content-check.test.mjs
-
-      - name: A folder that is not an instance is refused once
-        run: node --test tauri-admin/scripts/check-instance-folder.test.mjs
-      - name: Update says so when there is no shared history
-        run: node --test tauri-admin/scripts/check-update-history.test.mjs
-
-      - name: The repository update is the one in plain sight
-        run: node --test tauri-admin/scripts/check-instance-buttons.test.mjs
-
-      - name: A refused run publishes why, and the app reads it
-        run: node --test tauri-admin/scripts/check-run-reason.test.mjs
-
-      - name: The reason publisher never breaks a refusal
-        run: node --test scripts/run-reason.test.mjs
-
-  # Tauri compiles different code per platform, so a Windows-only or macOS-only
-  # break used to survive every pull request and surface at a release tag. This
-  # job compiles and tests the admin app on the other platforms, on every pull
-  # request. The ubuntu job above keeps the full gate (build, i18n parity, view
-  # order); this one is deliberately just tests and a locked build.
-  admin-windows:
-    name: "Admin app: windows-latest"
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: tauri-admin -> target
-
-      - name: Tests
-        run: cargo test --manifest-path tauri-admin/Cargo.toml --all-targets
-
-      - name: Build
-        run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
-
-      # Proof on Windows for the native local update's actual filesystem operations.
-      # Standalone osler-core intentionally ignores its Cargo.lock; the two
-      # shipped app builds use their own committed locks. No preview is built.
-      - name: Native local patch apply and rollback preserve files on Windows
-        run: cargo test --manifest-path crates/osler-core/Cargo.toml local_patch
-
-      # A green compile says the verifier exists. This downloads a real asset
-      # from the newest published release, verifies it against the digest
-      # GitHub publishes, then tampers with that digest and requires a refusal
-      # that leaves nothing behind. It proves the code path in CI; it says
-      # nothing about the copy on his machine.
-      - name: The updater downloads and verifies a real release asset
-        shell: bash
-        env:
-          OSLER_UPDATE_SMOKE: "1"
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          OUT="$(cargo test --manifest-path tauri-admin/Cargo.toml --lib update_smoke -- --nocapture 2>&1)"
-          echo "$OUT"
-          echo "$OUT" | grep -q "UPDATE SMOKE OK"
-
-      # The desktop app is a windowed program with no console, so this binary is
-      # the only one that can print to PowerShell or cmd. A green compile is not
-      # the proof: this runs it and reads what it wrote.
-      - name: Command line binary answers a shell
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo build --manifest-path tauri-admin/Cargo.toml --bin osler
-          BIN=tauri-admin/target/debug/osler.exe
-          OUT="$("$BIN" --help)"
-          echo "$OUT" | head -4
-          echo "$OUT" | grep -q "Commands:"
-          set +e
-          "$BIN" deploy >/tmp/osler-out.txt 2>/tmp/osler-err.txt
-          CODE=$?
-          set -e
-          echo "exit=$CODE"
-          cat /tmp/osler-err.txt
-          test "$CODE" -eq 2
-          grep -q -- "--instance" /tmp/osler-err.txt
-
-  # Apple Silicon and Intel are separate runners and separate builds. macOS
-  # runners are metered separately, and a repository without an allowance has
-  # its macOS jobs cancelled before they start or queued for hours; either way
-  # that must not sit in front of every merge. So this job runs only when
-  # someone asks for it, and reports without blocking. The Windows job above is
-  # the one that gates, and the release workflow builds the real macOS app.
-  admin-macos:
-    name: "Admin app: ${{ matrix.os }}"
-    if: github.event_name == 'workflow_dispatch'
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        os:
-          - macos-14
-          - macos-13
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: tauri-admin -> target
-
-      - name: Tests
-        run: cargo test --manifest-path tauri-admin/Cargo.toml --all-targets
-
-      - name: Build
-        run: cargo build --manifest-path tauri-admin/Cargo.toml --locked
-
-  native-windows-transition:
-    name: Native transition acceptance on Windows (no upload)
-    if: github.event_name == 'workflow_dispatch' && (inputs['windows-transition'] || inputs['windows-legacy-only'] || inputs['windows-legacy-probe'] || inputs['windows-refuse-probe']) && github.ref == 'refs/heads/dev'
-    runs-on: windows-latest
-    timeout-minutes: 40
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
-        with:
           workspaces: |
-            tauri-admin -> target
             native-instance-manager -> target
-      - name: Verify the installed legacy GUI and WebView fixture without a candidate
-        if: inputs['windows-legacy-only']
-        shell: pwsh
-        run: ./native-instance-manager/packaging/windows/rehearse-transition.ps1 -LegacyOnly -DisposableWindowsVm
-      - name: Install the pinned NSIS compiler in the disposable runner
-        if: ${{ !inputs['windows-legacy-only'] && !inputs['windows-legacy-probe'] }}
-        shell: pwsh
+            crates/osler-core -> target
+
+      - name: Core tests
+        run: cargo test --manifest-path crates/osler-core/Cargo.toml --release
+
+      - name: Native app tests
+        run: cargo test --manifest-path native-instance-manager/Cargo.toml --release
+
+      - name: Build
+        run: cargo build --manifest-path native-instance-manager/Cargo.toml --release --locked
+
+      # The command line ships with the window and is the one that can print to
+      # a shell. Prove it answers, refuses a bad command line with a non-zero
+      # exit, and says why.
+      - name: Command line binary answers a shell
+        shell: bash
         run: |
-          choco install nsis --version=3.11.0 --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw 'NSIS install failed.' }
-          Join-Path ${env:ProgramFiles(x86)} 'NSIS' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-      - name: Build the exact Windows candidate in runner temp (no upload)
-        id: candidate
-        if: ${{ !inputs['windows-legacy-only'] && !inputs['windows-legacy-probe'] }}
-        shell: pwsh
-        run: |
-          $candidate = & ./native-instance-manager/packaging/windows/build-transition.ps1 -Version 0.5.1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'osler-transition-candidate') | Select-Object -Last 1
-          if (!$candidate.Setup -or !$candidate.NativeExeSha256) { throw 'The packaged candidate did not provide its validated identity.' }
-          "setup=$($candidate.Setup)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          "native-sha=$($candidate.NativeExeSha256)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-      - name: Diagnose the old app's close behaviour and folder picker on this desktop
-        if: inputs['windows-legacy-probe']
-        shell: pwsh
-        run: ./native-instance-manager/packaging/windows/rehearse-transition.ps1 -LegacyProbe -DisposableWindowsVm
-      - name: Prove the transition installer refuses machines it was not built for
-        if: inputs['windows-refuse-probe']
-        shell: pwsh
-        env:
-          CANDIDATE_SETUP: ${{ steps.candidate.outputs.setup }}
-        run: ./native-instance-manager/packaging/windows/rehearse-transition.ps1 -RefuseProbe -DisposableWindowsVm
-      - name: Rehearse rejected and successful installed Windows transitions (fixture only)
-        if: ${{ !inputs['windows-legacy-only'] && !inputs['windows-legacy-probe'] && !inputs['windows-refuse-probe'] }}
-        shell: pwsh
-        env:
-          CANDIDATE_SETUP: ${{ steps.candidate.outputs.setup }}
-          CANDIDATE_NATIVE_SHA: ${{ steps.candidate.outputs['native-sha'] }}
-        run: ./native-instance-manager/packaging/windows/rehearse-transition.ps1 -CandidateSetup $env:CANDIDATE_SETUP -NativeExeSha256 $env:CANDIDATE_NATIVE_SHA -DisposableWindowsVm
+          set -euo pipefail
+          BIN=native-instance-manager/target/release/osler
+          OUT="$("$BIN" --help)"
+          echo "$OUT" | head -4
+          echo "$OUT" | grep -q "Commands:"
+          set +e
+          "$BIN" deploy >/tmp/osler-out.txt 2>/tmp/osler-err.txt
+          CODE=$?
+          set -e
+          echo "exit=$CODE"
+          cat /tmp/osler-err.txt
+          test "$CODE" -eq 2
+          grep -q -- "--instance" /tmp/osler-err.txt

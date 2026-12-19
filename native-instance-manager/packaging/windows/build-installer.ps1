@@ -18,17 +18,19 @@ $commit = (git -C $repo rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $commit.Length -ne 40) { throw 'The build has no commit to record.' }
 Push-Location $native
 try {
-    cargo build --release --locked --target $platform --bin osler-instance-manager
-    if ($LASTEXITCODE -ne 0) { throw 'Building the native GUI failed.' }
+    cargo build --release --locked --target $platform --bin osler-instance-manager --bin osler
+    if ($LASTEXITCODE -ne 0) { throw 'Building the native GUI and the command line failed.' }
 } finally { Pop-Location }
 $gui = Join-Path $native "target/$platform/release/osler-instance-manager.exe"
+$cli = Join-Path $native "target/$platform/release/osler.exe"
 if (!(Test-Path -LiteralPath $gui)) { throw 'The native GUI was not built.' }
-& $tool "/DVERSION=$Version" "/DCANDIDATE_GUI=$gui" "/DCANDIDATE_OUTPUT=$output" "/DBUILD_COMMIT=$commit" (Join-Path $PSScriptRoot 'install.nsi')
+& $tool "/DVERSION=$Version" "/DCANDIDATE_GUI=$gui" "/DCANDIDATE_CLI=$cli" "/DCANDIDATE_OUTPUT=$output" "/DBUILD_COMMIT=$commit" (Join-Path $PSScriptRoot 'install.nsi')
 if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $output)) { throw 'Packaging the installer failed.' }
 [pscustomobject]@{
     Setup = $output
     SetupSha256 = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
     NativeExeSha256 = (Get-FileHash -LiteralPath $gui -Algorithm SHA256).Hash.ToLowerInvariant()
+    CliExeSha256 = (Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash.ToLowerInvariant()
     Version = $Version
     Commit = $commit
 }
