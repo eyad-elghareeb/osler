@@ -103,12 +103,15 @@ interface ShellOptions {
   preheader: string;
   heading: string;
   bodyHtml: string;
-  buttonLabel: string;
-  buttonUrl: string;
+  /** Omitted by the code mail, which has nothing to click. */
+  buttonLabel?: string;
+  buttonUrl?: string;
+  /** A one-time code, rendered large enough to read off a phone screen. */
+  code?: string;
   noteHtml: string;
 }
 
-function renderShell({ preheader, heading, bodyHtml, buttonLabel, buttonUrl, noteHtml }: ShellOptions): string {
+function renderShell({ preheader, heading, bodyHtml, buttonLabel, buttonUrl, code, noteHtml }: ShellOptions): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <body style="margin:0;padding:0;background:${BODY_BG};font-family:${FONT};">
@@ -127,14 +130,18 @@ function renderShell({ preheader, heading, bodyHtml, buttonLabel, buttonUrl, not
             <td style="background:#FFFFFF;padding:32px 32px 8px;">
               <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:${TEXT};font-weight:700;">${heading}</h1>
               ${bodyHtml}
-              <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">
+              ${code
+                ? `<div style="margin:0 0 24px;padding:18px 12px;border-radius:10px;background:${BODY_BG};border:1px solid ${DIVIDER};text-align:center;"><span style="font-family:'SF Mono',SFMono-Regular,Menlo,Consolas,monospace;font-size:34px;font-weight:700;letter-spacing:10px;color:${TEXT};">${code}</span></div>`
+                : buttonLabel && buttonUrl
+                ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">
                 <tr>
                   <td style="border-radius:8px;background:${BRAND_NAVY};">
                     <a href="${buttonUrl}" style="display:inline-block;padding:13px 32px;font-size:15px;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:8px;">${buttonLabel}</a>
                   </td>
                 </tr>
               </table>
-              <p style="margin:0 0 24px;font-size:13px;line-height:1.6;color:${FAINT};">If the button does not work, copy and paste this link into your browser:<br/><a href="${buttonUrl}" style="color:${BRAND_NAVY};word-break:break-all;">${buttonUrl}</a></p>
+              <p style="margin:0 0 24px;font-size:13px;line-height:1.6;color:${FAINT};">If the button does not work, copy and paste this link into your browser:<br/><a href="${buttonUrl}" style="color:${BRAND_NAVY};word-break:break-all;">${buttonUrl}</a></p>`
+                : ""}
               <hr style="border:none;border-top:1px solid ${DIVIDER};margin:0 0 20px;"/>
               ${noteHtml}
             </td>
@@ -169,6 +176,62 @@ export function passwordResetEmail(link: string, expiresInLabel = "30 minutes"):
     link,
     "",
     "This link can only be used once. If you did not request a password reset, you can safely ignore this email — your password will not be changed.",
+    "",
+    "- Osler",
+  ].join("\n");
+  return { html, text };
+}
+
+/**
+ * The sign-in code.
+ *
+ * Deliberately no link: the point of a code is that the tab which needs the
+ * session is the one doing the typing, and a link would sign in whichever
+ * device opened the mail. It also keeps a bearer out of a URL entirely.
+ */
+export function loginCodeEmail(code: string, expiresInLabel = "10 minutes"): RenderedEmail {
+  const html = renderShell({
+    preheader: `Your Osler sign-in code: ${code}`,
+    heading: "Your sign-in code",
+    bodyHtml: `<p style="margin:0 0 8px;font-size:15px;line-height:1.6;color:${MUTED};">Type this code into the Osler tab you are signing in on:</p>`,
+    code,
+    noteHtml: `<p style="margin:0;font-size:13px;line-height:1.6;color:${FAINT};">The code works once and expires in <strong style="color:${TEXT};">${expiresInLabel}</strong>. If you did not try to sign in, you can ignore this email — the code is useless without access to this inbox, and your password still works.</p>`,
+  });
+  const text = [
+    "Your Osler sign-in code",
+    "",
+    code,
+    "",
+    `Type it into the Osler tab you are signing in on. It works once and expires in ${expiresInLabel}.`,
+    "",
+    "If you did not try to sign in, you can ignore this email — the code is useless without access to this inbox, and your password still works.",
+    "",
+    "- Osler",
+  ].join("\n");
+  return { html, text };
+}
+
+/**
+ * Sent to the OLD address after the address on an account changes.
+ *
+ * This is the only warning the previous owner gets. If the change was not
+ * theirs, the new address is not one they can reset from, so the mail tells
+ * them who to contact instead of pointing at a form they can no longer use.
+ */
+export function addressChangedEmail(newAddress: string): RenderedEmail {
+  const shown = newAddress || "a new address";
+  const html = renderShell({
+    preheader: "The email address on your Osler account was changed.",
+    heading: "Your email address was changed",
+    bodyHtml: `<p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:${MUTED};">The email address on your Osler account was changed to <strong style="color:${TEXT};">${escapeHtml(shown)}</strong>, and every other device signed in to the account was signed out.</p>`,
+    noteHtml: `<p style="margin:0;font-size:13px;line-height:1.6;color:${FAINT};">If you made this change, there is nothing to do. If you did not, someone else had access to your account: contact whoever runs your Osler instance straight away so they can restore the address and reset the password.</p>`,
+  });
+  const text = [
+    "Your Osler email address was changed",
+    "",
+    `The email address on your account was changed to ${shown}, and every other device signed in to the account was signed out.`,
+    "",
+    "If you made this change, there is nothing to do. If you did not, someone else had access to your account: contact whoever runs your Osler instance straight away so they can restore the address and reset the password.",
     "",
     "- Osler",
   ].join("\n");

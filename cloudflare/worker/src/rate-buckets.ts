@@ -18,6 +18,15 @@ export const RATE_LIMIT_MAX = {
   "auth:login": 12,
   "auth:register": 6,
   "auth:reset": 6,
+  // Sign-in by a one-time code. The request half SENDS MAIL, so it is sized
+  // like the reset request (6/min): the ceiling that matters there is "do not
+  // let one client turn this into a mail cannon", and the per-account cooldown
+  // in D1 already caps what one address can be sent. The verify half is
+  // roomier because a lecture hall behind one NAT signs in together, and the
+  // thing that stops guessing is the five-attempt cap on the code itself, not
+  // this bucket.
+  "auth:code:request": 6,
+  "auth:code": 30,
   "auth:google:start": 10,
   "auth:google:consume": 12,
   "auth:refresh": 30,

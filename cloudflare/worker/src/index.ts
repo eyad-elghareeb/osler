@@ -54,7 +54,8 @@ import {
   writeLearningPoints,
   type LearningPoint,
 } from "./question-quality-ae";
-import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
+import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, loginCodeEmail, addressChangedEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
+import { LOGIN_CODE_TTL_MS, issueLoginCode, normalizeLoginCode, releaseLoginCode, spendLoginCode } from "./login-codes";
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
@@ -1311,6 +1312,8 @@ export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
   "auth:register",
   "access:request",
   "auth:reset",
+  "auth:code:request",
+  "auth:code",
   "auth:google:start",
   "auth:google:consume",
   "auth:refresh",
@@ -2863,6 +2866,7 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
       env.DB.prepare("DELETE FROM auth_handoffs WHERE expires_at < ?").bind(now()),
       env.DB.prepare("DELETE FROM password_reset_tokens WHERE expires_at < ?").bind(now()),
       env.DB.prepare("DELETE FROM email_verify_tokens WHERE expires_at < ?").bind(now()),
+      env.DB.prepare("DELETE FROM login_codes WHERE expires_at < ?").bind(now()),
       env.DB.prepare("DELETE FROM sessions WHERE expires_at < ? OR revoked_at IS NOT NULL").bind(now()),
       env.DB.prepare("DELETE FROM refresh_tokens WHERE expires_at < ? OR revoked_at IS NOT NULL").bind(now()),
       // Lockout rows past their lock window are dead weight - drop them.
@@ -11205,7 +11209,10 @@ export default {
     try {
       // ── Public health check ──
       if (request.method === "GET" && url.pathname === "/v1/health") {
-        return json({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true" }, 200, origin, { requestId: log.requestId, cacheControl: "public, max-age=60" });
+        // `emailCodeEnabled` is what the sign-in screen keys the "email me a
+        // code" entry on: the option must not appear on an instance that has no
+        // way to deliver the mail, or it is a dead end dressed as a feature.
+        return json({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true", emailCodeEnabled: emailProviderReady(env) && await emailEnabled(env) }, 200, origin, { requestId: log.requestId, cacheControl: "public, max-age=60" });
       }
 
       // ── Content search (students only) ──────────────────────────────────
@@ -12157,6 +12164,70 @@ export default {
           return json({ error: "Verify your email address to sign in — use the link we sent, or request a new one.", code: "email_unverified" }, 403, origin, log);
         }
         return json(await issueSessionWithRefresh(user, env, request.headers.get("user-agent")), 200, origin, log);
+      }
+
+      // ── Sign in with a one-time code ──
+      //
+      // An alternative to the password, not a replacement for it: the form
+      // keeps the password beside it, and this path never creates an account,
+      // so it cannot become a way around an invite-only door.
+      if (request.method === "POST" && url.pathname === "/v1/auth/code/request") {
+        if (!rateLimit(ip, "auth:code:request")) return json({ error: "Too many attempts" }, 429, origin, log);
+        const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+        // The same challenge every unauthenticated mail-triggering endpoint
+        // carries: without it this is a way to make a stranger's inbox buzz.
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!(await emailEnabled(env))) return json({ error: "Email is disabled" }, 400, origin, log);
+        const address = String(body.email || "").trim().toLowerCase();
+        // From here the answer is always {ok:true}. Whether an address has an
+        // account is not something this endpoint may tell anyone — the same
+        // rule the password-reset request already follows.
+        if (validEmail(address) && emailProviderReady(env)) {
+          const user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(address).first<any>();
+          if (user) {
+            const issued = await issueLoginCode(env.DB, { userId: user.id, purpose: "login", nowMs: now() });
+            // A cooldown means a code went out a moment ago and is already in
+            // the inbox; sending another would only invalidate it.
+            if ("code" in issued) {
+              const mail = loginCodeEmail(issued.code);
+              try {
+                const sent = await sendEmail(emailEnv(env), env.DB, { to: address, subject: "Your Osler sign-in code", text: mail.text, html: mail.html });
+                // A failed delivery must not leave a live code nobody saw, nor
+                // spend the cooldown against the retry.
+                if (!sent.ok) await releaseLoginCode(env.DB, user.id, "login", issued.code);
+              } catch (error) {
+                console.error("login-code email send failed:", error);
+                await releaseLoginCode(env.DB, user.id, "login", issued.code);
+              }
+            }
+          }
+        }
+        return json({ ok: true }, 200, origin, log);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/auth/code/verify") {
+        if (!rateLimit(ip, "auth:code")) return json({ error: "Too many attempts" }, 429, origin, log);
+        const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+        // One refusal covers a wrong code, an expired one, one already spent,
+        // an address with no account, and an address whose code is exhausted.
+        // Telling them apart would turn this into an oracle for which
+        // addresses have accounts.
+        const refused = json({ error: "That code is not valid or has expired", code: "code_invalid" }, 401, origin, log);
+        const address = String(body.email || "").trim().toLowerCase();
+        const code = normalizeLoginCode(body.code);
+        if (!validEmail(address) || !code) return refused;
+        const user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(address).first<any>();
+        if (!user) return refused;
+        const spent = await spendLoginCode(env.DB, { userId: user.id, purpose: "login", code, nowMs: now() });
+        if (!spent.ok) return refused;
+        // Completing the code proves the mailbox, which is the same thing a
+        // Google link proves — so an address that was never verified is
+        // verified now. That is what lets a student whose first verification
+        // mail went to spam get in without an operator resetting anything.
+        await env.DB.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?").bind(now(), user.id).run().catch(() => {});
+        const fresh = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(user.id).first<any>() ?? user;
+        return json(await issueSessionWithRefresh(fresh, env, request.headers.get("user-agent")), 200, origin, log);
       }
 
       // ── Logout ──
@@ -13304,6 +13375,36 @@ export default {
         await auditLog(env, session.user.id, "revoke_api_token", accToken[1], null, log);
         return json({ ok: true }, 200, origin, log);
       }
+      // ── Proof of the address already on the account ──
+      //
+      // One code, two uses: it lets a passwordless account (created by Google)
+      // gain a password, and it lets any account move its address without
+      // having a password to offer. Sent to the address on the account, so only
+      // whoever controls that mailbox can complete it.
+      if (request.method === "POST" && url.pathname === "/v1/account/address-code") {
+        if (!rateLimit(ip, "auth:code:request")) return json({ error: "Too many attempts" }, 429, origin, log);
+        if (!(await emailEnabled(env)) || !emailProviderReady(env)) return json({ error: "Email is disabled" }, 400, origin, log);
+        const address = String(session.user.email || "").trim().toLowerCase();
+        if (!validEmail(address)) return json({ error: "This account has no email address to verify" }, 400, origin, log);
+        const issued = await issueLoginCode(env.DB, { userId: session.user.id, purpose: "verify_address", nowMs: now() });
+        // Already sent a moment ago: the caller owns this account, so saying so
+        // costs nothing and stops them waiting for a second mail.
+        if (!("code" in issued)) return json({ ok: true, retryAfterMs: issued.retryAfterMs }, 200, origin, log);
+        const mail = loginCodeEmail(issued.code);
+        try {
+          const sent = await sendEmail(emailEnv(env), env.DB, { to: address, subject: "Your Osler confirmation code", text: mail.text, html: mail.html });
+          if (!sent.ok) {
+            await releaseLoginCode(env.DB, session.user.id, "verify_address", issued.code);
+            return json({ error: "Could not send the code — try again in a moment" }, 502, origin, log);
+          }
+        } catch (error) {
+          console.error("address-code email send failed:", error);
+          await releaseLoginCode(env.DB, session.user.id, "verify_address", issued.code);
+          return json({ error: "Could not send the code — try again in a moment" }, 502, origin, log);
+        }
+        return json({ ok: true }, 200, origin, log);
+      }
+
       if (request.method === "PATCH" && url.pathname === "/v1/account") {
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
@@ -13314,21 +13415,46 @@ export default {
         // issued for the old address must not validate the new one (the new
         // address could belong to someone else and become a Google-link anchor).
         const emailChanged = email !== session.user.email;
+        const previousEmail = session.user.email;
         // A stolen session must not be able to move the account onto an address
         // the attacker controls: that turns session theft into a permanent
-        // takeover (change the email, then use "forgot password"). Require the
-        // current password, the same rule the self-delete and password-change
-        // routes already apply. OAuth-only accounts (has_password = 0) keep
-        // working — they have no password to ask for.
-        if (emailChanged && Number(session.user.has_password ?? 1) === 1) {
-          if (!await passwordMatches(String(body.currentPassword || body.password || ""), session.user.password_salt, session.user.password_hash)) {
-            return json({ error: "Current password is incorrect" }, 401, origin, log);
+        // takeover (change the email, then use "forgot password"). An account
+        // with a password proves it the way the self-delete and password-change
+        // routes already do. An account without one has nothing to ask for, so
+        // it proves the address it already holds with a code mailed to that
+        // address — otherwise a Google-only account could be moved onto an
+        // attacker's inbox with nothing but a stolen session, and once a code
+        // login exists that address is a permanent way back in.
+        if (emailChanged) {
+          if (Number(session.user.has_password ?? 1) === 1) {
+            if (!await passwordMatches(String(body.currentPassword || body.password || ""), session.user.password_salt, session.user.password_hash)) {
+              return json({ error: "Current password is incorrect" }, 401, origin, log);
+            }
+          } else {
+            const proof = await spendLoginCode(env.DB, { userId: session.user.id, purpose: "verify_address", code: normalizeLoginCode(body.addressCode), nowMs: now() });
+            if (!proof.ok) return json({ error: "Enter the code we sent to your current email address", code: "address_code_required" }, 401, origin, log);
           }
         }
         try { await env.DB.prepare("UPDATE users SET display_name = ?, email = ?, email_verified_at = ?, updated_at = ? WHERE id = ?").bind(displayName, email, emailChanged ? null : session.user.email_verified_at ?? null, now(), session.user.id).run(); } catch { return json({ error: "That email is already in use" }, 409, origin, log); }
-        // A changed address must be re-verified before the next password
-        // login — send the link now so the user isn't locked out without one.
-        if (emailChanged && email) await issueVerifyEmail(env, session.user.id, email, true);
+        if (emailChanged) {
+          // The previous owner is told, and every other device is signed out:
+          // moving the address moves who can recover the account. A failure to
+          // deliver the notice must not undo a change that already landed, so
+          // it is logged, not thrown.
+          if (previousEmail) {
+            try {
+              const notice = addressChangedEmail(email ?? "");
+              await sendEmail(emailEnv(env), env.DB, { to: previousEmail, subject: "Your Osler email address was changed", text: notice.text, html: notice.html });
+            } catch (error) {
+              console.error("address-change notice failed:", error);
+            }
+          }
+          await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND id != ?").bind(now(), session.user.id, session.sessionId).run();
+          await revokeOtherRefreshTokens(env, session.user.id, body.refreshToken, session.sessionId);
+          // A changed address must be re-verified before the next password
+          // login — send the link now so the user isn't locked out without one.
+          if (email) await issueVerifyEmail(env, session.user.id, email, true);
+        }
         return json(await accountPayload(env, await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>()), 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/account/reset/request") {
@@ -13358,7 +13484,16 @@ export default {
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         if (!validPassword(body.password)) return json({ error: "Password must be at least 8 characters with 2 character classes" }, 400, origin, log);
-        if (Number(session.user.has_password ?? 1) === 1 && !await passwordMatches(String(body.currentPassword || ""), session.user.password_salt, session.user.password_hash)) return json({ error: "Current password is incorrect" }, 401, origin, log);
+        if (Number(session.user.has_password ?? 1) === 1) {
+          if (!await passwordMatches(String(body.currentPassword || ""), session.user.password_salt, session.user.password_hash)) return json({ error: "Current password is incorrect" }, 401, origin, log);
+        } else {
+          // Setting the FIRST password on an account that has none is the other
+          // way a stolen session becomes permanent: a password outlives the
+          // session that set it. Prove the address first, the same way an
+          // address change does.
+          const proof = await spendLoginCode(env.DB, { userId: session.user.id, purpose: "verify_address", code: normalizeLoginCode(body.addressCode), nowMs: now() });
+          if (!proof.ok) return json({ error: "Enter the code we sent to your email address", code: "address_code_required" }, 401, origin, log);
+        }
         const password = await passwordHash(body.password);
         await env.DB.batch([
           env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), session.user.id),
