@@ -49,6 +49,11 @@ counter, so a runaway agent hits the real edge limit.
 | edit, submit, and delete own non-published objects | touch users, stats, sessions |
 | submit own drafts to the review queue | |
 
+A submitted pack's pending copy is a snapshot. An author editing their own
+submission while it is under review moves that snapshot with the draft, in the
+same call; if the snapshot cannot be written the call fails with a reason rather
+than leaving the reviewer on an older candidate.
+
 Submitted packs land in `status = "pending"` and must be approved by an admin
 (role `admin`) through the web admin panel's review queue before students see
 anything — **for a content_admin-scoped token**. Prefer the bulk siblings
@@ -255,7 +260,7 @@ Authoring surface (default `content_admin` scope):
 | `validate_content` | Server-side schema validation (all 8 engine types), inline, staged, or stored |
 | `bulk_validate` | Validate up to 20 stored drafts with per-pack content counts |
 | `duplicate_content_object` | Remix any readable pack into your own new draft (body + assets) |
-| `submit_for_review` / `bulk_submit_for_review` | Draft(s) → pending approval queue (up to 20 in bulk) |
+| `submit_for_review` / `bulk_submit_for_review` | Draft(s) → pending approval queue (up to 20 in bulk). Editing a pack that is already pending is allowed for its author: the edit writes the draft AND the review candidate in the same call (`duringReview: true`), so a reviewer never approves a candidate that differs from what the author submitted |
 | `get_object_diff` | Draft vs pending vs published side by side (capped per slot, `maxChars: 0` for full text) |
 | `list_review_queue` | Pending (or rejected) items awaiting triage |
 | `parse_pdf` | Extract page-by-page text from an inline PDF (base64, ≤20 MB) |
@@ -354,10 +359,18 @@ back, an OSCE station's hidden profile and rubric, and a written prompt's model
 answer never enter the index, so a station cannot be found by searching its
 diagnosis.
 
-Two categories are deliberately out. `library` needs a chunking decision — a
-long article split into chunks changes what a hit opens and what a snippet
-means. `written` has no student route that opens a pack by uid, so a hit would
-have nowhere to go.
+Two categories are deliberately out, and this is a decision rather than an
+omission — do not "fix" it without asking:
+
+- `library` is **titles only**. Articles are not in the full-text index, by
+  decision: indexing an article body means chunking a long document, which
+  changes what a hit opens and what a snippet means. A library search result
+  stays a title match, which is what the app already does. `SEARCH_EXCLUDED` in
+  `search-index.ts` refuses the category at the top of the extractor, so no
+  future extractor can index article text by accident, and a test feeds an
+  article-shaped document through it to prove it yields nothing.
+- `written` has no student route that opens a pack by uid, so a hit would have
+  nowhere to go.
 
 Measured cost: about 331 bytes of index per flashcard, 252 per OSCE station and
 260 per question, so a 100-card deck costs ~34 KB of `search_docs`.

@@ -45,6 +45,21 @@ import { DEFAULT_COHORT } from "./tenant";
  *  - `video` / `mixed` / `exam` — no item text of this shape, and exam packs are
  *    never public content. */
 export const SEARCH_CATEGORIES = ["qbank", "flashcard", "osce"] as const;
+
+/**
+ * Categories that are NEVER indexed, whatever their documents contain.
+ *
+ * This is a decision, not an omission: library articles are searchable by TITLE
+ * only (the manifest title, which the app already matches client-side), and his
+ * reason is that indexing an article body would mean chunking a long document,
+ * which changes what a hit opens and what a snippet means.
+ *
+ * The check is deliberately at the top of extractPackDocuments rather than
+ * inside each extractor: it must hold even if someone later adds an extractor
+ * that would happily read an article's `content`, `body` or `markdown` field.
+ * A category listed here produces no documents by any path.
+ */
+export const SEARCH_EXCLUDED = ["library", "written"] as const;
 export type SearchCategory = (typeof SEARCH_CATEGORIES)[number];
 
 /** Per-pack ceilings. A pack larger than this is indexed up to the cap and the
@@ -426,6 +441,8 @@ export function extractPackDocuments(
   data: any,
   meta: { category: string; packUid: string; packTitle: string; lang: string | null },
 ): SearchDocInput[] {
+  // No path to the index from an excluded category — see SEARCH_EXCLUDED.
+  if ((SEARCH_EXCLUDED as readonly string[]).includes(meta.category)) return [];
   const docs: SearchDocInput[] = [];
   const push = (doc: SearchDocInput | null) => {
     if (!doc) return;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { SEARCH_CATEGORIES, extractPackDocuments, deckItemDoc } from "../search-index";
+import { SEARCH_CATEGORIES, SEARCH_EXCLUDED, extractPackDocuments, deckItemDoc } from "../search-index";
 
 // Slice: the index covers flashcards and OSCE stations as well as questions.
 // The guards that matter are (a) a hit says what it opens, because a card and a
@@ -109,5 +109,34 @@ describe("index size cost", () => {
 
   it("returns nothing for an empty face rather than a blank hit", () => {
     expect(deckItemDoc({ kind: "card", category: "flashcard", packUid: "p", packTitle: "t", itemId: "c", itemIndex: 1, title: "   " })).toBeNull();
+  });
+});
+
+describe("library stays title-only, by decision", () => {
+  // An article-shaped document: title plus a long body in the fields an article
+  // actually uses. Under the library category it must produce nothing at all,
+  // so no future extractor can quietly index article text.
+  const article = {
+    title: "Approach to chest pain",
+    body: "A long article body about risk stratification",
+    content: "More article text",
+    markdown: "# Approach to chest pain",
+    sections: [{ heading: "History", text: "Ask about radiation" }],
+  };
+
+  it("lists library as excluded rather than simply absent", () => {
+    expect([...SEARCH_EXCLUDED]).toContain("library");
+    expect([...SEARCH_CATEGORIES]).not.toContain("library");
+  });
+
+  it("produces no documents for a library pack, whatever fields it carries", () => {
+    expect(extractPackDocuments(article, { category: "library", packUid: "pk-1", packTitle: "Library", lang: "en" })).toEqual([]);
+    expect(extractPackDocuments({ ...article, questions: [{ id: "q", question: "stem" }] }, { category: "library", packUid: "pk-1", packTitle: "Library", lang: "en" })).toEqual([]);
+  });
+
+  it("never reads a generic body field into a document that IS indexed", () => {
+    const docs = extractPackDocuments({ questions: [{ id: "q1", question: "Stem", body: "SECRET BODY", content: "SECRET CONTENT" }] }, meta("qbank"));
+    const haystack = `${docs[0].title} ${docs[0].body} ${docs[0].snippet}`;
+    expect(haystack).not.toContain("SECRET");
   });
 });
