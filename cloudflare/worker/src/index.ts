@@ -181,7 +181,7 @@ import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, GUEST_TOKEN_TTL_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, billingSettings, cohortSettings, allowedOrigins, emailProviderChoice } from "./worker-plan";
-import { DEFAULT_ALLOWANCE, capWindows } from "./ai-policy";
+import { DEFAULT_ALLOWANCE, capWindows, geminiEndpointAllowed } from "./ai-policy";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
@@ -1878,7 +1878,13 @@ async function dispatchWebhook(env: Env, event: string, payload: Record<string, 
       if (signature) wHeaders["x-osler-signature"] = signature;
       const doFire = async (attempt: number): Promise<void> => {
         try {
-          const res = await fetch(hook.url, { method: "POST", headers: wHeaders, body: wBody });
+          // `redirect: "manual"` on purpose: the host was vetted when the hook was
+          // SAVED (isSafeWebhookUrl), and a followed redirect would re-target
+          // the request after that check — a public host can 302 to
+          // http://169.254.169.254/ or to a self-hosted box's loopback, which
+          // is exactly the address class the save-time check refuses. A 3xx is
+          // treated like any other non-ok answer: retried, then given up on.
+          const res = await fetch(hook.url, { method: "POST", headers: wHeaders, body: wBody, redirect: "manual" });
           if (!res.ok && attempt < 3) {
             await new Promise(r => setTimeout(r, Math.pow(2, attempt) * 1000));
             return doFire(attempt + 1);
@@ -12867,7 +12873,12 @@ export default {
         if (!decryptedKey) return json({ error: "No Gemini API key saved" }, 400, origin, log);
         const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
-        const endpoint = typeof body.endpoint === "string" ? body.endpoint : "generateContent";
+        // The endpoint is interpolated into the upstream URL (`models/<m>:<endpoint>`),
+        // so it is an allowlist, not free text: an unchecked value lets a caller
+        // aim the instance's fetch (and their own key) at any path on the gateway
+        // host. Unknown values fall back to the endpoint every current caller
+        // uses rather than 400ing a client that sends something harmless.
+        const endpoint = geminiEndpointAllowed(body.endpoint) ? body.endpoint : "generateContent";
         const model = (typeof body.model === "string" && body.model.trim()) || row.gemini_model || "gemini-3.5-flash-lite";
         if (!/^[a-zA-Z0-9._-]+$/.test(model)) return json({ error: "Invalid model name" }, 400, origin, log);
         // Optional AI Gateway base (BYOK/passthrough): the USER key is still

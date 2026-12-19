@@ -1,0 +1,64 @@
+// Two browser-plane holes, each pinned by the property that closes it.
+//
+// 1. The webhook dispatcher followed redirects. The destination host is vetted
+//    when the hook is SAVED (`isSafeWebhookUrl` refuses localhost, private
+//    ranges and numeric IP encodings), and a followed 302 re-targets the
+//    request after that check — a public host can answer `Location:
+//    http://169.254.169.254/` and the Worker would fetch it.
+//
+// 2. The Gemini proxy interpolated the caller's `endpoint` into the upstream
+//    URL (`${gatewayBase}/models/${model}:${endpoint}`) with no allowlist, so
+//    the caller chose the path the Worker fetched, with their key attached.
+
+import { describe, expect, it } from "vitest";
+import { GEMINI_ENDPOINTS, geminiEndpointAllowed } from "../ai-policy";
+// Source as text, the same way media-token-scope.test.ts reads it: these are
+// properties of the call site, not of a runtime import.
+import indexSource from "../index.ts?raw";
+
+describe("webhook dispatch does not follow redirects", () => {
+  it("passes redirect: \"manual\" to the hook fetch", () => {
+    const call = indexSource.match(/await fetch\(hook\.url, \{[^}]*\}\)/s)?.[0] ?? "";
+    expect(call).toContain('redirect: "manual"');
+  });
+
+  it("still retries and gives up the same way a non-ok answer does", () => {
+    // A manual redirect surfaces as a 3xx Response, so the existing `!res.ok`
+    // retry path is what handles it — no separate branch to drift.
+    expect(indexSource).toMatch(/if \(!res\.ok && attempt < 3\)/);
+  });
+});
+
+describe("the Gemini proxy endpoint is an allowlist", () => {
+  it("accepts exactly the endpoints the app calls", () => {
+    for (const endpoint of ["generateContent", "streamGenerateContent", "countTokens", "embedContent"]) {
+      expect(geminiEndpointAllowed(endpoint)).toBe(true);
+    }
+    expect([...GEMINI_ENDPOINTS]).toHaveLength(4);
+  });
+
+  it("refuses anything that could aim the fetch at another path", () => {
+    for (const bad of [
+      "",
+      "generateContent/../../../admin",
+      "generateContent?key=x",
+      "../models/other:generateContent",
+      "https://evil.example/x",
+      "constructor",
+      "__proto__",
+      "toString",
+      null,
+      undefined,
+      42,
+      { endpoint: "generateContent" },
+    ]) {
+      expect(geminiEndpointAllowed(bad as never)).toBe(false);
+    }
+  });
+
+  it("is the check the route actually uses", () => {
+    // A route that reads body.endpoint without the guard is the regression
+    // this pins; the fallback keeps a harmless unknown value from 400ing.
+    expect(indexSource).toContain("geminiEndpointAllowed(body.endpoint) ? body.endpoint : \"generateContent\"");
+  });
+});

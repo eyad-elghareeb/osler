@@ -352,3 +352,26 @@ export function toMicroUsd(usd: number): number {
 export function fromMicroUsd(micro: number): number {
   return Math.round(micro) / 1_000_000;
 }
+
+/**
+ * The Gemini REST endpoints this worker is willing to call upstream.
+ *
+ * `POST /v1/account/gemini/proxy` builds its target URL by interpolating the
+ * caller's `endpoint` into `${gatewayBase}/models/${model}:${endpoint}`, so an
+ * unchecked value lets a caller aim that fetch at any path on the gateway host
+ * (with the user's own key attached). The list is the whole set the app uses:
+ * `generateContent` for grading and one-shot asks, `streamGenerateContent` for
+ * the assistant, and the two token/embedding calls an instance may enable.
+ */
+export const GEMINI_ENDPOINTS = [
+  "generateContent",
+  "streamGenerateContent",
+  "countTokens",
+  "embedContent",
+] as const;
+
+/** True only for one of the endpoints above. Anything else — a path
+ *  fragment, a query, an absolute URL, a prototype key — is refused. */
+export function geminiEndpointAllowed(endpoint: unknown): endpoint is (typeof GEMINI_ENDPOINTS)[number] {
+  return typeof endpoint === "string" && (GEMINI_ENDPOINTS as readonly string[]).includes(endpoint);
+}
