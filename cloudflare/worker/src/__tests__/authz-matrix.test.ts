@@ -46,6 +46,9 @@ const EXAM_B = `exam-b-${crypto.randomUUID()}`;
 const ATTEMPT_B = `attempt-b-${crypto.randomUUID()}`;
 const ATTEMPT_C = `attempt-c-${crypto.randomUUID()}`;
 const ATTEMPT_D = `attempt-d-${crypto.randomUUID()}`;
+const THREAD_A = "thread-a-matrix";
+const THREAD_B = "thread-b-matrix";
+const THREAD_B_TOKEN = "support-token-b-0123456789";
 const BANK_2027 = `bank2027${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 
 const CONFIG = JSON.stringify({ site: { name: "Osler" }, worker: { access: { mode: "open" }, cohorts: { default: "default", hosts: { "d2027.example.com": "2027" } } } });
@@ -125,6 +128,17 @@ async function seed() {
   await db.prepare(`CREATE TABLE IF NOT EXISTS question_banks (id TEXT PRIMARY KEY, slug TEXT, name TEXT, db_binding TEXT, table_name TEXT, media_prefix TEXT, status TEXT, created_at INTEGER, updated_at INTEGER, created_by TEXT, cohort_id TEXT NOT NULL DEFAULT 'default')`).run();
   await db.prepare("INSERT OR REPLACE INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
     .bind(BANK_2027, BANK_2027, "2027 bank", "DB", "bank_q_2027", "content/qbank/", "draft", t, t, principals.admin.id, "2027").run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS support_threads (id TEXT PRIMARY KEY, user_id TEXT, username TEXT, access_token_hash TEXT, source TEXT NOT NULL, category TEXT NOT NULL, subject TEXT NOT NULL, context TEXT, status TEXT NOT NULL DEFAULT 'open', version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, resolved_at INTEGER, deleted_at INTEGER)`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS support_tickets (id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT, username TEXT, source TEXT NOT NULL, category TEXT NOT NULL, subject TEXT NOT NULL, message TEXT NOT NULL, context TEXT, status TEXT NOT NULL DEFAULT 'open', reply TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, resolved_at INTEGER)`).run();
+  await db.prepare("INSERT OR REPLACE INTO support_tickets (id, user_id, username, source, category, subject, message, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?, 'open', ?, ?)")
+    .bind("ticket-a", principals.studentA.id, "studentA", "qbank", "bug", "A private ticket", "body", t, t).run();
+  await db.prepare("INSERT OR REPLACE INTO support_tickets (id, user_id, username, source, category, subject, message, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?, 'open', ?, ?)")
+    .bind("ticket-b", principals.studentB.id, "studentB", "qbank", "bug", "B private ticket", "body", t, t).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, author_type TEXT NOT NULL, author_id TEXT, message TEXT NOT NULL, created_at INTEGER NOT NULL, deleted_at INTEGER)`).run();
+  await db.prepare("INSERT OR REPLACE INTO support_threads (id, user_id, username, access_token_hash, source, category, subject, status, version, created_at, updated_at) VALUES (?,?,?,?,?,?,?, 'open', 1, ?, ?)")
+    .bind(THREAD_A, principals.studentA.id, "studentA", null, "web", "bug", "A private ticket", t, t).run();
+  await db.prepare("INSERT OR REPLACE INTO support_threads (id, user_id, username, access_token_hash, source, category, subject, status, version, created_at, updated_at) VALUES (?,?,?,?,?,?,?, 'open', 1, ?, ?)")
+    .bind(THREAD_B, principals.studentB.id, "studentB", await sha256b64(THREAD_B_TOKEN), "web", "bug", "B private ticket", t, t).run();
 
   // Exam + one submitted attempt owned by studentA.
   await ensureExamSchema(testEnv as any);
@@ -1325,6 +1339,40 @@ describe("AI routes", () => {
     expect([401, 403]).not.toContain(conversation.status);
   });
 
+  it("a student over the daily allowance is refused before any model call", async () => {
+    const calls: string[] = [];
+    const aiEnv = {
+      ...env,
+      AI_SERVICE: {
+        fetch: async (input: any) => {
+          const u = typeof input === "string" ? input : String(input?.url ?? "");
+          calls.push(u);
+          if (u.includes("/keys/instance")) return new Response(JSON.stringify({ providers: ["deepseek"] }), { status: 200 });
+          return new Response(JSON.stringify({ ok: true, text: "model answer" }), { status: 200 });
+        },
+      },
+    } as any;
+    await testEnv.DB.prepare("CREATE TABLE IF NOT EXISTS daily_counters (name TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (name, day))").run();
+    const day = new Date().toISOString().slice(0, 10);
+    await testEnv.DB.prepare("INSERT OR REPLACE INTO daily_counters (name, day, n) VALUES (?,?,?)")
+      .bind(`ai_tokens_inst:${principals.studentA.id}`, day, 60_000).run();
+
+    const res = await worker.fetch(new Request("https://worker.example/v1/ai/chat", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${tokens.studentA}`, "content-type": "application/json" },
+      body: JSON.stringify({ feature: "tutor", messages: [{ role: "user", content: "explain preload" }] }),
+    }), aiEnv, ctx);
+    const text = await res.text();
+    console.log(`[ai] over-allowance chat -> ${res.status} ${text.slice(0, 160)}`);
+    expect(res.status).toBe(429);
+    expect(text).toContain("ai_allowance_reached");
+    // Nothing but the key lookup reached the AI service: the refusal happened
+    // before the request was built, so no tokens were spent discovering it.
+    const completions = calls.filter((c) => !c.includes("/keys/"));
+    console.log(`[ai] model calls attempted while over allowance: ${completions.length}`);
+    expect(completions.length).toBe(0);
+  });
+
   it("one user's conversation is not readable under another user's session", async () => {
     const id = "matrix-shared";
     const put = await call(env, "contentAdmin", "PUT", `/v1/admin/ai/assistant/conversation?conversation=${id}`, {
@@ -1341,4 +1389,38 @@ describe("AI routes", () => {
     console.log(`[ai] admin reads the same conversation id -> ${other.status} ${other.text.slice(0, 120)}`);
     expect(other.text).not.toContain("private question");
   });
+});
+
+describe("support write and read paths", () => {
+  it("another student's thread is not readable without its access token", async () => {
+    const bare = await call(env, "studentA", "GET", `/v1/support/threads/${THREAD_B}`);
+    console.log(`[support] studentA reads B's thread without a token -> ${bare.status} ${bare.text.slice(0, 100)}`);
+    expect(bare.text).not.toContain("B private ticket");
+
+    const wrong = await worker.fetch(new Request(`https://worker.example/v1/support/threads/${THREAD_B}`, {
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${tokens.studentA}`, "x-support-token": "not-the-token" },
+    }), env, ctx);
+    const wrongText = await wrong.text();
+    console.log(`[support] studentA reads B's thread with a wrong token -> ${wrong.status}`);
+    expect(wrongText).not.toContain("B private ticket");
+  });
+
+  it("the owner reads their own thread, and the holder of the access token reads it as a guest", async () => {
+    const owner = await call(env, "studentB", "GET", `/v1/support/threads/${THREAD_B}`);
+    console.log(`[support] owner reads own thread -> ${owner.status} ${owner.text.slice(0, 100)}`);
+    expect(owner.status).toBe(200);
+    expect(owner.text).toContain("B private ticket");
+
+    const withToken = await worker.fetch(new Request(`https://worker.example/v1/support/threads/${THREAD_B}`, {
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "x-support-token": THREAD_B_TOKEN },
+    }), env, ctx);
+    const tokenText = await withToken.text();
+    console.log(`[support] anonymous caller with the access token -> ${withToken.status}`);
+    expect(withToken.status).toBe(200);
+    expect(tokenText).toContain("B private ticket");
+  });
+
+  // Not driven yet: the ticket LIST and the guest CREATE need the legacy
+  // support_tickets/support_messages fixture finished (the handler writes
+  // columns this harness does not model yet). Both are open work, not passes.
 });
