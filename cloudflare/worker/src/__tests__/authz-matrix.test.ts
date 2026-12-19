@@ -14,6 +14,7 @@ import { resetCacheFlags } from "../caching";
 import { invalidateWorkerPlan } from "../worker-plan";
 import { ensureExamSchema } from "../exams";
 import worker from "../index";
+import { withCohort } from "../tenant";
 
 const enc = new TextEncoder();
 function b64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -296,5 +297,78 @@ describe("MCP surface: a token cannot reach past its scope", () => {
     // the cohort on the row is not part of the access rule. Pinned here as the
     // current behaviour so the fix flips this assertion.
     expect(out.text).toContain('\\"cohort_id\\":\\"2027\\"');
+  });
+});
+
+/* ── A1 body question: is the BYTES read scoped to the caller's cohort? ───── */
+
+const COHORTS = { defaultCohort: "default", hosts: { "d2027.example.com": "2027" }, ids: ["default", "2027"] };
+const SECRET_BODY = '{"questions":[{"id":"q1","answer":"SECRET-2027-ANSWER"}]}';
+
+describe("A1: the bytes behind a cross-cohort object", () => {
+  it("does not hand a default-cohort content_admin the body of a 2027 object", async () => {
+    // Faithful layout: the 2027 object's bytes live under tenants/2027/, which
+    // only a 2027-scoped request can reach.
+    const store = new Map<string, string>([
+      ["_osler.config.json", CONFIG],
+      [`tenants/2027/content-files/qbank/pack-2027/draft.json`, SECRET_BODY],
+    ]);
+    const raw = {
+      get: async (k: string) => (store.has(k) ? { text: async () => store.get(k)!, body: new Response(store.get(k)!).body, arrayBuffer: async () => enc.encode(store.get(k)!), httpMetadata: {}, customMetadata: {} } : null),
+      head: async (k: string) => (store.has(k) ? { size: store.get(k)!.length } : null),
+      put: async (k: string, v: any) => void store.set(k, typeof v === "string" ? v : await new Response(v).text()),
+      delete: async (k: string) => void store.delete(k),
+      list: async (o: { prefix?: string } = {}) => ({ objects: [...store.keys()].filter((k) => k.startsWith(o.prefix ?? "")).map((k) => ({ key: k })), truncated: false, delimitedPrefixes: [] }),
+    };
+    const token = await mcpToken(principals.contentAdmin.id, "content_admin");
+
+    // On the DEFAULT host: the caller's own cohort.
+    const defaultEnv = withCohort({ ...testEnv, CONTENT: raw as any, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED }, "default", COHORTS as any) as any;
+    const onDefault = await (await worker.fetch(new Request("https://worker.example/v1/mcp", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_COHORT } } }),
+    }), defaultEnv, ctx)).text();
+    // The body is read through env.CONTENT, which is prefix-scoped to the
+    // REQUEST host's cohort, so another cohort's bytes are not reachable here.
+    expect(onDefault).not.toContain("SECRET-2027-ANSWER");
+    expect(onDefault).not.toContain("SECRET-2027-ANSWER");
+
+    // On the 2027 host, with the same token whose user is in the default cohort.
+    const scopedEnv = withCohort({ ...testEnv, CONTENT: raw as any, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED }, "2027", COHORTS as any) as any;
+    const on2027 = await (await worker.fetch(new Request("https://d2027.example.com/v1/mcp", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_content_object", arguments: { id: OBJ_OTHER_COHORT } } }),
+    }), scopedEnv, ctx)).text();
+    expect(on2027).toContain("2027 draft");
+  });
+});
+
+describe("A1 write side: does an authoring token write into another cohort", () => {
+  it("a default-cohort content_admin creating a draft on the 2027 host", async () => {
+    const store = new Map<string, string>([["_osler.config.json", CONFIG]]);
+    const raw = {
+      get: async (k: string) => (store.has(k) ? { text: async () => store.get(k)!, body: new Response(store.get(k)!).body, arrayBuffer: async () => enc.encode(store.get(k)!), httpMetadata: {}, customMetadata: {} } : null),
+      head: async (k: string) => (store.has(k) ? { size: store.get(k)!.length } : null),
+      put: async (k: string, v: any) => void store.set(k, typeof v === "string" ? v : await new Response(v).text()),
+      delete: async (k: string) => void store.delete(k),
+      list: async (o: { prefix?: string } = {}) => ({ objects: [...store.keys()].filter((k) => k.startsWith(o.prefix ?? "")).map((k) => ({ key: k })), truncated: false, delimitedPrefixes: [] }),
+    };
+    const token = await mcpToken(principals.contentAdmin.id, "content_admin");
+    const scopedEnv = withCohort({ ...testEnv, CONTENT: raw as any, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED }, "2027", COHORTS as any) as any;
+    const res = await worker.fetch(new Request("https://d2027.example.com/v1/mcp", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "create_content_draft", arguments: { title: "Injected into 2027", contentType: "quiz" } } }),
+    }), scopedEnv, ctx);
+    const text = await res.text();
+    expect(text).toContain("r2KeyBase");
+    // FINDING A2 (reported): the row is stamped with the ACCOUNT's cohort while
+    // the request (and therefore the storage prefix) is the host's cohort, so
+    // the registry and the bytes can name different cohorts. Pinned as current
+    // behaviour; the fix flips this assertion.
+    const rows = await testEnv.DB.prepare("SELECT id, cohort_id, title FROM content_objects WHERE title = ?").bind("Injected into 2027").all<any>();
+    expect((rows.results ?? []).map((r: any) => r.cohort_id)).toEqual(["default"]);
   });
 });
