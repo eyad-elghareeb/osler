@@ -119,6 +119,17 @@ image redirect. A request with no `Origin` header (curl, a health check, a cron
 poke) keeps the primary origin, exactly as before, because there is no browser
 session to protect.
 
+**A credential belongs to the cohort that minted it.** A guest credential and a
+media token both carry a cohort, and the content gate accepts either on that
+claim alone — a guest has no account for it to consult. So the mint is where the
+rule has to hold: a device renewing 2026's credential on 2027's host, or a
+student signed in to 2026 asking 2027 for a media token, is refused rather than
+handed a credential re-stamped for the host it asked. Staff mint anywhere,
+because they read across cohorts; a student mints on their own cohort's host and
+on the default host, which is where the gate admits them. The refusal is one
+sentence, the same for a guest and a session, so it is not an oracle for which
+cohorts exist.
+
 **One canonical auth host.** Google redirects to `<WORKER_URL>/v1/auth/google/callback`,
 which is the Worker's own hostname, never a cohort's. The cohort a student came
 from rides the OAuth state as the return URL, which is validated against the

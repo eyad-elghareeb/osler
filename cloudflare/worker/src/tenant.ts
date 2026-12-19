@@ -117,6 +117,36 @@ export function cohortClaimMatches(claimed: string | null | undefined, current: 
 }
 
 /**
+ * May this identity be handed a credential stamped with the request's cohort?
+ *
+ * Minting re-stamps the cohort of the host that served the request onto the
+ * credential, so the mint is the one place where a credential for one cohort
+ * can become a credential for another. A student signed in to 2026 who asks a
+ * 2027 host for a media token would otherwise be handed one that opens 2027 —
+ * and the content gate accepts a media token on its cohort claim alone, so it
+ * would never look at that student's cohort again. Same for a guest credential
+ * renewed on the wrong host: a week-long credential, re-stamped.
+ *
+ * The rule is the one the content gate already applies, asked one step earlier:
+ * staff read across cohorts, a guest belongs to the cohort it was minted for,
+ * and a student belongs to the cohort on their account.
+ */
+export function mayMintForCohort(input: {
+  staff: boolean;
+  kind: "guest" | "session";
+  /** The cohort the credential or the account already carries. Null means a
+   *  credential minted before cohorts existed, which is the default cohort. */
+  cohort: string | null | undefined;
+  current: string;
+  instanceDefault?: string;
+}): boolean {
+  const instanceDefault = input.instanceDefault ?? DEFAULT_COHORT;
+  if (input.staff) return true;
+  if (input.kind === "guest") return cohortClaimMatches(input.cohort, input.current, instanceDefault);
+  return studentCohortAllowed(input.cohort, input.current, instanceDefault);
+}
+
+/**
  * The cohort part of a content search's WHERE clause.
  *
  * `GET /v1/search` reads the content registry by title, and the registry is

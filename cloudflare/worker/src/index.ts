@@ -123,7 +123,7 @@ import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, cohortSettings, allowedOrigins } from "./worker-plan";
-import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, contentSearchCohortScope, hostSetOf, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
+import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, contentSearchCohortScope, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import {
   accessPreview,
   claimInviteUse,
@@ -4788,6 +4788,12 @@ async function handleSearch(request: Request, env: Env, session: Session, log: L
 }
 
 /* ── Analytics helpers ── */
+
+/** What a caller is told when the credential it presented belongs to another
+ *  cohort than the host it is asking. Deliberately the same sentence for a
+ *  guest credential and a session: it is not an oracle for which cohort exists
+ *  or which one the caller is in. */
+const COHORT_CREDENTIAL_REFUSED = "This credential is for a different cohort";
 
 const ANALYTICS_VALID_EVENT_TYPES = new Set([
   "page_view", "web_vital", "js_error", "api_call", "route_change", "ping",
@@ -12007,6 +12013,7 @@ export default {
           const settings = accessSettings();
           return json({ error: settings.emailRequired ? EMAIL_REQUIRED_GUEST_MESSAGE : "This instance is invite-only. Ask for an invite to read content." }, 403, origin, log);
         }
+        let mintSession: SessionRow | null = null;
         if (!renewing && env.TURNSTILE_ENABLED === "true") {
           // A signed-in student is not a bot and has no widget to solve: the
           // guest challenge exists for callers with no credential at all. The
@@ -12015,11 +12022,29 @@ export default {
           // got 401 on every pack and every image. A session is proof enough —
           // the same shape /v1/guest/presence already uses. Turnstile still
           // gates every caller that has neither a credential nor a session.
-          const mintSession = await requireUser(request, env, ctx).catch(() => null);
+          mintSession = await requireUser(request, env, ctx).catch(() => null);
           if (!mintSession) {
             const turnstileToken = typeof body?.turnstileToken === "string" ? body.turnstileToken : undefined;
             if (!await verifyTurnstile(turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
           }
+        }
+        // The credential is stamped with THIS host's cohort, so this is the one
+        // place where a credential for one cohort could become a credential for
+        // another: a device renewing 2026's credential on 2027's host, or a
+        // student signed in to 2026 asking 2027 for one. Refuse rather than
+        // re-stamp — the cohort a credential carries is the cohort it was
+        // minted for, and the content gate trusts that claim on its own.
+        if (renewing || mintSession) {
+          const identity = renewing
+            ? { kind: "guest" as const, cohort: renewing.cohort }
+            : { kind: "session" as const, cohort: mintSession!.user.cohort_id };
+          const allowed = mayMintForCohort({
+            staff: !renewing && isAdminOrContent(mintSession),
+            ...identity,
+            current: env.COHORT ?? DEFAULT_COHORT,
+            instanceDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
+          });
+          if (!allowed) return json({ error: COHORT_CREDENTIAL_REFUSED }, 403, origin, log);
         }
         // A renewal keeps the presented credential's contributor id, so stats
         // dedup and presence see one stable guest per device (see mintGuestToken).
@@ -12057,6 +12082,19 @@ export default {
         const mediaGuest = await verifyGuestToken(env, guestTokenFromRequest(request, url));
         const mediaSession = mediaGuest ? null : await requireUser(request, env, ctx).catch(() => null);
         if (!mediaGuest && !mediaSession) return json({ error: "Authentication required" }, 401, origin, log);
+        // Same rule as the guest mint: the token is stamped with this host's
+        // cohort, and the content gate accepts a media token on that claim
+        // alone — so a token minted here has to be one this identity could have
+        // read with. Without this, a student signed in to one cohort could mint
+        // a media token on another cohort's host and read it.
+        const mediaAllowed = mayMintForCohort({
+          staff: isAdminOrContent(mediaSession),
+          kind: mediaGuest ? "guest" : "session",
+          cohort: mediaGuest ? mediaGuest.cohort : mediaSession!.user.cohort_id,
+          current: env.COHORT ?? DEFAULT_COHORT,
+          instanceDefault: env.COHORT_DEFAULT ?? DEFAULT_COHORT,
+        });
+        if (!mediaAllowed) return json({ error: COHORT_CREDENTIAL_REFUSED }, 403, origin, log);
         // A guest keeps its contributor id, the same rule the renewal follows,
         // so stats dedup and presence still see one guest per device.
         const mintedMedia = await mintMediaToken(env, undefined, mediaGuest?.aid, env.COHORT);

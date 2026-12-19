@@ -77,6 +77,7 @@
     "test:cohort-origins": "node scripts/test-cohort-origins.mjs",
     "test:email-required": "node scripts/test-email-required.mjs",
     "test:search-cohorts-scope": "node scripts/test-search-scope-cohorts.mjs",
+    "test:cohort-mint": "node scripts/test-cohort-credential-mint.mjs",
     "test:sync-protocol": "node scripts/test-sync-protocol.mjs",
     "test:shortcuts": "node scripts/test-shortcuts.mjs",
     "test:reader-display": "node scripts/test-reader-display.mjs",
