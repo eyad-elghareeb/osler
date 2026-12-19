@@ -115,7 +115,7 @@ log(
 
 /* ── 2. The studio takes the path from the loader, not from a literal ───── */
 
-const studio = fs.readFileSync("src/components/osler/osce-studio.tsx", "utf8");
+const studio = fs.readFileSync("src/components/osler/osce-studio/index.tsx", "utf8");
 log(/loadPackByUid\(\s*uid/.test(studio), "osce-studio opens the deep-linked pack through loadPackByUid()");
 log(
   !/nodeFromPack\(\s*\{[^}]*\bpath:\s*["'`]{2}/.test(studio),

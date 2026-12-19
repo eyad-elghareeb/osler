@@ -844,9 +844,9 @@ Scheduled exams are a **4th tab inside the QBank hub** (`HomeTab = "content" | "
 
 | View | Component | Handles |
 |---|---|---|
-| Quiz/Bank/Written | `src/components/osler/qbank-studio.tsx` (~2,200 lines, plus the tabs under `qbank/`) | Session orchestrator; screens live in `qbank/` |
+| Quiz/Bank/Written | `src/components/osler/qbank-studio/` (~2,290 lines) | Session orchestrator; screens live in `qbank/`, the pack self-loader in `hooks.ts` |
 | Flashcards | `src/components/osler/flashcard-studio/` (~2,810 lines) | Deck browser + spaced repetition; hooks, rate bar and Anki dialog are their own files |
-| OSCE | `src/components/osler/osce-studio.tsx` (~2,610 lines) | Clinical OSCE simulator + AI voice interaction; the debrief is `osce-studio/debrief.tsx` |
+| OSCE | `src/components/osler/osce-studio/` (~2,900 lines) | Clinical OSCE simulator + AI voice interaction; the debrief is its own file |
 | Videos | `src/components/osler/videos-studio/` (~2,430 lines) | Video player with YouTube/Plyr/Invidious; player, controls and thumbnail are their own files |
 
 ### Viewport quirks

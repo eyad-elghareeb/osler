@@ -54,7 +54,7 @@ const base = { sessionId: "s1", questions: [1, 2, 3], startedAt: NOW - 60_000, m
 
 // ── the runner uses it, and says so ────────────────────────────────────────
 {
-  const studio = readFileSync("src/components/osler/qbank-studio.tsx", "utf8");
+  const studio = readFileSync("src/components/osler/qbank-studio/index.tsx", "utf8");
   check(/const decision = decideResume\(candidate as SessionData \| null\)/.test(studio), "the resume path must use the decision");
   check(/if \(decision\.resume && candidate\)/.test(studio), "the gate must come from the decision, not a second copy of the rules");
   check(/decision\.timerLost/.test(studio), "the runner must act on a lost clock");

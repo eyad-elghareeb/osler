@@ -20,7 +20,7 @@ const check = (ok, label) => {
   if (!ok) failures.push(label);
 };
 
-const hub = read("src/components/osler/settings.tsx");
+const hub = read("src/components/osler/settings/index.tsx");
 const page = read("src/app/(app)/settings/page.tsx");
 
 // --- the route must not keep its own list ---------------------------------

@@ -45,12 +45,12 @@ import { loadActiveExam, saveActiveExam, clearActiveExam, examSessionFromState, 
 import { fetchExamAttemptResult, saveExamProgress, submitExamAttempt, CloudApiError } from "@/lib/osler/cloud";
 import { classifyExamWriteFailure } from "@/lib/osler/exam-write-outcome";
 import { examResultReviewSession } from "@/components/osler/exams/exam-result-review";
-import { HomeView } from "./qbank/home-view";
+import { HomeView } from "../qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
 import { UWorldQuizRouter } from "@/components/osler/qbank/uworld/uworld-router";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
-import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer } from "./qbank/shared";
-import { useSelfLoadedPack } from "./qbank-studio/hooks";
+import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore, multiSelectAnswer } from "../qbank/shared";
+import { useSelfLoadedPack } from "./hooks";
 
 
 interface QBankStudioProps {

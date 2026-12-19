@@ -64,7 +64,7 @@ check("network failure stays retryable", classifyExamWriteFailure(undefined, und
 check("unrelated 409 code is not terminal", classifyExamWriteFailure(400, "bad_request"), "retryable");
 
 // The runner has to actually use it, at both write sites.
-const studio = fs.readFileSync("src/components/osler/qbank-studio.tsx", "utf8");
+const studio = fs.readFileSync("src/components/osler/qbank-studio/index.tsx", "utf8");
 
 console.log("qbank-studio wiring");
 check(

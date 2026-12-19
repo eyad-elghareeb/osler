@@ -56,7 +56,7 @@ const SHARED = [
   "src/components/osler/session-start-dialog.tsx",
   "src/components/osler/settings/account-section.tsx",
   "src/components/osler/settings/danger-section.tsx",
-  "src/components/osler/ui-primitives.tsx",
+  "src/components/osler/ui-primitives/index.tsx",
   "src/lib/osler/i18n/en.ts",
   "src/lib/osler/i18n/ar.ts",
   "cloudflare/worker/package.json",

@@ -27,12 +27,12 @@ import { haptic } from "@/lib/osler/native";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
-import { MAX_TURNS, WARN_TURNS, EXAM_TIME, STORAGE, MAP_STEPS, formatTime, timerState, diffClass, userTurnCount, sanitizeModelText, isPediatric, normalizeStation, buildPatientSysPrompt, buildDataInterpSysPrompt, ExamResult, getApiKey, hasApiKey, getLiveModel, dataImageUrl, askPatient, askExaminer, scoreInterview, scoreDataInterpExam, TranscriptEntry, OscePhase } from "./osce/gemini";
-import { nodeFromPack, buildAchievements, launchConfetti, getSpeakerName, OsceStreamBubble } from "./osce/session-utils";
-import { OsceDebrief } from "./osce-studio/debrief";
+import { MAX_TURNS, WARN_TURNS, EXAM_TIME, STORAGE, MAP_STEPS, formatTime, timerState, diffClass, userTurnCount, sanitizeModelText, isPediatric, normalizeStation, buildPatientSysPrompt, buildDataInterpSysPrompt, ExamResult, getApiKey, hasApiKey, getLiveModel, dataImageUrl, askPatient, askExaminer, scoreInterview, scoreDataInterpExam, TranscriptEntry, OscePhase } from "../osce/gemini";
+import { nodeFromPack, buildAchievements, launchConfetti, getSpeakerName, OsceStreamBubble } from "../osce/session-utils";
+import { OsceDebrief } from "./debrief";
 import { reportLiveClose, reportLiveErrorFrame } from "@/lib/osler/osce/live-errors";
-import { DataTablesRenderer, DataImagesRenderer, PrintedMaterialsModal, LiveVoiceOverlay } from "./osce/renderers";
-import { LabValuesSidebar } from "./lazy-tools";
+import { DataTablesRenderer, DataImagesRenderer, PrintedMaterialsModal, LiveVoiceOverlay } from "../osce/renderers";
+import { LabValuesSidebar } from "../lazy-tools";
 import { geminiLiveToken } from "@/lib/osler/gemini-transport";
 
 

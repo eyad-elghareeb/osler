@@ -41,7 +41,7 @@ check("sessionIsExamMode: review, completed, tutor, null are not exam mode",
 // Wiring: the three places read the one list.
 const panel = read("src/components/osler/quiz-settings-panel.tsx");
 const uw = read("src/components/osler/qbank/uworld/uworld-view.tsx");
-const studio = read("src/components/osler/qbank-studio.tsx");
+const studio = read("src/components/osler/qbank-studio/index.tsx");
 check("panel imports the shared list", /from "@\/lib\/osler\/exam-settings"/.test(panel));
 check("panel has no bare `!examMode &&` gates left", !/\{!examMode &&/.test(panel));
 for (const k of ["interfaceMode", "autoSubmit", "autoAdvance", "allowRetry", "confirmFinish", "timerWarnSec"]) {

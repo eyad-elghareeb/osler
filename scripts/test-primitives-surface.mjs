@@ -2,7 +2,7 @@
 /**
  * ui-primitives surface: `npm run test:primitives-surface`.
  *
- * `src/components/osler/ui-primitives.tsx` is the design system's single entry
+ * `src/components/osler/ui-primitives/index.tsx` is the design system's single entry
  * point — 115 files import from it — and it is being split up (the swipeable
  * sheets moved to `ui-primitives/sheets.tsx`). A split is only safe if the
  * public surface stays exactly the same and no moved module is left orphaned,
@@ -22,7 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const BARREL = path.join(ROOT, "src/components/osler/ui-primitives.tsx");
+const BARREL = path.join(ROOT, "src/components/osler/ui-primitives/index.tsx");
 const DIR = path.join(ROOT, "src/components/osler/ui-primitives");
 
 /** The public surface as of the split. Adding a primitive means adding it here. */
@@ -92,10 +92,10 @@ for (const name of PUBLIC_NAMES) {
 // sibling is an internal helper (e.g. loading-delay.ts) that components import
 // directly, so it is deliberately not re-exported.
 const moduleFiles = fs.existsSync(DIR)
-  ? fs.readdirSync(DIR).filter((f) => f.endsWith(".tsx"))
+  ? fs.readdirSync(DIR).filter((f) => f.endsWith(".tsx") && f !== "index.tsx")
   : [];
 for (const file of moduleFiles) {
-  const spec = `./ui-primitives/${file.replace(/\.tsx?$/, "")}`;
+  const spec = `./${file.replace(/\.tsx?$/, "")}`;
   if (!barrelText.includes(`"${spec}"`)) {
     failures.push(`ui-primitives/${file} is not re-exported by the entry point (orphaned module)`);
   }

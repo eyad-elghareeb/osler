@@ -156,7 +156,7 @@ for (const code of [1000, 1001]) {
 
 // 7. the component actually routes both handlers through the module
 {
-  const src = fs.readFileSync("src/components/osler/osce-studio.tsx", "utf8");
+  const src = fs.readFileSync("src/components/osler/osce-studio/index.tsx", "utf8");
   const onclose = src.slice(src.indexOf("ws.onclose = (ev: CloseEvent)"));
   const closeBody = onclose.slice(0, onclose.indexOf("function stopGeminiLive"));
   check("wiring: onclose reports through reportLiveClose", closeBody.includes("reportLiveClose("));

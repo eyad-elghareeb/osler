@@ -62,7 +62,7 @@ eq(questionJumpIndex([{ id: "a" }, { id: "q-2" }], { itemId: "q-2" }), 1, "the m
 
 const navigation = readFileSync("src/lib/osler/navigation.ts", "utf8");
 const page = readFileSync("src/app/(app)/qbank/page.tsx", "utf8");
-const studio = readFileSync("src/components/osler/qbank-studio.tsx", "utf8");
+const studio = readFileSync("src/components/osler/qbank-studio/index.tsx", "utf8");
 const shell = readFileSync("src/components/osler/app-shell.tsx", "utf8");
 
 ok(/question\?: string;/.test(navigation), "the route params carry a question id");

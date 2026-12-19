@@ -37,7 +37,7 @@
 
 
 
-export { AnimatedDisclosure, PackSheetHeader, PackSheetFooter } from "./ui-primitives/overlays";
+export { AnimatedDisclosure, PackSheetHeader, PackSheetFooter } from "./overlays";
 
 
 
@@ -49,33 +49,33 @@ export {
   SelectableCard,
   Pill,
   ToolButton,
-} from "./ui-primitives/controls";
+} from "./controls";
 
-export { PageHeader, SectionHeading, SectionLabel } from "./ui-primitives/headings";
+export { PageHeader, SectionHeading, SectionLabel } from "./headings";
 
-export { SectionList, SectionItem } from "./ui-primitives/sections";
+export { SectionList, SectionItem } from "./sections";
 
-export { SwipeableSheetContent, SwipeableSideSheetContent } from "./ui-primitives/sheets";
+export { SwipeableSheetContent, SwipeableSideSheetContent } from "./sheets";
 
 
 /* Loading skeletons live in their own module; re-exported so every
  * existing import keeps working. */
-export { SkeletonText, SkeletonCard, HubSkeleton } from "./ui-primitives/skeletons";
+export { SkeletonText, SkeletonCard, HubSkeleton } from "./skeletons";
 
 
 /* Form primitives live in their own module; re-exported so every
  * existing import keeps working. */
-export { FormField, PopoverForm } from "./ui-primitives/forms";
+export { FormField, PopoverForm } from "./forms";
 
 
 /* Stat and card surfaces live in their own module; re-exported so every
  * existing import keeps working. */
-export { StatTile, type StatTileProps, OslerCard, InteractiveCard } from "./ui-primitives/cards";
+export { StatTile, type StatTileProps, OslerCard, InteractiveCard } from "./cards";
 
 
 /* Data-display primitives live in their own module; re-exported so every
  * existing import keeps working. */
-export { MetricBar, ChartCard } from "./ui-primitives/charts";
+export { MetricBar, ChartCard } from "./charts";
 
 /* Whole-surface states live in their own module; re-exported so every
  * existing import keeps working. */
@@ -85,4 +85,4 @@ export {
   EmptyState,
   ComingSoonState,
   LoadingState,
-} from "./ui-primitives/states";
+} from "./states";
