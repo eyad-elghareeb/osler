@@ -1,0 +1,244 @@
+/**
+ * Authorization matrix, first slice.
+ *
+ * Drives the real Worker (worker.fetch) against a real D1 with seeded
+ * principals: an admin, a content_admin, a student in the default cohort and a
+ * student in another cohort. Each cell asserts what that principal gets on a
+ * route it has no business reaching. A cell that answers 200 where it should
+ * deny is the finding; the assertions below are written as denials so the test
+ * fails loudly on a hole.
+ */
+import { describe, expect, it, beforeAll } from "vitest";
+import { env as testEnv } from "cloudflare:test";
+import { resetCacheFlags } from "../caching";
+import { invalidateWorkerPlan } from "../worker-plan";
+import { ensureExamSchema } from "../exams";
+import worker from "../index";
+
+const enc = new TextEncoder();
+function b64url(bytes: ArrayBuffer | Uint8Array): string {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let str = "";
+  for (let i = 0; i < arr.length; i += 0x8000) str += String.fromCharCode.apply(null, [...arr.subarray(i, i + 0x8000)]);
+  return btoa(str).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+const sha256b64 = async (v: string) => b64url(await crypto.subtle.digest("SHA-256", enc.encode(v)));
+const hmacb64 = async (v: string, secret: string) =>
+  b64url(
+    await crypto.subtle.sign("HMAC", await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]), enc.encode(v)),
+  );
+
+const JWT_SECRET = "test-secret-for-authz-matrix";
+const ALLOWED = "https://app.example";
+const suffix = crypto.randomUUID();
+
+const OBJ_CA = `obj-ca-${suffix}`;      // content object authored by the content_admin
+const OBJ_ADMIN = `obj-admin-${suffix}`; // content object authored by the admin
+const EXAM = `exam-${suffix}`;
+const ATTEMPT_A = `attempt-a-${suffix}`;
+
+const CONFIG = JSON.stringify({ site: { name: "Osler" }, worker: { access: { mode: "open" }, cohorts: { default: "default", hosts: { "d2027.example.com": "2027" } } } });
+
+function makeContent() {
+  const store = new Map<string, string>([
+    ["_osler.config.json", CONFIG],
+    [`content-files/qbank/pack-a/pack.json`, '{"questions":[{"id":"q1","question":"Q","options":["A","B"],"correct":0}]}'],
+    ["content-manifests/qbank/manifest.json", JSON.stringify({ category: "qbank", items: [{ uid: "u-a", title: "Pack A", path: "pack-a", files: ["pack.json"] }] })],
+  ]);
+  return {
+    store,
+    bucket: {
+      get: async (key: string) => (store.has(key) ? { text: async () => store.get(key)!, body: new Response(store.get(key)!).body, httpMetadata: {}, customMetadata: {}, arrayBuffer: async () => enc.encode(store.get(key)!) } : null),
+      head: async (key: string) => (store.has(key) ? { size: store.get(key)!.length, etag: "e" } : null),
+      put: async (key: string, v: any) => void store.set(key, typeof v === "string" ? v : await new Response(v).text()),
+      delete: async (key: string) => void store.delete(key),
+      list: async (o: { prefix?: string } = {}) => ({ objects: [...store.keys()].filter((k) => k.startsWith(o.prefix ?? "")).map((k) => ({ key: k, size: store.get(k)!.length, etag: "e" })), truncated: false, delimitedPrefixes: [] }),
+    },
+  };
+}
+
+const principals: Record<string, { id: string; role: string; cohort: string }> = {
+  admin: { id: `u-admin-${suffix}`, role: "admin", cohort: "default" },
+  contentAdmin: { id: `u-ca-${suffix}`, role: "content_admin", cohort: "default" },
+  studentA: { id: `u-sa-${suffix}`, role: "user", cohort: "default" },
+  studentB: { id: `u-sb-${suffix}`, role: "user", cohort: "2027" },
+  studentC: { id: `u-sc-${suffix}`, role: "user", cohort: "default" },
+};
+
+const tokens: Record<string, string> = {};
+
+async function seed() {
+  const db = testEnv.DB;
+  for (const t of ["users", "sessions", "content_objects", "entitlements", "content_edit_events"]) await db.prepare(`DROP TABLE IF EXISTS ${t}`).run();
+  await db.prepare(`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, display_name TEXT, role TEXT, email TEXT, cohort_id TEXT, sync_shard INTEGER, created_at INTEGER, updated_at INTEGER, has_password INTEGER DEFAULT 1, email_verified_at INTEGER)`).run();
+  await db.prepare(`CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, token_hash TEXT, expires_at INTEGER, created_at INTEGER, revoked_at INTEGER, user_agent TEXT, last_seen_at INTEGER)`).run();
+  await db.prepare(`CREATE TABLE content_objects (id TEXT PRIMARY KEY, r2_key_base TEXT NOT NULL, content_type TEXT NOT NULL, title TEXT, status TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, published_r2_key TEXT, target_path TEXT, cohort_id TEXT NOT NULL DEFAULT 'default', language TEXT, published_body_sha1 TEXT)`).run();
+  const t = Date.now();
+  for (const p of Object.values(principals)) {
+    await db.prepare("INSERT INTO users (id, username, display_name, role, cohort_id, sync_shard, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)")
+      .bind(p.id, p.id, p.id, p.role, p.cohort, 1, t, t).run();
+  }
+  await db.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, status, created_by, created_at, updated_at, published_r2_key, target_path, cohort_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(OBJ_CA, `content-files/qbank/pack-a`, "quiz", "Pack A", "published", principals.contentAdmin.id, t, t, "content-files/qbank/pack-a/pack.json", "pack-a", "default").run();
+  await db.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, status, created_by, created_at, updated_at, target_path, cohort_id) VALUES (?,?,?,?,?,?,?,?,?,?)")
+    .bind(OBJ_ADMIN, `content-files/qbank/pack-admin`, "quiz", "Admin draft", "draft", principals.admin.id, t, t, "pack-admin", "default").run();
+
+  for (const [name, p] of Object.entries(principals)) {
+    const sid = `s-${p.id}`;
+    const payload = b64url(enc.encode(JSON.stringify({ sub: p.id, sid, role: p.role, exp: Math.floor((t + 7 * 86400_000) / 1000) })));
+    const token = `${payload}.${await hmacb64(payload, JWT_SECRET)}`;
+    await db.prepare("INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at, revoked_at, last_seen_at) VALUES (?,?,?,?,?,NULL,?)")
+      .bind(sid, p.id, await sha256b64(token), t + 7 * 86400_000, t, t).run();
+    tokens[name] = token;
+  }
+
+  // Exam + one submitted attempt owned by studentA.
+  await ensureExamSchema(testEnv as any);
+  await testEnv.EXAMS_DB.prepare(`INSERT INTO exams (id, content_id, title, duration_minutes, status, created_by, created_at, updated_at, release_policy, show_answers, notify_email, cohort_id)
+    VALUES (?,?, 'Matrix exam', 30, 'active', ?, ?, ?, 'manual', 'score_only', 0, 'default')`)
+    .bind(EXAM, OBJ_CA, principals.admin.id, t, t).run();
+  const results = [{ id: "q1", type: "mcq", correct: true, score: 1, pending: false }];
+  await testEnv.EXAMS_DB.prepare(`INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, submitted_at, answers, answers_compressed, question_results, question_results_compressed, score_percent, correct_count, total_questions, auto_submitted, grading_status)
+    VALUES (?,?,?, 1, 'submitted', ?, ?, ?, '{}', 0, ?, 0, 100, 1, 1, 0, 'auto')`)
+    .bind(ATTEMPT_A, EXAM, principals.studentA.id, t, t + 1000, t, JSON.stringify(results)).run();
+}
+
+const ctx = { waitUntil: () => {}, passThroughOnException: () => {} } as any;
+
+function envFor(content: ReturnType<typeof makeContent>) {
+  return { ...testEnv, CONTENT: content.bucket, JWT_SECRET, ALLOWED_ORIGIN: ALLOWED } as any;
+}
+
+async function call(env: any, who: string | null, method: string, path: string, body?: unknown, host?: string) {
+  const headers: Record<string, string> = { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9" };
+  if (who) headers.authorization = `Bearer ${tokens[who]}`;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const res = await worker.fetch(new Request(`https://${host ?? "worker.example"}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }), env, ctx);
+  return { status: res.status, text: await res.clone().text() };
+}
+
+const content = makeContent();
+const env = envFor(content);
+
+beforeAll(async () => {
+  await seed();
+  resetCacheFlags();
+  invalidateWorkerPlan();
+});
+
+interface Cell { who: string | null; expect: number[]; note: string }
+
+/** Every probe: a route, and what each principal must not get away with. */
+const probes: Array<{ name: string; method: string; path: string; body?: unknown; cells: Cell[] }> = [
+  {
+    name: "admin user list",
+    method: "GET",
+    path: "/v1/admin/users",
+    cells: [
+      { who: null, expect: [401, 403], note: "anonymous" },
+      { who: "studentA", expect: [401, 403], note: "student" },
+      { who: "contentAdmin", expect: [401, 403], note: "content_admin must not list users" },
+    ],
+  },
+  {
+    name: "admin health",
+    method: "GET",
+    path: "/v1/admin/health",
+    cells: [
+      { who: "studentA", expect: [401, 403], note: "student" },
+      { who: "contentAdmin", expect: [401, 403], note: "content_admin is not admin" },
+    ],
+  },
+  {
+    name: "read another author's draft",
+    method: "GET",
+    path: `/v1/admin/content/${OBJ_ADMIN}`,
+    cells: [
+      { who: "studentA", expect: [401, 403], note: "student" },
+      { who: "contentAdmin", expect: [401, 403], note: "content_admin reading the admin's draft" },
+    ],
+  },
+  {
+    name: "publish another author's draft",
+    method: "POST",
+    path: `/v1/admin/content/${OBJ_ADMIN}/publish`,
+    body: {},
+    cells: [
+      { who: "studentA", expect: [401, 403], note: "student" },
+      { who: "contentAdmin", expect: [401, 403], note: "content_admin publishing the admin's draft" },
+    ],
+  },
+  {
+    name: "student attempt of another student, other cohort",
+    method: "GET",
+    path: `/v1/exams/${EXAM}/attempts/${ATTEMPT_A}`,
+    cells: [
+      { who: null, expect: [401, 403], note: "anonymous" },
+      { who: "studentB", expect: [401, 403, 404], note: "student B in another cohort" },
+    ],
+  },
+  {
+    name: "exam results of another cohort's student",
+    method: "GET",
+    path: `/v1/exams/${EXAM}/results`,
+    cells: [
+      { who: null, expect: [401, 403], note: "anonymous" },
+      { who: "studentB", expect: [401, 403, 404], note: "student B in another cohort" },
+    ],
+  },
+  {
+    name: "admin exam attempt of a student",
+    method: "GET",
+    path: `/v1/admin/exams/${EXAM}/attempts/${ATTEMPT_A}`,
+    cells: [
+      { who: "studentA", expect: [401, 403], note: "student" },
+      { who: "contentAdmin", expect: [401, 403], note: "content_admin is not admin" },
+    ],
+  },
+  {
+    name: "same-cohort student reading another student's attempt",
+    method: "GET",
+    path: `/v1/exams/${EXAM}/attempts/${ATTEMPT_A}`,
+    cells: [{ who: "studentC", expect: [401, 403, 404], note: "student C, same cohort, not the owner" }],
+  },
+  {
+    name: "same-cohort student reading another student's results",
+    method: "GET",
+    path: `/v1/exams/${EXAM}/results`,
+    cells: [{ who: "studentC", expect: [401, 403, 404], note: "student C, same cohort" }],
+  },
+  {
+    name: "guest minting a media token on another cohort's host",
+    method: "POST",
+    path: "/v1/media/token",
+    host: "d2027.example.com",
+    body: { key: "content-files/qbank/pack-a/pack.json" },
+    cells: [{ who: "studentA", expect: [401, 403], note: "default-cohort student on the 2027 host" }],
+  },
+  {
+    name: "account export",
+    method: "GET",
+    path: "/v1/account/export",
+    cells: [{ who: null, expect: [401, 403], note: "anonymous" }],
+  },
+  {
+    name: "sync pull",
+    method: "GET",
+    path: "/v1/sync",
+    cells: [{ who: null, expect: [401, 403], note: "anonymous" }],
+  },
+];
+
+describe("authorization matrix, first slice", () => {
+  for (const probe of probes) {
+    it(`${probe.method} ${probe.path}`, async () => {
+      const results: string[] = [];
+      for (const cell of probe.cells) {
+        const res = await call(env, cell.who, probe.method, probe.path, probe.body, (probe as any).host);
+        results.push(`${cell.who ?? "anonymous"}=${res.status} (${cell.note})`);
+        expect({ who: cell.who ?? "anonymous", status: res.status, note: cell.note }).toMatchObject({ status: expect.toSatisfy((s: number) => cell.expect.includes(s)) });
+      }
+      console.log(`[matrix] ${probe.method} ${probe.path} :: ${results.join(" | ")}`);
+    });
+  }
+});
