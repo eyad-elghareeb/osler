@@ -168,6 +168,7 @@ import {
 } from "./publish-staged";
 import {
   canonicalCacheKey,
+  servePublicMetadata,
   getCacheFlags,
   invalidateWorkerConfigCache,
   purgePublishedCache,
@@ -10955,6 +10956,7 @@ export default {
             if (cachedVersion) return stampServerTiming(cachedVersion, log.startedAt, "HIT", origin);
           }
         } catch {}
+        if (!rateLimit(ip, "public:metadata")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const version = await readContentVersion(env);
         const versionResponse = new Response(JSON.stringify({ version }), {
           status: 200,
@@ -10970,50 +10972,38 @@ export default {
         return stampServerTiming(versionResponse, log.startedAt, "MISS");
       }
 
-      // ── Public site config (R2-backed) ──
-      // Students need the admin-edited `curriculum` (and any other config the
-      // static bundle's file lags behind), so a read-only public copy of
-      // `_osler.config.json` sits next to the content routes. No secrets live
-      // in this file (cloud settings are URLs only), so it needs no auth —
-      // same exposure class as the verbose security headers around it.
-      if (request.method === "GET" && url.pathname === "/v1/config") {
+      // Public, stable boot metadata. Returning Cache-Control alone does not
+      // cache a dynamic Worker response at Cloudflare. Cache only the scrubbed
+      // JSON, never the admin representation, under path and cohort alone.
+      if (request.method === "GET" && (url.pathname === "/v1/config" || url.pathname === "/v1/curriculum")) {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
-        const stored = await readConfigForRequest<Record<string, unknown>>(env);
-        if (!stored) return json({ error: "No config yet" }, 404, origin, log);
-        // The curriculum is its own R2 doc now; overlay it so loadConfig's
-        // single public payload keeps carrying the live plan (the stored
-        // config no longer embeds it once the doc has been written).
-        try {
-          const cfg = { ...stored };
-          const doc = await readCurriculumDoc(env);
-          cfg.curriculum = { ...(cfg.curriculum as Record<string, unknown> | undefined), tracks: doc.tracks, tree: doc.tree, courses: doc.courses, updatedAt: doc.updatedAt };
-          // Prices and plan names are public; the cohort host map and the paid
-          // pack ids are not. See public-config.ts.
-          return new Response(JSON.stringify(publicWorkerConfig(cfg)), {
-            status: 200,
-            headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
-          });
-        } catch {
-          // Curriculum doc unreadable: still serve the stored config so the
-          // app boots with its bundled defaults instead of a 500.
-          return new Response(JSON.stringify(publicWorkerConfig(stored)), {
-            status: 200,
-            headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
-          });
-        }
-      }
-
-      // ── Public curriculum (standalone doc) ──
-      // The tracker's picker and any student-facing consumer fetch the plan
-      // directly; no auth (same exposure class as /v1/config above), no
-      // secrets — just the teaching plan.
-      if (request.method === "GET" && url.pathname === "/v1/curriculum") {
-        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
-        const doc = await readCurriculumDoc(env);
-        return new Response(JSON.stringify(doc), {
-          status: 200,
-          headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
+        const result = await servePublicMetadata({
+          key: canonicalCacheKey(url.pathname, env.COHORT, env.COHORT_DEFAULT),
+          cache: (await getCacheFlags(env)).enabled ? caches.default : undefined,
+          allowMiss: () => rateLimit(ip, "public:metadata"),
+          waitUntil: (work) => ctx.waitUntil(work),
+          load: async () => {
+            let payload: unknown;
+            if (url.pathname === "/v1/curriculum") {
+              payload = await readCurriculumDoc(env);
+            } else {
+              const stored = await readConfigForRequest<Record<string, unknown>>(env);
+              if (!stored) return json({ error: "No config yet" }, 404, origin, log);
+              let cfg = stored;
+              try {
+                const { tracks, tree, courses, updatedAt } = await readCurriculumDoc(env);
+                cfg = { ...stored, curriculum: { ...(stored.curriculum as Record<string, unknown> | undefined), tracks, tree, courses, updatedAt } };
+              } catch { /* serve the original config if curriculum is unavailable */ }
+              payload = publicWorkerConfig(cfg);
+            }
+            return new Response(JSON.stringify(payload), {
+              status: 200,
+              headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
+            });
+          },
         });
+        if (!result) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        return stampServerTiming(result.response, log.startedAt, result.hit ? "HIT" : "MISS", origin);
       }
 
       // ── Public content manifests (R2-backed) ──

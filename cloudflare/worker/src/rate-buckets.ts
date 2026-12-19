@@ -77,6 +77,7 @@ export const RATE_LIMIT_MAX = {
   // lecture-hall-sized room work normally.
   "ip:global": 6000,
   "content": 240,
+  "public:metadata": 600,
   // The publish-time edit-event poll. Separated from `content` because it runs
   // on a client timer and would otherwise compete with the manifest/asset
   // fetches that actually paint the page.

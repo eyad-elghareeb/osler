@@ -162,3 +162,25 @@ export async function purgePublishedCache(categories: readonly string[], cohort?
   const paths = ["/v1/content-version", ...categories.map((c) => `/v1/content-manifests/${c}/manifest.json`)];
   await Promise.all(paths.map((p) => caches.default.delete(canonicalCacheKey(p, cohort, defaultCohort)).catch(() => {})));
 }
+
+/** Cache only the final, public representation. The caller builds the key
+ * from a fixed route and cohort, and stamps CORS for each client on return. */
+export async function servePublicMetadata(input: {
+  key: Request;
+  cache?: Pick<Cache, "match" | "put">;
+  allowMiss: () => boolean;
+  load: () => Promise<Response>;
+  waitUntil: (promise: Promise<unknown>) => void;
+}): Promise<{ response: Response; hit: boolean } | null> {
+  const { key, cache, allowMiss, load, waitUntil } = input;
+  try {
+    const cached = await cache?.match(key);
+    if (cached) return { response: cached, hit: true };
+  } catch { /* edge cache is optional */ }
+  if (!allowMiss()) return null;
+  const response = await load();
+  if (cache && response.ok) {
+    waitUntil(cache.put(key, response.clone()).catch(() => {}));
+  }
+  return { response, hit: false };
+}

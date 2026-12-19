@@ -33,6 +33,7 @@ const SPENT: RateLimitBucket[] = [
   "auth:register",
   "auth:reset",
   "content",
+  "public:metadata",
   "content:edits",
   "exam_user",
   "gemini:live",
