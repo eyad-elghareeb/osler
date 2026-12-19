@@ -77,7 +77,7 @@
 
 import { gzipString, gunzipString } from "./sync-docs";
 import { sendEmailBatch, emailProviderReady, examResultsReleasedEmail, type EmailEnv } from "./email";
-import type { UserSyncHub } from "./realtime-hub";
+import { MAX_REALTIME_POKE_FANOUT, type UserSyncHub } from "./realtime-hub";
 import type { RateLimitBucket } from "./rate-buckets";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
@@ -1258,13 +1258,13 @@ async function loadExamPack(ctx: ExamRouteCtx, exam: any): Promise<{ pack: ExamI
   return { pack, obj };
 }
 
-/** Poke every user with an attempt on this exam (grade released / exam
- *  converted). Best-effort: a missed poke is backstopped by the client's
- *  notification poll. */
+/** Poke a bounded set of students with an attempt on this exam (grade
+ *  released / exam converted). The notification poll covers everyone else. */
 async function pokeExamUsers(ctx: ExamRouteCtx, examId: string): Promise<void> {
   if (!ctx.env.USER_SYNC_HUB) return;
   try {
-    const rows = await examDb(ctx.env).prepare("SELECT DISTINCT user_id FROM exam_attempts WHERE exam_id = ?").bind(examId).all<any>();
+    const rows = await examDb(ctx.env).prepare("SELECT DISTINCT user_id FROM exam_attempts WHERE exam_id = ? LIMIT ?")
+      .bind(examId, MAX_REALTIME_POKE_FANOUT).all<{ user_id: string }>();
     for (const row of rows.results ?? []) {
       try {
         void ctx.env.USER_SYNC_HUB.getByName(row.user_id).notifyExam("", examId).catch(() => {});

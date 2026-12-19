@@ -25,6 +25,8 @@ export const REALTIME_TICKET_TTL_MS = 60_000;
 // server-side) plus open tabs; 24 is generous headroom above that and stops a
 // runaway client from hoarding hibernation slots.
 const MAX_HUB_SOCKETS = 24;
+// Pokes improve latency only: clients still poll for content and exam updates.
+export const MAX_REALTIME_POKE_FANOUT = 64;
 // Poke frames list the kinds that changed; sync has 9 kinds, so anything
 // longer is a bug or abuse — clamp it.
 const MAX_POKE_KINDS = 32;

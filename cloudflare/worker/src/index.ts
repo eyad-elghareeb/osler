@@ -115,7 +115,7 @@ import { LOGIN_CODE_TTL_MS, addressProofRefusal, issueLoginCode, normalizeLoginC
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken, type McpHost } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
-import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS } from "./realtime-hub";
+import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS, MAX_REALTIME_POKE_FANOUT } from "./realtime-hub";
 import { asTicketSource } from "./support-ticket-sources";
 import { planShed, type ShedCandidate } from "./analytics-shed";
 import {
@@ -2919,9 +2919,9 @@ async function pokeContentVersion(env: Env, version: string): Promise<void> {
   if (!env.USER_SYNC_HUB || !env.DB) return;
   try {
     const active = await env.DB.prepare(
-      "SELECT DISTINCT user_id FROM sessions WHERE revoked_at IS NULL AND expires_at > ? LIMIT 250",
-    ).bind(Date.now()).all();
-    const ids = (active.results ?? []).map((row: any) => row.user_id).filter((id: unknown): id is string => typeof id === "string" && !!id).slice(0, 250);
+      "SELECT DISTINCT s.user_id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.revoked_at IS NULL AND s.expires_at > ? AND u.cohort_id = ? LIMIT ?",
+    ).bind(Date.now(), cohortOf(env), MAX_REALTIME_POKE_FANOUT).all<{ user_id: string }>();
+    const ids = (active.results ?? []).map((row) => row.user_id).filter(Boolean);
     // Bound each stub RPC: allSettled waits for the slowest, so without a
     // timeout one hung Durable Object would stall an admin publish response.
     const timeout = (p: Promise<unknown>) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error("poke timeout")), 1500))]);
@@ -12403,9 +12403,13 @@ export default {
       if (request.method === "GET" && url.pathname === "/v1/realtime") {
         if (!env.USER_SYNC_HUB) return json({ error: "Realtime sync is not configured" }, 503, origin, log);
         if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return json({ error: "WebSocket upgrade required" }, 426, origin, log);
-        if (!(await allowWithAppeal(env, ip, "realtime"))) return json({ error: "Too many requests" }, 429, origin, log);
+        // Invalid upgrade traffic must never spend an appeal RPC. Keep the
+        // cheap IP gate in front of verification and meter the real account
+        // before the session read and the hub upgrade.
+        if (!rateLimit(ip, "realtime_upgrade")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const verified = await verifyRealtimeTicket(env, url.searchParams.get("ticket") ?? "");
         if (!verified) return json({ error: "Invalid realtime ticket" }, 401, origin, log);
+        if (!rateLimitUser(verified.userId, "realtime_user")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const row = await env.DB.prepare("SELECT user_id FROM sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?").bind(verified.sessionId, now()).first<{ user_id: string }>();
         if (!row || row.user_id !== verified.userId) return json({ error: "Invalid realtime ticket" }, 401, origin, log);
         const stub = env.USER_SYNC_HUB.getByName(verified.userId);
@@ -12549,6 +12553,14 @@ export default {
         const adminResponse = await handleAdmin(request, env, session, url, origin, log, ctx);
         if (adminResponse) return adminResponse;
         return json({ error: "Not found" }, 404, origin, log);
+      }
+
+      // Deliberate self-service changes are not part of sync or normal
+      // foreground pulls. Give their writes and KDF work one user budget.
+      if ((url.pathname === "/v1/account" || url.pathname.startsWith("/v1/account/")) && request.method !== "GET"
+          && !url.pathname.startsWith("/v1/account/gemini/")
+          && !rateLimitUser(session.user.id, "account:mutation")) {
+        return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
       }
 
       // ── Account routes ──
@@ -12760,6 +12772,7 @@ export default {
         return json(await issueSessionWithRefresh(await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>(), env, request.headers.get("user-agent")), 200, origin, log);
       }
       if (request.method === "GET" && url.pathname === "/v1/account/export") {
+        if (!rateLimitUser(session.user.id, "account:export")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         // `.docs` keeps the exported file's `progress` shape byte-identical to
         // the pre-batch refactor — this is a data backup, its schema is a
         // contract, not an internal detail.

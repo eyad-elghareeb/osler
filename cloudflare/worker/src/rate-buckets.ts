@@ -132,6 +132,10 @@ export const RATE_LIMIT_MAX = {
   // it needs to even try is what got refused). 600/min covers a full-room
   // simultaneous reconnect storm with headroom and still caps a connect loop.
   "realtime": 600,
+  "realtime_upgrade": 600,
+  "realtime_user": 24,
+  "account:export": 3,
+  "account:mutation": 12,
   // Exam mode student traffic: list pulls (~2/min while the exams hub is
   // open), a progress autosave every ~20s during an attempt, and one
   // start/submit per attempt. 240/min is sized for an exam hall sharing one

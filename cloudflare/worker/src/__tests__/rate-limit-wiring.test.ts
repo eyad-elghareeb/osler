@@ -56,3 +56,23 @@ describe("appeal wiring", () => {
     }
   });
 });
+
+describe("realtime and account quota wiring", () => {
+  it("puts cheap IP and per-account upgrade checks before D1 and the hub, without appealing", () => {
+    const start = indexSource.indexOf('url.pathname === "/v1/realtime"');
+    const end = indexSource.indexOf("// ── Exam pack assets", start);
+    const upgrade = indexSource.slice(start, end);
+    const stages = ['rateLimit(ip, "realtime_upgrade")', "await verifyRealtimeTicket(", 'rateLimitUser(verified.userId, "realtime_user")', "env.DB.prepare", "getByName"].map((s) => upgrade.indexOf(s));
+    expect(stages[0]).toBeGreaterThanOrEqual(0);
+    expect(stages.every((n, i) => i === 0 || n > stages[i - 1])).toBe(true);
+    expect(upgrade).not.toContain("allowWithAppeal");
+  });
+
+  it("meters export before loading progress and caps account mutations by user", () => {
+    const start = indexSource.indexOf('url.pathname === "/v1/account/export"');
+    const exportRoute = indexSource.slice(start, indexSource.indexOf('request.method === "DELETE"', start));
+    expect(exportRoute.indexOf('rateLimitUser(session.user.id, "account:export")')).toBeGreaterThan(0);
+    expect(exportRoute.indexOf('rateLimitUser(session.user.id, "account:export")')).toBeLessThan(exportRoute.indexOf("getAllDocuments"));
+    expect(indexSource).toContain('!rateLimitUser(session.user.id, "account:mutation")');
+  });
+});

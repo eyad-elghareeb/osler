@@ -58,6 +58,9 @@ export const PLAN_FIXED_BUCKETS = new Set<RateLimitBucket>([
   "guest:token",
   "media:token",
   "exam_user",
+  "realtime_user",
+  "account:export",
+  "account:mutation",
   // AI ceilings stop a loop; they are not capacity, so a paid plan must not
   // widen them. The daily token allowance is the capacity knob.
   "ai:chat",
