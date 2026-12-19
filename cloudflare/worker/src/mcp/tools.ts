@@ -432,11 +432,14 @@ async function writeDraftAndCandidate(ctx: McpCtx, obj: any, text: string): Prom
     await ctx.r2Put(draftKey, text);
   } catch {
     // Put the candidate back so the reviewer is not looking at a body the
-    // author never saved.
-    if (previous !== null) await ctx.r2Put(candidateKey, previous).catch(() => {});
-    else await ctx.r2Delete(candidateKey).catch(() => {});
+    // author never saved — and say so only when that actually worked.
+    let restored = true;
+    if (previous !== null) await ctx.r2Put(candidateKey, previous).catch(() => { restored = false; });
+    else await ctx.r2Delete(candidateKey).catch(() => { restored = false; });
     throw new ToolError(
-      "Nothing was changed: the draft could not be saved, and the copy under review was restored to what it was. Retry the edit.",
+      restored
+        ? "Nothing was changed: the draft could not be saved, and the copy under review was restored to what it was. Retry the edit."
+        : "The draft could not be saved AND the copy under review could not be restored, so a reviewer may be looking at a body that was never saved. Re-call submit_for_review, or ask an admin to reject the pack back to draft before the review is decided.",
     );
   }
 }

@@ -464,12 +464,6 @@ export function extractPackDocuments(
   return extractPackDocumentsDetailed(data, meta).docs;
 }
 
-/** How many indexable items a pack declares, before the per-pack cap. */
-function declaredItemCount(data: any): number {
-  const n = (v: unknown) => (Array.isArray(v) ? v.length : 0);
-  return n(data?.questions) + n(data?.passages) + n(data?.cards) + n(data?.stations);
-}
-
 /**
  * The extractor, with the cap reported rather than swallowed.
  *
@@ -484,9 +478,17 @@ export function extractPackDocumentsDetailed(
   // No path to the index from an excluded category — see SEARCH_EXCLUDED.
   if ((SEARCH_EXCLUDED as readonly string[]).includes(meta.category)) return { docs: [], capped: false };
   const docs: SearchDocInput[] = [];
+  // The flag is set WHERE the drop happens, not re-derived from a count
+  // alongside the extractor: a passage's questions are flattened into the same
+  // document list, so any outside count gets the shape wrong (a pack of 2,500
+  // questions inside one passage is 2,500 documents, not one).
+  let capped = false;
   const push = (doc: SearchDocInput | null) => {
     if (!doc) return;
-    if (docs.length >= MAX_DOCS_PER_PACK) return;
+    if (docs.length >= MAX_DOCS_PER_PACK) {
+      capped = true;
+      return;
+    }
     docs.push(doc);
   };
 
@@ -584,7 +586,7 @@ export function extractPackDocumentsDetailed(
     });
   }
 
-  return { docs, capped: declaredItemCount(data) > MAX_DOCS_PER_PACK };
+  return { docs, capped };
 }
 
 /** Every leaf pack in a category manifest, with the data files it owns. */
@@ -868,27 +870,37 @@ export async function refreshCategory(
     } else {
       // Partial: what landed is real, but the category is still stale and the
       // last complete index time is the honest one to report.
-      await writeState(db, cohort, category, previous?.indexed_at ?? null, Number(count?.n ?? 0), "partial", true, previous?.content_version ?? version);
+      await writeState(db, cohort, category, previous?.indexed_at ?? null, Number(count?.n ?? 0), "partial", true, previous?.content_version ?? version, result.cappedPacks);
     }
     return result;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // The rows that were there are still there: keep the count and the time the
     // last complete pass finished, and record why this one did not.
-    await writeState(db, cohort, category, previous?.indexed_at ?? null, previous?.doc_count ?? 0, message, true, previous?.content_version ?? null).catch(() => {});
+    await writeState(db, cohort, category, previous?.indexed_at ?? null, previous?.doc_count ?? 0, message, true, previous?.content_version ?? null, Number(previous?.capped_packs ?? 0)).catch(() => {});
     return { ...result, complete: false, error: message };
   }
 }
 
-async function readStateRow(db: D1Database, cohort: string, category: string): Promise<StateRow | null> {
+/** Run a state read, falling back to the pre-0036 column list when the
+ *  instance has not applied that migration yet. */
+async function selectState<T>(run: (cols: string) => Promise<T>): Promise<T | null> {
   try {
-    return await db
-      .prepare(`SELECT category, indexed_at, doc_count, dirty, last_error, content_version FROM search_state WHERE cohort_id = ? AND category = ?`)
-      .bind(cohort, category)
-      .first<StateRow>();
+    return await run(STATE_COLUMNS);
   } catch {
-    return null;
+    try {
+      return await run(STATE_COLUMNS_LEGACY);
+    } catch {
+      return null;
+    }
   }
+}
+
+async function readStateRow(db: D1Database, cohort: string, category: string): Promise<StateRow | null> {
+  const out = await selectState<StateRow | null>((cols) =>
+    db.prepare(`SELECT ${cols} FROM search_state WHERE cohort_id = ? AND category = ?`).bind(cohort, category).first<StateRow>(),
+  );
+  return out ?? null;
 }
 
 async function writeState(
@@ -902,20 +914,42 @@ async function writeState(
   contentVersion: string | null,
   cappedPacks: number = 0,
 ): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version, capped_packs)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(cohort_id, category) DO UPDATE SET
-         indexed_at = excluded.indexed_at,
-         doc_count = excluded.doc_count,
-         dirty = excluded.dirty,
-         last_error = excluded.last_error,
-         content_version = excluded.content_version,
-         capped_packs = excluded.capped_packs`,
-    )
-    .bind(cohort, category, indexedAt, docCount, dirty ? 1 : 0, lastError, contentVersion, cappedPacks)
-    .run();
+  const base = [cohort, category, indexedAt, docCount, dirty ? 1 : 0, lastError, contentVersion];
+  try {
+    await db
+      .prepare(
+        `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version, capped_packs)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(cohort_id, category) DO UPDATE SET
+           indexed_at = excluded.indexed_at,
+           doc_count = excluded.doc_count,
+           dirty = excluded.dirty,
+           last_error = excluded.last_error,
+           content_version = excluded.content_version,
+           capped_packs = excluded.capped_packs`,
+      )
+      .bind(...base, cappedPacks)
+      .run();
+  } catch (e) {
+    // An instance that has not applied migration 0036 has no capped_packs
+    // column. Reading tolerates that, so writing must too: a Worker deployed
+    // before the migration lands must not fail every refresh. The count is
+    // simply not recorded until the column exists.
+    if (!/capped_packs/i.test(String((e as Error)?.message ?? ""))) throw e;
+    await db
+      .prepare(
+        `INSERT INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(cohort_id, category) DO UPDATE SET
+           indexed_at = excluded.indexed_at,
+           doc_count = excluded.doc_count,
+           dirty = excluded.dirty,
+           last_error = excluded.last_error,
+           content_version = excluded.content_version`,
+      )
+      .bind(...base)
+      .run();
+  }
 }
 
 /** Rebuild every category that a publish has marked dirty. */
@@ -989,6 +1023,13 @@ export function makeSnippet(original: string, tokens: string[], maxLen = 170): s
 
 /* ────────────────────────────── query ──────────────────────────────────── */
 
+/** Columns every read wants. `capped_packs` arrived in migration 0036, so a
+ *  read that names it fails on an instance that has not applied it — the
+ *  selectors below fall back to the pre-0036 column list rather than treating
+ *  a missing column as "no index". */
+const STATE_COLUMNS = "category, indexed_at, doc_count, dirty, last_error, content_version, capped_packs";
+const STATE_COLUMNS_LEGACY = "category, indexed_at, doc_count, dirty, last_error, content_version";
+
 interface StateRow {
   category: string;
   indexed_at: number | null;
@@ -996,20 +1037,17 @@ interface StateRow {
   dirty: number;
   last_error?: string | null;
   content_version?: string | null;
+  /** Added by migration 0036; absent on an instance that has not applied it. */
+  capped_packs?: number | null;
 }
 
 async function readState(db: D1Database, cohort: string): Promise<StateRow[]> {
-  try {
-    const rows = await db
-      .prepare(`SELECT category, indexed_at, doc_count, dirty, last_error, content_version FROM search_state WHERE cohort_id = ?`)
-      .bind(cohort)
-      .all<StateRow>();
-    return rows.results ?? [];
-  } catch {
-    // No table: the migration has not been applied on this instance. That is
-    // "not built", never an error the student has to understand.
-    return [];
-  }
+  const rows = await selectState<{ results?: StateRow[] }>((cols) =>
+    db.prepare(`SELECT ${cols} FROM search_state WHERE cohort_id = ?`).bind(cohort).all<StateRow>(),
+  );
+  // No table at all: the migration has not been applied on this instance. That
+  // is "not built", never an error the student has to understand.
+  return rows?.results ?? [];
 }
 
 /** Candidate terms from the index's own vocabulary, anchored on the token's

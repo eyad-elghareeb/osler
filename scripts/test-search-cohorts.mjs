@@ -25,7 +25,7 @@
  *    its state row is ('default', category), and a query on it behaves exactly
  *    as it did before cohorts existed.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { runNpx } from "./lib/npx.mjs";
 
@@ -68,8 +68,13 @@ function equal(name, actual, expected) {
 
 function makeDb() {
   const db = new DatabaseSync(":memory:");
-  for (const file of ["0032_search.sql", "0034_search_cohorts.sql"]) {
-    db.exec(readFileSync(`cloudflare/worker/migrations/${file}`, "utf8"));
+  // Every migration, in order — not a hand-kept list. A list is a second copy
+  // of the schema that goes stale the moment someone adds a column, and the
+  // failure lands here rather than in production: this harness is meant to be
+  // "the real migrations applied".
+  const migrationDir = "cloudflare/worker/migrations";
+  for (const file of readdirSync(migrationDir).filter((f) => f.endsWith(".sql")).sort()) {
+    db.exec(readFileSync(`${migrationDir}/${file}`, "utf8"));
   }
   const statement = (sql, args = []) => ({
     async first() {

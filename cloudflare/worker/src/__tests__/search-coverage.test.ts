@@ -140,6 +140,18 @@ describe("index size cost", () => {
     expect(small.capped).toBe(false);
   });
 
+  it("caps a pack whose items are nested one level down, and says so", () => {
+    // The reviewer's repro: 2,500 questions inside a SINGLE passage. Counting
+    // top-level items sees one and reports no cap, while 500 documents are
+    // silently dropped. The flag has to come from where the drop happens.
+    const onePassage = {
+      passages: [{ id: "p1", content: "A long passage about heart failure", questions: Array.from({ length: 2500 }, (_, i) => ({ id: `q${i}`, question: `Question ${i} about heart failure` })) }],
+    };
+    const out = extractPackDocumentsDetailed(onePassage, meta("qbank"));
+    expect(out.docs).toHaveLength(2000);
+    expect(out.capped).toBe(true);
+  });
+
   it("returns nothing for an empty face rather than a blank hit", () => {
     expect(deckItemDoc({ kind: "card", category: "flashcard", packUid: "p", packTitle: "t", itemId: "c", itemIndex: 1, title: "   " })).toBeNull();
   });
