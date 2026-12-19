@@ -457,6 +457,7 @@ export const enAdmin = {
     "admin.instance.backup.noRun": "The backup did not start.",
     "admin.instance.backup.finished": "Copied {objects} objects, {bytes}.",
     "admin.instance.backup.verified": "Checked {checked} objects: the copy matches the manifest.",
+    "admin.instance.backup.verifyIncomplete": "Verification stopped before all objects were checked. The copy is not verified.",
     "admin.instance.backup.verifyFailed": "{missing} object(s) missing and {mismatched} changed since the copy was taken.",
     "admin.settings.section.about": "About",
     "admin.settings.section.danger": "Reset",

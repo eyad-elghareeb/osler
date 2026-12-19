@@ -19,7 +19,8 @@
 
 export const CONTENT_BACKUP_PREFIX = "content-backup/";
 
-export type BackupRefusal = "no_content_bucket" | "no_backup_bucket" | "missing_manifest" | "run_not_found" | "cohort_mismatch";
+export type BackupRefusal = "no_content_bucket" | "no_backup_bucket" | "missing_manifest" | "run_not_found" | "cohort_mismatch" | "verification_requires_paging" | "invalid_cursor";
+const VERIFY_PAGE_MAX = 128;
 
 export interface ContentBackupEntry {
   key: string;
@@ -89,6 +90,10 @@ export function refusalMessage(reason: BackupRefusal): string {
       return "That backup has no manifest, so it cannot be verified. Start a new one.";
     case "run_not_found":
       return "That backup run is not in the backup bucket.";
+    case "verification_requires_paging":
+      return "This backup has too many objects to verify in one call. Use a client that verifies in pages.";
+    case "invalid_cursor":
+      return "The verification cursor is invalid. Restart verification from the first page.";
     case "cohort_mismatch":
       return "That backup was taken on a different cohort. Restoring it here would write one batch's content over another's, so it is refused: open the admin panel on the host it was taken on, or restore it into an instance that has no cohorts.";
   }
@@ -198,8 +203,9 @@ export async function backupChunk(
 export async function verifyContentBackup(
   env: any,
   runId: string,
+  page?: { cursor?: string | null; limit?: number },
 ): Promise<
-  | { ok: true; checked: number; missing: string[]; mismatched: string[]; complete: boolean }
+  | { ok: true; checked: number; missing: string[]; mismatched: string[]; complete: boolean; done: boolean; nextCursor: string | null }
   | { ok: false; reason: BackupRefusal; message: string }
 > {
   const pair = bucketPair(env);
@@ -209,10 +215,27 @@ export async function verifyContentBackup(
   const verifyMismatch = cohortRefusal(manifest, env);
   if (verifyMismatch) return verifyMismatch;
 
+  // An older verifier expects a complete answer and would mark a partial
+  // page green. Refuse it rather than silently changing that contract.
+  if (!page && manifest.entries.length > VERIFY_PAGE_MAX) {
+    const reason = "verification_requires_paging";
+    return { ok: false, reason, message: refusalMessage(reason) };
+  }
+  const rawCursor = page?.cursor ?? "0";
+  const start = /^\d+$/.test(rawCursor) ? Number(rawCursor) : NaN;
+  if (!Number.isSafeInteger(start) || start < 0 || (start > 0 && start >= manifest.entries.length)) {
+    const reason = "invalid_cursor";
+    return { ok: false, reason, message: refusalMessage(reason) };
+  }
+  const requested = page?.limit;
+  const limit = typeof requested === "number" && Number.isFinite(requested)
+    ? Math.max(1, Math.min(VERIFY_PAGE_MAX, Math.floor(requested)))
+    : VERIFY_PAGE_MAX;
+  const end = Math.min(start + limit, manifest.entries.length);
   const missing: string[] = [];
   const mismatched: string[] = [];
   let checked = 0;
-  for (const entry of manifest.entries) {
+  for (const entry of manifest.entries.slice(start, end)) {
     const head = await pair.backup.head(entry.key);
     if (!head) {
       missing.push(entry.key);
@@ -220,11 +243,12 @@ export async function verifyContentBackup(
     }
     checked += 1;
     const recorded = head.customMetadata?.sha256 ?? null;
-    if (head.size !== entry.size || (recorded !== null && recorded !== entry.sha256)) {
+    if (head.size !== entry.size || recorded !== entry.sha256) {
       mismatched.push(entry.key);
     }
   }
-  return { ok: true, checked, missing, mismatched, complete: manifest.complete };
+  const done = end >= manifest.entries.length;
+  return { ok: true, checked, missing, mismatched, complete: manifest.complete, done, nextCursor: done ? null : String(end) };
 }
 
 export interface ContentBackupSummary {

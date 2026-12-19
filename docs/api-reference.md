@@ -3370,19 +3370,19 @@ with `{ error, reason }` means the backup bucket could not be listed.
 #### POST /v1/admin/instance/content-backup
 
 A backup runs in chunks: one request cannot walk a bucket. Every action is audited
-(`content_backup_started`, `content_backup_finished`, `content_backup_verified`,
+(`content_backup_started`, `content_backup_finished`, `content_backup_verified`, `content_backup_verify_page`,
 `content_restored`), except the dry run.
 
 | Field | Type | Notes |
 | --- | --- | --- |
 | `action` | string | `start` (default), `chunk`, `verify`, `restore`, `restore-dry-run` |
 | `runId` | string | Required for every action except `start` |
-| `cursor` | string | `chunk` and `restore`: continue where the last call stopped |
-| `limit` | number | `chunk` and `restore`: objects this call may process |
+| `cursor` | string | `chunk`, `verify` and `restore`: continue where the last call stopped; pass `null` explicitly to start paged verification |
+| `limit` | number | `chunk`, `verify` and `restore`: objects this call may process (verification max 128) |
 
 - `start` → `{ "ok": true, "runId": "…", "cursor": null, "done": false, "objects": 0, "bytes": 0 }`
 - `chunk` → `{ "ok": true, "runId", "processed", "bytes", "cursor", "done", "objects", "totalBytes" }`
-- `verify` → the verification result plus `ok: true`: the objects checked, and the missing and mismatched keys it found
+- `verify` → `ok`, `checked`, `missing`, `mismatched`, `complete` (whether the backup finished), `done` (whether this is the last verification page), and `nextCursor`. Request each page until `done`; do not report success unless `complete` is true and all pages match. Older clients omitting `cursor` are refused rather than given a partial answer if the manifest exceeds 128 objects.
 - `restore` / `restore-dry-run` → `{ "runId", ...restored }`: what was restored, what was corrupt, what was skipped. The dry run writes nothing and is not audited as a change.
 
 | Status | Body | When |

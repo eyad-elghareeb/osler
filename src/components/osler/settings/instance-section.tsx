@@ -175,23 +175,33 @@ export function InstanceSettingsSection() {
 
   const verifyLatest = async () => {
     const latest = backup?.runs?.[0];
-    if (!latest) return;
+    if (!latest?.complete) return;
     setBusy("verify");
     setError(null);
     setNote(null);
     try {
-      const result = (await instanceApi.contentBackupAction({ action: "verify", runId: latest.runId })) as {
-        checked?: number;
-        missing?: string[];
-        mismatched?: string[];
-      };
-      const missing = result.missing?.length ?? 0;
-      const mismatched = result.mismatched?.length ?? 0;
-      setNote(
-        missing === 0 && mismatched === 0
-          ? t("admin.instance.backup.verified", { checked: String(result.checked ?? 0) })
-          : t("admin.instance.backup.verifyFailed", { missing: String(missing), mismatched: String(mismatched) }),
-      );
+      let cursor: string | null = null;
+      let checked = 0, missing = 0, mismatched = 0;
+      for (let page = 0; page < 500; page++) {
+        const result: { checked?: number; missing?: string[]; mismatched?: string[]; complete?: boolean; done?: boolean; nextCursor?: string | null } =
+          await instanceApi.contentBackupAction({ action: "verify", runId: latest.runId, cursor });
+        if (result.complete !== true) break;
+        checked += result.checked ?? 0;
+        missing += result.missing?.length ?? 0;
+        mismatched += result.mismatched?.length ?? 0;
+        // Workers with the previous API return one full result and no `done`.
+        if (result.done !== false) {
+          setNote(
+            missing === 0 && mismatched === 0
+              ? t("admin.instance.backup.verified", { checked: String(checked) })
+              : t("admin.instance.backup.verifyFailed", { missing: String(missing), mismatched: String(mismatched) }),
+          );
+          return;
+        }
+        if (!result.nextCursor || result.nextCursor === cursor) break;
+        cursor = result.nextCursor;
+      }
+      setError(t("admin.instance.backup.verifyIncomplete"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -306,7 +316,7 @@ export function InstanceSettingsSection() {
                 size="sm"
                 variant="outline"
                 onClick={() => void verifyLatest()}
-                disabled={busy !== null || !backup?.runs?.length}
+                disabled={busy !== null || !backup?.runs?.[0]?.complete}
               >
                 {busy === "verify" ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
                 <span className="ms-1">{t("admin.instance.backup.verify")}</span>

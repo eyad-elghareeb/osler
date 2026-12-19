@@ -7207,13 +7207,20 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     if (action === "verify") {
       const runId = typeof body?.runId === "string" ? body.runId : "";
       if (!runId) return json({ error: "runId is required" }, 400, origin, log);
-      const verified = await verifyContentBackup(env, runId);
+      const page = Object.hasOwn(body, "cursor") ? {
+        cursor: body.cursor === null || typeof body.cursor === "string" ? body.cursor : "invalid",
+        limit: typeof body.limit === "number" ? body.limit : undefined,
+      } : undefined;
+      const verified = await verifyContentBackup(env, runId, page);
       if (!verified.ok) return json({ error: verified.message, reason: verified.reason }, 409, origin, log);
-      await auditLog(env, String(session.user.id), "content_backup_verified", null, {
+      await auditLog(env, String(session.user.id), verified.done && !page?.cursor ? "content_backup_verified" : "content_backup_verify_page", null, {
         runId,
         checked: verified.checked,
         missing: verified.missing.length,
         mismatched: verified.mismatched.length,
+        cursor: page?.cursor ?? null,
+        nextCursor: verified.nextCursor,
+        complete: verified.complete,
       }, log);
       return json({ ...verified, ok: true }, 200, origin, log);
     }

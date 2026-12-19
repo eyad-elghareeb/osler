@@ -457,6 +457,7 @@ export const arAdmin = {
     "admin.instance.backup.noRun": "لم تبدأ النسخة الاحتياطية.",
     "admin.instance.backup.finished": "نُسخ {objects} عنصرًا، {bytes}.",
     "admin.instance.backup.verified": "فُحص {checked} عنصرًا: النسخة تطابق السجل.",
+    "admin.instance.backup.verifyIncomplete": "توقّف التحقّق قبل فحص كل العناصر. لم يتم التحقّق من النسخة.",
     "admin.instance.backup.verifyFailed": "{missing} عنصرًا مفقود و{mismatched} تغيّر بعد أخذ النسخة.",
     "admin.settings.section.about": "حول",
     "admin.settings.section.danger": "إعادة التعيين",
