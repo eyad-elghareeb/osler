@@ -76,8 +76,11 @@ export interface AiRouteCtx {
   ip: string;
   json: (body: unknown, status?: number, origin?: string, options?: any) => Response;
   readJson: (request: Request) => Promise<any>;
-  rateLimit: (ip: string, bucket: any) => boolean;
-  rateLimitUser: (userId: string, bucket: any) => boolean;
+  /** Either shape: the worker passes the appeal-aware version, which
+   *  answers a promise. A synchronous answer stays valid, so nothing that
+   *  builds this ctx by hand has to change. */
+  rateLimit: (ip: string, bucket: any) => boolean | Promise<boolean>;
+  rateLimitUser: (userId: string, bucket: any) => boolean | Promise<boolean>;
   readDailyCounter: (env: any, name: string) => Promise<number>;
   /** Sum every `prefix*` counter over a closed range of UTC days: the caps'
    *  read path over the same ledger the usage counting writes. */
@@ -247,7 +250,7 @@ export async function handleAiRoutes(ctx: AiRouteCtx): Promise<Response | null> 
     if (request.method === "PUT") {
       const apiKey = String(body?.apiKey ?? "").trim();
       if (!apiKey || apiKey.length > 200) return ctx.json({ error: "A valid API key is required" }, 400, origin, log);
-      if (!ctx.rateLimitUser(userId, "ai:key")) return ctx.json({ error: "Too many attempts" }, 429, origin, log);
+      if (!(await ctx.rateLimitUser(userId, "ai:key"))) return ctx.json({ error: "Too many attempts" }, 429, origin, log);
       const response = await callAiWorker(env, "/keys/user", {
         method: "PUT",
         body: JSON.stringify({ userId, provider, apiKey }),
@@ -342,7 +345,7 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
   // per-user ceiling. Student-funded calls are not the instance's money, so
   // they get a light abuse ceiling and nothing more.
   if (funding === "instance") {
-    if (!ctx.rateLimitUser(userId, "ai:chat") || !ctx.rateLimit(ctx.ip, "ai:chat:ip")) {
+    if (!(await ctx.rateLimitUser(userId, "ai:chat")) || !(await ctx.rateLimit(ctx.ip, "ai:chat:ip"))) {
       return json({ error: "Too many AI requests" }, 429, origin, log);
     }
   } else {

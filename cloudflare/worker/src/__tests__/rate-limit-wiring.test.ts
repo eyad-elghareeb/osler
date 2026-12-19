@@ -1,0 +1,58 @@
+// The wiring guard: the shared counter only helps the routes that actually ask
+// it. `allowWithAppeal` is the appeal-aware entry point, `rateLimit` is the
+// per-isolate map on its own — and the second one is still the right call on
+// every cheap route, which is why this cannot be a blanket rule.
+//
+// So the guard pins the exact set of expensive buckets that must go through
+// the appeal, and fails if any of them drifts back to the bare limiter. It
+// cannot know that a NEW expensive route was left on the in-memory map; that
+// stays a review question, and this file says so rather than implying cover.
+
+import { describe, expect, it } from "vitest";
+// Source as text, the same way media-token-scope.test.ts reads it: the point
+// is which call site a route uses, and that is not observable from a runtime
+// import without standing up the whole worker.
+import indexSource from "../index.ts?raw";
+import aiSource from "../ai.ts?raw";
+
+/** Buckets whose burst is genuinely expensive, and the exact call site that
+ *  must carry each one: a PDF parse, a sync push (both halves), a search
+ *  fan-out, a mail-sending auth request, an AI turn, a realtime ticket.
+ *  Everything else stays on the in-memory map on purpose — the free plan
+ *  allows 100,000 Durable Object requests a day and the sync hub spends some. */
+const APPEAL_CALL_SITES: { bucket: string; call: string }[] = [
+  { bucket: "pdf:text", call: 'allowWithAppeal(env, ip, "pdf:text")' },
+  { bucket: "sync_user", call: 'allowWithAppeal(env, session.user.id, "sync_user", { user: true })' },
+  { bucket: "sync_ip", call: 'allowWithAppeal(env, ip, "sync_ip")' },
+  { bucket: "content:search", call: 'allowWithAppeal(env, clientIp(request), "content:search")' },
+  { bucket: "auth:reset", call: 'allowWithAppeal(env, ip, "auth:reset")' },
+  { bucket: "auth:code:request", call: 'allowWithAppeal(env, ip, "auth:code:request")' },
+  { bucket: "realtime", call: 'allowWithAppeal(env, ip, "realtime")' },
+];
+
+describe("appeal wiring", () => {
+  for (const { bucket, call } of APPEAL_CALL_SITES) {
+    it(`decides "${bucket}" through the appeal`, () => {
+      expect(indexSource).toContain(call);
+      // The bare limiter must not be the whole check for this bucket any more.
+      expect(indexSource).not.toContain(`!rateLimit(ip, "${bucket}")`);
+    });
+  }
+
+  it("routes the AI budget through the appeal too", () => {
+    expect(indexSource).toContain('allowWithAppeal(env, session.user.id, "sync_user", { user: true })');
+    expect(indexSource).toContain("rateLimitUser: (userId: string, bucket: any) => allowWithAppeal(env, userId, bucket, { user: true })");
+    // The AI route context may now answer a promise, so its checks are awaited.
+    expect(aiSource).toContain('if (!(await ctx.rateLimitUser(userId, "ai:chat"))');
+    expect(aiSource).toContain('if (!(await ctx.rateLimitUser(userId, "ai:key")))');
+  });
+
+  it("keeps the cheap routes on the in-memory map", () => {
+    // If one of these ever needs the shared counter it should move into the
+    // list above deliberately, not by copy-paste.
+    for (const bucket of ["content", "guest", "media:token", "auth:login"]) {
+      expect(indexSource).toContain(`rateLimit(ip, "${bucket}")`);
+      expect(indexSource).not.toContain(`allowWithAppeal(env, ip, "${bucket}")`);
+    }
+  });
+});
