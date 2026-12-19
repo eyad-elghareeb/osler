@@ -193,6 +193,8 @@ export function accountDeletionResidue(input: {
     "This intent row and its detail are retained on purpose: they are the answer to \"who deleted this account\" and are the only copy that survives the actor's own deletion.";
   residue.telemetry =
     "Analytics and telemetry rows already written are retained under their own retention window; they carry no address or username.";
+  residue.cohortEntitlements =
+    "Grants held by the user's COHORT are not touched: they belong to the cohort, not to the student, so deleting one student neither revokes them nor is a leftover of this deletion. Only this user's own (subject_type = 'user') grants were removed.";
   residue.examAttempts = input.examDatabaseBound
     ? `${input.examAttemptsRemoved ?? 0} exam attempt row(s) removed from the exam database.`
     : "No exam attempts were removed: this instance has no exam database bound.";
