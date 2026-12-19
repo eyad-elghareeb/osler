@@ -374,6 +374,9 @@ async function handleChat(ctx: AiRouteCtx, settings: AiSettings, userId: string)
           code: "ai_allowance_reached",
           reason: verdict.reason,
           allowance,
+          // The plan, so the refusal can say what the limit was rather than
+          // only that one was reached. Absent for the free tier.
+          plan: access?.plan ? { id: access.plan.id, name: access.plan.name, answersPerDay: access.plan.answersPerDay ?? null } : null,
           used: { tokens: tokensToday, costUsd: fromMicroUsd(microsToday) },
           resetsAt: `${utcDay()}T24:00:00Z`,
           canAddKey: true,

@@ -1975,6 +1975,8 @@ export const aiApi = {
   clearKey: (provider: string) =>
     authedFetch<{ ok: boolean; provider: string }>(`/v1/ai/keys?provider=${encodeURIComponent(provider)}`, "DELETE"),
   usage: () => authedFetch<AiUsage>("/v1/ai/usage"),
+  /** The student's own plan and today's usage, resolved server-side. */
+  studentPlan: () => authedFetch<StudentPlan>("/v1/me/plan"),
   /** Caps plus what has been spent against them: the panel needs both. */
   caps: () => authedFetch<AiCapsState>("/v1/admin/ai/caps"),
   /** One assistant turn. Reads run; a write comes back as a proposal. */
@@ -2396,6 +2398,24 @@ export interface AdminEntitlement {
 
 /** What GET /v1/admin/billing/access resolves for one student. The Worker
  *  computes it; the panel only displays it. */
+
+/** What GET /v1/me/plan answers: the student's own plan, resolved on the
+ *  server. `plan: null` means this instance sells nothing, and the UI renders
+ *  nothing rather than an empty box. */
+export interface StudentPlan {
+  plan: { id: string; name: string; priceLabel: string; answersPerDay: number; storageBytes: number | null; expiresAt: number | null } | null;
+  ai: {
+    answersPerDay: number;
+    answersUsedToday: number;
+    tokensPerDay: number;
+    tokensUsedToday: number;
+    usdPerDay: number;
+    resetsAt: string;
+  } | null;
+  storage: { usedBytes: number; limitBytes: number } | null;
+  packs: string[];
+}
+
 export interface AdminAccessView {
   userId: string;
   username: string;

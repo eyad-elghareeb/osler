@@ -124,7 +124,8 @@ import { turnstileResponseValid } from "./turnstile-check";
 import { GUEST_RENEW_GRACE_MS, guestTokenFromRequest, mediaTokenFromRequest, mintGuestToken, mintMediaToken, verifyGuestToken, verifyMediaToken, type GuestIdentity } from "./guest-credential";
 import { MAX_PDF_BYTES, extractPdfPages, looksLikePdf } from "./mcp/pdf-text";
 import { refreshWorkerPlan, invalidateWorkerPlan, accessSettings, billingSettings, cohortSettings, allowedOrigins, emailProviderChoice } from "./worker-plan";
-import { billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
+import { DEFAULT_ALLOWANCE, capWindows } from "./ai-policy";
+import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
 import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, contentSearchCohortScope, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import {
   accessPreview,
@@ -13425,6 +13426,58 @@ export default {
         const minted = await tokenRes.json<any>().catch(() => null);
         if (!minted?.name) return json({ error: "Gemini returned no ephemeral token" }, 502, origin, log);
         return json({ token: minted.name, expiresAt: expireTime }, 200, origin, log);
+      }
+
+      // ── The student's own plan ──
+      //
+      // What a student is on, in the unit the admin sold it in, plus how much
+      // of today's allowance is gone. Everything here is the same server-side
+      // resolution the content gate and the AI budget use: the browser is told
+      // an outcome, never asked to work one out. An instance that sells nothing
+      // answers `{ plan: null }` without reading a single row, so the app has
+      // something honest to render nothing from.
+      if (request.method === "GET" && url.pathname === "/v1/me/plan") {
+        const billing = billingSettings();
+        if (!billing.plans.length) return json({ plan: null, ai: null, storage: null, packs: [] }, 200, origin, log);
+        const rows = await readEntitlementsForUser(env.DB, session.user.id, session.user.cohort_id ?? null);
+        const access = resolveAccess(rows, billing, Date.now());
+        if (!access.plan) return json({ plan: null, ai: null, storage: null, packs: [] }, 200, origin, log);
+        const plan = access.plan;
+        // The allowance the AI route would enforce, so the card and the refusal
+        // can never disagree about what a plan includes.
+        const allowance = allowanceForPlan(DEFAULT_ALLOWANCE, access);
+        const answersPerDay = plan.answersPerDay ?? Math.round(allowance.tokensPerDay / TOKENS_PER_ANSWER);
+        // Instance-funded tokens only: a student's own provider key is their
+        // bill, is never counted against the plan, and must not make the card
+        // claim they used an allowance they did not touch.
+        const tokensUsedToday = await readDailyCounter(env, `ai_tokens_inst:${session.user.id}`);
+        const { usedBytes } = await getSyncHead(env, session.user);
+        const windows = capWindows(new Date());
+        return json(
+          {
+            plan: {
+              id: plan.id,
+              name: plan.name,
+              priceLabel: plan.priceLabel,
+              answersPerDay,
+              storageBytes: plan.storageBytes ?? null,
+              expiresAt: access.planExpiresAt,
+            },
+            ai: {
+              answersPerDay,
+              answersUsedToday: Math.min(answersPerDay, Math.floor(tokensUsedToday / TOKENS_PER_ANSWER)),
+              tokensPerDay: allowance.tokensPerDay,
+              tokensUsedToday,
+              usdPerDay: allowance.usdPerDay,
+              resetsAt: windows.dayResetsAt,
+            },
+            storage: { usedBytes, limitBytes: storageLimitFor(MAX_USER_STORAGE_BYTES, access) },
+            packs: [...access.packs],
+          },
+          200,
+          origin,
+          log,
+        );
       }
 
       // ── Sync ──

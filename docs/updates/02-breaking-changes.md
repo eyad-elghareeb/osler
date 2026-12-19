@@ -210,6 +210,7 @@ as unset, deliberately, so a mistake can never lock a running instance.
 | `worker.origins` | unset | Extra allowed origins, exact match on a normalised origin |
 | `worker.email.provider` | unset (old precedence) | `cloudflare`, `binding`, `relay` or `resend` |
 | `worker.analytics.learning` | off | Only the literal `"ae"` turns the Analytics Engine path on |
+| `worker.billing` | unset (nothing is sold) | Plans, the packs sold on their own, and the four copy-protection switches; see [`22-paid-access.md`](./22-paid-access.md) |
 
 `worker.paidPlan` deserves a note: before it, the daily caps were hardcoded
 free-tier numbers, so a paid instance ran free limits and nothing said so. The

@@ -86,6 +86,9 @@ interface ServerErrorBody {
   resetsAt?: string;
   canAddKey?: boolean;
   allowance?: { tokensPerDay?: number; usdPerDay?: number };
+  /** Present when the caller is on a plan: the refusal names what the plan
+   *  promised rather than a token budget they never bought. */
+  plan?: { id?: string; name?: string; answersPerDay?: number | null } | null;
   used?: { tokens?: number; costUsd?: number };
 }
 
@@ -117,6 +120,21 @@ export function instanceErrorFromResponse(
       return { code, key: "ai.instance.capDay", params: { time: when }, resetsAt };
     }
     case "ai_allowance_reached": {
+      // A plan's limit is a different sentence from the free one: it names what
+      // the plan promised and what would change it, instead of reporting a
+      // token budget the student never bought.
+      if (data.plan && typeof data.plan.name === "string") {
+        return {
+          code,
+          key: "ai.instance.allowancePlan",
+          params: {
+            plan: data.plan.name,
+            answers: String(data.plan.answersPerDay ?? ""),
+            time: when,
+          },
+          resetsAt,
+        };
+      }
       if (data.reason === "tokens") {
         return {
           code,

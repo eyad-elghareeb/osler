@@ -20,11 +20,18 @@ It is grouped by area, not by date, because the commits interleave: the guest
 credential work, the AI layer and the native desktop app were all in flight in
 the same days.
 
+One file here describes work that landed **after** the range above:
+[`22-paid-access.md`](./22-paid-access.md). Paid access is on `dev` now and nothing
+in the range mentions it, so leaving it out would make this directory claim the
+repository has no monetization code, which stopped being true when it merged. Its
+own "what is not proven" section is written against the branch, not against
+`3fce7ebb`.
+
 ## If you are upgrading an instance
 
 Read these three first, in this order:
 
-1. [`01-migrations.md`](./01-migrations.md): thirteen new migrations, in order,
+1. [`01-migrations.md`](./01-migrations.md): fourteen new migrations, in order,
    with the two that change existing structures rather than adding to them.
 2. [`02-breaking-changes.md`](./02-breaking-changes.md): what stops working
    without a client or operator change, what was removed, and every new config
@@ -57,6 +64,7 @@ Read these three first, in this order:
 | [`19-testing-and-tooling.md`](./19-testing-and-tooling.md) | New audits and test scripts, the e2e suite, CI and the Windows fixture work |
 | [`20-docs.md`](./20-docs.md) | Documentation added, rewritten, renamed, and corrected |
 | [`21-what-is-not-proven.md`](./21-what-is-not-proven.md) | Every claim in this range that has no evidence behind it |
+| [`22-paid-access.md`](./22-paid-access.md) | Plans, pack entitlements, the paid content gate, per-plan AI limits and storage, and the admin screen that grants them by hand |
 
 ## Scope note
 

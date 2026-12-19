@@ -1,6 +1,6 @@
 # Migrations since main
 
-Thirteen new files in `cloudflare/worker/migrations/`, 0024 to 0036. They apply in
+Fourteen new files in `cloudflare/worker/migrations/`, 0024 to 0037. They apply in
 filename order through the existing `npm run db:migrate` / `db:migrate:local`
 path; nothing here needs a manual step.
 
@@ -19,6 +19,7 @@ path; nothing here needs a manual step.
 | 0034 | `search_cohorts.sql` | `search_docs.cohort_id`, and `search_state` rebuilt with `(cohort_id, category)` as its key | **Yes**: drops and recreates `search_state` |
 | 0035 | `qbank_analysis.sql` | Analysis runs, per-question checks, flags | No |
 | 0036 | `search_capped.sql` | `search_state.capped_packs`, so a partially indexed pack is reported | No (additive column) |
+| 0037 | `entitlements.sql` | Paid access: grants held by a user or a cohort, with expiry and revocation, and a partial unique index so a replayed grant extends rather than stacks | No (new table) |
 
 ## The two that need care
 

@@ -4,6 +4,7 @@ import * as React from "react";
 import { m as Motion, AnimatePresence } from "framer-motion";
 import { Trash2, AlertTriangle, Save, Download, User, LogOut, KeyRound, Database, ShieldCheck, Loader2, Target, CheckCircle2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { PlanCard } from "@/components/osler/settings/plan-card";
 import { Button } from "@/components/ui/button";
 import { CloudSyncStatusCard } from "@/components/osler/sync/cloud-sync-status";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -323,6 +324,9 @@ export function AccountSettingsSection() {
 
   return (
     <div className="space-y-6">
+      {/* The plan, when this instance sells one. The component renders nothing
+          at all when it does not, so most students never see it. */}
+      <PlanCard />
       {/* Account Overview Header */}
       <Card className="p-5">
         <div className="flex items-center gap-4">
