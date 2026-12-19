@@ -1033,3 +1033,37 @@ describe("the edit-events feed is per cohort", () => {
     expect(out.text).not.toContain("qbank/pack-2027");
   });
 });
+
+describe("search returns a result set, and only this cohort's", () => {
+  it("a default reader gets the default hit and never the 2027 row", async () => {
+    const { ensureSearchSchema } = await import("../search-index");
+    await ensureSearchSchema(testEnv.DB as any);
+    const t = Date.now();
+    for (const cohort of ["default", "2027"]) {
+      await testEnv.DB.prepare("INSERT OR REPLACE INTO search_state (cohort_id, category, indexed_at, doc_count, dirty, last_error, content_version, capped_packs) VALUES (?,?,?,?,0,NULL,?,0)")
+        .bind(cohort, "qbank", t, 1, "v1").run();
+    }
+    await testEnv.DB.prepare("DELETE FROM search_docs").run();
+    await testEnv.DB.prepare("DELETE FROM search_fts").run();
+    const docs = [
+      { id: 1, key: "qbank/u-a/q1", cohort: "default", title: "Cardiology", snippet: "Cardiology: which enzyme rises first" },
+      { id: 2, key: "2027:qbank/u-a/q9", cohort: "2027", title: "Cardiology secret", snippet: "Cardiology: 2027 cohort only" },
+    ];
+    for (const d of docs) {
+      await testEnv.DB.prepare("INSERT INTO search_docs (id, doc_key, kind, category, cohort_id, pack_uid, pack_title, item_id, item_index, lang, title, title_fold, snippet, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(d.id, d.key, "question", "qbank", d.cohort, "u-a", "Pack A", `q${d.id}`, 0, "en", d.title, d.title.toLowerCase(), d.snippet, t).run();
+      await testEnv.DB.prepare("INSERT INTO search_fts (rowid, title, body) VALUES (?,?,?)").bind(d.id, d.title, d.snippet).run();
+    }
+
+    const res = await call(env, "studentA", "GET", "/v1/search?q=cardio");
+    console.log(`[search] default reader -> ${res.status} ${res.text.slice(0, 300)}`);
+    expect(res.status).toBe(200);
+    expect(res.text).toContain("Cardiology");
+    expect(res.text).not.toContain("secret");
+
+    const other = await call(env, "studentB", "GET", "/v1/search?q=cardio", undefined, "d2027.example.com");
+    console.log(`[search] 2027 reader -> ${other.status} ${other.text.slice(0, 240)}`);
+    expect(other.status).toBe(200);
+    expect(other.text).not.toContain("which enzyme rises first");
+  });
+});
