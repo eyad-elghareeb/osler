@@ -5,7 +5,7 @@
 > carries the same content for human readers of the docs. Update BOTH when the
 > guide changes.
 
-This guide provides complete schemas, authoring patterns, question-quality rules (§6), MCP tool workflows, safety safeguards, and edge-case handling for creating and managing Osler medical education content.
+This guide provides complete schemas, authoring patterns, question-quality rules (§6), markdown, figure and explanation rules (§7-§9), MCP tool workflows, safety safeguards, and edge-case handling for creating and managing Osler medical education content.
 
 ---
 
@@ -434,37 +434,41 @@ This guide provides complete schemas, authoring patterns, question-quality rules
 
 ## 4. Rich Text & Markdown Support (per field)
 
-Osler renders TWO distinct markdown pipelines. Knowing which one a field uses is the difference between content that renders and content that shows raw pipes.
+Osler renders question content through three paths: the full GFM pipeline (stems, options, explanations, passages, written prompts, exhibits), a narrow synchronous subset used for flashcards, previews and the first frame, and plain text (OSCE). Knowing which one a field uses is the difference between content that renders and content that shows raw pipes.
 
-### A. The inline subset (`renderRichText`) — Quiz / Bank / Written / Flashcard / EMQ fields
+### A. Full-pipeline fields (stems, options, explanations, passages, prompts, exhibits)
 
-Question stems, options (non-MCQ contexts), explanations, passage `content`, prompt/prompts, card faces (`front`, `back`, cloze `text`, `extra`) use `src/lib/osler/richtext.ts` — **an intentionally narrow, safe markdown subset**, NOT a full markdown engine. (OSCE station fields, including `task`, are rendered as PLAIN text — author them as plain sentences.)
+Question stems, options, explanations, passage `content`, written `prompt`s and exhibit content render through **the same full GFM pipeline Library articles use** (`renderFullMarkdown` in `src/lib/osler/markdown-render.ts`: remark-parse → remark-gfm → remark-rehype → rehype-raw → rehype-sanitize → rehype-stringify, with KaTeX for math). Headings, lists, tables, blockquotes, footnotes, strikethrough, task lists, autolinks and `$…$` math all work.
 
-| Feature | Syntax | Supported |
+A hand-rolled subset (`renderRichText` in `src/lib/osler/richtext.ts`) paints the **first frame** while that pipeline chunk loads. It handles bold, italic, inline code, links, images, tables and line breaks only; it strips heading hashes and math delimiters so nothing flashes as raw source. Author for the full render and treat the subset as the floor.
+
+| Syntax | Stems, options, explanations, passages, prompts, exhibits | Flashcards (`renderCardMarkdown`, subset only) |
 |---|---|---|
-| Bold | `**text**` | ✅ |
-| Italic | `*text*` (single asterisks) | ✅ |
-| Inline code | `` `code` `` | ✅ |
-| Links | `[label](https://…)` — http/https/mailto only, `target=_blank` | ✅ |
-| Inline images | `![alt](src)` and `<img src="…">` | ✅ (see §5) |
-| GFM tables | pipe rows + `|---|` delimiter row | ✅ (aligned columns, `tabular-nums` on numeric cells, `\|` escapes a literal pipe) |
-| Line breaks | every `\n` becomes a break | ✅ |
-| Trailing backslash cleanup | a lone `\` at line end is dropped (PDF/OCR artifact) | ✅ |
-| HEADINGS (#), BLOCKQUOTES (>), LISTS (-, 1.), code FENCES (```), footnotes | — | ❌ render as literal text — never author them in these fields |
+| `**bold**`, `*italic*` / `_italic_` | ✅ | ✅ |
+| `` `inline code` `` | ✅ | ✅ |
+| `~~strikethrough~~` | ✅ | ❌ shows literal `~~` |
+| `[label](https://…)` | ✅ a link; bare URLs autolink; `mailto:` works. No `target`, so it navigates the current tab (§7 B) | ✅ for http(s) |
+| `#` / `##` / `###` headings | ✅ h1–h3 are styled serif headings | ❌ literal `#` |
+| `-` / `1.` lists, nested | ✅ | ❌ literal dashes and numbers |
+| `> ` blockquote | ✅ rendered as a callout (left border, italic, muted) | ❌ literal `>` |
+| ```` ``` ```` code fences | ✅ | ❌ literal backticks |
+| GFM tables | ✅ aligned columns, cells wrap, `\|` escapes a pipe | ✅ (the subset renders tables too) |
+| Footnotes `[^1]` | ✅ collapsed into a list at the end | ❌ |
+| `$…$` / `$$…$$` math | ✅ KaTeX | ❌ literal `$` |
+| `<details>` / `<summary>` | ✅ | ❌ escaped and shown as text |
+| `<sup>` / `<sub>` | ✅ | ❌ escaped |
+| `![alt](src)` and `<img src>` | ✅ resolved against the pack folder (§5) | ✅ |
+| `style=` / `class=` on any element | ❌ stripped (only table cells keep `style`) | ❌ shown as text |
 
-Rules for agent authoring in this subset:
-1. **No `\n\n` paragraph semantics** — blank lines are just two breaks. Structure stems with tables or `<details>` blocks, not heading hierarchy.
-2. **Escape pipes in tables** as `\|` when a cell must contain a literal `|` (rarely needed; prefer rewording).
-3. **Tables are the structured-data tool**: lab panels, vitamin deficiencies, drug classes. Any column of pure numbers gets tabular alignment automatically.
-4. **`<details>/<summary>` works** in most rich-text surfaces (raw HTML tag passes through unescaped) — use it for expandable differentials inside explanations, exactly as in Library articles.
-5. URLs are scheme-checked: `javascript:` and other non-http(s)/mailto/data:image schemes are DROPPED silently. Relative image paths are resolved (§5).
-6. **Arabic content**: the subset is bidi-safe; keep `\n` breaks between logical lines rather than relying on `<br>` stacking mid-sentence.
+- **Flashcards are the exception to the whole table's first column.** Card faces (`front`, `back`, cloze `text`, `extra`) render through the subset only (`renderCardMarkdown` in `src/lib/osler/flashcard-render.ts`), as do tracker and support-ticket previews and the Anki export. A card face written with a list, a heading or math shows that markdown as literal text.
+- **OSCE station fields, including `task`, are PLAIN text**: author plain sentences, no markdown.
+- Authoring rules for these fields, and the constructs that silently fail, are in §7.
 
 ### B. The full pipeline — Library articles (`.md`)
 
 Library articles run the remark/rehype pipeline (frontmatter + full GFM markdown → `.library-article` HTML):
 
-- Everything in §A, PLUS: headings h1–h6, bullet/numbered lists, code fences (``` with language), footnotes, autolinks, nested blockquotes.
+- The same unified stack as §A, plus what the article surface adds: the callout and mermaid plugins below, article-relative image resolution, and editorial typography.
 - **Blockquotes become callouts** when the first line carries an Obsidian-style marker: `> [!tip] Custom Title`, also `[!question]`, `[!pearl]`, `[!exam-alert]`, `[!mnemonic]`, plus the standard set (`note`, `abstract`/`summary`/`tldr`, `info`, `success`/`check`, `warning`/`caution`, `danger`/`error`, `failure`, `bug`, `example`, `quote`). Aliases accepted; the marker's optional remainder becomes the callout title.
 - **Mermaid diagrams**: fenced ` ```mermaid ` blocks render as interactive diagrams.
 - **`<details>/<summary>`** for expandable clinical pearls.
@@ -473,11 +477,18 @@ Library articles run the remark/rehype pipeline (frontmatter + full GFM markdown
 
 ### C. Rendering safety contract
 
-All rich-text fields are HTML-ESCAPED FIRST, then a whitelist of known tags survives (`img`, `details`, `summary`, tables). Authoring arbitrary HTML (divs, spans with style, script) will not execute and mostly shows as text. If content needs emphasis the subset lacks, restructure it (tables, details, callouts in articles) — do not fight the subset.
+In the full pipeline, authored HTML is parsed (`rehype-raw`) and then sanitized (`rehype-sanitize`, the library's default schema plus the table tags, `del`, `input`, `style`/`align` on `th`/`td`, `loading`/`decoding` on `img`, and `data:` as an allowed image `src`). What that means for an author:
+
+- `<details>`, `<summary>`, `<br>`, `<sup>`, `<sub>` survive. `class` and `style` are stripped everywhere except a table cell's `style`, so authored HTML cannot bring its own styling; `<script>`, `<iframe>`, `<font>` and friends are removed; a `javascript:` URL is dropped (a link keeps its text, an image keeps only its alt).
+- Presentation comes from the app's CSS (`.osler-prose`), not from the author: bold is bold, italic is the accent colour in semibold, blockquotes are callouts, tables are bordered and wrap inside the card, images are rounded and tap-to-zoom.
+- In the subset (flashcards, previews, the first frame) HTML other than `<img>` is escaped and shows as text.
+- If a construct needs styling the pipeline does not have, restructure it (a table, a caption, a figure, a callout in an article). Do not fight it with HTML.
 
 ---
 
 ## 5. Image Support & Asset Pipelines
+
+The resolution and upload mechanics live here; the authoring rules for figures are §8.
 
 ### A. Resolution contract (`src` semantics)
 
@@ -580,7 +591,7 @@ It is worth the discipline because a question bank is a learning intervention, n
 - **One objective per item, recorded in tags, then count.** Every curriculum objective has at least one item, and no objective is weighted beyond its blueprint share. A coverage map is the deliverable, not a feeling.
 - **Nothing from outside the curriculum.** An item whose answer is not in the curriculum is out, even if it is true and even if it is high-yield elsewhere. *(User's rule.)*
 - **No near-duplicates.** Two items testing the same point in different words is one item with two ids: it inflates the count and misleads coverage. The analysis tool flags near-duplicates; clear those flags before submitting.
-- **Every chapter and block gets items, and block slices stay contiguous over the combined pool order** (§1 Blocks; §7 conduct rule 5).
+- **Every chapter and block gets items, and block slices stay contiguous over the combined pool order** (§1 Blocks; §10 conduct rule 5).
 - **Review the coverage map, not the item count, before submitting.** N items that all test three topics is not coverage.
 
 ### E. Active recall: make the learner retrieve, not recognise
@@ -607,7 +618,179 @@ It is worth the discipline because a question bank is a learning intervention, n
 
 ---
 
-## 7. Authoring Workflows for Agents
+## 7. Writing markdown that renders
+
+These rules were read off the two renderers, not off a markdown spec: `renderFullMarkdown` (`src/lib/osler/markdown-render.ts`) for stems, options, explanations, passages, prompts and exhibits, and `renderRichText` (`src/lib/osler/richtext.ts`) for flashcards, previews and the first frame. Where the two disagree, the rule names the field it applies to. Which fields use which renderer is §4 A.
+
+### A. Structure
+
+1. **A blank line is a paragraph. A single newline is a space.** The full render turns one newline inside a paragraph into whitespace, so `Line one\nLine two` reads as one sentence. Separate paragraphs with a blank line; where a line break must survive, end the line with `\` or with two spaces. Do not use `<br>`: it is literal text in a flashcard and in the first frame.
+2. **Never put `---` or `===` on the line under a line of text.** That is a setext heading and turns the line above it into an `<h1>`/`<h2>`. A line of dashes on its own is a horizontal rule. If you want a separator, use a blank line.
+3. **A line that starts with four spaces becomes a code block.** A pasted lab value or a wrapped line that keeps the source's indent turns into `<pre>` and loses its formatting. Strip the leading indent; inside a list, indent to the item's text, not four spaces from the page edge.
+4. **Lists** use `- `, `* `, `+ `, `1. ` or `1) ` and nest with two to four spaces. They may follow a paragraph directly. A list item's continuation paragraph must be indented to the item's text.
+5. **Headings work but are heavy**: `#` to `###` render in the serif heading face at 1.3/1.15/1.05 rem, and `####` to `######` get no house styling at all. Use at most one `###` in an explanation, never in a stem or an option; a bold lead-in does the job better. Headings do not render on a flashcard.
+6. **A blockquote is a callout**: `> ` renders with a left border, italic and muted text. It suits one quoted guideline sentence or one pearl, not a paragraph.
+7. **Code fences are for literal text only.** A fenced block inside a question reads as a bug; use a table for data.
+8. **Footnotes render** (`[^1]` plus the definition), collapsed into a list at the end. The house style is an inline citation instead, because the reader is in a review card and a jump-to-footnote costs a scroll.
+
+### B. Inline
+
+9. **Bold is the emphasis tool.** `**…**` marks the discriminating feature. Italic is styled in the accent colour at semibold weight (`.osler-prose em`), so it reads as a highlight, not as a quiet aside: do not italicise book titles, drug names or whole sentences. `~~strike~~` works but is only for corrections.
+10. **Links open in the current tab.** In the full render a link is a plain `<a href>` with no `target`, so tapping it navigates the student out of the session; only the first-frame subset opens a new tab. Prefer a written citation over a link in question content. Bare `https://` URLs autolink; `mailto:` links work.
+11. **A relative path is a dead link.** `[see](images/fig.png)` becomes a link to a page that does not exist. Assets are images, not links (§8).
+12. **Escape what markdown would eat**: `\*` for a literal asterisk, `\|` inside a table cell, `\$` for currency (see D). A backslash escape is removed by the renderer, which is the point.
+13. **`<sup>` and `<sub>` work** in the full render: H₂O, x², organism names. They are escaped on a flashcard.
+14. **`<details>` works in the full render** and is the one collapsible an author can use (an expandable differential). Put it on its own line with blank lines around it: used mid-sentence it splits the paragraph into fragments. It does not work on a flashcard.
+
+### C. Tables
+
+15. **A table needs a header row and a delimiter row.** Without the delimiter row the pipes render as raw text. Alignment is set with `:---`, `:---:` and `---:`; right-aligned numeric columns read best.
+16. **Keep tables narrow and cells short.** The table is 100% of a phone-width card and every cell wraps on any character, so four columns is the practical maximum and long sentences in cells become a wall. Put the long explanation in the text, not in the table.
+17. **`\|` escapes a pipe** inside a cell. Images and links work inside cells, and a numeric cell is right-aligned automatically in the first-frame subset.
+
+### D. Math
+
+18. **Math renders through KaTeX**: `$…$` inline, `$$…$$` display, and the LaTeX bracket forms `\(…\)` and `\[…\]` are lifted to the dollar forms. A bare `%` inside math is escaped for you.
+19. **Escape currency as `\$`.** Two dollar signs on one line are a math span, so `$5 to $10` renders as a formula. Math does not render on a flashcard.
+
+### E. What silently fails
+
+| What the student sees | Cause | Fix |
+|---|---|---|
+| Raw pipes and dashes | Table with no delimiter row | Add the `---` delimiter row |
+| A whole line turned into a heading | `---` or `===` under text | Blank line, or `***` for a rule |
+| A monospaced block | A line indented four spaces | Indent two or three, or drop the indent |
+| Text with visible `#`, `-`, `>`, `~~`, `$` | Field renders through the subset (flashcard, preview) | Rewrite without that syntax |
+| A dead link | Relative path, or `javascript:` (href dropped, text kept) | Cite the source in text; use an image for an asset |
+| A broken-image icon | `src` does not resolve in the pack folder | Check the `images/` listing or the manifest (§5) |
+| Author styling ignored | `style`/`class` stripped by the sanitizer | Use the house surface (table, callout, caption) |
+| A formula where currency was meant | Two `$` on one line | Escape as `\$` |
+| A long URL running off the card | No `overflow-wrap` outside table cells | Link it, or shorten the visible text |
+| An image that grows after load | Inline image has no height cap (the first frame caps it at 384px) | Put the figure in `images`/`explanationImages` (§8) |
+
+### F. House style for question text
+
+- **Stems**: one paragraph, plain sentences, no headings or lists, no bold except where a value must be seen (a critical lab result). Figures belong in `images`, not inline.
+- **Options**: plain text. Markdown works, but a bold or italic option reads as a hint, and a table in an option is unreadable at option width.
+- **Explanations**: the structure in §9; bold lead-ins instead of headings, a table for a differential or a drug list, a figure in `explanationImages`.
+- **Keep the source's words.** On a verbatim import, markdown repairs are formatting, not content: never reword a stem to make the markdown neater (§3 #4).
+
+---
+
+## 8. Figures and diagrams
+
+A figure is worth its bytes only when it carries something the text cannot: a finding (an ECG, a rash, a radiograph, a histology slide), a data panel whose numbers are the puzzle, or the one visual a concept needs. Anything else is noise in a pack that students precache whole (§5 B).
+
+### A. Where a figure can sit
+
+| Where it appears | Field | Displayed | Caption and alt | Use for |
+|---|---|---|---|---|
+| Above the stem | `images` on the question or EMQ stem | max 320px tall, centred, tap to zoom | `alt` + `caption` | the finding the item is about |
+| Inside one option | `choiceImages[idx]`, index-aligned to `options` | max 200px tall | `alt` + `caption` | an option that *is* an image (one ECG per choice) |
+| A supporting exhibit | `exhibits[]` (`image`, `html`, `table`, `document`, `audio`, `video`, `iframe`) | tab strip, max 420px | `title` is the tab label and the panel heading; an image exhibit takes only `src`, so it has no caption | a lab panel, a guideline PDF, a heart-sound clip |
+| Inside the explanation | `explanationImages` | max 320px tall | `alt` + `caption` | the teaching figure (§9) |
+| Inline in any rich-text field | `![alt](src)` | max-width 100%, **no height cap** | `alt` only | a figure inside a sentence or a table cell, rarely |
+
+- **Prefer the image fields over inline markdown.** The fields cap the height, centre the figure, show a caption, and give a proper error card when the file is missing; an inline image has no height cap (a full-page crop renders at full width and enormous height), no caption, and a broken-image icon on failure. `choiceImages` is read by the player and the structured editor but is not declared in `types.ts`, so check it in the student preview before submitting.
+- **Image exhibits are for supporting material, not for the question's own finding.** They sit behind a tab, which a student can miss; the finding the item tests belongs in `images`.
+
+### B. Formats and sizes
+
+- **Accepted**: png, jpg/jpeg, gif, webp, avif, bmp, svg, ico. The admin upload re-encodes raster png/jpg/bmp/ico to WebP at quality 0.92 when that makes the file smaller, and keeps the original otherwise.
+- **Size for the slot, at 2×.** The card is about 360px wide on a phone, so a full-width figure wants roughly 720px of width to stay crisp; the 320px cap only limits tall images, and the lightbox shows the whole file. An option image wants about 400px. Much larger costs every student's precache and buys nothing.
+- **Keep files web-sized** (§5 B): a 20-item pack with 3 MB photographs is a 60 MB cold start. A staged MCP upload is capped at 10 MB per file and a pack body at 2 MB.
+- **The lightbox is the zoom.** Any image at least 64px opens full-screen on tap, so a crop can be tight and the detail is still reachable.
+
+### C. Book crops
+
+- **Crop to the figure and its legend.** Include every label, axis and arrow the legend refers to; exclude page numbers, headers, columns of neighbouring text, and anything from the facing page.
+- **Never crop a neighbouring question or its answer.** A crop that leaks the answer key, a question number, or the answer to another item is a defect, not a cosmetic issue.
+- **Keep it legible at its display size.** If the labels cannot be read in the card, crop tighter (the relevant leads of an ECG, one panel of a figure) or split it into two figures. Zooming is a fallback, not the plan.
+- **Cite the source in the caption**: book, edition and page. That is the citation the explanation needs, and it makes the crop checkable.
+- **Do not redraw unless asked.** A redrawn diagram is a new claim that needs its own review; a crop carries the book's authority.
+
+### D. Alt text and captions
+
+- **Write `alt` for every figure.** It is the screen-reader text and the lightbox label. Describe what the figure shows ("12-lead ECG with 2 mm ST elevation in V2–V4"), never "image" or the filename.
+- **Write `caption` for every teaching figure.** It renders under the figure in small muted text: the source and the one-line takeaway ("Fig. 12-4, Harrison's 21e. Posterior STEMI: reciprocal ST depression in V1–V3.").
+- **Captions exist only on `ContentImage`**, that is on `images`, `choiceImages`, `explanationImages` and an exhibit's `images`. A markdown image has alt only, and an image exhibit takes `src` alone.
+
+### E. Referring to a figure in text
+
+- **Name the figure by its subject, not its position.** The explanation's figures sit *below* the text in the review card and *above* it in the UWorld-style view, and a stem's images sit above the stem. "The ECG below" is wrong half the time; "the ECG showing ST elevation in V2–V4" is right in both.
+- **The stem must say what to look at** even when the finding is in the figure: "ECG obtained on arrival" or "the lesion shown". A figure with no sentence pointing at it is a figure the student will skip.
+- **One figure per point.** Two figures that show the same thing make the student hunt for the difference.
+
+### F. What goes wrong
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Broken-image icon or the error card | `src` does not resolve in the pack's `images/` folder | Check the folder listing or the manifest; re-upload (§5) |
+| A huge image that pushes the text off screen | Inline markdown image, no height cap | Move it to `explanationImages` or `images` |
+| Caption missing | The image was authored inline, or as an exhibit `src` | Use the image array, or put the source in the explanation text |
+| Unreadable labels on a phone | Crop too wide for the card | Crop tighter or split the figure |
+| Figure duplicates the text | Decorative image | Delete it |
+| Figure gives away the answer | A labelled diagram naming the diagnosis | Crop to the unlabelled finding, or replace it |
+| Figure carries the whole testing point but the stem never mentions it | Missing pointer sentence | Name the figure in the stem |
+
+---
+
+## 9. Writing explanations
+
+The explanation is the part of the item the student actually learns from: it is the feedback that makes practice testing work (§6 E), and an item without one can teach the wrong answer. It is also the only place the item can say why the other four options exist.
+
+### A. Where it appears
+
+- **Review card**: the explanation text, then `explanationImages` below it, then the item's tags.
+- **UWorld-style view**: the same text in the Explanation tab, with `explanationImages` above it.
+- There is no separate objective, rationale or "why the others are wrong" field. The explanation field carries all of it, in markdown (§7), at 14px in a card.
+- No length limit exists in the code. Length is a reading-cost decision, not a technical one.
+
+### B. The structure that teaches
+
+1. **First sentence: the teaching point.** The rule the item exists to test, stated so it stands alone ("A posterior STEMI shows reciprocal ST depression in V1–V3, not ST elevation"). A student who reads only this sentence should have gained the concept.
+2. **Why the key is right, tied to the vignette.** Name the discriminating feature in the stem that makes the key correct, not the key's general merits. "ST depression in V1–V3 with tall R waves localises the injury posteriorly" teaches; "C is the correct answer" does not.
+3. **Why each distractor is wrong, in option order.** One clause each, naming the misconception it tests: "A would fit an anterior infarct, which would show ST elevation in V1–V4; here the finding is reciprocal." This is what turns the key check into a tutorial, and it is what the item-writing literature asks for: an explanation covers why the correct answer is correct and why each foil is incorrect, aimed at the next question on the topic, not at this one (Gottlieb et al. 2023; BMJ).
+4. **The rule or guideline that settles it, with its source.** One line: the guideline, the book and page, or the mechanism. If the answer depends on a guideline that can change, name the guideline so the item can be re-checked (§6 C).
+5. **The trap, when there is one.** One line on what makes the item hard ("the near-normal lactate is the trap: it does not exclude mesenteric ischaemia this early"). Optional, and never longer than the teaching point.
+
+Bold the teaching point or the discriminating phrase, not whole sentences (§7 B). A table is the right shape for a differential, a drug list or a set of lab values; a figure is the right shape for a finding.
+
+### C. Length
+
+- **House band: 60–150 words for a five-option item.** That is one sentence of teaching point, one to three for the key, a clause per distractor, one for the rule.
+- **Go longer only when the content needs a table or a figure**, and never past roughly 250 words. The card has no truncation, so a wall of text simply gets skipped, which loses the feedback entirely.
+- **UWorld's paragraph-per-option convention is not the house standard.** It suits a subscription bank read once; a mock-exam review is read after every question in one sitting, and the third page of prose is where students stop reading.
+- **A figure does not replace text.** It supports the sentence that points at it.
+
+### D. Figures inside an explanation
+
+- **One figure, in `explanationImages`**, when it shows the discriminating feature: the book's figure, the ECG, the slide. It renders below the text in the review card and above it in the UWorld view, so refer to it by subject, never by position (§8 E).
+- **Caption it with the source and the point to look at** ("Fig. 12-4, Harrison's 21e. Note the reciprocal depression in V1–V3.").
+- **A figure the text never mentions is noise**: say why it is there in the sentence that introduces it.
+
+### E. Failure modes
+
+| Failure | Why it matters | Fix |
+|---|---|---|
+| Restating the answer ("C is correct because C…") | Teaches nothing the student did not just learn from the reveal | Lead with the teaching point |
+| Dismissing the distractors in one line ("the others are incorrect") | The distractors are where the misconceptions live | One clause per distractor, in option order |
+| The right key explained with the wrong mechanism | Worse than no explanation: it installs a false rule | Check the mechanism against the source before writing |
+| A distractor that is correct in another context, unaddressed | The student leaves believing two answers are right | Say why it is wrong *here* |
+| A tangent beyond the curriculum | Teaches material the exam will not ask, and it is out of scope (§6 D) | Keep to what the item tests |
+| Numbers without units or a reference range | Unreadable without the book open | Give the value, the unit and the range |
+| Terminology that differs from the stem | The student has to translate mid-explanation | Use the stem's term, once |
+| Justifying a key the source got wrong | It makes a wrong answer authoritative | Flag the key (§3 #4); never rationalise it |
+| Explanation in a different language from the pack | Breaks the reading flow and the bidi layout | Match `meta.lang` |
+| A figure with no sentence pointing at it | The student does not know why it is there | Name it in the text (§8 E) |
+
+### F. EMQ stems
+
+Each stem needs its own explanation even though the options are shared: why the chosen option fits *this* stem, and why the nearest other shared option does not. The set's shared options are a differential by design, so the explanation is where the discrimination between them is taught.
+
+---
+
+## 10. Authoring Workflows for Agents
 
 ### Workflow 1 — Verbatim import from a PDF (quiz/bank)
 1. `parse_pdf` on the source (or read the returned text directly when the layout is standard); transcribe EXACTLY (see safeguard #4).
@@ -618,7 +801,7 @@ It is worth the discipline because a question bank is a learning intervention, n
 6. Report: item counts, errors table (if any), `warnings` you resolved, and what you did NOT transcribe (missing key, unreadable page).
 
 ### Workflow 2 — Authoring a fresh pack (explicit instruction to compose)
-Same shape as Workflow 1 but: write to §6 (the ten checks in A, the difficulty scale in B), so clinical-vignette stems, one-best-answer 5 options, explanations that teach the discriminating feature AND why the closest distractor is wrong, tagged by system + topic, difficulty spread biased to the user's stage (preclinical → mostly 1–3; clerkship → 2–4) inside the mix §6 B sets, and EMQ sets when the user asks for pattern-recognition drills. Everything still flows through `validate_content` → draft → submit.
+Same shape as Workflow 1 but: write to §6 (the ten checks in A, the difficulty scale in B), so clinical-vignette stems, one-best-answer 5 options, explanations that teach the discriminating feature AND why the closest distractor is wrong (§9), tagged by system + topic, difficulty spread biased to the user's stage (preclinical → mostly 1–3; clerkship → 2–4) inside the mix §6 B sets, and EMQ sets when the user asks for pattern-recognition drills. Everything still flows through `validate_content` → draft → submit.
 
 ### Workflow 3 — Editing an existing pack
 1. `get_content_object` (or `get_object_diff` to see all three slots side by side); note `updated_at`.
@@ -649,10 +832,11 @@ Adding folders/files under `public/osler-content/` directly (not via MCP)? Re-ru
 4. **State ownership**: on a shared instance, note in your reply which objects you created/edited and their ids, so review traffic is traceable.
 5. **Respect the blocks rule every time**: it is the ONE house standard rejected by review; re-slice after every structural edit to a >20-item pack.
 6. **Run the §6 checklist before you submit**: cover test, five plausible options, one testing point, no flaw from the A.8 table, an explanation that teaches. A flagged flaw is fixed, not shipped.
+7. **Render-check the markdown and figures before you submit** (§7, §8): no setext lines, no four-space indents, a delimiter row on every table, no lists or headings on a flashcard, every image path resolving, every figure captioned with its source.
 
 ---
 
-## 8. Troubleshooting & Edge Cases
+## 11. Troubleshooting & Edge Cases
 
 | Symptom | Cause | Fix |
 |---|---|---|
