@@ -1631,13 +1631,18 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   /* GET /v1/exams/:id/attempts/:attemptId — resume state after a reload.
    *
    * This is the only route that hands the LIVE pack to a student, so the
-   * attempt id must stop working the moment the attempt does. Without the two
-   * guards below an attempt row is a permanent reader for whatever the exam's
-   * pack holds today: a student whose attempt was submitted (or graded by the
-   * sweep) keeps fetching the current questions, and an exam that is later
-   * re-cohorted, re-opened or edited for the next group leaks to everyone who
-   * ever started it. After the bell the release-gated result route is the read
-   * path. */
+   * attempt id stops working the moment the ATTEMPT does: the two guards below
+   * close it for a submitted attempt and for one past its deadline. After the
+   * bell the release-gated result route is the read path.
+   *
+   * The cohort is deliberately NOT re-checked here. Moving a student's cohort
+   * is an admin action, and the attempt they already started stays theirs to
+   * read, autosave and hand in; only /start refuses a NEW attempt in the new
+   * cohort. Punishing the student for the admin's change is the worse failure,
+   * and pulling a running paper's questions out from under them is worse
+   * still. src/__tests__/exam-cohort-attempt.test.ts pins this ("cohort
+   * changes preserve attempt ownership") — do not "fix" it by adding a cohort
+   * gate here without changing that test and the decision behind it. */
   const attemptMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)$/);
   if (request.method === "GET" && attemptMatch && !path.endsWith("/result")) {
     const exam = await getExam(ctx, attemptMatch[1]);

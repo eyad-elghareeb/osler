@@ -16,7 +16,17 @@
 --
 -- Every existing row belongs to 'default', which is the cohort the bare host
 -- resolves to, so no backfill pass is needed beyond the copy below.
-CREATE TABLE question_banks_cohort (
+--
+-- REPLAY-SAFE ON PURPOSE. D1 records a migration only when the whole file
+-- succeeds, so a rebuild that dies halfway is replayed from the top. The
+-- staging table is therefore created IF NOT EXISTS and the copy is INSERT
+-- OR IGNORE: a replay after an interrupted CREATE or copy reuses the partial
+-- table, fills what is missing, and completes. There is deliberately no
+-- `DROP TABLE IF EXISTS question_banks_cohort` prologue - in the window where
+-- the original has already been dropped, the staging table holds the only
+-- copy of the registry and that prologue would delete it before failing.
+-- Rehearsed in cloudflare/worker/scripts/rehearse-table-rebuild.py.
+CREATE TABLE IF NOT EXISTS question_banks_cohort (
   id TEXT PRIMARY KEY,
   slug TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -30,7 +40,7 @@ CREATE TABLE question_banks_cohort (
   cohort_id TEXT NOT NULL DEFAULT 'default'
 );
 
-INSERT INTO question_banks_cohort (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id)
+INSERT OR IGNORE INTO question_banks_cohort (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id)
 SELECT id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, 'default'
 FROM question_banks;
 
