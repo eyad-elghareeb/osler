@@ -78,6 +78,7 @@ import {
 
 import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, type SyncKind } from "./sync-docs";
 import { instanceHealth } from "./instance-health";
+import { checkExamsSchema, describeExamsSchema } from "./exams-schema";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
@@ -2055,6 +2056,21 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
     // Cached reads have a live fallback, so a failed precompute is not fatal.
     console.error("[qstats] cache refresh failed:", error);
   }
+}
+
+/**
+ * Say out loud when the exams database is behind `migrations-exams`.
+ *
+ * Runs from the hourly cron so the divergence is in the logs even if nobody
+ * opens the health page. It reports and returns; a schema diagnostic must never
+ * take down maintenance or a request. What it cannot see: migration 0004 is a
+ * data backfill, so a database can pass this and still want the migrations run.
+ */
+async function reportExamsSchemaDrift(env: Env): Promise<void> {
+  if (!env.EXAMS_DB) return;
+  const report = await checkExamsSchema(env.EXAMS_DB);
+  const line = describeExamsSchema(report);
+  if (line) console.error(`[exams-schema] ${line}`, { divergences: report.divergences });
 }
 
 async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
@@ -4321,8 +4337,14 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
   /* ── Instance health (admin only): /v1/admin/health ── */
   if (request.method === "GET" && path === "/v1/admin/health") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    const health = await instanceHealth(env);
+    // An exams database behind its migrations keeps serving (see
+    // exams-schema.ts): the divergence shows up here and in the log, and the
+    // hourly cron says it too, so nobody has to remember to look.
+    const examsProblem = describeExamsSchema(health.examsSchema);
+    if (examsProblem) log.error(examsProblem, { divergences: health.examsSchema.divergences });
     // No cache: the point of asking is to see the instance as it is now.
-    return json(await instanceHealth(env), 200, origin, { ...log, cacheControl: "no-store" });
+    return json(health, 200, origin, { ...log, cacheControl: "no-store" });
   }
 
   /* ── Question banks (admin only): /v1/admin/question-banks* ──
@@ -7856,6 +7878,7 @@ export default {
       }
     })());
     ctx.waitUntil(cleanupStale(env));
+    ctx.waitUntil(reportExamsSchemaDrift(env));
     ctx.waitUntil(reconcileAccountDeletions(env));
     // Exam mode: grade in-progress attempts whose deadline passed without
     // an explicit submit (their last autosaved answers become the verdict).

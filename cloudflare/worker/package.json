@@ -21,6 +21,7 @@
     "audit:response-encoding": "node scripts/audit-response-encoding.mjs",
     "test:properties": "node scripts/fuzz-helpers.mjs",
     "test:account-deletion-sqlite": "node --test scripts/account-deletion-sqlite.test.mjs",
+    "test:exams-schema": "node --test scripts/exams-schema-check-sqlite.test.mjs",
     "test:watch": "vitest",
     "db:migrate:exams": "wrangler d1 migrations apply osler-exams --remote",
     "db:migrate:exams:local": "wrangler d1 migrations apply osler-exams --local",

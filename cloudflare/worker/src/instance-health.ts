@@ -10,6 +10,7 @@
  * reachable, and are Google and Turnstile on" for a browser that has not signed
  * in. This one needs an admin session, because the counts are instance data.
  */
+import { checkExamsSchema, describeExamsSchema, type ExamsSchemaReport } from "./exams-schema";
 
 export interface InstanceHealth {
   /** Worker build id, when the platform supplies one. */
@@ -18,12 +19,19 @@ export interface InstanceHealth {
   database: { ok: boolean; users: number | null; invites: number | null };
   /** The CONTENT bucket answers a one-object list. */
   storage: { ok: boolean; bound: boolean };
+  /**
+   * The exams database against `migrations-exams`. `checked: false` means no
+   * exams database is bound. A divergence here never fails a request; it means
+   * the instance is running behind its migrations and wants an operator.
+   */
+  examsSchema: ExamsSchemaReport;
   /** Server clock, so a client with a wrong clock can compare. */
   now: number;
 }
 
 type HealthEnv = {
   DB?: D1Database;
+  EXAMS_DB?: D1Database;
   CONTENT?: R2Bucket;
   CF_VERSION_METADATA?: { id?: string };
 };
@@ -55,6 +63,8 @@ export async function instanceHealth(env: HealthEnv): Promise<InstanceHealth> {
     }
   }
 
+  const examsSchema = await checkExamsSchema(env.EXAMS_DB);
+
   const version = typeof env.CF_VERSION_METADATA?.id === "string" ? env.CF_VERSION_METADATA.id : null;
-  return { version, database, storage, now: Date.now() };
+  return { version, database, storage, examsSchema, now: Date.now() };
 }
