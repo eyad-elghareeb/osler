@@ -512,3 +512,32 @@ steps:
 6. Check the bill: `SELECT * FROM ai_voice_sessions ORDER BY started_at DESC
    LIMIT 1` must show `closed_at`, `duration_ms` and `cost_micros`, and the
    admin usage view must show the same session's voice spend.
+
+---
+
+## Where the configuration lives, and how the numbers are checked
+
+Two things that are easy to look for in the wrong place, recorded here because
+both were found by writing a flow rather than by reading the code.
+
+**The panel is under Settings, not Admin.** Voice is configured in
+`src/components/osler/settings/ai-provider-section.tsx`, reached at
+`/settings?section=aiKeys`. Anyone looking for "the voice configuration" under
+`/admin` will look in the wrong place first - the admin API it calls
+(`GET /v1/admin/ai/voice`, `PUT /v1/admin/config`) is admin-only, but the screen
+itself is a settings section.
+
+**The money screen is checked by arithmetic, not by a copied string.** The flow
+stubs the catalog at 200000 micros/min, which is $0.20/min, and a 600-second
+session ceiling, which is 10 minutes, so one station is $2.00. Every derived
+figure on the screen is then a number the test can compute: "One station at this
+ceiling: 10 minutes, $2.00" fails if the minutes are not 10 or the cost is not
+$2.00. The override warning is checked the same way - rate 500000 micros/min
+against a 200000 catalog gives $5.00 and $2.00 per station, and the line must
+contain all five pieces including the model name.
+
+The save path is asserted as a round trip rather than a request: set the rate,
+save, reload, read it back, and the warning clears only when the rate and the
+catalog agree again. `PUT /v1/admin/config` records the `ai.voice` block into the
+stub world so the read-back is real; a stub that always agrees with itself would
+make the flow pass no matter what the screen did.
