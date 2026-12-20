@@ -27,15 +27,21 @@ const ANIMATIONS_EVENT = "osler-animations-changed";
 const animationsPref = createBooleanPref({
   key: ANIMATIONS_KEY,
   fallback: true,
-  // Off is the stored value; on is the absence of one, so an old build that
-  // never wrote the key keeps animating.
-  encode: (enabled) => (enabled ? null : "false"),
+  // Written explicitly in both directions, because "the user turned motion on"
+  // has to be distinguishable from "nobody has chosen yet" — the second follows
+  // the device, the first overrides it. Builds before this wrote absence for
+  // "on", so those users read as unset and keep following their device.
+  encode: (enabled) => (enabled ? "true" : "false"),
 });
 
 export function isAnimationsEnabled(): boolean {
   if (typeof window === "undefined") return true;
-  if (isConstrainedDevice()) return false;
-  return animationsPref.get();
+  // The user's own choice beats the device tier. The tier used to be consulted
+  // first and returned false without ever reading the preference, so on a
+  // constrained device the switch in Settings moved, stored a value and
+  // changed nothing — the app stayed static and said nothing about why.
+  if (animationsPref.isStored()) return animationsPref.get();
+  return !isConstrainedDevice();
 }
 
 /**
@@ -45,7 +51,7 @@ export function isAnimationsEnabled(): boolean {
 export function setAnimationsEnabled(enabled: boolean): boolean {
   if (typeof window === "undefined") return false;
   const persisted = animationsPref.set(enabled);
-  applyAnimationsFlag(enabled && !isConstrainedDevice());
+  applyAnimationsFlag(isAnimationsEnabled());
   window.dispatchEvent(new CustomEvent(ANIMATIONS_EVENT));
   return persisted;
 }

@@ -29,6 +29,12 @@ export interface BooleanPref {
   set(value: boolean): boolean;
   /** Forget the in-memory choice, e.g. after another tab changed the value. */
   resetSession(): void;
+  /**
+   * True when a value exists — chosen this session or stored by an earlier one.
+   * Lets a caller tell "the user said on" apart from "nobody has said
+   * anything", which a boolean alone cannot express.
+   */
+  isStored(): boolean;
   /** True when the last `set` could not be persisted. */
   isSessionOnly(): boolean;
 }
@@ -67,6 +73,11 @@ export function createBooleanPref(options: BooleanPrefOptions): BooleanPref {
     resetSession() {
       session = null;
       sessionOnly = false;
+    },
+    isStored() {
+      if (session !== null) return true;
+      if (typeof window === "undefined") return false;
+      return readLocal(key) !== null;
     },
     isSessionOnly: () => sessionOnly,
   };
