@@ -142,6 +142,20 @@ export async function seedToursUnseen(page, flags = TOUR_FLAGS) {
 }
 
 /**
+ * Mark every tour as completed, so a flow can test a surface with no guide on
+ * it. The inverse of seedToursUnseen, and the precondition for asking "does
+ * Escape close this panel" without the tour's own key handler in the same
+ * event: the tour's handler closes the panel it opened, and a flow that leaves
+ * the tour mounted is testing that path rather than the panel's.
+ */
+export async function seedToursSeen(page, flags = [...TOUR_FLAGS, "osler-walkthrough-v2-qbank-session", "osler-walkthrough-v2-library", "osler-walkthrough-v2-flashcards", "osler-walkthrough-v2-osce"]) {
+  return page.evaluate((keys) => {
+    for (const key of keys) localStorage.setItem(key, "1");
+    return keys.filter((k) => localStorage.getItem(k) !== "1");
+  }, flags);
+}
+
+/**
  * The keys in the app's progress store, as a sorted list.
  *
  * Used to assert that something did NOT write: a preview that answers a

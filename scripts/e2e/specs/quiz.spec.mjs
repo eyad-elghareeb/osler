@@ -24,7 +24,7 @@
  * asserted for the state it is supposed to be in when idle.
  */
 import { BASE } from "../lib/harness.mjs";
-import { progressKeys } from "../lib/fixtures.mjs";
+import { progressKeys, seedToursSeen } from "../lib/fixtures.mjs";
 import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
 import { pointHits } from "../lib/hit-test.mjs";
 
@@ -611,6 +611,13 @@ export const quizSpec = {
         // handler runs after it), the handler running and `open` flipping while
         // AnimatePresence holds the panel mounted until the exit reports
         // finished, and a handler that is simply not wired.
+        // DEBUG/escape-open-log - the app-side lines arrive here so the
+        // failure message and the log arrive together.
+        const debugLines = [];
+        page.on("console", (msg) => {
+          const text = msg.text();
+          if (text.startsWith("[e2e-")) debugLines.push(text);
+        });
         await page.evaluate(() => {
           const log = { events: [], prevented: [], layers: 0 };
           window.__e2eEscape = log;
@@ -687,7 +694,8 @@ export const quizSpec = {
           throw new Error(
             `Escape did not close the quiz settings panel: ${reason}. ` +
               `Keydown phases seen: ${probe.events.filter((e) => e.key === "Escape").map((e) => `${e.phase}${e.defaultPrevented ? "(prevented)" : ""}`).join(", ") || "none"}. ` +
-              `preventDefault calls on keydown: ${probe.prevented.length}. Panel: ${trail.join(" -> ")}.`,
+              `preventDefault calls on keydown: ${probe.prevented.length}. Panel: ${trail.join(" -> ")}. ` +
+              `App log (${debugLines.length} lines): ${debugLines.slice(0, 60).join(" | ") || "(none)"}`,
           );
         }
         return "Escape closed it";
@@ -729,6 +737,44 @@ export const quizSpec = {
           );
         }
         return `clicked the stem at x=${Math.round(stemBox.x)} with the panel at x=${Math.round(panelBox.x)}; panel still open`;
+      },
+    },
+    {
+      name: "Escape closes the settings panel when no tour is running",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1400, height: 900 },
+      async run({ page }) {
+        // The independent confirmation for the tour hypothesis. The tour's own
+        // Escape handler closes the panel it opened and calls the toolbar
+        // toggle, so a flow that leaves the tour mounted is testing THAT path.
+        // With every tour marked complete and the panel opened from the
+        // toolbar, Escape must reach the panel's own handler - and if it does
+        // not, the toggle is not the whole story.
+        await page.goto(`${BASE}/qbank/?uid=${PACK}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await seedToursSeen(page);
+        await page.reload({ waitUntil: "domcontentloaded", timeout: 120_000 });
+        await startSession(page);
+        const trigger = settingsTrigger(page);
+        if (!(await trigger.count())) throw new Error("no quiz settings control in the session");
+        await trigger.click();
+        const panel = page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
+        await panel.waitFor({ timeout: 20_000 });
+        const tourMounted = await page.evaluate(
+          () => document.querySelectorAll('[role="dialog"][aria-modal="false"]').length,
+        );
+        if (tourMounted) throw new Error(`a tour overlay is still mounted (${tourMounted}), so this is not the no-tour case`);
+        await page.keyboard.press("Escape");
+        const closed = await panel
+          .waitFor({ state: "detached", timeout: 5_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (!closed) {
+          throw new Error(
+            "Escape did not close the panel even with every tour marked complete, so the tour's handler is not the only path that keeps it open",
+          );
+        }
+        return "closed with no tour mounted";
       },
     },
     {
