@@ -20,6 +20,17 @@ import { join } from "node:path";
 
 const CONTENT_ROOT = join(import.meta.dirname, "../../../public/osler-content");
 
+/**
+ * Every /v1 request the stub had no route for, across the whole run.
+ *
+ * The suite used to answer `{}` to anything it did not recognise, which is how
+ * a flow ends up looking like an app defect: the screen rendered, the list was
+ * empty, and nothing said the API was never there. A miss is now a 404, a loud
+ * line, and a run-level failure - the same shape as the coverage ratchet, and
+ * for the same reason: a guard that cannot fail is not a guard.
+ */
+export const apiMisses = [];
+
 /** Fixed clock so fixtures do not drift between runs. */
 export const NOW = Date.UTC(2026, 11, 20, 9, 0, 0);
 
@@ -484,11 +495,26 @@ export function answer(route, url, world, role, overrides = {}) {
   if (path === "/v1/sync" || path.endsWith("/v1/sync")) {
     return jsonBody(route, 200, JSON.stringify({ qbank: { updatedAt: 0 }, flashcards: { updatedAt: 0 }, content: { updatedAt: 0 } }));
   }
+  // GET /v1/sync answers two different shapes (cloud.ts): ?head=true is the
+  // cheap summary {timestamps, counts}; otherwise it is a per-kind record map.
+  // A POST pushes and answers ok.
+  if (path.endsWith("/v1/sync")) {
+    if (method === "POST") return jsonBody(route, 200, JSON.stringify({ ok: true }));
+    if (url.searchParams.get("head") === "1" || url.searchParams.get("head") === "true") {
+      return jsonBody(route, 200, JSON.stringify({ timestamps: {}, counts: {} }));
+    }
+    return jsonBody(route, 200, JSON.stringify({}));
+  }
   if (path.endsWith("/exams/results")) return jsonBody(route, 200, JSON.stringify({ results: [] }));
   if (path.includes("/notifications/")) return jsonBody(route, 200, JSON.stringify([]));
   if (path.endsWith("/content/edit-events")) return jsonBody(route, 200, JSON.stringify({ events: [] }));
 
-  return jsonBody(route, 200, JSON.stringify({}));
+  // Anything else under /v1 is unstubbed. Say so where it happens, remember it
+  // for the run-level assertion, and answer 404 so the flow that needed it
+  // fails against a missing API rather than an empty screen.
+  apiMisses.push(`${method} ${path}`);
+  console.error(`[e2e] no stub for ${method} ${path} - add it to scripts/e2e/lib/world.mjs from the type the client declares`);
+  return jsonBody(route, 404, JSON.stringify({ error: "no stub for this route" }));
 }
 
 /** Install the stub on a context: config first, then every /v1 call. */

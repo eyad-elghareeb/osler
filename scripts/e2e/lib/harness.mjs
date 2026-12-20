@@ -323,7 +323,12 @@ export async function openSession(browser, {
   overrides = {},
   seedSession = true,
 } = {}) {
-  const context = await browser.newContext({ viewport });
+  // Service workers bypass Playwright's route interception, so a PWA-served
+  // fetch reaches the static server instead of the stub - which is exactly how
+  // "[e2e] 404 /v1/sync (no .next-e2e/v1/sync in the export)" happened while
+  // the stub looked complete. Blocking them keeps every /v1 call inside the
+  // stub, where a missing route is visible.
+  const context = await browser.newContext({ viewport, serviceWorkers: "block" });
   const session = signedOut ? null : world.sessionFor(role);
   if (session && seedSession) {
     await context.addInitScript(([key, value]) => {

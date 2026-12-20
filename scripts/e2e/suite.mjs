@@ -41,7 +41,7 @@ import {
   warmRoute,
   servedMisses,
 } from "./lib/harness.mjs";
-import { makeWorld } from "./lib/world.mjs";
+import { apiMisses, makeWorld } from "./lib/world.mjs";
 import { dialogOrigins, resetDialogOrigins } from "./lib/dialogs.mjs";
 import { specs } from "./specs/index.mjs";
 
@@ -181,6 +181,7 @@ function snapshot() {
     unverified: count("UNVERIFIED"),
     running: [...running],
     dialogOrigins: [...dialogOrigins],
+    apiMisses: [...apiMisses],
     notRun: planned.filter((p, i) => !results[i] && !running.has(p.label)).map((p) => p.label),
     // Paths the static server answered 404. One missing asset fails every flow
     // that loads it with "unsupported MIME type", which names the symptom and
@@ -380,5 +381,14 @@ if (!dialogOrigins.length) {
   const parts = Object.entries(tally).map(([k, v]) => `${k}=${v}`);
   const bad = dialogOrigins.filter((d) => d.origin === "centre" || d.origin === "absent" || d.origin === "unreadable" || d.origin === null);
   say(`dialogs: ${dialogOrigins.length} observed (${parts.join(", ")})${bad.length ? ` - needs attention: ${bad.map((d) => `${d.label} [${d.origin === null ? "no attribute" : d.origin}]`).join(", ")}` : ""}`);
+}
+// A /v1 request the stub had no route for is a hole in the harness, not a bug
+// in the app, and it must not be shippable green: the screen rendered, the list
+// was empty, and nothing said the API was never there.
+const missedApi = [...new Set(apiMisses)];
+if (missedApi.length) {
+  say(`\nFAIL  ${missedApi.length} /v1 route(s) had no stub: ${missedApi.slice(0, 12).join(", ")}${missedApi.length > 12 ? ", ..." : ""}`);
+  say("      Add them to scripts/e2e/lib/world.mjs from the type the client declares.");
+  process.exit(1);
 }
 if (count("FAIL") || (strict && count("UNVERIFIED"))) process.exit(1);
