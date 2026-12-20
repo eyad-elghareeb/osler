@@ -16,10 +16,23 @@ import { readFileSync } from "node:fs";
 
 const VIEW = "src/components/osler/qbank/quiz-view.tsx";
 const GEOMETRY = "src/components/osler/qbank/quiz-view/geometry.ts";
-const files = { [VIEW]: readFileSync(VIEW, "utf8"), [GEOMETRY]: readFileSync(GEOMETRY, "utf8") };
+const CARD = "src/components/osler/qbank/quiz-view/question-content.tsx";
+const files = {
+  [VIEW]: readFileSync(VIEW, "utf8"),
+  [GEOMETRY]: readFileSync(GEOMETRY, "utf8"),
+  [CARD]: readFileSync(CARD, "utf8"),
+};
 const failures = [];
 
 const MOVED = ["TWO_COL_MIN_OPTIONS", "TWO_COL_MIN_VIEWPORT", "contentIsRtl", "findArticleFolder", "articleLeaves"];
+/**
+ * Cut 2: the question card moved to its own component. Two things can go wrong
+ * silently there - a second copy of the card left behind in the view (both
+ * render, the screen looks fine, edits go to the wrong one), and the card
+ * growing a dependency back on the view it was cut out of (a cycle that only
+ * bites at import time in some bundler configurations).
+ */
+const CARD_SYMBOL = "QuestionContent";
 
 function declarations(name) {
   const pattern = new RegExp(`^\\s*(?:export\\s+)?(?:async\\s+)?(?:function|const|let)\\s+${name}\\b`, "gm");
@@ -68,6 +81,19 @@ for (const key of ["qbank.session.proximityExpand", "qbank.session.proximityColl
     const text = readFileSync(dict, "utf8");
     if (!text.includes(`"${key}"`)) failures.push(`${dict} is missing ${key}, so the toggle has no accessible name`);
   }
+}
+
+/* ── Cut 2: the question card is defined once, imported, and rendered once ── */
+const cardDecls = Object.entries(files).filter(([, text]) =>
+  new RegExp(`^export function ${CARD_SYMBOL}\\b`, "m").test(text),
+).map(([f]) => f);
+if (cardDecls.length !== 1) failures.push(`${CARD_SYMBOL} must be defined exactly once, found in: ${cardDecls.join(", ") || "nowhere"}`);
+else if (cardDecls[0] !== CARD) failures.push(`${CARD_SYMBOL} belongs in ${CARD}, found in ${cardDecls[0]}`);
+if (!/from "\.\/quiz-view\/question-content"/.test(view)) failures.push(`${VIEW} must import ${CARD_SYMBOL} from ./quiz-view/question-content`);
+const renders = (view.match(new RegExp(`<${CARD_SYMBOL}\\b`, "g")) ?? []).length;
+if (renders !== 1) failures.push(`${VIEW} renders <${CARD_SYMBOL}> ${renders} time(s); one card component, rendered once per call`);
+if (/from "\.\.\/quiz-view"|from "\.\/quiz-view"/.test(files[CARD])) {
+  failures.push(`${CARD} must not import the view it was cut out of - that is a cycle`);
 }
 
 if (failures.length) {
