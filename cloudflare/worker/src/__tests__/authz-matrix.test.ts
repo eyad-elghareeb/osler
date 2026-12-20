@@ -129,11 +129,11 @@ async function seed() {
   await db.prepare("INSERT OR REPLACE INTO question_banks (id, slug, name, db_binding, table_name, media_prefix, status, created_at, updated_at, created_by, cohort_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
     .bind(BANK_2027, BANK_2027, "2027 bank", "DB", "bank_q_2027", "content/qbank/", "draft", t, t, principals.admin.id, "2027").run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS support_threads (id TEXT PRIMARY KEY, user_id TEXT, username TEXT, access_token_hash TEXT, source TEXT NOT NULL, category TEXT NOT NULL, subject TEXT NOT NULL, context TEXT, status TEXT NOT NULL DEFAULT 'open', version INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, resolved_at INTEGER, deleted_at INTEGER)`).run();
-  await db.prepare(`CREATE TABLE IF NOT EXISTS support_tickets (id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT, username TEXT, source TEXT NOT NULL, category TEXT NOT NULL, subject TEXT NOT NULL, message TEXT NOT NULL, context TEXT, status TEXT NOT NULL DEFAULT 'open', reply TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, resolved_at INTEGER)`).run();
-  await db.prepare("INSERT OR REPLACE INTO support_tickets (id, user_id, username, source, category, subject, message, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?, 'open', ?, ?)")
-    .bind("ticket-a", principals.studentA.id, "studentA", "qbank", "bug", "A private ticket", "body", t, t).run();
-  await db.prepare("INSERT OR REPLACE INTO support_tickets (id, user_id, username, source, category, subject, message, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?, 'open', ?, ?)")
-    .bind("ticket-b", principals.studentB.id, "studentB", "qbank", "bug", "B private ticket", "body", t, t).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS support_tickets (id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT, username TEXT, source TEXT NOT NULL, category TEXT NOT NULL, subject TEXT NOT NULL, message TEXT NOT NULL, context TEXT, status TEXT NOT NULL DEFAULT 'open', version INTEGER NOT NULL DEFAULT 1, access_token_hash TEXT, reply TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, resolved_at INTEGER, deleted_at INTEGER)`).run();
+  await db.prepare("INSERT OR REPLACE INTO support_tickets (id, thread_id, user_id, username, source, category, subject, message, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?, 'open', ?, ?)")
+    .bind("ticket-a", THREAD_A, principals.studentA.id, "studentA", "qbank", "bug", "A private ticket", "body", t, t).run();
+  await db.prepare("INSERT OR REPLACE INTO support_tickets (id, thread_id, user_id, username, source, category, subject, message, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?, 'open', ?, ?)")
+    .bind("ticket-b", THREAD_B, principals.studentB.id, "studentB", "qbank", "bug", "B private ticket", "body", t, t).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS support_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, author_type TEXT NOT NULL, author_id TEXT, message TEXT NOT NULL, created_at INTEGER NOT NULL, deleted_at INTEGER)`).run();
   await db.prepare("INSERT OR REPLACE INTO support_threads (id, user_id, username, access_token_hash, source, category, subject, status, version, created_at, updated_at) VALUES (?,?,?,?,?,?,?, 'open', 1, ?, ?)")
     .bind(THREAD_A, principals.studentA.id, "studentA", null, "web", "bug", "A private ticket", t, t).run();
@@ -1423,4 +1423,59 @@ describe("support write and read paths", () => {
   // Not driven yet: the ticket LIST and the guest CREATE need the legacy
   // support_tickets/support_messages fixture finished (the handler writes
   // columns this harness does not model yet). Both are open work, not passes.
+});
+
+describe("support write paths", () => {
+  it("the ticket list needs a session and shows only the caller's own", async () => {
+    const anon = await call(env, null, "GET", "/v1/support/tickets");
+    console.log(`[support] anon ticket list -> ${anon.status}`);
+    expect(anon.status).toBe(401);
+
+    const mine = await call(env, "studentA", "GET", "/v1/support/tickets");
+    console.log(`[support] studentA ticket list -> ${mine.status} ${mine.text.slice(0, 200)}`);
+    expect(mine.status).toBe(200);
+    expect(mine.text).toContain("A private ticket");
+    expect(mine.text).not.toContain("B private ticket");
+  });
+
+  it("a guest may file a ticket, and the account is never taken from the body", async () => {
+    __setWorkerPlanForTests(false, 0, ACCESS_OPEN, COHORTS as any, new Set([ALLOWED]), null, EMPTY_BILLING);
+    const minted = await worker.fetch(new Request("https://worker.example/v1/guest/token", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "content-type": "application/json" },
+      body: "{}",
+    }), env, ctx);
+    const body: any = await minted.json();
+    const guest = body?.token ?? body?.guestToken ?? body?.guest?.token;
+    const res = await worker.fetch(new Request("https://worker.example/v1/support/tickets", {
+      method: "POST",
+      headers: { origin: ALLOWED, "cf-connecting-ip": "203.0.113.9", "x-osler-guest": guest, "content-type": "application/json" },
+      body: JSON.stringify({ id: "ticket-guest-1", source: "qbank", subject: "guest report", message: "something broke", category: "bug", userId: principals.admin.id }),
+    }), env, ctx);
+    const text = await res.text();
+    console.log(`[support] guest files a ticket -> ${res.status} ${text.slice(0, 160)}`);
+    expect(res.status).toBe(200);
+    expect(text).toContain("accessToken");
+    const row = await testEnv.DB.prepare("SELECT user_id FROM support_tickets WHERE id = ?").bind("ticket-guest-1").first<any>();
+    console.log(`[support] filed row user_id -> ${JSON.stringify(row?.user_id)}`);
+    expect(row?.user_id ?? null).not.toBe(principals.admin.id);
+  });
+
+  it("the admin status change is admin-only, and it does reach the thread by id", async () => {
+    for (const who of ["studentA", "contentAdmin"] as const) {
+      const res = await call(env, who, "PATCH", "/v1/admin/tickets/ticket-a", { status: "resolved" });
+      console.log(`[support] ${who} PATCH admin ticket -> ${res.status}`);
+      expect([401, 403]).toContain(res.status);
+    }
+    const before = await testEnv.DB.prepare("SELECT status FROM support_threads WHERE id = ?").bind(THREAD_A).first<any>();
+    expect(before?.status).toBe("open");
+
+    // expectedVersion is the optimistic-concurrency guard the panel sends.
+    const admin = await call(env, "admin", "PATCH", "/v1/admin/tickets/ticket-a", { status: "resolved", expectedVersion: 1 });
+    console.log(`[support] admin PATCH -> ${admin.status} ${admin.text.slice(0, 120)}`);
+    expect(admin.status).toBe(200);
+    const after = await testEnv.DB.prepare("SELECT status FROM support_threads WHERE id = ?").bind(THREAD_A).first<any>();
+    console.log(`[support] thread status after -> ${after?.status}`);
+    expect(after?.status).toBe("resolved");
+  });
 });
