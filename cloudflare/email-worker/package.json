@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "deploy": "wrangler deploy",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --experimental-strip-types src/auth.test.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20260902.1",

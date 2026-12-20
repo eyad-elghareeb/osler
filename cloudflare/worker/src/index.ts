@@ -759,10 +759,16 @@ async function issueSession(user: UserRow, env: Env, userAgent?: string | null) 
     WHERE (SELECT COUNT(*) FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?) < ?
   `).bind(sessionId, user.id, tokenHash, expiresAt, now(), ua, now(), user.id, now(), MAX_SESSIONS_PER_USER).run();
   if ((result.meta?.rows_written ?? 1) === 0) {
+    // The cap evicts the user's oldest session. Read it first so its socket can
+    // be closed: a device pushed out by a sixth login must not keep receiving
+    // pokes. Awaited rather than handed to waitUntil because issueSession has no
+    // request context — one hub RPC, on the rare login that hits the cap.
+    const evicted = await env.DB.prepare("SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1").bind(user.id, now()).first<{ id: string }>();
     await env.DB.batch([
       env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id IN (SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at ASC LIMIT 1)").bind(now(), user.id, now()),
       env.DB.prepare("INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at, user_agent, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(sessionId, user.id, tokenHash, expiresAt, now(), ua, now()),
     ]);
+    if (evicted?.id) await closeRealtimeSocketsNow(env, user.id, { sessionId: evicted.id });
   }
   return { token, expiresAt, user: publicUser(user) };
 }
@@ -844,6 +850,7 @@ async function refreshSession(request: Request, env: Env): Promise<{ token: stri
   // Spend the access session exactly once. Two tabs racing with the same
   // bearer must not both mint live sessions.
   const spentAt = now();
+  // socket-kept: rotation — same device, replacement session issued below.
   const spent = await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
     .bind(spentAt, claims.sid).run();
   if ((spent.meta?.changes ?? 0) < 1) return null;
@@ -1912,6 +1919,10 @@ async function reconcileAccountDeletions(env: Env): Promise<void> {
   for (const intent of pending.results ?? []) {
     try {
       await completePersistedAccountDeletion(env, intent);
+      // A deletion finished here may be the one whose request died mid-flight,
+      // leaving that user's sockets open. No request context to hand a promise
+      // to, so this one is awaited.
+      await closeRealtimeSocketsNow(env, intent.user_id);
     } catch (error) {
       console.error("account deletion reconciliation failed", { intentId: intent.id, error: String(error) });
     }
@@ -3037,6 +3048,68 @@ async function propagateContentVersion(env: Env, version: string): Promise<void>
 
 /** Tell connected devices a new content version is live. Best-effort: guests
  *  have no socket and fall back to the normal 180s version poll. */
+/** Close a user's live realtime sockets after a session or account is revoked.
+ *
+ *  The upgrade route checks the session row once, at connect time, and a socket
+ *  that is already open never looks at D1 again. Without this call a revoked
+ *  device — signed out, password reset, revoked by an admin, or belonging to a
+ *  deleted account — kept its socket and kept receiving the account's pokes.
+ *
+ *  Best-effort by design: a slow or unreachable hub must never fail a logout or
+ *  a password reset, so the promise is handed to waitUntil and its rejection is
+ *  swallowed. `sessionId` closes that one session; `keepSessionId` closes every
+ *  socket except it (sign out other devices); neither closes them all. */
+async function closeSocketsFor(
+  env: Env,
+  userId: string,
+  opts: { sessionId?: string | null; keepSessionId?: string | null } = {},
+): Promise<void> {
+  if (!env.USER_SYNC_HUB || !userId) return;
+  try {
+    const stub = env.USER_SYNC_HUB.getByName(userId);
+    const closing = opts.sessionId
+      ? stub.closeSession(opts.sessionId)
+      : opts.keepSessionId
+        ? stub.closeOthers(opts.keepSessionId)
+        : stub.closeAll();
+    await Promise.resolve(closing);
+  } catch {
+    // A hub that cannot be reached is not a reason to keep the session alive.
+  }
+}
+
+/** Close a user's live realtime sockets after a session or account is revoked.
+ *
+ *  The upgrade route checks the session row once, at connect time, and a socket
+ *  that is already open never looks at D1 again. Without this call a revoked
+ *  device — signed out, password reset, revoked by an admin, or belonging to a
+ *  deleted account — kept its socket and kept receiving the account's pokes.
+ *
+ *  Best-effort by design: a slow or unreachable hub must never fail a logout or
+ *  a password reset, so the promise is handed to waitUntil and its rejection is
+ *  swallowed. `sessionId` closes that one session; `keepSessionId` closes every
+ *  socket except it (sign out other devices); neither closes them all. */
+function closeRealtimeSockets(
+  env: Env,
+  ctx: ExecutionContext,
+  userId: string,
+  opts: { sessionId?: string | null; keepSessionId?: string | null } = {},
+): void {
+  if (!env.USER_SYNC_HUB || !userId) return;
+  ctx.waitUntil(closeSocketsFor(env, userId, opts));
+}
+
+/** The awaited form, for the paths that have no request context to hand a
+ *  promise to (the deletion reconciler) and for the one place where the close
+ *  belongs to the write that evicted the session (the session cap). */
+async function closeRealtimeSocketsNow(
+  env: Env,
+  userId: string,
+  opts: { sessionId?: string | null; keepSessionId?: string | null } = {},
+): Promise<void> {
+  await closeSocketsFor(env, userId, opts);
+}
+
 async function pokeContentVersion(env: Env, version: string): Promise<void> {
   if (!env.USER_SYNC_HUB || !env.DB) return;
   try {
@@ -7795,6 +7868,7 @@ function parseAuditDetail(raw: unknown): unknown {
       if (!user) return json({ error: "User not found" }, 404, origin, log);
       await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId).run();
       await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId).run();
+      closeRealtimeSockets(env, ctx, targetId);
       await auditLog(env, session.user.id, "revoke_sessions", targetId, { username: user.username }, log);
       return json({ ok: true }, 200, origin, log);
     }
@@ -7883,6 +7957,9 @@ function parseAuditDetail(raw: unknown): unknown {
           intent = await beginAccountDeletion(env, user, session.user.id, "admin");
         }
         await completePersistedAccountDeletion(env, intent);
+        // A deleted account's devices must stop receiving pokes now, not when
+        // they next try to connect: the sockets outlive the rows.
+        closeRealtimeSockets(env, ctx, targetId);
         return json({ ok: true }, 200, origin, log);
       }
     }
@@ -7900,6 +7977,7 @@ function parseAuditDetail(raw: unknown): unknown {
         env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId),
         env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), targetId),
       ]);
+      closeRealtimeSockets(env, ctx, targetId);
       await auditLog(env, session.user.id, "reset_password", targetId, { username: user.username }, log);
       return json({ ok: true }, 200, origin, log);
     }
@@ -11712,6 +11790,8 @@ export default {
       // ── Logout ──
       if (request.method === "POST" && url.pathname === "/v1/auth/logout") {
         const session = await requireUser(request, env, ctx); if (session) await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").bind(now(), session.sessionId).run();
+        // The device's live socket dies with the session, not when it next reconnects.
+        if (session) closeRealtimeSockets(env, ctx, session.user.id, { sessionId: session.sessionId });
         // This device signs out fully: its refresh token dies too, so a
         // sibling tab can't silently re-authenticate behind the logout.
         const logoutBody = await readJson(request).catch(() => ({}));
@@ -11808,6 +11888,7 @@ export default {
             env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
             env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
           ]);
+          closeRealtimeSockets(env, ctx, row.user_id);
         } catch (error) {
           // Compensate the spend so a transient batch failure does not burn
           // the link and leave the user unable to retry. Guarded by the exact
@@ -12643,7 +12724,10 @@ export default {
         const row = await env.DB.prepare("SELECT user_id FROM sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?").bind(verified.sessionId, now()).first<{ user_id: string }>();
         if (!row || row.user_id !== verified.userId) return json({ error: "Invalid realtime ticket" }, 401, origin, log);
         const stub = env.USER_SYNC_HUB.getByName(verified.userId);
-        return stub.fetch(new Request(`https://user-sync-hub.ws/upgrade?conn=${encodeURIComponent(url.searchParams.get("conn") ?? "")}`, { headers: { upgrade: "websocket" } }));
+        // The session id travels with the socket so a later revocation can close
+        // exactly this device's sockets (see closeRealtimeSockets).
+        const hubQuery = `conn=${encodeURIComponent(url.searchParams.get("conn") ?? "")}&sid=${encodeURIComponent(verified.sessionId)}`;
+        return stub.fetch(new Request(`https://user-sync-hub.ws/upgrade?${hubQuery}`, { headers: { upgrade: "websocket" } }));
       }
 
       // ── Exam pack assets (ticket-authed, no bearer) ──
@@ -12820,6 +12904,7 @@ export default {
         // Other devices lose their silent re-auth path too — otherwise
         // "sign out all other devices" wouldn't sign them out at all.
         await revokeOtherRefreshTokens(env, session.user.id, revokeBody.refreshToken, session.sessionId);
+        closeRealtimeSockets(env, ctx, session.user.id, { keepSessionId: session.sessionId });
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "DELETE" && url.pathname.startsWith("/v1/account/sessions/")) {
@@ -12832,6 +12917,7 @@ export default {
         // can't silently re-authenticate behind the revocation.
         await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL")
           .bind(now(), targetId).run();
+        closeRealtimeSockets(env, ctx, session.user.id, { sessionId: targetId });
         return json({ ok: true }, 200, origin, log);
       }
 
@@ -12970,6 +13056,7 @@ export default {
             }
           }
           await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND id != ?").bind(now(), session.user.id, session.sessionId).run();
+          closeRealtimeSockets(env, ctx, session.user.id, { keepSessionId: session.sessionId });
           await revokeOtherRefreshTokens(env, session.user.id, body.refreshToken, session.sessionId);
           // A changed address must be re-verified before the next password
           // login — send the link now so the user isn't locked out without one.
@@ -13026,6 +13113,7 @@ export default {
           env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), session.user.id),
           env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL AND id != ?").bind(now(), session.user.id, session.sessionId),
         ]);
+        closeRealtimeSockets(env, ctx, session.user.id, { keepSessionId: session.sessionId });
         // A password change signs out every other device completely — its
         // silent re-auth path dies here (this device gets a fresh pair below).
         await revokeOtherRefreshTokens(env, session.user.id, body.refreshToken);
@@ -13047,6 +13135,7 @@ export default {
         if (env.EXAMS_DB) await ensureExamSchema(env);
         const intent = await beginAccountDeletion(env, session.user, session.user.id, "self");
         await completePersistedAccountDeletion(env, intent);
+        closeRealtimeSockets(env, ctx, session.user.id);
         return json({ ok: true }, 200, origin, log);
       }
 

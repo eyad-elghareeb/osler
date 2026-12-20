@@ -132,6 +132,13 @@ jobs:
       - name: Tests
         run: npm test
 
+      # The relay worker had no test script and no CI reference at all, so every
+      # change to its bearer check shipped unverified — the one package where a
+      # wrong edit is an open mail relay. The check is extracted to src/auth.ts
+      # so it runs here with node's own test runner: no install, no runtime.
+      - name: "Email relay: bearer check"
+        run: npm test --prefix cloudflare/email-worker
+
   # The desktop app had no CI: its Rust unit tests only
   # ran when someone remembered to run them locally, so a broken command could
   # merge silently. Tauri links WebKitGTK even for `cargo test`, because the

@@ -22,6 +22,7 @@
 //     ".", which sidesteps SMTP dot-stuffing entirely.
 
 import { connect } from "cloudflare:sockets";
+import { relayAuthFailure } from "./auth";
 
 export interface Env {
   /** Gmail address to send from (e.g. you@gmail.com). */
@@ -154,32 +155,6 @@ async function command(conn: SmtpConn, readReply: () => Promise<string>, cmd: st
     throw new Error(`${label} failed (${reply.slice(0, 200) || "no reply"})`);
   }
   return reply;
-}
-
-/** Constant-time-enough equality for the shared bearer token. */
-function tokenMatches(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-/** Refuse to run without a configured token. `expected` used to be built as
- *  "Bearer " + env.EMAIL_TOKEN, so an instance with EMAIL_TOKEN unset compared
- *  the caller's header against the literal "Bearer undefined" — anyone who
- *  guessed that string had an open relay. An empty secret is a misconfigured
- *  instance, not a caller error, so it answers 500 and never authenticates. */
-function relayAuthFailure(request: Request, env: Env): Response | null {
-  const secret = (env.EMAIL_TOKEN ?? "").trim();
-  if (!secret) {
-    console.error("email relay: EMAIL_TOKEN is not configured — refusing to send");
-    return Response.json({ error: "Relay is not configured" }, { status: 500 });
-  }
-  const auth = request.headers.get("authorization") ?? "";
-  if (!tokenMatches(auth, `Bearer ${secret}`)) {
-    return Response.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  return null;
 }
 
 /** RFC 2047: encode a header value as =?UTF-8?B?…?= so Arabic subjects

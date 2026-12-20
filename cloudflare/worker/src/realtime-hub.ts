@@ -24,7 +24,7 @@ export const REALTIME_TICKET_TTL_MS = 60_000;
 // Sockets per user are bounded by their devices (MAX_SESSIONS_PER_USER
 // server-side) plus open tabs; 24 is generous headroom above that and stops a
 // runaway client from hoarding hibernation slots.
-const MAX_HUB_SOCKETS = 24;
+export const MAX_HUB_SOCKETS = 24;
 // Pokes improve latency only: clients still poll for content and exam updates.
 export const MAX_REALTIME_POKE_FANOUT = 64;
 // Poke frames list the kinds that changed; sync has 9 kinds, so anything
@@ -109,7 +109,17 @@ export async function verifyRealtimeTicket(secrets: { JWT_SECRET: string }, tick
 interface SocketAttachment {
   /** Client-generated connection id used to skip the socket that caused a push. */
   conn: string;
+  /** The session that opened this socket, so a revocation can close it. */
+  sid: string;
 }
+
+/** Tag every socket with its session, so closeSession can find them without a scan. */
+export function sessionTag(sid: string): string {
+  return `sid:${sid}`;
+}
+
+/** Connection ids and session ids are opaque; anything else is treated as absent. */
+const OPAQUE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * One hub per user (`getByName(userId)` — deterministic routing). Holds the
@@ -131,11 +141,14 @@ export class UserSyncHub extends DurableObject<Record<string, unknown>> {
     if (this.ctx.getWebSockets().length >= MAX_HUB_SOCKETS) {
       return new Response("Too many connections", { status: 429 });
     }
-    const rawConn = new URL(request.url).searchParams.get("conn") ?? "";
-    const conn = /^[A-Za-z0-9_-]{1,64}$/.test(rawConn) ? rawConn : "";
+    const params = new URL(request.url).searchParams;
+    const rawConn = params.get("conn") ?? "";
+    const conn = OPAQUE_ID.test(rawConn) ? rawConn : "";
+    const rawSid = params.get("sid") ?? "";
+    const sid = OPAQUE_ID.test(rawSid) ? rawSid : "";
     const pair = new WebSocketPair();
-    this.ctx.acceptWebSocket(pair[1], [conn || "anon"]);
-    (pair[1] as WebSocket & { serializeAttachment(attachment: unknown): void }).serializeAttachment({ conn } satisfies SocketAttachment);
+    this.ctx.acceptWebSocket(pair[1], [conn || "anon", sid ? sessionTag(sid) : "sid:none"]);
+    (pair[1] as WebSocket & { serializeAttachment(attachment: unknown): void }).serializeAttachment({ conn, sid } satisfies SocketAttachment);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
@@ -166,6 +179,50 @@ export class UserSyncHub extends DurableObject<Record<string, unknown>> {
     const safeKinds = kinds.filter((k) => (SYNC_KINDS as readonly string[]).includes(k)).slice(0, MAX_POKE_KINDS);
     if (safeKinds.length === 0) return;
     await this.broadcast(origin, { t: "sync", kinds: safeKinds });
+  }
+
+  /**
+   * RPC: close every socket that belongs to one session.
+   *
+   * The upgrade route checks the session row once, at connect time; a socket
+   * that is already open never looks at D1 again. Without this, revoking a
+   * session (logout, an admin revoke, a password change) left that device's
+   * socket open and receiving pokes until the client chose to close it — the
+   * device was signed out and still watching the account's activity.
+   */
+  async closeSession(sid: string): Promise<void> {
+    if (!sid) return;
+    this.closeMatching((socket) => (socket.deserializeAttachment() as SocketAttachment | null)?.sid === sid);
+  }
+
+  /** RPC: close every socket except the one belonging to `sid`. */
+  async closeOthers(sid: string): Promise<void> {
+    this.closeMatching((socket) => (socket.deserializeAttachment() as SocketAttachment | null)?.sid !== sid);
+  }
+
+  /** RPC: close every socket on this hub — account deletion, a password reset
+   *  applied to the whole account, an admin revoking all of a user's sessions. */
+  async closeAll(): Promise<void> {
+    this.closeMatching(() => true);
+  }
+
+  private closeMatching(predicate: (socket: WebSocket) => boolean): void {
+    for (const socket of this.ctx.getWebSockets()) {
+      let matches = false;
+      try {
+        matches = predicate(socket as WebSocket);
+      } catch {
+        // A socket with no readable attachment is closed rather than kept: an
+        // unidentifiable connection is exactly what a revocation should not spare.
+        matches = true;
+      }
+      if (!matches) continue;
+      try {
+        (socket as WebSocket).close(1008, "session ended");
+      } catch {
+        // already closing or closed
+      }
+    }
   }
 
   /** Notify a user's devices that a support thread changed. */
