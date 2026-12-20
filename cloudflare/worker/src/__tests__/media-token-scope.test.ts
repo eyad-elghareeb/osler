@@ -43,7 +43,7 @@ function functionBody(source: string, name: string): string {
 /** Every Worker source file that could plausibly carry a credential check —
  *  the route handlers and the MCP server. Test files are excluded: they drive
  *  the verifier directly to prove it works, which is not an acceptance path. */
-const workerSources = import.meta.glob(["../*.ts", "../mcp/*.ts"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const workerSources = import.meta.glob(["../*.ts", "../mcp/*.ts", "../shared/*.ts"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
 function filesMatching(needle: RegExp): string[] {
   return Object.entries(workerSources)
@@ -83,7 +83,13 @@ describe("media token scope", () => {
   });
 
   it("keeps the content gate asking the resolver rather than a credential", () => {
-    const body = functionBody(indexSource, "contentAccessGranted");
+    // The gate moved to shared/access.ts when the seams were split, so the
+    // guard follows the function rather than a file name - a guard pinned to
+    // index.ts would have gone green on an empty slice, or thrown, and either
+    // way stopped protecting the ladder it exists for.
+    const holder = Object.entries(workerSources).find(([, text]) => text.includes("async function contentAccessGranted("));
+    expect(holder, "contentAccessGranted should exist in exactly one worker source").toBeDefined();
+    const body = functionBody(holder![1], "contentAccessGranted");
     expect(body).toContain("requestReader(");
     expect(body).not.toContain("verifyGuestToken(");
     expect(body).not.toContain("verifyMediaToken(");

@@ -85,6 +85,8 @@ import { contentServeDecision } from "./content-serve";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
 import { percentile } from "./shared/stats";
 import { SESSION_BEAT_INTERVAL_MS, requireUser, writeSessionHeartbeat } from "./shared/session";
+import { UNAUTH_WRITE_SESSION_RESERVE, unauthWriteDailyCapFor, guestWriteCounter, contentAccessGranted } from "./shared/access";
+import { r2Get } from "./shared/r2";
 import { fetchCfLiveUsage, r2BucketBytes, type CfLiveUsage, type CfLiveDiag } from "./cloudflare-usage";
 import { CONTENT_ANALYTICS_EDGE_TTL_S, ADMIN_ANALYTICS_EDGE_TTL_S, matchCachedAdminJson, putCachedAdminJson, serveCachedAdminJson } from "./shared/edge-json";
 import {
@@ -412,9 +414,6 @@ const ANALYTICS_MAX_DETAIL_BYTES = 512;
 // Free value 3_000; the effective number comes from plan-limits.ts.
 
 /** The shared unauthenticated-write backstop for this instance's plan. */
-function unauthWriteDailyCap(): number {
-  return planLimits().unauthWriteDailyCap;
-}
 
 /** Slice of the shared backstop that only signed-in callers may spend.
  *
@@ -424,22 +423,13 @@ function unauthWriteDailyCap(): number {
  *  Holding a slice back does not raise the ceiling (the total stays the same),
  *  it only decides who meets it first: guests, who are the cheap surface to
  *  flood and the cheap surface to lose. */
-const UNAUTH_WRITE_SESSION_RESERVE = 7_000;
 
 /** The backstop as it applies to this caller: signed-in traffic sees the whole
  *  budget, everyone else sees it minus the reserve. */
-export function unauthWriteDailyCapFor(signedIn: boolean): number {
-  const cap = unauthWriteDailyCap();
-  if (signedIn) return cap;
-  return Math.max(0, cap - Math.min(UNAUTH_WRITE_SESSION_RESERVE, Math.floor(cap / 3)));
-}
 
 /** Daily counter name for one credential's own write budget. Prefixed so it can
  *  never collide with the named caps (`analytics`, `unauth`, …), which are
  *  looked up in the same table. */
-function guestWriteCounter(aid: string): string {
-  return `guest:${aid}`;
-}
 
 /** Minimum gap between `sessions.last_seen_at` heartbeats for one session.
  *  D1 bills the row written, not the query. Keep the cheap freshness check
@@ -2297,27 +2287,6 @@ function isAdminOrContent(session: SessionRow | null): boolean { return isStaffR
 // KEY stays credential-free on purpose: the bytes are identical for every
 // student, so keying per guest would shatter a lecture hall's hit rate (and
 // re-bill R2 per device) while protecting nothing.
-async function contentAccessGranted(request: Request, env: Env, ctx: ExecutionContext | undefined, url: URL): Promise<boolean> {
-  // Which cohort this request is for, and which one is the instance default.
-  // A request that never went through withCohort() (a unit test, the cron
-  // handler) reads as the default cohort, which is the pre-cohort behaviour.
-  const current = env.COHORT ?? DEFAULT_COHORT;
-  const instanceDefault = env.COHORT_DEFAULT ?? DEFAULT_COHORT;
-  // One identity, resolved once (pack-access.ts): guest credential, then media
-  // token, then session bearer — the same order this check has always used,
-  // and the same answer the paid verdict and the bucket guard get, so a paid
-  // content request pays one session read instead of three.
-  try {
-    const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
-    // Staff read across cohorts; a student reads the cohort they belong to;
-    // a guest credential belongs to the cohort it was minted for. On the
-    // default cohort every student is allowed, exactly as before.
-    return readerCoversCohort(reader, current, instanceDefault);
-  } catch {
-    // A D1 failure must not turn the gate into an open door.
-    return false;
-  }
-}
 
 /* ──────────────────────────── paid access ────────────────────────────────── */
 
@@ -2382,12 +2351,6 @@ function r2Published(base: string) { return `${base}/published.json`; }
  *  for audio and video. Mirrors the manifest generator's ASSET_FOLDERS. */
 const PACK_ASSET_FOLDERS = ["images", "media"] as const;
 
-async function r2Get(env: Env, key: string): Promise<string | null> {
-  if (!env.CONTENT) return null;
-  const obj = await env.CONTENT.get(key);
-  if (!obj) return null;
-  return obj.text();
-}
 
 async function r2Put(env: Env, key: string, text: string, contentType = "application/json"): Promise<void> {
   if (!env.CONTENT) throw new Error("Content storage not configured");

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { unauthWriteDailyCapFor } from "../index";
+import { unauthWriteDailyCapFor } from "../shared/access";
 
 describe("the shared unauthenticated-write backstop", () => {
   it("holds a slice back from guests so a guest flood cannot 429 a student", () => {

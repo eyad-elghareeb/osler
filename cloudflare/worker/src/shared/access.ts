@@ -1,0 +1,51 @@
+/**
+ * Who may read content, and how much unauthenticated writing is allowed.
+ *
+ * Both are read from more than one seam: the content routes and the analytics
+ * ingest share the access decision, and the write caps are checked by the
+ * ingest and by the fetch handler. Keeping one copy is the point - a second
+ * copy of an access check is a bypass waiting for the two to drift.
+ */
+import type { Env } from "../env";
+import { DEFAULT_COHORT } from "../tenant";
+import { requireUser } from "./session";
+import { readerCoversCohort, requestReader } from "../pack-access";
+import { planLimits } from "../plan-limits";
+
+export const UNAUTH_WRITE_SESSION_RESERVE = 7_000;
+
+export function unauthWriteDailyCap(): number {
+  return planLimits().unauthWriteDailyCap;
+}
+
+export function unauthWriteDailyCapFor(signedIn: boolean): number {
+  const cap = unauthWriteDailyCap();
+  if (signedIn) return cap;
+  return Math.max(0, cap - Math.min(UNAUTH_WRITE_SESSION_RESERVE, Math.floor(cap / 3)));
+}
+
+export function guestWriteCounter(aid: string): string {
+  return `guest:${aid}`;
+}
+
+export async function contentAccessGranted(request: Request, env: Env, ctx: ExecutionContext | undefined, url: URL): Promise<boolean> {
+  // Which cohort this request is for, and which one is the instance default.
+  // A request that never went through withCohort() (a unit test, the cron
+  // handler) reads as the default cohort, which is the pre-cohort behaviour.
+  const current = env.COHORT ?? DEFAULT_COHORT;
+  const instanceDefault = env.COHORT_DEFAULT ?? DEFAULT_COHORT;
+  // One identity, resolved once (pack-access.ts): guest credential, then media
+  // token, then session bearer — the same order this check has always used,
+  // and the same answer the paid verdict and the bucket guard get, so a paid
+  // content request pays one session read instead of three.
+  try {
+    const reader = await requestReader({ request, env, url, session: () => requireUser(request, env, ctx) });
+    // Staff read across cohorts; a student reads the cohort they belong to;
+    // a guest credential belongs to the cohort it was minted for. On the
+    // default cohort every student is allowed, exactly as before.
+    return readerCoversCohort(reader, current, instanceDefault);
+  } catch {
+    // A D1 failure must not turn the gate into an open door.
+    return false;
+  }
+}
