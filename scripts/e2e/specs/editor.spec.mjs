@@ -23,7 +23,13 @@ async function openStudio(page, { timeout = 90_000 } = {}) {
   // a click in that window loads nothing and reads as an empty studio. Click,
   // give it a moment, and click again if the list did not arrive.
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (await load.count()) await load.click().catch(() => {});
+    // The button sits under the admin top bar's sticky region on a 900px-tall
+    // window, so a plain click can wait forever for it to stop being covered.
+    // Scroll it into view and force the click; the handler is what matters.
+    if (await load.count()) {
+      await load.scrollIntoViewIfNeeded().catch(() => {});
+      await load.click({ force: true }).catch(() => {});
+    }
     const listed = await page.getByText(DRAFT_TITLE).first().waitFor({ timeout: attempt === 2 ? timeout : 6_000 }).then(() => true).catch(() => false);
     if (listed) return;
   }
