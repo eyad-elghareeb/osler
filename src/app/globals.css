@@ -2218,6 +2218,15 @@ html[data-perf="low"] .osler-noise::before {
  * handled separately via <MotionConfig reducedMotion="always"> in the
  * AnimationsProvider.
  */
+/* Keeps Radix's Presence from unmounting a surface before its JS-driven exit
+ * transition has finished: Presence waits for `animationend` only, so a
+ * surface whose exit is a transition needs a no-op animation to hold it. The
+ * duration must be >= the exit transition it is covering. */
+@keyframes osler-sheet-hold {
+  from { opacity: 1; }
+  to { opacity: 1; }
+}
+
 html[data-animations="off"] *,
 html[data-animations="off"] *::before,
 html[data-animations="off"] *::after {

@@ -72,9 +72,16 @@ const MotionSheetContent = Motion.create(
 // scoped to the closed state, because a forwards-filling ENTER animation
 // keeps claiming `transform` while open and would mask the drag offset.
 const SWIPEABLE_SHEET_CLASSES = cn(
-  "bg-card data-[state=open]:animate-in data-[state=closed]:animate-out fixed inset-x-0 bottom-0 z-50 flex flex-col gap-4 rounded-t-2xl border-t shadow-e3 overflow-hidden",
-  "data-[state=open]:slide-in-from-bottom data-[state=open]:duration-[280ms]",
-  "data-[state=closed]:slide-out-to-bottom data-[state=closed]:duration-200 data-[state=closed]:[animation-fill-mode:both]",
+  "bg-card fixed inset-x-0 bottom-0 z-50 flex flex-col gap-4 rounded-t-2xl border-t shadow-e3 overflow-hidden",
+  // Enter and exit are transitions written from JS (see the slide effect
+  // below), not keyframes: a keyframe restarts when it is interrupted, so a
+  // sheet reopened mid-exit jumped back to the bottom and slid up again from
+  // there. A transition resumes from the value on screen.
+  // Radix's Presence only waits for `animationend` — it never listens for
+  // `transitionend` — so this no-op keyframe is what keeps the element mounted
+  // for as long as the exit transition runs. Its duration must be >= the exit
+  // transition's, or the sheet pops mid-slide.
+  "data-[state=closed]:[animation:osler-sheet-hold_260ms_linear_both]",
 );
 
 /** Dismiss commits past this drag distance (px) or downward velocity (px/s). */
@@ -150,28 +157,99 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
   // data-state flip regardless of which instance or DOM node carries it, and
   // the initial poll handles the case where data-state is already "open"
   // before the observer attaches.
+  // Enter and exit, as transitions on the inline transform.
+  //
+  // The sheet has to be able to turn around mid-flight: a surface reopened
+  // while it is still leaving must return along the path it left on, not
+  // restart from the edge (apple-design §3, §7). Only a transition does that —
+  // interrupting one resumes from the value currently on screen, while an
+  // interrupted keyframe starts over.
+  //
+  // Radix keeps the element mounted only while a CSS *animation* is running
+  // (Presence reads computed animationName and listens for animationend; there
+  // is no transitionend path), hence the hold keyframe on the closed state in
+  // SWIPEABLE_SHEET_CLASSES.
+  const slideTimer = React.useRef<number | undefined>(undefined);
+  const currentY = (node: HTMLElement) => {
+    try {
+      const m = new DOMMatrix(getComputedStyle(node).transform).m42;
+      return Number.isFinite(m) ? m : 0;
+    } catch {
+      return 0;
+    }
+  };
+  // The motion value stays the owner of the transform (framer writes it on
+  // every render of style={{ y }}), so the transition target is written
+  // through BOTH: y, so a later framer render cannot overwrite the inline
+  // transform back to the old value mid-transition, and the inline style, so
+  // the frame lands now rather than on framer's next tick.
+  const write = (node: HTMLElement, px: number) => {
+    y.jump(px);
+    node.style.transform = px === 0 ? "" : `translateY(${px}px)`;
+  };
+  const slideTo = (node: HTMLElement, from: number, to: number, durationMs: number) => {
+    window.clearTimeout(slideTimer.current);
+    y.stop();
+    node.style.transition = "none";
+    write(node, from);
+    // Flush, so the transition below starts from `from` and not from wherever
+    // the previous one had reached.
+    void node.offsetHeight;
+    if (durationMs === 0) {
+      write(node, to);
+      return;
+    }
+    node.style.transition = `transform ${durationMs}ms cubic-bezier(0.32, 0.72, 0, 1)`;
+    write(node, to);
+    slideTimer.current = window.setTimeout(() => {
+      node.style.transition = "";
+      // At rest, drop the identity transform entirely — a lingering
+      // translateY(0px) keeps the sheet composited (iPadOS floats the
+      // keyboard inside editors).
+      if (to === 0) write(node, 0);
+    }, durationMs + 40);
+  };
+
   React.useLayoutEffect(() => {
     if (typeof MutationObserver === "undefined") return;
     let mo: MutationObserver | null = null;
     let rafId = 0;
     let cancelled = false;
-    const restore = (target: HTMLElement) => {
+    const settle = () => {
       dismissCancelRef.current?.();
       dismissCancelRef.current = null;
       dismissLock.current = false;
-      y.stop();
-      y.set(0);
-      target.style.transform = "";
-      if (contentRef.current) contentRef.current.style.transform = "";
+      // `y` is left to slideTo: resetting it here would write an identity
+      // transform in between and shorten the return the user just asked for.
       scrim.set(1);
       const overlay = findScrim();
       if (overlay) overlay.style.opacity = "";
     };
     const checkNode = (node: HTMLElement | null) => {
-      if (!node || node.getAttribute("data-state") !== "open") return;
-      const stale = !!node.style.transform && node.style.transform !== "" && node.style.transform !== "none";
-      const offY = y.get() > 20;
-      if (stale || offY) restore(node);
+      if (!node) return;
+      const state = node.getAttribute("data-state");
+      if (state === "open") {
+        // Read the live position BEFORE anything resets it: on a reopen inside
+        // the exit this is the point on screen the surface returns from.
+        const from = currentY(node);
+        settle();
+        if (reduceMotion) {
+          slideTo(node, 0, 0, 0);
+          return;
+        }
+        slideTo(node, from > 1 ? from : node.offsetHeight, 0, 280);
+        return;
+      }
+      if (state === "closed") {
+        const height = node.offsetHeight;
+        if (!height) return;
+        y.stop();
+        if (reduceMotion) {
+          slideTo(node, 0, height, 0);
+          return;
+        }
+        slideTo(node, currentY(node), height, 240);
+      }
     };
     const poll = () => {
       if (cancelled) return;
@@ -204,11 +282,12 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
     return () => {
       cancelled = true;
       if (rafId) cancelAnimationFrame(rafId);
+      window.clearTimeout(slideTimer.current);
       mo?.disconnect();
       dismissCancelRef.current?.();
       dismissCancelRef.current = null;
     };
-  }, []);
+  }, [reduceMotion]);
 
   React.useEffect(
     () =>
