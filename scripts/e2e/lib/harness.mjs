@@ -1,0 +1,253 @@
+/**
+ * Shared harness for the UI suite - `npm run test:ui`.
+ *
+ * The suite drives the real app in real Chrome against a stubbed Worker, the
+ * same split `scripts/e2e/run.mjs` uses: the Worker's own behaviour has about
+ * a thousand vitest tests in cloudflare/worker, and what those cannot see is
+ * the browser half. This module owns the parts every spec would otherwise
+ * re-implement - booting the server, launching Chrome, seeding a session,
+ * answering the Worker, and collecting the console errors a screen throws.
+ *
+ * Nothing here touches a deployed instance. The stub answers every /v1 call
+ * in-process, so the run needs no credentials and no production data.
+ */
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { chromium } from "playwright-core";
+import { installStub, makeWorld } from "./world.mjs";
+
+export const CHROME = process.env.CHROME_PATH || "/usr/bin/google-chrome";
+export const PORT = Number(process.env.E2E_PORT || 3100);
+export const BASE = process.env.E2E_BASE_URL || `http://localhost:${PORT}`;
+
+/** Where `useOslerSession` keeps a cloud session; every signed-in spec seeds it. */
+export const SESSION_KEY = "osler-cloud-session-v1";
+
+/** The config the app reads instead of the repo's cloud-off file. */
+export const CONFIG = {
+  cloud: {
+    enabled: true,
+    apiUrl: "same-origin",
+    syncQbank: true,
+    syncFlashcards: true,
+    syncContent: true,
+    turnstileSiteKey: "",
+  },
+  site: { name: "Osler" },
+};
+
+/** Chrome flags the box needs: it and `next dev` share 2GB. */
+const CHROME_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-zygote"];
+
+/** Console noise that is the machine or the dev overlay, never the app. */
+const IGNORED_CONSOLE = /favicon|ResizeObserver|Download the React DevTools|net::ERR_CONNECTION_|Failed to load resource: net::ERR_/i;
+
+export function chromeAvailable() {
+  return existsSync(CHROME);
+}
+
+export async function serverAnswers(path = "/login/") {
+  try {
+    const res = await fetch(`${BASE}${path}`, { signal: AbortSignal.timeout(5_000) });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Boot `next dev` unless a server is already answering.
+ *
+ * A server left behind by an earlier run makes a stale build look green, so an
+ * occupied port is an error unless the caller asked for it with --no-server
+ * (or E2E_BASE_URL). Same rule as the two harnesses beside this one.
+ */
+export async function ensureServer({ reuse = false } = {}) {
+  if (await serverAnswers()) {
+    if (!reuse) {
+      throw new Error(`something is already answering on ${BASE}. Stop it, or pass --no-server to use it deliberately.`);
+    }
+    return { base: BASE, stop: async () => {} };
+  }
+  if (reuse) {
+    // A dev server that is mid-compile does not answer within the probe's 5s,
+    // and spawning a second one on the same port only hides that. Wait for the
+    // one the caller said is there.
+    for (let i = 0; i < 12; i++) {
+      await new Promise((r) => setTimeout(r, 5_000));
+      if (await serverAnswers()) return { base: BASE, stop: async () => {} };
+    }
+    throw new Error(`--no-server was passed but nothing answers on ${BASE}`);
+  }
+  const child = spawn("npx", ["next", "dev", "-p", String(PORT)], {
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: false,
+    // The box this suite is developed on has 2GB, shared with Chrome. Left
+    // alone, next's heap grows past 1.5GB as routes compile and the OOM killer
+    // takes the server mid-run. A cap turns that into GC pressure the server
+    // survives, and the suite reports a dead server as UNVERIFIED either way.
+    env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS || "--max-old-space-size=1280" },
+  });
+  let log = "";
+  child.stdout.on("data", (d) => { log += String(d); });
+  child.stderr.on("data", (d) => { log += String(d); });
+  const deadline = Date.now() + 180_000;
+  while (Date.now() < deadline) {
+    if (await serverAnswers()) {
+      return {
+        base: BASE,
+        stop: async () => {
+          child.kill("SIGTERM");
+        },
+      };
+    }
+    if (child.exitCode !== null) throw new Error(`next dev exited (${child.exitCode}):\n${log.slice(-800)}`);
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  child.kill("SIGTERM");
+  throw new Error(`next dev did not answer on ${BASE} within 180s:\n${log.slice(-800)}`);
+}
+
+export async function launchBrowser() {
+  if (!chromeAvailable()) throw new Error(`no Chrome at ${CHROME}. Set CHROME_PATH to a Chrome binary.`);
+  return chromium.launch({ executablePath: CHROME, args: CHROME_ARGS });
+}
+
+/**
+ * Warm a route so the browser does not pay the dev compile inside its own
+ * navigation timeout. The trailing slash matters: a bare path answers 308 and
+ * compiles nothing.
+ */
+export async function warmRoute(route, { timeout = 150_000 } = {}) {
+  const target = `${BASE}${route}${route.endsWith("/") ? "" : "/"}`;
+  const started = Date.now();
+  // `next dev` streams the HTML shell before it finishes compiling the route,
+  // so one fast response is not proof the route is warm. Warm means a request
+  // that both finishes quickly and comes back with a body.
+  while (Date.now() - started < timeout) {
+    const t0 = Date.now();
+    try {
+      const res = await fetch(target, { signal: AbortSignal.timeout(120_000) });
+      const body = await res.text();
+      const took = Date.now() - t0;
+      if (took < 3_000 && body.length > 200) return Date.now() - started;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 1_000));
+  }
+  return Date.now() - started;
+}
+
+/**
+ * A signed-in (or signed-out) browser session with the Worker stubbed.
+ *
+ * `world` carries the stub's mutable state, so a spec can assert that a save
+ * reached the API and what it carried - the point of driving the real UI is
+ * that a screen which looks saved and did not POST is the bug.
+ */
+export async function openSession(browser, {
+  role = "admin",
+  signedOut = false,
+  viewport = { width: 1280, height: 900 },
+  world = makeWorld(),
+  overrides = {},
+  seedSession = true,
+} = {}) {
+  const context = await browser.newContext({ viewport });
+  const session = signedOut ? null : world.sessionFor(role);
+  if (session && seedSession) {
+    await context.addInitScript(([key, value]) => {
+      sessionStorage.setItem(key, JSON.stringify(value));
+    }, [SESSION_KEY, session]);
+  }
+  await installStub(context, { world, role, overrides });
+  const errors = [];
+  const badResponses = [];
+  const page = await context.newPage();
+  page.on("response", (r) => {
+    if (r.status() >= 400) badResponses.push(`${r.status()} ${r.url().replace(BASE, "")}`);
+  });
+  page.on("pageerror", (e) => errors.push(String(e.message || e).slice(0, 300)));
+  page.on("console", (m) => {
+    if (m.type() !== "error") return;
+    const text = m.text();
+    if (IGNORED_CONSOLE.test(text)) return;
+    errors.push(text.slice(0, 300));
+  });
+  return {
+    context,
+    page,
+    world,
+    session,
+    errors,
+    /** Console/page errors, minus the noise the dev overlay and the box add. */
+    hardErrors: () => errors.filter((e) => !IGNORED_CONSOLE.test(e)),
+    /** Requests the app made that came back 4xx/5xx - what a console error rarely names. */
+    badResponses: () => [...new Set(badResponses)],
+    async close() {
+      await context.close();
+    },
+  };
+}
+
+export function url(route) {
+  return `${BASE}${route}${route.endsWith("/") ? "" : "/"}`;
+}
+
+/** Navigate and wait for the route to render something. */
+export async function visit(page, route, { timeout = 120_000 } = {}) {
+  const res = await page.goto(url(route), { waitUntil: "domcontentloaded", timeout });
+  // Hydration and the first data fetch land after DOMContentLoaded; networkidle
+  // is the closest signal that the screen has stopped assembling itself.
+  await page.waitForLoadState("networkidle", { timeout: 6_000 }).catch(() => {});
+  return res ? res.status() : 0;
+}
+
+/**
+ * The primary button with this accessible name, tolerant of whitespace and of
+ * the Arabic label the app ships beside every English one.
+ */
+export function button(page, name, { exact = false } = {}) {
+  const pattern = exact ? new RegExp(`^\\s*${escapeRe(name)}\\s*$`, "i") : new RegExp(escapeRe(name), "i");
+  return page.getByRole("button", { name: pattern }).first();
+}
+
+export function link(page, name) {
+  return page.getByRole("link", { name: new RegExp(escapeRe(name), "i") }).first();
+}
+
+export function escapeRe(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Body text, whitespace-collapsed, for substring assertions. */
+export async function bodyText(page) {
+  return (await page.locator("body").innerText()).replace(/\s+/g, " ");
+}
+
+export async function waitForText(page, pattern, { timeout = 30_000 } = {}) {
+  const re = pattern instanceof RegExp ? pattern : new RegExp(escapeRe(pattern), "i");
+  const deadline = Date.now() + timeout;
+  let last = "";
+  while (Date.now() < deadline) {
+    last = await bodyText(page).catch(() => "");
+    if (re.test(last)) return last;
+    await page.waitForTimeout(250);
+  }
+  throw new Error(`text never appeared: ${re}\n  screen: ${last.slice(0, 300)}`);
+}
+
+/** Screenshot into /tmp (workspace box) and return the path. */
+export async function shot(page, name, { fullPage = false } = {}) {
+  const path = `/tmp/e2e-ui-${name.replace(/[^a-z0-9_-]+/gi, "-")}.png`;
+  await page.screenshot({ path, fullPage }).catch(() => {});
+  return path;
+}
+
+/**
+ * Assert no console/page errors landed. `allow` drops the ones a spec has a
+ * reason to expect (a route the stub answers 404 on purpose, say).
+ */
+export function assertNoErrors(session, { allow = [] } = {}) {
+  const hard = session.hardErrors().filter((e) => !allow.some((re) => re.test(e)));
+  if (hard.length) throw new Error(`console errors: ${hard.slice(0, 3).join(" | ")}`);
+}

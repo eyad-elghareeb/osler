@@ -109,3 +109,56 @@ once left `.next` stale enough that the route answered 500 until the cache was
 cleared). The flow has therefore not been proven, and it is skipped rather than
 committed as a green claim. On a machine or CI runner that can compile `/qbank`
 in the background, `E2E_EXAM=1 npm run test:e2e -- --only exam` is the check.
+
+## The UI suite: every screen and control
+
+`npm run test:ui` is the broad layer above the three journeys. Where
+`run.mjs` proves named paths, the suite walks every route under `src/app` and
+drives the controls a student or an admin actually uses.
+
+```
+npm run test:ui                     # every spec, booting its own dev server
+npm run test:ui -- --list           # the specs and their flows
+npm run test:ui -- --only editor    # one surface
+npm run test:ui -- --routes /,/qbank,/settings   # a route subset
+npm run test:ui -- --dump /admin/content         # print a screen's controls
+npm run test:ui:coverage            # fail if a route has no flow
+```
+
+| Spec | Drives |
+| --- | --- |
+| `routes` | every route renders, inside the shell where there is one, with no console error, no crash, and no horizontal overflow at 1280 |
+| `auth` | sign-in, a refused password, guest entry, the signed-out redirect (including `?next=`), signing out from the profile menu |
+| `shell` | the four tabs land on their screens; global search finds real content and opens it |
+| `settings` | theme and language persist across a reload; Arabic comes back RTL; every settings section opens |
+| `qbank` | the hub lists the shipped packs; a session starts, takes answers and reports a score; the tracker and exams tabs open |
+| `editor` | the content studio lists drafts/pending/published; a draft's body loads; an edit autosaves without pressing save; leaving the editor flushes a pending edit; the publish control follows the capability (`content_admin` does not get it); the delete dialog dismisses without deleting |
+
+### What is stubbed, and what is real
+
+The Worker is answered in-process by `scripts/e2e/lib/world.mjs`. Content is
+not invented: every `/v1/content-manifests/...` and `/v1/content/...` request
+is served from `public/osler-content/`, so the packs, articles and decks the
+flows read are the files the app ships. Admin data (users, content objects,
+stats, tickets) is a small fixture with the shape `admin-api.ts` declares, and
+the stub records what the app asked for - which is how the editor flows assert
+that a save actually POSTed rather than trusting a "Draft saved" label.
+
+Nothing here touches a deployed instance, and no production credential or
+student record is involved.
+
+### Coverage is enforced
+
+`npm run test:ui:coverage` reads the routes under `src/app` and the `covers`
+list on every flow, and fails when a route has no flow. It also prints the
+routes that only the structural `routes` spec covers, so the difference between
+"it renders" and "it works" stays visible instead of being assumed.
+
+### On a small machine
+
+Each flow gets its own browser context and its own stub state, and the dev
+server compiles routes on demand. On a 2GB box the server and Chrome compete
+for memory: a flow the machine could not run is reported `UNVERIFIED`, and
+`--strict` (the shape CI uses) turns that into a failure. `E2E_RESTART_EVERY=N`
+restarts the suite's own dev server every N flows to bound its heap; it has no
+effect with `--no-server`.

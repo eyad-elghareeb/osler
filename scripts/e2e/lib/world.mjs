@@ -1,0 +1,402 @@
+/**
+ * The stubbed Worker the UI suite runs against.
+ *
+ * Two rules shape this file:
+ *
+ * 1. Content is not invented. Every `/v1/content-manifests/...` and
+ *    `/v1/content/...` request is answered from `public/osler-content/`, the
+ *    same files the app ships and the local (cloud-off) build reads. A screen
+ *    driven here renders the real packs, articles and decks, so a spec that
+ *    says "the cardiology pack lists its questions" is asserting on real
+ *    content rather than on a fixture this file made up.
+ *
+ * 2. Everything else is a small, honest fixture with the shape the admin API
+ *    declares in `admin-api.ts`, plus a record of what the app asked for. A
+ *    spec can then assert that a screen which looks saved actually POSTed -
+ *    that gap is the whole reason to drive the UI.
+ */
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+const CONTENT_ROOT = join(import.meta.dirname, "../../../public/osler-content");
+
+/** Fixed clock so fixtures do not drift between runs. */
+export const NOW = Date.UTC(2026, 11, 20, 9, 0, 0);
+
+export const USERS = {
+  admin: {
+    id: "u-admin",
+    username: "eyad",
+    displayName: "Eyad",
+    role: "admin",
+    email: "eyad@example.com",
+    cohortId: null,
+    createdAt: NOW - 90 * 86_400_000,
+    updatedAt: NOW - 86_400_000,
+  },
+  content_admin: {
+    id: "u-content",
+    username: "content",
+    displayName: "Content Admin",
+    role: "content_admin",
+    email: "content@example.com",
+    cohortId: null,
+    createdAt: NOW - 30 * 86_400_000,
+    updatedAt: NOW - 86_400_000,
+  },
+  student: {
+    id: "u-student",
+    username: "student",
+    displayName: "Student",
+    role: "student",
+    email: "student@example.com",
+    cohortId: null,
+    createdAt: NOW - 10 * 86_400_000,
+    updatedAt: NOW - 86_400_000,
+  },
+};
+
+/**
+ * The capability map the Worker computes (cloudflare/worker/src/index.ts,
+ * GET /v1/admin/me): a super admin holds everything, a content admin holds
+ * content and review only, a student holds none.
+ */
+export const CAPABILITIES = {
+  admin: {
+    manageUsers: true,
+    manageContent: true,
+    approveContent: true,
+    publishDirect: true,
+    viewStats: true,
+    viewAudit: true,
+    manageSessions: true,
+    bulkStorage: true,
+  },
+  content_admin: {
+    manageUsers: false,
+    manageContent: true,
+    approveContent: false,
+    publishDirect: false,
+    viewStats: false,
+    viewAudit: false,
+    manageSessions: false,
+    bulkStorage: false,
+  },
+  student: {
+    manageUsers: false,
+    manageContent: false,
+    approveContent: false,
+    publishDirect: false,
+    viewStats: false,
+    viewAudit: false,
+    manageSessions: false,
+    bulkStorage: false,
+  },
+};
+
+function contentObject(overrides) {
+  return {
+    id: "obj-1",
+    r2_key_base: "qbank/cardiology/acute-coronary",
+    published_r2_key: null,
+    target_path: "cardiology/acute-coronary",
+    content_type: "quiz",
+    title: "Acute coronary syndrome",
+    language: "en",
+    status: "draft",
+    created_by: "u-admin",
+    creator_username: "eyad",
+    creator_display_name: "Eyad",
+    created_at: NOW - 7 * 86_400_000,
+    updated_at: NOW - 3_600_000,
+    submitted_at: null,
+    reviewed_by: null,
+    reviewed_at: null,
+    rejection_reason: null,
+    ...overrides,
+  };
+}
+
+/** Mutable state one run shares across its flows, plus the calls it recorded. */
+export function makeWorld() {
+  const world = {
+    calls: [],
+    /** Draft saves the app sent, in order: {id, body, at}. */
+    saves: [],
+    publishes: [],
+    deletes: [],
+    /** Content list the studio reads, and the draft body the editor loads. */
+    content: [
+      contentObject({ id: "obj-draft", title: "Acute coronary syndrome", status: "draft", content_type: "quiz" }),
+      contentObject({
+        id: "obj-pending",
+        title: "Nephrology: acid-base",
+        status: "pending",
+        content_type: "quiz",
+        r2_key_base: "qbank/nephrology/acid-base",
+        target_path: "nephrology/acid-base",
+        submitted_at: NOW - 2 * 86_400_000,
+      }),
+      contentObject({
+        id: "obj-published",
+        title: "Cardiology overview",
+        status: "published",
+        content_type: "library",
+        r2_key_base: "library/cardiology/overview",
+        target_path: "cardiology/overview",
+        published_r2_key: "content-files/library/cardiology/overview.json",
+      }),
+    ],
+    /** The editor body for obj-draft; the save endpoint records into `saves`. */
+    draftBody: JSON.stringify(
+      {
+        title: "Acute coronary syndrome",
+        questions: [
+          {
+            id: "q1",
+            stem: "A 58-year-old man has crushing chest pain. What is the most likely diagnosis?",
+            options: [
+              { id: "a", text: "Acute myocardial infarction" },
+              { id: "b", text: "Pericarditis" },
+              { id: "c", text: "Pneumothorax" },
+              { id: "d", text: "Aortic dissection" },
+            ],
+            answer: "a",
+            explanation: "Crushing pain with diaphoresis points to acute coronary syndrome.",
+          },
+        ],
+      },
+      null,
+      2,
+    ),
+    users: [USERS.admin, USERS.content_admin, USERS.student],
+    batches: [],
+    stats: {
+      userCount: 3,
+      guestCount: 1,
+      sessionCount: 2,
+      contentCount: 3,
+      pendingCount: 1,
+      publishedCount: 1,
+      draftCount: 1,
+      ticketCount: 0,
+      ticketTotalCount: 0,
+      activeExams: 0,
+    },
+  };
+  world.sessionFor = (role) => ({
+    token: `ui-token-${role}`,
+    expiresAt: Date.now() + 3_600_000,
+    user: USERS[role],
+  });
+  world.meFor = (role) => ({ user: USERS[role], adminEmail: null, capabilities: CAPABILITIES[role] });
+  return world;
+}
+
+function jsonBody(route, status, body, contentType = "application/json") {
+  return route.fulfill({ status, body, contentType });
+}
+
+/** Serve a real file out of public/osler-content, or null when it is absent. */
+function contentFile(relative) {
+  const path = join(CONTENT_ROOT, relative);
+  if (!path.startsWith(CONTENT_ROOT) || !existsSync(path) || !statSync(path).isFile()) return null;
+  return path;
+}
+
+function mimeFor(path) {
+  if (path.endsWith(".json")) return "application/json";
+  if (path.endsWith(".md")) return "text/markdown; charset=utf-8";
+  if (path.endsWith(".pdf")) return "application/pdf";
+  if (path.endsWith(".png")) return "image/png";
+  if (path.endsWith(".jpg") || path.endsWith(".jpeg")) return "image/jpeg";
+  if (path.endsWith(".webp")) return "image/webp";
+  if (path.endsWith(".svg")) return "image/svg+xml";
+  if (path.endsWith(".mp4")) return "video/mp4";
+  return "application/octet-stream";
+}
+
+/**
+ * Answer one /v1 request. `role` decides what the identity endpoints say;
+ * `overrides` lets a single spec take a path over without copying this file.
+ */
+export function answer(route, url, world, role, overrides = {}) {
+  const path = url.pathname;
+  const method = route.request().method();
+  world.calls.push({ method, path, search: url.search, at: Date.now() });
+  for (const [suffix, handler] of Object.entries(overrides)) {
+    if (path.endsWith(suffix)) return handler(route, url, world);
+  }
+
+  // Notifications and edit events live under /v1/content/ but are not files in
+  // the content tree; the mirror below would 404 them and every dashboard would
+  // log a console error.
+  if (path.includes("/notifications/")) return jsonBody(route, 200, JSON.stringify([]));
+  if (path.endsWith("/content/edit-events")) return jsonBody(route, 200, JSON.stringify({ events: [] }));
+
+  // ── Real content, served from the files the app ships ──
+  if (path.startsWith("/v1/content-manifests/")) {
+    const rest = path.replace("/v1/content-manifests/", "");
+    const file = contentFile(rest);
+    if (!file) return jsonBody(route, 404, JSON.stringify({ error: "no such manifest" }));
+    return route.fulfill({ status: 200, body: readFileSync(file), contentType: mimeFor(file) });
+  }
+  if (path.startsWith("/v1/content/")) {
+    const rest = path.replace("/v1/content/", "");
+    const file = contentFile(rest);
+    if (!file) return jsonBody(route, 404, JSON.stringify({ error: "no such content" }));
+    return route.fulfill({ status: 200, body: readFileSync(file), contentType: mimeFor(file) });
+  }
+
+  // ── Identity ──
+  if (path.endsWith("/admin/me")) return jsonBody(route, 200, JSON.stringify(world.meFor(role)));
+  if (path.endsWith("/auth/login") || path.endsWith("/auth/register") || path.endsWith("/auth/refresh")) {
+    return jsonBody(route, 200, JSON.stringify(world.sessionFor(role)));
+  }
+  if (path.endsWith("/auth/logout")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
+  if (path.endsWith("/health")) return jsonBody(route, 200, JSON.stringify({ ok: true, googleEnabled: false, turnstileEnabled: false }));
+  if (path.endsWith("/config")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
+  if (path.endsWith("/media/token")) return jsonBody(route, 200, JSON.stringify({ token: "media-token", expiresAt: Date.now() + 900_000 }));
+
+  // ── Content studio ──
+  if (path === "/v1/admin/content" && method === "GET") {
+    const status = url.searchParams.get("status") || "all";
+    const items = status === "all" ? world.content : world.content.filter((c) => c.status === status);
+    return jsonBody(route, 200, JSON.stringify({ items, total: items.length, page: 1, limit: 50 }));
+  }
+  if (path === "/v1/admin/content/pending") {
+    const items = world.content.filter((c) => c.status === "pending");
+    return jsonBody(route, 200, JSON.stringify({ items, total: items.length }));
+  }
+  const draftMatch = path.match(/^\/v1\/admin\/content\/([^/]+)\/draft$/);
+  if (draftMatch && (method === "PUT" || method === "POST")) {
+    const id = decodeURIComponent(draftMatch[1]);
+    const body = route.request().postData() || "";
+    let parsed = null;
+    try {
+      parsed = JSON.parse(body);
+    } catch {}
+    const text = typeof parsed?.body === "string" ? parsed.body : body;
+    world.saves.push({ id, body: text, at: Date.now() });
+    const item = world.content.find((c) => c.id === id);
+    if (item) item.updated_at = Date.now();
+    return jsonBody(route, 200, JSON.stringify({ ok: true, id, updatedAt: Date.now() }));
+  }
+  const validateMatch = path.match(/^\/v1\/admin\/content\/([^/]+)\/validate$/);
+  if (validateMatch) return jsonBody(route, 200, JSON.stringify({ errors: [] }));
+  const publishMatch = path.match(/^\/v1\/admin\/content\/([^/]+)\/publish$/);
+  if (publishMatch) {
+    world.publishes.push({ id: decodeURIComponent(publishMatch[1]), at: Date.now() });
+    return jsonBody(route, 200, JSON.stringify({ ok: true, key: "content-files/qbank/cardiology/acute-coronary.json" }));
+  }
+  const deleteMatch = path.match(/^\/v1\/admin\/content\/([^/]+)$/);
+  if (deleteMatch && method === "DELETE") {
+    world.deletes.push(decodeURIComponent(deleteMatch[1]));
+    return jsonBody(route, 200, JSON.stringify({ ok: true }));
+  }
+  const itemMatch = path.match(/^\/v1\/admin\/content\/([^/]+)$/);
+  if (itemMatch && method === "GET") {
+    const id = decodeURIComponent(itemMatch[1]);
+    const item = world.content.find((c) => c.id === id) || world.content[0];
+    return jsonBody(route, 200, JSON.stringify({ ...item, id, body: world.draftBody }));
+  }
+
+  // ── Pipeline (the publishing flow already covered by run.mjs keeps its shape) ──
+  if (path.endsWith("/pipeline/dry-run")) {
+    return jsonBody(route, 200, JSON.stringify({
+      ok: true,
+      checked: 1,
+      discovered: true,
+      partial: false,
+      verdict: "ready",
+      counts: { total: 1, publishable: 1, blocked: 0, new: 1, changed: 0, unchanged: 0 },
+      items: [{ key: "qbank/cardiology/acute-coronary.json", dstKey: "qbank/cardiology/acute-coronary.json", category: "qbank", kind: "new", block: null, errors: [] }],
+      blocks: [],
+      categories: ["qbank"],
+      truncated: false,
+    }));
+  }
+  if (path.endsWith("/publish-batch")) {
+    const keys = (() => {
+      try {
+        return JSON.parse(route.request().postData() || "{}").keys || [];
+      } catch {
+        return [];
+      }
+    })();
+    world.batches = [{ id: "batch-1", actor_id: USERS.admin.id, created_at: Math.floor(Date.now() / 1000), files: keys.length, published: keys.length, failed: 0, status: "open", undone_at: null }];
+    return jsonBody(route, 200, JSON.stringify({ ok: true, batchId: "batch-1", published: keys, failed: 0, failedKeys: [], skippedKeys: [], remaining: 0, complete: true, categories: ["qbank"] }));
+  }
+  if (path.endsWith("/batches")) return jsonBody(route, 200, JSON.stringify({ batches: world.batches }));
+  if (path.endsWith("/undo")) {
+    world.batches = world.batches.map((b) => ({ ...b, status: "undone", undone_at: Math.floor(Date.now() / 1000) }));
+    return jsonBody(route, 200, JSON.stringify({ ok: true, batchId: "batch-1", verdict: "clean", restored: [], deleted: [], conflicts: [], skipped: [], remaining: 0 }));
+  }
+  if (path.endsWith("/regenerate-manifest")) return jsonBody(route, 200, JSON.stringify({ ok: true, results: { qbank: "complete" } }));
+
+  // ── Admin data ──
+  if (path.endsWith("/admin/stats")) return jsonBody(route, 200, JSON.stringify(world.stats));
+  if (path === "/v1/admin/users") {
+    const q = (url.searchParams.get("q") || "").toLowerCase();
+    const users = world.users.filter((u) => !q || u.username.includes(q) || (u.displayName || "").toLowerCase().includes(q));
+    return jsonBody(route, 200, JSON.stringify({ users, total: users.length, page: 1, limit: 50 }));
+  }
+  if (/^\/v1\/admin\/users\/[^/]+$/.test(path)) {
+    const user = world.users[0];
+    return jsonBody(route, 200, JSON.stringify({ ...user, hasPassword: true, hasGeminiKey: false, emailVerified: true, activeSessionCount: 1, content: [] }));
+  }
+  if (path.endsWith("/admin/exams")) return jsonBody(route, 200, JSON.stringify({ exams: [], total: 0 }));
+  if (path.endsWith("/admin/exams/folders")) return jsonBody(route, 200, JSON.stringify({ folders: [] }));
+  if (path.endsWith("/admin/tickets")) return jsonBody(route, 200, JSON.stringify({ tickets: [], total: 0 }));
+  if (path.endsWith("/support/threads")) return jsonBody(route, 200, JSON.stringify({ threads: [] }));
+  if (path.endsWith("/support/tickets")) return jsonBody(route, 200, JSON.stringify({ tickets: [] }));
+  if (path.endsWith("/admin/notifications")) return jsonBody(route, 200, JSON.stringify({ items: [], total: 0 }));
+  if (path.endsWith("/admin/audit")) return jsonBody(route, 200, JSON.stringify({ entries: [], total: 0 }));
+  if (path.endsWith("/admin/curriculum")) return jsonBody(route, 200, JSON.stringify({ items: [], total: 0 }));
+  if (path.endsWith("/admin/access/requests")) return jsonBody(route, 200, JSON.stringify({ requests: [], total: 0 }));
+  if (path.endsWith("/admin/invites")) return jsonBody(route, 200, JSON.stringify({ invites: [], total: 0 }));
+  if (path.endsWith("/admin/cards")) return jsonBody(route, 200, JSON.stringify({ cards: [], total: 0 }));
+  if (path.endsWith("/admin/billing/plans")) return jsonBody(route, 200, JSON.stringify({ plans: [] }));
+  if (path.endsWith("/admin/email")) return jsonBody(route, 200, JSON.stringify({ ok: true, configured: false }));
+  if (path.endsWith("/admin/health")) return jsonBody(route, 200, JSON.stringify({ ok: true, database: { ok: true }, examsSchema: { ok: true, checked: true, divergences: [] } }));
+  if (path.endsWith("/admin/export")) return jsonBody(route, 200, JSON.stringify({ exports: [], total: 0 }));
+  if (path.includes("/admin/analytics/")) return jsonBody(route, 200, JSON.stringify({ points: [], series: [] }));
+  if (path.endsWith("/admin/config")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
+  if (path.endsWith("/admin/instance/version")) return jsonBody(route, 200, JSON.stringify({ version: "0.3.0", codeVersion: "dev", schemaVersion: "0025" }));
+  if (path.endsWith("/admin/entitlements")) return jsonBody(route, 200, JSON.stringify({ entitlements: [], total: 0 }));
+  if (path.endsWith("/admin/question-banks")) return jsonBody(route, 200, JSON.stringify({ banks: [], total: 0 }));
+
+  // ── Sync, exams, notifications ──
+  if (path === "/v1/sync" || path.endsWith("/v1/sync")) {
+    return jsonBody(route, 200, JSON.stringify({ qbank: { updatedAt: 0 }, flashcards: { updatedAt: 0 }, content: { updatedAt: 0 } }));
+  }
+  if (path.endsWith("/exams/results")) return jsonBody(route, 200, JSON.stringify({ results: [] }));
+  if (path.includes("/notifications/")) return jsonBody(route, 200, JSON.stringify([]));
+  if (path.endsWith("/content/edit-events")) return jsonBody(route, 200, JSON.stringify({ events: [] }));
+
+  return jsonBody(route, 200, JSON.stringify({}));
+}
+
+/** Install the stub on a context: config first, then every /v1 call. */
+export async function installStub(context, { world, role, overrides }) {
+  await context.route("**/osler.config.json*", (r) =>
+    r.fulfill({ json: JSON.parse(JSON.stringify(CONFIG_FOR_TESTS)) }),
+  );
+  await context.route("**/v1/**", (route) => {
+    const url = new URL(route.request().url());
+    return answer(route, url, world, role, overrides);
+  });
+}
+
+/** The config the app reads instead of the repo's cloud-off file. */
+export const CONFIG_FOR_TESTS = {
+  cloud: {
+    enabled: true,
+    apiUrl: "same-origin",
+    syncQbank: true,
+    syncFlashcards: true,
+    syncContent: true,
+    turnstileSiteKey: "",
+  },
+  site: { name: "Osler" },
+};

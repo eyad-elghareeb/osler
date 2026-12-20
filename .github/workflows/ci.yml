@@ -106,6 +106,33 @@ jobs:
       - name: Report bundle sizes
         run: npm run report:chunks
 
+  ui:
+    name: "UI: every screen"
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # Fails when a route under src/app has no flow that covers it, so a new
+      # screen arrives with a test instead of quietly widening the gap.
+      - name: Coverage guard
+        run: npm run test:ui:coverage
+
+      # The suite boots its own `next dev`, stubs the Worker in-process and
+      # drives Chrome. --strict makes a flow the runner could not execute a
+      # failure: a runner that cannot compile /qbank is not a pass.
+      - name: Every screen and control
+        run: npm run test:ui -- --strict
+
   worker:
     name: "Worker: typecheck, tests"
     runs-on: ubuntu-latest

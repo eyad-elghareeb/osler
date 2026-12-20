@@ -1,0 +1,62 @@
+/**
+ * Every route renders.
+ *
+ * One flow per route under `src/app`, and the floor every other spec builds
+ * on: the page answers, it puts something on screen, it does not throw, and it
+ * does not push the layout wider than the window. `scripts/e2e/routes.mjs`
+ * already sweeps routes for compile-time failures; this one asserts on the
+ * rendered screen instead, and it is the flow that makes an uncovered route
+ * impossible (`npm run test:ui:coverage`).
+ */
+import { PUBLIC_ROUTES, ROUTES } from "../lib/routes.mjs";
+
+/** Text that means the app itself gave up, not that a screen is empty. */
+const CRASH = /application error|unhandled runtime error|something went wrong|client-side exception/i;
+
+/** Routes that live inside the student shell, which carries the four tabs. */
+const SHELL_ROUTES = ROUTES.filter((r) => !r.startsWith("/admin") && !PUBLIC_ROUTES.includes(r));
+
+async function settle(page, { timeout = 60_000 } = {}) {
+  const deadline = Date.now() + timeout;
+  let last = "";
+  while (Date.now() < deadline) {
+    last = await page.locator("body").innerText().catch(() => "");
+    if (last.replace(/\s+/g, " ").trim().length >= 40) return last;
+    await page.waitForTimeout(300);
+  }
+  return last;
+}
+
+export const routesSpec = {
+  name: "routes",
+  role: "admin",
+  flows: ROUTES.map((route) => ({
+    name: `renders ${route}`,
+    covers: [route],
+    route,
+    async run({ page, visit, hardErrors, badResponses }) {
+      const status = await visit(page, route, { timeout: 180_000 });
+      if (status >= 400) throw new Error(`HTTP ${status} on ${route}`);
+      const text = (await settle(page)).replace(/\s+/g, " ").trim();
+      if (CRASH.test(text)) throw new Error(`the app crashed on ${route}: ${text.slice(0, 160)}`);
+      if (text.length < 40) throw new Error(`blank render on ${route} (${text.length} chars)`);
+      // A screen is inside the shell or it is not a screen: the app renders its
+      // nav on every signed-in route, and a page that lost it is a layout
+      // regression the text length cannot see.
+      if (SHELL_ROUTES.includes(route)) {
+        const tabs = await page.getByRole("link", { name: /^(dashboard|q-bank|cram|learn)$/i }).count();
+        if (tabs < 2) throw new Error(`${route} rendered without the app shell's tabs`);
+      }
+      // A page that overflows the window horizontally is broken on a phone even
+      // when every element on it works.
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      if (overflow > 2) throw new Error(`${route} overflows horizontally by ${overflow}px at 1280`);
+      const hard = hardErrors();
+      if (hard.length) {
+        const failed = badResponses();
+        throw new Error(`console errors on ${route}: ${hard.slice(0, 3).join(" | ")}${failed.length ? ` [failed requests: ${failed.slice(0, 4).join(", ")}]` : ""}`);
+      }
+      return `${text.length} chars`;
+    },
+  })),
+};

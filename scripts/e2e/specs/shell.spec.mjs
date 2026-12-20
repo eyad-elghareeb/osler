@@ -1,0 +1,77 @@
+/**
+ * The shell around every screen: the four tabs and the global search.
+ *
+ * A tab that goes to the wrong place, or a search that opens nothing, breaks
+ * every screen at once and still leaves each page looking fine on its own.
+ */
+import { BASE } from "../lib/harness.mjs";
+
+const TABS = [
+  { name: /^q-bank$/i, path: "/qbank" },
+  { name: /^cram$/i, path: "/cram" },
+  { name: /^learn$/i, path: "/learn" },
+  { name: /^dashboard$/i, path: "/" },
+];
+
+export const shellSpec = {
+  name: "shell",
+  role: "student",
+  flows: [
+    {
+      name: "every tab navigates to its screen",
+      covers: ["/", "/qbank", "/cram", "/learn"],
+      route: "/",
+      async run({ page }) {
+        await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await page.getByRole("link", { name: TABS[0].name }).first().waitFor({ timeout: 60_000 });
+        const landed = [];
+        for (const tab of TABS) {
+          const link = page.getByRole("link", { name: tab.name }).first();
+          if (!(await link.count())) throw new Error(`the shell has no ${tab.path} tab`);
+          await link.click();
+          await page.waitForTimeout(600);
+          const path = new URL(page.url()).pathname.replace(/\/$/, "") || "/";
+          if (path !== tab.path.replace(/\/$/, "") && !(tab.path === "/" && path === "")) {
+            throw new Error(`the tab for ${tab.path} landed on ${path}`);
+          }
+          landed.push(path);
+        }
+        return landed.join(" → ");
+      },
+    },
+    {
+      name: "global search finds real content and opens it",
+      covers: ["/", "/qbank"],
+      route: "/",
+      async run({ page }) {
+        await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await page.getByRole("button", { name: /search everything/i }).first().waitFor({ timeout: 60_000 });
+        await page.keyboard.press("Control+k");
+        const input = page.getByRole("textbox").first();
+        await input.waitFor({ timeout: 15_000 });
+        await input.fill("cardio");
+        // The index covers articles, packs, decks, settings and nav; a query
+        // that matches a real pack has to list it, not spin.
+        const deadline = Date.now() + 20_000;
+        let text = "";
+        while (Date.now() < deadline) {
+          text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+          if (/cardio/i.test(text) && !/searching/i.test(text)) break;
+          await page.waitForTimeout(400);
+        }
+        if (!/cardio/i.test(text)) throw new Error(`no search results for "cardio": ${text.slice(0, 240)}`);
+        const result = page.getByRole("option").first();
+        if (await result.count()) {
+          await result.click();
+          await page.waitForTimeout(800);
+          if (!/cardio/i.test(page.url() + (await page.locator("body").innerText()))) {
+            throw new Error("opening a search result went nowhere");
+          }
+          return `opened ${new URL(page.url()).pathname}`;
+        }
+        await page.keyboard.press("Escape");
+        return "results listed";
+      },
+    },
+  ],
+};
