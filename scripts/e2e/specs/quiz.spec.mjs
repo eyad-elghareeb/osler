@@ -536,10 +536,18 @@ export const quizSpec = {
               return { ...out, error: String(e && e.message || e).slice(0, 120) };
             }
           });
-          // decideResume's own rules (lib/osler/qbank/resume.ts), applied to the
-          // record the page actually holds. Computed here because the flow
-          // cannot call into the app's module; the rules are copied, not
-          // guessed, and the message says so.
+          // A COPY of decideResume, from src/lib/osler/qbank/resume.ts. The
+          // flow cannot import the app's module, so the five clauses are
+          // duplicated here and this comment is the pointer that keeps them
+          // maintainable. If that function changes, change this with it:
+          //   1. sessionId is present
+          //   2. completedAt is not set
+          //   3. isReview is not set
+          //   4. questions is an array with at least one entry
+          //   5. now - startedAt < 7 days (maxAgeMs)
+          // and then, for a resumable timed session, timerLost is
+          // mode === "timed" && no finite timeEndsAt - which the flow does not
+          // use, because a lost timer is not why a divider would be missing.
           const r = after.record;
           const sevenDays = 7 * 24 * 60 * 60 * 1000;
           const verdict = !r
