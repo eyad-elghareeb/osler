@@ -361,7 +361,10 @@ export function answer(route, url, world, role, overrides = {}) {
     return jsonBody(route, 200, JSON.stringify(world.sessionFor(role)));
   }
   if (path.endsWith("/auth/logout")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
-  if (path.endsWith("/health")) return jsonBody(route, 200, JSON.stringify({ ok: true, googleEnabled: false, turnstileEnabled: false }));
+  // NOT endsWith("/health"): that also matches /admin/health, which needs the
+  // AdminInstanceHealth shape below. The generic handler answered first and the
+  // page threw "reading 'ok'" - a stub-ordering bug that reads as an app bug.
+  if (path.endsWith("/v1/health")) return jsonBody(route, 200, JSON.stringify({ ok: true, googleEnabled: false, turnstileEnabled: false }));
   if (path.endsWith("/config")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
   if (path.endsWith("/media/token")) return jsonBody(route, 200, JSON.stringify({ token: "media-token", expiresAt: Date.now() + 900_000 }));
 
@@ -690,9 +693,19 @@ export function answer(route, url, world, role, overrides = {}) {
 
 /** Install the stub on a context: config first, then every /v1 call. */
 export async function installStub(context, { world, role, overrides }) {
-  await context.route("**/osler.config.json*", (r) =>
-    r.fulfill({ json: JSON.parse(JSON.stringify(CONFIG_FOR_TESTS)) }),
-  );
+  await context.route("**/osler.config.json*", (r) => {
+    // `cloud.apiUrl` becomes the page's own origin. It used to be the literal
+    // string "same-origin", which the app concatenates into `${apiUrl}/v1/...`
+    // and the browser resolves RELATIVE to the current page - so a request made
+    // from /admin/content/ became /admin/content/same-origin/v1/sync. The stub
+    // matches by suffix, so most of them still answered, which is exactly what
+    // made it dangerous: one class of request quietly went somewhere the stub
+    // does not serve and read as an app defect.
+    const origin = new URL(r.request().url()).origin;
+    const config = JSON.parse(JSON.stringify(CONFIG_FOR_TESTS));
+    config.cloud.apiUrl = origin;
+    return r.fulfill({ json: config });
+  });
   await context.route("**/v1/**", (route) => {
     const url = new URL(route.request().url());
     return answer(route, url, world, role, overrides);
@@ -703,7 +716,9 @@ export async function installStub(context, { world, role, overrides }) {
 export const CONFIG_FOR_TESTS = {
   cloud: {
     enabled: true,
-    apiUrl: "same-origin",
+    // Overwritten per request with the page's own origin in installStub; the
+    // literal below is only the shape a reader sees.
+    apiUrl: "https://e2e.invalid",
     syncQbank: true,
     syncFlashcards: true,
     syncContent: true,

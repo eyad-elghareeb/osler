@@ -83,10 +83,40 @@ async function describeTracker(page, packRow) {
   ].join("; ");
 }
 
+
+/**
+ * Put one wrong attempt on the fixture pack THE APP'S OWN WAY.
+ *
+ * The tracker's wrong/flagged tree is built from the app's progress cache, and
+ * for five runs this suite seeded that record by writing IndexedDB directly.
+ * Whatever the app does between the store and the cache - hydration order, the
+ * record shape it accepts, a key it scopes - a hand-written row is a guess that
+ * fails as "the row has no details control" three screens away. Answering one
+ * question in a real session cannot be wrong about the shape: the app writes
+ * the record itself, in the form it reads back.
+ */
+async function seedAttemptOnFixture(page) {
+  await page.goto(`${BASE}/qbank/?uid=${encodeURIComponent(CONTENT_FIXTURE.packUid)}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  const start = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
+  await start.waitFor({ timeout: 90_000 });
+  await start.click();
+  const confirm = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
+  if (await confirm.count()) await confirm.click().catch(() => {});
+  const group = page.getByRole("radiogroup").first();
+  await group.waitFor({ timeout: 60_000 });
+  const radios = group.locator('[role="radio"]');
+  const count = await radios.count();
+  if (!count) throw new Error("the fixture session rendered no choices, so no attempt could be recorded");
+  // Index 1 is wrong for q-six (the correct answer is 0), and the tracker's
+  // preview hangs off the wrong tree - a correct answer would seed a record and
+  // open nothing.
+  await radios.nth(Math.min(1, count - 1)).click();
+  await page.waitForTimeout(800);
+}
+
 /** Open the tracker's preview sheet on the fixture pack and return it. */
 async function openTrackerPreview(page) {
-  await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-  await seedContent(page);
+  await seedAttemptOnFixture(page);
   await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
   const packRow = page.getByRole("button", { name: new RegExp(CONTENT_FIXTURE.packTitle, "i") }).first();
   await packRow.waitFor({ timeout: 60_000 });
@@ -300,8 +330,7 @@ export const qbankSpec = {
       async run({ page }) {
         // The tracker's pack tree is built from progress records, so the
         // account needs one attempt before there is a row to open.
-        await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
-        await seedContent(page);
+        await seedAttemptOnFixture(page);
         await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
 
         const packRow = page.getByRole("button", { name: new RegExp(CONTENT_FIXTURE.packTitle, "i") }).first();

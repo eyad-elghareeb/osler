@@ -110,6 +110,24 @@ async function currentGroups(page) {
   );
 }
 
+
+/**
+ * Every call site that wrote the settings panel's open state, in order.
+ *
+ * The marker is a stream on the window (probe/quiz-writer-marker): each site
+ * calls markSettingsWriter(label) immediately before the setter it already had,
+ * so the log answers "which writer, when" without touching the call path. The
+ * last value is mirrored onto the document element as "toolbar-pointer#2@1310".
+ */
+async function settingsWriterLog(page) {
+  return page
+    .evaluate(() => ({
+      stream: Array.isArray(window.__settingsWriterLog) ? window.__settingsWriterLog.slice(-20) : null,
+      last: document.documentElement.getAttribute("data-settings-writer") ?? null,
+    }))
+    .catch(() => ({ stream: null, last: null }));
+}
+
 /** The quiz settings panel's trigger. */
 const settingsTrigger = (page) => page.getByRole("button", { name: /quiz settings|إعدادات/i }).first();
 
@@ -814,8 +832,10 @@ export const quizSpec = {
               : moved
                 ? `the handler ran and the panel moved out to x=${minX} and came back to x=${lastX}, so the exit starts and does not complete`
                 : `the handler did not act on the key: it arrived un-prevented at ${where?.phase} and the panel never moved`;
+          const writers = await settingsWriterLog(page);
           throw new Error(
             `Escape did not close the quiz settings panel: ${reason}. ` +
+              `Writers (in order): ${writers.stream ? writers.stream.map((w) => `${w.label}#${w.count}@${w.t}`).join(" -> ") : "(no writer log on this build)"}; last: ${writers.last ?? "(none)"}. ` +
               `Keydown phases seen: ${probe.events.filter((e) => e.key === "Escape").map((e) => `${e.phase}${e.defaultPrevented ? "(prevented)" : ""}`).join(", ") || "none"}. ` +
               `preventDefault calls on keydown: ${probe.prevented.length}. Panel: ${trail.join(" -> ")}. ` +
               `App log (${debugLines.length} lines): ${debugLines.slice(0, 60).join(" | ") || "(none)"}`,
@@ -918,9 +938,12 @@ export const quizSpec = {
                 ? 'the prop is true again ([role="dialog"][data-open="true"]), so a second setter reopened it'
                 : "the panel carries no data-open, so this build predates the attribute and the console log is the only reading";
           const source = state.present ? state.dataOpenSource ?? "(no data-open-source)" : "(no panel)";
+          const writers = await settingsWriterLog(page);
           throw new Error(
             `Escape did not close the panel while a tour was mounted: ${which}. The tour handler closes the panel it opened and calls the toolbar toggle, so a bounce here is that path; a panel that never moves is neither handler. ` +
-              `Last setter (data-open-source): ${source}. Panel: ${JSON.stringify(state)}.`,
+              `Last setter (data-open-source): ${source}. ` +
+              `Writers (in order): ${writers.stream ? writers.stream.map((w) => `${w.label}#${w.count}@${w.t}`).join(" -> ") : "(no writer log on this build)"}; last: ${writers.last ?? "(none)"}. ` +
+              `Panel: ${JSON.stringify(state)}.`,
           );
         }
         return "closed with a tour mounted";
