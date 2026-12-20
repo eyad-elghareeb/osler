@@ -191,3 +191,38 @@ Both modes write to `.next-e2e`, never the repo's `.next`, and a prod run
 restores `tsconfig.json` afterwards: a suite run must not leave the tree dirty.
 On CI the report JSON is uploaded as an artifact on every run, because the
 workflow log prints console arguments as `%o`.
+
+### What a seeded session means
+
+`openSession` seeds `osler-cloud-session-v1` and, with it, the client state a
+returning user has. That second half is not decoration: the app branches on
+stored state *before* it renders, so a flow that seeds only the session is
+testing a different person from the one it asserts about.
+
+`/login` is the case that bit: it renders `OnboardingWizard` instead of
+`LoginScreen` while `osler-onboarding-complete` is absent from
+`localStorage` (`app/login/page.tsx`, `onboarding-wizard.tsx:30`). Every auth
+flow waited ninety seconds for `#username` on a page that had no intention of
+drawing it, in dev mode and prod mode alike, and the app was fine the whole
+time. The failure looked like a broken login screen; it was a first-time
+visitor standing where a returning one was supposed to be.
+
+A seeded session is therefore: signed in, onboarding complete. The keys that
+change what renders, and what leaving them unset means:
+
+| key | storage | seeded | unset means |
+| --- | --- | --- | --- |
+| `osler-cloud-session-v1` | session | yes | signed out |
+| `osler-onboarding-complete` | local | yes | first-run wizard instead of `/login` |
+| `osler-theme` | local | no | follow the OS (`prefers-color-scheme`) |
+| `osler-ui-lang` | local | no | English |
+| `osler-low-power-mode` | local | no | full animations and blur |
+| `osler_cookie_consent` | local | no | no consent recorded |
+
+Unset is a decision, not an oversight, for the four at the bottom - but it is
+a decision that should be written down here before a flow depends on it. The
+dangerous ones are the states whose absence still renders and still works, just
+differently: a different default tab, a panel that stays folded, a feature
+quietly off. Those flows pass while testing something other than what they
+claim, which is worse than a failure. When a flow asserts a screen, check that
+the world puts the app in the state where that screen is the one on show.
