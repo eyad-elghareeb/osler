@@ -148,15 +148,6 @@ jobs:
           E2E_SERVER: prod
         run: npm run test:ui -- --strict
 
-      # TEMPORARY DIAGNOSTIC, remove once read. The sign-out flows failed in
-      # prod mode on a head carrying the fix, and prod mode builds a tree this
-      # box cannot build at all, so the only way to tell "the fix does not work"
-      # from "prod mode is the problem" is to run the same two flows against the
-      # dev server, where the suite has always passed them.
-      - name: Auth flows in dev mode (diagnostic)
-        if: always()
-        run: npm run test:ui -- --only auth --strict
-
       # The workflow log prints console arguments as "%o", so a failing flow's
       # error text exists only inside the run. The report carries it verbatim.
       - name: UI report
