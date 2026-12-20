@@ -29,7 +29,11 @@ interface TabItem {
     | "nav.qbank"
     | "nav.learn"
     | "nav.profile";
-  icon: React.ComponentType<{ className?: string }>;
+  /* `strokeWidth` is part of the contract because the selected state is
+   * weight as well as tint: a tint alone fails for anyone who cannot separate
+   * the two hues. An icon component that accepts the prop and drops it would
+   * compile and render the old weight, so ProfileIcon passes it through. */
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   isActive?: (view: OslerView) => boolean;
 }
 
@@ -47,10 +51,10 @@ const TABS: TabItem[] = [
   { id: "profile", labelKey: "nav.profile", icon: UserIcon },
 ];
 
-function ProfileIcon({ className }: { className?: string }) {
+function ProfileIcon({ className, strokeWidth }: { className?: string; strokeWidth?: number }) {
   return (
     <span className="relative inline-flex items-center justify-center">
-      <UserIcon className={className} />
+      <UserIcon className={className} strokeWidth={strokeWidth} />
       <Cog className={cn("absolute -bottom-0.5 size-2.5 text-muted-foreground", "-end-0.5")} />
     </span>
   );
