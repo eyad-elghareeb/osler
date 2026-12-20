@@ -12,7 +12,7 @@
  * in-process, so the run needs no credentials and no production data.
  */
 import { spawn } from "node:child_process";
-import { createReadStream, existsSync as exists, statSync as stat } from "node:fs";
+import { createReadStream, existsSync as exists, readFileSync, statSync as stat, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { existsSync } from "node:fs";
@@ -161,7 +161,23 @@ export async function ensureServer({ reuse = false } = {}) {
     throw new Error(`--no-server was passed but nothing answers on ${BASE}`);
   }
   if (SERVER_MODE === "prod") {
-    const buildMs = await buildProduction();
+    // `next build` rewrites tsconfig.json to include the generated types, which
+    // leaves a dirty tree for whoever runs the suite. Snapshot it and put it
+    // back when the server stops, so a run cannot leave the repo modified.
+    const tsconfigBefore = exists("tsconfig.json") ? readFileSync("tsconfig.json", "utf8") : null;
+    const restoreTsconfig = () => {
+      if (tsconfigBefore === null) return;
+      try {
+        if (readFileSync("tsconfig.json", "utf8") !== tsconfigBefore) writeFileSync("tsconfig.json", tsconfigBefore);
+      } catch {}
+    };
+    let buildMs;
+    try {
+      buildMs = await buildProduction();
+    } catch (e) {
+      restoreTsconfig();
+      throw e;
+    }
     const staticServer = await startStaticServer("out");
     if (!(await serverAnswers())) {
       staticServer.close();
@@ -173,6 +189,7 @@ export async function ensureServer({ reuse = false } = {}) {
       buildMs,
       stop: async () => {
         await new Promise((r) => staticServer.close(r));
+        restoreTsconfig();
       },
     };
   }
