@@ -521,6 +521,38 @@ export async function shot(page, name, { fullPage = false } = {}) {
 }
 
 /**
+ * The same screen in both themes and at phone width, as files.
+ *
+ * A configuration screen that misstates what it costs is worse than no screen,
+ * because it looks like it is telling the truth - and a description of such a
+ * screen is not evidence. This captures the three states a person would judge
+ * it in, sets the theme through the app's own storage key rather than by
+ * faking a class, and returns the paths so the flow can report them.
+ */
+export async function captureStates(page, label) {
+  const out = {};
+  const setTheme = async (choice) => {
+    await page.evaluate(([key, value]) => {
+      try {
+        localStorage.setItem(key, value);
+      } catch {}
+    }, ["osler-theme", choice]);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(900);
+  };
+  await setTheme("light");
+  out.light = await shot(page, `${label}-light`, { fullPage: true });
+  await setTheme("dark");
+  out.dark = await shot(page, `${label}-dark`, { fullPage: true });
+  const before = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(900);
+  out.phone = await shot(page, `${label}-phone`, { fullPage: true });
+  if (before) await page.setViewportSize(before);
+  return out;
+}
+
+/**
  * Assert no console/page errors landed. `allow` drops the ones a spec has a
  * reason to expect (a route the stub answers 404 on purpose, say).
  */
