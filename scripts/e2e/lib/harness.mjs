@@ -342,6 +342,21 @@ export async function openSession(browser, {
       if (localStorage.getItem(onboardingKey) === null) localStorage.setItem(onboardingKey, "1");
     } catch {}
   }, [ONBOARDING_KEY]);
+  // Every write to the session key, with a stack. A sign-out that clears the
+  // bearer and something that puts it back are the same symptom from outside;
+  // this is the difference, and it costs one wrapped setItem per context.
+  await context.addInitScript(([key]) => {
+    window.__sessionWrites = [];
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (k === key) {
+        const stack = String(new Error().stack || "").split("\n").slice(1, 6).join(" <- ");
+        window.__sessionWrites.push({ at: Date.now(), len: String(v ?? "").length, stack });
+      }
+      return set.call(this, k, v);
+    };
+  }, [SESSION_KEY]);
+
   await installStub(context, { world, role, overrides });
   const errors = [];
   const badResponses = [];

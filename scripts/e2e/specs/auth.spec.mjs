@@ -125,7 +125,7 @@ export const authSpec = {
         await target.click();
         await page.waitForFunction(() => location.pathname.includes("/login"), null, { timeout: 15_000 }).catch(() => {});
         const session = await page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY);
-        if (session) throw new Error("a stalled revoke left the bearer in storage: the tab stays signed in until it closes");
+        if (session) throw new Error(`a stalled revoke left the bearer in storage: the tab stays signed in until it closes | writes: ${JSON.stringify(await page.evaluate(() => window.__sessionWrites || []))}`);
         return "session cleared without waiting for the revoke";
       },
     },
@@ -167,7 +167,7 @@ export const authSpec = {
         // session must already be gone. Waiting would pass on code where a
         // reload in that window signs the user straight back in.
         const session = await page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY);
-        if (session) throw new Error("the cloud session survived signing out: the login page is showing while the bearer is still in storage");
+        if (session) throw new Error(`the cloud session survived signing out: the login page is showing while the bearer is still in storage | writes: ${JSON.stringify(await page.evaluate(() => window.__sessionWrites || []))}`);
         return "session cleared, back on the login screen";
       },
     },
