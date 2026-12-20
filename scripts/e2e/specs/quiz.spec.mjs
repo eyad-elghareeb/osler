@@ -117,6 +117,87 @@ async function sidebarFolded(page) {
   throw new Error("the proximity sidebar's toggle is not in the session, so its state cannot be read");
 }
 
+/** The split's own container: the question column, the divider and the panel. */
+const splitWidth = (page) =>
+  page.evaluate(() => {
+    const acol = document.querySelector(".osler-qbank-acol");
+    return acol?.parentElement ? Math.round(acol.parentElement.getBoundingClientRect().width) : null;
+  });
+
+/**
+ * Tag the sliding panel so a later read can tell "still the same element" from
+ * "unmounted and mounted again". The panel is the positioned child the acol
+ * holds; the app itself gives it no stable hook, so the flow adds one at
+ * runtime rather than depending on a class string.
+ */
+async function markPanel(page) {
+  const ok = await page.evaluate(() => {
+    const acol = document.querySelector(".osler-qbank-acol");
+    if (!acol) return false;
+    const panel = [...acol.children].find(
+      (el) => typeof el.className === "string" && el.className.includes("absolute") && el.className.includes("end-0"),
+    );
+    if (!panel) return false;
+    panel.setAttribute("data-e2e-panel", "1");
+    return true;
+  });
+  if (!ok) throw new Error("the explanation panel is not a positioned child of .osler-qbank-acol");
+}
+
+/** The marked panel's width, or null when it is no longer in the DOM. */
+const markedPanelWidth = (page) =>
+  page.evaluate(() => {
+    const el = document.querySelector("[data-e2e-panel]");
+    return el ? Math.round(el.getBoundingClientRect().width) : null;
+  });
+
+/** The explanation column's width: the box the reveal actually animates. */
+const acolWidth = (page) =>
+  page.evaluate(() => {
+    const el = document.querySelector(".osler-qbank-acol");
+    return el ? Math.round(el.getBoundingClientRect().width) : null;
+  });
+
+/**
+ * Wait until the column's width stops changing: the spring has settled.
+ *
+ * The animated quantity is the column's width (and the panel's translation);
+ * the panel's own width is constant throughout, so settling on it would return
+ * before the reveal had begun.
+ */
+async function settledAcolWidth(page, { timeout = 8_000 } = {}) {
+  const deadline = Date.now() + timeout;
+  let last = null;
+  let stable = 0;
+  while (Date.now() < deadline) {
+    const width = await acolWidth(page);
+    if (width === last) stable += 1;
+    else {
+      stable = 0;
+      last = width;
+    }
+    if (stable >= 3 && last !== null) return last;
+    await page.waitForTimeout(150);
+  }
+  throw new Error(`the explanation column never settled (last width ${last})`);
+}
+
+/** Turn on the split with the proximity sidebar, and get the panel on screen. */
+async function openProximitySplit(page) {
+  await startSession(page);
+  await enableSplit(page);
+  await enableProximity(page);
+  await closeSettings(page);
+  const group = page.locator('[role="radiogroup"]').first();
+  const box = await group.boundingBox();
+  if (!box) throw new Error("the question column did not render");
+  // Approach the explanation column so the reveal runs to completion.
+  await page.mouse.move(box.x + box.width + 40, box.y + 200, { steps: 12 });
+  await page.waitForTimeout(900);
+  await markPanel(page);
+  return box;
+}
+
 const questionCounter = async (page) => {
   const text = await pageText(page);
   const match = text.match(/question\s+(\d+)\s+of\s+(\d+)/i) || text.match(/سؤال\s+(\d+)\s+من\s+(\d+)/i);
@@ -263,6 +344,77 @@ export const quizSpec = {
           throw new Error("the proximity sidebar did not fold again after the pointer left");
         }
         return "folded, opened on approach, folded again";
+      },
+    },
+    {
+      name: "the explanation panel settles at the split's own width",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1400, height: 900 },
+      async run({ page }) {
+        await openProximitySplit(page);
+        const width = await settledAcolWidth(page);
+        const panel = await markedPanelWidth(page);
+        if (width < 100) throw new Error(`the column settled at ${width}px, which is the folded rail rather than an open panel`);
+        if (panel === null) throw new Error("the panel left the DOM while settling");
+        // The panel is a share of the split: proxPanelWidth = splitWidth *
+        // (1 - splitRatio), and splitRatio is clamped to 0.30..0.75 by the
+        // component, so the panel's share sits between 0.25 and 0.70.
+        const split = await splitWidth(page);
+        if (!split) throw new Error("the split container has no width");
+        const share = width / split;
+        if (share < 0.24 || share > 0.71) {
+          throw new Error(`the panel settled at ${width}px of ${split}px (${share.toFixed(2)}), outside the split's own 0.30-0.75 clamp`);
+        }
+        // Fully expanded, the column and the panel are the same box: the
+        // column clips the panel and grows to it, so a mismatch means the
+        // reveal stopped short.
+        if (Math.abs(panel - width) > 2) {
+          throw new Error(`the column is ${width}px but the panel inside it is ${panel}px: the reveal stopped short of settled`);
+        }
+        return `settled at ${width}px of ${split}px (${share.toFixed(2)}), panel ${panel}px matches`;
+      },
+    },
+    {
+      name: "the collapsed explanation panel stays mounted and inert at its own width",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1400, height: 900 },
+      async run({ page }) {
+        const box = await openProximitySplit(page);
+        const openColumn = await settledAcolWidth(page);
+        const openPanel = await markedPanelWidth(page);
+        // Leave: past COLLAPSE_PX, sustained past COLLAPSE_DELAY.
+        await page.mouse.move(30, box.y + 200);
+        await page.waitForTimeout(1_600);
+        if (!(await sidebarFolded(page))) throw new Error("the sidebar did not fold, so there is no collapsed panel to check");
+
+        // The invariant a hook extraction breaks silently: the panel is hidden
+        // by being inert and translated, not by being unmounted.
+        const mounted = await page.evaluate(() => Boolean(document.querySelector("[data-e2e-panel]")));
+        if (!mounted) throw new Error("the collapsed panel was removed from the DOM instead of being kept mounted");
+        const inert = await page.evaluate(() => {
+          const el = document.querySelector("[data-e2e-panel]");
+          return el ? el.hasAttribute("inert") : null;
+        });
+        if (inert !== true) throw new Error("the collapsed panel is mounted but not inert, so its content is still in the focus order");
+
+        // It keeps a constant width and slides; a panel that shrank would
+        // mean the fold is a resize, and every timing that depends on the
+        // width would change with it.
+        const closedPanel = await markedPanelWidth(page);
+        if (closedPanel === null) throw new Error("the collapsed panel has no measurable width");
+        if (Math.abs(closedPanel - openPanel) > 2) {
+          throw new Error(`the panel was ${openPanel}px open and ${closedPanel}px collapsed: the fold resized it instead of sliding it`);
+        }
+        // And the fold really happened: the column is back to the rail.
+        const closedColumn = await acolWidth(page);
+        if (closedColumn === null) throw new Error("the explanation column disappeared when it folded");
+        if (closedColumn > 60) throw new Error(`the column folded to ${closedColumn}px, expected the ~36px rail`);
+        if (!(closedColumn < openColumn)) {
+          throw new Error(`the column was ${openColumn}px open and ${closedColumn}px collapsed: it did not fold`);
+        }
+        return `mounted, inert, panel still ${closedPanel}px, column ${openColumn} -> ${closedColumn}px`;
       },
     },
     {
