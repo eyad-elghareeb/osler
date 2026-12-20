@@ -347,6 +347,28 @@ export async function openSession(browser, {
       if (localStorage.getItem(onboardingKey) === null) localStorage.setItem(onboardingKey, "1");
     } catch {}
   }, [ONBOARDING_KEY]);
+  // The realtime socket is not what any of these flows test, and the stub has
+  // no ws server behind it. Left alone, a mint that succeeds opens a socket
+  // that cannot connect, the module lands in "backoff", and `evaluate()`
+  // cancels the pending timer and reconnects immediately whenever state or
+  // connectivity flips - one missing endpoint becomes a request storm. A
+  // socket that never opens keeps the module settled at "connecting" with one
+  // ticket mint per page load.
+  await context.addInitScript(() => {
+    class NeverOpens {
+      constructor() {
+        this.readyState = 0; // CONNECTING, forever
+      }
+      close() {
+        this.readyState = 3;
+      }
+      send() {}
+      addEventListener() {}
+      removeEventListener() {}
+    }
+    // @ts-ignore - a test double, not the DOM type.
+    window.WebSocket = NeverOpens;
+  });
   // Every write to the session key, with a stack. A sign-out that clears the
   // bearer and something that puts it back are the same symptom from outside;
   // this is the difference, and it costs one wrapped setItem per context.

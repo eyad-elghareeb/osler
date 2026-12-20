@@ -505,7 +505,50 @@ export function answer(route, url, world, role, overrides = {}) {
     }
     return jsonBody(route, 200, JSON.stringify({}));
   }
-  if (path.endsWith("/exams/results")) return jsonBody(route, 200, JSON.stringify({ results: [] }));
+  if (path.endsWith("/exams/results")) return jsonBody(route, 200, JSON.stringify({ results: [], serverTime: Date.now() }));
+  // ExamSummary list (cloud.ts:1227): `{exams, folders?, serverTime}`. Empty is
+  // the honest answer for a fresh account - the flow that needs an exam seeds
+  // one.
+  if (path.endsWith("/v1/exams")) return jsonBody(route, 200, JSON.stringify({ exams: [], folders: [], serverTime: Date.now() }));
+
+  // POST /v1/realtime/ticket -> `{ticket}` (cloud/realtime.ts:177). The socket
+  // itself never opens here (harness replaces WebSocket), so one mint per page
+  // is all this is asked for.
+  if (path.endsWith("/v1/realtime/ticket")) return jsonBody(route, 200, JSON.stringify({ ticket: "e2e-ticket" }));
+
+  // POST /v1/guest/token -> `{token, expiresAt}` (guest-credential.ts:196). A
+  // far-future expiry keeps a flow from re-minting mid-run.
+  if (path.endsWith("/v1/guest/token")) {
+    return jsonBody(route, 200, JSON.stringify({ token: "e2e-guest-credential", expiresAt: Date.now() + 6 * 60 * 60 * 1000 }));
+  }
+
+  // POST /v1/analytics/events -> any ok (analytics.ts:469 only reads `res.ok`).
+  if (path.endsWith("/v1/analytics/events")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
+
+  // GET /v1/search?q=&limit= -> `{items, total, built, stale, indexedAt,
+  // corrected}` (search-remote.ts). The hit is the seeded fixture pack, so a
+  // result the panel lists is one the flow can actually open; `built: true` is
+  // the difference between "the index was searched and found nothing" and "this
+  // instance never built an index".
+  if (path.endsWith("/v1/search")) {
+    const q = (url.searchParams.get("q") || "").trim();
+    const items = q
+      ? [
+          {
+            kind: "question",
+            category: "cardiology",
+            packUid: "quiz-ui-fixture",
+            packTitle: "UI Fixture",
+            itemId: "q-six",
+            itemIndex: 0,
+            title: "Cardiology: acute coronary syndrome",
+            snippet: `Cardiology: acute coronary syndrome (${q})`,
+            score: 1,
+          },
+        ]
+      : [];
+    return jsonBody(route, 200, JSON.stringify({ items, total: items.length, built: true, stale: false, indexedAt: Date.now(), corrected: [] }));
+  }
   if (path.includes("/notifications/")) return jsonBody(route, 200, JSON.stringify([]));
   if (path.endsWith("/content/edit-events")) return jsonBody(route, 200, JSON.stringify({ events: [] }));
 
