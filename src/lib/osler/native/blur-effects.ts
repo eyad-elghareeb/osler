@@ -17,6 +17,7 @@
  */
 
 import { createBooleanPref } from "@/lib/osler/prefs";
+import { getPerformanceTier } from "@/lib/osler/performance";
 
 const BLUR_KEY = "osler-blur-effects-enabled";
 const BLUR_EVENT = "osler-blur-changed";
@@ -28,10 +29,17 @@ export function isBlurEffectsEnabled(): boolean {
   return blurPref.get();
 }
 
-/** Reflect the flag on <html data-blur="off|on"> so CSS can react. */
+/**
+ * Reflect the flag on <html data-blur="off|on"> so CSS can react.
+ *
+ * The tier can force blur off where it must: backdrop-filter is the dominant
+ * GPU cost on budget hardware, so the lowest tier drops it even for a user who
+ * asked for it. The opt-in still wins on every other tier.
+ */
 export function applyBlurEffectsFlag(enabled: boolean): void {
   if (typeof document === "undefined") return;
-  document.documentElement.setAttribute("data-blur", enabled ? "on" : "off");
+  const allowed = enabled && getPerformanceTier() !== "minimal";
+  document.documentElement.setAttribute("data-blur", allowed ? "on" : "off");
 }
 
 /**

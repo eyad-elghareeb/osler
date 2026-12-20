@@ -25,6 +25,7 @@
  */
 
 import { isAnimationsEnabled } from "@/lib/osler/motion";
+import { allowsExpensiveEffects } from "@/lib/osler/performance";
 
 export type ViewTransitionDirection = "forward" | "backward" | "none" | "tab";
 
@@ -75,7 +76,7 @@ function shouldSkipTransition(): boolean {
     // telemetry — run directly instead.
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return true;
     if (!isAnimationsEnabled()) return true;
-    if (typeof document !== "undefined" && document.documentElement.getAttribute("data-perf") === "low") return true;
+    if (!allowsExpensiveEffects()) return true;
   } catch {
     // ignore — fall through to transitioning
   }
@@ -122,7 +123,7 @@ export function wantsFallbackTransition(): boolean {
   try {
     if (prefersReducedMotion() || !isAnimationsEnabled()) return false;
     if (isFirefoxEngine() || !isViewTransitionsSupported()) return true;
-    if (document.documentElement.getAttribute("data-perf") === "low") return true;
+    if (!allowsExpensiveEffects()) return true;
   } catch {
     // ignore — cosmetic flag only.
   }

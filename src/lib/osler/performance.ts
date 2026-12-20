@@ -1,11 +1,11 @@
 import { createBooleanPref } from "@/lib/osler/prefs";
 
-export type PerformanceTier = "constrained" | "standard";
+export type PerformanceTier = "full" | "balanced" | "minimal";
 
 /**
  * iOS does not expose Low Power Mode to web apps. This manual switch lets an
- * iOS user apply the same conservative tier used for constrained devices:
- * fewer shadows/animations, no speculative precache and no realtime socket.
+ * iOS user apply the lowest tier by hand: no expensive effects, no speculative
+ * precache, no realtime socket.
  */
 const LOW_POWER_KEY = "osler-low-power-mode";
 const LOW_POWER_EVENT = "osler-low-power-changed";
@@ -26,7 +26,6 @@ export function isLowPowerModeEnabled(): boolean {
  * mode still applies for this session, but Settings has to say so.
  */
 export function setLowPowerModeEnabled(enabled: boolean): boolean {
-  if (typeof window === "undefined") return false;
   const persisted = lowPowerPref.set(enabled);
   applyPerformanceTier();
   window.dispatchEvent(new CustomEvent(LOW_POWER_EVENT, { detail: { enabled } }));
@@ -51,14 +50,18 @@ export function subscribeLowPowerMode(listener: () => void): () => void {
 }
 
 /**
- * Conservative client-side capability check. These values are deliberately
- * used only to postpone speculative work; interaction and feature access are
- * never withheld. Four-core / 2 GB Android tablets therefore stay responsive
- * while current phones and desktops retain the eager offline experience.
+ * Which tier this device starts on. It is a starting point, not a verdict: the
+ * user's own switches beat it (see motion.ts and blur-effects.ts), and Low
+ * Power Mode is a manual override that forces the lowest tier.
+ *
+ * One weak signal is not enough to demote a device. Four cores used to mean
+ * "constrained" on its own, which caught every ordinary four-core laptop; a
+ * tier now needs a second signal, or one unambiguous one (a data saver, a slow
+ * connection, the known low-end tablet, or Low Power Mode).
  */
 export function getPerformanceTier(): PerformanceTier {
-  if (typeof navigator === "undefined") return "standard";
-  if (isLowPowerModeEnabled()) return "constrained";
+  if (typeof navigator === "undefined") return "full";
+  if (isLowPowerModeEnabled()) return "minimal";
 
   const nav = navigator as Navigator & {
     deviceMemory?: number;
@@ -72,37 +75,58 @@ export function getPerformanceTier(): PerformanceTier {
     connection?.saveData === true ||
     connection?.effectiveType === "slow-2g" ||
     connection?.effectiveType === "2g";
-  const constrainedHardware =
-    (nav.hardwareConcurrency !== undefined && nav.hardwareConcurrency <= 4) ||
-    (nav.deviceMemory !== undefined && nav.deviceMemory <= 2);
+  const lowMemory = nav.deviceMemory !== undefined && nav.deviceMemory <= 2;
+  const fewCores = nav.hardwareConcurrency !== undefined && nav.hardwareConcurrency <= 4;
   // Firefox on Android does not expose deviceMemory. Use the model string for
-  // the known Galaxy Tab A 10.1 (SM-T580/T585) target, plus independently
-  // reported low memory/core counts. Unknown Android tablets stay standard so
-  // capable tablets keep their full motion and prefetch experience.
+  // the known Galaxy Tab A 10.1 (SM-T580/T585) target, plus low memory on an
+  // Android tablet. Unknown tablets stay on their signals, not their form.
   const userAgent = nav.userAgent ?? "";
   const isAndroidTablet =
+    typeof window !== "undefined" &&
     /Android/i.test(userAgent) &&
     nav.maxTouchPoints > 0 &&
     Math.min(window.innerWidth, window.innerHeight) >= 600;
-  const knownLowEndAndroidTablet = /\bSM-T58[05]\b/i.test(userAgent);
-  const constrainedAndroidTablet =
-    isAndroidTablet &&
-    (knownLowEndAndroidTablet ||
-      (nav.deviceMemory !== undefined && nav.deviceMemory <= 2) ||
-      (nav.hardwareConcurrency !== undefined && nav.hardwareConcurrency <= 4));
+  const knownLowEndAndroidTablet = isAndroidTablet && /\bSM-T58[05]\b/i.test(userAgent);
+  const weakAndroidTablet = isAndroidTablet && lowMemory;
 
-  return constrainedNetwork || constrainedHardware || constrainedAndroidTablet
-    ? "constrained"
-    : "standard";
+  // Unambiguous signals: the device is telling us it is short on resources.
+  if (constrainedNetwork || knownLowEndAndroidTablet) return "minimal";
+  // Two weak signals together are enough.
+  if (lowMemory && fewCores) return "minimal";
+  if (lowMemory || weakAndroidTablet) return "balanced";
+  return "full";
 }
 
+/** The lowest tier: no speculative work, no expensive effects. */
 export function isConstrainedDevice(): boolean {
-  return getPerformanceTier() === "constrained";
+  return getPerformanceTier() === "minimal";
 }
 
-/** Keep CSS and View Transition fallbacks in sync with the warm-up policy. */
+/**
+ * Whether this device can afford the expensive visual effects: backdrop blur,
+ * snapshot view transitions, layered shadows. Motion itself is not on this list
+ * — every tier moves.
+ */
+export function allowsExpensiveEffects(): boolean {
+  return getPerformanceTier() === "full";
+}
+
+/**
+ * Whether speculative work (route prefetch, overlay warm-up, chunk precache,
+ * the realtime socket) is worth its cost. Deliberately separate from the motion
+ * gates: a future "keep motion on a weak device" choice must not switch the
+ * socket back on as a side effect.
+ */
+export function canSpeculate(): boolean {
+  return getPerformanceTier() !== "minimal";
+}
+
+/**
+ * Mirror the tier onto `<html data-perf="full|balanced|minimal">`. One
+ * attribute, one source of truth: every CSS rule and every JS gate reads this
+ * rather than a pair of attributes that could disagree.
+ */
 export function applyPerformanceTier(): void {
   if (typeof document === "undefined") return;
-  if (isConstrainedDevice()) document.documentElement.setAttribute("data-perf", "low");
-  else document.documentElement.removeAttribute("data-perf");
+  document.documentElement.setAttribute("data-perf", getPerformanceTier());
 }

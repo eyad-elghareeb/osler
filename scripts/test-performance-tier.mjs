@@ -20,7 +20,7 @@ runNpx(
 const requireBundle = createRequire(import.meta.url);
 const {
   getPerformanceTier, isConstrainedDevice, isLowPowerModeEnabled, setLowPowerModeEnabled,
-  subscribeLowPowerMode, applyPerformanceTier,
+  subscribeLowPowerMode, applyPerformanceTier, allowsExpensiveEffects, canSpeculate,
 } = requireBundle("../out/.performance.cjs");
 
 const failures = [];
@@ -69,103 +69,108 @@ const reset = () => {
 
 // --- no navigator at all ---------------------------------------------------
 Object.defineProperty(globalThis, "navigator", { value: undefined, configurable: true, writable: true });
-eq(getPerformanceTier(), "standard", "with no navigator the device is treated as standard");
+eq(getPerformanceTier(), "full", "with no navigator the device is treated as full");
 setNav({});
 
 // --- a plain capable device ------------------------------------------------
 reset();
 setNav({ hardwareConcurrency: 8, deviceMemory: 8, userAgent: "Mozilla/5.0 Chrome/120", maxTouchPoints: 0 });
-eq(getPerformanceTier(), "standard", "eight cores and 8GB is a standard device");
+eq(getPerformanceTier(), "full", "eight cores and 8GB is a full device");
 eq(isConstrainedDevice(), false, "and isConstrainedDevice agrees");
+eq(allowsExpensiveEffects(), true, "full devices get the expensive effects");
+eq(canSpeculate(), true, "and speculative work");
 
-// --- hardware --------------------------------------------------------------
+// --- four cores alone is not a verdict -------------------------------------
+// The regression this rule exists for: an ordinary four-core laptop used to be
+// demoted to the conservative tier on its core count alone.
 reset();
 setNav({ hardwareConcurrency: 4 });
-eq(getPerformanceTier(), "constrained", "four cores counts as constrained");
+eq(getPerformanceTier(), "full", "four cores on their own land on full");
+setNav({ hardwareConcurrency: 2 });
+eq(getPerformanceTier(), "full", "and so do two");
 setNav({ hardwareConcurrency: 5 });
-eq(getPerformanceTier(), "standard", "five cores does not");
+eq(getPerformanceTier(), "full", "five cores are full");
+
+// --- memory ----------------------------------------------------------------
+reset();
 setNav({ deviceMemory: 2 });
-eq(getPerformanceTier(), "constrained", "2GB of memory counts as constrained");
+eq(getPerformanceTier(), "balanced", "2GB of memory on its own is balanced, not minimal");
 setNav({ deviceMemory: 3 });
-eq(getPerformanceTier(), "standard", "3GB does not");
+eq(getPerformanceTier(), "full", "3GB is full");
 setNav({ hardwareConcurrency: 8, deviceMemory: 1 });
-eq(getPerformanceTier(), "constrained", "and either signal on its own is enough");
+eq(getPerformanceTier(), "balanced", "1GB is still only balanced without a second signal");
+setNav({ hardwareConcurrency: 4, deviceMemory: 2 });
+eq(getPerformanceTier(), "minimal", "low memory plus few cores is minimal");
+setNav({ hardwareConcurrency: 4, deviceMemory: 8 });
+eq(getPerformanceTier(), "full", "few cores plus plenty of memory is full");
 setNav({});
-eq(getPerformanceTier(), "standard", "a browser that reports neither is left standard");
+eq(getPerformanceTier(), "full", "a browser that reports neither is left full");
 
 // --- network ---------------------------------------------------------------
 reset();
 setNav({ saveData: undefined, connection: { saveData: true } });
-eq(getPerformanceTier(), "constrained", "Data Saver on counts as constrained");
+eq(getPerformanceTier(), "minimal", "Data Saver on is minimal");
 setNav({ connection: { effectiveType: "slow-2g" } });
-eq(getPerformanceTier(), "constrained", "a slow-2g connection counts as constrained");
+eq(getPerformanceTier(), "minimal", "a slow-2g connection is minimal");
 setNav({ connection: { effectiveType: "2g" } });
-eq(getPerformanceTier(), "constrained", "and so does 2g");
+eq(getPerformanceTier(), "minimal", "and so is 2g");
 setNav({ connection: { effectiveType: "3g" } });
-eq(getPerformanceTier(), "standard", "3g is left alone");
+eq(getPerformanceTier(), "full", "3g is left alone");
 setNav({ connection: { saveData: false, effectiveType: "4g" } });
-eq(getPerformanceTier(), "standard", "and a fast connection with Data Saver off is standard");
+eq(getPerformanceTier(), "full", "and a fast connection with Data Saver off is full");
 
 // --- Android tablets -------------------------------------------------------
-// A tablet is Android, touch-capable, and at least 600px on its short side.
 reset();
 win.innerWidth = 800;
 win.innerHeight = 1280;
 setNav({ hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 5, userAgent: "Mozilla/5.0 (Linux; Android 13) Chrome/120" });
-eq(getPerformanceTier(), "standard", "an unknown Android tablet with modern hardware keeps the standard tier");
+eq(getPerformanceTier(), "full", "an unknown Android tablet with modern hardware is full");
 
 setNav({ hardwareConcurrency: 4, deviceMemory: 8, maxTouchPoints: 5, userAgent: "Mozilla/5.0 (Linux; Android 13) Chrome/120" });
-eq(getPerformanceTier(), "constrained", "a four-core Android tablet is constrained");
+eq(getPerformanceTier(), "full", "a four-core Android tablet with memory to spare is full");
 setNav({ hardwareConcurrency: 8, deviceMemory: 2, maxTouchPoints: 5, userAgent: "Mozilla/5.0 (Linux; Android 13) Chrome/120" });
-eq(getPerformanceTier(), "constrained", "and so is a 2GB one");
+eq(getPerformanceTier(), "balanced", "a 2GB Android tablet is balanced");
 
-// The known low-end model is constrained even when its numbers look fine,
-// because its numbers are what the reports were about.
+// The known low-end model is minimal even when its numbers look fine, because
+// its numbers are what the reports were about.
 reset();
 win.innerWidth = 800;
 win.innerHeight = 1280;
 setNav({ hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 5, userAgent: "Mozilla/5.0 (Linux; Android 13; SM-T585 Build/TP1A) Chrome/120" });
-eq(getPerformanceTier(), "constrained", "the known low-end Galaxy Tab A is constrained on the model name alone");
-
-// The known model is what isolates the tablet rule: its hardware reports as
-// capable, so only the model name can put it in the constrained tier.
+eq(getPerformanceTier(), "minimal", "the known low-end Galaxy Tab A is minimal on the model name alone");
 setNav({ hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 0, userAgent: "Mozilla/5.0 (Linux; Android 13; SM-T585 Build/TP1A) Chrome/120" });
-eq(getPerformanceTier(), "standard", "the same model without touch points is not treated as a tablet");
+eq(getPerformanceTier(), "full", "the same model without touch points is not treated as a tablet");
 setNav({ hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 5, userAgent: "Mozilla/5.0 (Linux; Android 13; SM-T580 Build/TP1A) Chrome/120" });
-eq(getPerformanceTier(), "constrained", "the other build of the same model is caught too");
+eq(getPerformanceTier(), "minimal", "the other build of the same model is caught too");
 reset();
 win.innerWidth = 500;
 win.innerHeight = 900;
 setNav({ hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 5, userAgent: "Mozilla/5.0 (Linux; Android 13; SM-T585 Build/TP1A) Chrome/120" });
-eq(getPerformanceTier(), "standard", "and a window under 600px on its short side is not a tablet even on that model");
+eq(getPerformanceTier(), "full", "and a window under 600px on its short side is not a tablet even on that model");
 
-// A different Samsung tablet with the same capable hardware stays standard:
-// the rule names one model family, not every Android tablet.
 reset();
 win.innerWidth = 800;
 win.innerHeight = 1280;
 setNav({ hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 5, userAgent: "Mozilla/5.0 (Linux; Android 13; SM-T500 Build/TP1A) Chrome/120" });
-eq(getPerformanceTier(), "standard", "another Android tablet model is not swept in");
+eq(getPerformanceTier(), "full", "another Android tablet model is not swept in");
 
-// The same size on a non-Android browser is a desktop window, not a tablet.
 reset();
 win.innerWidth = 800;
 win.innerHeight = 1280;
 setNav({ hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 0, userAgent: "Mozilla/5.0 (Macintosh) Safari/605" });
-eq(getPerformanceTier(), "standard", "a small desktop window is not a tablet");
+eq(getPerformanceTier(), "full", "a small desktop window is not a tablet");
 
-// A phone is small even when it is Android and touch-capable.
 reset();
 win.innerWidth = 390;
 win.innerHeight = 844;
 setNav({ hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 5, userAgent: "Mozilla/5.0 (Linux; Android 13) Chrome/120" });
-eq(getPerformanceTier(), "standard", "an Android phone is not a tablet, so its hardware decides");
+eq(getPerformanceTier(), "full", "an Android phone is not a tablet, so its hardware decides");
 
 reset();
 win.innerWidth = 390;
 win.innerHeight = 844;
 setNav({ hardwareConcurrency: 4, maxTouchPoints: 5, userAgent: "Mozilla/5.0 (Linux; Android 13) Chrome/120" });
-eq(getPerformanceTier(), "constrained", "and a four-core Android phone is constrained on its cores");
+eq(getPerformanceTier(), "full", "and a four-core Android phone is full on its cores alone");
 
 // --- low power mode --------------------------------------------------------
 reset();
@@ -173,28 +178,41 @@ setNav({ hardwareConcurrency: 8, deviceMemory: 8, userAgent: "Mozilla/5.0 Chrome
 eq(isLowPowerModeEnabled(), false, "low power mode is off by default");
 store.set("osler-low-power-mode", "true");
 eq(isLowPowerModeEnabled(), true, "and is read from storage");
-eq(getPerformanceTier(), "constrained", "low power mode forces the constrained tier on capable hardware");
+eq(getPerformanceTier(), "minimal", "low power mode forces the minimal tier on capable hardware");
 store.set("osler-low-power-mode", "false");
 eq(isLowPowerModeEnabled(), false, "only the exact string true counts as on");
-eq(getPerformanceTier(), "standard", "so anything else leaves the tier alone");
+eq(getPerformanceTier(), "full", "so anything else leaves the tier alone");
 
 reset();
 setLowPowerModeEnabled(true);
 eq(store.get("osler-low-power-mode"), "true", "turning low power mode on stores it");
-eq(attributes.get("data-perf"), "low", "and stamps <html data-perf=\"low\"> for CSS");
+eq(attributes.get("data-perf"), "minimal", "and stamps <html data-perf=\"minimal\"> for CSS");
 eq(dispatched, ["osler-low-power-changed"], "and announces the change");
 setLowPowerModeEnabled(false);
 eq(store.has("osler-low-power-mode"), false, "turning it off removes the stored value");
-eq(attributes.has("data-perf"), false, "and clears the flag");
+eq(attributes.get("data-perf"), "full", "and stamps the full tier");
 
 // --- the tier flag ---------------------------------------------------------
 reset();
 setNav({ hardwareConcurrency: 8, deviceMemory: 8, userAgent: "Mozilla/5.0 Chrome/120" });
 applyPerformanceTier();
-eq(attributes.has("data-perf"), false, "a standard device carries no flag");
-setNav({ hardwareConcurrency: 4 });
+eq(attributes.get("data-perf"), "full", "a full device carries data-perf=\"full\"");
+setNav({ hardwareConcurrency: 4, deviceMemory: 2 });
 applyPerformanceTier();
-eq(attributes.get("data-perf"), "low", "a constrained one carries data-perf=\"low\"");
+eq(attributes.get("data-perf"), "minimal", "a minimal one carries data-perf=\"minimal\"");
+setNav({ deviceMemory: 2 });
+applyPerformanceTier();
+eq(attributes.get("data-perf"), "balanced", "and a balanced one carries data-perf=\"balanced\"");
+eq(attributes.has("data-animations"), false, "the tier never touches the animations attribute: motion is the user's switch");
+
+// --- gates stay separate ---------------------------------------------------
+reset();
+setNav({ deviceMemory: 2 });
+eq(allowsExpensiveEffects(), false, "balanced devices skip the expensive effects");
+eq(canSpeculate(), true, "but keep speculative work");
+setNav({ hardwareConcurrency: 4, deviceMemory: 2 });
+eq(allowsExpensiveEffects(), false, "minimal devices skip the expensive effects");
+eq(canSpeculate(), false, "and drop speculative work");
 
 // --- subscribing -----------------------------------------------------------
 reset();
@@ -235,8 +253,8 @@ eq(attributes.has("data-perf"), false, "a capable device with low power off carr
 const persisted = setLowPowerModeEnabled(true);
 eq(persisted, false, "a refused write reports that nothing was persisted");
 eq(isLowPowerModeEnabled(), true, "while the choice still applies for this session");
-eq(attributes.get("data-perf"), "low", "so the constrained tier is on and the user sees what they asked for");
-eq(getPerformanceTier(), "constrained", "and the tier reads it back");
+eq(attributes.get("data-perf"), "minimal", "so the minimal tier is on and the user sees what they asked for");
+eq(getPerformanceTier(), "minimal", "and the tier reads it back");
 
 // A reload starts from storage again, which is exactly what the row warns.
 delete requireBundle.cache[requireBundle.resolve("../out/.performance.cjs")];

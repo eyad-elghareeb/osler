@@ -16,7 +16,6 @@
 
 import * as React from "react";
 import { type Variants, type Transition } from "framer-motion";
-import { isConstrainedDevice } from "@/lib/osler/performance";
 import { createBooleanPref } from "@/lib/osler/prefs";
 
 /* ───────────────────────── Storage ────────────────────────────── */
@@ -36,12 +35,11 @@ const animationsPref = createBooleanPref({
 
 export function isAnimationsEnabled(): boolean {
   if (typeof window === "undefined") return true;
-  // The user's own choice beats the device tier. The tier used to be consulted
-  // first and returned false without ever reading the preference, so on a
-  // constrained device the switch in Settings moved, stored a value and
-  // changed nothing — the app stayed static and said nothing about why.
-  if (animationsPref.isStored()) return animationsPref.get();
-  return !isConstrainedDevice();
+  // Every tier animates. The tier decides which *effects* a device can afford
+  // (blur, snapshots, layered shadows — see performance.ts), not whether the
+  // interface moves at all: a weak device should feel smooth, not dead. The
+  // switch is the only thing that stops motion, and it always wins.
+  return animationsPref.get();
 }
 
 /**
