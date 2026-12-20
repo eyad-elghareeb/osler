@@ -149,7 +149,7 @@ export function ContentDiff({ id }: ContentDiffProps) {
         <div className="flex items-center gap-1.5 shrink-0">
           <Button
             size="sm"
-            className="border border-success/30 bg-success-soft text-success hover:bg-success-soft/70"
+            className="border border-success/30 bg-success-soft text-success hover:bg-success-soft/70 active:bg-success-soft/95"
             onClick={approve}
             disabled={busy}
             aria-label={t("admin.review.approve")}
@@ -161,7 +161,7 @@ export function ContentDiff({ id }: ContentDiffProps) {
           <Button
             variant="outline"
             size="sm"
-            className="border-destructive/30 text-destructive hover:bg-destructive-soft hover:text-destructive"
+            className="border-destructive/30 text-destructive hover:bg-destructive-soft active:bg-destructive-soft/80 hover:text-destructive"
             onClick={() => setRejectOpen(true)}
             disabled={busy}
             aria-label={t("admin.review.reject")}

@@ -155,7 +155,7 @@ export function CategoryRail({
           onClick={onOpenBanks}
           aria-pressed={banksActive}
           className={cn(
-            "group flex w-full items-center gap-2 rounded-md border border-primary/30 bg-primary/5 p-2 text-start transition-colors hover:bg-primary/10",
+            "group flex w-full items-center gap-2 rounded-md border border-primary/30 bg-primary/5 p-2 text-start transition-colors hover:bg-primary/10 active:bg-primary/20",
             banksActive && "bg-primary/15 ring-1 ring-inset ring-primary/40",
           )}
         >
@@ -215,7 +215,7 @@ function ShortcutGroup({
         {items.map((item) => (
           <div
             key={item.id}
-            className="group flex w-full items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 text-start transition-colors hover:border-border hover:bg-muted/40"
+            className="group flex w-full items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 text-start transition-colors hover:border-border hover:bg-muted/40 active:bg-muted/60"
           >
             <button
               type="button"
@@ -260,7 +260,7 @@ function ShortcutIconButton({
         haptic("selection");
         onClick();
       }}
-      className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
       {children}
     </button>
@@ -298,7 +298,7 @@ function PinnedFoldersGroup({
                 "group flex w-full items-center gap-1.5 rounded-md border px-1.5 py-1 text-start transition-colors",
                 active
                   ? "border-primary/30 bg-primary/10"
-                  : "border-transparent hover:border-border hover:bg-muted/40",
+                  : "border-transparent hover:border-border hover:bg-muted/40 active:bg-muted/60",
               )}
             >
               <button

@@ -510,7 +510,7 @@ function ReviewCard({
           onClick={onToggleOpen}
           aria-label={t("admin.studio.pdfEdit")}
           aria-expanded={open}
-          className="mt-0.5 shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+          className="mt-0.5 shrink-0 rounded-md p-1 text-muted-foreground hover:bg-muted/50 active:bg-muted/70 hover:text-foreground"
         >
           <Pencil className="size-3.5" />
         </button>
@@ -519,7 +519,7 @@ function ReviewCard({
           onClick={() => onPatch({ dropped: !row.dropped })}
           aria-label={row.dropped ? t("admin.studio.pdfRestore") : t("admin.studio.pdfDropRow")}
           className={cn(
-            "mt-0.5 shrink-0 rounded-md p-1 hover:bg-muted/50",
+            "mt-0.5 shrink-0 rounded-md p-1 hover:bg-muted/50 active:bg-muted/70",
             row.dropped ? "text-muted-foreground hover:text-foreground" : "text-muted-foreground hover:text-destructive",
           )}
         >

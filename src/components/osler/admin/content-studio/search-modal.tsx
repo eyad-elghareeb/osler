@@ -328,7 +328,7 @@ export function ContentSearchModal({
                   onMouseEnter={() => setHighlightedIndex(index)}
                   className={cn(
                     "group relative flex items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-start transition-colors cursor-pointer",
-                    highlighted ? "bg-primary/10 text-foreground ring-1 ring-primary/25" : "hover:bg-muted/50",
+                    highlighted ? "bg-primary/10 text-foreground ring-1 ring-primary/25" : "hover:bg-muted/50 active:bg-muted/70",
                   )}
                 >
                   {/* Left: Icon + Titles */}

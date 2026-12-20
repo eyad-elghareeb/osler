@@ -740,7 +740,7 @@ export const DataTableBlock = React.memo(function DataTableBlock({
           <Button
             size="iconSm"
             variant="ghost"
-            className="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0"
+            className="text-destructive hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20 shrink-0"
             onClick={handleRemove}
             aria-label={t("admin.structured.removeTable")}
           >
@@ -809,7 +809,7 @@ export const DataTableDataRow = React.memo(function DataTableDataRow({
         <Button
           size="iconSm"
           variant="ghost"
-          className="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0"
+          className="text-destructive hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20 shrink-0"
           onClick={handleRemove}
           aria-label={t("admin.structured.removeRow")}
         >
@@ -1071,7 +1071,7 @@ export const DataImageRow = React.memo(function DataImageRow({
         <Button
           size="iconSm"
           variant="ghost"
-          className="text-destructive hover:text-destructive hover:bg-destructive/10"
+          className="text-destructive hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20"
           onClick={handleRemove}
           aria-label={t("admin.structured.removeImage")}
         >

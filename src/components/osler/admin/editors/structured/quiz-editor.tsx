@@ -361,7 +361,7 @@ export const ChoicesEditor = React.memo(function ChoicesEditor({
               <Button
                 size="iconSm"
                 variant="ghost"
-                className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                className="text-destructive hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20"
                 onClick={() => removeChoice(i)}
                 aria-label={t("admin.structured.removeChoice")}
               >

@@ -1459,7 +1459,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   {capabilities.manageUsers && stagedSelectedCount > 0 && (
                     <Button
                       size="sm"
-                      className="h-7 text-xs bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
+                      className="h-7 text-xs bg-success-soft text-success border border-success/30 hover:bg-success-soft/70 active:bg-success-soft/95"
                       disabled={bulkBusy || actions.publishingStaged}
                       onClick={() => { haptic("light"); void actions.publishStaged(selectedNodes); }}
                     >
@@ -1483,7 +1483,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-7 text-xs text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
+                      className="h-7 text-xs text-destructive border-destructive/30 hover:bg-destructive-soft active:bg-destructive-soft/80 hover:text-destructive"
                       disabled={bulkBusy}
                       onClick={() => { haptic("warning"); actions.openDeleteDialog(selectedNodes); }}
                     >
@@ -1524,7 +1524,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   onClick={() => void loadUnified()}
                   disabled={unifiedLoading}
                   title={t("admin.studio.shortcutRefresh")}
-                  className="flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60"
+                  className="flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-muted/60 active:bg-muted/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60"
                 >
                   {unifiedLoading ? (
                     <Loader2 className="size-3 animate-spin" />

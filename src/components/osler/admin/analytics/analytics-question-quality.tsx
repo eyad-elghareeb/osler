@@ -192,7 +192,7 @@ export function AnalyticsQuestionQualityPanel() {
                       type="button"
                       onClick={() => setExpanded(isOpen ? null : item.itemId)}
                       aria-expanded={isOpen}
-                      className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-start transition-colors hover:bg-muted/50"
+                      className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-start transition-colors hover:bg-muted/50 active:bg-muted/70"
                     >
                       <ChevronDown className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
                       {/* Full-width on a phone: the badges and numbers beside it
