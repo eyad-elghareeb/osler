@@ -153,7 +153,12 @@
    * (active nav, link buttons, stat accents) read this token instead.
    * 7.5:1+ on every dark surface; light theme reuses --primary. */
   --primary-bright: oklch(0.72 0.14 245);
-  --secondary: oklch(0.26 0.025 260);
+  /* The grey buttons (secondary fill, and the accent wash behind outline and
+   * ghost hovers) sit a step lower and carry a cool cast: darker so they read
+   * as surfaces under the primary rather than beside it, and tinted toward the
+   * brand hue so they belong to the same system instead of being dead neutral.
+   * Chroma stays low on purpose - a hint, not a second blue. */
+  --secondary: oklch(0.235 0.032 262);
   --secondary-foreground: oklch(0.96 0.005 240);
   --muted: oklch(0.24 0.02 260);
   --muted-foreground: oklch(0.7 0.015 240);
@@ -164,7 +169,7 @@
    * block, and all 14 custom palettes overrode it with their own saturated
    * hue — the same flash in every theme. It is a near-neutral now, and
    * palettes inherit it (see the `accent` field in config.ts). */
-  --accent: oklch(0.3 0.008 255);
+  --accent: oklch(0.265 0.024 262);
   --accent-foreground: oklch(0.96 0.005 240);
   --destructive: oklch(0.68 0.21 22);
   --destructive-foreground: oklch(0.14 0.018 260);
@@ -175,7 +180,10 @@
    * custom dark palette, so built-in and custom themes agree.
    * (npm run audit:colors asserts the >= 1.25x relationship.) */
   --border-strong: oklch(1 0 0 / 48%);
-  --input: oklch(1 0 0 / 33%);
+  /* Also the outline button's fill in dark (the variant paints dark:bg-input/30).
+   * A cool grey instead of a white veil: darker, and it carries the same cast
+   * as the other neutral surfaces rather than reading as pure white at 10%. */
+  --input: oklch(0.72 0.045 258 / 0.24);
   --ring: oklch(0.54 0.15 245);
   --chart-1: oklch(0.58 0.14 245);
   --chart-2: oklch(0.65 0.18 145);
@@ -235,20 +243,24 @@
   /* Light theme: the fill primary already clears 4.5:1 on white, so the
    * text token aliases it (dark theme lifts it — see above). */
   --primary-bright: oklch(0.4 0.1 255);
-  --secondary: oklch(0.95 0.01 240);
+  /* Light theme: the same step down and the same cool cast, so a grey button
+   * is recognisably the same object in both themes. */
+  --secondary: oklch(0.925 0.018 255);
   --secondary-foreground: oklch(0.2 0.02 250);
   --muted: oklch(0.95 0.01 240);
   --muted-foreground: oklch(0.5 0.015 240);
   /* See the dark block's note: accent is the neutral hover/focus wash. A
    * saturated value here is what turned every outline-button hover into a
    * solid mid-blue pill. */
-  --accent: oklch(0.93 0.006 250);
+  --accent: oklch(0.905 0.018 255);
   --accent-foreground: oklch(0.2 0.02 250);
   --destructive: oklch(0.48 0.24 27);
   --destructive-foreground: oklch(0.99 0 0);
   --border: oklch(0.82 0.01 240);
   --border-strong: oklch(0.55 0.012 240);
-  --input: oklch(0.62 0.012 240);
+  /* Same cool grey in light: darker than the old 0.62 neutral, and it is what
+   * an outline button's border and fill read from. */
+  --input: oklch(0.58 0.038 258);
   --ring: oklch(0.4 0.1 255);
   --chart-1: oklch(0.38 0.09 255);
   --chart-2: oklch(0.6 0.15 145);
