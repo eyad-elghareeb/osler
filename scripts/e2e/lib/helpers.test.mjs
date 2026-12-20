@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assertDialogOrigin, dialogOrigins, resetDialogOrigins } from "./dialogs.mjs";
 import { assertPointsClear, samplePoints } from "./hit-test.mjs";
+import { assertPaused, assertResumed } from "./motion.mjs";
 
 /** A locator stand-in: what the helper is allowed to call. */
 function fakeDialog({ count = 1, attribute = null, throwOnRead = false } = {}) {
@@ -114,4 +115,41 @@ test("sampling a rect gives five points inside it, none on the edges", () => {
 test("a zero-size rect samples nothing rather than a point at the origin", () => {
   assert.deepEqual(samplePoints({ left: 5, top: 5, width: 0, height: 40 }), []);
   assert.deepEqual(samplePoints({ left: 5, top: 5, width: 40, height: 0 }), []);
+});
+
+/* ── the pause-under-modal judge ────────────────────────────────────────── */
+
+const anim = (id, state, time, name = `anim-${id}`) => ({ id, state, time, name });
+
+test("an animation still running under the modal is a failure, named", () => {
+  assert.throws(() => assertPaused([anim(1, "running", 500)], 4, "the pause"), (e) =>
+    /1 animation\(s\) still running inside \.osler-page while the modal is open, e\.g\. anim-1/.test(e.message),
+  );
+});
+
+test("a document with nothing running cannot be read as paused", () => {
+  assert.throws(() => assertPaused([anim(1, "paused", 500)], 0, "the pause"), /nothing at all was running in the document/);
+});
+
+test("a paused page with motion outside it passes and reports the count", () => {
+  assert.equal(assertPaused([anim(1, "paused", 500), anim(2, "paused", 40)], 3, "the pause"), 2);
+});
+
+test("an animation that resumed from zero is a failure with both times", () => {
+  const before = [anim(1, "running", 900)];
+  const after = [anim(1, "running", 12)];
+  assert.throws(() => assertResumed(before, after, "the resume"), (e) =>
+    /anim-1 resumed at 12ms after being at 900ms, so it restarted instead of continuing/.test(e.message),
+  );
+});
+
+test("an animation that was replaced rather than resumed is a failure", () => {
+  const before = [anim(1, "running", 900)];
+  const after = [anim(2, "running", 950)];
+  assert.throws(() => assertResumed(before, after, "the resume"), /replaced rather than resumed, e\.g\. anim-1/);
+});
+
+test("resuming forward passes, and nothing running beforehand is a failure", () => {
+  assert.equal(assertResumed([anim(1, "running", 900)], [anim(1, "running", 1400)], "the resume"), 1);
+  assert.throws(() => assertResumed([], [anim(1, "running", 10)], "the resume"), /nothing was running before the modal opened/);
 });

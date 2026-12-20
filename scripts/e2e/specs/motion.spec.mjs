@@ -1,0 +1,120 @@
+/**
+ * Motion behind a modal.
+ *
+ * The pause-under-modal primitive stops CSS and framer animations inside
+ * `.osler-page` while a modal is open and plays them again on close. Its
+ * author has no page in their sandbox that animates behind a modal - the
+ * animation-bearing surfaces are content-pack gated - so this flow is the only
+ * place it can be observed.
+ *
+ * The hard part is not "is it paused", it is "did it resume where it was".
+ * A restarted animation has the same name, the same count and the same state;
+ * only its `currentTime` tells you it went back to zero. So every sample
+ * carries the time, and the judge in `lib/motion.mjs` fails on a restart.
+ *
+ * The flow refuses to run on a still page. If nothing is moving at rest there
+ * is nothing to pause, and a flow that measured that would report green for
+ * having observed nothing - which is the failure this suite keeps finding.
+ */
+import { BASE } from "../lib/harness.mjs";
+import { assertPaused, assertResumed } from "../lib/motion.mjs";
+import { seedContent } from "../lib/fixtures.mjs";
+
+/** Surfaces that animate at rest, in the order they are tried. */
+const SURFACES = ["/qbank", "/library", "/"];
+
+/**
+ * Every animation whose target sits inside `.osler-page`, with a stable id so
+ * the same animation can be recognised after the modal closes. The WeakMap
+ * lives on `window`, so the ids survive between evaluations on one page load.
+ */
+async function sampleAnimations(page) {
+  return page.evaluate(() => {
+    if (!window.__e2eAnim) window.__e2eAnim = { ids: new WeakMap(), next: 1 };
+    const store = window.__e2eAnim;
+    const inPage = (a) => {
+      const target = a.effect && a.effect.target;
+      return Boolean(target && target.closest && target.closest(".osler-page"));
+    };
+    const describe = (a) => {
+      if (!store.ids.has(a)) store.ids.set(a, store.next++);
+      return {
+        id: store.ids.get(a),
+        name: a.animationName || (a.constructor && a.constructor.name) || "animation",
+        state: a.playState,
+        time: Math.round(Number(a.currentTime) || 0),
+      };
+    };
+    const all = document.getAnimations();
+    return {
+      inside: all.filter(inPage).map(describe),
+      runningInDocument: all.filter((a) => a.playState === "running").length,
+    };
+  });
+}
+
+export const motionSpec = {
+  name: "motion",
+  role: "student",
+  flows: [
+    {
+      name: "animations behind a modal pause and resume without restarting",
+      // No route is claimed: this flow is about the page container's
+      // behaviour, not about a screen being covered.
+      covers: [],
+      async run({ page }) {
+        // The content fixture gives the hub real packs, which is what makes
+        // its skeletons and shimmer run at all.
+        await page.goto(`${BASE}/qbank/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await seedContent(page);
+
+        let surface = null;
+        let rest = null;
+        for (const candidate of SURFACES) {
+          await page.goto(`${BASE}${candidate}${candidate.endsWith("/") ? "" : "/"}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+          await page.waitForTimeout(1_500);
+          const sample = await sampleAnimations(page);
+          const running = sample.inside.filter((a) => a.state === "running");
+          if (running.length) {
+            surface = candidate;
+            rest = sample;
+            break;
+          }
+        }
+        if (!surface) {
+          throw new Error(
+            `nothing was moving at rest on ${SURFACES.join(", ")}, so the pause cannot be observed - a flow that measured a still page would prove nothing`,
+          );
+        }
+        const restRunning = rest.inside.filter((a) => a.state === "running");
+        if (!restRunning.length) throw new Error(`nothing was running inside .osler-page on ${surface} at rest`);
+
+        // A scroll position to lose: the modal must not move the page under it.
+        await page.evaluate(() => window.scrollBy(0, 240));
+        await page.waitForTimeout(300);
+        const scrollBefore = await page.evaluate(() => Math.round(window.scrollY));
+
+        // A modal that exists on every surface: the shell's global search.
+        await page.keyboard.press("Control+k");
+        const dialog = page.locator('[role="dialog"], [role="alertdialog"]').first();
+        await dialog.waitFor({ timeout: 20_000 });
+        await page.waitForTimeout(600);
+
+        const during = await sampleAnimations(page);
+        const checkedWhileOpen = assertPaused(during.inside, during.runningInDocument, `on ${surface} with the search dialog open`);
+
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(900);
+
+        const after = await sampleAnimations(page);
+        const resumed = assertResumed(rest.inside, after.inside, `on ${surface} after the dialog closed`);
+
+        const scrollAfter = await page.evaluate(() => Math.round(window.scrollY));
+        if (Math.abs(scrollAfter - scrollBefore) > 2) {
+          throw new Error(`the page moved from ${scrollBefore} to ${scrollAfter} while a modal was opened and closed`);
+        }
+        return `${surface}: ${restRunning.length} running at rest, ${checkedWhileOpen} sampled inside .osler-page paused under the modal, ${resumed} resumed without restarting, scroll ${scrollBefore} kept`;
+      },
+    },
+  ],
+};

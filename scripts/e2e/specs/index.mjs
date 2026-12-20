@@ -10,8 +10,9 @@ import { authSpec } from "./auth.spec.mjs";
 import { editorSpec } from "./editor.spec.mjs";
 import { qbankSpec } from "./qbank.spec.mjs";
 import { quizSpec } from "./quiz.spec.mjs";
+import { motionSpec } from "./motion.spec.mjs";
 import { routesSpec } from "./routes.spec.mjs";
 import { settingsSpec } from "./settings.spec.mjs";
 import { shellSpec } from "./shell.spec.mjs";
 
-export const specs = [routesSpec, authSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, editorSpec];
+export const specs = [routesSpec, authSpec, shellSpec, settingsSpec, qbankSpec, quizSpec, motionSpec, editorSpec];
