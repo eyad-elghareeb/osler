@@ -570,7 +570,7 @@
   .osler-page {
     /* Inset contribution capped like .osler-tabbar above. 4.75rem = the
        floating capsule's height + the gap under it + breathing room. */
-    padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 5.5rem);
+    padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.75rem);
   }
   /* Admin has no mobile tab bar — drop the 4.25rem tab-bar reserve there so
      admin pages don't carry ~68px of dead space above the fold bottom. */
@@ -1678,19 +1678,27 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   right: 0.75rem;
   bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 0.5rem);
   border: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
-  border-radius: 1.75rem;
+  /* Stadium, not a rounded rectangle: measured on Apple's own HIG tab-bar
+     asset (components-tab-bar-intro@2x.png, 1430x804): the bar spans ~230px
+     tall and its ends are semicircles, and the selected tab is a stadium of
+     the same family, inset ~4% of the bar's height top and bottom. So the
+     radius is half the height, expressed as 999px so it stays a stadium if
+     the height ever changes — and the collapsed state inherits it through the
+     scale transform rather than needing a second number. */
+  border-radius: 999px;
   background: color-mix(in oklch, var(--card) 78%, transparent);
   -webkit-backdrop-filter: blur(20px) saturate(1.8);
   backdrop-filter: blur(20px) saturate(1.8);
   /* The hairline plus a 1px inner highlight along the top edge: the material's
      lit edge, which is what stops a translucent bar reading as a plain
      translucent rectangle (apple-design §12's "bright top edge"). */
-  box-shadow: var(--shadow-e3), inset 0 1px 0 color-mix(in oklch, white 8%, transparent);
-  /* 12px of capsule padding + a 56px item (48px floor + its own 4px
-     padding-block) = 68px. Anything less and the label's line box spills
-     through the capsule's bottom edge — measured, not guessed. */
+  box-shadow: var(--osler-tabbar-shadow),
+    inset 0 1px 0 color-mix(in oklch, white 8%, transparent);
+  /* 12px of capsule padding + a 44px item = 56px. The label line is gone on
+   * phones (icon-only), which is what bought the height back: the flat bar was
+   * 56, the labelled capsule was 68, this is 56 again with the capsule shape. */
   padding-block: 0.375rem;
-  min-height: 4.25rem;
+  min-height: 3.5rem;
 }
 /* The contraction itself is a spring in mobile-tab-bar.tsx (apple-design §3:
  * CSS transitions restart from the target and cannot be grabbed mid-flight;
@@ -1717,12 +1725,12 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * shrank with it would put the last row under the bar exactly when the user
  * scrolls to reach it. */
 .osler-tabbar-pad {
-  scroll-padding-block-end: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 5.5rem);
+  scroll-padding-block-end: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.75rem);
 }
 .osler-tabbar-pad::after {
   content: "";
   display: block;
-  height: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 5.5rem);
+  height: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.75rem);
   pointer-events: none;
 }
 @media (min-width: 768px) {
@@ -1734,9 +1742,9 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 0;
   flex: 1;
-  min-height: 48px;
+  min-height: 44px;
   padding-block: 4px;
   padding-inline: 8px;
   color: var(--muted-foreground);
@@ -1809,14 +1817,56 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
 /* Sliding active pill — rendered by <MobileTabBar> as a motion.span with
    layoutId="mobile-tab-indicator" so it glides between tabs (matching the
    desktop nav's shared-layout indicator). Same visuals as the old ::before. */
-/* Selected-tab pill. Concentric with the capsule, not merely rounded: the
- * capsule's outer radius is 28px and the pill sits 10px inside its outer edge
- * (6px capsule padding + 4px item inset), so the pill's radius is 28 - 10 =
- * 18px. Two unrelated radii is what makes a nested shape look stuck on. */
+/* Scroll-edge fade under the floating capsule. Applied to the scroller, so it
+ * cannot intercept a tap, and only while content is actually passing beneath
+ * the bar (mobile-tab-bar.tsx removes it at the bottom of the page). 84px =
+ * the capsule's 56px + the 8px gap + a 20px lead-in, measured from the
+ * scroller's own bottom edge, which sits at the viewport bottom behind the bar.
+ * A longer fade dims content that is not actually under the chrome. */
+@media (max-width: 767.98px) {
+  .osler-page--fade-bottom {
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      #000 calc(100% - 84px),
+      transparent 100%
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      #000 calc(100% - 84px),
+      transparent 100%
+    );
+  }
+}
+
+/* Depth for the capsule. The app's --shadow-e3 is tuned for light surfaces and
+ * is a black shadow at 10%, which on the dark page is invisible — so the bar
+ * reads flat in dark and merely outlined in light. These are per-theme: in dark
+ * a deeper, tighter black shadow does the lifting (a light rim would wash out
+ * the near-black surface); in light a wider, softer one, because the same
+ * opacity that reads as depth on black reads as a smudge on white. */
+:root {
+  --osler-tabbar-shadow: 0 12px 28px -8px oklch(0 0 0 / 0.55),
+    0 2px 8px -2px oklch(0 0 0 / 0.45);
+}
+.light,
+[class*="theme-"][class*="-light"] {
+  --osler-tabbar-shadow: 0 12px 28px -10px oklch(0 0 0 / 0.18),
+    0 2px 6px -2px oklch(0 0 0 / 0.10);
+}
+
+/* Selected-tab pill. A stadium of its own height, like the one in Apple's HIG
+ * asset — not a small rounded rectangle. Two ways of deriving it agree here:
+ * half the pill's 43px height is 21.5px, and outer 34 - 10px of inset is 24;
+ * the stadium rule wins because it is the shape the reference actually shows,
+ * and it stays correct if the pill's height changes. */
 .osler-tabbar-pill {
   position: absolute;
-  inset: 4px 8px;
-  border-radius: 18px;
+  top: 50%;
+  left: 50%;
+  width: 44px;
+  height: 44px;
+  translate: -50% -50%;
+  border-radius: 999px;
   background: color-mix(in oklch, var(--primary) 16%, transparent);
   z-index: 0;
 }

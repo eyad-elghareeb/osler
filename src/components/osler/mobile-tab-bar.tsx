@@ -95,18 +95,36 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
   const reduceMotion = useReducedMotion();
   React.useEffect(() => {
     let last = 0;
+    // The scroller also owns the scroll-edge fade: content is masked out as it
+    // passes under the capsule, and only while there IS content under it — at
+    // the bottom of the page the mask comes off so the last row is never dimmed
+    // for nothing. A mask on the scroller, not a gradient element on top of it:
+    // an overlay would sit above the content and eat taps (apple-design §12,
+    // "scroll edge effects, not hard dividers").
+    const syncFade = (el: HTMLElement) => {
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 12;
+      el.classList.toggle("osler-page--fade-bottom", !atBottom);
+    };
     const onScroll = (e: Event) => {
       const el = e.target;
       if (!(el instanceof Element) || !el.classList.contains("osler-page")) return;
-      const top = (el as HTMLElement).scrollTop;
+      const scroller = el as HTMLElement;
+      const top = scroller.scrollTop;
       const delta = top - last;
       last = top;
       if (top < 24) setCollapsed(false);
       else if (delta > 6) setCollapsed(true);
       else if (delta < -6) setCollapsed(false);
+      syncFade(scroller);
     };
     document.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    return () => document.removeEventListener("scroll", onScroll, true);
+    // Apply the fade once on mount for a page that is already scrolled.
+    const initial = document.querySelector<HTMLElement>(".osler-page");
+    if (initial) syncFade(initial);
+    return () => {
+      document.removeEventListener("scroll", onScroll, true);
+      document.querySelector(".osler-page")?.classList.remove("osler-page--fade-bottom");
+    };
   }, []);
 
   return (
@@ -170,7 +188,12 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
             )}
             <span className="osler-tabbar-item-content">
               <Icon className="size-5" strokeWidth={active ? 2.4 : 1.8} />
-              <span>{t(tab.labelKey)}</span>
+              {/* Icon-only on phones, but the name stays in the accessibility
+               * tree: `aria-label` on the button carries it, and this span is
+               * the fallback for anything that reads text content instead.
+               * Hiding the label is a visual decision; removing the name would
+               * make the bar unusable with a screen reader. */}
+              <span className="sr-only">{t(tab.labelKey)}</span>
             </span>
           </button>
         );
