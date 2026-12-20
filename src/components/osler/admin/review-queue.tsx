@@ -649,7 +649,7 @@ export function ReviewQueue() {
               <div className="ms-auto flex flex-wrap items-center gap-1.5">
                 <Button
                   size="sm"
-                  className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
+                  className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70 active:bg-success-soft"
                   disabled={busy || selectedPending.size === 0}
                   onClick={() => approveMany([...selectedPending])}
                 >
@@ -659,7 +659,7 @@ export function ReviewQueue() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
+                  className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive active:bg-destructive-soft/80"
                   disabled={busy || selectedPending.size === 0}
                   onClick={() => setRejectTargets([...selectedPending])}
                 >
@@ -669,7 +669,7 @@ export function ReviewQueue() {
                 <span className="mx-1 h-4 w-px bg-border" aria-hidden />
                 <Button
                   size="sm"
-                  className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
+                  className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70 active:bg-success-soft"
                   disabled={busy || items.length === 0}
                   onClick={() => approveMany(items.map((i) => i.id))}
                 >
@@ -679,7 +679,7 @@ export function ReviewQueue() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
+                  className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive active:bg-destructive-soft/80"
                   disabled={busy || items.length === 0}
                   onClick={() => setRejectTargets(items.map((i) => i.id))}
                 >
@@ -773,7 +773,7 @@ export function ReviewQueue() {
                     )}
                     <Button
                       size="sm"
-                      className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
+                      className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70 active:bg-success-soft"
                       disabled={busy}
                       onClick={() => approveMany([item.id])}
                     >
@@ -787,7 +787,7 @@ export function ReviewQueue() {
                     <Button
                       variant="outline"
                       size="sm"
-                      className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
+                      className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive active:bg-destructive-soft/80"
                       disabled={busy}
                       onClick={() => setRejectTargets([item.id])}
                     >
@@ -843,7 +843,7 @@ export function ReviewQueue() {
                 <div className="ms-auto flex flex-wrap items-center gap-1.5">
                   <Button
                     size="sm"
-                    className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
+                    className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70 active:bg-success-soft"
                     disabled={busy || selectedStaged.size === 0}
                     onClick={() => confirmStaged("publish", [...selectedStaged])}
                   >
@@ -853,7 +853,7 @@ export function ReviewQueue() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
+                    className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive active:bg-destructive-soft/80"
                     disabled={busy || selectedStaged.size === 0}
                     onClick={() => confirmStaged("discard", [...selectedStaged])}
                   >
@@ -863,7 +863,7 @@ export function ReviewQueue() {
                   <span className="mx-1 h-4 w-px bg-border" aria-hidden />
                   <Button
                     size="sm"
-                    className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
+                    className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70 active:bg-success-soft"
                     disabled={busy || stagedGroups.length === 0}
                     onClick={() => confirmStaged("publish", stagedGroups.map((g) => g.dir))}
                   >
@@ -873,7 +873,7 @@ export function ReviewQueue() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
+                    className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive active:bg-destructive-soft/80"
                     disabled={busy || stagedGroups.length === 0}
                     onClick={() => confirmStaged("discard", stagedGroups.map((g) => g.dir))}
                   >
@@ -935,7 +935,7 @@ export function ReviewQueue() {
                     <div className="flex w-full basis-full flex-wrap items-center justify-start gap-1.5 sm:w-auto sm:shrink-0 sm:basis-auto sm:justify-end">
                       <Button
                         size="sm"
-                        className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
+                        className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70 active:bg-success-soft"
                         disabled={busy}
                         onClick={() => confirmStaged("publish", [group.dir])}
                       >
@@ -949,7 +949,7 @@ export function ReviewQueue() {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
+                        className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive active:bg-destructive-soft/80"
                         disabled={busy}
                         onClick={() => confirmStaged("discard", [group.dir])}
                       >
