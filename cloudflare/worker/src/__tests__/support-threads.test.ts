@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { supportThreadsWithMessages } from "../support-threads";
-import { ticketThreadIdFor } from "../index";
+import { ticketThreadIdFor } from "../support";
 
 /** stands in for mapSupportMessageRow in index.ts */
 const mapMessage = (row: any) => ({ id: row.id, threadId: row.thread_id, message: row.message });
