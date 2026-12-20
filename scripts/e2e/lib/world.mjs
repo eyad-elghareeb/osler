@@ -525,6 +525,71 @@ export function answer(route, url, world, role, overrides = {}) {
   // POST /v1/analytics/events -> any ok (analytics.ts:469 only reads `res.ok`).
   if (path.endsWith("/v1/analytics/events")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
 
+  // GET /v1/content-version -> `{version}` (content-version.ts: only a string
+  // `version` is read; anything else leaves the cache-buster unknown).
+  if (path.endsWith("/v1/content-version")) return jsonBody(route, 200, JSON.stringify({ version: "e2e-content-1" }));
+
+  // /v1/qbank/stats -> GET answers QuestionStatsResponse `{stats, percentages,
+  // computedAt, source}` (cloud.ts:978); POST reports a finished session and
+  // the client only requires it not to throw.
+  if (path.endsWith("/v1/qbank/stats")) {
+    if (method === "POST") return jsonBody(route, 200, JSON.stringify({ ok: true }));
+    return jsonBody(route, 200, JSON.stringify({ stats: {}, percentages: {}, computedAt: Date.now(), source: "live" }));
+  }
+
+  // GET /v1/auth/me -> CloudAccount `{user: CloudUser, providers}` (cloud.ts:842).
+  // The user is the seeded session's own, so a settings screen renders the role
+  // the flow opened it as.
+  if (path.endsWith("/v1/auth/me")) return jsonBody(route, 200, JSON.stringify({ user: USERS[role], providers: [] }));
+
+  // GET /v1/account/sessions -> `{sessions: CloudSessionInfo[]}` (cloud.ts:881).
+  // One current session: the device the flow is on.
+  if (path.endsWith("/v1/account/sessions")) {
+    const now = Date.now();
+    return jsonBody(route, 200, JSON.stringify({
+      sessions: [{ id: "e2e-session", userAgent: "e2e browser", createdAt: now - 60_000, lastSeenAt: now, expiresAt: now + 3_600_000, current: true }],
+    }));
+  }
+
+  // GET /v1/account/mcp-tokens -> `{items: AdminApiToken[]}` (admin-api.ts:2124).
+  if (path.endsWith("/v1/account/mcp-tokens")) return jsonBody(route, 200, JSON.stringify({ items: [] }));
+
+  // GET /v1/account/gemini-key -> GeminiKeyInfo (admin-api.ts:1907). No key is
+  // the honest state for a fresh account, and `hasKey: false` is what the
+  // section branches on.
+  if (path.endsWith("/v1/account/gemini-key")) {
+    return jsonBody(route, 200, JSON.stringify({ apiKey: null, model: null, maxWait: null, hasKey: false }));
+  }
+
+  // GET /v1/admin/ai/assistant/conversation -> `{messages, updatedAt}`
+  // (admin-api.ts:2020). PUT answers `{ok, updatedAt}`.
+  if (path.endsWith("/v1/admin/ai/assistant/conversation")) {
+    if (method === "GET") return jsonBody(route, 200, JSON.stringify({ messages: [], updatedAt: null }));
+    return jsonBody(route, 200, JSON.stringify({ ok: true, updatedAt: Date.now() }));
+  }
+
+  // GET /v1/admin/content/:id/diff -> `{pending, published}` of YAML text
+  // (admin-api.ts:1367). Nothing pending and nothing published is a real
+  // answer for a draft, and it is the state the editor renders as "new".
+  if (path.endsWith("/diff") && path.includes("/admin/content/")) {
+    return jsonBody(route, 200, JSON.stringify({ pending: null, published: null }));
+  }
+
+  // GET /v1/admin/content/:id/asset?path=... -> image bytes (admin-api.ts:1275
+  // reads it as a Blob). A 1x1 transparent PNG, not a 404: the route is about
+  // whether the editor asks for the right path, and a broken image would make
+  // that question unreadable.
+  if (path.includes("/admin/content/") && path.endsWith("/asset")) {
+    return route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64"),
+    });
+  }
+
+  // POST /v1/guest/presence -> the client does not read the body (cloud.ts:1293).
+  if (path.endsWith("/v1/guest/presence")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
+
   // GET /v1/search?q=&limit= -> `{items, total, built, stale, indexedAt,
   // corrected}` (search-remote.ts). The hit is the seeded fixture pack, so a
   // result the panel lists is one the flow can actually open; `built: true` is

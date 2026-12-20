@@ -77,15 +77,37 @@ async function startSession(page) {
   if (choices !== 6) throw new Error(`the fixture's first question rendered ${choices} choice(s), expected 6`);
 }
 
+/**
+ * The choice group the student is actually looking at.
+ *
+ * NOT `document.querySelector('[role="radiogroup"]')`. Scrolling mode renders
+ * the session through VerticalSnapGallery, which mounts the previous and next
+ * pages alongside the current one (aria-hidden, pointer-events none,
+ * content-visibility auto) so a swipe has something to reveal. The first group
+ * in the document is therefore the PREVIOUS question, and its column count
+ * describes a question the student is not looking at - which is how "a long
+ * choice laid out in 2 columns" got reported about a six-short-choice question
+ * two screens away.
+ */
+
 /** The number of tracks the choice group actually laid out in. */
 async function choiceColumns(page) {
   return page.evaluate(() => {
-    const group = document.querySelector('[role="radiogroup"]');
+    const groups = [...document.querySelectorAll('[role="radiogroup"]')];
+    // A group inside an aria-hidden ancestor is a carousel neighbour.
+    const group = groups.find((g) => !g.closest('[aria-hidden="true"]'));
     if (!group) return 0;
     const value = getComputedStyle(group).gridTemplateColumns;
     if (!value || value === "none") return 1;
     return value.trim().split(/\s+/).length;
   });
+}
+
+/** How many choice groups the student can actually see (carousel neighbours excluded). */
+async function currentGroups(page) {
+  return page.evaluate(
+    () => [...document.querySelectorAll('[role="radiogroup"]')].filter((g) => !g.closest('[aria-hidden="true"]')).length,
+  );
 }
 
 /** The quiz settings panel's trigger. */
@@ -126,7 +148,19 @@ async function assertSplitApplied(page) {
 }
 
 async function closeSettings(page) {
-  await page.keyboard.press("Escape");
+  // NOT Escape. QuizSettingsPanel is a Motion.div with role="dialog", not a
+  // Radix dialog, so it inherits no keyboard handling: its close paths are the
+  // visible close button, swipe-to-dismiss and the header trigger. Pressing
+  // Escape left the panel up and every gesture aimed at the explanation column
+  // went to the panel instead - a failure about the split caused by the flow's
+  // own gesture. (That Escape does nothing is a real a11y gap; it has its own
+  // flow below so it stays visible without blocking these.)
+  const closeButton = page.getByRole("button", { name: /close quiz settings|إغلاق إعدادات الاختبار/i }).first();
+  if (await closeButton.count()) {
+    await closeButton.click();
+  } else {
+    await settingsTrigger(page).click();
+  }
   // The settings panel renders its own resize handle (use-resizable-sidebar,
   // z-[60]); wait for it to go before anything is aimed at the split area.
   // Not `.catch(() => {})`: swallowing this made a panel still animating out
@@ -349,9 +383,9 @@ export const quizSpec = {
         // one is mounted (a previous question kept alive, a preview surface),
         // the number describes that group and not the question on screen - a
         // statement about the app for a mistake in the flow.
-        const groups = await page.locator('[role="radiogroup"]').count();
+        const groups = await currentGroups(page);
         if (groups !== 1) {
-          throw new Error(`${groups} radiogroups are mounted while the long-choice question is on screen; the column count would describe whichever came first, not this question`);
+          throw new Error(`${groups} choice groups are visible while the long-choice question is on screen; the column count would describe whichever came first, not this question`);
         }
         const columns = await choiceColumns(page);
         if (columns !== 1) throw new Error(`a long choice laid out in ${columns} column(s), expected 1`);
@@ -539,6 +573,36 @@ export const quizSpec = {
           throw new Error(`the column was ${openColumn}px open and ${closedColumn}px collapsed: it did not fold`);
         }
         return `mounted, inert, panel still ${closedPanel}px, column ${openColumn} -> ${closedColumn}px`;
+      },
+    },
+    {
+      name: "the quiz settings panel closes on Escape (keyboard a11y expectation)",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1400, height: 900 },
+      async run({ page }) {
+        await startSession(page);
+        const trigger = settingsTrigger(page);
+        if (!(await trigger.count())) throw new Error("no quiz settings control in the session");
+        await trigger.click();
+        const panel = page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
+        await panel.waitFor({ timeout: 20_000 });
+        await page.keyboard.press("Escape");
+        // The panel is a Motion.div with role="dialog" and no key handler, so
+        // this is the expectation, not a guess about the implementation: a
+        // dialog a keyboard user cannot dismiss is the one gap they cannot work
+        // around. It has its own flow so the split and proximity flows are not
+        // blocked by it.
+        const closed = await panel
+          .waitFor({ state: "detached", timeout: 5_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (!closed) {
+          throw new Error(
+            "Escape did not close the quiz settings panel: it is a Motion.div with role=\"dialog\" and no key handler (quiz-settings-panel.tsx), so the visible close button is the only close path and a keyboard user has no way to dismiss it",
+          );
+        }
+        return "Escape closed it";
       },
     },
     {
