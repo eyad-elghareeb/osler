@@ -12,6 +12,7 @@
  * screenshot cannot see.
  */
 import { BASE } from "../lib/harness.mjs";
+import { assertDialogOrigin } from "../lib/dialogs.mjs";
 
 const DRAFT_TITLE = "Acute coronary syndrome";
 const PENDING_TITLE = "Nephrology: acid-base";
@@ -257,6 +258,7 @@ export const editorSpec = {
         // Publishing asks first; the confirmation is part of the flow.
         const dialog = page.getByRole("dialog").first();
         if (await dialog.count()) {
+          await assertDialogOrigin(dialog, "the publish confirmation");
           const confirm = dialog.getByRole("button", { name: /publish|نشر/i }).last();
           if (await confirm.count()) await confirm.click();
         }
@@ -285,6 +287,7 @@ export const editorSpec = {
         await del.click();
         const dialog = page.getByRole("dialog").first();
         await dialog.waitFor({ timeout: 10_000 });
+        await assertDialogOrigin(dialog, "the delete confirmation");
         await page.keyboard.press("Escape");
         await dialog.waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
         if (await dialog.count()) throw new Error("the delete dialog stayed open after Escape");
