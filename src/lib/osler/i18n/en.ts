@@ -701,6 +701,7 @@ export const en = {
     "review.emptyHint": "Review reads the question packs this device already has. Open a pack once and it appears here.",
     "review.counts": "{total} questions · {wrong} to fix · {weighted} from weighted files · {unseen} not seen yet",
     "review.hint": "j / k or the arrow keys move through the list.",
+    "review.noHistory": "No history on this device yet, so this is your teacher's order: weighted files first, then everything else in pack order.",
     "review.failedPacks": "{n} packs could not be loaded and are not in this list.",
     "review.order.review": "Review order",
     "review.order.topic": "By topic",

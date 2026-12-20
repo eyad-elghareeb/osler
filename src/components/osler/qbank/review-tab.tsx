@@ -52,6 +52,10 @@ interface ReviewLoad {
   packs: number;
   failedPacks: number;
   counts: Record<ReviewTier, number>;
+  /** How many questions on the device have been answered at least once. Zero
+   *  means the student is looking at the admin's order, not their own, and the
+   *  header has to say so instead of implying it with a 0. */
+  seen: number;
 }
 
 /** The gate, read from the qbank manifest tree. A manifest is cheap and
@@ -101,7 +105,7 @@ function answerParts(question: PoolQuestion): { labels: string; text: string } {
 export function ReviewTab() {
   const { t } = useI18n();
   const [state, setState] = React.useState<"loading" | "ready" | "empty">("loading");
-  const [data, setData] = React.useState<ReviewLoad>({ rows: [], packs: 0, failedPacks: 0, counts: { wrong: 0, pastExam: 0, unseen: 0, rest: 0 } });
+  const [data, setData] = React.useState<ReviewLoad>({ rows: [], packs: 0, failedPacks: 0, counts: { wrong: 0, pastExam: 0, unseen: 0, rest: 0 }, seen: 0 });
   const [mode, setMode] = React.useState<"order" | "topic">("order");
   const [cursor, setCursor] = React.useState(0);
   const rowRefs = React.useRef<Map<string, HTMLElement>>(new Map());
@@ -154,7 +158,13 @@ export function ReviewTab() {
           };
         });
         if (cancelled) return;
-        setData({ rows, packs: packs.length, failedPacks, counts: reviewTierCounts(ranked) });
+        setData({
+          rows,
+          packs: packs.length,
+          failedPacks,
+          counts: reviewTierCounts(ranked),
+          seen: candidates.filter((candidate) => candidate.attempts > 0).length,
+        });
         setState(rows.length ? "ready" : "empty");
       } catch {
         if (!cancelled) setState("empty");
@@ -266,6 +276,10 @@ export function ReviewTab() {
             })}
           </p>
           <p className="text-xs text-muted-foreground">{t("review.hint")}</p>
+          {/* Day one on a weighted instance: no records at all, so the list is
+              the admin's order rather than the student's. Say it, rather than
+              leaving them to infer it from a zero. */}
+          {data.seen === 0 ? <p className="text-xs text-muted-foreground">{t("review.noHistory")}</p> : null}
           {data.failedPacks > 0 ? <p className="text-xs text-warning">{t("review.failedPacks", { n: data.failedPacks })}</p> : null}
         </div>
         <div className="flex gap-1 rounded-md border border-border p-0.5">

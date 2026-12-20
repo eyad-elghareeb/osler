@@ -274,7 +274,8 @@ export function HomeView({
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         {/* Page header — mobile: animates away on scroll-down exactly like
             the app scroll-away bar (height + staggered opacity via the
-            collapseBar preset), leaving the lean 3-tab strip. Desktop: static. */}
+            collapseBar preset), leaving only the tab strip: three base tabs
+            plus Review and Exams when their gates are on. Desktop: static. */}
         <Motion.div
           initial={false}
           animate={{
@@ -320,7 +321,15 @@ export function HomeView({
               shape parses but Tailwind's source extractor skips it. */}
           <div className="-mb-px grid grid-cols-[1fr_auto_1fr]">
             <div />
-            <nav className="flex" data-walkthrough="qbank-tabs">
+            {/* min-w-0 + overflow-x-auto + nowrap: the strip has three base
+                tabs and up to two conditional ones, and at the narrowest
+                phones five of them run a few pixels past the container. The
+                guard makes that case scroll instead of wrapping a label into a
+                two-line bar, which would break the scroll-away reserve below. */}
+            <nav
+              className="flex min-w-0 whitespace-nowrap osler-scroll-x"
+              data-walkthrough="qbank-tabs"
+            >
               {[
                 { id: "content" as const, label: t("qbank.home.tabContent"), icon: Grid3x3 },
                 { id: "create" as const, label: t("qbank.home.tabCreate"), icon: Plus },
