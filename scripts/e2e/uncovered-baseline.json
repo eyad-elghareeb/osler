@@ -1,17 +1,11 @@
 {
   "uncovered": [
-    "/admin",
     "/admin/access",
-    "/admin/analytics",
-    "/admin/audit",
     "/admin/billing",
     "/admin/cards",
-    "/admin/content/raw",
     "/admin/curriculum",
     "/admin/email",
     "/admin/exams",
-    "/admin/export",
-    "/admin/health",
     "/admin/mcp-authorize",
     "/admin/notifications",
     "/admin/pipeline",

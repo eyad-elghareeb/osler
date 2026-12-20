@@ -114,6 +114,43 @@ async function seedAttemptOnFixture(page) {
   await page.waitForTimeout(800);
 }
 
+
+/** Start a session on the fixture pack and wait until a question is on screen. */
+async function startSessionOnFixture(page) {
+  await page.goto(`${BASE}/qbank/?uid=${encodeURIComponent(CONTENT_FIXTURE.packUid)}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+  const start = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
+  await start.waitFor({ timeout: 90_000 });
+  await start.click();
+  const confirm = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
+  if (await confirm.count()) await confirm.click().catch(() => {});
+  const group = page.getByRole("radiogroup").first();
+  await group.waitFor({ timeout: 60_000 });
+  return group;
+}
+
+/** One progress record, as the app stored it. */
+async function progressRecord(page, key) {
+  return page.evaluate(async (needle) => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("osler-db-v1");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    if (!db.objectStoreNames.contains("progress")) {
+      db.close();
+      return null;
+    }
+    const row = await new Promise((resolve) => {
+      const tx = db.transaction("progress", "readonly");
+      const get = tx.objectStore("progress").get(needle);
+      get.onsuccess = () => resolve(get.result ?? null);
+      get.onerror = () => resolve(null);
+    });
+    db.close();
+    return row && typeof row === "object" && "value" in row ? row.value : row;
+  }, key);
+}
+
 /** Open the tracker's preview sheet on the fixture pack and return it. */
 async function openTrackerPreview(page) {
   await seedAttemptOnFixture(page);
@@ -263,6 +300,73 @@ export const qbankSpec = {
         const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
         if (!/exam/i.test(text)) throw new Error("the exams tab rendered nothing about exams");
         return "tracker and exams tabs opened on the hub";
+      },
+    },
+    {
+      name: "pausing a session stops it and resuming returns to the same question",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1400, height: 900 },
+      async run({ page }) {
+        await startSessionOnFixture(page);
+        const counter = async () => {
+          const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+          const m = text.match(/question\s+(\d+)\s+of\s+(\d+)/i) || text.match(/سؤال\s+(\d+)\s+من\s+(\d+)/i);
+          return m ? m[0] : null;
+        };
+        const before = await counter();
+        if (!before) throw new Error("the session shows no question counter, so pausing cannot be checked against it");
+        const pause = page.getByRole("button", { name: /^\s*pause\s*$/i }).first();
+        if (!(await pause.count())) throw new Error("the session has no Pause control");
+        await pause.click();
+        // A paused session is a modal state: the toolbar's own control flips to
+        // Resume, and the question behind it must not answer to the keyboard.
+        const resume = page.getByRole("button", { name: /^\s*resume\s*$/i }).first();
+        const paused = await resume.waitFor({ timeout: 15_000 }).then(() => true).catch(() => false);
+        if (!paused) {
+          throw new Error("pressing Pause left no Resume control: the session did not enter its paused state");
+        }
+        // Keyboard must not move the session while it is paused - the guard that
+        // makes pausing mean anything.
+        await page.keyboard.press("ArrowRight");
+        await page.waitForTimeout(500);
+        const duringPause = await counter();
+        if (duringPause !== before) throw new Error(`ArrowRight moved the session while paused: ${before} -> ${duringPause}`);
+        await resume.click();
+        const back = page.getByRole("button", { name: /^\s*pause\s*$/i }).first();
+        const resumed = await back.waitFor({ timeout: 15_000 }).then(() => true).catch(() => false);
+        if (!resumed) throw new Error("Resume did not return the session to its running state");
+        const after = await counter();
+        if (after !== before) throw new Error(`resuming landed on a different question: ${before} -> ${after}`);
+        return `paused at ${before}, keyboard inert, resumed at the same question`;
+      },
+    },
+    {
+      name: "flagging a question writes the flag to the progress store",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1400, height: 900 },
+      async run({ page }) {
+        await startSessionOnFixture(page);
+        const key = `${CONTENT_FIXTURE.packUid}:${CONTENT_FIXTURE.qid}`;
+        const before = await progressRecord(page, key);
+        if (before && before.flagged) throw new Error("the fixture question is already flagged before the flow pressed anything");
+        const flag = page.getByRole("button", { name: /^\s*flag\s*$/i }).first();
+        if (!(await flag.count())) throw new Error("the session has no Flag control");
+        const pressedBefore = await flag.getAttribute("aria-pressed");
+        await flag.click();
+        await page.waitForTimeout(800);
+        // The control says it happened...
+        const pressedAfter = await flag.getAttribute("aria-pressed");
+        if (pressedBefore === pressedAfter) {
+          throw new Error(`the Flag control did not change state (aria-pressed ${pressedBefore} -> ${pressedAfter})`);
+        }
+        // ...and the store agrees. A control that flips and records nothing is
+        // the silent no-op this flow exists for.
+        const after = await progressRecord(page, key);
+        if (!after) throw new Error(`flagging wrote no progress record for ${key}: the tracker will never show this question`);
+        if (!after.flagged) throw new Error(`the record for ${key} is not flagged after pressing Flag (flagged=${after.flagged})`);
+        return `flagged ${key} in the store`;
       },
     },
     {

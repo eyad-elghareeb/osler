@@ -56,8 +56,21 @@ export const routesSpec = {
       if (SHELL_LESS.includes(route)) {
         // Instead of the shell, assert what that skin is: a question stem and
         // lettered options, which is what makes it an NBME item screen.
-        const letters = await page.getByText(/^[A-H]$/).count();
-        if (letters < 4) throw new Error(`${route} rendered without its lettered answer options (${letters} found)`);
+        //
+        // The letters are not standalone text nodes - nbme-screen.tsx renders
+        // each option as `<input type="radio" aria-label="A. …">` inside a
+        // radiogroup, with the letter as the label's first character. Counting
+        // `getByText(/^[A-H]$/)` found zero on a preview that draws five
+        // options, which reported "rendered without its lettered answer
+        // options" for a screen that had them.
+        const radios = page.locator('[role="radiogroup"] input[type="radio"]');
+        const count = await radios.count();
+        if (count < 4) throw new Error(`${route} rendered ${count} lettered option(s), expected at least 4`);
+        const labels = await radios.evaluateAll((els) => els.map((el) => el.getAttribute("aria-label") || ""));
+        const lettered = labels.filter((l) => /^[A-H]\./.test(l)).length;
+        if (lettered < 4) {
+          throw new Error(`${route} has ${count} options but only ${lettered} carry a letter: ${labels.slice(0, 5).join(" | ")}`);
+        }
       }
       if (SHELL_ROUTES.includes(route)) {
         const tabs = await page.getByRole("link", { name: /^(dashboard|q-bank|cram|learn)$/i }).count();

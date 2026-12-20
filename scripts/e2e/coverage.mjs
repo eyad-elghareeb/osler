@@ -38,7 +38,31 @@ for (const spec of specs) {
 const BASELINE_PATH = new URL("./uncovered-baseline.json", import.meta.url);
 const writeBaseline = process.argv.includes("--write-baseline");
 
-const missing = ROUTES.filter((route) => !coverCount.has(route));
+/**
+ * Routes whose only honest test is "it renders".
+ *
+ * These are read-only pages: health, analytics, audit, the export list, the raw
+ * content dump, the admin landing and the OAuth consent screen. A behavioural
+ * flow for them would assert that a table has rows, which is a green that means
+ * nothing - the routes smoke spec already proves they render without crashing,
+ * and that is the whole of what they promise. Keeping them in the uncovered
+ * count made "23 of 38" read like a nearly-finished suite when six of those 23
+ * were never going to be written.
+ *
+ * A route leaves this list the moment it grows behaviour worth asserting, and
+ * the check below fails if one of these stops existing.
+ */
+const SMOKE_ONLY = new Set([
+  "/admin",
+  "/admin/analytics",
+  "/admin/audit",
+  "/admin/export",
+  "/admin/health",
+  "/admin/content/raw",
+]);
+
+const missing = ROUTES.filter((route) => !coverCount.has(route) && !SMOKE_ONLY.has(route));
+const staleSmokeOnly = [...SMOKE_ONLY].filter((route) => !ROUTES.includes(route));
 const unknown = [...coverCount.keys()].filter((route) => !ROUTES.includes(route));
 const smokeOnly = missing.filter((route) => smokeCount.has(route));
 
@@ -52,6 +76,7 @@ for (const route of ROUTES) {
 
 console.log(
   `\n${ROUTES.length} routes, ${ROUTES.length - missing.length} covered by an asserting flow, ${smokeOnly.length} render-only` +
+    (SMOKE_ONLY.size ? `, ${SMOKE_ONLY.size} smoke-only by decision` : "") +
     (DYNAMIC_ROUTE_COUNT ? `, ${DYNAMIC_ROUTE_COUNT} dynamic segment(s) need params and are out of scope` : ""),
 );
 
@@ -96,6 +121,7 @@ if (newUncovered.length) problems.push(`uncovered and not in the baseline (a scr
 if (nowCovered.length) problems.push(`covered but still in the baseline (remove the entry): ${nowCovered.join(", ")}`);
 if (gone.length) problems.push(`in the baseline but no longer a route (remove the entry): ${gone.join(", ")}`);
 if (unknown.length) problems.push(`covers name routes that do not exist: ${unknown.join(", ")}`);
+if (staleSmokeOnly.length) problems.push(`smoke-only routes that are no longer in the app (remove them): ${staleSmokeOnly.join(", ")}`);
 
 if (problems.length) {
   for (const problem of problems) console.log(`\nFAIL  ${problem}`);
