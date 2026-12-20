@@ -5,6 +5,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { XIcon } from "lucide-react"
 import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion"
 
+import { MODAL_MATERIALISE, settleMaterialise } from "@/lib/osler/motion"
 import { cn } from "@/lib/utils"
 
 /**
@@ -207,8 +208,17 @@ function DialogContent({
     return () => ro.disconnect()
   }, [open, anchorRef, contentNode])
 
-  const enter = reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 8 }
-  const rest = reduceMotion ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }
+  // Materialise, not just fade-and-zoom: the surface comes up out of a blur,
+  // so it reads as forming in front of the page rather than as a flat card
+  // sliding over it. Blur runs on the surface, which is a small, transient
+  // layer - the scrim keeps its plain fade so the page behind it does not
+  // re-rasterise every frame of the transition.
+  const enter = reduceMotion
+    ? { opacity: 0 }
+    : { ...MODAL_MATERIALISE.enter, y: 8 }
+  const rest = reduceMotion
+    ? { opacity: 1 }
+    : { ...MODAL_MATERIALISE.rest, y: 0 }
 
   return (
     <DialogPrimitive.Portal data-slot="dialog-portal" forceMount>
@@ -247,6 +257,13 @@ function DialogContent({
                   : { type: "spring", bounce: 0, duration: 0.32 }
               }
               style={{ transformOrigin: origin }}
+              // Drop the filter once the surface has settled. blur(0px) is
+              // still a live filter layer, which keeps the whole dialog
+              // rasterised for as long as it is open for no visual gain; the
+              // exit re-adds it when the surface animates back out.
+              onAnimationComplete={() => {
+                if (!reduceMotion) settleMaterialise(contentNode)
+              }}
               className={cn(
                 "bg-card fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] max-h-[min(85dvh,calc(100dvh-var(--osler-keyboard-height,0px)))] overflow-y-auto translate-x-[-50%] translate-y-[-50%] gap-4 rounded-xl border p-6 shadow-e3 sm:max-w-lg [&>*]:min-w-0",
                 className

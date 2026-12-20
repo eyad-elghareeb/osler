@@ -8,7 +8,7 @@ import { useOslerSession, type ConflictResolution, type PendingConflict } from "
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { FormNotice } from "@/components/osler/ui-primitives";
-import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { MODAL_MATERIALISE, MOTION_TRANSITION, settleMaterialise } from "@/lib/osler/motion";
 import { useModalFocus } from "@/lib/osler/use-modal-focus";
 
 /**
@@ -69,9 +69,10 @@ export function AccountConflictDialog() {
           className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 safe-pt safe-pb"
         >
           <Motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            initial={{ ...MODAL_MATERIALISE.enter, y: 8 }}
+            animate={{ ...MODAL_MATERIALISE.rest, y: 0 }}
+            exit={{ ...MODAL_MATERIALISE.enter, y: 8 }}
+            onAnimationComplete={() => settleMaterialise(dialogRef.current)}
             transition={MOTION_TRANSITION.fast}
             className="bg-card border border-border rounded-xl p-6 max-w-lg w-full shadow-e4 space-y-4 max-h-[90dvh] overflow-y-auto osler-scroll"
             ref={dialogRef}

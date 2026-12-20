@@ -12,7 +12,7 @@ import { MetricBar } from "@/components/osler/ui-primitives";
 import { FadeIn, Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { haptic } from "@/lib/osler/native";
 import { useModalFocus } from "@/lib/osler/use-modal-focus";
-import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { MODAL_MATERIALISE, MOTION_TRANSITION, settleMaterialise } from "@/lib/osler/motion";
 import { useCountUp } from "@/hooks/use-count-up";
 import { type WrittenDraft, type WrittenEvaluation, type HighlightItem } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
@@ -220,6 +220,9 @@ export function PhotoThumbnails({
   // The photo viewer is a modal overlay: trap the keyboard inside it, move
   // focus in on open, hand it back on close.
   const viewerRef = useModalFocus<HTMLDivElement>(!!viewer);
+  // The animated surface inside the overlay, not the overlay itself: the
+  // materialise blur lands on this element and is cleared from it on settle.
+  const surfaceRef = React.useRef<HTMLDivElement | null>(null);
   if (!photos || photos.length === 0) return null;
   return (
     <div>
@@ -285,10 +288,12 @@ export function PhotoThumbnails({
             aria-label={t("qbank.written.viewPhoto")}
           >
             <Motion.div
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.98 }}
+              ref={surfaceRef}
+              initial={MODAL_MATERIALISE.enter}
+              animate={MODAL_MATERIALISE.rest}
+              exit={{ ...MODAL_MATERIALISE.enter, scale: 0.98 }}
               transition={MOTION_TRANSITION.base}
+              onAnimationComplete={() => settleMaterialise(surfaceRef.current)}
               className="relative max-w-3xl w-full"
               onClick={(e) => e.stopPropagation()}
             >

@@ -195,6 +195,36 @@ export const MOTION_TRANSITION = {
   } as Transition,
 } as const;
 
+/* ───────────────────────── Dialog materialise ────────────────────── */
+
+/**
+ * A modal forms in front of the page instead of sliding over it flat: the
+ * surface comes up out of a blur while it scales and fades. Fade-and-zoom
+ * alone is the web pattern (a card travelling across the viewport); the blur
+ * is what makes it read as materialising at its own depth.
+ *
+ * Spread into a motion object and override `y`/`scale` per surface:
+ *   initial={{ ...MODAL_MATERIALISE.enter, y: 12 }}
+ *   animate={MODAL_MATERIALISE.rest}
+ *   exit={{ ...MODAL_MATERIALISE.enter, y: 12 }}
+ */
+export const MODAL_MATERIALISE = {
+  enter: { opacity: 0, scale: 0.96, filter: "blur(12px)" },
+  rest: { opacity: 1, scale: 1, filter: "blur(0px)" },
+} as const;
+
+/**
+ * Drop the filter once a modal has settled. `blur(0px)` is still a live
+ * filter layer: it keeps the whole surface rasterised while it is open and
+ * can leave text a touch soft, for no visual gain once the animation is done.
+ * Call from `onAnimationComplete`; the exit re-adds the blur on its own.
+ * Deferred a frame so it lands after the last style write, not during it.
+ */
+export function settleMaterialise(el: HTMLElement | null | undefined) {
+  if (!el) return;
+  requestAnimationFrame(() => el.style.removeProperty("filter"));
+}
+
 /* ───────────────────────── Shared variants ────────────────────── */
 
 /** Smooth, slightly-snappy spring used for layout-level animations. */
