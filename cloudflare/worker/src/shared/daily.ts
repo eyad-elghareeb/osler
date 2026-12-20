@@ -1,0 +1,115 @@
+/**
+ * The daily write ledger - one counter cache, one date helper, shared.
+ *
+ * This lives below every seam on purpose. `dailyCounterCache` is read by the
+ * analytics ingest *and* by the fetch handler's write caps; if it travelled
+ * with analytics, the global daily write cap would become two caps that each
+ * allow the full budget, and the only symptom would be a Cloudflare bill.
+ * `utcDateString` is called from five seams for the same reason: a second copy
+ * is a second definition of "today", which is how a counter silently resets
+ * at the wrong hour.
+ *
+ * Nothing here imports `index.ts`; the only things it needs are `now`,
+ * `telemetryDb` and the `Env` type, all of which sit below it.
+ */
+import type { Env } from "../env";
+import { telemetryDb } from "../d1";
+import { now } from "../core";
+
+export let dailyCounterCache: Record<string, { day: string; n: number; checkedAt: number }> = {};
+export const DAILY_CAP_CACHE_TTL_MS = 60_000;
+/** Per-credential counters make this map's key count caller-driven, so it is
+ *  bounded: a flood of distinct credentials must not grow isolate memory. A
+ *  reset only costs the next check a point read. */
+export const DAILY_CAP_CACHE_MAX_KEYS = 500;
+
+/** Returns the UTC date string (YYYY-MM-DD) for the given epoch ms. */
+export function utcDateString(ts: number): string {
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+/** True while the named counter is under its daily cap. Point-reads the
+ *  counter row, cached per isolate; a DB error allows the write (the
+ *  per-IP / per-user rate limits still apply). */
+export async function dailyWriteCountOk(env: Env, name: string, cap: number): Promise<boolean> {
+  const t = now();
+  const day = utcDateString(t);
+  const cached = dailyCounterCache[name];
+  if (cached && cached.day === day && t - cached.checkedAt < DAILY_CAP_CACHE_TTL_MS) {
+    return cached.n < cap;
+  }
+  if (!cached && Object.keys(dailyCounterCache).length > DAILY_CAP_CACHE_MAX_KEYS) dailyCounterCache = {};
+  try {
+    const row = await telemetryDb(env).prepare("SELECT n FROM daily_counters WHERE name = ? AND day = ?")
+      .bind(name, day)
+      .first<{ n: number }>();
+    dailyCounterCache[name] = { day, n: row?.n ?? 0, checkedAt: t };
+    return (row?.n ?? 0) < cap;
+  } catch {
+    return true;
+  }
+}
+
+/** Optimistically add `delta` to this isolate's cached counter so
+ *  rapid-fire ingests don't re-read D1. The durable bump happens in the
+ *  same batch that writes the telemetry rows (see the ingest handlers). */
+export function bumpCachedDailyCounter(name: string, delta: number): void {
+  const cached = dailyCounterCache[name];
+  if (cached && cached.day === utcDateString(now())) cached.n += delta;
+}
+
+/** Durable counter bump for flows that cannot put it in a batch — the data row
+ *  and `daily_counters` live in different D1 bindings on a sharded instance.
+ *  Best-effort by contract: a lost bump only under-counts an advisory budget. */
+export async function bumpDailyCounter(env: Env, name: string, delta: number): Promise<void> {
+  try {
+    await dailyCounterBumpStmt(env, name, delta).run();
+    bumpCachedDailyCounter(name, delta);
+  } catch { /* advisory */ }
+}
+
+/** Read today's value of one daily counter. Best-effort by contract, like the
+ *  write path: a failed read is zero, and the AI quota check then relies on the
+ *  per-request rate limit alone rather than refusing everyone. */
+export async function readDailyCounter(env: Env, name: string): Promise<number> {
+  try {
+    const row = await telemetryDb(env)
+      .prepare("SELECT n FROM daily_counters WHERE name = ? AND day = ?")
+      .bind(name, utcDateString(now()))
+      .first<{ n: number }>();
+    return Number(row?.n ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+/** Sum every daily counter whose name starts with `prefix`, over a closed
+ *  range of UTC days. This is how the spending caps read the ledger the usage
+ *  counting already writes: one source of truth, summed at read time, so the
+ *  number an admin sees and the number enforced cannot drift apart. A failed
+ *  read is zero, like readDailyCounter: the per-request rate limit still
+ *  stands in the way of a runaway. */
+export async function sumDailyCounters(
+  env: Env,
+  namePrefix: string,
+  fromDay: string,
+  toDay: string,
+): Promise<number> {
+  try {
+    const row = await telemetryDb(env)
+      .prepare("SELECT COALESCE(SUM(n), 0) AS n FROM daily_counters WHERE day >= ? AND day <= ? AND name LIKE ?")
+      .bind(fromDay, toDay, `${namePrefix}%`)
+      .first<{ n: number }>();
+    return Number(row?.n ?? 0);
+  } catch {
+    return 0;
+  }
+}
+
+/** SQL fragment appending a `delta` to the named counter's today-row —
+ *  pushed into the ingest batch itself so no extra round-trip is needed. */
+export function dailyCounterBumpStmt(env: Env, name: string, delta: number): D1PreparedStatement {
+  return telemetryDb(env).prepare(
+    "INSERT INTO daily_counters (name, day, n) VALUES (?, ?, ?) ON CONFLICT(name, day) DO UPDATE SET n = n + excluded.n"
+  ).bind(name, utcDateString(now()), delta);
+}
