@@ -147,6 +147,13 @@ ok("the tile is the same square with the same radius", tile.test(mark) && tile.t
 
 /* ── the typography and box of the step ──────────────────────────── */
 
+// What these class pins check, exactly: the class string appears in the card's
+// source and in the wizard's. They do NOT prove the class sits on the same
+// element - a class moved to a sibling would still pass - and they do not prove
+// the rendered box. Proving element identity and geometry needs a rendered DOM;
+// the probe recorded in docs/onboarding-first-paint.md (subtitle within 2 px of
+// the wizard's, same width and height) is what covers that, not this file.
+
 for (const cls of [
   "text-2xl font-bold tracking-tight",
   "text-sm text-muted-foreground mt-2",
