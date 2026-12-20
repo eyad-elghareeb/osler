@@ -132,6 +132,24 @@ export function FlashcardSettingsPanel({
     disabled: inline,
   });
 
+  // Escape closes the dock, like any dialog. These panels are not Radix
+  // dialogs - they are docked sheets sharing the screen with the surface
+  // behind them - so nothing gives them a keyboard dismissal for free, and
+  // until this existed a keyboard user had no way out at all (a mouse user
+  // had the close button and the swipe). A deeper handler wins: the
+  // written-answer photo viewer stops propagation, so its Escape dismisses the
+  // photo and never reaches this.
+  React.useEffect(() => {
+    if (!open || inline) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   const sched = settings.scheduler;
 
   return (
