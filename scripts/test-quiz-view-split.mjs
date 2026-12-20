@@ -45,9 +45,34 @@ for (const forbidden of ['"use client"', "react", "React.", "useEffect", "useSta
   if (geometry.includes(forbidden)) failures.push(`${GEOMETRY} must stay pure - it contains ${forbidden}`);
 }
 
+/* ── The two hooks the browser flows drive ────────────────────────────────────
+ *
+ * The E2E flows address the split divider as role="separator" with a vertical
+ * orientation and an aria-valuenow between 30 and 75, and the proximity panel
+ * through the toggle's accessible name ("Show explanation" / "Hide
+ * explanation"). Those are the only handles a test has on either behaviour, so
+ * a cut that renames one leaves the suite green and the behaviour untested -
+ * the worst of both. Pin them here; a cut that needs to move them updates this
+ * guard in the same commit.
+ */
+const DICT_EN = "src/lib/osler/i18n/en.ts";
+const DICT_AR = "src/lib/osler/i18n/ar.ts";
+
+if (!/role="separator"/.test(view)) failures.push("the split divider lost role=\"separator\"; the E2E flow addresses it by that role");
+if (!/aria-orientation="vertical"/.test(view)) failures.push("the split divider lost aria-orientation=\"vertical\"");
+if (!/aria-valuenow=\{[^}]*100[^}]*\}/.test(view)) failures.push("the split divider lost its aria-valuenow percentage; the flow asserts a value between 30 and 75");
+
+for (const key of ["qbank.session.proximityExpand", "qbank.session.proximityCollapse"]) {
+  if (!view.includes(key)) failures.push(`${VIEW} no longer uses ${key}; the flow finds the proximity toggle by that label`);
+  for (const dict of [DICT_EN, DICT_AR]) {
+    const text = readFileSync(dict, "utf8");
+    if (!text.includes(`"${key}"`)) failures.push(`${dict} is missing ${key}, so the toggle has no accessible name`);
+  }
+}
+
 if (failures.length) {
   console.error("test:quiz-view-split - the split drifted:");
   for (const failure of failures) console.error(`  · ${failure}`);
   process.exit(1);
 }
-console.log(`test:quiz-view-split - ${MOVED.length} symbols in the geometry module, defined once, still pure`);
+console.log(`test:quiz-view-split - ${MOVED.length} symbols in the geometry module, defined once, still pure; the flow handles (separator, proximity labels) are intact`);
