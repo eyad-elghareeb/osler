@@ -42,6 +42,7 @@ import {
   servedMisses,
 } from "./lib/harness.mjs";
 import { makeWorld } from "./lib/world.mjs";
+import { dialogOrigins, resetDialogOrigins } from "./lib/dialogs.mjs";
 import { specs } from "./specs/index.mjs";
 
 const argv = process.argv.slice(2);
@@ -179,6 +180,7 @@ function snapshot() {
     failed: count("FAIL"),
     unverified: count("UNVERIFIED"),
     running: [...running],
+    dialogOrigins: [...dialogOrigins],
     notRun: planned.filter((p, i) => !results[i] && !running.has(p.label)).map((p) => p.label),
     // Paths the static server answered 404. One missing asset fails every flow
     // that loads it with "unsupported MIME type", which names the symptom and
@@ -200,6 +202,8 @@ function flush() {
   writeFileSync(tmp, body);
   renameSync(tmp, reportPath);
 }
+
+resetDialogOrigins();
 
 // The plan reaches disk before anything can hang: a run cancelled during the
 // build still says what it was going to do.
@@ -360,4 +364,13 @@ complete = true;
 flush();
 const total = results.filter(Boolean).length;
 say(`\n${total}/${planned.length} flows: ${count("ok")} passed, ${count("FAIL")} failed, ${count("UNVERIFIED")} unverified${concurrency > 1 ? ` (${concurrency} at a time)` : ""}. Report: ${reportPath}`);
+// The dialog origins are a report, not an assertion: a flow that asserts its
+// own dialog is already checked, and this line names the call sites that
+// resolved to the centre fallback so they can be given an anchor even while
+// every flow around them is green.
+const centred = dialogOrigins.filter((d) => d.origin === "centre");
+const unlabelled = dialogOrigins.filter((d) => d.origin === null);
+if (dialogOrigins.length) {
+  say(`dialogs: ${dialogOrigins.length} opened, ${centred.length} from the centre${centred.length ? ` (${centred.map((d) => d.label).join(", ")})` : ""}${unlabelled.length ? `, ${unlabelled.length} with no data-origin (${unlabelled.map((d) => d.label).join(", ")})` : ""}`);
+}
 if (count("FAIL") || (strict && count("UNVERIFIED"))) process.exit(1);
