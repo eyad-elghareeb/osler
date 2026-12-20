@@ -34,7 +34,16 @@ export const shellSpec = {
           const link = page.getByRole("link", { name: tab.name }).first();
           if (!(await link.count())) throw new Error(`the shell has no ${tab.path} tab`);
           await link.click();
-          await page.waitForTimeout(600);
+          // Wait for the navigation to land rather than for 600ms to pass. A
+          // fixed sleep makes this flow fail on a loaded machine for a reason
+          // that has nothing to do with the tab: the route chunk is still
+          // loading and the URL has not changed yet. The assertion below is
+          // unchanged and still fails when the tab lands somewhere else - this
+          // only stops it failing because it looked too early.
+          const normaliseFor = (p) => (p.length > 1 ? p.replace(/\/+$/, "") : "/");
+          await page
+            .waitForURL((u) => normaliseFor(u.pathname) === normaliseFor(tab.path), { timeout: 15_000 })
+            .catch(() => {});
           // Normalise both sides the same way. The old comparison stripped the
           // trailing slash from the landed path ("/" became "") and then
           // compared it to "/", so the Dashboard tab failed on a correct

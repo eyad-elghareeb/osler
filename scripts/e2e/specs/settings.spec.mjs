@@ -124,8 +124,19 @@ export const settingsSpec = {
         const walked = [];
         for (const section of SECTIONS) {
           await openSection(page, section);
-          const text = (await page.locator("body").innerText()).replace(/\s+/g, " ").trim();
-          if (text.length < 60) throw new Error(`/settings?section=${section} rendered almost nothing (${text.length} chars)`);
+          // Give the section its own data before judging what it rendered. The
+          // account section reads /v1/auth/me and paints a skeleton until it
+          // answers, so reading the text immediately measures the network, not
+          // the section - and reports "rendered almost nothing" for a screen
+          // that was about to render. The assertion below is unchanged.
+          let text = "";
+          const deadline = Date.now() + 15_000;
+          while (Date.now() < deadline) {
+            text = (await page.locator("body").innerText()).replace(/\s+/g, " ").trim();
+            if (text.length >= 60) break;
+            await page.waitForTimeout(250);
+          }
+          if (text.length < 60) throw new Error(`/settings?section=${section} rendered almost nothing (${text.length} chars) after 15s`);
           if (/application error|unhandled runtime error/i.test(text)) throw new Error(`/settings?section=${section} crashed`);
           walked.push(section);
         }

@@ -55,7 +55,25 @@ async function describeTracker(page, packRow) {
     .catch(() => null);
   const emptyState = await page.getByText(/no records|no wrong|لا توجد سجلات/i).count();
   const treeText = (await page.locator('[role="tree"]').first().innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 240);
+  // Where the matched row lives. If it is the content browser and not the
+  // wrong/flagged tree, the tree is empty and its emptiness is the finding.
+  const rowWhere = await packRow
+    .evaluate((el) => {
+      const row = el.closest('[role="treeitem"]') || el;
+      const section = row.closest("section, [data-slot], article, .osler-card");
+      const heading = section ? (section.querySelector("h1, h2, h3, [role='heading']")?.textContent || "").trim().slice(0, 60) : "";
+      return {
+        tag: row.tagName.toLowerCase(),
+        inTree: Boolean(row.closest('[role="tree"]')),
+        section: heading || (section ? section.tagName.toLowerCase() : "(none)"),
+        ariaLabel: row.getAttribute("aria-label"),
+      };
+    })
+    .catch(() => null);
+  const tabText = (await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 320);
   return [
+    `matched row: ${JSON.stringify(rowWhere)}`,
+    `page text: ${tabText}`,
     `tree rows on screen: ${treeRows}`,
     `"open pack details" controls on the page: ${detailsCount}`,
     `progress store: ${JSON.stringify(seeded)}`,
