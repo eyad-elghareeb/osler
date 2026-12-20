@@ -1,12 +1,14 @@
-// Generated from tauri-admin/frontend/i18n.js. Do not edit by hand:
-// scripts/gen-strings.py rewrites it. Keys and wording come from the app,
-// so the two windows say the same thing.
+// The window's words, English and Arabic.
 //
-// EXCEPT the Arabic that the copy pass has rewritten. The reference's own
-// Arabic carries machine translation and Egyptian colloquial in places, and a
-// window read by an Arabic speaker cannot ship that. Every rewrite is listed
-// with its before and after in docs/arabic-copy-pass.md; if this file is ever
-// regenerated, re-apply that list.
+// This file used to be generated from `tauri-admin/frontend/i18n.js` by
+// `scripts/gen-strings.py`. The Tauri app was removed in 0.6.0, so both the
+// source and the generator are gone: this file is the dictionary now, and it is
+// edited by hand.
+//
+// The Arabic carries the copy pass's rewrites. The reference's own Arabic had
+// machine translation and Egyptian colloquial in places, and a window read by
+// an Arabic speaker cannot ship that. Every rewrite is listed with its before
+// and after in docs/arabic-copy-pass.md.
 
 /// (key, English, Arabic). The Arabic is empty only if the app has none.
 pub const STRINGS: &[(&str, &str, &str)] = &[
@@ -1097,8 +1099,7 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("services.worker.apiUrl", "Worker URL", "رابط الـ Worker"),
     ("services.worker.save", "Save Worker URL", "حفظ رابط الـ Worker"),
     ("services.admins.working", "Changing the role…", "أغيّر الدور…"),
-    ("services.admins.promoted", "{user} is an admin now.", "صار {user} مسؤولًا."),
-    ("services.admins.demoted", "{user} is a student again.", "عاد {user} طالبًا."),
+    ("services.admins.changed", "{user} is now {role}.", "{user} صار {role} الآن."),
     ("services.admins.failed", "The role did not change: {why}", "لم يتغيّر الدور: {why}"),
     ("services.admins.badName", "That username is not valid: 3 to 32 letters, digits, dots, dashes or underscores, the same rule the instance uses at registration.", "اسم المستخدم غير صالح: من 3 إلى 32 محرفًا: حروف وأرقام ونقاط وشرطات وشرطات سفلية، كما في التسجيل."),
     ("services.admins.noUser", "No registered user has that username. Register it in the instance first.", "لا مستخدم مسجّل بهذا الاسم. سجّله في المثيل أولًا."),
@@ -1155,17 +1156,17 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("services.turnstile.disabled", "Bot protection turned off", "تم إيقاف الحماية من البوتات"),
     ("services.turnstile.missing", "Enter both the site key and the secret key", "أدخل مفتاح الموقع والمفتاح السرّي معاً"),
     ("services.admins.title", "Administrators", "المسؤولون"),
-    ("services.admins.desc", "See who controls this instance. Promote a registered user to admin, or demote one back to a regular account.", "اطّلع على من يتحكم في هذه النسخة. رقِّ مستخدمًا مسجلًا إلى مسؤول، أو أعد واحدًا إلى حساب عادي."),
-    ("services.admins.none", "No admin accounts yet — register a username in the app, then promote it here.", "لا توجد حسابات مسؤول بعد — سجّل اسم مستخدم في التطبيق ثم رقِّه هنا."),
+    ("services.admins.desc", "See who controls this instance. Give a registered user any role the instance has — admin, content admin or student.", "اطّلع على من يتحكم في هذه النسخة. امنح مستخدمًا مسجلًا أي دور في النسخة — مسؤول، مسؤول محتوى، أو طالب."),
+    ("services.admins.none", "No admin accounts yet — register a username in the app, then set its role here.", "لا توجد حسابات مسؤول بعد — سجّل اسم مستخدم في التطبيق ثم حدّد دوره هنا."),
     ("services.admins.listFailed", "Could not load the admin list — check the D1 database name on the Database card.", "تعذّر تحميل قائمة المسؤولين — تحقق من اسم قاعدة البيانات في بطاقة قاعدة البيانات."),
-    ("services.admins.usernamePh", "Username to promote", "اسم المستخدم المطلوب ترقيته"),
-    ("services.admins.promote", "Promote to admin", "ترقية إلى مسؤول"),
-    ("services.admins.promoted", "{name} is now an admin", "أصبح {name} مسؤولًا"),
-    ("services.admins.demote", "Demote", "تخفيض"),
-    ("services.admins.demoted", "{name} is no longer an admin", "لم يعد {name} مسؤولًا"),
+    ("services.admins.usernamePh", "Username", "اسم المستخدم"),
+    ("services.admins.apply", "Set role", "حدّد الدور"),
+    ("services.admins.role.student", "Student", "طالب"),
+    ("services.admins.role.content_admin", "Content admin", "مسؤول محتوى"),
+    ("services.admins.role.admin", "Admin", "مسؤول"),
     ("services.admins.confirmDemote", "Demote {name} back to a regular account? Their data is kept.", "إعادة {name} إلى حساب عادي؟ تُحفَظ بياناته."),
     ("services.admins.missing", "Enter a username first", "أدخل اسم مستخدم أولاً"),
-    ("services.admins.hint", "Only registered usernames can be promoted — the username must already exist in the instance.", "فقط أسماء المستخدمين المسجلة يمكن ترقيتها — يجب أن يكون الاسم موجودًا في النسخة."),
+    ("services.admins.hint", "Only registered usernames can be changed — the username must already exist in the instance.", "فقط أسماء المستخدمين المسجلة يمكن تغييرها — يجب أن يكون الاسم موجودًا في النسخة."),
     ("d1Guard.review", "Review D1 migrations", "راجع ترحيلات D1"),
     ("d1Guard.instructions", "Review verifies the selected database and reads pending migrations. It does not apply them.", "المراجعة تتحقق من القاعدة المختارة وتقرأ الترحيلات المعلّقة من غير ما تطبّقها."),
     ("d1Guard.checking", "Checking the database and pending files…", "أتحقق من القاعدة والملفات المعلّقة…"),

@@ -93,6 +93,10 @@ pub struct Cloud {
     d1_name: String,
     d1_flow: D1Flow,
     admin_username: String,
+    /// Which role the administrators card will set: an index into the Worker's
+    /// role list (`osler_core::roles_generated::ROLES`), not a role id copied
+    /// into this file. Starts at the first role, which is the lowest privilege.
+    role_pick: usize,
 }
 
 impl Cloud {
@@ -381,15 +385,37 @@ impl Cloud {
                         "services.admins.usernamePh",
                         &mut self.admin_username,
                     );
+                    // One row of roles, from the Worker's own list. The old card
+                    // had two buttons, promote and demote, which meant the window
+                    // could only ever write two of the three roles the Worker
+                    // recognises - `content_admin` was unreachable from here.
                     row_ui(ui, lang, 34.0, |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
-                        if secondary_button(ui, theme, i18n::t(lang, "services.admins.promote")) {
-                            pressed = Some("setup_promote_admin");
-                        }
-                        if secondary_button(ui, theme, i18n::t(lang, "services.admins.demote")) {
-                            pressed = Some("setup_demote_admin");
+                        for (index, role) in osler_core::roles_generated::ROLES.iter().enumerate() {
+                            let label = role_label(lang, role);
+                            let picked = self.role_pick == index;
+                            let clicked = if picked {
+                                primary_button(ui, theme, &label)
+                            } else {
+                                secondary_button(ui, theme, &label)
+                            };
+                            if clicked {
+                                self.role_pick = index;
+                            }
                         }
                     });
+                    let picked = osler_core::roles_generated::ROLES
+                        .get(self.role_pick)
+                        .copied()
+                        .unwrap_or(osler_core::roles_generated::ROLES[0]);
+                    let apply = format!(
+                        "{}: {}",
+                        i18n::t(lang, "services.admins.apply"),
+                        role_label(lang, picked)
+                    );
+                    if primary_button(ui, theme, &apply) {
+                        pressed = Some("setup_set_role");
+                    }
                     if self.roles.running {
                         ui.add(
                             Label::new(i18n::t(lang, "services.admins.working"))
@@ -476,8 +502,12 @@ impl Cloud {
         if let Some(command) = pressed {
             if command == "setup_check_health" {
                 self.check_health(lang);
-            } else if command == "setup_promote_admin" || command == "setup_demote_admin" {
-                self.change_role(lang, command == "setup_promote_admin");
+            } else if command == "setup_set_role" {
+                let role = osler_core::roles_generated::ROLES
+                    .get(self.role_pick)
+                    .copied()
+                    .unwrap_or(osler_core::roles_generated::ROLES[0]);
+                self.change_role(lang, role);
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(300));
             } else if command == "setup_write_secrets" || command == "setup_delete_secrets" {
@@ -675,10 +705,10 @@ impl Cloud {
         }
     }
 
-    /// Promote or demote a registered user. One `UPDATE` against the instance's
+    /// Set a registered user's role. One `UPDATE` against the instance's
     /// database, so it runs on its own thread and the username is checked in the
     /// core before wrangler is started.
-    fn change_role(&mut self, lang: Lang, promote: bool) {
+    fn change_role(&mut self, lang: Lang, role: &'static str) {
         self.note = None;
         self.role_msg.clear();
         let Some(root) = self.root.clone() else {
@@ -693,7 +723,6 @@ impl Cloud {
             return;
         }
         let database = self.d1_name.trim().to_string();
-        let role = if promote { "admin" } else { "student" };
         self.roles.start(move || {
             osler_core::roles::set_role(&root, &database, &username, role)
                 .map(|updated| {
@@ -715,12 +744,11 @@ impl Cloud {
                     .unwrap_or("")
                     .to_string();
                 let role = value.get("role").and_then(Value::as_str).unwrap_or("");
-                let key = if role == "admin" {
-                    "services.admins.promoted"
-                } else {
-                    "services.admins.demoted"
-                };
-                i18n::t(lang, key).replace("{user}", &username)
+                i18n::t_args(
+                    lang,
+                    "services.admins.changed",
+                    &[("user", &username), ("role", &role_label(lang, role))],
+                )
             }
             Err(why) => {
                 let shown = if why.contains("No registered user named") {
@@ -1269,6 +1297,16 @@ fn note_box(
 
 fn primary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {
     button(ui, theme, label, theme.primary(), theme.palette().primary_foreground)
+}
+
+/// The name of a role, in this window's language.
+///
+/// The key is built from the role id (`services.admins.role.content_admin`), so
+/// a role the window has no sentence for shows its id rather than borrowing
+/// another role's name - `i18n::t` returns the key when the table has none,
+/// which is the same rule the rest of the window follows.
+fn role_label(lang: Lang, role: &str) -> String {
+    i18n::t_args(lang, &format!("services.admins.role.{role}"), &[])
 }
 
 fn secondary_button(ui: &mut egui::Ui, theme: Theme, label: &str) -> bool {

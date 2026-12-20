@@ -56,6 +56,7 @@ pub mod restore_proof;
 pub mod upgrade;
 pub mod upgrade_probe;
 pub mod roles;
+pub mod roles_generated;
 pub mod runner;
 pub mod secret_store;
 pub mod secrets;

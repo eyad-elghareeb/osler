@@ -1,13 +1,21 @@
 //! Changing a user's role in the instance's database.
 //!
-//! Admin is never granted at registration; promoting someone is an explicit act
-//! by the owner. It is one `UPDATE` against the instance's D1, run through
+//! Admin is never granted at registration; setting a role is an explicit act by
+//! the owner. It is one `UPDATE` against the instance's D1, run through
 //! wrangler, and the username in it comes from a text field - so the username is
 //! held to the rule the Worker itself enforces at registration, and the quote in
 //! the SQL is doubled as well. Both, because this is the one place where a text
 //! field reaches a statement.
+//!
+//! The role set is not written here. `roles_generated.rs` is the Worker's list
+//! (cloudflare/worker/src/roles.ts), and `npm run audit:roles` fails when the
+//! two disagree. This module used to accept `admin` and `student` only, which
+//! silently made `content_admin` - a role the Worker recognises - impossible to
+//! set from this window.
 
 use std::path::{Path, PathBuf};
+
+use crate::roles_generated::ROLES;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Updated {
@@ -21,7 +29,7 @@ pub enum RolesError {
     BadUsername(String),
     /// Not a database name.
     BadDatabase(String),
-    /// Not a role the schema has.
+    /// Not a role the instance has.
     BadRole(String),
     NoWorkerDir(PathBuf),
     /// The statement ran but no such user came back.
@@ -38,7 +46,8 @@ impl RolesError {
                 format!("Invalid D1 database name: {name:?}. Letters, digits and dashes only.")
             }
             RolesError::BadRole(role) => format!(
-                "Unknown role {role:?}: the instance has admin and student."
+                "Unknown role {role:?}: the instance has {}.",
+                ROLES.join(", ")
             ),
             RolesError::NoWorkerDir(dir) => {
                 format!("Worker directory not found: {}", dir.display())
@@ -47,7 +56,7 @@ impl RolesError {
                 "No registered user named '{user}' was found. Register that username in the instance, then try again."
             ),
             RolesError::Failed { action, why } => {
-                format!("Failed to {action} admin: {why}")
+                format!("Failed to {action}: {why}")
             }
             RolesError::NotStarted(why) => format!("wrangler could not be started: {why}"),
         }
@@ -94,7 +103,7 @@ pub fn execute_args(database: &str, sql: &str) -> Vec<String> {
     .collect()
 }
 
-/// Promote or demote one user. Writes to the owner's database.
+/// Set one user's role. Writes to the owner's database.
 pub fn set_role(
     root: &Path,
     database: &str,
@@ -108,16 +117,20 @@ pub fn set_role(
     if !crate::migrations::valid_database_name(database) {
         return Err(RolesError::BadDatabase(database.to_string()));
     }
-    // The two roles the instance's own schema has: `admin` and `student`. Any
-    // other word would be written into the column as-is, so it is refused here.
-    if role != "admin" && role != "student" {
+    // Any other word would be written into the column as-is, so it is refused
+    // here - against the Worker's own list, not a second one written below it.
+    if !ROLES.contains(&role) {
         return Err(RolesError::BadRole(role.to_string()));
     }
     let dir = root.join("cloudflare").join("worker");
     if !dir.is_dir() {
         return Err(RolesError::NoWorkerDir(dir));
     }
-    let action = if role == "admin" { "promote" } else { "demote" };
+    let action = if role == "admin" {
+        "promote to admin"
+    } else {
+        "change the role"
+    };
     let sql = role_sql(&user, role);
     let args = execute_args(database, &sql);
     let borrowed: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
@@ -171,6 +184,32 @@ mod tests {
         assert!(RolesError::BadUsername("x".into())
             .english()
             .contains("Invalid username"));
+    }
+
+    /// Every role the Worker recognises can be set from this window.
+    ///
+    /// The regression: this crate accepted `admin` and `student` only, so
+    /// `content_admin` - a role the Worker grants and the admin panel offers -
+    /// could not be set from the desktop app at all. A valid role now reaches
+    /// the worker-directory check, which is as far as a test can go without
+    /// starting wrangler; an invalid one is refused before it.
+    #[test]
+    fn every_worker_role_can_be_set_here() {
+        let root = std::env::temp_dir().join("osler-roles-every-role");
+        for role in ROLES {
+            assert!(
+                matches!(set_role(&root, "site-db", "admin", role), Err(RolesError::NoWorkerDir(_))),
+                "{role} must be accepted by the desktop role tool"
+            );
+        }
+        assert!(
+            ROLES.contains(&"content_admin"),
+            "content_admin is the role this crate used to refuse"
+        );
+        let sentence = RolesError::BadRole("owner".into()).english();
+        for role in ROLES {
+            assert!(sentence.contains(role), "the refusal should name {role}: {sentence}");
+        }
     }
 
     /// The statement names the role and the user, and a quote in the user cannot
