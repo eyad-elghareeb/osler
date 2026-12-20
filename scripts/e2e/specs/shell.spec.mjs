@@ -5,7 +5,7 @@
  * every screen at once and still leaves each page looking fine on its own.
  */
 import { BASE } from "../lib/harness.mjs";
-import { seedContent } from "../lib/fixtures.mjs";
+import { seedContent, seedToursUnseen } from "../lib/fixtures.mjs";
 
 // The review landing removed the Cram tab: the shell now carries Dashboard,
 // Q-Bank and Learn. A flow that still expects four tabs describes an app that
@@ -100,12 +100,28 @@ export const shellSpec = {
       route: "/",
       async run({ page }) {
         // The guide auto-opens only for a user who has not seen it AND whose
-        // content index has hydrated, so the flow gives the account content
-        // first - that is the user the tour is for.
+        // content index has hydrated, so both preconditions are seeded here
+        // rather than inherited. A flow that relies on "the guide happens to
+        // be open" passes on the runs where it never opened, which is worse
+        // than no flow: it reports green for a run that proved nothing.
         await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await seedToursUnseen(page);
         await seedContent(page);
+
         const guide = page.getByRole("dialog", { name: /quick guide|الدليل/i }).first();
-        await guide.waitFor({ timeout: 60_000 });
+        let opened = true;
+        try {
+          await guide.waitFor({ state: "visible", timeout: 30_000 });
+        } catch {
+          opened = false;
+        }
+        // The precondition is asserted, not skipped on: without the guide
+        // there is nothing to click through and the flow would be vacuous.
+        if (!opened || !(await guide.isVisible())) {
+          throw new Error(
+            "the Quick Guide never opened, so the click-through this flow proves was never exercised (tours unseen and content seeded, so the page, not the fixture, is what failed)",
+          );
+        }
 
         // The guide is deliberately non-modal: it exists so the user taps the
         // real control underneath, which is what the spotlight points at. A
@@ -120,7 +136,7 @@ export const shellSpec = {
         if (!items) throw new Error("the profile menu opened with no items");
         // And the guide is still up: it did not have to close for the click to
         // land, which is the whole point of the non-modal treatment.
-        if (!(await guide.count())) throw new Error("the guide closed itself instead of letting the click through");
+        if (!(await guide.isVisible())) throw new Error("the guide closed itself instead of letting the click through");
         return `guide open, profile menu opened with ${items} item(s)`;
       },
     },

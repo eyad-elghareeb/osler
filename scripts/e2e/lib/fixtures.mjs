@@ -105,3 +105,38 @@ export async function seedContent(page, fixture = CONTENT_FIXTURE, { reload = tr
   }
   return result.key;
 }
+
+/**
+ * The tours that gate the dashboard's first-run guide, as the app keys them.
+ *
+ * `spotlight-walkthrough.tsx` reads `osler-walkthrough-v2-<tour>` and treats
+ * "1" as completed, so a tour auto-opens only while its key is ABSENT. Seeding
+ * them as seen would leave the flow testing a page with no guide on it, and
+ * seeding nothing at all leaves the flow depending on a default that another
+ * step in the same context can change.
+ */
+export const TOUR_FLAGS = ["osler-walkthrough-v2-dashboard", "osler-walkthrough-v2-qbank-hub"];
+
+/**
+ * Make the first-run guide's preconditions explicit rather than inherited.
+ *
+ * Removes the completion flags (unseen = the tour opens) and reports what it
+ * removed, so a flow can say why the guide is about to appear. The page must
+ * already be on the app's origin: localStorage is per origin.
+ */
+export async function seedToursUnseen(page, flags = TOUR_FLAGS) {
+  const result = await page.evaluate((keys) => {
+    const removed = [];
+    for (const key of keys) {
+      if (localStorage.getItem(key) !== null) {
+        localStorage.removeItem(key);
+        removed.push(key);
+      }
+    }
+    return { removed, stillSet: keys.filter((k) => localStorage.getItem(k) !== null) };
+  }, flags);
+  if (result.stillSet.length) {
+    throw new Error(`the tour flags could not be cleared: ${result.stillSet.join(", ")}`);
+  }
+  return result.removed;
+}
