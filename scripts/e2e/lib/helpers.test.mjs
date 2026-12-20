@@ -23,6 +23,7 @@ function fakeDialog({ count = 1, attribute = null, throwOnRead = false } = {}) {
       if (throwOnRead) throw new Error("locator timed out");
       return attribute;
     },
+    evaluate: async () => ({ role: "alertdialog", slot: null, cls: "fixed z-50" }),
   };
   return self;
 }
@@ -45,7 +46,7 @@ test("a dialog whose attribute cannot be read names the read failure", async () 
 test("a dialog with no data-origin says the attribute is missing", async () => {
   resetDialogOrigins();
   await assert.rejects(() => assertDialogOrigin(fakeDialog({ attribute: null }), "the preview dialog"), (e) =>
-    /carries no data-origin/.test(e.message),
+    /carries no data-origin.*role="alertdialog"/.test(e.message),
   );
   assert.deepEqual(dialogOrigins, [{ label: "the preview dialog", origin: null }]);
 });

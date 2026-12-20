@@ -61,7 +61,22 @@ export async function assertDialogOrigin(dialog, label) {
 
   dialogOrigins.push({ label, origin: origin ?? null });
   if (origin === null || origin === undefined || origin === "") {
-    throw new Error(`${label} carries no data-origin, so the origin it scaled from cannot be checked`);
+    // Name the element that was read. "Carries no data-origin" is only useful
+    // if the reader can tell WHICH surface it was: the next question is always
+    // "is this the primitive we think it is", and the role and class answer it
+    // without a second run.
+    const which = await dialog
+      .first()
+      .evaluate((el) => ({
+        role: el.getAttribute("role"),
+        slot: el.getAttribute("data-slot"),
+        cls: (el.getAttribute("class") || "").split(/\s+/).slice(0, 4).join(" "),
+      }))
+      .catch(() => null);
+    const described = which
+      ? ` (element: role="${which.role ?? ""}"${which.slot ? ` data-slot="${which.slot}"` : ""} class="${which.cls}")`
+      : " (element: could not be described)";
+    throw new Error(`${label} carries no data-origin, so the origin it scaled from cannot be checked${described}`);
   }
   if (origin === "centre") {
     throw new Error(`${label} scaled from the centre: the primitive saw no press and had no anchor, so it grows from nowhere`);
