@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m as Motion } from "framer-motion";
-import { ClipboardCheck, Plus, Activity, Grid3x3, FileBadge } from "lucide-react";
+import { ClipboardCheck, Plus, Activity, Grid3x3, FileBadge, Zap } from "lucide-react";
 import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree, ENGINE_META } from "@/lib/osler/content";
 import { type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
@@ -20,6 +20,7 @@ import { TestMode, HomeTab, PackEntry } from "./shared";
 import { ContentTab } from "./content-tab";
 import { CreateTestTab } from "./create-test-tab";
 import { TrackerTab } from "./tracker-tab";
+import { ReviewTab, useReviewGate } from "./review-tab";
 import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 
@@ -163,7 +164,14 @@ export function HomeView({
   // needs the worker's dedicated EXAMS_DB — without it the view itself
   // shows a "not configured" state (see ExamsView).
   const examsEnabled = isEngineEnabled("exam");
-  const activeTab: HomeTab = homeTab === "exams" && !examsEnabled ? "content" : homeTab;
+  // Review is gated on the instance having a weighted file: an unconfigured
+  // Review is worse than none, so the tab does not exist until an admin has
+  // said which material matters. Same shape as the exam plugin's gate.
+  const reviewEnabled = useReviewGate();
+  const activeTab: HomeTab =
+    homeTab === "exams" && !examsEnabled ? "content"
+      : homeTab === "review" && !reviewEnabled ? "content"
+        : homeTab;
 
   const loadTreeData = React.useCallback(() => {
     setTreeError(false);
@@ -317,6 +325,7 @@ export function HomeView({
                 { id: "content" as const, label: t("qbank.home.tabContent"), icon: Grid3x3 },
                 { id: "create" as const, label: t("qbank.home.tabCreate"), icon: Plus },
                 { id: "tracker" as const, label: t("qbank.home.tabTracker"), icon: Activity },
+                ...(reviewEnabled ? [{ id: "review" as const, label: t("qbank.home.tabReview"), icon: Zap }] : []),
                 ...(examsEnabled ? [{ id: "exams" as const, label: t("qbank.home.tabExams"), icon: FileBadge }] : []),
               ].map((tab) => {
                 const Icon = tab.icon;
@@ -398,6 +407,11 @@ export function HomeView({
                       onLoadPack={loadPack}
                     />
                   </div>
+                </div>
+              )}
+              {activeTab === "review" && (
+                <div className="flex-1 min-h-0 flex flex-col" data-walkthrough="qbank-review">
+                  <ReviewTab />
                 </div>
               )}
               {activeTab === "exams" && (

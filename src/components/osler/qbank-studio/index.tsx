@@ -158,7 +158,7 @@ export function QBankStudio({
   const [testMode, setTestMode] = React.useState<TestMode>("tutor");
   const [homeTab, setHomeTab] = React.useState<HomeTab>(() => {
     const stored = readSession("osler_qbank_initial_tab");
-    if (stored === "create" || stored === "tracker" || stored === "exams" || stored === "content") {
+    if (stored === "create" || stored === "tracker" || stored === "review" || stored === "exams" || stored === "content") {
       removeSession("osler_qbank_initial_tab");
       return stored as HomeTab;
     }
@@ -175,7 +175,7 @@ export function QBankStudio({
   // in this hub now).
   React.useEffect(() => {
     if (tab === "exams" || examFocus?.examId) setHomeTab("exams");
-    else if (tab === "content" || tab === "create" || tab === "tracker") setHomeTab(tab);
+    else if (tab === "content" || tab === "create" || tab === "tracker" || tab === "review") setHomeTab(tab);
   }, [tab, examFocus?.examId]);
 
   const [startDialogOpen, setStartDialogOpen] = React.useState(false);

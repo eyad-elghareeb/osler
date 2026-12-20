@@ -19,7 +19,6 @@ import {
   GraduationCap,
   Cloud,
   ShieldCheck,
-  Zap,
 } from "lucide-react";
 import Link from "next/link";
 import { OslerMark } from "@/components/osler/osler-mark";
@@ -83,7 +82,6 @@ export type OslerView =
   | "library"
   | "pdfs"
   | "qbank"
-  | "cram"
   | "flashcards"
   | "osce"
   | "videos"
@@ -117,7 +115,6 @@ export const LEARN_SUBVIEWS: ReadonlySet<OslerView> = new Set([
 const VIEW_ORDER: OslerView[] = [
   "dashboard",
   "qbank",
-  "cram",
   "learn",
   "library",
   "pdfs",
@@ -610,15 +607,6 @@ export function AppShell({ children }: AppShellProps) {
                 onPrefetch={() => prefetch("qbank")}
                 icon={ListChecks}
                 label={t("nav.qbank")}
-                layoutId="nav-active"
-              />
-              <NavButton
-                active={view === "cram"}
-                href={routeFor("cram")}
-                onClick={() => handleViewChange("cram")}
-                onPrefetch={() => prefetch("cram")}
-                icon={Zap}
-                label={t("nav.cram")}
                 layoutId="nav-active"
               />
               <NavButton

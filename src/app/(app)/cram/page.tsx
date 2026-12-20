@@ -1,19 +1,23 @@
 "use client";
 
+import * as React from "react";
+import { useRouter } from "next/navigation";
 import { RouteReady } from "@/components/osler/route-ready";
-import { CramView } from "@/components/osler/cram/cram-view";
 
 /**
- * Cram — every question and its answer in one scrolling list.
+ * Cram used to be its own tab. It is now the Review tab inside Q-Bank, ordered
+ * rather than merely gathered, so this route survives as a redirect stub: an
+ * old bookmark, an installed app's history entry and the iPad's back stack all
+ * still resolve instead of 404ing on a page that no longer exists.
  *
- * Static export friendly: no dynamic route, no params. It reads the packs the
- * client already loads, so nothing server-side is involved.
+ * It is a stub rather than a `_redirects` rule because the static export has no
+ * server redirect and `public/_redirects` only carries RSC-prefetch rewrites —
+ * this way it works on Cloudflare Pages, Caddy and any self-host alike.
  */
 export default function CramPage() {
-  return (
-    <>
-      <RouteReady />
-      <CramView />
-    </>
-  );
+  const router = useRouter();
+  React.useEffect(() => {
+    router.replace("/qbank/?tab=review");
+  }, [router]);
+  return <RouteReady />;
 }

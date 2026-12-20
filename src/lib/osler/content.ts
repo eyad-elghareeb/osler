@@ -237,7 +237,7 @@ export function contentVersionForUid(uid: string): string | null {
   return contentVersionByUid.get(uid) ?? null;
 }
 
-async function loadManifestTree(folder: string): Promise<ContentTreeNode[]> {
+export async function loadManifestTree(folder: string): Promise<ContentTreeNode[]> {
   await loadConfig();
   const cachedSync = manifestTreeSyncCache.get(folder);
   if (cachedSync) return cachedSync;
