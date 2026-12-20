@@ -520,12 +520,13 @@ steps:
 Two things that are easy to look for in the wrong place, recorded here because
 both were found by writing a flow rather than by reading the code.
 
-**The panel is under Settings, not Admin.** Voice is configured in
-`src/components/osler/settings/ai-provider-section.tsx`, reached at
-`/settings?section=aiKeys`. Anyone looking for "the voice configuration" under
-`/admin` will look in the wrong place first - the admin API it calls
-(`GET /v1/admin/ai/voice`, `PUT /v1/admin/config`) is admin-only, but the screen
-itself is a settings section.
+**The panel is under Admin, at `/admin/settings`, not in the student settings
+sections.** Voice is configured in `src/components/osler/settings/ai-provider-section.tsx`
+by `AiProviderSettingsSection`, and the only thing that renders it is
+`src/app/admin/settings/page.tsx`. The file also exports `AiKeySettingsSection`,
+which is what `/settings?section=aiKeys` shows - keys and usage, no voice - so
+the two are easy to confuse: same file, different component, different route.
+`/settings?section=aiKeys` renders the keys section and no voice panel at all.
 
 **The money screen is checked by arithmetic, not by a copied string.** The flow
 stubs the catalog at 200000 micros/min, which is $0.20/min, and a 600-second

@@ -93,12 +93,12 @@ const voicePanelFlow = {
   role: "admin",
   route: "/settings",
   async run({ page }) {
-    await page.goto(`${BASE}/settings/?section=aiKeys`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    await page.goto(`${BASE}/admin/settings`, { waitUntil: "domcontentloaded", timeout: 120_000 });
     const heading = page.getByText("Voice sessions", { exact: false }).first();
     const shown = await heading.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
     if (!shown) {
       const body = (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 300);
-      throw new Error(`the voice panel never rendered on /settings?section=aiKeys: ${body}`);
+      throw new Error(`the voice panel never rendered on /admin/settings: ${body}`);
     }
 
     // 1. The fields, by the names the panel gives them.
@@ -174,10 +174,10 @@ const voiceSaveFlow = {
   role: "admin",
   route: "/settings",
   async run({ page, world }) {
-    await page.goto(`${BASE}/settings/?section=aiKeys`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    await page.goto(`${BASE}/admin/settings`, { waitUntil: "domcontentloaded", timeout: 120_000 });
     const heading = page.getByText("Voice sessions", { exact: false }).first();
     if (!(await heading.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false))) {
-      throw new Error("the voice panel never rendered on /settings?section=aiKeys");
+      throw new Error("the voice panel never rendered on /admin/settings");
     }
 
     // Override, then save.
