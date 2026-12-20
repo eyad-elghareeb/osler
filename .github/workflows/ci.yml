@@ -55,6 +55,28 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The chunk grep that used to be a line in the pre-deploy runbook. It lives
+      # here because CI is the only place `next build` finishes, so the check runs
+      # on every build instead of on whoever remembers to do it by hand.
+      #
+      # What it decides, and what it cannot: a production build ships no
+      # sourcemaps (productionBrowserSourceMaps is false in next.config.ts), so a
+      # hit is judged by its shape rather than attributed to a package by name.
+      # The shape below is the globalThis fallback, which never calls the
+      # constructor in a browser that has globalThis:
+      #   mermaid          the diagram renderer, behind public/mermaid-frame.html
+      #   next             the runtime's own polyfills
+      #   epubjs           the EPUB reader
+      #   pdfjs-dist       the PDF reader and its worker
+      #   jspdf            PDF export
+      #   recharts         analytics charts
+      #   @milkdown/crepe  the markdown editor
+      #   html5-qrcode     the QR scanner
+      # Any other shape fails the build: a bare Function("return this") is the
+      # string-to-code gadget the app's CSP exists to deny.
+      - name: No unguarded eval in the client chunks
+        run: npm run audit:chunk-eval
+
       # Prints total JS, the heaviest chunks and every route's first-load JS to
       # the log, so performance work can be argued with numbers. Report only:
       # it never fails the build.
