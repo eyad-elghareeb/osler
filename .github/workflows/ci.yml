@@ -88,6 +88,18 @@ jobs:
       - name: 'No unguarded Function("return this") in the shipped chunks'
         run: npm run audit:chunk-eval
 
+      # The built output, so the app can be seen and measured somewhere other
+      # than CI: it cannot be built in the sandboxes the other agents run in.
+      # A workflow artifact is not a deployment - nothing is published, and the
+      # download link needs a GitHub credential.
+      - name: Upload the built site
+        uses: actions/upload-artifact@v4
+        with:
+          name: osler-out
+          path: out/
+          retention-days: 3
+          if-no-files-found: error
+
       # Prints total JS, the heaviest chunks and every route's first-load JS to
       # the log, so performance work can be argued with numbers. Report only:
       # it never fails the build.
