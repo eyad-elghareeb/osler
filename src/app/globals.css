@@ -1930,7 +1930,17 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
   background: var(--osler-chrome-bg);
   -webkit-backdrop-filter: var(--osler-chrome-blur);
   backdrop-filter: var(--osler-chrome-blur);
-  border-bottom: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
+  /* Scroll edge, not a divider. This surface floats over the page, so a
+   * permanent 1px line under it draws a boundary where there is nothing to
+   * bound: at rest the bar and the page are the same surface. The hairline
+   * fades in once content has actually slid beneath the bar (data-scrolled,
+   * set from the scroller's scrollTop) and out again at the top - the iOS
+   * scroll-edge treatment. Colour-only transition so no frame relayouts. */
+  border-bottom: 1px solid transparent;
+  transition: border-bottom-color 160ms ease;
+}
+.osler-chrome-surface[data-scrolled="true"] {
+  border-bottom-color: color-mix(in oklch, var(--border) 65%, transparent);
 }
 
 /* Depth for the capsule. The app's --shadow-e3 is tuned for light surfaces and

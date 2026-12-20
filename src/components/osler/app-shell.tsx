@@ -1029,8 +1029,47 @@ function MobileScrollAwayBar({
   // collapse chrome on a page that cannot take it.
   const hidden = useHideOnScroll(view, { reservePx: 0 });
 
+  // Scroll-edge divider. The bar floats over the page, so a hairline under it
+  // is only honest once content has actually slid beneath it: at rest the bar
+  // and the page are one surface, and the line fades in on the first scrolled
+  // pixel, out again at the top (iOS scroll-edge behaviour). Written straight
+  // to the DOM attribute, not React state — this runs on every scroll frame
+  // and a re-render per frame would cost more than the border is worth.
+  const barRef = React.useRef<HTMLDivElement | null>(null);
+  React.useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    let frame = 0;
+    let scrolled: boolean | null = null;
+    const read = () => {
+      frame = 0;
+      const el = document.querySelector(".osler-page") as HTMLElement | null;
+      const next = !!el && el.scrollTop > 0;
+      if (next !== scrolled) {
+        scrolled = next;
+        bar.dataset.scrolled = next ? "true" : "false";
+      }
+    };
+    const onScroll = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.classList?.contains("osler-page")) return;
+      if (frame) return;
+      frame = requestAnimationFrame(read);
+    };
+    read();
+    document.addEventListener("scroll", onScroll, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      document.removeEventListener("scroll", onScroll, { capture: true });
+    };
+  }, [view]);
+
   return (
     <Motion.div
+      ref={barRef}
       // Remount per view so the bar is always freshly expanded on arrival.
       // Without this, navigating while hidden played the 200ms expand tween
       // mid-transition, shifting the incoming page's layout as it painted.
