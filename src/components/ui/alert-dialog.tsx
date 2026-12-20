@@ -3,6 +3,7 @@
 import * as React from "react"
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog"
 
+import { anchoredOrigin, pressRect, rectOf } from "@/lib/osler/press-origin"
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button"
 
@@ -46,12 +47,56 @@ function AlertDialogOverlay({
 
 function AlertDialogContent({
   className,
+  anchorRef,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Content>) {
+}: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
+  /** The element that opened this confirm. When given, the surface grows from
+   *  it rather than from its own centre. */
+  anchorRef?: React.RefObject<HTMLElement | null>
+}) {
+  // Anchored origin, driven through a custom property because this surface
+  // animates in CSS rather than framer: the keyframes scale it, and
+  // transform-origin (set from --osler-dialog-origin in globals.css) decides
+  // where that scale is measured from. Same three values as the dialog
+  // primitive - anchor, press, centre - so a browser flow can assert one
+  // vocabulary across every modal.
+  const [node, setNode] = React.useState<HTMLDivElement | null>(null)
+  const setContentNode = React.useCallback(
+    (el: HTMLDivElement | null) => setNode(el),
+    [],
+  )
+  React.useLayoutEffect(() => {
+    const el = node
+    if (!el) return
+    const anchor = rectOf(anchorRef?.current) ?? pressRect()
+    if (!anchor) {
+      el.dataset.origin = "centre"
+      el.style.setProperty("--osler-dialog-origin", "50% 50%")
+      return
+    }
+    const measure = () => {
+      const origin = anchoredOrigin(el, anchor)
+      if (!origin) return false
+      el.style.setProperty("--osler-dialog-origin", origin)
+      el.dataset.origin = anchorRef?.current ? "anchor" : "press"
+      return true
+    }
+    if (measure()) return
+    // A confirm whose content renders after it opens has no box yet on the
+    // first frame; take the origin against the box the user will see.
+    if (typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(() => {
+      if (measure()) ro.disconnect()
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [node, anchorRef])
+
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
       <AlertDialogPrimitive.Content
+        ref={setContentNode}
         data-slot="alert-dialog-content"
         className={cn(
           // The materialise animation lives in globals.css (a CSS keyframe is

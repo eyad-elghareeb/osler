@@ -2133,6 +2133,12 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * transition blur along with the persistent backdrop passes. */
 [data-slot="alert-dialog-content"] {
   --osler-materialise-blur: 12px;
+  /* Anchored origin (lib/osler/press-origin.ts writes this property): the
+   * keyframes scale the surface, and this decides the point it scales from, so
+   * a confirm grows out of the control that opened it instead of its centre.
+   * The 50% 50% fallback is the same centre the dialog primitive uses when
+   * there is no press to anchor to. */
+  transform-origin: var(--osler-dialog-origin, 50% 50%);
 }
 [data-perf="minimal"] [data-slot="alert-dialog-content"] {
   --osler-materialise-blur: 0px;

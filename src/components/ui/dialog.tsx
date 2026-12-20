@@ -6,6 +6,7 @@ import { XIcon } from "lucide-react"
 import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion"
 
 import { modalMaterialise, settleMaterialise } from "@/lib/osler/motion"
+import { pressRect, type PressRect } from "@/lib/osler/press-origin"
 import { cn } from "@/lib/utils"
 
 /**
@@ -19,45 +20,10 @@ import { cn } from "@/lib/utils"
  * presentation value; a keyframe cannot. The exit is the exact reverse of the
  * entry (§7 — leave along the path you arrived on).
  */
-/**
- * The last pointer-down, kept as a RECT rather than as an element.
- *
- * A dialog's opener is often gone by the time the dialog renders: a menu item
- * unmounts as its menu closes, and the row behind it may re-render. Holding the
- * element would leave us with a detached node and no geometry, so the press is
- * measured when it happens and the numbers are what we keep.
- *
- * ONE GESTURE, ONE ANCHOR. The press is kept until the next one replaces it,
- * not consumed by whoever reads it first: React runs effects twice in
- * development, and a consume-on-read press made the second run fall back to the
- * centre and overwrite the correct origin. Surfaces opened by the same gesture
- * therefore share an anchor, which is the honest answer — they came from the
- * same place. A dialog opened with no press at all (keyboard, deep link,
- * programmatic, or a press older than the TTL) centres.
- */
-const PRESS_TTL_MS = 1000;
-type PressRect = { x: number; y: number; w: number; h: number };
-let lastPress: (PressRect & { t: number }) | null = null;
-function recordPress(e: PointerEvent): void {
-  const el = e.target instanceof Element ? e.target : null;
-  const r = el?.getBoundingClientRect();
-  lastPress =
-    r && r.width > 0 && r.height > 0
-      ? { x: r.left, y: r.top, w: r.width, h: r.height, t: performance.now() }
-      : null;
-}
-
-if (typeof document !== "undefined" && typeof performance !== "undefined") {
-  document.addEventListener("pointerdown", recordPress, { capture: true, passive: true });
-}
-
-/** The press, if it is still fresh enough to belong to this open. */
-function pressRect(): PressRect | null {
-  const press = lastPress;
-  if (!press) return null;
-  if (performance.now() - press.t > PRESS_TTL_MS) return null;
-  return { x: press.x, y: press.y, w: press.w, h: press.h };
-}
+/* The press capture lives in lib/osler/press-origin.ts, because the alert
+ * dialog needs the same one: two primitives with two private press records
+ * would disagree the moment a confirm opens from a press the other module
+ * never saw. */
 
 const DialogStateCtx = React.createContext<{ open: boolean }>({ open: false })
 
