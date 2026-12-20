@@ -16,6 +16,7 @@ import { MODAL_DIALOG_SELECTOR, assertDialogOrigin, dialogLocator, dialogOrigins
 import { assertPointsClear, samplePoints } from "./hit-test.mjs";
 import { assertPaused, assertResumed } from "./motion.mjs";
 import { callBursts, recordCall } from "./world.mjs";
+import { landedOn, normalisePath } from "./landed.mjs";
 
 /** A locator stand-in: what the helper is allowed to call. */
 function fakeDialog({ count = 1, attribute = null, throwOnRead = false, attributes = {}, describe = null } = {}) {
@@ -206,4 +207,25 @@ test("a burst of simultaneous arrivals is not the same finding as a retry loop",
 test("a route called a handful of times is not reported as a burst", () => {
   for (let i = 0; i < 9; i += 1) recordCall("GET", "/v1/rare", 3_000 + i);
   assert.equal(callBursts().some((b) => b.route === "GET /v1/rare"), false);
+});
+
+/* ── where a flow landed: a redirect must never read as a pass ────────────── */
+
+test("a flow that lands on another route fails, and says where it went", () => {
+  const login = landedOn("/login", "/admin/users");
+  assert.equal(login.ok, false);
+  assert.match(login.reason, /asked for \/admin\/users and landed on \/login/);
+  assert.match(login.reason, /session did not restore/);
+
+  const home = landedOn("/", "/qbank");
+  assert.equal(home.ok, false);
+  assert.match(home.reason, /redirected/);
+});
+
+test("trailing slashes and query strings are the same place", () => {
+  assert.equal(normalisePath("/qbank/"), "/qbank");
+  assert.equal(normalisePath("/qbank?tab=tracker"), "/qbank");
+  assert.equal(normalisePath("/"), "/");
+  assert.equal(normalisePath(""), "/");
+  assert.equal(landedOn("/admin/content/", "/admin/content").ok, true);
 });

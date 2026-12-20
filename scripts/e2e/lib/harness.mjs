@@ -17,7 +17,7 @@ import { createServer } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { chromium } from "playwright-core";
-import { installStub, makeWorld } from "./world.mjs";
+import { CONFIG_FOR_TESTS, installStub, makeWorld } from "./world.mjs";
 
 export const CHROME = process.env.CHROME_PATH || "/usr/bin/google-chrome";
 export const PORT = Number(process.env.E2E_PORT || 3100);
@@ -85,8 +85,45 @@ export async function serverAnswers(path = "/login/") {
 // from it in another is how prod mode came to serve an empty directory.
 const BUILD_DIST_DIR = process.env.OSLER_DIST_DIR || ".next-e2e";
 
+/**
+ * The app reads its configuration AT BUILD TIME.
+ *
+ * `osler.config.json` used to be fetched at runtime, and the stub answered that
+ * request; dbc073ef baked it into the bundle instead and stripped the file from
+ * the export. So the stub was intercepting a request the app never made, the
+ * export carried the repo's own config (cloud disabled), no session restored,
+ * every route redirected to /login - and the route flows passed anyway because
+ * nothing compared the URL they landed on with the route they asked for.
+ *
+ * The test world's config is therefore written into the file the build reads,
+ * and the repo's own file is restored in a `finally` whatever happens. It is
+ * not an env-var override in next.config.ts: an app change for a test
+ * convenience is the wrong trade.
+ */
+const CONFIG_FILE = "public/osler.config.json";
+
+async function withTestConfig(fn) {
+  const original = readFileSync(CONFIG_FILE, "utf8");
+  try {
+    const repo = JSON.parse(original);
+    const merged = {
+      ...repo,
+      cloud: { ...(repo.cloud || {}), ...CONFIG_FOR_TESTS.cloud, apiUrl: BASE },
+    };
+    writeFileSync(CONFIG_FILE, `${JSON.stringify(merged, null, 2)}\n`);
+    // AWAITED: a `finally` around a returned promise restores the file before
+    // the build has read it, which would put the repo's config back into the
+    // very build this exists to configure.
+    return await fn();
+  } finally {
+    // Restored before the promise settles, so a failed build cannot leave the
+    // repo holding a test config.
+    writeFileSync(CONFIG_FILE, original);
+  }
+}
+
 function buildProduction() {
-  return new Promise((resolve, reject) => {
+  return withTestConfig(() => new Promise((resolve, reject) => {
     const started = Date.now();
     // `npm run build`, not `next build`. The app's build pipeline generates
     // inputs that `next build` alone does not: `scripts/build-sw.js --prod`
@@ -113,7 +150,7 @@ function buildProduction() {
       if (code === 0) resolve(Date.now() - started);
       else reject(new Error(`the production build failed (${code}):\n${log.slice(-1200)}`));
     });
-  });
+  }));
 }
 
 const MIME = {

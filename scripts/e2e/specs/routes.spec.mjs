@@ -9,6 +9,7 @@
  * impossible (`npm run test:ui:coverage`).
  */
 import { PUBLIC_ROUTES, ROUTES } from "../lib/routes.mjs";
+import { landedOn } from "../lib/landed.mjs";
 
 /** Text that means the app itself gave up, not that a screen is empty. */
 const CRASH = /application error|unhandled runtime error|something went wrong|client-side exception/i;
@@ -48,6 +49,13 @@ export const routesSpec = {
       const status = await visit(page, route, { timeout: 180_000 });
       if (status >= 400) throw new Error(`HTTP ${status} on ${route}`);
       const text = (await settle(page)).replace(/\s+/g, " ").trim();
+      // WHERE IT LANDED, before what it drew. Twenty-two routes reported green
+      // while sitting on the login screen: they had text, the crash check
+      // passed, and the tab assertion only applied to the student shell, so a
+      // redirect was invisible. A flow that ends somewhere else has not tested
+      // the route it names.
+      const landed = landedOn(new URL(page.url()).pathname, route);
+      if (!landed.ok) throw new Error(landed.reason);
       if (CRASH.test(text)) throw new Error(`the app crashed on ${route}: ${text.slice(0, 160)}`);
       if (text.length < 40) throw new Error(`blank render on ${route} (${text.length} chars)`);
       // A screen is inside the shell or it is not a screen: the app renders its
