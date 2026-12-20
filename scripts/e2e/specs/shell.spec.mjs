@@ -6,9 +6,12 @@
  */
 import { BASE } from "../lib/harness.mjs";
 
+// The review landing removed the Cram tab: the shell now carries Dashboard,
+// Q-Bank and Learn. A flow that still expects four tabs describes an app that
+// no longer exists, so this list follows the current nav rather than the one
+// the suite was written against.
 const TABS = [
   { name: /^q-bank$/i, path: "/qbank" },
-  { name: /^cram$/i, path: "/cram" },
   { name: /^learn$/i, path: "/learn" },
   { name: /^dashboard$/i, path: "/" },
 ];
@@ -19,7 +22,7 @@ export const shellSpec = {
   flows: [
     {
       name: "every tab navigates to its screen",
-      covers: ["/", "/qbank", "/cram", "/learn"],
+      covers: ["/", "/qbank", "/learn"],
       route: "/",
       async run({ page }) {
         await page.goto(`${BASE}/`, { waitUntil: "domcontentloaded", timeout: 120_000 });

@@ -264,9 +264,24 @@ export async function openSession(browser, {
     if (r.status() >= 400) badResponses.push(`${r.status()} ${r.url().replace(BASE, "")}`);
   });
   page.on("pageerror", (e) => errors.push(String(e.message || e).slice(0, 300)));
-  page.on("console", (m) => {
+  page.on("console", async (m) => {
     if (m.type() !== "error") return;
-    const text = m.text();
+    let text = m.text();
+    // A console.error("%o", err) prints as "%o" in text(); the object is in the
+    // args. Serialise them so a failing route names its own error instead of
+    // reporting a format string.
+    if (/%[osd]/.test(text)) {
+      const parts = await Promise.all(m.args().map((a) => a.evaluate((v) => {
+        try {
+          if (v instanceof Error) return `${v.name}: ${v.message}`;
+          if (typeof v === "object" && v !== null) return JSON.stringify(v).slice(0, 200);
+          return String(v);
+        } catch {
+          return "[unserialisable]";
+        }
+      }).catch(() => "[unreadable]")));
+      text = parts.join(" ");
+    }
     if (IGNORED_CONSOLE.test(text)) return;
     errors.push(text.slice(0, 300));
   });

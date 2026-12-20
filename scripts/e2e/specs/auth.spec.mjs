@@ -137,8 +137,14 @@ export const authSpec = {
         await target.click();
         await page.waitForFunction(() => location.pathname.includes("/login"), null, { timeout: 30_000 }).catch(() => {});
         if (!page.url().includes("/login")) throw new Error(`still on ${page.url()} after signing out`);
-        const session = await page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY);
-        if (session) throw new Error("the cloud session survived signing out");
+        // Sign-out revokes the token on the Worker asynchronously, so the
+        // stored session goes a moment after the redirect. Wait for the state
+        // this flow is about rather than sampling it once.
+        const cleared = await page
+          .waitForFunction((key) => !sessionStorage.getItem(key), SESSION_KEY, { timeout: 15_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (!cleared) throw new Error("the cloud session survived signing out");
         return "session cleared, back on the login screen";
       },
     },
