@@ -114,10 +114,19 @@ if (!(importChunkBytes < importBodyCap) || headroom < MB) {
 
 // The video uploader warns above a size and states the body cap it is staying
 // under. Both numbers are in comments in that file, so both are read from there.
-const videoWarn = prose(videoUpload, /files > ([0-9]+) MB/, "video-upload.ts", "the warning threshold");
+// Both prose numbers are in MB and the Worker's cap is in bytes, so the
+// warning threshold is converted before the comparison. Without the conversion
+// the check reads `24 < 27_000_000`, which is true for any whole number of MB a
+// person would ever type and can never fail — the one assertion here whose whole
+// job is to catch a warning that drifted past the cap.
+const videoWarnMb = prose(videoUpload, /files > ([0-9]+) MB/, "video-upload.ts", "the warning threshold");
+const videoWarnBytes = videoWarnMb * MB;
 const videoClaimedCap = prose(videoUpload, /([0-9]+) MB (?:JSON|gzip) body cap/, "video-upload.ts", "the body cap it names");
-if (!(videoWarn < gzipBodyCap)) {
-  failures.push(`video-upload.ts warns at ${videoWarn} MB but the Worker's gzip body cap is ${gzipBodyCap}: the warning never fires`);
+if (!(videoWarnBytes < gzipBodyCap)) {
+  failures.push(
+    `video-upload.ts warns at ${videoWarnMb} MB but the Worker's gzip body cap is ${gzipBodyCap / MB} MB (${gzipBodyCap} bytes): ` +
+      `the warning fires at or after the size that is already refused`,
+  );
 }
 if (videoClaimedCap !== gzipBodyCap / MB) {
   failures.push(
@@ -151,5 +160,5 @@ if (failures.length) {
 console.log(
   `OK  - import chunk ${importChunkBytes.toLocaleString("en-US")} < body cap ${importBodyCap.toLocaleString("en-US")}, ` +
     `${importChunkPacks} packs per call, per-asset cap ${assetFileCap.toLocaleString("en-US")} on both sides, ` +
-    `video warns under ${gzipBodyCap.toLocaleString("en-US")}`,
+    `video warns at ${videoWarnMb} MB under the ${gzipBodyCap / MB} MB gzip body cap`,
 );

@@ -2,13 +2,20 @@
 /**
  * Fail when a role list is written twice.
  *
- * Three checks, because a second copy can appear in three ways:
+ * Four checks, because a second copy can appear in three ways and a role can
+ * arrive without a name:
  *
  *   1. The generated copies drifted from the Worker's list (someone edited the
  *      source and did not run `npm run gen:roles`).
  *   2. A module hand-wrote the set again — a `new Set([...])` or an array
  *      literal naming two or more roles. That is the shape that produced five
  *      copies in the Worker and a sixth in the desktop crate.
+ *   4. Every declared role has a label key. `roleLabelKey` is the one place the
+ *      client names a role id (a name is a dictionary key, and keys cannot be
+ *      derived), and its default branch returns the id, so a role added without
+ *      a case renders `content_admin` in the UI instead of a sentence — visible
+ *      rather than wrong, which is why it survived review twice.
+ *
  *   3. The role values a request may carry are not all assignable: every role
  *      has to be one the `users.role` CHECK constraint accepts. Checked by
  *      reading the migration that last wrote that constraint.
@@ -101,6 +108,27 @@ for (const dir of SCAN_DIRS) {
         failures.push(`${rel}:${i + 1} writes the role set again (${hits.join(", ")}) — import it from roles.ts`);
       }
     }
+  }
+}
+
+/** 4. Every declared role has a label key in the client's roleLabelKey. */
+const LABELS = join(root, "src/lib/osler/roles.ts");
+let labelCases = null;
+try {
+  const labelsSrc = readFileSync(LABELS, "utf8");
+  const fn = labelsSrc.match(/export function roleLabelKey[\s\S]*?\n}/);
+  if (fn) labelCases = [...fn[0].matchAll(/case\s+"([^"]+)":/g)].map((m) => m[1]);
+  else failures.push(`${relative(root, LABELS)}: no roleLabelKey function to read labels from — if it moved, update this audit`);
+} catch {
+  failures.push(`${relative(root, LABELS)} is missing (the client's role labels) — every role needs a name to render`);
+}
+if (labelCases) {
+  const unlabeled = data.roles.filter((id) => !labelCases.includes(id));
+  if (unlabeled.length) {
+    failures.push(
+      `${relative(root, LABELS)}: roleLabelKey has no label for ${unlabeled.join(", ")} — ` +
+        `the default branch returns the id, so the UI would show the key rather than a name`,
+    );
   }
 }
 
