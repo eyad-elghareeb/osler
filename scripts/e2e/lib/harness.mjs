@@ -126,6 +126,14 @@ const MIME = {
   ".map": "application/json",
 };
 
+// Every path the static server could not find, in the order it was asked for.
+// A 404 here means the export lacks something the app fetches, and the URL is
+// the only useful thing to say about it.
+const missedPaths = [];
+export function servedMisses() {
+  return [...missedPaths];
+}
+
 /** Serve the static export the way a static host does: /path/ -> index.html. */
 function startStaticServer(root) {
   const server = createServer((req, res) => {
@@ -134,10 +142,23 @@ function startStaticServer(root) {
     let file = join(root, path);
     try {
       if (exists(file) && stat(file).isDirectory()) file = join(file, "index.html");
-      if (!exists(file)) file = join(root, "404.html");
+      // A missing file answers 404, not the 404 page with a 200. Serving the
+      // page for a missing asset made every absent script report as "The script
+      // has an unsupported MIME type ('text/html')" - a true symptom with no
+      // address, because the URL never appeared in the message. The path is
+      // logged for the same reason: a 404 in this suite means the export is
+      // missing something the app asked for, and that is the thing to name.
       if (!exists(file)) {
-        res.writeHead(404, { "content-type": "text/plain" });
-        res.end("not found");
+        if (!missedPaths.includes(url.pathname)) missedPaths.push(url.pathname);
+        console.error(`[e2e] 404 ${url.pathname} (no ${file} in the export)`);
+        const page = join(root, "404.html");
+        if (exists(page)) {
+          res.writeHead(404, { "content-type": "text/html; charset=utf-8" });
+          createReadStream(page).pipe(res);
+        } else {
+          res.writeHead(404, { "content-type": "text/plain" });
+          res.end("not found");
+        }
         return;
       }
       res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream" });

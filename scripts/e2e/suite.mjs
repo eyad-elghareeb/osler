@@ -39,6 +39,7 @@ import {
   visit,
   waitForText,
   warmRoute,
+  servedMisses,
 } from "./lib/harness.mjs";
 import { makeWorld } from "./lib/world.mjs";
 import { specs } from "./specs/index.mjs";
@@ -179,6 +180,10 @@ function snapshot() {
     unverified: count("UNVERIFIED"),
     running: [...running],
     notRun: planned.filter((p, i) => !results[i] && !running.has(p.label)).map((p) => p.label),
+    // Paths the static server answered 404. One missing asset fails every flow
+    // that loads it with "unsupported MIME type", which names the symptom and
+    // not the cause; this is the cause.
+    missed: servedMisses(),
     results: done,
   };
 }
