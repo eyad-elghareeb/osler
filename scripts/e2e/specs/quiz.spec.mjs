@@ -24,7 +24,7 @@
  * asserted for the state it is supposed to be in when idle.
  */
 import { BASE } from "../lib/harness.mjs";
-import { assertDialogOrigin } from "../lib/dialogs.mjs";
+import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
 
 const PACK = "quiz-ui-fixture";
 
@@ -439,8 +439,8 @@ export const quizSpec = {
         const preview = page.getByRole("button", { name: /preview as student/i }).first();
         await preview.waitFor({ timeout: 60_000 });
         await preview.click();
-        const dialog = page.getByRole("dialog").first();
-        await dialog.waitFor({ timeout: 30_000 });
+        const dialog = dialogLocator(page);
+        await dialog.first().waitFor({ timeout: 30_000 });
         await assertDialogOrigin(dialog, "the student preview dialog");
         const text = (await dialog.innerText()).replace(/\s+/g, " ");
         if (!/acute coronary|58-year-old/i.test(text)) throw new Error(`the preview mounted nothing recognisable: ${text.slice(0, 200)}`);

@@ -8,13 +8,17 @@
  * looks fine - the dialog opens, animates, works - and grows from nowhere,
  * which reads as disconnected from the control the user pressed.
  *
- * A silent fallback is exactly the class of bug this suite exists to catch, so
- * every flow that opens a dialog asserts the origin it resolved to. The read
- * is one attribute on an element the flow is already asserting on.
+ * Three ways this check has already been caught checking nothing, so all three
+ * are failures now rather than passes:
+ *   - the locator matched no element at all (an assertion inside `if (count())`
+ *     simply did not run);
+ *   - the element was there but had no attribute, and a caught error was read
+ *     as "no attribute" when it meant "nothing was read";
+ *   - the surface is an ALERT dialog, which has its own primitive and, for a
+ *     while, its own absence of the attribute.
  *
- * Every observation is also collected here rather than only thrown on, so the
- * run can report the call sites that resolved to `centre` even when the flow
- * around them is green.
+ * `helpers.test.mjs` feeds this function each of those cases, because a helper
+ * that cannot fail on bad input reports green forever.
  */
 
 /** Origins seen this run: {label, origin}. The runner puts these in the report. */
@@ -25,17 +29,38 @@ export function resetDialogOrigins() {
 }
 
 /**
- * Read and check a dialog's origin. Returns the origin, throws when it is the
- * centre fallback, unknown, or missing.
+ * Both dialog surfaces: `ui/dialog.tsx` renders role="dialog" and
+ * `ui/alert-dialog.tsx` renders role="alertdialog". A locator for only one of
+ * them silently matches nothing on the other, which is how the delete
+ * confirmation timed out rather than failing on its attribute.
+ */
+export const dialogLocator = (page) => page.locator('[role="dialog"], [role="alertdialog"]');
+
+/**
+ * Read and check a dialog's origin. Returns the origin, throws otherwise.
  *
- * A missing attribute is a failure rather than a pass on purpose: it means the
- * primitive did not run on that surface at all, so the origin cannot be known -
- * and "cannot be known" is not "fine".
+ * A missing element, an unreadable element and a missing attribute are three
+ * separate failures with three separate messages: they mean different things
+ * and the person reading CI should not have to guess which one happened.
  */
 export async function assertDialogOrigin(dialog, label) {
-  const origin = await dialog.getAttribute("data-origin").catch(() => null);
-  dialogOrigins.push({ label, origin });
-  if (origin === null) {
+  const count = await dialog.count();
+  if (!count) {
+    dialogOrigins.push({ label, origin: "absent" });
+    throw new Error(`${label}: no dialog content matched, so nothing was asserted`);
+  }
+
+  let origin;
+  try {
+    origin = await dialog.first().getAttribute("data-origin");
+  } catch (e) {
+    dialogOrigins.push({ label, origin: "unreadable" });
+    const reason = String(e?.message || e).split("\n")[0];
+    throw new Error(`${label}: the dialog content could not be read (${reason})`);
+  }
+
+  dialogOrigins.push({ label, origin: origin ?? null });
+  if (origin === null || origin === undefined || origin === "") {
     throw new Error(`${label} carries no data-origin, so the origin it scaled from cannot be checked`);
   }
   if (origin === "centre") {

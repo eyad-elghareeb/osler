@@ -365,12 +365,20 @@ flush();
 const total = results.filter(Boolean).length;
 say(`\n${total}/${planned.length} flows: ${count("ok")} passed, ${count("FAIL")} failed, ${count("UNVERIFIED")} unverified${concurrency > 1 ? ` (${concurrency} at a time)` : ""}. Report: ${reportPath}`);
 // The dialog origins are a report, not an assertion: a flow that asserts its
-// own dialog is already checked, and this line names the call sites that
-// resolved to the centre fallback so they can be given an anchor even while
-// every flow around them is green.
-const centred = dialogOrigins.filter((d) => d.origin === "centre");
-const unlabelled = dialogOrigins.filter((d) => d.origin === null);
-if (dialogOrigins.length) {
-  say(`dialogs: ${dialogOrigins.length} opened, ${centred.length} from the centre${centred.length ? ` (${centred.map((d) => d.label).join(", ")})` : ""}${unlabelled.length ? `, ${unlabelled.length} with no data-origin (${unlabelled.map((d) => d.label).join(", ")})` : ""}`);
+// own dialog is already checked. This line prints what was actually read - the
+// count and the origins - rather than a zero it cannot substantiate. A run that
+// opened no dialog says so, which is different from "no dialog resolved to the
+// centre" and used to read the same.
+if (!dialogOrigins.length) {
+  say("dialogs: none observed in this run, so no origin was read");
+} else {
+  const tally = {};
+  for (const d of dialogOrigins) {
+    const key = d.origin === null || d.origin === undefined ? "no attribute" : String(d.origin);
+    tally[key] = (tally[key] || 0) + 1;
+  }
+  const parts = Object.entries(tally).map(([k, v]) => `${k}=${v}`);
+  const bad = dialogOrigins.filter((d) => d.origin === "centre" || d.origin === "absent" || d.origin === "unreadable" || d.origin === null);
+  say(`dialogs: ${dialogOrigins.length} observed (${parts.join(", ")})${bad.length ? ` - needs attention: ${bad.map((d) => `${d.label} [${d.origin === null ? "no attribute" : d.origin}]`).join(", ")}` : ""}`);
 }
 if (count("FAIL") || (strict && count("UNVERIFIED"))) process.exit(1);

@@ -8,7 +8,7 @@
  * Each one is a way the app can look right and strand someone.
  */
 import { BASE, SESSION_KEY, escapeRe } from "../lib/harness.mjs";
-import { assertDialogOrigin } from "../lib/dialogs.mjs";
+import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
 
 const LOCAL_SESSION_KEY = "osler-local-session";
 
@@ -91,9 +91,13 @@ export const authSpec = {
         await page.goto(`${BASE}/login/`, { waitUntil: "domcontentloaded" });
         await waitForLoginReady(page);
         await page.getByRole("button", { name: /continue as guest|متابعة كضيف/i }).first().click();
-        const dialog = page.getByRole("dialog");
-        await dialog.waitFor({ timeout: 15_000 });
-        await assertDialogOrigin(dialog.first(), "the guest name dialog");
+        const dialog = dialogLocator(page);
+        try {
+          await dialog.first().waitFor({ timeout: 15_000 });
+        } catch {
+          // the assertion below names the absence in its own words
+        }
+        await assertDialogOrigin(dialog, "the guest name dialog");
         const name = dialog.locator("input").first();
         await name.fill("Guest Eyad");
         await dialog.getByRole("button", { name: /^\s*(continue|متابعة)\s*$/i }).first().click();

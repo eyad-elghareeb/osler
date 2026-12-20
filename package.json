@@ -72,6 +72,7 @@
     "test:e2e": "node scripts/e2e/run.mjs",
     "test:ui": "node scripts/e2e/suite.mjs",
     "test:ui:coverage": "node scripts/e2e/coverage.mjs",
+    "test:ui:helpers": "node --test scripts/e2e/lib/helpers.test.mjs",
     "test:metrics": "node scripts/test-metrics.mjs",
     "test:search": "node scripts/test-search.mjs",
     "test:search-index": "node scripts/test-search-index.mjs",

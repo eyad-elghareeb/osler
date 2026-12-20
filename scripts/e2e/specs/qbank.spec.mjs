@@ -6,7 +6,7 @@
  * the Worker would serve it, so this is the same JSON a student downloads.
  */
 import { BASE } from "../lib/harness.mjs";
-import { assertDialogOrigin } from "../lib/dialogs.mjs";
+import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
 import { CONTENT_FIXTURE, seedContent } from "../lib/fixtures.mjs";
 
 const PACK = "quiz-cardiology-acute-coronary";
@@ -58,9 +58,17 @@ export const qbankSpec = {
         const submit = page.getByRole("button", { name: /submit all|end test|submit|finish|إنهاء/i }).first();
         if (!(await submit.count())) throw new Error(`no submit control after ${answered} answer(s)`);
         await submit.click();
-        const submitDialog = page.getByRole("dialog").first();
-        if (await submitDialog.count()) await assertDialogOrigin(submitDialog, "the submit confirmation");
-        const dialogConfirm = page.getByRole("dialog").getByRole("button", { name: /submit|end|finish|إنهاء/i }).first();
+        // Not conditional: an absent confirmation has to fail here rather
+        // than skip the check, which is how this flow passed on a tree with no
+        // data-origin at all.
+        const submitDialog = dialogLocator(page);
+        try {
+          await submitDialog.first().waitFor({ timeout: 15_000 });
+        } catch {
+          // the assertion below names the absence in its own words
+        }
+        await assertDialogOrigin(submitDialog, "the submit confirmation");
+        const dialogConfirm = submitDialog.getByRole("button", { name: /submit|end|finish|إنهاء/i }).first();
         if (await dialogConfirm.count()) await dialogConfirm.click().catch(() => {});
         const text = await waitForText(page, /%|score|correct|النتيجة/i, { timeout: 30_000 });
         if (!/%|\d+\s*\/\s*\d+/.test(text)) throw new Error(`no score on the result screen: ${text.slice(0, 240)}`);

@@ -12,7 +12,7 @@
  * screenshot cannot see.
  */
 import { BASE } from "../lib/harness.mjs";
-import { assertDialogOrigin } from "../lib/dialogs.mjs";
+import { assertDialogOrigin, dialogLocator } from "../lib/dialogs.mjs";
 
 const DRAFT_TITLE = "Acute coronary syndrome";
 const PENDING_TITLE = "Nephrology: acid-base";
@@ -256,12 +256,18 @@ export const editorSpec = {
         await publish.waitFor({ timeout: 15_000 });
         await publish.click();
         // Publishing asks first; the confirmation is part of the flow.
-        const dialog = page.getByRole("dialog").first();
-        if (await dialog.count()) {
-          await assertDialogOrigin(dialog, "the publish confirmation");
-          const confirm = dialog.getByRole("button", { name: /publish|نشر/i }).last();
-          if (await confirm.count()) await confirm.click();
+        // Publishing asks first. The assertion is not conditional: a
+        // confirmation that never appeared used to skip it entirely, which is
+        // a check that reports green for having run nothing.
+        const dialog = dialogLocator(page);
+        try {
+          await dialog.first().waitFor({ timeout: 15_000 });
+        } catch {
+          // the assertion below names the absence in its own words
         }
+        await assertDialogOrigin(dialog, "the publish confirmation");
+        const confirm = dialog.getByRole("button", { name: /publish|نشر/i }).last();
+        if (await confirm.count()) await confirm.click();
         const deadline = Date.now() + 20_000;
         while (Date.now() < deadline) {
           if (world.publishes.length) {
@@ -285,11 +291,13 @@ export const editorSpec = {
         const del = page.getByRole("button", { name: /^delete$|^حذف$/i }).first();
         if (!(await del.count())) return "no delete control on a draft";
         await del.click();
-        const dialog = page.getByRole("dialog").first();
-        await dialog.waitFor({ timeout: 10_000 });
+        // role="alertdialog", not role="dialog": a locator for one of them
+        // matches nothing on the other, which is what the timeout was saying.
+        const dialog = dialogLocator(page);
+        await dialog.first().waitFor({ timeout: 10_000 });
         await assertDialogOrigin(dialog, "the delete confirmation");
         await page.keyboard.press("Escape");
-        await dialog.waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
+        await dialog.first().waitFor({ state: "detached", timeout: 10_000 }).catch(() => {});
         if (await dialog.count()) throw new Error("the delete dialog stayed open after Escape");
         if (world.deletes.length) throw new Error("dismissing the dialog deleted the content anyway");
         return "dialog opened, Escape closed it, nothing deleted";
