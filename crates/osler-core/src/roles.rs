@@ -79,12 +79,29 @@ pub fn valid_username(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
 }
 
-/// The statement that changes one user's role.
+/// The statements that change one user's role.
+///
+/// `users.role` holds only `student` and `admin` (the baseline CHECK constraint
+/// allows nothing else), so a content admin is a `student` row plus a
+/// `user_scopes` row. This is the desktop twin of the Worker's
+/// `roleWritePlan`: the same three cases, written as SQL. Setting a role clears
+/// the other half so the two cannot disagree.
 pub fn role_sql(username: &str, role: &str) -> String {
-    format!(
-        "UPDATE users SET role = '{role}' WHERE username = '{}' COLLATE NOCASE RETURNING username;",
-        username.replace('\'', "''")
-    )
+    let safe = username.replace('\'', "''");
+    let stored = if role == "admin" { "admin" } else { "student" };
+    let mut sql = format!(
+        "UPDATE users SET role = '{stored}' WHERE username = '{safe}' COLLATE NOCASE RETURNING username;"
+    );
+    if role == "content_admin" {
+        sql.push_str(&format!(
+            " INSERT OR IGNORE INTO user_scopes (user_id, scope, granted_at, granted_by) SELECT id, 'content_admin', CAST(strftime('%s','now') AS INTEGER) * 1000, 'admin-app' FROM users WHERE username = '{safe}' COLLATE NOCASE;"
+        ));
+    } else {
+        sql.push_str(&format!(
+            " DELETE FROM user_scopes WHERE user_id = (SELECT id FROM users WHERE username = '{safe}' COLLATE NOCASE);"
+        ));
+    }
+    sql
 }
 
 /// `wrangler d1 execute <db> --remote --command <sql>`, as arguments.
@@ -218,9 +235,23 @@ mod tests {
     fn the_statement_escapes_its_own_quotes() {
         assert_eq!(
             role_sql("admin", "admin"),
-            "UPDATE users SET role = 'admin' WHERE username = 'admin' COLLATE NOCASE RETURNING username;"
+            "UPDATE users SET role = 'admin' WHERE username = 'admin' COLLATE NOCASE RETURNING username; DELETE FROM user_scopes WHERE user_id = (SELECT id FROM users WHERE username = 'admin' COLLATE NOCASE);"
         );
         assert!(role_sql("o'brien", "student").contains("'o''brien'"));
+    }
+
+    /// A content admin is stored the only way the schema allows: `student` in
+    /// the column, and the tier as a scope row. Writing the tier into the
+    /// column is the statement the CHECK constraint refuses.
+    #[test]
+    fn a_content_admin_is_a_scope_row_not_a_column_value() {
+        let sql = role_sql("bob", "content_admin");
+        assert!(sql.contains("SET role = 'student'"), "{sql}");
+        assert!(sql.contains("INSERT OR IGNORE INTO user_scopes"), "{sql}");
+        assert!(sql.contains("'content_admin'"), "{sql}");
+        assert!(!sql.contains("role = 'content_admin'"), "{sql}");
+        assert!(role_sql("bob", "admin").contains("DELETE FROM user_scopes"));
+        assert!(role_sql("bob", "student").contains("DELETE FROM user_scopes"));
     }
 
     #[test]
