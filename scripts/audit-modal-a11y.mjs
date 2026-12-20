@@ -8,7 +8,7 @@
  * behind it, and (if it also lacks a trap) the keyboard walks out of a blocking
  * decision into a screen the user cannot see.
  *
- * Every `role="dialog"` in the app must therefore declare which it is:
+ * Every dialog in the app must therefore declare which it is:
  *
  *   - `aria-modal="true"` on the element, for a real modal overlay; or
  *   - `aria-modal="false"` on the element, for an overlay that is deliberately
@@ -18,15 +18,25 @@
  *
  * Radix dialogs need neither: the primitive emits its own dialog markup and
  * manages focus, so there is no `role="dialog"` in our source for them.
+ *
+ * THIS READS THE AST, NOT THE TEXT. It used to scan lines for the characters
+ * `role="dialog"`, which cannot tell a declaration from a mention: a comment
+ * explaining the attribute, a `"[role=\"dialog\"]"` selector, or a debug note
+ * all counted as dialogs. One such comment stopped a production build on a
+ * false positive - the audit was right to be strict and wrong to be unable to
+ * tell code from prose. Parsing the file with the TypeScript compiler means a
+ * dialog is a JSX attribute node, so prose and selector strings cannot be one.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOTS = ["src/components/osler", "src/app"];
 const OPT_OUT = "modal-a11y-ok";
-const WINDOW = 8;
+/** How far above an element its opt-out comment may sit, in characters. */
+const OPT_OUT_LOOKBACK = 600;
 
 function files(dir, acc = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -39,26 +49,41 @@ function files(dir, acc = []) {
 
 const failures = [];
 
-/**
- * Second rule, learned from a real defect: a dialog that declares
- * `aria-modal="false"` is telling assistive tech the page behind is still
- * reachable — so it must not also catch pointer events over that page. The
- * Quick Guide did exactly that: a full-screen dim layer with
- * `pointer-events-auto` inside a non-modal dialog swallowed every click on the
- * app behind it, including on parts it did not visually cover, and nothing on
- * screen explained why. A dim layer is a picture, not a wall.
- */
-function checkNonModalScrims(file, src) {
-  if (!src.includes('aria-modal="false"')) return;
-  const rel = relative(ROOT, file);
-  const lines = src.split("\n");
-  lines.forEach((line, i) => {
-    if (!line.includes("osler-scrim")) return;
-    if (!line.includes("pointer-events-auto")) return;
-    failures.push(
-      `${rel}:${i + 1} a non-modal dialog (aria-modal="false") has a scrim that takes pointer events - it will swallow clicks meant for the page behind it. Use pointer-events-none: the dim is visual, the card is the interactive part.`,
-    );
-  });
+/** The literal text of a JSX attribute value: `x`, `"x"` or `{"x"}`. */
+function attributeText(attr, src) {
+  const init = attr.initializer;
+  if (!init) return "";
+  if (ts.isStringLiteral(init)) return init.text;
+  if (ts.isJsxExpression(init) && init.expression) {
+    const e = init.expression;
+    if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return e.text;
+  }
+  return src.slice(init.getStart(), init.getEnd());
+}
+
+/** Attribute by name on a JSX opening element, or null. */
+function attr(element, name) {
+  return element.attributes?.properties?.find(
+    (p) => ts.isJsxAttribute(p) && p.name.getText() === name,
+  ) ?? null;
+}
+
+/** Every string the element's className could evaluate to, joined. */
+function classNames(element, src) {
+  const a = attr(element, "className");
+  if (!a) return "";
+  return attributeText(a, src);
+}
+
+/** Walk every JSX element in a source file. */
+function jsxElements(sourceFile) {
+  const found = [];
+  const visit = (node) => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) found.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return found;
 }
 
 let dialogs = 0;
@@ -68,23 +93,53 @@ let panels = 0;
 for (const root of ROOTS) {
   for (const file of files(join(ROOT, root))) {
     const src = readFileSync(file, "utf8");
-    checkNonModalScrims(file, src);
-    const lines = src.split("\n");
-    lines.forEach((line, i) => {
-      if (!/role="dialog"/.test(line)) return;
+    const rel = relative(ROOT, file);
+    const sourceFile = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
+    for (const element of jsxElements(sourceFile)) {
+      const role = attr(element, "role");
+      if (!role || attributeText(role, src) !== "dialog") continue;
       dialogs++;
-      const window = lines.slice(Math.max(0, i - WINDOW), i + WINDOW).join("\n");
-      const isModal = /aria-modal="true"/.test(window);
-      const declaresNotModal = /aria-modal="false"/.test(window);
+
+      const ariaModal = attr(element, "aria-modal");
+      const modality = ariaModal ? attributeText(ariaModal, src) : null;
+      // The opt-out is a comment, so it lives in the element's leading trivia
+      // or just inside its opening tag - never in a string this could match.
+      const window = src.slice(Math.max(0, element.getFullStart()), Math.min(src.length, role.getEnd() + 200));
       const optedOut = window.includes(OPT_OUT);
-      if (isModal) modals++;
-      else if (declaresNotModal || optedOut) panels++;
-      else {
+
+      const { line } = sourceFile.getLineAndCharacterOfPosition(element.getStart());
+      if (modality === "true") modals++;
+      else if (modality === "false" || optedOut) {
+        panels++;
+        // Second rule, learned from a real defect: a dialog that declares
+        // `aria-modal="false"` is telling assistive tech the page behind is
+        // still reachable, so it must not also catch pointer events over that
+        // page. The Quick Guide did exactly that - a full-screen dim layer with
+        // pointer-events-auto inside a non-modal dialog swallowed every click on
+        // the app behind it. A dim layer is a picture, not a wall.
+        // Walk the dialog's whole subtree: the dim layer is a child of the
+        // dialog, not the dialog itself. Starting from the opening element
+        // would visit attributes only and never reach it.
+        const inspect = (node) => {
+          if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+            const cls = classNames(node, src);
+            if (cls.includes("osler-scrim") && cls.includes("pointer-events-auto")) {
+              const at = sourceFile.getLineAndCharacterOfPosition(node.getStart());
+              failures.push(
+                `${rel}:${at.line + 1} a non-modal dialog (aria-modal="false") has a scrim that takes pointer events - it will swallow clicks meant for the page behind it. Use pointer-events-none: the dim is visual, the card is the interactive part.`,
+              );
+            }
+          }
+          ts.forEachChild(node, inspect);
+        };
+        inspect(element.parent ?? element);
+      } else {
         failures.push(
-          `${relative(ROOT, file)}:${i + 1} — role="dialog" with no modality: add aria-modal="true", aria-modal="false", or a \`${OPT_OUT}: <why>\` comment`,
+          `${rel}:${line + 1} — role="dialog" with no modality: add aria-modal="true", aria-modal="false", or a \`${OPT_OUT}: <why>\` comment`,
         );
       }
-    });
+    }
   }
 }
 
