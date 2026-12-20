@@ -161,6 +161,7 @@
     "test:content-editor-split": "node scripts/test-content-editor-split.mjs",
     "test:docked-panel-escape": "node scripts/test-docked-panel-escape.mjs",
     "test:exams-migration-target": "node --test scripts/exams-migration-target.test.mjs",
+    "build:checks": "node scripts/build-checks.mjs",
     "gen:exams-schema": "node scripts/gen-exams-schema.mjs",
     "audit:exams-schema": "node scripts/gen-exams-schema.mjs --check",
     "audit:roles": "node scripts/audit-roles.mjs",
