@@ -51,7 +51,7 @@ import {
   id,
 } from "./core";
 import type { Env, UserRow, SessionRow, Session, Logger } from "./env";
-import { SYNC_SHARD_COUNT, allSyncDbs, boundSyncDbs, d1ShardCount, D1_FREE_TIER_DB_BYTES, ensureShardSchema, syncDb, syncShardForUserId, telemetryDb, userSyncShard } from "./d1";
+import { syncDbProgressTotals, SYNC_SHARD_COUNT, allSyncDbs, boundSyncDbs, d1ShardCount, D1_FREE_TIER_DB_BYTES, ensureShardSchema, syncDb, syncShardForUserId, telemetryDb, userSyncShard } from "./d1";
 import { RATE_LIMIT_WINDOW_MS, adminRateBucket, allowWithAppeal, loginFailureClear, loginFailureRecord, loginLockoutCheck, LOGIN_LOCKOUT_MS, rateLimit, rateLimitUser } from "./rate-limit";
 
 import {
@@ -83,6 +83,8 @@ import { handleRscAssetRequest, serveNotFoundPage } from "./static-assets";
 import { validateContent } from "./content-validation";
 import { contentServeDecision } from "./content-serve";
 import { imageDimensions, imageTooLargeMessage } from "./image-probe";
+import { percentile } from "./shared/stats";
+import { CONTENT_ANALYTICS_EDGE_TTL_S, ADMIN_ANALYTICS_EDGE_TTL_S, matchCachedAdminJson, putCachedAdminJson, serveCachedAdminJson } from "./shared/edge-json";
 import {
   bumpCachedDailyCounter,
   bumpDailyCounter,
@@ -209,7 +211,7 @@ import { DEFAULT_ALLOWANCE, capWindows, geminiEndpointAllowed } from "./ai-polic
 import { planCohortMove, type CohortMoveEntitlements } from "./cohort-move";
 import { planViewFor } from "./me-plan";
 import { TOKENS_PER_ANSWER, allowanceForPlan, billingEnabled, grantEntitlement, isPaidPack, listEntitlements, packAllowed, packIdFromContentPath, parseBillingSettings, parseGrant, protectionHeaderValue, readEntitlementsForUser, resolveAccess, revokeEntitlement, storageLimitFor } from "./entitlements";
-import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
+import { DEFAULT_COHORT, admittedOrigin, allowedOriginSet, cohortClaimMatches, cohortForHost, cohortOf, hostSetOf, mayMintForCohort, originAllowed, studentCohortAllowed, withCohort } from "./tenant";
 import { blockedPacksFor, filterManifestTree, isStaffRole, packAccessFor, paidGuardBucket, readerCoversCohort, requestReader, type ContentReader } from "./pack-access";
 import { isAdminRole, isRole } from "./roles";
 import { publicWorkerConfig } from "./public-config";
@@ -1573,23 +1575,6 @@ async function getSyncHead(env: Env, user: SyncUser): Promise<{ timestamps: Reco
 /** Whole-pool progress_documents totals for the quota panel: one COUNT/SUM
  *  per sync shard, reduced to the single-row shape the panel expects.
  *  SUMs are NULL on an empty shard — coerced to 0 here. */
-async function syncDbProgressTotals(env: Env): Promise<{ total: number; raw_bytes: number; compressed_bytes: number }> {
-  const rows = await Promise.all(
-    allSyncDbs(env).map((db) =>
-      db.prepare("SELECT COUNT(*) AS total, SUM(raw_bytes) AS raw_bytes, SUM(LENGTH(payload)) AS compressed_bytes FROM progress_documents")
-        .first<{ total: number; raw_bytes: number | null; compressed_bytes: number | null }>()
-        .catch(() => null),
-    ),
-  );
-  return rows.reduce<{ total: number; raw_bytes: number; compressed_bytes: number }>(
-    (acc, r) => ({
-      total: acc.total + (Number(r?.total) || 0),
-      raw_bytes: acc.raw_bytes + (Number(r?.raw_bytes) || 0),
-      compressed_bytes: acc.compressed_bytes + (Number(r?.compressed_bytes) || 0),
-    }),
-    { total: 0, raw_bytes: 0, compressed_bytes: 0 },
-  );
-}
 
 // ─── Google OAuth ────────────────────────────────────────────────────────────
 
@@ -2426,9 +2411,6 @@ async function userStorageLimit(env: Env, user: { id: string; cohort_id?: string
 /** The cohort this request's env belongs to (see tenant.ts). Envs built by
  *  hand — tests, the cron handler before it scopes an iteration — read as the
  *  default cohort, which is the pre-cohort behaviour. */
-function cohortOf(env: Env): string {
-  return env.COHORT ?? DEFAULT_COHORT;
-}
 
 function adminPublicUser(user: UserRow) {
   return { id: user.id, username: user.username, displayName: user.display_name, role: user.role, email: user.email ?? null, cohortId: user.cohort_id ?? null, createdAt: user.created_at, updatedAt: user.updated_at ?? user.created_at };
@@ -4753,76 +4735,7 @@ function analyticsRangeLabel(url: URL): string {
 }
 
 /** Compute p50/p75/p95 from a sorted ascending array. */
-function percentile(sortedAsc: number[], p: number): number | null {
-  if (sortedAsc.length === 0) return null;
-  const idx = Math.min(sortedAsc.length - 1, Math.floor((p / 100) * (sortedAsc.length - 1)));
-  return sortedAsc[idx];
-}
 
-/* ── Shared edge cache for admin aggregate JSON ─────────────────────────
- * The admin analytics endpoints (content snapshot, quota panel, vitals,
- * api-performance) all return INSTANCE aggregates — identical for every
- * admin — but several of them scan whole tables to compute the answer
- * (contentAnalytics gunzips every user's progress docs; the quota panel
- * runs 15 parallel COUNTs plus an R2 bucket walk). The in-isolate Maps only
- * deduplicate within one isolate, so every isolate still pays full price on
- * each dashboard poll. This L2 shares one computed response per POP across
- * isolates for a short TTL.
- *
- * Safety: every caller runs behind the `isAdmin` gate in handleAdmin, which
- * executes BEFORE any cache match below — an unauthenticated request can
- * never be served a cached aggregate, and the key is the full request URL
- * (range/limit params included) so different panels never collide. TTLs stay
- * short because "today" counters and error lists move: 300s for the all-time
- * content snapshot (the dashboard polls it every 60s, so one compute serves
- * five polls per POP), 60s for everything range-bound.
- */
-const CONTENT_ANALYTICS_EDGE_TTL_S = 300;
-const ADMIN_ANALYTICS_EDGE_TTL_S = 60;
-
-async function matchCachedAdminJson(request: Request, origin: string, log: Logger): Promise<Response | null> {
-  try {
-    const hit = await caches.default.match(new Request(request.url, { method: "GET" }));
-    if (hit) return stampServerTiming(hit, log.startedAt, "HIT", origin);
-  } catch {}
-  return null;
-}
-
-/** Store an aggregate payload in the edge cache and return it MISS-stamped. */
-function putCachedAdminJson(
-  request: Request,
-  ctx: ExecutionContext,
-  origin: string,
-  log: Logger,
-  ttlSeconds: number,
-  data: unknown,
-): Response {
-  const fresh = json(data, 200, origin, log);
-  try {
-    const storable = new Response(fresh.body, {
-      status: 200,
-      headers: { ...Object.fromEntries(fresh.headers.entries()), "cache-control": `public, max-age=${ttlSeconds}` } as any,
-    });
-    // Clone synchronously: the cached entry must never carry this request's
-    // Server-Timing duration (same discipline as the content path).
-    ctx.waitUntil(caches.default.put(new Request(request.url, { method: "GET" }), storable.clone()).catch(() => {}));
-    return stampServerTiming(storable, log.startedAt, "MISS", origin);
-  } catch {
-    return fresh;
-  }
-}
-
-async function serveCachedAdminJson(
-  request: Request,
-  ctx: ExecutionContext,
-  origin: string,
-  log: Logger,
-  ttlSeconds: number,
-  producer: () => Promise<unknown>,
-): Promise<Response> {
-  return (await matchCachedAdminJson(request, origin, log))
-    ?? putCachedAdminJson(request, ctx, origin, log, ttlSeconds, await producer());
-}
 
 /* ── Content analytics ─────────────────────────────────────────────────
  * "Who solved what, how many times": aggregates the per-user qbank +

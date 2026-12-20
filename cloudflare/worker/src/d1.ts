@@ -264,3 +264,21 @@ export function ensureShardSchema(env: Env, kind: "sync" | "telemetry", index = 
   run.catch(() => { delete shardSchemaReady[key]; });
   return run;
 }
+
+export async function syncDbProgressTotals(env: Env): Promise<{ total: number; raw_bytes: number; compressed_bytes: number }> {
+  const rows = await Promise.all(
+    allSyncDbs(env).map((db) =>
+      db.prepare("SELECT COUNT(*) AS total, SUM(raw_bytes) AS raw_bytes, SUM(LENGTH(payload)) AS compressed_bytes FROM progress_documents")
+        .first<{ total: number; raw_bytes: number | null; compressed_bytes: number | null }>()
+        .catch(() => null),
+    ),
+  );
+  return rows.reduce<{ total: number; raw_bytes: number; compressed_bytes: number }>(
+    (acc, r) => ({
+      total: acc.total + (Number(r?.total) || 0),
+      raw_bytes: acc.raw_bytes + (Number(r?.raw_bytes) || 0),
+      compressed_bytes: acc.compressed_bytes + (Number(r?.compressed_bytes) || 0),
+    }),
+    { total: 0, raw_bytes: 0, compressed_bytes: 0 },
+  );
+}

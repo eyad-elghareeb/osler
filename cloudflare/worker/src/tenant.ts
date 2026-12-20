@@ -370,3 +370,9 @@ export function admittedOrigin(originHeader: string | null, allowed: Set<string>
   if (!origin) return primary || "";
   return originAllowed(origin, allowed) ? origin : "";
 }
+
+import type { Env } from "./env";
+
+export function cohortOf(env: Env): string {
+  return env.COHORT ?? DEFAULT_COHORT;
+}
