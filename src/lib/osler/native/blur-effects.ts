@@ -30,6 +30,15 @@ export function isBlurEffectsEnabled(): boolean {
 }
 
 /**
+ * What the surfaces are actually doing, which is not the same as what the user
+ * asked for: the minimal tier holds blur off whatever the preference says.
+ * Settings shows THIS; the preference is what the switch writes.
+ */
+export function isBlurActive(): boolean {
+  return isBlurEffectsEnabled() && getPerformanceTier() !== "minimal";
+}
+
+/**
  * Reflect the flag on <html data-blur="off|on"> so CSS can react.
  *
  * The tier can force blur off where it must: backdrop-filter is the dominant

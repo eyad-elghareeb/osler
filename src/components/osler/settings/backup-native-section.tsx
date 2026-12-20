@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { FileSyncPanel } from "@/components/osler/sync/file-sync-panel";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
-import { isHapticsEnabled, setHapticsEnabled, haptic, isViewTransitionsSupported, isWakeLockSupported, subscribeWakeLockState, isBlurEffectsEnabled, setBlurEffectsEnabled, isIosStandalonePwa, isIosPwaBlurFixEnabled, setIosPwaBlurFixEnabled, subscribeIosPwaBlurFix } from "@/lib/osler/native";
+import { isHapticsEnabled, setHapticsEnabled, haptic, isViewTransitionsSupported, isWakeLockSupported, subscribeWakeLockState, isBlurEffectsEnabled, isBlurActive, setBlurEffectsEnabled, isIosStandalonePwa, isIosPwaBlurFixEnabled, setIosPwaBlurFixEnabled, subscribeIosPwaBlurFix } from "@/lib/osler/native";
 import { isAnimationsEnabled, setAnimationsEnabled } from "@/lib/osler/motion";
 import { isLowPowerModeEnabled, setLowPowerModeEnabled, subscribeLowPowerMode } from "@/lib/osler/performance";
 export function BackupSettingsSection() {
@@ -34,7 +34,12 @@ export function NativeSettingsSection() {
   const [hapticsOn, setHapticsOn] = React.useState(false);
   const [vtOn, setVtOn] = React.useState(false);
   const [animationsOn, setAnimationsOn] = React.useState(true);
+  // `blurOn` is what the surfaces are doing; `blurPreferred` is what the user
+  // asked for. They differ on the minimal tier, where the device holds blur
+  // off — the switch shows the effective value and the hint below explains it,
+  // but tapping still records the preference so it returns on a capable device.
   const [blurOn, setBlurOn] = React.useState(false);
+  const [blurPreferred, setBlurPreferred] = React.useState(false);
   const [wakeLockOn, setWakeLockOn] = React.useState(false);
   const [iosPwa, setIosPwa] = React.useState(false);
   const [iosBlurFixOn, setIosBlurFixOn] = React.useState(true);
@@ -53,7 +58,8 @@ export function NativeSettingsSection() {
     setHapticsOn(isHapticsEnabled());
     setVtOn(isViewTransitionsSupported());
     setAnimationsOn(isAnimationsEnabled());
-    setBlurOn(isBlurEffectsEnabled());
+    setBlurPreferred(isBlurEffectsEnabled());
+    setBlurOn(isBlurActive());
     setIosPwa(isIosStandalonePwa());
     setIosBlurFixOn(isIosPwaBlurFixEnabled());
     setLowPowerOn(isLowPowerModeEnabled());
@@ -231,7 +237,12 @@ export function NativeSettingsSection() {
                 {t("native.pref.sessionOnly")}
               </p>
             )}
-            {!blurOn && (
+            {!blurOn && blurPreferred && (
+              <p className="text-2xs text-muted-foreground/70 mt-2">
+                {t("native.blur.heldOff")}
+              </p>
+            )}
+            {!blurOn && !blurPreferred && (
               <p className="text-2xs text-muted-foreground/70 mt-2">
                 {t("native.blur.offHint")}
               </p>
