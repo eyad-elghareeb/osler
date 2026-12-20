@@ -369,7 +369,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             }}
             aria-label={t("admin.search.shortcut", { key: describeBinding(bindings["admin.palette"] ?? "") })}
             title={t("admin.search.shortcut", { key: describeBinding(bindings["admin.palette"] ?? "") })}
-            className="shrink-0 hover:bg-muted/60 hover:text-foreground"
+            className="shrink-0 hover:bg-muted/60 hover:text-foreground active:bg-muted"
           >
             <Search className="size-4" />
           </Button>
@@ -381,7 +381,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             asChild
             variant="ghost"
             size="icon"
-            className="shrink-0 hover:bg-muted/60 hover:text-foreground"
+            className="shrink-0 hover:bg-muted/60 hover:text-foreground active:bg-muted"
           >
             <Link
             href="/"
@@ -400,7 +400,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             onClick={handleThemeToggle}
             aria-label={t("admin.shell.toggleTheme")}
             title={t("admin.shell.toggleTheme")}
-            className="shrink-0 hover:bg-muted/60 hover:text-foreground"
+            className="shrink-0 hover:bg-muted/60 hover:text-foreground active:bg-muted"
           >
             {theme === "dark" ? (
               <Sun className="size-4" />
@@ -417,7 +417,7 @@ function AdminShellInner({ children }: AdminShellProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-9 shrink-0 px-2 hover:bg-muted/60 hover:text-foreground"
+                className="h-9 shrink-0 px-2 hover:bg-muted/60 hover:text-foreground active:bg-muted"
                 aria-label={t("admin.shell.accountMenu", { name: identity.user.displayName })}
               >
                 <div className="size-7 rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center text-xs font-semibold text-primary-foreground">
@@ -674,7 +674,7 @@ function SidebarLink({
         // weight) and confines the hue to the 16px icon + sliding tint.
         active
           ? "text-foreground"
-          : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+          : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent/80",
       )}
     >
       {/* Active indicator — tinted background behind icon + label.
