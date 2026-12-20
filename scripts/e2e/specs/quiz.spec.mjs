@@ -601,36 +601,56 @@ export const quizSpec = {
         await trigger.click();
         const panel = page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
         await panel.waitFor({ timeout: 20_000 });
-        // Instrument before pressing, change nothing else. Three candidates
-        // produce this red and they need different fixes: the key never
-        // reaching the window (focus inside an iframe), the handler running but
-        // the exit never completing (AnimatePresence holds the element until the
-        // spring reports finished), or something consuming the key first
-        // (defaultPrevented). The press, the assertion and the timeout stay as
-        // they were; this only records what happened.
+        // Instrument before pressing, change nothing else.
+        //
+        // Four mechanisms produce this red and they need different fixes, so
+        // one run has to separate them: the key never reaching this document
+        // (focus in an iframe), the handler running and bailing because
+        // something already called preventDefault (Radix's DismissableLayer
+        // does exactly that at its document listener, and a window bubble-phase
+        // handler runs after it), the handler running and `open` flipping while
+        // AnimatePresence holds the panel mounted until the exit reports
+        // finished, and a handler that is simply not wired.
         await page.evaluate(() => {
-          window.__e2eEscape = { keys: [], focus: [] };
-          window.addEventListener(
-            "keydown",
-            (e) => {
-              const active = document.activeElement;
-              window.__e2eEscape.keys.push({
-                key: e.key,
-                phase: "capture",
-                defaultPrevented: e.defaultPrevented,
-                target: e.target && e.target.tagName,
-                activeElement: active ? `${active.tagName}${active.getAttribute("aria-label") ? `[${active.getAttribute("aria-label")}]` : ""}` : null,
-                inIframe: active ? active.tagName === "IFRAME" : false,
-              });
-            },
-            true,
-          );
+          const log = { events: [], prevented: [], layers: 0 };
+          window.__e2eEscape = log;
+          const record = (phase) => (e) => {
+            const active = document.activeElement;
+            log.events.push({
+              phase,
+              key: e.key,
+              defaultPrevented: e.defaultPrevented,
+              target: e.target && (e.target.tagName || "?"),
+              activeElement: active ? `${active.tagName}${active.getAttribute("aria-label") ? `[${active.getAttribute("aria-label")}]` : ""}` : null,
+              inIframe: active ? active.tagName === "IFRAME" : false,
+            });
+          };
+          document.addEventListener("keydown", record("document-capture"), true);
+          document.addEventListener("keydown", record("document-bubble"), false);
+          window.addEventListener("keydown", record("window-bubble"), false);
+          // Who consumes the key, and when. A preventDefault between the
+          // capture and the bubble phase is the DismissableLayer signature.
+          const original = Event.prototype.preventDefault;
+          Event.prototype.preventDefault = function patched(...args) {
+            try {
+              if (this && this.type === "keydown") log.prevented.push({ key: this.key, at: Math.round(performance.now()) });
+            } catch {}
+            return original.apply(this, args);
+          };
+          // Registered dismissable layers, as the DOM shows them. The count is
+          // what proves "a Radix layer was still up when the panel was asked to
+          // close".
+          log.layers = document.querySelectorAll(
+            '[data-radix-popper-content-wrapper], [role="dialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]',
+          ).length;
         });
         await page.keyboard.press("Escape");
         // Where the panel went, frame by frame: an exit that starts and never
-        // finishes moves, an exit that starts and returns moves back, and a
-        // handler that never ran leaves it perfectly still.
+        // finishes moves and stops, an exit that starts and returns moves back,
+        // and a handler that never ran leaves it perfectly still.
         const trail = [];
+        let minX = null;
+        let lastX = null;
         for (let i = 0; i < 12; i += 1) {
           const sample = await page.evaluate(() => {
             const el = document.querySelector('[role="dialog"][aria-label]');
@@ -638,23 +658,36 @@ export const quizSpec = {
             const r = el.getBoundingClientRect();
             return { present: true, x: Math.round(r.x), opacity: Number(getComputedStyle(el).opacity).toFixed(2) };
           }).catch(() => ({ present: false }));
-          trail.push(`${i * 150}ms ${sample.present ? `x=${sample.x} o=${sample.opacity}` : "detached"}`);
-          if (!sample.present) break;
+          if (!sample.present) {
+            trail.push(`${i * 150}ms detached`);
+            break;
+          }
+          minX = minX === null ? sample.x : Math.min(minX, sample.x);
+          lastX = sample.x;
+          trail.push(`${i * 150}ms x=${sample.x} o=${sample.opacity}`);
           await page.waitForTimeout(150);
         }
-        const keys = await page.evaluate(() => window.__e2eEscape?.keys ?? []);
+        const probe = await page.evaluate(() => window.__e2eEscape ?? { events: [], prevented: [], layers: 0 });
         const closed = await panel
           .waitFor({ state: "detached", timeout: 5_000 })
           .then(() => true)
           .catch(() => false);
         if (!closed) {
-          const sawKey = keys.some((k) => k.key === "Escape");
+          const sawKey = probe.events.some((e) => e.key === "Escape");
+          const consumed = probe.events.find((e) => e.key === "Escape" && e.defaultPrevented);
+          const where = probe.events.find((e) => e.key === "Escape");
+          const moved = minX !== null && lastX !== null && minX < lastX;
+          const reason = !sawKey
+            ? `no keydown reached this document at all (focus was ${where?.activeElement ?? "unknown"}${where?.inIframe ? ", inside an iframe" : ""}), so the press went to another document`
+            : consumed
+              ? `the key arrived and was already defaultPrevented by ${consumed.phase}, with ${probe.layers} dismissable layer(s) registered - something consumed it before the panel's handler`
+              : moved
+                ? `the handler ran and the panel moved out to x=${minX} and came back to x=${lastX}, so the exit starts and does not complete`
+                : `the handler did not act on the key: it arrived un-prevented at ${where?.phase} and the panel never moved`;
           throw new Error(
-            "Escape did not close the quiz settings panel. " +
-              (sawKey
-                ? `The key DID reach the window (activeElement: ${keys[keys.length - 1]?.activeElement ?? "?"}${keys[keys.length - 1]?.inIframe ? ", inside an iframe" : ""}), so the handler or the exit is at fault.`
-                : "No keydown reached the window at all, so the press went to another document (focus inside an iframe) or the panel never had focus.") +
-              ` Panel position after the press: ${trail.join(" -> ")}.`,
+            `Escape did not close the quiz settings panel: ${reason}. ` +
+              `Keydown phases seen: ${probe.events.filter((e) => e.key === "Escape").map((e) => `${e.phase}${e.defaultPrevented ? "(prevented)" : ""}`).join(", ") || "none"}. ` +
+              `preventDefault calls on keydown: ${probe.prevented.length}. Panel: ${trail.join(" -> ")}.`,
           );
         }
         return "Escape closed it";
