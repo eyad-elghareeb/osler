@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assertDialogOrigin, dialogOrigins, resetDialogOrigins } from "./dialogs.mjs";
+import { assertPointsClear, samplePoints } from "./hit-test.mjs";
 
 /** A locator stand-in: what the helper is allowed to call. */
 function fakeDialog({ count = 1, attribute = null, throwOnRead = false } = {}) {
@@ -73,4 +74,44 @@ test("press and anchor both pass, and are recorded", async () => {
     { label: "a", origin: "press" },
     { label: "b", origin: "anchor" },
   ]);
+});
+
+/* ── hit testing: the dim must not catch the pointer ────────────────────── */
+
+test("a strip that catches the pointer is a failure, naming the point", () => {
+  const hits = [
+    { x: 10, y: 20, where: "centre", blocked: false, hit: "button" },
+    { x: 30, y: 40, where: "top-left third", blocked: true, hit: "div", strip: "1" },
+  ];
+  assert.throws(() => assertPointsClear(hits, "the dim"), (e) =>
+    /catches the pointer at 1 of 2 sampled point\(s\): \(30, 40\) top-left third hits div inside strip 1/.test(e.message),
+  );
+});
+
+test("nothing sampled is a failure, not a clear result", () => {
+  assert.throws(() => assertPointsClear([], "the dim"), /nothing was sampled/);
+  assert.throws(() => assertPointsClear(undefined, "the dim"), /nothing was sampled/);
+});
+
+test("a clear sample set passes and reports how many points were checked", () => {
+  const hits = [{ x: 1, y: 2, where: "centre", blocked: false, hit: "button" }];
+  assert.equal(assertPointsClear(hits, "the dim"), 1);
+});
+
+test("sampling a rect gives five points inside it, none on the edges", () => {
+  const points = samplePoints({ left: 0, top: 0, width: 300, height: 90 });
+  assert.equal(points.length, 5);
+  for (const p of points) {
+    assert.ok(p.x > 0 && p.x < 300, `x ${p.x} outside the rect`);
+    assert.ok(p.y > 0 && p.y < 90, `y ${p.y} outside the rect`);
+  }
+  assert.deepEqual(
+    points.map((p) => p.where),
+    ["centre", "top-left third", "top-right third", "bottom-left third", "bottom-right third"],
+  );
+});
+
+test("a zero-size rect samples nothing rather than a point at the origin", () => {
+  assert.deepEqual(samplePoints({ left: 5, top: 5, width: 0, height: 40 }), []);
+  assert.deepEqual(samplePoints({ left: 5, top: 5, width: 40, height: 0 }), []);
 });

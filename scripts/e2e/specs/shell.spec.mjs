@@ -6,6 +6,7 @@
  */
 import { BASE } from "../lib/harness.mjs";
 import { seedContent, seedToursUnseen } from "../lib/fixtures.mjs";
+import { assertPointsClear, samplePoints } from "../lib/hit-test.mjs";
 
 // The review landing removed the Cram tab: the shell now carries Dashboard,
 // Q-Bank and Learn. A flow that still expects four tabs describes an app that
@@ -129,10 +130,52 @@ export const shellSpec = {
           );
         }
 
-        // The guide is deliberately non-modal: it exists so the user taps the
-        // real control underneath, which is what the spotlight points at. A
-        // scrim that takes pointer events swallows that tap and nothing
-        // explains why, so the click is the assertion.
+        // THE PROOF IS THE HIT TEST, not the click. The tour spotlights
+        // particular elements, so the button this flow clicks may simply not
+        // be under a dim strip - in which case the click never had to pass
+        // through anything and the flow is green on a tree where the scrim
+        // takes every pointer event. That happened twice.
+        //
+        // `elementFromPoint` returns the element a pointer at that point would
+        // hit and it honours `pointer-events`, which is the property the fix
+        // changed: before it the hit is the strip, after it the hit is what
+        // the user would actually reach.
+        await guide.evaluate((root) => {
+          [...root.querySelectorAll(".osler-scrim")].forEach((el, i) => el.setAttribute("data-e2e-strip", String(i)));
+        });
+        const rects = await guide.evaluate((root) =>
+          [...root.querySelectorAll("[data-e2e-strip]")].map((el) => {
+            const r = el.getBoundingClientRect();
+            return { left: r.left, top: r.top, width: r.width, height: r.height };
+          }),
+        );
+        if (!rects.length) {
+          throw new Error("the Quick Guide rendered no dim strips, so its scrim could not be hit-tested");
+        }
+        const points = rects.flatMap((r) => samplePoints(r));
+        const hits = await page.evaluate(
+          (pts) =>
+            pts.map((p) => {
+              const outside = p.x < 0 || p.y < 0 || p.x >= window.innerWidth || p.y >= window.innerHeight;
+              const el = outside ? null : document.elementFromPoint(p.x, p.y);
+              const strip = el?.closest?.("[data-e2e-strip]") ?? null;
+              return {
+                x: p.x,
+                y: p.y,
+                where: p.where,
+                outside,
+                blocked: Boolean(strip),
+                strip: strip?.getAttribute("data-e2e-strip") ?? null,
+                hit: el ? `${el.tagName.toLowerCase()}${el.getAttribute("role") ? `[role=${el.getAttribute("role")}]` : ""}` : null,
+              };
+            }),
+          points,
+        );
+        const inViewport = hits.filter((h) => !h.outside);
+        const checked = assertPointsClear(inViewport, "the Quick Guide's dim");
+
+        // Secondary: the page underneath is usable. This is no longer the
+        // proof - the hit test above is - but it is what the user feels.
         const profile = page.getByRole("button", { name: /^profile\s*\(/i }).first();
         if (!(await profile.count())) throw new Error("the shell has no profile menu button");
         await profile.click({ timeout: 15_000 });
@@ -143,7 +186,7 @@ export const shellSpec = {
         // And the guide is still up: it did not have to close for the click to
         // land, which is the whole point of the non-modal treatment.
         if (!(await guide.isVisible())) throw new Error("the guide closed itself instead of letting the click through");
-        return `guide open, profile menu opened with ${items} item(s)`;
+        return `dim clear at ${checked} sampled point(s) of ${rects.length} strip(s), profile menu opened with ${items} item(s)`;
       },
     },
   ],
