@@ -1012,6 +1012,88 @@ export const quizSpec = {
       },
     },
     {
+      name: "Escape dismisses a dialog stacked above the settings dock without closing the dock",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1400, height: 900 },
+      async run({ page }) {
+        // The fix this guards: the docked panel's Escape listener moves to
+        // capture phase on window, and stands down when the key came from
+        // inside a dialog stacked above it. The surface that protects is the
+        // written-answer photo overlay (role=dialog, aria-modal=true, listening
+        // on document capture, which runs AFTER window capture). Without the
+        // deference, Escape from the overlay closes the dock underneath it too -
+        // worse than the bug the capture listener fixes.
+        const unverified = (why) => {
+          const e = new Error(why);
+          e.unverified = true;
+          return e;
+        };
+        await page.goto(`${BASE}/qbank/?uid=written-clinical-written`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        const start = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
+        const started = await start.waitFor({ timeout: 90_000 }).then(() => true).catch(() => false);
+        if (!started) throw unverified("the written pack offered no start control, so the written-answer surface was not reachable");
+        await start.click();
+        const confirm = page.getByRole("button", { name: /^\s*(start quiz|start session|start|ابدأ)\s*$/i }).first();
+        if (await confirm.count()) await confirm.click().catch(() => {});
+
+        // Attach a photo the way a student does: the hidden file input behind
+        // the camera overlay.
+        const attach = page.getByRole("button", { name: /photo|camera|attach|صورة/i }).first();
+        const attachable = await attach.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+        if (!attachable) throw unverified("the written answer offered no photo control, so the overlay could not be opened");
+        await attach.click();
+        const fileInput = page.locator('input[type="file"]').first();
+        const hasInput = await fileInput.waitFor({ timeout: 15_000 }).then(() => true).catch(() => false);
+        if (!hasInput) throw unverified("the camera overlay had no file input");
+        await fileInput.setInputFiles({
+          name: "e2e.png",
+          mimeType: "image/png",
+          buffer: Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+            "base64",
+          ),
+        });
+        const viewPhoto = page.getByRole("button", { name: /view photo/i }).first();
+        const hasThumb = await viewPhoto.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+        if (!hasThumb) throw unverified("the uploaded photo produced no thumbnail to open");
+
+        // The dock, then the overlay above it.
+        const trigger = settingsTrigger(page);
+        if (!(await trigger.count())) throw unverified("the written session has no settings control");
+        await trigger.click();
+        const dock = page.getByRole("dialog", { name: /quiz settings|إعدادات/i }).first();
+        const dockOpen = await dock.waitFor({ timeout: 20_000 }).then(() => true).catch(() => false);
+        if (!dockOpen) throw new Error("the settings dock did not open on a written answer");
+
+        await viewPhoto.click();
+        const overlay = page.getByRole("dialog", { name: /view photo/i }).first();
+        const overlayOpen = await overlay.waitFor({ timeout: 20_000 }).then(() => true).catch(() => false);
+        if (!overlayOpen) throw new Error("clicking the photo opened no overlay, so the stacked-dialog case cannot be measured");
+
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(800);
+        const overlayAfter = await overlay.count();
+        const dockAfter = await dock.count();
+        if (overlayAfter) throw new Error("Escape did not dismiss the photo overlay");
+        if (!dockAfter) {
+          throw new Error(
+            "Escape dismissed the photo overlay AND closed the settings dock underneath it: the dock's capture-phase listener did not stand down for a dialog stacked above it",
+          );
+        }
+
+        // And the fix still does its own job: with no overlay, Escape closes
+        // the dock.
+        await page.keyboard.press("Escape");
+        const dockClosed = await dock
+          .waitFor({ state: "detached", timeout: 8_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (!dockClosed) throw new Error("with no overlay open, Escape did not close the settings dock");
+        return "overlay closed, dock survived, dock then closed on its own Escape";
+      },
+    },
+    {
       name: "the admin preview mounts the quiz with its question and options",
       covers: ["/admin/content", "/qbank"],
       role: "admin",
