@@ -168,8 +168,15 @@ describe("the state table's columns are asked for, not guessed", () => {
     expect(await searchStateHasCappedPacks(env.DB)).toBe(true);
   });
 
+  // This drives 2,001 documents through a real D1, which is the heaviest thing
+  // in the suite; under a loaded CI runner it has taken over six seconds. The
+  // timeout is explicit rather than a raised global default, so the next person
+  // to hit a slow test here fixes that test instead of loosening the suite.
   it("records the capped pack count on a real database", async () => {
-    // The reviewer's shape: 2,500 questions nested inside a single passage.
+    // The reviewer's shape: questions nested inside a single passage. The count
+    // is the smallest that still crosses MAX_DOCS_PER_PACK (2000): one more than
+    // the cap, which is all this test needs to prove the pack is capped and the
+    // count recorded. 2,500 bought nothing and cost a fifth of the runtime.
     const huge: PackSpec = {
       uid: "quiz-huge-passage",
       title: "Huge Passage",
@@ -181,7 +188,7 @@ describe("the state table's columns are asked for, not guessed", () => {
           {
             id: "p1",
             content: "A long passage about heart failure.",
-            questions: Array.from({ length: 2500 }, (_, i) => ({ id: `hq${i}`, question: `Nested question ${i} about heart failure`, options: ["a", "b"], correct: 0 })),
+            questions: Array.from({ length: 2001 }, (_, i) => ({ id: `hq${i}`, question: `Nested question ${i} about heart failure`, options: ["a", "b"], correct: 0 })),
           },
         ],
       },
@@ -197,7 +204,7 @@ describe("the state table's columns are asked for, not guessed", () => {
     } finally {
       await env.CONTENT.delete(`content-files/${CATEGORY}/${huge.path}${huge.file}`);
     }
-  });
+  }, 30_000);
 });
 
 describe("build", () => {
