@@ -24,6 +24,28 @@ const CRASH = /application error|unhandled runtime error|something went wrong|cl
  */
 const SHELL_LESS = ["/nbme"];
 
+/**
+ * Where a route is ALLOWED to land when the app redirects on purpose.
+ *
+ * Identity was the wrong rule: three routes redirect by design, and a flow that
+ * failed on them was failing on correct behaviour. Each entry says why, because
+ * the next reader of "/cram expects /qbank" will otherwise assume a typo.
+ *
+ * Anything NOT listed here is a hard failure - above all a signed-in route
+ * landing on /login, which is the case that hid twenty-two green routes tonight.
+ */
+const ALLOWED_LANDINGS = {
+  // The admin landing is a router: /admin has no screen of its own and sends an
+  // operator to the dashboard.
+  "/admin": ["/admin/dashboard"],
+  // Cram is the Review tab inside Q-Bank now; the route survives as a redirect
+  // so old bookmarks and an installed app's history still resolve.
+  "/cram": ["/qbank"],
+  // A signed-in visitor is sent straight to the app, which is the point of the
+  // screen - the form is for someone with no session.
+  "/login": ["/"],
+};
+
 /** Routes that live inside the student shell, which carries the four tabs. */
 const SHELL_ROUTES = ROUTES.filter((r) => !r.startsWith("/admin") && !PUBLIC_ROUTES.includes(r) && !SHELL_LESS.includes(r));
 
@@ -54,7 +76,7 @@ export const routesSpec = {
       // passed, and the tab assertion only applied to the student shell, so a
       // redirect was invisible. A flow that ends somewhere else has not tested
       // the route it names.
-      const landed = landedOn(new URL(page.url()).pathname, route);
+      const landed = landedOn(new URL(page.url()).pathname, route, ALLOWED_LANDINGS[route] || []);
       if (!landed.ok) throw new Error(landed.reason);
       if (CRASH.test(text)) throw new Error(`the app crashed on ${route}: ${text.slice(0, 160)}`);
       if (text.length < 40) throw new Error(`blank render on ${route} (${text.length} chars)`);

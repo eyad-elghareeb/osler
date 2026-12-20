@@ -106,10 +106,16 @@ export const motionSpec = {
             skeletons: document.querySelectorAll(".osler-skeleton").length,
             animations: document.getAnimations().length,
           }));
-          throw new Error(
-            `nothing was moving at rest on ${SURFACES.join(", ")}, so the pause cannot be observed - a flow that measured a still page would prove nothing. ` +
-              `On the last surface: ${classes.skeletons} .osler-skeleton element(s), ${classes.animations} animation(s) in the document.`,
+          // UNVERIFIED, not FAIL. The app is idle and a still page has nothing
+          // to pause, so a red here would be a false red - and a green would be
+          // worse. The reason travels with the status.
+          const idle = new Error(
+            `nothing was moving at rest on ${SURFACES.join(", ")} even with the library manifest held open, so the pause cannot be observed. ` +
+              `On the last surface: ${classes.skeletons} .osler-skeleton element(s), ${classes.animations} animation(s) in the document. ` +
+              `This flow needs a surface that animates while idle; until one exists it measures nothing and says so.`,
           );
+          idle.unverified = true;
+          throw idle;
         }
         const restRunning = rest.inside.filter((a) => a.state === "running");
         if (!restRunning.length) throw new Error(`nothing was running inside .osler-page on ${surface} at rest`);

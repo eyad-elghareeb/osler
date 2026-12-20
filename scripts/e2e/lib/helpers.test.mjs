@@ -229,3 +229,20 @@ test("trailing slashes and query strings are the same place", () => {
   assert.equal(normalisePath(""), "/");
   assert.equal(landedOn("/admin/content/", "/admin/content").ok, true);
 });
+
+test("a deliberate redirect passes only when it is listed, with its reason", () => {
+  // The three the app performs on purpose.
+  assert.equal(landedOn("/admin/dashboard", "/admin", ["/admin/dashboard"]).ok, true);
+  assert.equal(landedOn("/qbank", "/cram", ["/qbank"]).ok, true);
+  assert.equal(landedOn("/", "/login", ["/"]).ok, true);
+  // The same redirects, unlisted, are failures - the rule is the list, not the
+  // route's habits.
+  assert.equal(landedOn("/admin/dashboard", "/admin").ok, false);
+  assert.equal(landedOn("/qbank", "/cram").ok, false);
+});
+
+test("an authenticated route landing on /login is always a failure", () => {
+  const result = landedOn("/login", "/admin/users", []);
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /session did not restore/);
+});

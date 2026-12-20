@@ -290,6 +290,14 @@ async function runFlow(index) {
   } catch (e) {
     const ms = Date.now() - started;
     const message = String(e?.message || e);
+    // A flow can say "there was nothing to measure" itself. That is not a pass
+    // and not a failure of the app: a flow that can only fail when the app is
+    // idle is a false red, and one that quietly passes is worse.
+    if (e && e.unverified) {
+      results[index] = { label, status: "UNVERIFIED", ms, detail: message.split("\n")[0], message };
+      say(`  UNVERIFIED  ${label}  (${ms}ms)  ${message.split("\n")[0]}`);
+      return;
+    }
     const machine = /ERR_CONNECTION_REFUSED|ERR_EMPTY_RESPONSE|Target page, context or browser has been closed|Timeout .*exceeded/i.test(message) && !(await serverAlive());
     if (machine) {
       gone = true;

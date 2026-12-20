@@ -25,16 +25,19 @@ export function normalisePath(path) {
  * Returns `{ ok, reason }` rather than throwing, so the caller can put the
  * numbers in its own message.
  */
-export function landedOn(actualPath, route) {
+export function landedOn(actualPath, route, allowed = []) {
   const actual = normalisePath(actualPath);
   const wanted = normalisePath(route);
-  if (actual === wanted) return { ok: true, actual, wanted };
+  const permitted = new Set([wanted, ...allowed.map(normalisePath)]);
+  if (permitted.has(actual)) return { ok: true, actual, wanted };
   const hint =
-    actual === "/login"
+    actual === "/login" && wanted !== "/login"
       ? " - it landed on the login screen, so the session did not restore and everything on the page belongs to a signed-out visitor"
       : actual === "/"
         ? " - it landed on the dashboard, so something redirected it"
-        : "";
+        : allowed.length
+          ? ` - it was allowed to land on ${[...permitted].join(" or ")}`
+          : "";
   return {
     ok: false,
     actual,
