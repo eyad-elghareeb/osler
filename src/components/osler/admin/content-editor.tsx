@@ -212,6 +212,18 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const [loadNonce, setLoadNonce] = React.useState(0);
   const [body, setBody] = React.useState("");
   const [dirty, setDirty] = React.useState(false);
+  // `dirty` is also read from a timer callback scheduled in the render BEFORE
+  // the edit landed, where the state was still false. That closure never sees
+  // the update, so a single change event (a paste, a drop, a programmatic
+  // fill) was never autosaved: the timer fired, read `dirty === false` and
+  // returned, and nothing rescheduled it. Typing hid it, because later
+  // keystrokes schedule from renders where the state is already true. The ref
+  // is what the timer reads; the state stays for rendering.
+  const dirtyRef = React.useRef(dirty);
+  const markDirty = (value: boolean) => {
+    dirtyRef.current = value;
+    setDirty(value);
+  };
   const [saving, setSaving] = React.useState(false);
   const [lastSavedAt, setLastSavedAt] = React.useState<number | null>(null);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
@@ -643,7 +655,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
         parsedRef.current = res.next;
         setParseState({ parsed: res.next, error: null, parsing: false });
         editRevRef.current++;
-        setDirty(true);
+        markDirty(true);
         if (validationErrors !== null) setValidationErrors(null);
         if (!isRawMode && settings.autoSaveDrafts) {
           if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -1047,7 +1059,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     bodyRef.current = value;
     setBody(value);
     editRevRef.current++;
-    setDirty(true);
+    markDirty(true);
     if (validationErrors !== null) setValidationErrors(null);
     if (isRawMode) return; // no autosave in raw mode (would be confusing without explicit save)
     if (!settings.autoSaveDrafts) return;
@@ -1062,7 +1074,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   async function autoSave() {
     if (!canEdit || !obj || !id) return;
     if (savingRef.current) return; // a manual save is in flight and writes the latest body
-    if (!dirty) return;            // nothing unsaved — a manual save already persisted it
+    if (!dirtyRef.current) return; // nothing unsaved — a manual save already persisted it
     // Binary artifacts persist metadata only, on explicit Save (or the
     // metadata-only autosave below) — a body POST here would push an empty
     // sentinel over the stored archive.
@@ -1077,7 +1089,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       setLastSavedAt(Date.now());
       // A newer edit may have landed while the request was in flight — only
       // clear the unsaved flag if the editor still shows what we persisted.
-      if (bodyRef.current === savedBody && editRevRef.current === savedRev) setDirty(false);
+      if (bodyRef.current === savedBody && editRevRef.current === savedRev) markDirty(false);
     } catch {}
   }
 
@@ -1085,12 +1097,12 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   async function autoSaveMetadata() {
     if (!canEdit || !binaryArtifact) return;
     if (savingRef.current) return;
-    if (!dirty) return;
+    if (!dirtyRef.current) return;
     const savedRev = editRevRef.current;
     try {
       await persistArticleMeta();
       setLastSavedAt(Date.now());
-      if (editRevRef.current === savedRev) setDirty(false);
+      if (editRevRef.current === savedRev) markDirty(false);
     } catch {}
   }
   // Client-side navigation never fires beforeunload, so a debounced autosave
@@ -1146,7 +1158,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       setSaving(true);
       try {
         await persistArticleMeta(true);
-        setDirty(false);
+        markDirty(false);
         setLastSavedAt(Date.now());
         toast({ title: t("admin.content.saved") });
       } catch (err) {              toast({ title: t("admin.toast.saveFailed"), description: errText(err), variant: "destructive" });
@@ -1184,7 +1196,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       } else {
         throw new Error("Nothing to save");
       }
-      if (editRevRef.current === savedRev) setDirty(false);
+      if (editRevRef.current === savedRev) markDirty(false);
       setLastSavedAt(Date.now());
       toast({ title: t("admin.content.saved") });
     } catch (err) {          toast({ title: t("admin.toast.saveFailed"), description: errText(err), variant: "destructive" });
@@ -1322,7 +1334,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       const res = await adminApi.submitForReview(id);
       if (res.updatedAt !== undefined) draftTokenRef.current = res.updatedAt;
       setObj((o) => (o ? { ...o, status: res.status as any } : o));
-      if (editRevRef.current === savedRev) setDirty(false);
+      if (editRevRef.current === savedRev) markDirty(false);
       setLastSavedAt(Date.now());
       toast({ title: t("admin.content.submitted") });
     } catch (err) {
@@ -1395,7 +1407,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
         clearSidecarCache();
       }
       setObj((o) => (o ? { ...o, status: res.status as any } : o));
-      if (editRevRef.current === savedRev) setDirty(false);
+      if (editRevRef.current === savedRev) markDirty(false);
       setLastSavedAt(Date.now());
       toast({
         title: t("admin.content.published"),
@@ -1432,7 +1444,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       setDiverged(null);
       // The editor buffer still holds the overwritten draft — reload from the
       // freshly synced draft so the next save starts from what students see.
-      setDirty(false);
+      markDirty(false);
       setLoadNonce((n) => n + 1);
       toast({ title: t("admin.toast.liveLoaded") });
     } catch (err) {
@@ -1497,7 +1509,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       } else {
         setPreviewSize(file.size);
       }
-      setDirty(false);
+      markDirty(false);
       haptic("success");
       toast({ title: t("admin.content.editor.artifactLoaded", { name: file.name }) });
     } catch (err) {
@@ -1621,7 +1633,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     if (binaryArtifact) {
       if (typeof next === "object" && next !== null && "meta" in next) setArticleMeta(next.meta ?? null);
       editRevRef.current++;
-      setDirty(true);
+      markDirty(true);
       if (validationErrors !== null) setValidationErrors(null);
       if (settings.autoSaveDrafts) {
         if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -1659,7 +1671,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       parsedRef.current = next;
       setParseState({ parsed: next, error: null, parsing: false });
       editRevRef.current++;
-      setDirty(true);
+      markDirty(true);
       if (validationErrors !== null) setValidationErrors(null);
       if (settings.autoSaveDrafts) {
         if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -2759,7 +2771,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 setUnsavedBackOpen(false);
                 // Mark as not-dirty so the beforeunload guard doesn't
                 // re-prompt on the way out.
-                setDirty(false);
+                markDirty(false);
                 goBackToStudio();
               }}
               className={buttonVariants({ variant: "destructive" })}
