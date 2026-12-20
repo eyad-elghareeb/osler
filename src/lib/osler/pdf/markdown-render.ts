@@ -300,29 +300,71 @@ const HEADER_EXTRA = 0.4;
 type TableBlock = Extract<MdBlock, { kind: "table" }>;
 type TableGeom = { columns: number; widths: number[]; headerRows: number; rowLines: number[] };
 
+/** Narrowest a column may be drawn: an empty column still needs a hairline. */
+const MIN_COL = 6;
+
 /**
  * One column geometry for wrapping and drawing.
  *
- * Column widths follow the widest natural cell in each column, then scale to the
- * available width, so a two-word header does not get the same space as a full
- * sentence. Measure and draw both come through here: when the two disagreed the
- * header sat in one set of columns and the cells in another.
+ * Column widths start at the widest single word each column holds and share out
+ * what is left in proportion to how much longer its longest cell is than that.
+ * Scaling pure max-content widths to the box instead gave the label column of an
+ * Item/Detail table a few millimetres: the labels are one word each
+ * ("Pathogenesis"), a word cannot wrap, and the detail column's paragraphs
+ * carried so much of the table's natural width that the label column was left
+ * narrower than its own text - so every label printed straight through the
+ * detail beside it.
+ *
+ * Measure and draw both come through here: when the two disagreed the header
+ * sat in one set of columns and the cells in another. Each row is measured in
+ * the face it is drawn in - the header in the medium weight, the body in the
+ * body face - so a header cell cannot come out wider than its column.
  */
 function tableGeom(pdf: PdfDoc, block: TableBlock, maxW: number, style: BlockStyle): TableGeom {
   const d = pdf.doc;
   const columns = Math.max(block.header.length, ...block.rows.map((row) => row.length), 1);
-  const natural: number[] = new Array(columns).fill(8);
-  d.setFont(F.B, "normal");
-  d.setFontSize(style.size);
-  for (const row of [block.header, ...block.rows]) {
+  // floor: the widest unbreakable word in the column, which is the narrowest the
+  // column can be without its text spilling into the next one.
+  const floor: number[] = new Array(columns).fill(MIN_COL);
+  // natural: the widest whole cell, which is how wide the column would be if the
+  // table had all the room in the world.
+  const natural: number[] = new Array(columns).fill(0);
+  const rows = [block.header, ...block.rows];
+  rows.forEach((row, rowIndex) => {
+    d.setFont(rowIndex === 0 ? F.Bb : F.B, "normal");
+    d.setFontSize(style.size);
     for (let c = 0; c < columns; c++) {
-      natural[c] = Math.max(natural[c], measure(pdf, normalizeText(row[c] ?? "")) + CELL_PAD * 2);
+      const text = normalizeText(row[c] ?? "");
+      natural[c] = Math.max(natural[c], measure(pdf, text) + CELL_PAD * 2);
+      let widestWord = 0;
+      for (const word of text.split(/\s+/)) {
+        if (word) widestWord = Math.max(widestWord, measure(pdf, word));
+      }
+      floor[c] = Math.max(floor[c], widestWord + CELL_PAD * 2);
     }
+  });
+  // The table spans the box: every column keeps its floor, and the room left
+  // over goes to the columns that want more, in proportion to how much more they
+  // want. A column holding only single words asks for nothing extra, so the
+  // paragraph beside it takes the rest.
+  const floorTotal = floor.reduce((sum, w) => sum + w, 0);
+  let widths: number[];
+  if (floorTotal >= maxW) {
+    // Not even the words fit: shrink every column by the same factor rather than
+    // let one of them take the table. The words then overrun their own column,
+    // which is the only thing left to give up when the box is that narrow.
+    widths = floor.map((w) => (w / floorTotal) * maxW);
+  } else {
+    const extra = natural.map((w, c) => Math.max(0, w - floor[c]));
+    const extraTotal = extra.reduce((sum, w) => sum + w, 0);
+    const spare = maxW - floorTotal;
+    widths = floor.map((w, c) =>
+      w + (extraTotal > 0 ? (extra[c] / extraTotal) * spare : spare / columns),
+    );
   }
-  // The table spans the box: columns keep their natural proportions but always
-  // fill the width, so a short header column does not leave a dead margin.
-  const total = natural.reduce((sum, w) => sum + w, 0);
-  const widths = natural.map((w) => (w / total) * maxW);
+  // Land the last column exactly on the box edge, so the outer hairline is not
+  // off by the rounding of the shares above.
+  widths[columns - 1] += maxW - widths.reduce((sum, w) => sum + w, 0);
   const depth = (row: string[] | undefined) => {
     let deepest = 1;
     for (let c = 0; c < columns; c++) {
@@ -595,5 +637,5 @@ function drawTable(
   });
 }
 
-export { parseMarkdownBlocks };
+export { parseMarkdownBlocks, tableGeom };
 export type { MdBlock };

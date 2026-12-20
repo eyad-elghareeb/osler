@@ -17,7 +17,7 @@ import { runNpx } from "./lib/npx.mjs";
 // `resolveFonts` a different copy of the map than the one `fontFor` reads.
 mkdirSync("out", { recursive: true });
 writeFileSync("out/.pdf-markdown-render-entry.mjs", [
-  'export { fontFor, joinArabicLine } from "../src/lib/osler/pdf/markdown-render";',
+  'export { fontFor, joinArabicLine, tableGeom } from "../src/lib/osler/pdf/markdown-render";',
   'export { F, resolveFonts } from "../src/lib/osler/pdf/fonts";',
   "",
 ].join("\n"));
@@ -28,7 +28,7 @@ runNpx([
 ]);
 
 const requireBundle = createRequire(import.meta.url);
-const { fontFor, joinArabicLine, F, resolveFonts } = requireBundle("../out/.pdf-markdown-render.cjs");
+const { fontFor, joinArabicLine, tableGeom, F, resolveFonts } = requireBundle("../out/.pdf-markdown-render.cjs");
 
 const failures = [];
 const eq = (actual, expected, label) => {
@@ -80,6 +80,50 @@ eq(joinArabicLine([{ text: "حمى" }, { text: " منذ" }]), "حمى منذ",
   "a run that already starts with a space keeps just that space");
 eq(joinArabicLine([{ text: "only" }]), "only", "a single run passes through");
 eq(joinArabicLine([]), "", "no runs join to nothing");
+
+// --- table columns ---------------------------------------------------------
+// A column is never narrower than its widest single word. Scaling each column's
+// widest cell to the box instead gave the label column of an Item/Detail model
+// answer a few millimetres: "Pathogenesis" is one word, a word cannot wrap, so
+// it printed straight through the detail text beside it.
+const stubPdf = () => ({
+  doc: { setFont: () => {}, setFontSize: () => {}, getTextWidth: (text) => text.length * 0.5 },
+});
+const tableStyle = { size: 9, color: [], indent: 0, lineFactor: 1.3, gap: 0 };
+const geometry = (block, maxW) => tableGeom(stubPdf(), block, maxW, tableStyle);
+const sumOf = (values) => values.reduce((a, b) => a + b, 0);
+const close = (a, b) => Math.abs(a - b) < 1e-6;
+
+const LABELS = ["Definition", "Incidence", "Etiology", "Pathogenesis", "Pathology/Gross", "C/P", "Investigations", "DD"];
+const DETAIL = [
+  "Condition characterized by painless heavy bleeding, after a short period of amenorrhea with absence of CL.",
+  "Period of amenorrhea: chronic anovulation and hyperestrogenia, so the endometrium grows until it becomes",
+  "hyperplastic and then sheds. Painless heavy bleeding: the hyperplastic endometrium keeps growing until it",
+  "cannot be controlled by estrogen, and the endometrium sheds. Ovaries: large and multicystic, no CL, and the",
+  "ovarian cyst is lined by granulosa cells.",
+].join(" ");
+// Two of those sentences: the longest cell a real model-answer table holds.
+const DETAIL_LONG = `${DETAIL} ${DETAIL}`;
+const modelAnswer = { kind: "table", header: ["Item", "Detail"], rows: LABELS.map((label) => [label, DETAIL_LONG]) };
+// The stub measures half a millimetre per character, so the widest label is 15 characters.
+const widestLabel = Math.max(...LABELS.map((label) => label.length * 0.5));
+
+for (const maxW of [170, 90, 60]) {
+  const geom = geometry(modelAnswer, maxW);
+  ok(geom.widths[0] >= widestLabel,
+    `at ${maxW}mm the label column holds its longest label (${geom.widths[0].toFixed(1)}mm for ${widestLabel}mm of text)`);
+  ok(close(sumOf(geom.widths), maxW), `at ${maxW}mm the columns still fill the table`);
+  ok(geom.widths[1] > geom.widths[0], `at ${maxW}mm the paragraph column keeps the detail`);
+  eq(geom.headerRows, 1, `at ${maxW}mm the two-word header still fits one line`);
+}
+// A box narrower than the words themselves still gets a table exactly its width.
+const cramped = geometry(modelAnswer, 12);
+ok(close(sumOf(cramped.widths), 12), "a box narrower than the labels still gets a table exactly its width");
+ok(cramped.widths.every((w) => w > 0), "and every column keeps a share of it");
+// Two columns of equally long text share the spare room evenly.
+const even = geometry({ kind: "table", header: ["A", "B"], rows: [[DETAIL, DETAIL]] }, 120);
+ok(Math.abs(even.widths[0] - even.widths[1]) < 1e-6, "two equally long columns come out equal");
+ok(close(sumOf(even.widths), 120), "and fill the table");
 
 if (failures.length) {
   console.error(`test:pdf-markdown-render - ${failures.length} failure(s)`);
