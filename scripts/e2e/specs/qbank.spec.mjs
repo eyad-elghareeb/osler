@@ -6,6 +6,7 @@
  * the Worker would serve it, so this is the same JSON a student downloads.
  */
 import { BASE } from "../lib/harness.mjs";
+import { CONTENT_FIXTURE, seedContent } from "../lib/fixtures.mjs";
 
 const PACK = "quiz-cardiology-acute-coronary";
 
@@ -84,6 +85,85 @@ export const qbankSpec = {
         const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
         if (!/exam/i.test(text)) throw new Error("the exams tab rendered nothing about exams");
         return "tracker and exams tabs opened on an open pack";
+      },
+    },
+    {
+      name: "the tracker preview sheet reopens mid-exit from where it was, not from the edge",
+      covers: ["/qbank"],
+      route: "/qbank",
+      viewport: { width: 1400, height: 900 },
+      async run({ page }) {
+        // The tracker's pack tree is built from progress records, so the
+        // account needs one attempt before there is a row to open.
+        await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+        await seedContent(page);
+        await page.goto(`${BASE}/qbank/?tab=tracker`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+
+        const packRow = page.getByRole("button", { name: new RegExp(CONTENT_FIXTURE.packTitle, "i") }).first();
+        await packRow.waitFor({ timeout: 60_000 });
+        const details = page.getByRole("button", { name: /open pack details/i }).first();
+        if (!(await details.count())) throw new Error("the tracker row has no details control");
+        await details.click();
+
+        const sheet = page.locator('[data-slot="sheet-content"]').first();
+        await sheet.waitFor({ timeout: 20_000 });
+        await page.waitForTimeout(500);
+        const openX = Math.round((await sheet.boundingBox()).x);
+
+        // Swipe it away: horizontal, past the hook's 80px threshold.
+        const box = await sheet.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width / 2 + 220, box.y + box.height / 2, { steps: 10 });
+        await page.mouse.up();
+        await page.waitForTimeout(60);
+
+        // Sample the surface every frame across the reopen. The exit is 200ms;
+        // the click lands inside it, and a sheet that restarts from the edge
+        // shows up as a frame at the closed position (x at the viewport edge).
+        //
+        // The reopen is dispatched on the element rather than by a pointer:
+        // during the exit the overlay is still up, so a real click cannot
+        // reach the row behind it. That is worth knowing on its own, and it
+        // is why this is the app re-opening the sheet rather than a user.
+        const frames = await page.evaluate(() => {
+          const find = () => document.querySelector('[data-slot="sheet-content"]');
+          const trigger = [...document.querySelectorAll("button")].find((b) =>
+            /open pack details/i.test(b.getAttribute("aria-label") || ""),
+          );
+          const xs = [];
+          const t0 = performance.now();
+          let clicked = false;
+          return new Promise((resolve) => {
+            const tick = () => {
+              const el = find();
+              xs.push(el ? Math.round(el.getBoundingClientRect().x) : null);
+              const t = performance.now() - t0;
+              if (!clicked && t > 40) {
+                clicked = true;
+                trigger?.click();
+              }
+              if (t < 600) requestAnimationFrame(tick);
+              else resolve({ xs, clicked, width: window.innerWidth });
+            };
+            requestAnimationFrame(tick);
+          });
+        });
+
+        if (!frames.clicked) throw new Error("the tracker's details control was not on the page to reopen the sheet");
+        const after = frames.xs.slice(3).filter((x) => x !== null);
+        if (!after.length) throw new Error("the sheet never rendered again after the reopen");
+        const edge = frames.width;
+        const jumped = after.filter((x) => x >= edge - 2);
+        if (jumped.length) {
+          throw new Error(`the reopened sheet restarted from the closed edge: ${jumped.length} frame(s) at x=${jumped[0]} of ${edge}`);
+        }
+        const settled = after[after.length - 1];
+        if (Math.abs(settled - openX) > 4) {
+          throw new Error(`the sheet came back to x=${settled}, not the ${openX} it opened at`);
+        }
+        if (!(await sheet.count())) throw new Error("the sheet is not on screen after the reopen");
+        return `swiped away, reopened mid-exit, never at the edge (opened ${openX}, returned ${settled})`;
       },
     },
   ],
