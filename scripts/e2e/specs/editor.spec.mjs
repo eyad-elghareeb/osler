@@ -15,6 +15,18 @@ const DRAFT_TITLE = "Acute coronary syndrome";
 
 async function openStudio(page, { timeout = 90_000 } = {}) {
   await page.goto(`${BASE}/admin/content/`, { waitUntil: "domcontentloaded", timeout });
+  // The studio does not fetch on arrival: an idle visit costs the database
+  // nothing, and the page asks before it reads (admin/opt-in-data.tsx). A flow
+  // that skipped this would assert against a screen that never loaded.
+  const load = page.getByRole("button", { name: /load data|تحميل البيانات/i }).first();
+  // The button is in the server-rendered HTML before React attaches to it, so
+  // a click in that window loads nothing and reads as an empty studio. Click,
+  // give it a moment, and click again if the list did not arrive.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (await load.count()) await load.click().catch(() => {});
+    const listed = await page.getByText(DRAFT_TITLE).first().waitFor({ timeout: attempt === 2 ? timeout : 6_000 }).then(() => true).catch(() => false);
+    if (listed) return;
+  }
   await page.getByText(DRAFT_TITLE).first().waitFor({ timeout });
 }
 
