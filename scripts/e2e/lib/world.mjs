@@ -586,6 +586,46 @@ export function answer(route, url, world, role, overrides = {}) {
   // POST /v1/analytics/events -> any ok (analytics.ts:469 only reads `res.ok`).
   if (path.endsWith("/v1/analytics/events")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
 
+  // GET /v1/admin/ai/voice -> `{models, settings}` (admin-api.ts:1300). The
+  // catalog is what the panel derives every number from, so the fixture states
+  // a rate the flow can compute against: 200000 micros/min is $0.20/min, and a
+  // 600-second ceiling is 10 minutes, so one station costs $2.00.
+  if (path.endsWith("/v1/admin/ai/voice")) {
+    return jsonBody(route, 200, JSON.stringify({
+      models: [
+        {
+          id: "e2e-voice-alpha",
+          label: "Voice Alpha",
+          inputRate: 1,
+          outputRate: 1,
+          voices: ["alpha"],
+          transcripts: "always",
+          priceMicrosPerMin: 200_000,
+          transport: "relay",
+        },
+        {
+          id: "e2e-voice-beta",
+          label: "Voice Beta",
+          inputRate: 2,
+          outputRate: 2,
+          voices: ["beta"],
+          transcripts: "opt-in",
+          priceMicrosPerMin: 400_000,
+          transport: "relay",
+        },
+      ],
+      settings: {
+        enabled: true,
+        model: "e2e-voice-alpha",
+        maxSecondsPerSession: 600,
+        minutesPerDayPerStudent: 30,
+        usdPerDayPerStudent: null,
+        usdPerDay: null,
+        priceMicrosPerMin: 200_000,
+      },
+    }));
+  }
+
   // GET /v1/admin/cohorts -> `{current, default, cohorts}` (admin-api.ts:568).
   // Every admin screen mounts the cohort control, so a 404 here is a console
   // error on all of them at once. One cohort is the honest state for a fresh

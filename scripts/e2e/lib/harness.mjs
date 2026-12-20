@@ -529,7 +529,7 @@ export async function shot(page, name, { fullPage = false } = {}) {
  * it in, sets the theme through the app's own storage key rather than by
  * faking a class, and returns the paths so the flow can report them.
  */
-export async function captureStates(page, label) {
+export async function captureStates(page, label, { before } = {}) {
   const out = {};
   const setTheme = async (choice) => {
     await page.evaluate(([key, value]) => {
@@ -539,16 +539,20 @@ export async function captureStates(page, label) {
     }, ["osler-theme", choice]);
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForTimeout(900);
+    // A state a flow had to force does not survive the reload, so the caller
+    // re-establishes it here - otherwise the capture shows a panel that has
+    // forgotten the very thing the flow was asserting.
+    if (before) await before(page);
   };
   await setTheme("light");
   out.light = await shot(page, `${label}-light`, { fullPage: true });
   await setTheme("dark");
   out.dark = await shot(page, `${label}-dark`, { fullPage: true });
-  const before = page.viewportSize();
+  const previousViewport = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(900);
   out.phone = await shot(page, `${label}-phone`, { fullPage: true });
-  if (before) await page.setViewportSize(before);
+  if (previousViewport) await page.setViewportSize(previousViewport);
   return out;
 }
 

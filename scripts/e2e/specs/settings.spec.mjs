@@ -9,7 +9,7 @@
  * A theme or language that resets on reload is the most common way a settings
  * screen is wrong while looking right, so both flows reload and check again.
  */
-import { BASE } from "../lib/harness.mjs";
+import { BASE, captureStates } from "../lib/harness.mjs";
 
 const SECTIONS = [
   "account",
@@ -71,10 +71,97 @@ async function controlByText(page, pattern, what) {
   throw new Error(`${what} is not in the section; it shows: ${shown.join(" | ") || "(no controls at all)"}`);
 }
 
+/**
+ * The voice panel, which is the one settings screen that talks about money.
+ *
+ * Its numbers all come from the catalog the worker returns (the stub states a
+ * rate the flow can compute against: 200000 micros/min is $0.20/min, and a
+ * 600-second ceiling is 10 minutes, so one station is $2.00). Three things are
+ * asserted, and the third is why this flow exists:
+ *
+ *   1. the fields are the fields - model, metered rate, ceiling - by name;
+ *   2. the station readback is a sentence with both numbers in it, not a dash;
+ *   3. FORCED WARNING: a metered rate that differs from the catalog's produces
+ *      the warning, and that warning must name BOTH rates and BOTH station
+ *      costs. A translation key that drops a placeholder produces a sentence
+ *      that is confidently wrong, and on this screen that sentence is about
+ *      money.
+ */
+const voicePanelFlow = {
+  name: "the voice panel states what a station costs and warns when the rate is overridden",
+  covers: ["/settings"],
+  role: "admin",
+  route: "/settings",
+  async run({ page }) {
+    await page.goto(`${BASE}/settings/?section=aiKeys`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    const heading = page.getByText("Voice sessions", { exact: false }).first();
+    const shown = await heading.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);
+    if (!shown) {
+      const body = (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 300);
+      throw new Error(`the voice panel never rendered on /settings?section=aiKeys: ${body}`);
+    }
+
+    // 1. The fields, by the names the panel gives them.
+    for (const label of ["Voice model", "Metered rate", "Session ceiling"]) {
+      const field = page.getByLabel(new RegExp(label, "i")).first();
+      const present = await field.count();
+      if (!present) {
+        const labels = await page.evaluate(() =>
+          [...document.querySelectorAll("label")].map((l) => (l.textContent || "").trim()).filter(Boolean).slice(0, 20),
+        );
+        throw new Error(`the voice panel has no field labelled "${label}". Labels on screen: ${labels.join(" | ")}`);
+      }
+    }
+
+    // 2. The station readback: minutes and a dollar figure, from the catalog.
+    const body = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+    const station = body.match(/One station at this ceiling:\s*(\d+(?:\.\d+)?)\s*minutes?,\s*(\$[\d.]+)/i);
+    if (!station) {
+      throw new Error(`the panel states no station cost: ${body.slice(body.indexOf("Voice sessions"), body.indexOf("Voice sessions") + 300)}`);
+    }
+    if (Number(station[1]) !== 10) throw new Error(`one station reads ${station[1]} minutes, but the ceiling is 600 seconds`);
+    if (station[2] !== "$2.00") {
+      throw new Error(`one station reads ${station[2]}, but 200000 micros/min for 10 minutes is $2.00`);
+    }
+
+    // 3. Force the override: 500000 micros/min against a $0.20/min catalog.
+    const rate = page.getByLabel(/Metered rate/i).first();
+    await rate.fill("500000");
+    await page.waitForTimeout(600);
+    const after = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+    const warning = after.match(/Metering at [^.]*\.[^.]*\$[\d.]+[^.]*\.[^.]*\$[\d.]+[^.]*\.?/i);
+    const line = warning ? warning[0] : "";
+    const missing = ["$0.50", "$0.20", "$5.00", "$2.00", "Voice Alpha"].filter((piece) => !line.includes(piece));
+    if (missing.length) {
+      throw new Error(
+        `the override warning is missing ${missing.join(", ")}. It reads: ${line || "(no warning appeared at all)"}. ` +
+          `Expected the metered rate, the catalog rate, both station costs and the model name.`,
+      );
+    }
+
+    // The artifact: both themes and a phone, because a panel that states what it
+    // costs is one a person has to look at.
+    const shots = await captureStates(page, "voice-panel", {
+      // The override does not survive a reload, so it is re-applied before each
+      // capture: the artifact has to show the warning, not a panel that has
+      // forgotten it.
+      before: async (p) => {
+        const field = p.getByLabel(/Metered rate/i).first();
+        if (await field.count()) {
+          await field.fill("500000");
+          await p.waitForTimeout(600);
+        }
+      },
+    });
+    return `station ${station[2]} at ${station[1]} minutes; warning named both rates; screenshots ${shots.light}, ${shots.dark}, ${shots.phone}`;
+  },
+};
+
 export const settingsSpec = {
   name: "settings",
   role: "student",
   flows: [
+    voicePanelFlow,
     {
       name: "the dark theme is applied and survives a reload",
       covers: ["/settings"],
