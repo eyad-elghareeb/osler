@@ -178,6 +178,8 @@ function contentObject(overrides) {
 export function makeWorld() {
   const world = {
     calls: [],
+    /** Voice blocks the app saved, in order - what a PUT actually carried. */
+    configSaves: [],
     /** Draft saves the app sent, in order: {id, body, at}. */
     saves: [],
     publishes: [],
@@ -229,6 +231,46 @@ export function makeWorld() {
       activeExams: 0,
     },
   };
+  /**
+   * The voice settings the instance reports, and the ones a PUT changes.
+   *
+   * A save path can only be tested if the endpoint remembers: the panel writes
+   * the whole instance config through PUT /v1/admin/config, and a flow that
+   * reloads afterwards must get the value it just saved. This is the smallest
+   * state that makes that round trip real rather than a stub that always says
+   * the same thing.
+   */
+  world.voiceSettings = {
+    enabled: true,
+    model: "e2e-voice-alpha",
+    maxSecondsPerSession: 600,
+    minutesPerDayPerStudent: 30,
+    usdPerDayPerStudent: null,
+    usdPerDay: null,
+    priceMicrosPerMin: 200_000,
+  };
+  world.voiceModels = [
+    {
+      id: "e2e-voice-alpha",
+      label: "Voice Alpha",
+      inputRate: 1,
+      outputRate: 1,
+      voices: ["alpha"],
+      transcripts: "always",
+      priceMicrosPerMin: 200_000,
+      transport: "relay",
+    },
+    {
+      id: "e2e-voice-beta",
+      label: "Voice Beta",
+      inputRate: 2,
+      outputRate: 2,
+      voices: ["beta"],
+      transcripts: "opt-in",
+      priceMicrosPerMin: 400_000,
+      transport: "relay",
+    },
+  ];
   world.sessionFor = (role) => ({
     token: `ui-token-${role}`,
     expiresAt: Date.now() + 3_600_000,
@@ -547,7 +589,23 @@ export function answer(route, url, world, role, overrides = {}) {
       range, items: [], series: [], metrics: [], models: [], packs: [], totals: {},
     }));
   }
-  if (path.endsWith("/admin/config")) return jsonBody(route, 200, JSON.stringify({ ok: true }));
+  if (path.endsWith("/admin/config")) {
+    if (method === "PUT") {
+      // The panel saves the whole instance config; the voice block inside it is
+      // what a reload has to read back. Without this the save path is untested
+      // by construction: the endpoint would answer ok and forget.
+      try {
+        const body = JSON.parse(route.request().postData() || "{}");
+        const voice = body?.ai?.voice;
+        if (voice && typeof voice === "object") {
+          world.voiceSettings = { ...world.voiceSettings, ...voice };
+          world.configSaves.push(voice);
+        }
+      } catch { /* a malformed body is the app's bug, not the stub's */ }
+      return jsonBody(route, 200, JSON.stringify({ ok: true }));
+    }
+    return jsonBody(route, 200, JSON.stringify({ ok: true, ai: { voice: world.voiceSettings } }));
+  }
   if (path.endsWith("/admin/instance/version")) return jsonBody(route, 200, JSON.stringify({ version: "0.3.0", codeVersion: "dev", schemaVersion: "0025" }));
   if (path.endsWith("/admin/entitlements")) return jsonBody(route, 200, JSON.stringify({ entitlements: [], total: 0 }));
   if (path.endsWith("/admin/question-banks")) return jsonBody(route, 200, JSON.stringify({ banks: [], total: 0 }));
@@ -591,39 +649,7 @@ export function answer(route, url, world, role, overrides = {}) {
   // a rate the flow can compute against: 200000 micros/min is $0.20/min, and a
   // 600-second ceiling is 10 minutes, so one station costs $2.00.
   if (path.endsWith("/v1/admin/ai/voice")) {
-    return jsonBody(route, 200, JSON.stringify({
-      models: [
-        {
-          id: "e2e-voice-alpha",
-          label: "Voice Alpha",
-          inputRate: 1,
-          outputRate: 1,
-          voices: ["alpha"],
-          transcripts: "always",
-          priceMicrosPerMin: 200_000,
-          transport: "relay",
-        },
-        {
-          id: "e2e-voice-beta",
-          label: "Voice Beta",
-          inputRate: 2,
-          outputRate: 2,
-          voices: ["beta"],
-          transcripts: "opt-in",
-          priceMicrosPerMin: 400_000,
-          transport: "relay",
-        },
-      ],
-      settings: {
-        enabled: true,
-        model: "e2e-voice-alpha",
-        maxSecondsPerSession: 600,
-        minutesPerDayPerStudent: 30,
-        usdPerDayPerStudent: null,
-        usdPerDay: null,
-        priceMicrosPerMin: 200_000,
-      },
-    }));
+    return jsonBody(route, 200, JSON.stringify({ models: world.voiceModels, settings: world.voiceSettings }));
   }
 
   // GET /v1/admin/cohorts -> `{current, default, cohorts}` (admin-api.ts:568).

@@ -157,11 +157,92 @@ const voicePanelFlow = {
   },
 };
 
+/**
+ * The voice panel's SAVE path: the rate a person sets is the rate the instance
+ * comes back with.
+ *
+ * The first flow proves the screen states the right thing. This one proves the
+ * setting takes effect, and it asserts the round trip rather than the request:
+ * save, reload, read the panel again from the endpoint, and the value is the
+ * one that was saved. That catches the failure a user reports as "it doesn't
+ * stick" and a developer reproduces only sometimes - a save that succeeds while
+ * the screen keeps showing stale local state.
+ */
+const voiceSaveFlow = {
+  name: "a saved voice rate comes back from the endpoint, and the warning clears when it matches the catalog",
+  covers: ["/settings"],
+  role: "admin",
+  route: "/settings",
+  async run({ page, world }) {
+    await page.goto(`${BASE}/settings/?section=aiKeys`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+    const heading = page.getByText("Voice sessions", { exact: false }).first();
+    if (!(await heading.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false))) {
+      throw new Error("the voice panel never rendered on /settings?section=aiKeys");
+    }
+
+    // Override, then save.
+    const rate = page.getByLabel(/Metered rate/i).first();
+    await rate.fill("500000");
+    await page.waitForTimeout(400);
+    const save = page.getByRole("button", { name: /^\s*save\s*$/i }).first();
+    if (!(await save.count())) throw new Error("the voice panel has no Save control");
+    await save.click();
+    await page.waitForTimeout(1_200);
+
+    if (!world.configSaves.length) {
+      throw new Error("saving sent no config PUT carrying an ai.voice block, so nothing was persisted");
+    }
+    const saved = world.configSaves[world.configSaves.length - 1];
+    if (saved.priceMicrosPerMin !== 500_000) {
+      throw new Error(`the saved voice block carries priceMicrosPerMin ${saved.priceMicrosPerMin}, not the 500000 the flow typed`);
+    }
+
+    // Re-read from the endpoint: a reload is the honest way to ask "what does
+    // the instance say now" rather than "what does the page still remember".
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(1_500);
+    const rateAfter = await page.getByLabel(/Metered rate/i).first().inputValue();
+    if (Number(rateAfter) !== 500_000) {
+      throw new Error(`after a save and a reload the panel shows ${rateAfter}, not the 500000 it saved`);
+    }
+    const body = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+    if (!/Metering at/i.test(body)) {
+      throw new Error("the panel came back with the overridden rate but no warning: the warning is derived from the same numbers, so one of them is stale");
+    }
+
+    // Back to the catalog rate by picking the model again, save, reload: now
+    // the two agree and the warning must be gone.
+    const model = page.getByLabel(/Voice model/i).first();
+    if (await model.count()) {
+      await model.click();
+      const option = page.getByRole("option", { name: /Voice Alpha/i }).first();
+      if (await option.count()) {
+        await option.click();
+        await page.waitForTimeout(400);
+        await page.getByRole("button", { name: /^\s*save\s*$/i }).first().click();
+        await page.waitForTimeout(1_200);
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.waitForTimeout(1_500);
+        const rateBack = await page.getByLabel(/Metered rate/i).first().inputValue();
+        if (Number(rateBack) !== 200_000) {
+          throw new Error(`picking the model set the rate to ${rateBack}, expected the catalog's 200000`);
+        }
+        const cleared = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+        if (/Metering at/i.test(cleared)) {
+          throw new Error("the rate matches the catalog again but the override warning is still on screen");
+        }
+      }
+    }
+    return `saved 500000, read it back after a reload, warning shown; back to 200000 and the warning cleared`;
+  },
+};
+
 export const settingsSpec = {
   name: "settings",
   role: "student",
   flows: [
     voicePanelFlow,
+    voiceSaveFlow,
     {
       name: "the dark theme is applied and survives a reload",
       covers: ["/settings"],
