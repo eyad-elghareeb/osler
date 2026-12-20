@@ -1,10 +1,14 @@
 /**
  * Mermaid, rendered behind a sandbox boundary.
  *
- * Mermaid is the one library in this app that needs `eval` — its bundle builds
- * functions at runtime. Keeping `'unsafe-eval'` on the whole app to satisfy it
- * meant every XSS in every page had a string-to-code gadget available. So the
- * engine moved into `public/mermaid-frame.html`, loaded in an iframe with
+ * Mermaid's bundle carries `Function("return this")`, the globalThis fallback
+ * that several dependencies share. In a browser it short-circuits on `self` and
+ * the constructor is never called — measured, not assumed: the e2e renders with
+ * the frame's 'unsafe-eval' removed. So this sandbox is defence in depth rather
+ * than a requirement, and it is worth keeping for the other reasons below (an
+ * opaque origin, no network, a sanitised string coming back) plus one: the app
+ * itself then needs no eval even if a library's code path changes.
+ * The engine moved into `public/mermaid-frame.html`, loaded in an iframe with
  * `sandbox="allow-scripts"` and no `allow-same-origin`:
  *
  *   - the frame's origin is opaque, so it cannot read this document, its

@@ -120,9 +120,13 @@ export const MERMAID_FRAME_POLICY = [
 const EXPLAINER = `# ── Content-Security-Policy (generated; see scripts/build-csp-headers.mjs) ──
 #
 # Why the allowances are what they are:
-#  · script-src has NO 'unsafe-eval'. Mermaid was the only consumer; it now
-#    renders inside /mermaid-frame.html, which carries its own scoped block
-#    below. Nothing in src/ builds a function from a string.
+#  · script-src has NO 'unsafe-eval'. Nothing in src/ builds a function from a
+#    string; several dependencies ship the Function("return this") globalThis
+#    fallback (mermaid, epubjs, pdfjs-dist, jspdf, recharts, milkdown), which
+#    short-circuits on self in a browser and never calls the constructor.
+#    Mermaid renders inside /mermaid-frame.html, whose own block below allows
+#    eval — defence in depth, and measured: the e2e renders with that allowance
+#    removed too.
 #  · script-src KEEPS 'unsafe-inline'. This is a static export: Next inlines its
 #    RSC flight payload per route, so the hashes change with the content of a
 #    page and a static _headers file cannot carry them. A nonce would need a
